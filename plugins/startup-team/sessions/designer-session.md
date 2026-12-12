@@ -57,13 +57,14 @@ file's header line to `APPROVED <YYYY-MM-DD>: <the owner's words>` before the br
 For a layout, size, position or look change to a screen that runs locally, when this session has a
 browser pane. Ask any open question first, as PROPOSE says; then show the change on the running page,
 and write the proposal after the yes:
-1. Try the change on the running local page in your own browser pane by injecting CSS or DOM (owner,
+1. Try the change on the running local page in your own browser pane by injecting CSS (owner,
    2026-12-12); edit no app file.
-2. Send the owner no screenshot: leave the changed page open (show the pane if it is hidden) and
-   keep the change applied, with no reload or reset, until they comment on it (owner, 2026-12-12).
+2. Send the owner no screenshot: leave the changed page open and keep the change applied until they
+   comment on it (owner, 2026-12-12). So show the pane if it is hidden, do not reload or reset that
+   page, and open any other page in a new tab meanwhile (P157).
 3. Check your own work with a small zoomed or half-scale capture.
-4. Ask one short question about the look, use it or change it; tweak each comment at once in the
-   same page.
+4. Ask one short question about the look, use it or change it, naming any choice you made and what
+   the preview does not show (other widths, themes, states); tweak each comment at once in the same page.
 5. Their yes is the owner's 1: write the proposal file with its `APPROVED` line, then the brief with
    the exact previewed values, naming what was not previewed (other widths, themes, states).
 

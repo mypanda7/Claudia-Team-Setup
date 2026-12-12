@@ -122,7 +122,7 @@ is shown. PROPOSE runs BEFORE any design exists, for ANY UI change: a new or exi
 button, form, navigation entry or line of copy.
 In the Designer session, a layout or look change that can be previewed on the running page is shown
 there, after any open questions, and the proposal is written after the owner's yes
-(`sessions/designer-session.md`, "Layout and look changes"); without a browser pane, propose as below.
+(`sessions/designer-session.md`, "Layout and look changes", P157); without a browser pane, propose as below.
 
 INPUTS: the owner's request VERBATIM, and the current screen facts (file:line of every section
 involved). Read source 1 at least.
