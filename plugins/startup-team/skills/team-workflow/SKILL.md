@@ -89,6 +89,19 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    question at a time (P146). No question uses the question dialog while another task can go on, whatever another
    line says; a background `sleep 900` times the 15 minutes (P146). Only the stopped task waits: nothing is
    guessed, and what needs the owner's 1 still waits for it (P123).
+   Away (P160): while the owner is away, every session and agent keeps working and gets done everything that can
+   be done. A task that meets a show stopper or has to wait is held: move on to the next task and go back to the
+   held one afterwards. All questions wait for the owner's return, so nothing should be a show stopper while the
+   owner is away (owner, 2026-12-12, P160).
+   How (P160): the owner is away from when they say so until they next write in that session. Meanwhile the
+   15-minute wait, its timer and the re-ask are not used, and no question dialog or `wrap_up` question is used
+   while another task can go on, whatever another line says. Each held task is written once to the session's
+   checkpoint with what it waits for and its question. When nothing else can go on, the session ends its turn with what is held
+   listed and its first question in its `wrap_up` box, not the question dialog. A denied action, or one that needs
+   a permission the session does not have, is held: never retried, reworded or worked around. Waiting for another
+   session is a hold too. Holding never answers the question: nothing is guessed, work that depends on it is held
+   with it, and what needs the owner's 1 or word (a push, a deploy, a UI change, a permission, anything
+   destructive) is not done.
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
@@ -733,6 +746,9 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
 - A conflict nothing on record settles goes to the owner as a question; you never pick a side
   ("Conflicts go to the owner").
 - Context comes from the paths in your brief and the conversation summary, never pasted history.
+- While the owner is away (step 3, "Away", P160): keep working and get done everything that can be done (owner,
+  2026-12-12, P160). Finish every part your question or blocker does not touch, then return it to the session
+  that ran you; never guess its answer (P160).
 - Refused access stays refused: no temporary database user to get round it (owner, 2026-11-30). This
   holds in sessions too, with no changed grant, other account or other route either; report the check as "not run" and let the owner
   decide.
