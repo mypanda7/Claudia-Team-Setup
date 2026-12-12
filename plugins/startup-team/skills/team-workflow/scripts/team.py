@@ -1230,9 +1230,9 @@ def tracked(r: Path, p: str) -> bool:
 GIT_SHA = re.compile(r"\b[0-9a-f]{40}\b")
 GIT_WORD = re.compile(r"\b(git|commit|sha|ls-remote|push|merge|rev-parse|HEAD|origin)\b", re.I)
 # P158 (owner, 2026-12-12): nor is one that is a middle part of a web link's path (a source permalink); a token
-# after "?", "#" or "=" is still stopped. The builder's limits, not the owner's: a plain link (no port, "user@" or
-# "%"), and no "?", "#" or "=" anywhere before the link in its unbroken word, so one typed inside another link does
-# not count, quoted or bracketed there or not.
+# after "?", "#" or "=" is still stopped. The builder's limits, not the owner's: the link ending just before the id
+# is plain (no port, "user@" or "%"), and no "?", "#" or "=" stands anywhere before it in its unbroken word, so one
+# typed inside another link's query or fragment does not count, quoted or bracketed there or not.
 URL_SHA = re.compile(r"(?<!\S)([^\s?#=]*https?://[\w.-]+(?:/[\w.~+-]+)*/)[0-9a-f]{40}(?=/[\w.~+-])")
 # A line that is only a name, a password read from the environment and its "," or ";". Nothing else may stand on
 # it, so no typed value rides along; the closing mark keeps a fallback typed on the next line from continuing it.
