@@ -216,7 +216,7 @@ These add to the numbered steps above.
   the id, and no `?`, `#` or `=` earlier in the same unbroken word, so `href="` or `url=` written against a link
   stops it too. The host and path limits are checked on the link that ends just before the id, not on one around
   it, and only one id per unbroken word passes. An id on a line that talks about git (such as one with the word
-  `commit`) passes as before, wherever it stands. A value written as code is no secret shape (P120):
+  `commit`) passes as before, wherever it stands (P158). A value written as code is no secret shape (P120):
   one `${...}` of a name or one call that closes a template string (more `&x=` parameters may come first), or a
   dotted call chain closed on its line. Key shapes inside it are still caught. Nothing else typed is told apart
   there: not a value spelled like a name or method in the code, not up to 5 characters in an `&x=` parameter,
