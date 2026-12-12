@@ -91,6 +91,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    guessed, and what needs the owner's 1 still waits for it (P123).
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
+   The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
    When the designer finalizes a build brief for an approved design, the main session immediately forwards that brief to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece, without consulting the owner (owner, 2026-12-02, P76); a piece that also needs a plan waits for the plan.
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
    project has one, see Sessions). Its questions go to the owner; its plan is the executor's brief.

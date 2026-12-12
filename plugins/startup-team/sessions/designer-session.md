@@ -53,6 +53,22 @@ any other build 1/0); when every part comes from their request and answers, repo
 Mark approved (owner): once the owner says 1 (or the answers approve it), change the proposal
 file's header line to `APPROVED <YYYY-MM-DD>: <the owner's words>` before the brief is written.
 
+## Layout and look changes: preview in the browser (P157)
+For a layout, size, position or look change to a screen that runs locally, when this session has a
+browser pane. Ask any open question first, as PROPOSE says; then show the change on the running page,
+and write the proposal after the yes:
+1. Try the change on the running local page in your own browser pane by injecting CSS or DOM (owner,
+   2026-12-12); edit no app file.
+2. Send the owner no screenshot: leave the changed page open (show the pane if it is hidden) and
+   keep the change applied, with no reload or reset, until they comment on it (owner, 2026-12-12).
+3. Check your own work with a small zoomed or half-scale capture.
+4. Ask one short question about the look, use it or change it; tweak each comment at once in the
+   same page.
+5. Their yes is the owner's 1: write the proposal file with its `APPROVED` line, then the brief with
+   the exact previewed values, naming what was not previewed (other widths, themes, states).
+
+Where the page cannot be previewed (no browser pane, nothing running locally), propose as usual.
+
 Questions for the owner: ask them yourself, in this session, ONE AT A TIME (the question dialog
 where the session has one, else typed with numbered options, or `1 = yes, 0 = no` for a
 proposal), the recommended option first, and wait for each answer before the next. Never a batch,
