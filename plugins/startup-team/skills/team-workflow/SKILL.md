@@ -209,7 +209,9 @@ These add to the numbered steps above.
   [--words <file>] -m <msg> [--bump]` (one local commit in any repo, the team repo or the project: given files only, patch bump,
   private words and secret shapes checked; a commit in a project's own repo skips that project's own list,
   `.handoff/private-words.txt`, never in the team repo (owner, 2026-12-09, P121). The team repo is told by its
-  marketplace file, so any repo holding one checks the list too). In both commit checks, a value written as code is no secret shape (P120):
+  marketplace file, so any repo holding one checks the list too). In both commit checks, a 40-character commit id that is a middle part of a web link's path is no
+  secret shape, while one after `?`, `#` or `=`, or as the last part, is still stopped (owner, 2026-12-12,
+  P158); a real 40-character secret written as such a middle part would pass. A value written as code is no secret shape (P120):
   one `${...}` of a name or one call that closes a template string (more `&x=` parameters may come first), or a
   dotted call chain closed on its line. Key shapes inside it are still caught. Nothing else typed is told apart
   there: not a value spelled like a name or method in the code, not up to 5 characters in an `&x=` parameter,
