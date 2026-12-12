@@ -1229,10 +1229,11 @@ def tracked(r: Path, p: str) -> bool:
 # A full git commit id (40 lowercase hex) on a line that talks about git is not a secret.
 GIT_SHA = re.compile(r"\b[0-9a-f]{40}\b")
 GIT_WORD = re.compile(r"\b(git|commit|sha|ls-remote|push|merge|rev-parse|HEAD|origin)\b", re.I)
-# P158 (owner, 2026-12-12): nor is one that is a middle part of a web link's path (a source permalink). No "?",
-# "#", "=", ":" or "@" may come before it, and a path part must follow it. The link starts the line or follows
-# a space, quote or bracket, so a link typed inside another link's "?", "#" or "=" part does not count.
-URL_SHA = re.compile(r"(?:(?<=^\+)|(?<![^\s\"'`(<\[]))(https?://[\w.-]+(?:/[\w.~+-]+)*/)[0-9a-f]{40}(?=/[\w.~+-])")
+# P158 (owner, 2026-12-12): nor is one that is a middle part of a web link's path (a source permalink); a token
+# after "?", "#" or "=" is still stopped. The builder's limits, not the owner's: a plain link (no port, "user@" or
+# "%"), and no "?", "#" or "=" anywhere before the link in its unbroken word, so one typed inside another link does
+# not count, quoted or bracketed there or not.
+URL_SHA = re.compile(r"(?<!\S)([^\s?#=]*https?://[\w.-]+(?:/[\w.~+-]+)*/)[0-9a-f]{40}(?=/[\w.~+-])")
 # A line that is only a name, a password read from the environment and its "," or ";". Nothing else may stand on
 # it, so no typed value rides along; the closing mark keeps a fallback typed on the next line from continuing it.
 # Only the word and its separator are dropped, so the names stay on the line for the other shapes.
@@ -2419,10 +2420,14 @@ def git_selftest() -> None:
             assert shaped_secret("+" + bad), ("P120 stops", bad)
         sha = "ab12" * 10  # P158: built here, so this file holds no 40-hex
         link = "+# https://example.com/a/+/"
-        for ok in (f"{link}{sha}/f.cpp#61", f"+https://example.com/{sha}/f", f"+see [x](https://example.com/{sha}/f)"):
+        for ok in (f"{link}{sha}/f.cpp#61", f"+https://example.com/{sha}/f", f"+see [x](https://example.com/{sha}/f)",
+                   f"+**https://example.com/{sha}/f**"):
             assert not shaped_secret(ok), ("P158: a commit id inside a link path passes", ok)
         for bad in (f"{link}f?id={sha}/x", f"{link}f#{sha}/x", f"{link}id={sha}/x", f"{link}{sha}",
-                    f"{link}f?u=https://e.io/{sha}/x", f"+id=https://e.io/{sha}/x", f"+https://u:{sha}/x@example.com", f"{link}{sha}/f {tk}={typed}"):
+                    f"{link}f?u=https://e.io/{sha}/x", f"{link}f?u='https://e.io/{sha}/x",
+                    f"{link}f?u=(https://e.io/{sha}/x)", f"{link}f#<https://e.io/{sha}/x",
+                    f"+id=https://e.io/{sha}/x", f'+href="https://e.io/{sha}/x"', f"+https://u:{sha}/x@example.com",
+                    f"{link}{sha}/f {tk}={typed}"):
             assert shaped_secret(bad), ("P158 stops", bad)
         # P124: in test files and task notes a made-up value passes; key formats and settings values still stop
         note = ".handoff/20260101-000000-a/result-P1.md"
