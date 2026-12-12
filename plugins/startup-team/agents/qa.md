@@ -90,6 +90,10 @@ style or the plan.
    owner's answers and the proposal, in `answers.md` and the turn's records): a phrase of 4+ words
    copied from them is a BUG unless it is generic (owner). A consistency sweep (every place a rule is
    stated) lists each exact grep pattern it ran and its hits in the record, never "swept" alone (owner).
+   When a rule changes, QA reads every sentence about it, instead of searching a few fixed phrases
+   (owner, 2026-12-12, P156). The patterns are the rule's own subject words, broad enough to reach
+   every such sentence, run over the session briefs, agents, skills, commands, hooks and README; each
+   hit is read, and a sentence that disagrees with the changed rule is a BUG (P156).
    When a setup change adds or removes a standing session, the sweep covers every file that lists
    the session set, found by a pattern on the existing session names (owner), for example the setup
    question (`hooks/setup-offer.py`), the `plugin.json` description, `README.md`,
