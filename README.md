@@ -205,7 +205,7 @@ AI Advisory Committee          advice; leads its three sub sessions
     └── Researcher       research for the whole team
 
 AI Team Optimization           improves the team itself (only with TEAM REPO CLONE)
-AI Project Manager             turns the owner's instructions into tasks (not started by setup)
+AI Project Manager             turns the owner's instructions into tasks (not started by setup, P194)
 ```
 
 You carry on in the AI Tech Lead: on your turns it is the main session, so it triages, plans and
@@ -222,7 +222,7 @@ open question", in one line. A project whose CLAUDE.md says
 |---|---|---|
 | AI Tech Lead (main session) | Triages, plans backend pieces by the `architect` method and audits each turn by the `auditor` method; starts and leads the sub sessions. Never builds, edits source, commits or pushes. | Each request (a decision block), each plan and each audit. |
 | AI Team Optimization (main session for team work) | Only where the project's CLAUDE.md names `TEAM REPO CLONE:`; started beside the AI Tech Lead, never under it. Triages, plans and audits its own changes to the team (setup, sessions, agents, hooks, skills, token use, gateway, code graph), messages the sub sessions directly with no relay through the Tech Lead, and sends the Tech Lead a `HEADS-UP:` line before it uses the Developer or QA. Never does product work. | Every change to the team: built in the clone, tested, audited, pushed, installed. |
-| AI Project Manager (top-level session; not started by setup) | Understands the requirements, turns every owner instruction into a task, assigns it to any session and follows up; does no development. Works inside the standard chain. | Keeping every instruction on the task board and moving. |
+| AI Project Manager (top-level session; not started by setup) | Understands the requirements, turns every owner instruction into a task, assigns it to any session and follows up; does no development (P194). Works inside the standard chain (P194). | Keeping every instruction on the task board and moving (P194). |
 | AI Advisory Committee (top-level session) | Started at setup beside the AI Tech Lead, never under it. Takes the owner's advisory tasks and leads three sub sessions, Legal Team, GTM and Researcher, which it starts under itself; no other session starts them. Never builds, commits or pushes. | Advice; legal work through Legal Team, Go To Market through GTM, research through the Researcher. |
 | Legal Team (the Advisory Committee's sub session) | Starts empty, studies the project and researches the laws for it and its regions; notes every legal point and replies "Noted." unless something is illegal, which it calls out. Every other session and agent may consult it and leaves legal thinking to it. Drafts legal texts when asked; drafts, not legal sign-off. Asks its own questions with its `wrap_up` box. | All legal work. |
 | GTM (the Advisory Committee's sub session) | Works on the Go To Market strategy and keeps its notes in `.handoff/gtm/`. Nothing is posted or sent outside without the owner's approval. | Go To Market work. |
