@@ -142,6 +142,10 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    UNCLEAR or a NOT DONE: list each in the result file; the session that ran you puts it to the owner and marks it there (P190). A small change
    (`team-workflow` skill, "Small-change lane") makes the result file its combined record: QA and the auditor add
    their sections under yours (P190).
+   Then run the records check before handing the piece over (owner, 2026-12-14, P191): `team.py records check-commit
+   <turn folder>/result-<piece>.md <your other record files>`, paths from the project root; it stages nothing (P191).
+   Fix what your own files cause and run it again; report anything else it lists, such as the missing QA re-test of
+   a fix not yet through QA (P191). Where git ignores `.handoff/` there is nothing to check (P191).
 8. Return six lines and nothing else:
 
 ```

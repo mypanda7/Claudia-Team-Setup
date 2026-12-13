@@ -18,7 +18,7 @@ Usage:
   team.py learn decide <id> 1|0
   team.py learn apply <id> --repo <clone of the team repository>
   team.py loadout inventory [--json] | plan --needs a,b | on|off <plugin> [--approved] [--by W] | selftest
-  team.py records index | find <words...> [--kind K] [--last N] | check-commit | selftest
+  team.py records index | find <words...> [--kind K] [--last N] | check-commit [files...] | selftest
   team.py conversations build | selftest
 """
 import argparse
@@ -702,6 +702,27 @@ BLOCKED_STAGED = re.compile(r"(^|/)(gateway/maps/|\.private(/|$)|\.env(\.|$)|set
 UNNAMED_SINCE = "2026-12-13T10:15:00+08:00"  # P165: commits made before this are not asked for
 
 
+_ONCE = None  # P191: what one records check already asked git; None outside a check, where nothing is kept
+
+
+def once(f):
+    """P191: within one records check, ask git each question once."""
+    @functools.wraps(f)
+    def g(*a):
+        if _ONCE is None:
+            return f(*a)
+        k = (f.__name__, *a)
+        if k not in _ONCE:
+            _ONCE[k] = f(*a)
+        return _ONCE[k]
+    return g
+
+
+@once
+def shown(repo, sha: str, *opts) -> str:
+    return run_git(repo, "show", *opts, sha)
+
+
 def unnamed_commit_problems(r: Path) -> list:
     """Owner, 2026-12-13 (P165): an unpushed code commit that no result file names stops a records commit."""
     named = set(re.findall(r"\b[0-9a-f]{7,40}\b", run_git(r, "grep", "--cached", "-h", "-I", "-E", "[0-9a-f]{7}", "--",
@@ -710,9 +731,9 @@ def unnamed_commit_problems(r: Path) -> list:
     for repo in repos(r):
         if not run_git(repo, "for-each-ref", "refs/remotes", check=False).strip():
             continue  # never pushed anywhere: every commit would count (P165)
-        for sha in run_git(repo, "rev-list", "--no-merges", f"--since={UNNAMED_SINCE}", "HEAD", "--not", "--remotes",
-                           check=False).split():
-            files = run_git(repo, "show", "--format=", "--name-only", sha, check=False).splitlines()
+        log = run_git(repo, "log", "--no-merges", "--no-show-signature", f"--since={UNNAMED_SINCE}", "--format=%x01%H",
+                      "--name-only", "HEAD", "--not", "--remotes", check=False)  # one call for every commit (P191)
+        for sha, *files in (block.splitlines() for block in log.split("\x01")[1:]):
             if all(f.startswith((".handoff/", "design/")) for f in files if f):
                 continue  # records and design papers are not code (P165)
             if not any(sha.startswith(n) for n in named):
@@ -748,9 +769,22 @@ def unnamed_commit_selftest() -> None:
         (r / ".handoff" / "t1" / "result-P1.md").write_text(f"COMMIT: {sha[:7]}\n", encoding="utf-8")
         subprocess.run(git + ["add", ".handoff"], check=True)
         assert unnamed_commit_problems(r) == [], "named in a staged result file"
+        (r / "x.txt").write_text("x\n", encoding="utf-8")
+        staged = run_git(r, "diff", "--cached", "--name-only")
+        assert "outside .handoff/: x.txt" in scratch_problems(r, ["x.txt"]), "an unstaged file is checked (P191)"
+        assert run_git(r, "diff", "--cached", "--name-only") == staged, "the real index is left alone"
 
 
 def commit_problems(r: Path) -> list:
+    global _ONCE
+    _ONCE = {}
+    try:
+        return staged_problems(r)
+    finally:
+        _ONCE = None
+
+
+def staged_problems(r: Path) -> list:
     """Problems in the staged change of a records commit: names outside .handoff/, blocked names, secret shapes."""
     git = ["git", "-C", str(r)]
     names = subprocess.run(git + ["diff", "--cached", "--name-only"], capture_output=True, text=True).stdout.splitlines()
@@ -883,6 +917,7 @@ def ledger_problems(line: str, known: set) -> list:
     return out
 
 
+@once
 def staged_text(r: Path, path: str) -> str:
     """The index copy of a file (the staged change, else HEAD), or the working file, or ""."""
     p = subprocess.run(["git", "-C", str(r), "show", f":{path}"], capture_output=True, text=True,
@@ -900,12 +935,14 @@ def field(text: str, name: str) -> str:
     return m.group(1) if m else ""
 
 
+@once
 def repos(r: Path) -> list:
     """The project, plus the `TEAM REPO CLONE:` named in its CLAUDE.md."""
     m = re.search(r"(?m)^\s*-?\s*TEAM REPO CLONE:\s*(.+?)\s*$", staged_text(r, "CLAUDE.md"))
     return [r] + ([Path(m.group(1))] if m else [])
 
 
+@once
 def commit_repo(r: Path, sha: str):
     """The repo that holds `sha`, of repos(r)."""
     for repo in repos(r):
@@ -935,7 +972,7 @@ def files_problems(r: Path, result: str, name: str) -> list:
         repo = commit_repo(r, sha)
         if repo is None:
             continue  # shortcut: a commit not on this machine is not checked; upgrade if records move between machines
-        for line in run_git(repo, "show", "--name-only", "--format=", sha).splitlines():
+        for line in shown(repo, sha, "--name-only", "--format=").splitlines():
             if line:
                 stat.setdefault(line, sha)
     if not stat or not files:
@@ -962,7 +999,7 @@ def prose_problems(r: Path, text: str, name: str) -> list:
         repo = commit_repo(r, sha)
         if repo is None:
             continue
-        for line in run_git(repo, "show", "--numstat", "--format=", sha).splitlines():
+        for line in shown(repo, sha, "--numstat", "--format=").splitlines():
             added, _, path = (line.split("\t") + ["", ""])[:3]
             if added.isdigit() and int(added) and PROSE_FILE.search(path):
                 return [f"GATEWAY 'not delegable' in {name} but {sha} adds rule or brief text ({path}): send "
@@ -984,7 +1021,7 @@ def unnamed_problems(r: Path, text: str, name: str) -> list:
         repo = commit_repo(r, sha)
         if repo is None:
             continue
-        for line in run_git(repo, "show", "--numstat", "--format=", sha).splitlines():
+        for line in shown(repo, sha, "--numstat", "--format=").splitlines():
             added, _, path = (line.split("\t") + ["", ""])[:3]
             if added.isdigit() and int(added) and RULE_FILE.search(path):
                 touched.setdefault(path, sha)
@@ -1029,9 +1066,9 @@ def late_problems(r: Path, text: str, name: str) -> list:
         if repo is None:
             continue
         paths = [p for a, _, p in ((line.split("\t") + ["", ""])[:3]
-                 for line in run_git(repo, "show", "--numstat", "--format=", sha).splitlines())
+                 for line in shown(repo, sha, "--numstat", "--format=").splitlines())
                  if a.isdigit() and int(a) and PROSE_FILE.search(p)]
-        when = int(run_git(repo, "show", "-s", "--format=%at", sha).strip() or 0)
+        when = int(shown(repo, sha, "-s", "--format=%at").strip() or 0)
         if paths and (last is None or when > last[0]):
             last = (when, sha, paths[0])
     if last is None:
@@ -1238,11 +1275,16 @@ def left_out_problems(r: Path) -> list:
     """Owner, 2026-12-08 (audit-166 W1): stop while the legal notes or a turn's browser-pass.md has uncommitted
     lines that name a commit already made."""
     out = []
+    specs = (".handoff/legal/notes.md", ":(glob).handoff/*/browser-pass.md")
+    known = set(run_git(r, "ls-files", "-z", "--", *specs).split("\0"))
+    changed = set(run_git(r, "diff", "--name-only", "-z", "--", *specs).split("\0"))
     for p in [r / ".handoff" / "legal" / "notes.md", *sorted(r.glob(".handoff/*/browser-pass.md"))]:
         if not p.is_file():
             continue
         rel = p.relative_to(r).as_posix()
-        if tracked(r, rel):
+        if rel in known:
+            if rel not in changed:
+                continue  # only a changed or untracked file can hold uncommitted lines (P191)
             diff = subprocess.run(["git", "-C", str(r), "diff", "-U0", "--", rel], capture_output=True, text=True,
                                   encoding="utf-8", errors="replace").stdout
             new = [x[1:] for x in diff.splitlines() if x.startswith("+") and not x.startswith("+++")]
@@ -1394,6 +1436,7 @@ def named_design_files(folder: str, text: str) -> list:
     return sorted(n if "/" in n else folder + n for n in names if not n.rsplit("/", 1)[-1].startswith("brief-audit-"))
 
 
+@once
 def tracked(r: Path, p: str) -> bool:
     return not subprocess.run(["git", "-C", str(r), "ls-files", "--error-unmatch", p], capture_output=True).returncode
 
@@ -1540,8 +1583,31 @@ def stop_line(probs: list) -> str:
     return "STOP: do not commit; tell the owner"
 
 
-def rec_check_commit(_a) -> None:
-    probs = commit_problems(root())
+def scratch_problems(r: Path, files: list) -> list:
+    """The check on `files` as they stand now, staged in a throwaway copy of the index; the real one is left alone
+    (P191)."""
+    import os
+    import shutil
+    import tempfile
+    old = os.environ.get("GIT_INDEX_FILE")
+    with tempfile.TemporaryDirectory() as tmp:
+        index, copy = r / run_git(r, "rev-parse", "--git-path", "index").strip(), Path(tmp) / "index"
+        if index.exists():
+            shutil.copy2(index, copy)
+        os.environ["GIT_INDEX_FILE"] = str(copy)
+        try:
+            run_git(r, "add", "--", *files)
+            return commit_problems(r)
+        finally:
+            if old is None:
+                del os.environ["GIT_INDEX_FILE"]
+            else:
+                os.environ["GIT_INDEX_FILE"] = old
+
+
+def rec_check_commit(a) -> None:
+    files = getattr(a, "files", None)
+    probs = scratch_problems(root(), files) if files else commit_problems(root())
     for x in probs:
         print(x)
     if probs:
@@ -2421,7 +2487,8 @@ def git_records_commit(a) -> None:
     if not files:
         raise SystemExit("no files given")
     run_git(r, "add", "--", *files)
-    if commit_problems(r):
+    probs = commit_problems(r)
+    if probs:
         # Records quote test values; a placeholder keeps the record and keeps any real value out of git.
         for n in filter(None, run_git(r, "diff", "--cached", "--name-only").splitlines()):
             f = r / n
@@ -2430,7 +2497,8 @@ def git_records_commit(a) -> None:
                 if c:
                     print(f"redacted {c} secret shape(s) in {n}")
                     run_git(r, "add", "--", n)
-    probs = commit_problems(r) + piece_problems(r, a.message)
+        probs = commit_problems(r)  # again only when the first run found something (P191)
+    probs += piece_problems(r, a.message)
     if probs:
         for x in probs:
             print(x)
@@ -2949,7 +3017,9 @@ def main() -> None:
     rf.add_argument("--kind", choices=RECORD_KINDS + ("checkpoint", "other"))
     rf.add_argument("--last", type=int, help="only the N newest turn folders")
     rf.set_defaults(fn=rec_find)
-    rc.add_parser("check-commit").set_defaults(fn=rec_check_commit)
+    c = rc.add_parser("check-commit")
+    c.add_argument("files", nargs="*")
+    c.set_defaults(fn=rec_check_commit)
     rc.add_parser("slips", help="count of slip: clauses per session and day (owner, P67)").set_defaults(fn=rec_slips)
     rc.add_parser("selftest").set_defaults(fn=rec_selftest)
 
