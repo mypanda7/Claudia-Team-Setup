@@ -612,6 +612,10 @@ work, messages the sub sessions directly with no relay through the Tech Lead, an
 Lead one `HEADS-UP:` line before it uses the Lead Developer or the QA Engineer. Product work stays with
 the AI Tech Lead. Without that line it is not started, and the setup is as above.
 
+**Project Manager** (P194). "AI Project Manager" (`project-manager`, `sessions/project-manager-session.md`)
+understands the requirements, creates the tasks and assigns them to any session, and does no development itself
+(owner, 2026-12-14, P194). It works inside this chain; setup does not start it (P194).
+
 A project may still keep a separate Tech Lead session (the owner chooses when `start-team` finds
 one); the rest of this section is about that case where it names the Tech Lead session. When this
 session is the Tech Lead, there is no relay, and triage, plan and audit are done here.

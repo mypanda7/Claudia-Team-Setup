@@ -65,6 +65,8 @@ impeccable, owasp-top10 and osint (P95). What is not merged stays with its compa
 | `designer` | the `search` and `retrieve` commands of its skill, run read-only, within its own query limit of 3 searches; never `legacy-scan` (P127) | modern-web-guidance |
 | main session | humanizer (owner-facing and customer-facing copy) | humanizer |
 
+The Project Manager session (`sessions/project-manager-session.md`) has no merged skill and borrows none (P194).
+
 ### Auditor specialists
 
 The setup brings no specialist agents since agent-skills was removed (P95). The auditor may ask for one the
