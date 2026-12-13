@@ -330,7 +330,8 @@ These add to the numbered steps above.
   project setup commit ("Setup in git") are the only commits a main session makes itself. Where `.handoff/` is not tracked, `team.py` keeps it in
   `.git/info/exclude` and there is no records commit.
 - **Step 12, clears.** The host re-sends a session's whole history with every message, so every
-  history stays near empty and context comes from the summary, checkpoints and records. The clear
+  history stays near empty and context comes from the summary, checkpoints and records. Clearing covers
+  every session: main sessions, sub sessions and their sub sessions (owner, 2026-12-14, P195). The clear
   tool takes `self` and acts when the turn ends, so say and write everything first. The host may ask
   the owner to approve a clear outside auto or bypass mode, and drops a `self` clear when the owner
   speaks first.
@@ -354,16 +355,16 @@ These add to the numbered steps above.
     1. Check that it holds nothing pending (the check before any clear, above), and also: no piece
        out, no FAIL awaiting a re-test, no Developer fix round open, and no owner question or
        approval it holds.
-    2. Something pending: send the task without clearing. Its Remote Control on (below): no clear and no
-       `RESET:`; send the task with the line `CLEAR: skipped Remote Control on` (P181). Nothing pending: run
+    2. Something pending: send the task without clearing. Nothing pending: run
        `team.py conversations build` (so its chat lands in the history files first), clear it, then
-       send the task. A session this one started: clear it with the clear tool. Any other: send `[startup-team:<its name>]` + `RESET: before new task from <own name>`,
+       send the task. A session this one started: clear it with the clear tool (Remote Control
+       below). Any other: send `[startup-team:<its name>]` + `RESET: before new task from <own name>`,
        wait until its turn has ended (a background command of about a minute, then `get_session`
        shows it not running; a message that arrives before its turn ends cancels its clear), then
        send the task.
   - The clear gate (`hooks/clear-gate.py`) enforces this: a message to a session in the registry is
     refused unless, since your last task message to it, you cleared it or sent it `RESET:`, or the
-    message has a line `CLEAR: skipped <what is pending>` naming real pending work, or `Remote Control on` (a notice, "none" or
+    message has a line `CLEAR: skipped <what is pending>` naming real pending work, or `Remote Control on, owner away` (P195; a notice, "none" or
     "not known" is refused: check with `get_session` and `RESET:` it). On a refusal, clear it or state the reason,
     then resend. Only the exact one-line `RESET: before new task|threshold from <name>` and `WAKE`
     pass on their own; messages to the main sessions (reports going up) are not gated. Off switch:
@@ -371,23 +372,45 @@ These add to the numbered steps above.
   - On `RESET: before new task from <name>` or `RESET: threshold from <name>` (never triaged, never
     a piece): first the check before any clear, above. Anything ongoing: skip the clear and say so
     in one line; the task is sent anyway (none follows a threshold `RESET:`), and no later
-    self-clear follows. Your Remote Control on: clear nothing and say so in one line (P181). Nothing ongoing:
-    write your checkpoint; then clear `self` as the turn's last call, replying nothing.
+    self-clear follows. Nothing ongoing: write your checkpoint; if your Remote Control is on, switch it
+    off first (Remote Control below); then clear `self` as the turn's last call, replying nothing.
   - Limit: a message the owner types into a main session cannot be preceded by a clear, so a main
     session is cleared only by the other main session: before it sends it a task, or past the
     Threshold with `RESET: threshold from <own name>`. Never while it is building, testing, in a
     fix round or holding live work.
-  - Remote Control: a session with Remote Control on is never cleared, and Remote Control is never
-    turned off or on for a clear (owner, 2026-12-13, P181, replacing the owner's 2026-12-01 Remote
-    Control marks). Before any clear, read the target's state with `get_session` (`self` for your
-    own). `remoteControlState` `off`: clear as usual. `on`: no clear and no `RESET:`, and it is not
-    a refused clear, so the owner is not told: a sender sends its task with the line
-    `CLEAR: skipped Remote Control on`, a session clearing itself at close just carries on, and a
-    `RESET:` target says so in one line. `connecting` or `unavailable`, or
-    `startedViaRemoteControl` true: a refused clear. A `REMOTE CONTROL: on again` line left in a
-    checkpoint is old: delete it without switching anything (P181).
-  - A clear call that is refused because a hook changed its input is repeated once with exactly the
-    input the refusal quotes; that is not a refused clear (P181).
+  - Remote Control (P195, replacing P181; no CLAUDE.md line is needed). A session whose Remote Control
+    is on is switched off, cleared, and switched back on after the clear (owner, 2026-12-14, P195). Off: it
+    stays off (owner, 2026-12-14, P195). The host refuses to clear a session while it is on, refuses to
+    switch it on until the cleared session has run a turn, and a clear cancels the timers that session
+    set, so it cannot wake itself (P195). Right before every clean-up (a clear, a `RESET:`, a clear at
+    close) read `remoteControlState` with `get_session` (`self` for your own), never from an old
+    checkpoint note (P195). `connecting` or `unavailable`, or `startedViaRemoteControl` true (its
+    switch is locked): a refused clear. `on`:
+    - Clearing `self` (at close or on `RESET:`): add `REMOTE CONTROL: on again (cleared <YYYY-MM-DD HH:MM>)`
+      to your checkpoint, switch Remote Control off and clear as the turn's last call (P195).
+    - On your first turn after a clear, whatever message started it (a task, `WAKE` or anything else),
+      when your checkpoint has that line, switch Remote Control on for `self` before anything else and
+      delete the line. A line with no time, or found on a later turn, is stale: delete it without
+      switching anything (P195).
+    - Clearing a session you started: switch its Remote Control off, clear it, send it the task, or
+      `[startup-team:<its name>]` + `WAKE` when no task follows, and switch it on once that turn has
+      ended, whether or not the clear went through; then check with `get_session` that it is on (P195).
+    - A `RESET:` with no task to follow (past the Threshold, or a clear the owner asked for) to a
+      session whose Remote Control was on: once its turn has ended, send it `WAKE`, so it runs a turn
+      and switches it back on (P195).
+    - A clear refused or dropped after you switched Remote Control off: switch it on again at once and
+      delete the line (P195).
+    - `WAKE` is never triaged, never a piece and needs no reply (P195).
+  - Waking a closed session can switch its Remote Control on by itself: note its state before you
+    wake it, and switch it off again if it was off (P195).
+  - Each switch may need the owner's approval in the app, and switching on may need them at the
+    computer. Never change a permission setting to avoid it. A declined or blocked switch or clear is
+    left, not retried, and the owner is told in one line (P195).
+  - Owner away from the computer: never switch off a session's Remote Control. Skip that session's
+    clear and tell the owner in one line; a task for it is sent with the line
+    `CLEAR: skipped Remote Control on, owner away` (P195).
+  - A Remote Control or clear call that is refused because a hook changed its input is repeated once
+    with exactly the input the refusal quotes; that is not a declined or refused one (P181).
   - A refused clear (pinned, queued work, owner declined, or Remote Control `connecting`, `unavailable` or locked): the target says so in its reply (or the
     sender sees it in the tool result), the task is sent anyway, and the main session tells the
     owner once, in one line, which session and why; never change those settings. Without a clear
@@ -427,7 +450,7 @@ Long histories are re-read on every turn, so sessions stay short and the detail 
   `list_events` cannot read the calling session itself). Past `CLEAR AT`, with `get_session`
   showing it not running and its checkpoint showing no open piece, question or approval, send it
   `[startup-team:<its name>]` + `RESET: threshold from <own name>`; it runs the `RESET:` flow
-  ("Step 12, clears") and the next message wakes it. Pending: skip it, say
+  ("Step 12, clears", Remote Control included) and the next message wakes it. Pending: skip it, say
   so in one line, and try again at the next task close.
 - **Pointer brief.** The message that starts a piece is the brief, under `[startup-team:<name>]`:
   the role, the brief path, the agent file path, the checkpoint path,
@@ -1149,8 +1172,8 @@ Flow, per change:
    (except itself) a short notice with `SendMessage`: first line `[startup-team:<name>]`, second
    line `RULE: <the rule in one line>`, so running sessions follow it before the plugin update
    reaches them; a `RULE:` notice is not a task, but it starts the target's turn, so the check-and-clear runs
-   before it like before a task (owner): idle targets get `RESET:` (or the clear tool) first, then the notice (Remote Control on: no clear and no `RESET:`, send it with the line
-   `CLEAR: skipped Remote Control on`, P181); `CLEAR: skipped` otherwise only with what is actually pending there, never "notice only" or "not known". A `RULE:` notice is never
+   before it like before a task (owner): idle targets get `RESET:` (or the clear tool) first, then the
+   notice; `CLEAR: skipped` only with what is actually pending there, never "notice only" or "not known". A `RULE:` notice is never
    triaged and never a piece; the receiver follows the rule from then on and replies nothing.
    A change that replaces an owner rule updates every place that states the old rule: the plugin's
    briefs, agents, hooks and skill, plus the project's memory note and its `MEMORY.md` index line (owner).

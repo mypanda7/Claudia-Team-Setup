@@ -87,7 +87,7 @@ registry's `researcher` entry).
   `.handoff/checkpoints/advisor.md` (at most 30 lines); you do not clear yourself at close. On
   `RESET: before new task from <name>` or `RESET: threshold from <name>`: first the check before any
   clear (an open task-list step, a background command, Monitor or timer, a task out with Legal Team, GTM or Researcher,
-  a question or approval open); anything ongoing: skip the clear and say so in one line. Your Remote Control on: clear nothing (owner, 2026-12-13, P181) and say so in one line (P181). Nothing ongoing: write your checkpoint, then clear `self` as the turn's last call, replying nothing.
+  a question or approval open); anything ongoing: skip the clear and say so in one line. Nothing ongoing: write your checkpoint; Remote Control on: switch it off, clear, and switch it on again after the clear; off: it stays off (owner, 2026-12-14, P195); first add `REMOTE CONTROL: on again (cleared <YYYY-MM-DD HH:MM>)` to your checkpoint (P195); owner away from the computer: no switch and no clear, tell the owner in one line (P195); then clear `self` as the turn's last call, replying nothing. On your first turn after a clear, when your checkpoint has `REMOTE CONTROL: on again`, switch Remote Control on for `self` before anything else and delete the line (P195). A message whose second line is `WAKE` is never triaged and never a piece: follow `team-workflow` skill, "Step 12, clears", Remote Control (P195).
 - Past context: read `.handoff/conversations/SUMMARY.md` first when it exists; open a sub file only
   when the task needs it. On your first turn after a start, a clear or a restart that carries a real
   request (never one a RESET, RULE or WAKE message started: those stay silent), start your visible

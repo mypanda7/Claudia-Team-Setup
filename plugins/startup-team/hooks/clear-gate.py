@@ -3,7 +3,7 @@
 PreToolUse on SendMessage / send_message / clear_session, PostToolUse on clear_session.
 - A message to a session in .handoff/team-sessions.json is allowed when, since the sender's last
   task message to it, the sender cleared it (clear_session) or sent it `RESET:`; or when the
-  message has a line `CLEAR: skipped <reason>` (something is pending there, or `Remote Control on`, P181). Otherwise it is
+  message has a line `CLEAR: skipped <reason>` (something is pending there, or `Remote Control on, owner away`, P195). Otherwise it is
   denied once with the steps, and the sender clears or states the reason and resends.
 - The exact one-line `RESET: before new task|threshold from <name>` and `WAKE` always pass. A `RULE:`
   notice is gated like a task (owner: clear before every message that starts a turn).
@@ -141,17 +141,16 @@ def decide(payload: dict):
     if state.get(sid) != "ready" and vague_skip(text):
         return (f"Clear gate: `CLEAR: skipped` must name what is pending in {name} (a piece out, a FAIL "
                 f"awaiting a re-test, an open question). A notice, or not knowing, is no reason: check it "
-                f"with get_session. Remote Control on -> resend with a first line `CLEAR: skipped Remote "
-                f"Control on`; idle with it off -> send `[startup-team:{name}] RESET: before new "
-                f"task from <your name>`, wait for its turn to end, then resend.")
+                f"with get_session; idle -> send `[startup-team:{name}] RESET: before new task from "
+                f"<your name>` (Remote Control on: it is switched off, cleared and on again, team-workflow "
+                f"Step 12), wait for its turn to end, then resend.")
     if state.get(sid) == "ready" or SKIPPED.search(text):
         state[sid] = f"used:{digest}:{int(time.time())}"
         save(path, state)
         return None
     return (f"Clear gate: {name} was not cleared since your last task message to it. If nothing is "
-            f"pending there and its Remote Control is on (get_session), never clear it: resend with a "
-            f"first line `CLEAR: skipped Remote Control on`. Nothing pending and it is off, clear "
-            f"it first (clear_session for a session you started; otherwise send "
+            f"pending there, clear it first, Remote Control on or off (on: switch it off, clear, on again "
+            f"after its next turn; team-workflow Step 12): clear_session for a session you started, otherwise send "
             f"`[startup-team:{name}] RESET: before new task from <your name>` and wait until its turn "
             f"has ended), then resend. If something is pending there, resend with a first line "
             f"`CLEAR: skipped <what is pending>`.")
@@ -190,7 +189,8 @@ def selftest() -> None:
         assert call("SendMessage", to="local_adv", message="[startup-team:advisor] legal answer done") is None, "advisor is a main session (P45)"
         assert call("SendMessage", to="local_legal", message="[startup-team:legal] LEGAL: terms check") is not None, "legal task gated until cleared (P45)"
         for bad in ("x", "CLEAR: skipped none\nx"):
-            assert "skipped Remote Control on" in call("SendMessage", to="local_qa", message=bad)
+            said = call("SendMessage", to="local_qa", message=bad)
+            assert "on again" in said and "skipped Remote Control" not in said, "denial: off, clear, on again (P195)"
         assert call("SendMessage", to="", message="x") is None, "empty target passes"
         assert call("SendMessage", to="local_qa", message="RESET: now build Y\nmore") is not None, "smuggled RESET"
         assert call("SendMessage", to="local_qa", message="WAKEUP do Z") is not None, "smuggled WAKE"
@@ -203,7 +203,7 @@ def selftest() -> None:
         assert vague_skip("CLEAR: skipped rule notice only (not a new task); pending work is not known")
         assert call("SendMessage", to="local_abc", message="second task") is not None, "used up"
         assert call("SendMessage", to="local_abc", message="CLEAR: skipped piece P3 out\ntask") is None, "stated skip passes"
-        assert call("SendMessage", to="local_abc", message="[startup-team:designer]\nCLEAR: skipped Remote Control on\ntask") is None, "Remote Control on passes (P181)"
+        assert call("SendMessage", to="local_abc", message="[startup-team:designer]\nCLEAR: skipped Remote Control on, owner away\ntask") is None, "owner away skip passes (P195)"
         assert call("SendMessage", to="local_abc", message="CLEAR: skipped\ntask") is not None, "empty reason denied"
         assert call(CLEAR_TOOL, session_id="local_abc") is None
         assert call("mcp__ccd_session_mgmt__send_message", session_id="local_abc", message="t") is not None, "Pre clear only"
