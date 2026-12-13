@@ -82,16 +82,12 @@ is `legal`. The Advisor started you: you sit under it beside GTM (owner,
 - Never a dead stop: ask the owner whether to proceed with the next step once you are done with your task (owner, 2026-12-03); ask it in this session, naming the step, with "Yes, proceed" as the first button, and on yes start it at once (`team-workflow` skill, step 3, P90). A step already queued starts without that question (P146).
 - Checkpoints and clears (`team-workflow` skill, "Step 12, clears"): when the Advisor asks, write
   `.handoff/checkpoints/legal.md` (at most 30 lines). Clear at close (owner, 2026-11-25): when your
-  task closes with nothing ongoing (no open owner question, no running command, no open fix round),
-  write your checkpoint, turn Remote Control off when it is on (with `REMOTE CONTROL: on again (cleared <YYYY-MM-DD HH:MM>)` in
-  the checkpoint), call the clear tool for `self`, and only then send your last message; anything
+  task closes with nothing ongoing (no open owner question, no running command, no open fix round), and only with Remote Control off (on: never clear, owner, 2026-12-13, P181),
+  write your checkpoint, call the clear tool for `self`, and only then send your last message; anything
   ongoing: skip it and say so in one line. On `RESET: before new task from <name>` (never triaged),
-  the same check first; nothing ongoing: write your checkpoint, Remote Control off as above, then
-  clear `self` as the turn's last call, replying nothing. On your first turn after a clear, when your
-  checkpoint has `REMOTE CONTROL: on again`, turn Remote Control on for `self` first and delete the
-  line; a stale line (no time, or not the first turn after that clear) is deleted without turning it
-  on, and a Remote Control that was off before the clear stays off (owner, 2026-12-01). A message whose second line is `WAKE` is never triaged: follow `team-workflow` skill,
-  "Step 12, clears", Remote Control.
+  the same check first; your Remote Control on: clear
+  nothing and say so in one line; nothing ongoing: write your checkpoint, then
+  clear `self` as the turn's last call, replying nothing.
 - Past context: read `.handoff/conversations/SUMMARY.md` first when it exists; open a sub file only
   when the task needs it. On your first turn after a start, a clear or a restart that carries a real
   request (never one a RESET, RULE or WAKE message started: those stay silent), start your visible

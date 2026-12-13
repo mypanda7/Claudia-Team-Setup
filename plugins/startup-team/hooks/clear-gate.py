@@ -198,6 +198,7 @@ def selftest() -> None:
         assert vague_skip("CLEAR: skipped rule notice only (not a new task); pending work is not known")
         assert call("SendMessage", to="local_abc", message="second task") is not None, "used up"
         assert call("SendMessage", to="local_abc", message="CLEAR: skipped piece P3 out\ntask") is None, "stated skip passes"
+        assert call("SendMessage", to="local_abc", message="[startup-team:designer]\nCLEAR: skipped Remote Control on\ntask") is None, "Remote Control on passes (P181)"
         assert call("SendMessage", to="local_abc", message="CLEAR: skipped\ntask") is not None, "empty reason denied"
         assert call(CLEAR_TOOL, session_id="local_abc") is None
         assert call("mcp__ccd_session_mgmt__send_message", session_id="local_abc", message="t") is not None, "Pre clear only"

@@ -16,8 +16,8 @@ Case A also starts "AI Advisory Committee" (owner, 2026-12-13, P175), short name
 it), whose sub sessions are "Legal Team" (owner, 2026-11-30), "GTM" (owner, 2026-12-08) and "Researcher"
 (owner, 2026-12-13, P175): the Advisor starts all three under itself, and no other session ever starts them.
 Team lines the project's CLAUDE.md may hold, each the owner's standing yes (`team-workflow` skill):
-`TEAM REPO CLONE: <path>`, `Setup changes: automatic, straight to main`, `Remote Control clears:
-allowed`, `Setup repair: allowed` ("Setup repair"), `Sub sessions: bypass` (step 13),
+`TEAM REPO CLONE: <path>`, `Setup changes: automatic, straight to main`, `Setup repair: allowed` ("Setup repair"),
+`Sub sessions: bypass` (step 13),
 `Developer platforms: <names>` (which developers the Lead Developer starts, P154) and the
 optional `Pushes: only on the owner's command` (DevOps holds every push for the owner's own word).
 
@@ -244,17 +244,15 @@ dismissed state, so the step waits for the click (or a typed reply).
     if no dialog can be shown). Dialog or text, your message lists the numbered choices. On my yes, typed in this session: add the line `Sub sessions:
     bypass` to the project's CLAUDE.md, then switch every sub session in the registry to
     `bypassPermissions`. Main sessions (AI Tech Lead, Advisor, AI Team Optimization) keep their mode; any
-    change there asks me first, every time. Why: auto mode cannot pass the Remote Control switch
-    before a clear, so each pre-task clear would otherwise wait for my click.
+    change there asks me first, every time.
 Standing permissions (owner, 2026-12-13: all our rules are implemented upon installation). Same step,
-    skipped when the project's CLAUDE.md already has both lines (P168). Ask
-    me once (P168): "May the team do two things without asking each time: clear its own sessions (Remote
-    Control off, clear, on again), and recreate a missing piece of the team setup from its last
-    approved version?" (the question dialog, options "Allow both (Recommended)" = 1 and "Not now" = 0;
-    as text ending "1 = yes (recommended), 0 = no." only if no dialog can be shown). Only a yes I give
-    adds the lines `Remote Control clears: allowed` and `Setup repair: allowed` to the project's
-    CLAUDE.md; a dismissed dialog adds nothing, an exception to "dismissed counts as yes" because these are
-    permissions (P168).
+    skipped when the project's CLAUDE.md already has the line `Setup repair: allowed` (P168). Ask
+    me once (P168): "May the team recreate a missing piece of the team setup from its last approved
+    version without asking each time?" (the question dialog, options "Allow (Recommended)" = 1 and
+    "Not now" = 0; as text ending "1 = yes (recommended), 0 = no." only if no dialog can be shown).
+    Only a yes I give adds the line `Setup repair: allowed` to the project's CLAUDE.md; a dismissed
+    dialog adds nothing, an exception to "dismissed counts as yes" because this is a permission
+    (P168).
 14. Early compress (skipped on an on-demand start, except for adding the Sonnet window: P147). When the project's `.claude/settings.json` or
     `.claude/settings.local.json` already has `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` under `env`, skip
     this step, except that where its value is "30" and no Sonnet window is set yet you still add the one
