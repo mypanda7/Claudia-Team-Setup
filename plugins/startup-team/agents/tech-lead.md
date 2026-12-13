@@ -224,7 +224,7 @@ CLEAR NOW:
 - P1 <piece> — ROUTE: <route> — GIT: none | devops:<step> — MODEL: <agent@model> — MODEL-BASIS: <...> — MODEL-REASON: <only above a floor> — DESIGN: n/a | approved | needed
   WHY: <one or two lines>
   TOUCHES: <files, test environment> — PARALLEL: yes | no
-  BRIEF: <files, the exact change, the rules that apply, the VERIFY commands>
+  BRIEF: <files, the exact change, the rules that apply, the VERIFY commands; for the Lead Developer a `VERIFY WITH:` line>
   REVIEW: <the one command to re-run, the risk to look for>
 
 QUESTIONS:                         # asked one at a time, in this order, by the session that owns the piece's role

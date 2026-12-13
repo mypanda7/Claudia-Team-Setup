@@ -197,7 +197,7 @@ These add to the numbered steps above.
   owner's 1 on the plan. The executor's brief names the plan's path.
 - **Step 6, build.** Run pieces in the block's order; pieces marked `PARALLEL: yes` whose TOUCHES
   share nothing may run side by side when they do not write source. The brief carries OWNER,
-  FILES and CHANGE, READ FIRST, READ ONLY IF NEEDED, STATE YOU BUILD ON, RULES, VERIFY and COMMIT,
+  FILES and CHANGE, READ FIRST, READ ONLY IF NEEDED, STATE YOU BUILD ON, RULES, VERIFY and COMMIT (for the Lead Developer also `VERIFY WITH:`),
   plus the path of the project's preflight sheet when it has one. Decide a piece's tests with the
   `feature-tests` skill. To prove a branch before its pull request, use `dev-feature-test`.
   A video piece goes to the `video` agent.

@@ -328,6 +328,7 @@ Every BRIEF carries, in this order: the owner's words; MODEL; READ FIRST (the on
 section); STATE YOU BUILD ON (facts as facts: signatures, payload keys, the start commit, never
 "read the earlier result"); BUILD; INVARIANTS; VERIFY; RESULT file; READ ONLY IF NEEDED; budget in
 tool calls; the memory digest, trimmed to the lines the task's words touch.
+- Every brief sent to the Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188).
 - VERIFY is the narrow run (the changed tests or modules). The full suite runs once, on the piece
   you mark "LAST PIECE OF THE FEATURE: full run". Add the project's notes or docs check when the
   piece edits notes and CLAUDE.md names one.
@@ -400,7 +401,7 @@ CLEAR NOW:
 - P1 <piece> — ROUTE: <route> — GIT: none | devops:<step> — MODEL: <agent@model> — MODEL-BASIS: <...> — MODEL-REASON: <only above a floor> — DESIGN: n/a | approved | needed
   WHY: <one or two lines>
   TOUCHES: <files, test environment> — PARALLEL: yes | no
-  BRIEF: <files, the exact change, the rules that apply, the VERIFY commands>
+  BRIEF: <files, the exact change, the rules that apply, the VERIFY commands; for the Lead Developer a `VERIFY WITH:` line>
   REVIEW: <the one command to re-run, the risk to look for>
 
 QUESTIONS:                         # asked one at a time, in this order

@@ -52,7 +52,8 @@ green, run the targeted check, ship through `devops`, then run the whole suite.
   restore from a copy of real data. Each is asked for, never incidental.
 - **Batch.** Wait until the branch is ready and run once. While a long run is in flight, do not
   start another for something that can wait; say what is waiting.
-- **Do not repeat a green.** The same code that passed needs no second run.
+- **Do not repeat a green.** The same code that passed needs no second run,
+  except that another role's run never counts for QA on a case the brief names (owner, 2026-12-13, P186).
 - **A budget is a limit, not a hint.** If the environment meters CPU or caps runs per day, a
   refusal is BLOCKED, not red. Stop. Overrides are the owner's call, not yours.
 - Check the machine before a heavy run (memory, load). A starved machine produces false reds.
