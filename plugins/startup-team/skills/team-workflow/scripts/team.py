@@ -22,6 +22,7 @@ Usage:
   team.py conversations build | selftest
 """
 import argparse
+import collections
 import datetime
 import functools
 import json
@@ -859,7 +860,11 @@ def onefile_selftest() -> None:
         for row, kw in (("| 1 | piece P1 | QA open |", {"qa": "QA: FAIL\nQA: PASS\n", "audit": "VERDICT: FAIL\n"}),
                         ("| 1 | piece P1 | QA open |", {"qa": f"QA: FAIL\nRE-TEST {sha}: PASS\n", "audit": "VERDICT: FAIL\n"}),
                         ("| 1 | piece P1 | audit open |", {"qa": "QA: FAIL\n", "audit": "VERDICT: FAIL\nVERDICT: PASS\n"}),
-                        ("| 1 | audit-P1 open |", {"qa": "QA: FAIL\n", "audit": "VERDICT: FAIL\nVERDICT: PASS\n"})):
+                        ("| 1 | audit-P1 open |", {"qa": "QA: FAIL\n", "audit": "VERDICT: FAIL\nVERDICT: PASS\n"}),
+                        # a verdict changed in place, or the same one written again (qa-P197 B3)
+                        ("| 1 | piece P1 | QA open |", {"qa": "QA: PASS\n", "audit": "VERDICT: FAIL\n"}),
+                        ("| 1 | piece P1 | audit open |", {"qa": "QA: FAIL\n", "audit": "VERDICT: PASS\n"}),
+                        ("| 1 | piece P1 | QA open |", {"qa": "QA: FAIL\nQA: FAIL\n", "audit": "VERDICT: FAIL\n"})):
             board.write_text(row + "\n", encoding="utf-8")
             g("add", "-f", ".handoff/t1/tasks.md")
             got = [x for x in write(**kw) if "still shows it open" in x]
@@ -1100,9 +1105,13 @@ def board_open_problems(r: Path, diff: str) -> list:
         new, old = sections(staged_text(r, n)), sections(run_git(r, "show", f"HEAD:{n}", check=False))
         found += [(n, folder, "result", piece)] if new["Result"] and not old["Result"] else []
         # a second QA round or verdict counts as the first did, as a combined result file's would (qa-P197 B1)
-        if (new["QA"] and not old["QA"]) or len(QA_VERDICT.findall(new["QA"])) > len(QA_VERDICT.findall(old["QA"])):
+        # a verdict line added or changed in place counts, not only one more of them (qa-P197 B3)
+        def fresh(rx, name):
+            lines = [collections.Counter(x.strip() for x in part[name].splitlines() if rx.match(x)) for part in (new, old)]
+            return lines[0] - lines[1]
+        if (new["QA"] and not old["QA"]) or fresh(QA_VERDICT, "QA"):
             found.append((n, folder, "qa", piece))
-        if len(VERDICT_LINE.findall(new["Audit"])) > len(VERDICT_LINE.findall(old["Audit"])):
+        if fresh(VERDICT_LINE, "Audit"):
             found += [(n, folder, "audit", piece), (n, folder, "audit", f"audit-{piece}")]
     for n, folder, kind, name in dict.fromkeys(found):
         piece = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])")
