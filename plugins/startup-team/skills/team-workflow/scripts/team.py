@@ -1766,8 +1766,9 @@ CODE_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:(?:\s+|(?<=[,;)\]}]))(?:#.*|//.*|/\*
 FILE_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:\s+#.*)?\s*$)"
 # In program source a literal ends at its closing mark, so more fields may follow it on the line (qa-P196 B4).
 # After the literal and its closing marks only nothing, a comment or another "name:" / "name =" field may follow, so a
-# value written after the comma or bracket still stops (qa-P196 B6).
-LITERAL_END_IN_CODE = (r"(?=(?:\s*[,;)\]}])*(?:\s*$|(?:\s+|(?<=[,;)\]}]))(?:#|//|/\*)"
+# value written after the comma or bracket still stops (qa-P196 B6). A "/*" comment is no such tail: it can close
+# on the line with a value after it (qa-P196 B7).
+LITERAL_END_IN_CODE = (r"(?=(?:\s*[,;)\]}])*(?:\s*$|(?:\s+|(?<=[,;)\]}]))(?:#|//)"
                        r"|(?<=[,;)\]}])\s*[\w$]+\s*[:=](?!=)))")
 LITERAL = r"""(?=(?:true|false|True|False|null|None|undefined|''|""){})"""
 LITERAL_IN_CODE = re.compile(ASSIGN_START + KEY_SEP + LITERAL.format(LITERAL_END_IN_CODE))
@@ -3165,6 +3166,8 @@ def git_selftest() -> None:
         for path, ok in (("a.py", f"{kw} = None, other = 1"), ("a.ts", f"  {kw}: null }}, // off"),
                          ("a.ts", f"  has{kw.title()}: false, items: [], accepted: true, lastId: null,")):
             assert not shaped_secret("+" + ok, path), ("qa-P196 B6: nothing, a comment or a field may follow", path, ok)
+        for path, bad in (("a.ts", f"  {kw}: false, /* old */ '{typed}',"), ("a.ts", f"  {kw}: false, /* off */")):
+            assert shaped_secret("+" + bad, path), ("qa-P196 B7: a /* comment after the literal stops", path, bad)
         # P124: in test files and task notes a made-up value passes; key formats and settings values still stop
         note = ".handoff/20260101-000000-a/result-P1.md"
         fake, real, inurl, quoted = f"{kw}: 'zq-made-up-1',", "zq-real-9x7", "zq-url-pw-3", "zq-php-pw-5"
