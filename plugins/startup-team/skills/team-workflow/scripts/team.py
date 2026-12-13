@@ -1199,8 +1199,12 @@ def left_out_problems(r: Path) -> list:
 
 # P173: the added lines of a browser-pass.md say which screenshots were looked at, or why none
 # The value starts with a backticked name or id (any form), or `none looked at` and a reason (P173).
+# A backticked value with no letter or digit, or one that opens with a word for "nothing", is not a name.
+# shortcut: a fixed word list, so another word for "nothing" in backticks still passes; add it here when one shows up.
+NOT_A_NAME = r"(?:none|nothing|nil|null|no|not|never|nope|n/?a|tbd|todo|skipped|unchecked|unknown|did|didn'?t|0+)"
 SCREENSHOTS_SEEN = re.compile(
-    r"^\s*(?:-\s+)?SCREENSHOTS:\s*(?:none looked at\s*[:;,(\u2014\u2013-]\s*\w|`[^`<>]+`)", re.I)
+    r"^\s*(?:-\s+)?SCREENSHOTS:\s*(?:`?none looked at`?\s*[:;,(\u2014\u2013-]\s*\w"
+    r"|`(?!\s*" + NOT_A_NAME + r"(?:\s|[^\w`]*`))[^`<>]*[^\W_][^`<>]*`)", re.I)
 
 
 def screenshot_problems(diff: str) -> list:
@@ -1224,6 +1228,13 @@ def screenshot_selftest() -> None:
                  "`1795572355370`", "`ss_12`", "`a1b2c`", "`home.svg`", "`home.png`"):
         assert screenshot_problems(diff(f"SCREENSHOTS: {good}")) == [], good
         assert screenshot_problems(diff(f"- SCREENSHOTS: {good}")) == [], good
+    for good in ("`no.png`", "`none.png`", "`notes-768.png`", "`not_seen.png`", "`007abc`", "`Screen 2 at 10.14.png`",
+                 "`none looked at`: measured only", "`none looked at: measured only`"):
+        assert screenshot_problems(diff(f"SCREENSHOTS: {good}")) == [], good
+    for bad in ("`none looked at`", "`none`", "`None.`", "`n/a`", "`N/A`", "`nothing`", "`-`", "``", "` `", "`...`", "`_`",
+                "`nil`", "`0`", "`TBD`", "`skipped`", "`not looked at`", "`no screenshot file`", "`did not look`",
+                "`none looked at`:", "`none`, `home.png`"):
+        assert len(screenshot_problems(diff(f"SCREENSHOTS: {bad}"))) == 1, bad
     assert len(screenshot_problems(diff("Seen: 768 light"))) == 1
     for bad in ("", "none", "none.", "none looked at:", "none looked at: <why>", "none looked at yet", "nothing", "nil",
                 "-", "0", "nope", "never looked", "did not look", "skipped", "unchecked", "TBD", "n/a", "not applicable",
