@@ -1170,26 +1170,34 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     """A bug fix needs proof its test failed without it (owner, 2026-12-12, P149). A result is blocked when a commit
     adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
     proof is a RED_PROOF line naming the commit (P178).
-    The commits are every id on every FIX and COMMIT line, wrapped lines included. An id after "on top of" is a base
-    and is not asked, only when every mention of it is one and it is an ancestor of another commit named there: that
-    hides no more than leaving the id out does (P178)."""
+    The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
+    in the file whose commit is on no remote (P178). An id after "on top of" is a base and is not asked, only when
+    every mention of it is one (of a pushed commit: every mention on those lines) and it is an ancestor of another
+    commit named: that hides no more than leaving the id out does (P178)."""
     reds = red_values(text)
     if not reds:  # with no FIX line the caller already reports the missing line (P178)
         return [f"no proof for the fix in {n}: it has a FIX line and no RED WITHOUT FIX line; write {PROOF_FORM}, "
                 f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>"] if fix else []
     proven = {m.group(1)[:7] for label, v in reds if not label.strip() and (m := RED_PROOF.fullmatch(v))}
-    named = " ".join(v for _, v in red_values(text, ID_HEAD)).lower()  # git reads an upper-case id too
-    ids = [s[:7] for s in re.findall(r"\b[0-9a-f]{7,40}\b", named)]
-    bases = [s[:7] for s in BASE.findall(named)]
-    found = {s: commit_repo(r, s) for s in ids}
+    def mentions(s: str) -> list:  # (ids, bases) in s; git reads an upper-case id too (P178)
+        s = s.lower()
+        return [[x[:7] for x in re.findall(p, s)] for p in (r"\b[0-9a-f]{7,40}\b", BASE)]
+
+    lined = mentions(" ".join(v for _, v in red_values(text, ID_HEAD)))
+    every = mentions(text)
+    found = {s: commit_repo(r, s) for s in every[0]}
     out = []
     for sha, repo in found.items():
         if not repo or sha in proven:
             continue
+        pushed = run_git(repo, "branch", "-r", "--contains", sha, check=False).strip()
+        if pushed and sha not in lined[0]:
+            continue  # prose about an older commit (P178)
+        ids, bases = lined if pushed else every
         if ids.count(sha) == bases.count(sha) and any(
                 o not in bases and found[o] == repo and subprocess.run(
                     ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, o], capture_output=True).returncode == 0
-                for o in ids):
+                for o in found):
             continue
         diff = subprocess.run(["git", "-C", str(repo), "show", "--format=", "-U0", sha, "--", ".",
                                ":(exclude)*.md"],
@@ -1873,7 +1881,7 @@ def rec_git_selftest() -> None:
                               (f"COMMIT: team {tests}.\n- FIX: {more} answers B1.\n{ok}", True),
                               (f"COMMIT: team {more} (on top of {tests}).\nFIX: {more} answers B1.\n{okm}", False),
                               (f"COMMIT: team {more}\n  (on top of origin/main {tests}).\n{okm}", False),
-                              (f"COMMIT: team {tests} (on top of {more}).\n{ok}", True),  # not under it: no base
+                              (f"COMMIT: team {tests} (on top of {more}).\n{ok}", True),  # not under it: no base (P178)
                               (f"COMMIT: team {more} (on top of {tests}).\nFIX: {tests} answers B1.\n{okm}", True),
                               (f"COMMIT: team {more} (on top of {more} {tests}).\n{okm}", True),
                               (f"COMMIT: team (on top of {tests}).\n{na}", True),
@@ -1883,6 +1891,18 @@ def rec_git_selftest() -> None:
             assert bool(got) == refused, (body, got)
         got = red_line_problems(r, n, f"COMMIT: team {tests}.\n{ok}Ran on Windows.\n")
         assert any("Ran on Windows" in x and "blank line" in x for x in got), got
+        # QA B16, B17 (P178): a commit not on a remote yet counts wherever it is written; a pushed one on FIX and COMMIT lines.
+        loose = (f"COMMIT:\n\n- {more} add the check\n{ok}", f"COMMIT: team {tests}.\nFIX: answers QA.\n\n  - B1: fixed in {more}\n{ok}",
+                 f'Commit {more} "Row 1: x".\n{ok}', f"COMMIT: team {tests}.\nFix for {more}: the check.\n{ok}",
+                 f"COMMIT: team {tests}.\n{ok}\nDEVIATION: see {more}.\n")
+        for body in loose:
+            assert any("no proof for the" in x for x in red_line_problems(r, n, body)), body
+        subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+        for body, refused in ((loose[-1], False), (f"COMMIT: team {more}.\n{ok}", True),
+                              (f"COMMIT: team {more} (on top of {tests}).\n{okm}\nDEVIATION: built on {tests}.\n", False)):
+            got = [x for x in red_line_problems(r, n, body) if "no proof for the" in x]
+            assert bool(got) == refused, (body, got)
+        subprocess.run(git + ["update-ref", "-d", "refs/remotes/origin/main"], check=True)
         (t / "result-P1.md").write_text(f"COMMIT: team {tests}.\nFIX: {sha2}.\n", encoding="utf-8")  # wired into the commit check
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
         assert any("no proof for the" in x for x in commit_problems(r))
