@@ -4,7 +4,7 @@ PreToolUse on SendMessage / send_message / clear_session, PostToolUse on clear_s
 - A message to a session in .handoff/team-sessions.json is allowed when, since the sender's last
   task message to it, the sender cleared it (clear_session) or sent it `RESET:`; or when the
   message has a line `CLEAR: skipped <reason>` (something is pending there, or `Remote Control on, owner away`, P195; a reason naming Remote Control passes only
-  as that form, alone, qa-P195 B4). Otherwise it is
+  as that form, alone, qa-P195 B4; one with the word `remote` or `RC` in it is taken as naming it, qa-P195 B6). Otherwise it is
   denied once with the steps, and the sender clears or states the reason and resends.
 - The exact one-line `RESET: before new task|threshold from <name>` and `WAKE` always pass. A `RULE:`
   notice is gated like a task (owner: clear before every message that starts a turn).
@@ -39,9 +39,10 @@ SKIP_LINE = re.compile(r"(?im)^\s*CLEAR: skipped\b([^\n]*)$")
 
 
 # Remote Control is a reason only with the owner away (P195): "Remote Control on" alone is the replaced habit (P181).
-REMOTE = re.compile(r"(?i)\bremote control\b")
+# Any spelling counts: the word `remote`, or `RC` (qa-P195 B6).
+REMOTE = re.compile(r"(?i)remote|\br[\W_]*c\b")
 # A reason naming Remote Control is that one form, whole, and nothing else (qa-P195 B4).
-AWAY = re.compile(r"(?i)[ \t]*remote control on, owner away[ \t.\r]*")
+AWAY = re.compile(r"[ \t]*Remote Control on, owner away[ \t.\r]*")
 
 
 def vague_skip(text: str) -> bool:
@@ -224,6 +225,10 @@ def selftest() -> None:
                     "Remote Control on and piece P3 out", "Remote Control on, owner away (P181)"):
             assert vague_skip("CLEAR: skipped " + bad), ("only the whole owner-away form names Remote Control (qa-P195 B4)", bad)
         assert not vague_skip("CLEAR: skipped Remote Control on, owner away"), "the one form passes (qa-P195 B4)"
+        for bad in ("Remote-Control on", "Remote  Control on (P181)", "RemoteControl on (P181)", "RC on (P181)",
+                    "R.C. on, piece P3 out", "remote ctrl on (P181)", "Remote  Control on, owner away"):
+            assert vague_skip("CLEAR: skipped " + bad), ("any spelling of Remote Control is refused (qa-P195 B6)", bad)
+        assert not vague_skip("CLEAR: skipped piece P3 out, source review open"), "rc inside a word is no Remote Control (qa-P195 B6)"
         assert call(CLEAR_TOOL, session_id="local_abc") is None
         assert call("mcp__ccd_session_mgmt__send_message", session_id="local_abc", message="t") is not None, "Pre clear only"
         call(CLEAR_TOOL, event="PostToolUse", session_id="local_abc")
