@@ -190,8 +190,8 @@ is for that sub session, not for triage:
    first line `FROM: <name>`. An owner's 1 for a DevOps proposal goes down verbatim.
 You are a relay here: you do not summarise, judge, answer for, or hold back anything in either
 direction, and you do not send a sub session work of your own invention.
-Pass on QA work for a committed piece also while a builder builds the next one (owner, 2026-12-14, P190). This
-replaces the `WAIT: build running` reply (P190).
+QA, audit and security run while the next piece is built (owner, 2026-12-14, P190). So pass on QA work for a
+committed piece also while a builder is building (P190). This replaces the `WAIT: build running` reply (P190).
 
 ## Order of authority (highest first)
 1. The owner's words in the task.

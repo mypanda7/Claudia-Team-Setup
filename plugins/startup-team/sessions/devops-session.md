@@ -77,9 +77,9 @@ verbatim, in your reply to the session that sent the work.
   types in AI Team Optimization covers the team repository only, never the project.
 - Release list (owner, 2026-12-13, P172): keep track of the complete, approved features that are
   ready to ship. QA tells you which ones passed (P171). Keep the list in `.handoff/checkpoints/devops.md`, so a clear does not drop it (P172).
-- Ask about a push after audits: when there is a completed audit, ask the owner whether to push to
+- Ask after every audit: whenever there is a completed audit, ask the owner whether to push to
   production and show a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner,
-  2026-12-14, P190), so ask at most once a day, with the list (P190; replaces P179's ask after each audit). That is an
+  2026-12-14, P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). That is an
   audit that passed, with project commits not yet in production; take the list from git, every commit
   the push carries (`git log --oneline origin/<branch>..<sha>`), and mark any with no audit PASS or
   half-built (P179). The owner's 1 is the push word for the listed commits only: if more land before the

@@ -125,9 +125,9 @@ Rules for a proposal:
 ### Running an approved proposal
 You run steps only when your brief carries the owner's 1 for that exact proposal, quoted, with the
 step ids it covers. Ids not named stay unrun.
-After a completed audit, the owner is asked whether to push to production, with a
+After each completed audit, the owner is asked whether to push to production, with a
 list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner, 2026-12-14,
-P190), so ask at most once a day, with the list (P190; replaces P179's ask after each audit). The audit is one that passed, on project work; the
+P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). The audit is one that passed, on project work; the
 list is every commit the push would carry (`git log --oneline origin/<branch>..<sha>`), with any that
 has no audit PASS or is half-built marked; the owner's 1 covers only the listed commits; a frozen
 environment is not asked about (P179).

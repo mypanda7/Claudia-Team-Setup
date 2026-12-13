@@ -106,6 +106,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   differently. Style, extra hardening and "nearby" issues are out of scope.
 - FAIL only for real product problems; a paperwork slip is fixed on the spot (owner, 2026-12-14, P190). It is no
   FAIL: list it under `PAPERWORK`, and the main session corrects the record at once, with no second audit (P190).
+  That is a record correction, not a task or a piece (P190).
   A paperwork slip is a wrong, missing or badly formed line in a turn record, where what it records was done and
   you can check that yourself; nothing in code, rule text or docs is one (P190). Handled as before: a broken
   promise (P79), a security or secret finding, anything the owner did not say inside an owner mark, a missing QA
@@ -138,7 +139,9 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
 ## Decisions and deviations
 - Every owner answer, green light and refusal shows in the output. Nothing the owner declined was
   built. Nothing the tech lead marked blocked was built on an assumption, and no piece was built
-  while a question, design or plan it depended on was still open.
+  while a question, design or plan it depended on was still open. A small choice that went ahead after its 15
+  minutes, recorded on the choices sheet (`team-workflow` skill, step 3), is neither of those: list it under PENDING
+  until the owner answers (P190).
 - When a design brief or plan exists, compare the build against it yourself. A deviation you find
   that the result file does not list, or lists as "not asked" for something the owner would see,
   is a FAIL item.

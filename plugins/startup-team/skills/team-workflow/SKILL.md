@@ -94,13 +94,13 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    question at a time (P146). No question uses the question dialog while another task can go on, whatever another
    line says; a background `sleep 900` times the 15 minutes (P146). Only the stopped task waits: nothing is
    guessed (a small choice's go-ahead aside, next, P190), and what needs the owner's 1 still waits for it (P123).
-   Decision sheet: one decision sheet per piece (owner, 2026-12-14, P190). A piece's open choices are put
+   One decision sheet per piece (owner, 2026-12-14, P190). A piece's open choices are put
    together in one place and asked one at a time, as above (P190). That place is `choices-<piece>.md` in the turn
    folder: each session adds its own there and still asks only its own, in its own session; the sheet never
    carries a question to another session (P190).
-   Small choices: a small choice goes ahead on the recommendation after 15 minutes without an answer (owner,
-   2026-12-14, P190). Never on a timer: design approvals, pushes, deploys, deletions and security still wait for
-   the owner (owner, 2026-12-14, P190). Nor does anything a rule already makes wait for an explicit yes, such as
+   Small choices go ahead on the session's pick after 15 minutes (owner, 2026-12-14, P190). The pick is its
+   recommendation, and the 15 minutes are without an answer (P190). Design approvals, pushes, deploys, deletions
+   and security still wait for the owner (owner, 2026-12-14, P190). They are never on a timer (P190). Nor does anything a rule already makes wait for an explicit yes, such as
    permissions, settings, hooks, CLAUDE.md, installs, money or legal points, nor a design proposal's questions
    (their answers are its green light), nor a conflict ("Conflicts go to the owner") (P190). Only a choice with a
    recommendation counts, and in doubt whether it is small, it waits (P190). It is asked without the question
@@ -161,9 +161,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
    builder's session asks each one (a question, an UNCLEAR, a NOT DONE) in its own session and marks it in the
    result file as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190). QA checks
-   every screen width and mode the brief names (owner, 2026-12-14, P190). QA, audit and security of a finished
-   piece run while the next piece is built (owner, 2026-12-14, P190); a piece is done only when QA and the audit
-   pass it (P190). `qa` (the QA Engineer sub session when the project has one), once a piece is committed (or once
+   every screen width and mode the brief names (owner, 2026-12-14, P190). QA, audit and security run while the
+   next piece is built (owner, 2026-12-14, P190). They are the finished piece's, and it is done only when QA and
+   the audit pass it (P190). `qa` (the QA Engineer sub session when the project has one), once a piece is committed (or once
    for the turn when the decision block says so) (P190), with the request, the answers, the design brief or plan and the results. It writes
    `qa-<piece>.md`, and for every screen change `browser-pass.md` naming its screenshots (owner). The records check
    refuses a QA record whose browser-pass names no screenshots looked at, unless it says "none looked at" with a reason
@@ -189,7 +189,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    audit` with a masked brief: the assignment and the output summary); the auditor reviews the answer
    against the files, records `review <id> pass|fail` and writes the verdict itself. The verdict, the VERIFY re-runs,
    file reading and anything secret stay local; with no reachable gateway the auditor checks it itself and says so.
-11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After a completed audit, the owner is asked whether to push to production, with a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner, 2026-12-14, P190), so the ask comes at most once a day, with the list (P190; replaces P179's ask after each audit). That is an audit that passed on project work: send `devops` the commit ids; the rules are in `sessions/devops-session.md`, and a DevOps sub-agent returns the proposal for the main session to ask (P179). QA tells DevOps which features are ready (P171).
+11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After each completed audit, the owner is asked whether to push to production, with a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner, 2026-12-14, P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). That is an audit that passed on project work: send `devops` the commit ids; the rules are in `sessions/devops-session.md`, and a DevOps sub-agent returns the proposal for the main session to ask (P179). QA tells DevOps which features are ready (P171).
 12. **Close.** Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
     nothing approved is left unbuilt, tell the owner once, in one line. Run `team.py conversations
@@ -627,8 +627,8 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   can create sub sessions focused on different platforms (owner, 2026-12-12, P154): any beyond those
   three is `dev-<platform>`, by `sessions/platform-session.md` (P154). It starts them without being
   asked (owner, 2026-12-12, P155); where the app refuses a direct start, it proposes each as a card (P155).
-- **QA Engineer** (`qa`): step 8, for a committed piece, also while the next piece is built (owner,
-  2026-12-14, P190). This replaces the wait until nothing is building (P190). The QA record lands in the turn folder.
+- **QA Engineer** (`qa`): step 8. QA, audit and security run while the next piece is built (owner,
+  2026-12-14, P190). QA takes a committed piece (P190). This replaces the wait until nothing is building (P190). The QA record lands in the turn folder.
 - **DevOps** (`devops`): ANALYSE and PROPOSE requests. When the owner approves a proposal, send
   the 1 on in the owner's words, verbatim; nothing runs without that. DevOps works only on server tasks (hosting, deploys, server checks, server setup) and on git beyond
   one local commit (pushes, merges, tags). It is not part of a feature's development (triage,
@@ -687,8 +687,8 @@ git-ignored, so a separate worktree would not see the turn folder, and the execu
 to land on the current branch. So only ONE session that writes source runs at a time (one
 `executor` piece, then the next). Sessions that only read source or run it (`tech-lead`,
 `designer`, `architect`, `qa`, `auditor`, `devops` ANALYSE, `security`) may run side by side. QA,
-audit and security of a finished piece run while the next piece is built (owner, 2026-12-14, P190). This replaces
-the wait until nothing is building (P190): they judge that piece's commit, named in their brief (P190). A red that
+audit and security run while the next piece is built (owner, 2026-12-14, P190). This replaces the wait until
+nothing is building (P190): they judge that piece's commit, named in their brief (P190). A red that
 comes only from the next piece's uncommitted work is not that piece's, and two test runs never share one
 database or environment at once (P190). Never run an `executor` role session while a developer session is
 building.
