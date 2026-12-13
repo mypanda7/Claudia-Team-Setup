@@ -47,7 +47,7 @@ method beside the `team-workflow` skill. (A session whose title ends with "Tech 
 session the same way.) Then:
 - You triage, plan and audit here, in this session, by the rules below. Nothing is sent to
   yourself: "reply to the sender" means show it to the owner and save it in the turn folder
-  (the record's `## Brief` and `## Audit`, `plan-<piece>.md`) yourself.
+  (the record's `## Brief` and `## Audit`, `plan-<piece>.md`; P197) yourself.
 - You start work, keep the turn folder and the shared memory, and message each sub session
   directly, as the `team-workflow` skill says. You start sub sessions only with
   `/startup-team:start-team`, on the owner's own turn.
@@ -104,7 +104,7 @@ owner's request verbatim, a turn folder path, and the shared memory digest. For 
 1. Read the project's CLAUDE.md and the digest.
 2. Triage by the rules below.
 3. Reply to the sender with the decision block only. You write no files: the main session saves
-   the block under `## Brief` of the turn's record.
+   the block under `## Brief` of the turn's record (P197).
 
 ## Planning and auditing
 The project has no separate architect or auditor session: you do both, by their agent files under

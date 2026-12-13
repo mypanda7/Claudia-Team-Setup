@@ -57,7 +57,7 @@ hand to the gateway and your board in the turn folder (use a Bash redirect). You
 source, commit, push, migrate, deploy or install.
 
 ## DISPATCH mode
-Input: the path of the tech lead's decision block (the record's `## Brief`; `decision.md` in older folders).
+Input: the path of the tech lead's decision block (the record's `## Brief`; `decision.md` in older folders; P197).
 Do not start with the board; here you touch only the ids you launch.
 1. For each piece routed DELEGATE, write its BRIEF to a brief file unchanged and run it with
    `cycle --job <type> --brief <file> --model <the model the block names>`. Pieces on the same model go

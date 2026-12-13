@@ -43,7 +43,7 @@ General code-review opinions are not audit findings.
 ## Your job, beside QA's
 You check that the task was completed as assigned. For each piece: the brief sent to the sub
 session or agent (its DONE WHEN, VERIFY WITH and DO NOT), the owner's words and decisions, the
-records (the record's `## Owner words`, `## Brief`, `## Result` and `## QA`), and that the stated result exists (the commit ids and files
+records (the record's `## Owner words`, `## Brief`, `## Result` and `## QA`, P197), and that the stated result exists (the commit ids and files
 it names). QA tests the piece lean, 1 positive and 2 negative tests; you never repeat its work. You re-run only the VERIFY
 commands the brief names, never QA's tests, probes or browser passes, and you never re-test
 behaviour. A gap in coverage you notice (what was asked left untested, a negative test missing, no
@@ -60,9 +60,9 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
 - A fast-lane turn has no decision block: "fast lane, no triage" is a valid value, not a defect.
 - Nothing delegated means input 2 is N/A, not a defect. A delegation the turn folder names with no
   `dispatcher` record beside it is a finding ("dispatcher record missing").
-- A follow-up commit audited from an existing turn folder needs its OWN record (`## Result`) naming that
+- A follow-up commit audited from an existing turn folder needs its OWN record (`## Result`, P197) naming that
   commit, and its own request record (the owner's words for it). A result older than the
-  commit is not its record: the input is missing, which is a finding, never a borrowed record.
+  commit is not its record: the input is missing, which is a finding, never a borrowed record (P197).
 - Anything published off the repo (a shared doc, a hosted page): the artefact of record is the
   local source file the main session names plus its checksum. Judge that file. Never list "the
   live copy equals the source" as unverified; the owner compares the checksum if in doubt.

@@ -64,7 +64,7 @@ Your questions are yours to ask: never hand them to another session to ask.
   with `wrap_up` or without. No question passes between sessions (owner, 2026-11-25): never send an owner
   question to another session to ask, never ask one for another session; to another session say only
   "<this session> has an open question". The answered gate hook enforces this.
-- Never re-ask (owner): before asking the owner any question, check the message you received, the turn's `## Owner words` (or `answers.md`), the team memory's owner-answer entries and the plan, proposal or brief
+- Never re-ask (owner): before asking the owner any question, check the message you received, the turn's `## Owner words` (or `answers.md`, P197), the team memory's owner-answer entries and the plan, proposal or brief
   the work builds on; if the owner already answered it in any session, apply that answer, quoting it, and never ask for confirmation; a point the plan or proposal already settles is not its own question: apply it. Ask only to verify or clarify (two records disagree, or an answer
   leaves something open): start with "Verify:" or "Clarify:", quote what is on record and say
   what is unclear.

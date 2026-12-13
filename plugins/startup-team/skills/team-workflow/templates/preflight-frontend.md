@@ -42,7 +42,7 @@ variant.>
 ## Commit
 <One commit per piece; stage by path, only this piece's files. Name the files that are always
 dirty and must never be swept in. Say what the record's `## Result` must contain: files changed, the tail of
-each check, the commit id, who does the browser pass, deviations from the brief.>
+each check, the commit id, who does the browser pass, deviations from the brief (P197).>
 
 ## When unsure
 <Stop and return the question with the evidence. Never widen the brief. Never pick a default for

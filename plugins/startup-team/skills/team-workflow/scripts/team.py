@@ -816,7 +816,7 @@ def onefile_selftest() -> None:
               "is later than")
         stops(write(qa=f"COMMIT: {sha}\n"), "named in no result")
         assert not any("named in no" in x for x in write(f"COMMIT: {sha}, {rule}\n")), "P197: named in ## Result"
-        # the layout: every heading, nothing above the first
+        # the layout: every heading, nothing above the first (P197)
         for body, want in ((RECORD_SKELETON.replace("## QA\n", ""), "no `## QA` heading"),
                            ("COMMIT: x\n" + RECORD_SKELETON, "above its first heading")):
             rec.write_text(body, encoding="utf-8")
@@ -825,11 +825,11 @@ def onefile_selftest() -> None:
         rec.write_text(RECORD_SKELETON, encoding="utf-8")
         g("add", "-f", n)
         assert not [x for x in commit_problems(r) if n in x], ("P197: a new record", commit_problems(r))
-        # a QA section that cites an uncommitted browser pass
+        # a QA section that cites an uncommitted browser pass (P197)
         (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\n", encoding="utf-8")
         stops(write(good, qa="See browser-pass.md.\n"), "which has uncommitted changes")
         (t / "browser-pass.md").unlink()
-        # an audit brief under ## Audit: its own record and each record it names
+        # an audit brief under ## Audit: its own record and each record it names (P197)
         bare = f"COMMIT: {sha}, {rule}\nRED WITHOUT FIX: two tests failed.\n"
         got = write(bare, audit="Audit P1 and record-P9.md; record-P1/2/3 too.\n")
         stops(got, "record-P1.md has no GATEWAY line (audit brief", "record-P1.md has no RED WITHOUT FIX quote",
@@ -837,7 +837,7 @@ def onefile_selftest() -> None:
         got = write(good.replace(sha, f"{sha}, {rule}").replace("x/a.py", "x/a.py, agents/qa.md"),
                     audit="VERDICT: PASS\nCHECKLIST: record-P9.md was read\n")
         assert not any("audit brief" in x for x in got), ("P197: the report is not a brief", got)
-        # the task board: a section gaining its result or verdict
+        # the task board: a section gaining its result or verdict (P197)
         write()
         g("commit", "-qm", "p1", "-o", n, env=env)
         board = t / "tasks.md"
@@ -852,6 +852,22 @@ def onefile_selftest() -> None:
             g("add", "-f", ".handoff/t1/tasks.md")
             got = [x for x in write(**kw) if "still shows it open" in x]
             assert bool(got) == refused, ("P197: board", row, kw, got)
+        # a second QA or audit verdict in a record already holding one (qa-P197 B1)
+        write(qa="QA: FAIL\n", audit="VERDICT: FAIL\n")
+        g("add", "-f", n)
+        g("commit", "-qm", "p1 fail", "-o", n, env=env)
+        for row, kw in (("| 1 | piece P1 | QA open |", {"qa": "QA: FAIL\nQA: PASS\n", "audit": "VERDICT: FAIL\n"}),
+                        ("| 1 | piece P1 | QA open |", {"qa": f"QA: FAIL\nRE-TEST {sha}: PASS\n", "audit": "VERDICT: FAIL\n"}),
+                        ("| 1 | piece P1 | audit open |", {"qa": "QA: FAIL\n", "audit": "VERDICT: FAIL\nVERDICT: PASS\n"}),
+                        ("| 1 | audit-P1 open |", {"qa": "QA: FAIL\n", "audit": "VERDICT: FAIL\nVERDICT: PASS\n"})):
+            board.write_text(row + "\n", encoding="utf-8")
+            g("add", "-f", ".handoff/t1/tasks.md")
+            got = [x for x in write(**kw) if "still shows it open" in x]
+            assert got, ("qa-P197 B1: a second verdict is refused while the board shows it open", row, kw)
+        board.write_text("| 1 | piece P1 | QA open, audit open |\n", encoding="utf-8")
+        g("add", "-f", ".handoff/t1/tasks.md")
+        got = [x for x in write(qa="QA: FAIL\n", audit="VERDICT: FAIL\n") if "still shows it open" in x]
+        assert not got, ("qa-P197 B1: no new verdict, nothing refused", got)
         g("rm", "-qf", "--cached", ".handoff/t1/tasks.md")
         # P70: a piece named in ## Owner words is one the records title names
         write(words="- P7: yes\n", result="P8 only in the result\n")
@@ -859,7 +875,7 @@ def onefile_selftest() -> None:
         assert len(got) == 1 and "carries P7 lines" in got[0], ("P197: owner words", got)
         assert not MADE_UP_OK.search(".handoff/20261214-000000-a/record-P1.md"), "P197: owner words, no made-up values"
         assert record_kind(Path("t1/record-P1.md")) == "record"
-        # turn new names the record for the piece, so the task-board check sees it
+        # turn new names the record for the piece, so the task-board check sees it (P197)
         u = r / "u"
         u.mkdir()
         subprocess.run(["git", "-C", str(u), "init", "-q"], check=True)
@@ -1009,7 +1025,9 @@ SECTIONS = ("Owner words", "Brief", "Result", "QA", "Audit")
 SECTION_HEAD = re.compile(rf"(?m)^##[ \t]+({'|'.join(SECTIONS)})[ \t\r]*$")
 RECORD_SKELETON = "".join(f"## {name}\n\n" for name in SECTIONS)
 RECORD_NAME = re.compile(r"(\.handoff/.+/)record-([^/]+)\.md$")
-VERDICT_LINE = re.compile(r"(?m)^[ \t*#]*(?:AUDIT[ \t:*]*)?VERDICT\b")  # where an audit's report starts
+VERDICT_LINE = re.compile(r"(?m)^[ \t*#]*(?:AUDIT[ \t:*]*)?VERDICT\b")  # where an audit's report starts (P197)
+# a QA round's verdict in ## QA: a QA heading or verdict line, or a RE-TEST verdict (qa-P197 B1)
+QA_VERDICT = re.compile(rf"(?m)^[ \t*]*(?:{SECTION_QA}|RE-TEST\b[^\n]*?:[ \t]*(?:PASS|FAIL)\b)")
 
 
 def sections(text: str) -> dict:
@@ -1065,9 +1083,11 @@ def board_open_problems(r: Path, diff: str) -> list:
             continue
         folder, piece = m.groups()
         new, old = sections(staged_text(r, n)), sections(run_git(r, "show", f"HEAD:{n}", check=False))
-        found += [(n, folder, kind, piece) for kind, part in (("result", "Result"), ("qa", "QA"))
-                  if new[part] and not old[part]]
-        if VERDICT_LINE.search(new["Audit"]) and not VERDICT_LINE.search(old["Audit"]):
+        found += [(n, folder, "result", piece)] if new["Result"] and not old["Result"] else []
+        # a second QA round or verdict counts as the first did, as a combined result file's would (qa-P197 B1)
+        if (new["QA"] and not old["QA"]) or len(QA_VERDICT.findall(new["QA"])) > len(QA_VERDICT.findall(old["QA"])):
+            found.append((n, folder, "qa", piece))
+        if len(VERDICT_LINE.findall(new["Audit"])) > len(VERDICT_LINE.findall(old["Audit"])):
             found += [(n, folder, "audit", piece), (n, folder, "audit", f"audit-{piece}")]
     for n, folder, kind, name in dict.fromkeys(found):
         piece = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])")
@@ -1630,7 +1650,7 @@ def audit_brief_problems(r: Path, names: list) -> list:
             own = [f"record-{record}.md"] if parts["Result"] else []
         # P84: shortened file names in an audit brief are refused (owner, 2026-12-03); the two forms checked, a slash
         # list (result-ROW185/186/187) and a dash list (result-ROW185.md, -186), are builder detail (P84)
-        short = re.findall(r"\b(?:result|record)-[\w.-]*\d[\w.-]*/[\w./-]*\w", brief)  # slash lists only; a bare result-P80 is fine
+        short = re.findall(r"\b(?:result|record)-[\w.-]*\d[\w.-]*/[\w./-]*\w", brief)  # slash lists only; a bare result-P80 is fine (P197)
         short += [t.rstrip(".") for t in re.findall(r"(?:result|record)-[\w.-]+\.md(?:,\s*-[\w.]+)+", brief)]
         out += [f"audit brief {n} shortens a result file name ({t}); write each one in full" for t in short]
         covered = set(re.findall(r"(?:result|record)-[\w.-]+\.md", brief)) | set(own)

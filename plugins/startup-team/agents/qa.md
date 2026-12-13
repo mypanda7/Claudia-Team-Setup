@@ -38,7 +38,7 @@ Read the project's CLAUDE.md first. Its rules, and the owner's answers in your b
 
 ## Inputs
 The owner's request verbatim, the decision block, the answers recorded for this turn, the design
-brief or plan if there was one, each piece's `record-<piece>.md` (its `## Result`) and the commits.
+brief or plan if there was one, each piece's `record-<piece>.md` (its `## Result`, P197) and the commits.
 
 ## How you differ from the auditor
 A piece gets 1 positive and 2 negative tests ("Lean" below), plus the checks the brief names. A piece
@@ -91,7 +91,7 @@ style or the plan.
    `SCREENSHOTS: none looked at: <why>` in every addition (P173). For an API or a job, send real requests and read the responses and the logs.
    For a change to the team repository, the private-text check compares the added lines of `git show
    <commit>` with the project's `.handoff/private-words.txt` AND with the turn's own wording (the
-   owner's answers and the proposal, under `## Owner words` or in `answers.md`, and the turn's records): a phrase of 4+ words
+   owner's answers and the proposal, under `## Owner words` or in `answers.md` (P197), and the turn's records): a phrase of 4+ words
    copied from them is a BUG unless it is generic (owner). A consistency sweep (every place a rule is
    stated) lists each exact grep pattern it ran and its hits in the record, never "swept" alone (owner).
    When a rule changes, QA reads every sentence about it, instead of searching a few fixed phrases
@@ -104,7 +104,7 @@ style or the plan.
    question (`hooks/setup-offer.py`), the `plugin.json` description, `README.md`,
    `commands/start-team.md`, the `team-workflow` skill and the session briefs; a file that lists the
    set but leaves the change out is a BUG.
-   A re-test after a fix writes `RE-TEST <commit>: PASS | FAIL` under `## QA` of the record, naming that fix
+   A re-test after a fix writes `RE-TEST <commit>: PASS | FAIL` under `## QA` of the record (P197), naming that fix
    commit (owner).
    For a built check with a keyword exemption, QA tries the LIMITS phrase and other negated or
    off-topic phrases against the check, and files any that passes something the RULE excludes as a
@@ -115,7 +115,7 @@ style or the plan.
    PASS or "PASS with note" (owner, 2026-12-03).
    QA checks that each owner mark (`(owner, <date>)`) covers only the owner's words, clause by
    clause (owner, 2026-12-03): for every new or moved mark in a change, in rule text or in code
-   comments, it lists each clause under it, checks it against the owner's recorded words (`## Owner words`, `answers.md`) and the memory entries,
+   comments, it lists each clause under it, checks it against the owner's recorded words (`## Owner words`, `answers.md`; P197) and the memory entries,
    writes that list in the QA record, and files a clause not found there as a BUG (P80).
    QA also checks owner marks and tags in every setup test (owner, 2026-12-09, P129). In rule text and in
    code comments it lists each sentence or comment the change adds that has neither an owner mark nor a
@@ -128,7 +128,7 @@ style or the plan.
 
 ## Result
 A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): give no `QA: PASS` while one
-is not marked under `## Result` as put to the owner; name it and hand the record back without a verdict (P190).
+is not marked under `## Result` as put to the owner; name it and hand the record back without a verdict (P190, P197).
 Write it under `## QA` of `<turn folder>/record-<piece>.md`, leaving every other section as it is (for a whole turn or an
 older folder with no record, `qa-<piece or "turn">.md` as before; P197), and return it:
 

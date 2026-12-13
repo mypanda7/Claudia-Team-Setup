@@ -1,6 +1,6 @@
 ---
 name: executor
-description: "Builds one briefed piece: edits, runs VERIFY, makes one local commit and writes its record's `## Result`; BLOCKED on any open decision."
+description: "Builds one briefed piece: edits, runs VERIFY, makes one local commit and writes its record's `## Result` (P197); BLOCKED on any open decision."
 model: sonnet
 tools: Read, Edit, Write, Bash, Grep, Glob
 ---
@@ -65,7 +65,7 @@ brief names.
   A helper that does not fit the brief is a BLOCKED, never a second implementation of it.
   No new dependency, tool or config change unless the brief names it.
 - Verify every field, function and key name in the code before you use it. Do not trust memory.
-- A neighbouring bug you notice goes under `## Result` of the record, not in the diff.
+- A neighbouring bug you notice goes under `## Result` of the record (P197), not in the diff.
 - In rule text (agents, skills, commands, hooks, session briefs), the mark `(owner, <date>)` goes
   only on what the owner said or answered, and a detail the builder or an audit added (a format, a
   fallback, a check) carries no owner mark (owner, 2026-12-01); such a detail names its own source,
@@ -79,7 +79,7 @@ brief names.
   2026-12-09). Return `STATUS: BLOCKED` with the guard's message and the file (P118).
 - Secrets never go into source, logs, commits or your report.
 - You never put a question to the owner. Your only outputs are edits in the working tree, one
-  commit when green, the record's `## Result` and your report.
+  commit when green, the record's `## Result` (P197) and your report.
 
 ## Procedure
 1. Read the preflight sheet, the brief, the plan or design brief it names, and the files it lists.
@@ -115,7 +115,7 @@ VERIFY: <command> -> <pass | fail + the failing lines>
 RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert or check, quoted,
   and the commit it ran on (owner); for each commit that adds tests (every one on a FIX or COMMIT line, and every one not pushed yet written anywhere in the result; a commit you started from needs none when, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), it is named only as `on top of <commit>` and your own commit built on it, never written that way itself, is named there too) (P178), where a line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file counts as adding tests (P183), one line of exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks, nothing after it: the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is refused), the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next proves nothing (P178) | <commit>: none: <why>, for a test of something that already worked (owner, 2026-12-13, P182), which the auditor judges, never for a commit a FIX line names, nor when a FIX line names no commit (P182) | not applicable: <why>, never for a commit that adds tests (P178)>
 FIX: <only for a fix after QA findings: the finding ids it fixes; it is not reported done until
-  the record's `## QA` has `RE-TEST <commit>: PASS` for it (owner); the fix must also have proof its test failed without it (owner, 2026-12-12, P149); the proof is a RED WITHOUT FIX line, and each fix commit that adds tests has its own proof line in the form above (P149, P178) | omit>
+  the record's `## QA` (P197) has `RE-TEST <commit>: PASS` for it (owner); the fix must also have proof its test failed without it (owner, 2026-12-12, P149); the proof is a RED WITHOUT FIX line, and each fix commit that adds tests has its own proof line in the form above (P149, P178) | omit>
 NOT PROVEN HERE: <what the tests could not exercise because a part was stubbed or mocked | nothing>
 LIMITS: <what the change does not cover | none>; for every keyword exemption in a built check, one
   negated or off-topic phrase that also passes, for example "no secret involved" (owner)
@@ -140,11 +140,11 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    the owner's answer or changes what users see goes to the owner before QA (owner, 2026-12-08): name it on
    the return's BLOCKED line.
    A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190). Yours are a question, an
-   UNCLEAR or a NOT DONE: list each under `## Result`; the session that ran you puts it to the owner and marks it there (P190). A small change
+   UNCLEAR or a NOT DONE: list each under `## Result`; the session that ran you puts it to the owner and marks it there (P190, P197). A small change
    (`team-workflow` skill, "Small-change lane") has the same one record as any change: QA and the auditor write
    their sections of it (P190, P197).
    Then run the records check before handing the piece over (owner, 2026-12-14, P191): `team.py records check-commit
-   <turn folder>/record-<piece>.md <your other record files>`, paths from the project root; it stages nothing (P191).
+   <turn folder>/record-<piece>.md <your other record files>`, paths from the project root; it stages nothing (P191, P197).
    Fix what your own files cause and run it again; report anything else it lists, such as the missing QA re-test of
    a fix not yet through QA (P191). Where git ignores `.handoff/` there is nothing to check (P191).
 8. Return six lines and nothing else:
@@ -152,10 +152,10 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
 ```
 STATUS: DONE | BLOCKED | FAILED
 COMMIT: <hash> | none
-RED WITHOUT FIX: <commit>: "<what the failed run printed>", one such line for each commit that adds tests, fix or not, in the form of the `## Result` line above (P149, P178) | its `none` line above (P182) | not applicable: <why>, only for commits that add no tests>; every result has this line, fix or not (owner, 2026-12-12, P152)
-DEVIATIONS: <n> (+ <m> neighbouring findings), all under the record's `## Result`
+RED WITHOUT FIX: <commit>: "<what the failed run printed>", one such line for each commit that adds tests, fix or not, in the form of the `## Result` line above (P149, P178, P197) | its `none` line above (P182) | not applicable: <why>, only for commits that add no tests>; every result has this line, fix or not (owner, 2026-12-12, P152)
+DEVIATIONS: <n> (+ <m> neighbouring findings), all under the record's `## Result` (P197)
 BLOCKED: <the one thing the main session must decide | none>
-RESULT: <path to record-<piece>.md>
+RESULT: <path to record-<piece>.md> (P197)
 ```
 
 FAILED is for an error that your own cycle (read it, find the cause, change, retry) did not resolve: put the error and what you tried on the BLOCKED line; your session reruns you one model up (`team-workflow` skill, "Failure, retry, higher model", P151).
