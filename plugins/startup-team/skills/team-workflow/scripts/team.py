@@ -1149,16 +1149,16 @@ ADDED_TEST = re.compile(r"(?m)^\+(?!\+\+)(?:.*(?:\bexpect\(|\bassert[\w.]*!?\s*\
                         r"|\s*(?:assert\s|(?:it|test|describe)(?:\.\w+)*\(|def test_|func Test\w*\())")
 
 
-# Words that say no red run happened, wherever they stand outside a quote (P178).
-NO_RUN = r"(?i)\b(?:not applicable|not run|never ran|did not fail|didn't fail|did not go red|passed without)\b|\bn/a\b"
+# What a failed run prints, looked for inside a quote; a test's source line alone holds none of it (P178).
+FAILURE = r"(?i)error\b|exception\b|traceback|\bfail(?:s|ed|ure)?\b|panicked"
 
 
 def claimed_red(seen: str) -> str:
-    """The parts of a RED line, split at ";" outside quotes, that claim a failed test; "" when none quotes one (P178)."""
-    # a quoted commit id stays readable and is not a quoted test
-    marked = QUOTED.sub(lambda m: m[0] if re.fullmatch(r".[0-9a-f]{7,40}.", m[0]) else "\0", seen)
-    kept = " ".join(p for p in marked.split(";") if not re.search(NO_RUN, p))
-    return kept if "\0" in kept else ""
+    """A RED line that quotes failure output, without the ids it calls not applicable; "" when it quotes none (P178)."""
+    # shortcut: failure output quoted and then denied in other words still passes; the auditor fails that line
+    if not any(re.search(FAILURE, q) for q in QUOTED.findall(seen)):
+        return ""
+    return re.sub(r"(?i)(?:\b[0-9a-f]{7,40}\b(?:\s*,\s*|\s+and\s+)?)+\W*(?:not applicable|not run|n/a)\b", "", seen)
 
 
 def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
@@ -1184,7 +1184,7 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
                               capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
         if ADDED_TEST.search(diff):
             out.append(f"no proof for the change in {n}: commit {sha} adds tests that no RED WITHOUT FIX line "
-                       f"covers; quote the test failing without it and name {sha}")
+                       f"covers; quote what the test printed when it failed without it (AssertionError: ..., FAIL: ...) and name {sha}")
     return out
 
 
@@ -1798,18 +1798,28 @@ def rec_git_selftest() -> None:
         na = "RED WITHOUT FIX: not applicable: rule text only\n"
         old = f'RED WITHOUT FIX: "a test" failed on {sha}\n'
         for fix, red, refused in ((f"FIX: {tests} answers B1.", old, True), (f"FIX: {tests} answers B1.", na, True),
-                                  (f"FIX: {tests} answers B1.", old + f'RED WITHOUT FIX: "assert 1 == 2" on {tests}\n', False),
+                                  (f"FIX: {tests} answers B1.", old + f'RED WITHOUT FIX: "AssertionError: 1 != 2" on {tests}\n', False),
                                   (f"FIX: {tests} answers B1.", f"RED WITHOUT FIX: {tests}: not applicable: old behaviour\n", True),
                                   (f"FIX: {tests} answers B1.", f'RED WITHOUT FIX: {tests}: not applicable: an "assert" line\n', True),
-                                  ("", na, True), ("", old, True), ("", f'RED WITHOUT FIX: "assert 1 == 2" on {tests}\n', False),
+                                  ("", na, True), ("", old, True), ("", f'RED WITHOUT FIX: "AssertionError: 1 != 2" on {tests}\n', False),
+                                  ("", f'RED WITHOUT FIX: "assert 1 == 2" failed on {tests}\n', True),
+                                  # the known hole: real output, then denied in words
+                                  ("", f'RED WITHOUT FIX: "AssertionError: 1 != 2" was not seen on {tests}\n', False),
+                                  ("", f'RED WITHOUT FIX: {sha2}: `FAIL: test_a` raised, {tests}: not applicable: wording\n', True),
                                   (f"FIX: {tests} answers B1.", f"RED WITHOUT FIX: {tests} not run\n", True),
                                   (f"FIX: B1,\n  fixed in {tests}.", na, True), ("FIX: B1.", na, True),
                                   (f"FIX: {sha2} answers B1.", na, False), (f"FIX: {prose} answers B1.", na, False),
                                   ("", f'RED WITHOUT FIX: {tests}: not applicable - "assert 1" is new\n', True),
                                   ("", f'RED WITHOUT FIX: "assert 1 == 1" did not fail on {tests}\n', True),
                                   ("", f'RED WITHOUT FIX: "assert 1 == 1" passed without the fix on {tests}\n', True),
-                                  ("", f'RED WITHOUT FIX: {tests}: `assert 1 == 2` raised; {sha2}: not applicable: wording\n', False),
+                                  ("", f'RED WITHOUT FIX: {tests}: `AssertionError: 1 != 2` raised, {sha2}: not applicable: wording\n', False),
                                   ("", f"RED WITHOUT FIX: {tests}: `AssertionError: not applicable: old; x` raised\n", False),
+                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" passes without the fix on {tests}\n', True),
+                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" does not fail on {tests}\n', True),
+                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" stayed green on {tests}\n', True),
+                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" was not run on {tests}\n', True),
+                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" skipped on {tests}\n', True),
+                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" never failed on {tests}\n', True),
                                   (f"FIX: {sha2} answers B1.", "", True)):
             got = [x for x in red_line_problems(r, n, f"COMMIT: team {tests}.\n{fix}\n{red}") if "no proof for the" in x]
             assert bool(got) == refused, (fix, red, got)
