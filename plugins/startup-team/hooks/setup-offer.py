@@ -19,7 +19,7 @@ itself and offer the setup (P167).
 Quiet for: STARTUP_TEAM_GATE_OFF=1, slash commands, pasted terminal output, agent reports and
 messages, and role-session briefs (they start with "[startup-team:"), so a role brief never triggers it (P167).
 
-Python 3.9+, standard library only. Never blocks: always exits 0 and swallows every error (self-test aside).
+Python 3.9+, standard library only. Never blocks: always exits 0 and swallows every error (self-test aside, P167).
 """
 import hashlib
 import json
@@ -214,7 +214,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["self-test"]:
-        self_test()  # outside the swallow below: a failed check must exit non-zero
+        self_test()  # outside the swallow below: a failed check must exit non-zero (P167)
         sys.exit(0)
     try:
         main()
