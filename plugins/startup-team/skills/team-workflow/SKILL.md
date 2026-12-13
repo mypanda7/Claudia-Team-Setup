@@ -82,6 +82,10 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    came from, including those in the summary's open items, its checkpoint, the open task boards and its task
    list, and what it sent out that has not come back (P146). A queued task counts as ongoing before a clear at close or
    past the Threshold, so neither happens while one is queued (P146). A session never gets stuck while waiting: it goes on with its next piece (owner, 2026-12-12, P150). That includes waiting for QA or an audit: it starts the next piece even when it builds on a piece still in QA, and takes QA's findings as fixes when they come; waiting for the owner's answer stays as P146 says (P150).
+   Idle check: whenever a session goes idle, it checks that there are no stuck, pending or waiting tasks
+   (owner, 2026-12-13, P185). It does this before ending any turn, for its own tasks: its queue, what it sent
+   out and what it waits on; what can go on is started and a wait is followed up as the waiting rules here say
+   (P185).
    Move on while waiting: when a session works on multiple tasks and one is stopped because it needs the
    owner's input, it moves on to the next task while waiting; the owner answers all the questions when back
    (owner, 2026-12-09, P123). A task stuck waiting for something may be left for the next one, and the session
