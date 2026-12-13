@@ -1701,6 +1701,9 @@ CALL_NAME = r"[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*"
 PLAIN = r"""[^()'"`]"""
 CALL_ARGS = rf"\((?:{PLAIN}|\((?:{PLAIN}|\({PLAIN}*\))*\))*\)"
 CALL_VALUE = re.compile(KEY_SEP + rf"(?={CALL_NAME}{CALL_ARGS}(?:\??\.{CALL_NAME}{CALL_ARGS})*{CODE_END_OF_VALUE})")
+# After a comment mark it is no call but whatever someone typed there (P196).
+# shortcut: one line is read at a time, so a line inside a multi-line string or comment block with no mark still passes.
+COMMENT_BEFORE = re.compile(r"#|//|/\*|^\+?\s*\*")
 SOURCE_FILE = re.compile(r"\.(?:py|tsx?|js|mjs|cjs|kt|swift|java|go)$")
 
 
@@ -1766,7 +1769,7 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
     source = SOURCE_FILE.search(path)
     code = (LITERAL_IN_CODE if source else LITERAL_IN_FILE).sub(" ", ENV_READ.sub(r"\1", line))
     if source:
-        code = CALL_VALUE.sub(" ", code)
+        code = CALL_VALUE.sub(lambda m: m.group() if COMMENT_BEFORE.search(m.string, 0, m.start()) else " ", code)
     if not SECRET.search(CODE_VALUE.sub(" ", code)):
         return False
     if repo is None or not MADE_UP_OK.search(path):
@@ -3058,6 +3061,11 @@ def git_selftest() -> None:
                           ("a.py", f"{tk} = {keys[0]}()"), ("a.py", f"{tk} = wrap({keys[3]})"),
                           (".env", f"{kw}=false,//{typed}"), (".env", f"{kw}=false;#{typed}")):
             assert shaped_secret("+" + bad, path), ("P196 stops", path, bad)
+        made = "zq9x" + "Made7"  # a made-up value shaped like a name, so it reads as a call
+        for path, bad in (("a.py", f"# {kw}: {made}(2024)"), ("a.ts", f"// {kw}: {made}(2024)"),
+                          ("a.ts", f"  * {kw}: {made}(2024)"), ("a.py", f"x = 1  # old {kw}: {made}(2024)"),
+                          ("a.ts", f"/* {kw}: {made}(2024)")):
+            assert shaped_secret("+" + bad, path), ("qa-P196 B1: no call rule in a comment", path, bad)
         # P124: in test files and task notes a made-up value passes; key formats and settings values still stop
         note = ".handoff/20260101-000000-a/result-P1.md"
         fake, real, inurl, quoted = f"{kw}: 'zq-made-up-1',", "zq-real-9x7", "zq-url-pw-3", "zq-php-pw-5"
