@@ -12,12 +12,12 @@ Half-done setup (`team-setup-started` without `team-setup-done`): both modes pri
 reminder instead (the prompt mode once per session, under the same owner-only rules).
 
 A committed `team-setup-done` travels with a clone, so it also lists the computers where the team's
-sessions were seen (`device:<hash>`). On a computer it does not list, both modes ask Claude to check
-the sessions there and, when there are none, to greet, introduce itself and offer the setup.
+sessions were seen (`device:<hash>`). On a computer it does not list, the first owner prompt (never
+session start) asks Claude to check the sessions there and, when there are none, to greet, introduce
+itself and offer the setup.
 
 Quiet for: STARTUP_TEAM_GATE_OFF=1, slash commands, pasted terminal output, agent reports and
-messages, and role-session briefs (they start with "[startup-team:"), so it never fires in a sub
-session.
+messages, and role-session briefs (they start with "[startup-team:"), so a role brief never triggers it.
 
 Python 3.9+, standard library only. Never blocks: always exits 0 and swallows every error.
 """
@@ -37,9 +37,6 @@ STARTED_MARKER = os.path.join(".handoff", "team-setup-started")
 NOTICE = ("Hi there! \U0001F44B We're your startup-team: a tech lead, designer, developers, QA and DevOps, "
           "happy to help you build. The team isn't set up yet: choose Set up now, or reply 1, and we'll "
           "create the AI Tech Lead")
-
-DEVICE_NOTICE = ("Hi there! \U0001F44B We're your startup-team. Say hello and we'll check that your sessions "
-                 "are set up on this computer.")
 
 DEVICE = """Team setup (startup-team): `.handoff/team-setup-done` has no line for this computer. Without a
 start_session tool, skip this silently. With one (load it first if needed), call list_sessions once.
@@ -103,6 +100,10 @@ asking. Otherwise skip the question and tell the owner in one line:
 \"Setup isn't finished: open AI Tech Lead and click Finish setup there (or type a reply) to finish the setup.\""""
 
 
+# "device" has no session-start notice: it waits for the owner's first prompt, so it never repeats in every session.
+SESSION_NOTICE = {"none": NOTICE, "started": HALF_NOTICE}
+
+
 def first_offer(session_id: str) -> bool:
     """True the first time this session is offered. Fails open (True) on any error."""
     if not session_id:
@@ -159,6 +160,7 @@ def self_test() -> None:
         with open(marker, "a") as handle:
             handle.write(device_line() + "\n")
         assert state(cwd) == "done"
+    assert "device" not in SESSION_NOTICE
     print("setup-offer self-test ok")
 
 
@@ -177,7 +179,7 @@ def main() -> None:
         return
     if sys.argv[1:2] == ["session-start"]:
         now = state(cwd)
-        if now != "done":
+        if now in SESSION_NOTICE:
             context = (
                 "On the owner's first message in this session, follow this. Only the owner's own "
                 "message counts: a message that starts with \"[startup-team:\", a cross-session "
@@ -185,7 +187,7 @@ def main() -> None:
                 + text_for(now)
             )
             print(json.dumps({
-                "systemMessage": {"started": HALF_NOTICE, "device": DEVICE_NOTICE}.get(now, NOTICE),
+                "systemMessage": SESSION_NOTICE[now],
                 "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context},
             }))
         return

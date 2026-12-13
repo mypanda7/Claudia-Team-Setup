@@ -61,7 +61,7 @@ claude plugin install startup-team@startup-team --scope local
 Plugin commands and hooks load only when a session starts, so the setup question is asked here, in
 the session that installed the plugin, with no restart:
 
-1. First greet the owner warmly and introduce yourself as their startup-team, then say "startup-team
+1. First greet the owner and introduce yourself as their startup-team, then say "startup-team
    installed successfully." (owner, 2026-12-13, P167)
 2. Ask the owner only this, and wait for the answer:
    "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the Advisor session (with its Legal Team and GTM) and install the companion plugins?"
@@ -90,8 +90,9 @@ Two steps follow in the AI Tech Lead's setup run: a code graph of the project (a
 the outside models: it asks once whether to set up FreeLLMAPI, then
 checks the local router, the key variable and the private words, and proposes the CLAUDE.md section.
 
-On another computer with a project that already has a team, the first session greets you, checks for
-the team's sessions there and offers to set them up when there are none.
+On another computer with a project that already has a team, your first message there starts a check for
+the team's sessions; when there are none, you get a greeting and an offer to set them up. The terminal CLI
+has no session tools, so it skips this.
 
 Weren't asked? Run `/startup-team:start-team` in a new session. Until the team is set up, the
 question comes on your first message in every new session; a new session may also show a one-line

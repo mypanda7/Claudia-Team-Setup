@@ -708,12 +708,12 @@ def unnamed_commit_problems(r: Path) -> list:
     out = []
     for repo in repos(r):
         if not run_git(repo, "for-each-ref", "refs/remotes", check=False).strip():
-            continue  # never pushed anywhere: every commit would count
+            continue  # never pushed anywhere: every commit would count (P165)
         for sha in run_git(repo, "rev-list", "--no-merges", f"--since={UNNAMED_SINCE}", "HEAD", "--not", "--remotes",
                            check=False).split():
             files = run_git(repo, "show", "--format=", "--name-only", sha, check=False).splitlines()
             if all(f.startswith((".handoff/", "design/")) for f in files if f):
-                continue  # records and design papers are not code
+                continue  # records and design papers are not code (P165)
             if not any(sha.startswith(n) for n in named):
                 out.append(f"unpushed code commit {sha[:7]} is named in no result file: name it in a result-*.md under .handoff/")
     return out
@@ -742,7 +742,7 @@ def unnamed_commit_selftest() -> None:
         assert unnamed_commit_problems(r) == [], "design only"
         sha = commit("b.txt")
         assert len(unnamed_commit_problems(r)) == 1 and sha[:7] in unnamed_commit_problems(r)[0]
-        assert stop_line(unnamed_commit_problems(r)).endswith("(no need to ask the owner)")
+        assert stop_line(unnamed_commit_problems(r)).endswith("tell the owner")
         (r / ".handoff" / "t1").mkdir(parents=True)
         (r / ".handoff" / "t1" / "result-P1.md").write_text(f"COMMIT: {sha[:7]}\n", encoding="utf-8")
         subprocess.run(git + ["add", ".handoff"], check=True)
@@ -1417,7 +1417,7 @@ STAYS_HERE = re.compile(r"\b(auth\w*|permission\w*|payment\w*|database\w*|migrat
 
 
 # Owner, 2026-12-09: a reason-line stop and a title-left-a-piece-out stop are fixed and committed without asking.
-SELF_FIX = ("GATEWAY reason ", "GATEWAY 'not delegable'", "GATEWAY part done here", "records commit carries ", "unpushed code commit ")
+SELF_FIX = ("GATEWAY reason ", "GATEWAY 'not delegable'", "GATEWAY part done here", "records commit carries ")
 
 
 def stop_line(probs: list) -> str:

@@ -41,7 +41,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    numbers. Setup questions (owner): the startup-team configuration is the default, the first option,
    labelled `(Recommended)` (a `wrap_up` button: the first one); the other option declines it
    (typed back-up: `1 = yes (recommended), 0 = no`). Everything is on by default (owner): a setup
-   dialog dismissed without a choice counts as the recommended yes; only an explicit no declines. Never a batch and never through another session: every session and sub
+   dialog dismissed without a choice counts as the recommended yes; only an explicit no declines (the standing
+   permissions question is the exception: only an explicit yes adds them, P168). Never a batch and never through another session: every session and sub
    session asks the owner its own questions in its own session the same way, and an agent or
    sub-agent returns its questions to the session that ran it, which asks them. A main session never asks the owner a sub session's question: one that reaches it in a sub
    session's report or message (an UNCLEAR, an open question) goes back to that sub session with one
@@ -112,11 +113,15 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    (P162).
    Holding never answers the question: nothing is guessed, work that depends on it is held with it, and what needs
    the owner's 1 or word (a push, a deploy, a UI change, a permission, anything destructive) is not done (P160).
-   Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive and encouraging with every user, and gives projects the same friendly, upbeat spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself the first time its brief opens it (owner, 2026-12-13, P167), not again after a clear, RESET, RULE or WAKE.
+   Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive with every user, and gives projects the same positive spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself (owner, 2026-12-13, P167), the first time its brief opens it and not again after a clear, RESET, RULE or WAKE (P167).
    All done: when a session is done with all of its activities, its last message is "All tasks complete, here's the
    first open question:" followed by that question (owner, 2026-12-13, P163). This holds even where another line keeps
-   a question out of the closing message; a session that receives it never restates it. Work still waiting on another
-   session is not done. With no open question the message is "All tasks complete." (P163).
+   a question out of the closing message; a session that receives it never restates it (P163). Work still waiting on another
+   session is not done (P163). With no open question the message is "All tasks complete." (P163).
+   Close what you open (owner, 2026-12-13, P174): every session, sub session, agent and sub-agent closes
+   everything it opened once it has used it, such as windows, command prompts, browser and terminal tabs and
+   helper programs (P174). A server still needed stays up with no visible window, and nobody closes what
+   someone else opened (P174).
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
@@ -221,8 +226,9 @@ These add to the numbered steps above.
   place of each secret shape in the staged `.handoff/` records, and of any settings value or key format on the
   same line (P124), and prints the count, never the value. A stop for a reason line, or for a title that leaves a piece out, is fixed and
   committed without asking (owner, 2026-12-09); any other stop goes to the owner. It also stops while an unpushed code commit is named in no result file
-  (owner, 2026-12-13, P165): name it in a `result-*.md` and run it again (commits touching only `.handoff/` or
-  `design/` are not code). A records commit carries only its own
+  (owner, 2026-12-13, P165); that stop goes to the owner too, and the fix is to name the commit in a `result-*.md`
+  (P165). Unpushed means on no remote; merge commits, commits made before 2026-12-13 10:15 +08:00 and commits
+  touching only `.handoff/` or `design/` are not counted, and a repository with no remote is not checked (P165). A records commit carries only its own
   piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01); the
   script stops when a staged answers.md or memory line names a piece (`P<n>`) the title leaves out
   (P70). The check also stops on a result file with no commit id (owner, 2026-12-09, P137): it reads the staged
@@ -1099,8 +1105,8 @@ the learning loop above, with the owner's 1/0 for each rule.
 **Watched in one place** (owner, 2026-12-13, P170): AI Team Optimization monitors all changes in the workflow,
 and everybody else tells it, so it can put each one in git. Where the project has that session, any other
 session that changes the workflow, or hears the owner change it, sends it `WORKFLOW CHANGE:` with what changed
-and the owner's words quoted exactly; elsewhere the main session does the watching. A push still waits for the
-owner's word.
+and the owner's words quoted exactly; elsewhere the main session does the watching (P170). A push still waits
+for the owner's word (P170).
 
 Flow, per change:
 1. **Record.** The Tech Lead (or AI Team Optimization, with `--source optimization`) records it: `team.py memory add --kind setup-change --source tech-lead
