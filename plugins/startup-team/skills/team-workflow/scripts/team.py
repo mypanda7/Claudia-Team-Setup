@@ -1172,8 +1172,8 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     proof is a RED_PROOF line naming the commit (P178).
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
     in the file whose commit is on no remote (P178). An id after "on top of" is a base and is not asked, only when
-    every mention of it is one (of a pushed commit: every mention on those lines) and it is an ancestor of another
-    commit named: that hides no more than leaving the id out does (P178)."""
+    every mention of it is one and it is an ancestor of another commit named in the same place: the whole file for a
+    commit on no remote, the FIX and COMMIT lines for a pushed one. That hides no more than leaving the id out does (P178)."""
     reds = red_values(text)
     if not reds:  # with no FIX line the caller already reports the missing line (P178)
         return [f"no proof for the fix in {n}: it has a FIX line and no RED WITHOUT FIX line; write {PROOF_FORM}, "
