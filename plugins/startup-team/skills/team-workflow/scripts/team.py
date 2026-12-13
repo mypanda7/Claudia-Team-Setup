@@ -903,6 +903,21 @@ def onefile_selftest() -> None:
         got = slip_counts(h)
         assert got == {"Developer": {"2026-12-01": 1}, "QA Engineer": {"2026-12-02": 1},
                        "Tech Lead": {"2026-12-03": 1}}, ("P197: slips", got)
+        # the four checks that read ## Result and ## Audit the same way as a result file (P197)
+        tst = commit("x/b.py", "assert (1 == 1)\n")
+        mid = f"COMMIT: {tst}\nMODEL: x (Developer session)\nGATEWAY: none: not delegable (running tests)\nFILES: x/b.py.\n"
+        stops(write(mid + na), "no proof for the change")  # tests added, "not applicable" claimed (P149, P178, P197)
+        stops(write(mid + 'RED WITHOUT FIX: "AssertionError: 1 != 2"\n'), "RED WITHOUT FIX names no commit")
+        mem = r / ".handoff" / "memory" / "agent-memory.jsonl"  # a setup change's memory entry quotes the owner (P197)
+        mem.parent.mkdir(parents=True, exist_ok=True)
+        mem.write_text('{"id": "M0009", "kind": "setup-change", "text": "owner: \\"Keep it.\\""}\n', encoding="utf-8")
+        g("add", "-f", ".handoff/memory/agent-memory.jsonl")
+        said = 'OWNER ANSWERS: "Use red now."\n'
+        stops(write(good + "MEMORY: M0009\n" + said, words='- "Use red now."\n'),
+              "owner answer not quoted in a setup-change memory entry")
+        (r / "design").mkdir(exist_ok=True)  # an untracked design brief the audited record names (P197)
+        (r / "design" / "y-brief.md").write_text("x\n", encoding="utf-8")
+        stops(write(good + "From design/y-brief.md.\n", audit="Audit record-P1.md.\n"), "git does not track")
 
 
 def unnamed_commit_selftest() -> None:
