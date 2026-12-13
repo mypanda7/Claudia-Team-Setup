@@ -1139,7 +1139,7 @@ def red_line_problems(r: Path, n: str, text: str) -> list:
         if not excused and not QUOTED.search(seen):
             out.append(f"RED WITHOUT FIX quotes no failing test in {n}: {v[:50]}; write {PROOF_FORM}, "
                        f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>")
-        if fix:  # after a fix only a reasoned "not applicable", or "none" for another commit, excuses
+        if fix:  # after a fix only a reasoned "not applicable", or "none" for another commit, excuses (P182)
             m = not label.strip() and NONE_PROOF.match(v)
             excused = (re.match(r"not applicable\s*:\s*" + REAL_REASON, v, re.I)
                        or m and none_ok(r, text, m.group(1)))
