@@ -1088,8 +1088,8 @@ RED_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**RED WITHOUT FIX(?!\s+lines
 RED_END = re.compile(r"\s*$|#|(?:\s*(?:[-*]|\d+[.)])\s+)?[A-Z]{2,}\b[^:\n]{0,40}:(?:\s|$)"
                      r"|(?![A-Za-z]*(?:Error|Exception)\b)[A-Z][A-Za-z-]*(?:[ ,]+[A-Za-z0-9()/'-]+){0,5}:(?:\s|$)")
 RED_ITEM = re.compile(r"(?:[-*]|\d+[.)])\s")
-# A FIX or COMMIT line, bulleted, bold or written "Fix:" or "Commit:" too; it runs on the way a RED line does (P178).
-ID_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**((?:FIX|COMMITS?)\b|(?i:fix|commits?)\b[^:\n]{0,40}:)(.*)")
+# A line that starts with fix or commit(s), any case, bulleted or bold too; it runs on the way a RED line does (P178).
+ID_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**((?i:fix|commits?)\b)(.*)")
 # "on top of <commit>" or "on top of origin/main <commit>" names the commit the work started from (P178).
 BASE = re.compile(r"\bon top of (?:[\w.-]+/[\w./-]+ )?([0-9a-f]{7,40})\b")
 
@@ -1197,7 +1197,7 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
         if ids.count(sha) == bases.count(sha) and any(
                 o not in bases and found[o] == repo and subprocess.run(
                     ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, o], capture_output=True).returncode == 0
-                for o in found):
+                for o in ids):
             continue
         diff = subprocess.run(["git", "-C", str(repo), "show", "--format=", "-U0", sha, "--", ".",
                                ":(exclude)*.md"],
@@ -1898,7 +1898,13 @@ def rec_git_selftest() -> None:
         for body in loose:
             assert any("no proof for the" in x for x in red_line_problems(r, n, body)), body
         subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
-        for body, refused in ((loose[-1], False), (f"COMMIT: team {more}.\n{ok}", True),
+        # QA B17 (P178): a pushed commit between "Commit" or "Fix" and the colon, and a base under a commit only in prose.
+        na_line = "RED WITHOUT FIX: not applicable: rule text only\n"
+        for body, refused in ((f"Commit {more}: add the check\n{ok}", True), (f'Commit {more} "Row 1: x".\n{ok}', True),
+                              (f"COMMIT: team {tests}.\nFix for {more}: the check.\n{ok}", True),
+                              (f"Commit {more} adds the check\n{ok}", True),
+                              (f"COMMIT: team (on top of {tests}).\n{na_line}DEVIATION: {more} came later.\n", True),
+                              (loose[-1], False), (f"COMMIT: team {more}.\n{ok}", True),
                               (f"COMMIT: team {more} (on top of {tests}).\n{okm}\nDEVIATION: built on {tests}.\n", False)):
             got = [x for x in red_line_problems(r, n, body) if "no proof for the" in x]
             assert bool(got) == refused, (body, got)
