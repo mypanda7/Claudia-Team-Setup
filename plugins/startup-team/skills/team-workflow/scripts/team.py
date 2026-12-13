@@ -1498,12 +1498,16 @@ SETTINGS_FILES = (".env", ".env.*", "settings.local.json", ".private/**")
 # follow. As ENV_READ, only the word and its separator are dropped, so key shapes on the line still stop.
 # shortcut: calls nest 3 deep and end on their line, deeper or longer ones still stop.
 KEY_SEP = r"(?i:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*"
-VALUE_END = r"(?=(?:\s*[,;)\]}])*(?:(?:\s+|(?<=[,;)\]}]))(?:#.*|//.*|/\*(?:[^*]|\*(?!/))*\*/))?\s*$)"
-LITERAL_VALUE = re.compile(KEY_SEP + rf"""(?=(?:true|false|True|False|null|None|undefined|''|""){VALUE_END})""")
+# In other files (env, yaml, shell) "//", "/*" and a "#" with no space before it are part of the value (P196).
+CODE_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:(?:\s+|(?<=[,;)\]}]))(?:#.*|//.*|/\*(?:[^*]|\*(?!/))*\*/))?\s*$)"
+FILE_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:\s+#.*)?\s*$)"
+LITERAL = r"""(?=(?:true|false|True|False|null|None|undefined|''|""){})"""
+LITERAL_IN_CODE = re.compile(KEY_SEP + LITERAL.format(CODE_END_OF_VALUE))
+LITERAL_IN_FILE = re.compile(KEY_SEP + LITERAL.format(FILE_END_OF_VALUE))
 CALL_NAME = r"[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*"
 PLAIN = r"""[^()'"`]"""
 CALL_ARGS = rf"\((?:{PLAIN}|\((?:{PLAIN}|\({PLAIN}*\))*\))*\)"
-CALL_VALUE = re.compile(KEY_SEP + rf"(?={CALL_NAME}{CALL_ARGS}(?:\??\.{CALL_NAME}{CALL_ARGS})*{VALUE_END})")
+CALL_VALUE = re.compile(KEY_SEP + rf"(?={CALL_NAME}{CALL_ARGS}(?:\??\.{CALL_NAME}{CALL_ARGS})*{CODE_END_OF_VALUE})")
 SOURCE_FILE = re.compile(r"\.(?:py|tsx?|js|mjs|cjs|kt|swift|java|go)$")
 
 
@@ -1562,12 +1566,13 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
     code (P120, limits above CODE_VALUE). Where a made-up value may stand, such a line is one only if it holds
     a real key format or a value from the repo's secret settings files (owner, 2026-12-09, P124). Those places
     are the MADE_UP_OK paths, and only with the repo given (P124). A commit id in a web link's path is not one
-    either (URL_SHA, P158). Nor is a bare literal or a quote-free call (P196, above LITERAL_VALUE)."""
+    either (URL_SHA, P158). Nor is a bare literal or a quote-free call (P196, above LITERAL)."""
     line = URL_SHA.sub(r"\1gitsha", line)
     if GIT_WORD.search(line):
         line = GIT_SHA.sub("gitsha", line)
-    code = LITERAL_VALUE.sub(" ", ENV_READ.sub(r"\1", line))
-    if SOURCE_FILE.search(path):
+    source = SOURCE_FILE.search(path)
+    code = (LITERAL_IN_CODE if source else LITERAL_IN_FILE).sub(" ", ENV_READ.sub(r"\1", line))
+    if source:
         code = CALL_VALUE.sub(" ", code)
     if not SECRET.search(CODE_VALUE.sub(" ", code)):
         return False
@@ -2852,7 +2857,8 @@ def git_selftest() -> None:
                           ("a.ts", f"{kw}: false||{typed};"), ("a.py", f"{sc} = make() or {typed}"),
                           ("a.py", f"{sc} = f({kw}={typed})"), (".env", f"{tk}=make_value()"), ("a.sh", f"{tk}=make_value()"),
                           ("a.yml", f"{tk}: make_value()"), ("notes.md", f"{tk} = make_value()"),
-                          ("a.py", f"{tk} = {keys[0]}()"), ("a.py", f"{tk} = wrap({keys[3]})")):
+                          ("a.py", f"{tk} = {keys[0]}()"), ("a.py", f"{tk} = wrap({keys[3]})"),
+                          (".env", f"{kw}=false,//{typed}"), (".env", f"{kw}=false;#{typed}")):
             assert shaped_secret("+" + bad, path), ("P196 stops", path, bad)
         # P124: in test files and task notes a made-up value passes; key formats and settings values still stop
         note = ".handoff/20260101-000000-a/result-P1.md"
