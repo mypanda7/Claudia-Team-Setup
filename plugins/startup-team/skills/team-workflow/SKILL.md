@@ -361,11 +361,11 @@ These add to the numbered steps above.
     owner once, in one line, which session and why; never change those settings. Without a clear
     tool, skip it.
 - **No early compression.** Setup neither asks about it nor writes `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`
-  or an `autoCompactWindow`, and leaves a value already set as it is (owner, 2026-12-14, P189).
+  or an `autoCompactWindow` (owner, 2026-12-14, P189), and leaves a value already set as it is (P189).
 - **Step 14, advisor mode.** Advisor mode is set up across the project, and all sessions, sub
   sessions, agents and sub-agents use it (owner, 2026-12-07). The advisor `start-team` writes is
   Opus (owner, 2026-12-08), so a session or sub-agent on any of the team's models can consult it at key
-  moments (P109). `start-team`, in its step "Advisor mode", writes `"advisorModel": "opus"`
+  moments (P109). `start-team`, in its step "Advisor mode" (P189), writes `"advisorModel": "opus"`
   into the tracked `.claude/settings.json` with no question, created or merged, keeping all other
   keys; never `settings.local.json`; a key already set is left as it is, so a project keeps an
   older model until that key is changed. It applies at each session's next start. Advisor calls bill

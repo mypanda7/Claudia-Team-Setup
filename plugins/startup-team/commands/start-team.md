@@ -253,9 +253,9 @@ Standing permissions (owner, 2026-12-13: all our rules are implemented upon inst
     Only a yes I give adds the line `Setup repair: allowed` to the project's CLAUDE.md; a dismissed
     dialog adds nothing, an exception to "dismissed counts as yes" because this is a permission
     (P168).
-14. Advisor mode (skipped on an on-demand start). No early compression: setup neither asks about it nor
-    writes `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` or an `autoCompactWindow`, and leaves a value already set as it
-    is (owner, 2026-12-14, P189). Every session, sub session, agent and sub-agent uses the advisor
+14. Advisor mode (skipped on an on-demand start) (P189). No early compression: setup neither asks about it
+    nor writes `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` or an `autoCompactWindow` (owner, 2026-12-14, P189), and
+    leaves a value already set as it is (P189). Every session, sub session, agent and sub-agent uses the advisor
     (owner, 2026-12-07), so there is no question (P101). If neither the project's
     `.claude/settings.json` nor its `.claude/settings.local.json` has `advisorModel`, merge
     `"advisorModel": "opus"` into the tracked `.claude/settings.json` (create it if missing;
