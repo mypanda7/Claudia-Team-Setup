@@ -228,7 +228,7 @@ These add to the numbered steps above.
   committed without asking (owner, 2026-12-09); any other stop goes to the owner. It also stops while an unpushed code commit is named in no result file
   (owner, 2026-12-13, P165); that stop goes to the owner too, and the fix is to name the commit in a `result-*.md`
   (P165). Unpushed means on no remote; merge commits, commits made before 2026-12-13 10:15 +08:00 and commits
-  touching only `.handoff/` or `design/` are not counted, and a repository with no remote is not checked (P165). A records commit carries only its own
+  touching only `.handoff/` or `design/` are not counted, and a repository with no remote, or with a remote never pushed to or fetched, is not checked (P165). A records commit carries only its own
   piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01); the
   script stops when a staged answers.md or memory line names a piece (`P<n>`) the title leaves out
   (P70). The check also stops on a result file with no commit id (owner, 2026-12-09, P137): it reads the staged
@@ -783,6 +783,9 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
 - Legal does not stop work from moving forward; the app can be revised later (owner, 2026-12-03).
   In sessions too, no design, brief or build waits for a Legal note; Legal Team still calls out what is
   illegal.
+- Close what you open (owner, 2026-12-13, P174): once you have used it, close everything you opened, such as
+  windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up
+  with no visible window, and nobody closes what someone else opened (P174).
 - Scope is the request: nothing beyond it.
 - Never a secret, key or the contents of the private-words file in any output.
 - Nothing about the project goes into the team repo. No push, deploy or install.

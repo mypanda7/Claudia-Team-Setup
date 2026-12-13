@@ -12,12 +12,12 @@ Half-done setup (`team-setup-started` without `team-setup-done`): both modes pri
 reminder instead (the prompt mode once per session, under the same owner-only rules).
 
 A committed `team-setup-done` travels with a clone, so it also lists the computers where the team's
-sessions were seen (`device:<hash>`). On a computer it does not list, the first owner prompt (never
+sessions were seen (`device:<hash>`) (P167). On a computer it does not list, the first owner prompt (never
 session start) asks Claude to check the sessions there and, when there are none, to greet, introduce
-itself and offer the setup.
+itself and offer the setup (P167).
 
 Quiet for: STARTUP_TEAM_GATE_OFF=1, slash commands, pasted terminal output, agent reports and
-messages, and role-session briefs (they start with "[startup-team:"), so a role brief never triggers it.
+messages, and role-session briefs (they start with "[startup-team:"), so a role brief never triggers it (P167).
 
 Python 3.9+, standard library only. Never blocks: always exits 0 and swallows every error.
 """
@@ -100,7 +100,7 @@ asking. Otherwise skip the question and tell the owner in one line:
 \"Setup isn't finished: open AI Tech Lead and click Finish setup there (or type a reply) to finish the setup.\""""
 
 
-# "device" has no session-start notice: it waits for the owner's first prompt, so it never repeats in every session.
+# "device" has no session-start notice: it waits for the owner's first prompt, so it never repeats in every session (P167).
 SESSION_NOTICE = {"none": NOTICE, "started": HALF_NOTICE}
 
 

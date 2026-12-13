@@ -245,9 +245,9 @@ dismissed state, so the step waits for the click (or a typed reply).
     `bypassPermissions`. Main sessions (AI Tech Lead, Advisor, AI Team Optimization) keep their mode; any
     change there asks me first, every time. Why: auto mode cannot pass the Remote Control switch
     before a clear, so each pre-task clear would otherwise wait for my click.
-Standing permissions (owner, 2026-12-13: all our rules are implemented upon installation; same step;
-    skipped when the project's CLAUDE.md already has both lines). Ask
-    me once: "May the team do two things without asking each time: clear its own sessions (Remote
+Standing permissions (owner, 2026-12-13: all our rules are implemented upon installation). Same step,
+    skipped when the project's CLAUDE.md already has both lines (P168). Ask
+    me once (P168): "May the team do two things without asking each time: clear its own sessions (Remote
     Control off, clear, on again), and recreate a missing piece of the team setup from its last
     approved version?" (the question dialog, options "Allow both (Recommended)" = 1 and "Not now" = 0;
     as text ending "1 = yes (recommended), 0 = no." only if no dialog can be shown). Only a yes I give
