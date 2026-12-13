@@ -125,10 +125,11 @@ Rules for a proposal:
 ### Running an approved proposal
 You run steps only when your brief carries the owner's 1 for that exact proposal, quoted, with the
 step ids it covers. Ids not named stay unrun.
-After each audit that passes on project work, the owner is asked whether to push to production (owner,
-2026-12-13, P179): the proposal lists every commit the push would carry (`git log --oneline
-origin/<branch>..<sha>`), marks any with no audit PASS or half-built, and the owner's 1 covers only
-the listed commits. A frozen environment is not asked about.
+After each completed audit on project work, the owner is asked whether to push to production, with a
+list of what will be included in the push (owner, 2026-12-13, P179). The audit is one that passed; the
+list is every commit the push would carry (`git log --oneline origin/<branch>..<sha>`), with any that
+has no audit PASS or is half-built marked; the owner's 1 covers only the listed commits; a frozen
+environment is not asked about (P179).
 The one standing exception: in a project whose CLAUDE.md has `Setup changes: automatic, straight to
 main`, a setup-change commit in the team repo clone it names (`TEAM REPO CLONE:`) that passed QA
 and the audit (privacy check included) is pushed to that repo's `main` with no per-change 1:

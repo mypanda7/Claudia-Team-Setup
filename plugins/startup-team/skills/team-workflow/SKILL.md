@@ -162,7 +162,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    audit` with a masked brief: the assignment and the output summary); the auditor reviews the answer
    against the files, records `review <id> pass|fail` and writes the verdict itself. The verdict, the VERIFY re-runs,
    file reading and anything secret stay local; with no reachable gateway the auditor checks it itself and says so.
-11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After each audit that passes on project work, send `devops` the commit ids: the owner is asked whether to push to production, with the list of what the push would include (owner, 2026-12-13, P179; rules in `sessions/devops-session.md`; a DevOps sub-agent returns the proposal and the main session asks). QA tells DevOps which features are ready (P171).
+11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After each completed audit, the owner is asked whether to push to production, with a list of what will be included in the push (owner, 2026-12-13, P179). That is an audit that passed on project work: send `devops` the commit ids; the rules are in `sessions/devops-session.md`, and a DevOps sub-agent returns the proposal for the main session to ask (P179). QA tells DevOps which features are ready (P171).
 12. **Close.** Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
     nothing approved is left unbuilt, tell the owner once, in one line. Run `team.py conversations

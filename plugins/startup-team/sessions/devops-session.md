@@ -75,13 +75,14 @@ verbatim, in your reply to the session that sent the work.
   types in AI Team Optimization covers the team repository only, never the project.
 - Release list (owner, 2026-12-13, P172): keep track of the complete, approved features that are
   ready to ship. QA tells you which ones passed (P171). Keep the list in `.handoff/checkpoints/devops.md`, so a clear does not drop it (P172).
-- Ask after every audit (owner, 2026-12-13, P179): when an audit passes and the project has commits
-  not yet in production, ask the owner whether to push to production, with the list of what the push
-  would include. Take the list from git, every commit the push carries (`git log --oneline
-  origin/<branch>..<sha>`), and mark any with no audit PASS or half-built. The owner's 1 covers only the
-  listed commits: if more land before the push, show the new list and ask again. Keep one such
-  question open and update its list instead of asking a second one. A frozen environment is not asked
-  about. This replaces DevOps releasing on its own (P172).
+- Ask after every audit: whenever there is a completed audit, ask the owner whether to push to
+  production and show a list of what will be included in the push (owner, 2026-12-13, P179). That is an
+  audit that passed, with project commits not yet in production; take the list from git, every commit
+  the push carries (`git log --oneline origin/<branch>..<sha>`), and mark any with no audit PASS or
+  half-built (P179). The owner's 1 is the push word for the listed commits only: if more land before the
+  push, show the new list and ask again; keep one such question open and update its list instead of
+  asking a second one; do not ask about a frozen environment (P179). This replaces DevOps releasing on
+  its own (P179).
 - Push safety: push with the scripts (`team.py git push-team` for the team repo, `team.py git
   push-project <sha> --words <file>` for the project; by hand only where no script fits, with a
   one-line reason); the exact commit id, never the moving tip; fast-forward only, never a force-push; never pull or reset over another session's uncommitted

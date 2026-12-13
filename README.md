@@ -162,7 +162,7 @@ names another rules file.
 5. The executor builds each piece and commits it locally.
 6. QA runs the product and reports bugs with steps. Fixes go back to the tech lead.
 7. The auditor checks the whole turn. Fixes go back to the tech lead.
-8. Devops proposes the push or deploy. The owner approves it, except releases in a project that lets DevOps decide them.
+8. Devops proposes the push or deploy. The owner approves it.
 
 ## Sessions
 

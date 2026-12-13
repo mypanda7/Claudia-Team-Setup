@@ -1128,19 +1128,19 @@ def red_line_problems(r: Path, n: str, text: str) -> list:
     fix = re.search(r"(?m)^FIX\b", text)
     if text and not fix and not red_values(text):  # owner, 2026-12-12 (P152): every result has one, fix or not
         out.append(f"no RED WITHOUT FIX line in {n}: every result has one; quote the test that failed without "
-                   f"the change and its commit, or say not applicable: <why>")
+                   f"the change and its commit, or, where no commit adds a test, say not applicable: <why>")
     for label, v in red_values(text):
         excused = re.match(NO_RED, v, re.I)
         seen = f"{label} {v}"  # the quote or the commit may sit in the label
         if not excused and not QUOTED.search(seen):
             out.append(f"RED WITHOUT FIX quotes no failing test in {n}: {v[:50]}; quote the failing test's "
-                       f"name or assert, or say not applicable: <why>")
+                       f"name or assert, or, where no commit adds a test, say not applicable: <why>")
         if fix:  # after a fix only a reasoned "not applicable" excuses the commit
             excused = re.match(r"not applicable\s*:\s*" + REAL_REASON, v, re.I)
         # a date is not a commit
         if not excused and not any(commit_repo(r, s) for s in re.findall(r"\b[0-9a-f]{7,40}\b", seen)):
             out.append(f"RED WITHOUT FIX names no commit in {n}: {v[:50]}; name the commit it ran on, "
-                       f"or say not applicable: <why>")
+                       f"or, where no commit adds a test, say not applicable: <why>")
     return out + fix_proof_problems(r, n, text, fix)
 
 
@@ -1149,16 +1149,27 @@ ADDED_TEST = re.compile(r"(?m)^\+(?!\+\+)(?:.*(?:\bexpect\(|\bassert[\w.]*!?\s*\
                         r"|\s*(?:assert\s|(?:it|test|describe)(?:\.\w+)*\(|def test_|func Test\w*\())")
 
 
+# Words that say no red run happened, wherever they stand outside a quote (P178).
+NO_RUN = r"(?i)\b(?:not applicable|not run|never ran|did not fail|didn't fail|did not go red|passed without)\b|\bn/a\b"
+
+
+def claimed_red(seen: str) -> str:
+    """The parts of a RED line, split at ";" outside quotes, that claim a failed test; "" when none quotes one (P178)."""
+    # a quoted commit id stays readable and is not a quoted test
+    marked = QUOTED.sub(lambda m: m[0] if re.fullmatch(r".[0-9a-f]{7,40}.", m[0]) else "\0", seen)
+    kept = " ".join(p for p in marked.split(";") if not re.search(NO_RUN, p))
+    return kept if "\0" in kept else ""
+
+
 def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     """Owner, 2026-12-12 (P149), 2026-12-13 (P178): a commit that adds tests needs proof they failed without it,
     fix or not: it is named on a RED WITHOUT FIX line that quotes the test; not applicable does not cover it.
     Fix commits are the ids on the FIX lines, else on the COMMIT line."""
     reds = red_values(text)
-    if not reds:  # with no FIX line the caller already reports the missing line
+    if not reds:  # with no FIX line the caller already reports the missing line (P178)
         return [f"no proof for the fix in {n}: it has a FIX line and no RED WITHOUT FIX line; quote the test that "
-                f"failed without the fix and its commit, or say not applicable: <why>"] if fix else []
-    proven = " ".join(f"{label} {v}" for label, v in reds
-                      if QUOTED.search(f"{label} {v}") and not re.match(NO_RED, v, re.I))
+                f"failed without the fix and its commit, or, where no commit adds a test, say not applicable: <why>"] if fix else []
+    proven = " ".join(claimed_red(f"{label} {v}") for label, v in reds if not re.match(NO_RED, v, re.I))
     proven = {s[:7] for s in re.findall(r"\b[0-9a-f]{7,40}\b", proven)}
     fix_text = " ".join(re.findall(r"(?m)^FIX\b.*(?:\n[ \t]+\S.*)*", text))
     found = [(s, commit_repo(r, s)) for s in re.findall(r"\b[0-9a-f]{7,40}\b", fix_text)]
@@ -1794,6 +1805,11 @@ def rec_git_selftest() -> None:
                                   (f"FIX: {tests} answers B1.", f"RED WITHOUT FIX: {tests} not run\n", True),
                                   (f"FIX: B1,\n  fixed in {tests}.", na, True), ("FIX: B1.", na, True),
                                   (f"FIX: {sha2} answers B1.", na, False), (f"FIX: {prose} answers B1.", na, False),
+                                  ("", f'RED WITHOUT FIX: {tests}: not applicable - "assert 1" is new\n', True),
+                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" did not fail on {tests}\n', True),
+                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" passed without the fix on {tests}\n', True),
+                                  ("", f'RED WITHOUT FIX: {tests}: `assert 1 == 2` raised; {sha2}: not applicable: wording\n', False),
+                                  ("", f"RED WITHOUT FIX: {tests}: `AssertionError: not applicable: old; x` raised\n", False),
                                   (f"FIX: {sha2} answers B1.", "", True)):
             got = [x for x in red_line_problems(r, n, f"COMMIT: team {tests}.\n{fix}\n{red}") if "no proof for the" in x]
             assert bool(got) == refused, (fix, red, got)
@@ -2335,7 +2351,7 @@ def git_push_team(a) -> None:
 
 
 def git_push_project(a) -> None:
-    """Push the project repo's branch (after the owner's push word, or a release under `Releases: DevOps decides`)."""
+    """Push the project repo's branch (after the owner's push word or 1)."""
     repo = Path(a.repo).resolve() if a.repo else root()
     branch = a.branch or run_git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
     push_checked(repo, a.sha or "HEAD", branch, a.words, a.dry_run)
@@ -2809,7 +2825,7 @@ def main() -> None:
     gc.add_argument("--bump", action="store_true", help="raise the plugin's patch version and add it")
     gc.add_argument("--trailer", default="Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
     gc.set_defaults(fn=git_commit_team)
-    gq = g.add_parser("push-project", help="after the owner's push word, or a release under Releases: DevOps decides")
+    gq = g.add_parser("push-project", help="after the owner's push word or 1")
     gq.add_argument("sha", nargs="?")
     gq.add_argument("--repo")
     gq.add_argument("--branch")
