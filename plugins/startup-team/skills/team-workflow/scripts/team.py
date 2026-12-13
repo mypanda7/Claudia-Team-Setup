@@ -1153,9 +1153,10 @@ def red_line_problems(r: Path, n: str, text: str) -> list:
 # An added line that is a test: assert, expect(, it( / test( / describe( or a test function (P149).
 ADDED_TEST = re.compile(r"(?m)^\+(?!\+\+)(?:.*(?:\bexpect\(|\bassert[\w.]*!?\s*\()"
                         r"|\s*(?:assert\s|(?:it|test|describe)(?:\.\w+)*\(|def test_|func Test\w*\())")
-# A self-check file asserts through its own helpers, so any line added to a *.check.* or *.test.* file is a test
-# too (P183). The hunks before the added line may only remove lines.
-TEST_FILE = re.compile(r"(?m)^\+\+\+ .*\.(?:check|test)\.[cm]?[jt]sx?\t?\n(?:@@.*\n(?:[-\\].*\n)*)+\+")
+# A self-check file asserts through its own helpers, so any line added to a *.check.* or *.test.* JavaScript or
+# TypeScript file is a test too (P183). The hunks before the added line may only remove lines (P183). Further name
+# parts (.check.spec.ts) and git's quotes around a non-English name still count (P183).
+TEST_FILE = re.compile(r'(?m)^\+\+\+ .*\.(?:check|test)(?:\.[^./\n"]+)*\.[cm]?[jt]sx?"?\t?\n(?:@@.*\n(?:[-\\].*\n)*)+\+')
 
 
 # Proof that a commit's test failed without it (P178): a RED WITHOUT FIX line whose whole value is the commit id,
@@ -1900,14 +1901,15 @@ def rec_git_selftest() -> None:
         assert not bad, bad
         got = red_line_problems(r, n, f"COMMIT: team {tests}.\nFIX: {prose} answers B1.\n{worked}")
         assert not got, got  # P182: a fix elsewhere in the result leaves the none line clean
-        checked = []  # P183: lines added to a *.check.* or *.test.* file are a test; removed lines or other files are not
+        checked = []  # P183: lines added to a *.check.* or *.test.* JS or TS file are a test; removals, other files are not
         for name, code in (("g.check.ts", "eq(a, b);\nthrow new Error('x');\n"), ("g.check.ts", "eq(a, b);\n"),
-                           ("h.ts", "eq(a, b);\n")):
+                           ("h.ts", "eq(a, b);\n"),
+                           ("i.check.spec.ts", "eq(a, b);\n"), ("é.check.ts", "eq(a, b);\n")):
             (r / "x" / name).write_text(code, encoding="utf-8")
             subprocess.run(git + ["add", f"x/{name}"], check=True)
             subprocess.run(git + ["commit", "-qm", name, "-o", f"x/{name}"], check=True)
             checked.append(subprocess.run(git + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip())
-        for c, refused in zip(checked, (True, False, False)):
+        for c, refused in zip(checked, (True, False, False, True, True)):
             body = f"COMMIT: team {c}.\nRED WITHOUT FIX: not applicable: rule text only\n"
             got = [x for x in red_line_problems(r, n, body) if f"commit {c} adds tests" in x]
             assert bool(got) == refused, (c, refused, got)
