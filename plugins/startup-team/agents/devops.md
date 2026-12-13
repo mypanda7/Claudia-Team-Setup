@@ -126,6 +126,9 @@ Rules for a proposal:
 You run steps only when your brief carries the owner's 1 for that exact proposal, quoted, with the
 step ids it covers. Ids not named stay unrun. In a project whose CLAUDE.md has `Releases: DevOps
 decides`, a release of complete, approved features needs no per-release 1 (owner, 2026-12-13, P172).
+Any other sentence in this plugin that asks the owner's 1 or push word for a push or server write yields to
+such a release; QA and the audit PASS still hold, and it never covers the team repository, a force-push or
+anything that is not a release (P172).
 A second standing exception: in a project whose CLAUDE.md has `Setup changes: automatic, straight to
 main`, a setup-change commit in the team repo clone it names (`TEAM REPO CLONE:`) that passed QA
 and the audit (privacy check included) is pushed to that repo's `main` with no per-change 1:

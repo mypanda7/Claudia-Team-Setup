@@ -86,7 +86,8 @@ style or the plan.
    THEME table with the screenshot file named in each cell that has one ("no screenshot file" when
    it passed by measurement only), one line per screenshot on what it shows, and name the screenshots you looked at, or "none looked at" with the
    reason, or the records check refuses the record (owner, 2026-12-13, P173). The form is a line
-   `SCREENSHOTS: <file names or ids>` or `SCREENSHOTS: none looked at: <why>` in every addition (P173). For an API or a job, send real requests and read the responses and the logs.
+   `SCREENSHOTS:` with each file name or id in backticks (``SCREENSHOTS: `home.png`, `ucum4h` ``) or
+   `SCREENSHOTS: none looked at: <why>` in every addition (P173). For an API or a job, send real requests and read the responses and the logs.
    For a change to the team repository, the private-text check compares the added lines of `git show
    <commit>` with the project's `.handoff/private-words.txt` AND with the turn's own wording (the
    owner's answers and the proposal, in `answers.md` and the turn's records): a phrase of 4+ words

@@ -1198,10 +1198,9 @@ def left_out_problems(r: Path) -> list:
 
 
 # P173: the added lines of a browser-pass.md say which screenshots were looked at, or why none
-# shortcut: a file name or an id holding a letter and a digit counts; an all-letter id on its own is refused
+# The value starts with a backticked name or id (any form), or `none looked at` and a reason (P173).
 SCREENSHOTS_SEEN = re.compile(
-    r"^\s*(?:-\s+)?SCREENSHOTS:\s*(?:none looked at\s*[:;,(\u2014\u2013-]\s*\w|(?!none\b).*?"
-    r"(?:\.(?:png|jpe?g|webp|gif)\b|\b(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]{6,}))", re.I)
+    r"^\s*(?:-\s+)?SCREENSHOTS:\s*(?:none looked at\s*[:;,(\u2014\u2013-]\s*\w|`[^`<>]+`)", re.I)
 
 
 def screenshot_problems(diff: str) -> list:
@@ -1210,7 +1209,8 @@ def screenshot_problems(diff: str) -> list:
     for fname, line in added_by_file(diff):
         if fname.endswith("/browser-pass.md") and line[1:].strip():
             added.setdefault(fname, []).append(line[1:])
-    return [f"{fname} names no screenshot looked at: add `SCREENSHOTS: <file names or ids>` or `SCREENSHOTS: none looked at: <why>`"
+    return [f"{fname} names no screenshot looked at: add a line `SCREENSHOTS:` with each file name or id in backticks"
+            " (SCREENSHOTS: `home.png`, `ucum4h`) or `SCREENSHOTS: none looked at: <why>`"
             for fname, lines in added.items() if not any(SCREENSHOTS_SEEN.match(x) for x in lines)]
 
 
@@ -1219,13 +1219,18 @@ def screenshot_selftest() -> None:
         head = "diff --git a/.handoff/t/browser-pass.md b/.handoff/t/browser-pass.md\n+++ b/.handoff/t/browser-pass.md\n@@ -0,0 +1 @@\n"
         return head + "".join(f"+{x}\n" for x in lines)
 
-    assert screenshot_problems(diff("Seen: 768 light", "SCREENSHOTS: 1795572355370-09zlkh")) == []
-    assert screenshot_problems(diff("SCREENSHOTS: none looked at: measured only")) == []
-    assert screenshot_problems(diff("- SCREENSHOTS: ucum4h, yfdlkk")) == []
-    for bad in ("Seen: 768 light", "SCREENSHOTS:", "SCREENSHOTS: none", "SCREENSHOTS: none looked at:",
-                "SCREENSHOTS: nothing", "SCREENSHOTS: -", "SCREENSHOTS: TBD", "SCREENSHOTS: skipped",
-                "SCREENSHOTS: none looked at yet", "SCREENSHOTS: <the files you looked at>"):
-        assert len(screenshot_problems(diff(bad))) == 1, bad
+    assert screenshot_problems(diff("Seen: 768 light", "SCREENSHOTS: `1795572355370-09zlkh`")) == []
+    for good in ("none looked at: measured only", "`ucum4h`, `yfdlkk`", "`yfdlkk`", "`abcdef`, `ghijkl`",
+                 "`1795572355370`", "`ss_12`", "`a1b2c`", "`home.svg`", "`home.png`"):
+        assert screenshot_problems(diff(f"SCREENSHOTS: {good}")) == [], good
+        assert screenshot_problems(diff(f"- SCREENSHOTS: {good}")) == [], good
+    assert len(screenshot_problems(diff("Seen: 768 light"))) == 1
+    for bad in ("", "none", "none.", "none looked at:", "none looked at: <why>", "none looked at yet", "nothing", "nil",
+                "-", "0", "nope", "never looked", "did not look", "skipped", "unchecked", "TBD", "n/a", "not applicable",
+                "no screenshot file", "<the files you looked at>", "`<the files you looked at>`", "home.png",
+                "not looked, 1280px only measured", "nothing at 1280px", "did not open home.png",
+                "did not open `home.png`", "not looked at (ran out of time on step12)"):
+        assert len(screenshot_problems(diff(f"SCREENSHOTS: {bad}"))) == 1, bad
 
 
 def record_problems(r: Path, names: list) -> list:
@@ -1658,13 +1663,13 @@ def rec_git_selftest() -> None:
         assert not any("RE-TEST" in x for x in commit_problems(r))
         # P91: a QA record citing an uncommitted browser-check file is refused until that file is staged too
         (t / "qa-P1.md").write_text(f"QA: FAIL B1\nSee browser-pass.md lines 3-9.\nRE-TEST {sha}: PASS\n", encoding="utf-8")
-        (t / "browser-pass.md").write_text("SCREENSHOTS: a.png\n", encoding="utf-8")
+        (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff/t1/qa-P1.md"], check=True)
         bp = "qa-P1.md cites .handoff/t1/browser-pass.md, which has uncommitted changes"
         assert any(bp in x for x in commit_problems(r)), "untracked browser-check file"
         subprocess.run(git + ["add", "-f", ".handoff/t1/browser-pass.md"], check=True)
         assert not any(bp in x for x in commit_problems(r)), "staged browser-check file passes"
-        (t / "browser-pass.md").write_text("SCREENSHOTS: a.png\nmore\n", encoding="utf-8")
+        (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\nmore\n", encoding="utf-8")
         assert any(bp in x for x in commit_problems(r)), "unstaged edits to the browser-check file"
         subprocess.run(git + ["add", "-f", ".handoff/t1/browser-pass.md"], check=True)
         assert not any("browser" in x for x in commit_problems(r))

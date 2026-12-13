@@ -126,7 +126,8 @@ def decide(payload: dict):
         return None
     if WAKE.match(text):
         return None
-    # P175: any session asks the Researcher, and it answers, with no clear; only the Advisory Committee clears it.
+    # P175: other sessions' RESEARCH: tasks to the Researcher, and its replies, need no clear; the Committee's
+    # own messages to it follow the clear rule, and a RESET from any sender clears it (above).
     if text.startswith("RESEARCH:"):
         ids = {n: e.get("id") for n, e in registry.items() if isinstance(e, dict)}
         if (name == "researcher" and host != ids.get("advisor")) or host == ids.get("researcher"):

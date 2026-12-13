@@ -118,7 +118,7 @@ FIX: <only for a fix after QA findings: the finding ids it fixes; it is not repo
 NOT PROVEN HERE: <what the tests could not exercise because a part was stubbed or mocked | nothing>
 LIMITS: <what the change does not cover | none>; for every keyword exemption in a built check, one
   negated or off-topic phrase that also passes, for example "no secret involved" (owner)
-BROWSER PASS: <not run: <reason> | not applicable: <why> | path of the pass file, which holds `SCREENSHOTS: <file names or ids>` or `SCREENSHOTS: none looked at: <why>` (P173)>
+BROWSER PASS: <not run: <reason> | not applicable: <why> | path of the pass file, which holds a line `SCREENSHOTS:` with each file name or id in backticks (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>` (P173)>
 SIZE AND THEME: <one row per screen the piece changes, one column per project width in light and
   in dark (e.g. 375 L | 375 D | 768 L | 768 D | 1280 L | 1280 D); every cell filled: PASS, FAIL or
   "not run"; "not applicable: no screen change" when none>

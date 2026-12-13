@@ -113,7 +113,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    (P162).
    Holding never answers the question: nothing is guessed, work that depends on it is held with it, and what needs
    the owner's 1 or word (a push, a deploy, a UI change, a permission, anything destructive) is not done (P160).
-   Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive with every user, and gives projects the same positive spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself (owner, 2026-12-13, P167), the first time its brief opens it and not again after a clear, RESET, RULE or WAKE (P167).
+   Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive with every user, and gives projects the same positive spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself (owner, 2026-12-13, P167), the first time its brief opens it and not again after a clear, RESET, RULE or WAKE (P167). The first introduction explains what the session does, asks the owner if they have any question and/or whether to start any setup still missing (owner, 2026-12-13, P177).
    All done: when a session is done with all of its activities, its last message is "All tasks complete, here's the
    first open question:" followed by that question (owner, 2026-12-13, P163). This holds even where another line keeps
    a question out of the closing message; a session that receives it never restates it (P163). Work still waiting on another
@@ -131,18 +131,21 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 6. **Build.** One piece per `executor` run, with the model the decision block names. One local
    commit per piece. A BLOCKED piece waits for its answer; it is never built on an assumption.
    Once a piece is committed, restart the project's local app at once so the owner sees the change,
-   without waiting for QA or asking (owner, 2026-12-03); git and production still wait for the owner.
+   without waiting for QA or asking (owner, 2026-12-03); git and production still wait for the owner, except a
+   project release under `Releases: DevOps decides` (P172).
    Every builder commits through the guarded commands below, never plain `git commit` (owner, 2026-12-09, P126);
    `commit-team` uses the previous commit's author. Never write git config.
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
-   project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with a line `SCREENSHOTS: <file names or ids>`
-   or `SCREENSHOTS: none looked at: <why>` (P173).
+   project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with a line `SCREENSHOTS:` and each
+   file name or id in backticks (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>` (P173).
 8. **QA.** A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). `qa` (the QA Engineer sub session when the project has one), once the pieces of the turn are built (or per piece when the decision block says
    so), with the request, the answers, the design brief or plan and the results. It writes
-   `qa-<piece>.md`, and for every screen change `browser-pass.md` naming its screenshots (owner), with a line
-   `SCREENSHOTS: <the files looked at>` or `SCREENSHOTS: none looked at: <why>`; `team.py git records-commit`
-   refuses new browser-pass lines without one (owner, 2026-12-13, P173). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. For auth /
+   `qa-<piece>.md`, and for every screen change `browser-pass.md` naming its screenshots (owner). The records check
+   refuses a QA record whose browser-pass names no screenshots looked at, unless it says "none looked at" with a reason
+   (owner, 2026-12-13, P173). The form, in the added lines: a line `SCREENSHOTS:` and each file name or id in backticks
+   (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>`; `team.py git records-commit`
+   checks it (P173). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. For auth /
    data / redirect / upload pieces an abuse case, a security probe, is among the negative ones. Its record says what it covered
    and what it could not. BUGS go back to the tech lead as fix tasks; a fix is not reported done
    until the QA record has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`); an UNCLEAR is asked of the owner by the QA session
@@ -160,7 +163,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    audit` with a masked brief: the assignment and the output summary); the auditor reviews the answer
    against the files, records `review <id> pass|fail` and writes the verdict itself. The verdict, the VERIFY re-runs,
    file reading and anything secret stay local; with no reachable gateway the auditor checks it itself and says so.
-11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each, except releases in a project whose CLAUDE.md has `Releases: DevOps decides` (owner, 2026-12-13, P172; rules in `sessions/devops-session.md`). QA tells DevOps which features are ready (P171).
+11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each, except releases in a project whose CLAUDE.md has `Releases: DevOps decides` (owner, 2026-12-13, P172; rules in `sessions/devops-session.md`). QA tells DevOps which features are ready (P171). Any other sentence in this plugin that asks the owner's 1 or push word for a push or server write yields to such a release; QA and the audit PASS still hold, and it never covers the team repository, a force-push or anything that is not a release (P172).
 12. **Close.** Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
     nothing approved is left unbuilt, tell the owner once, in one line. Run `team.py conversations
@@ -281,7 +284,8 @@ These add to the numbered steps above.
   plain `git commit` (owner, 2026-12-09, P126). That is `team.py git commit-team` or, for a project's notes and
   records, `team.py git records-commit`, and never `git add` by hand; each brief names the exact command (P126).
   `team.py git push-project [sha] [--branch b] [--words
-  <file>] [--dry-run]` (only after the owner's push word for that project; a push of a project's own repo skips
+  <file>] [--dry-run]` (only after the owner's push word for that project, or for a project release under
+  `Releases: DevOps decides` (P172); a push of a project's own repo skips
   that project's own list too, never in the team repo (owner, 2026-12-09, P122)); `team.py git status
   [--repo]` (one line: branch, ahead/behind, changed); `team.py git sync [--repo]` (fast-forward
   only, never merge, rebase, stash or switch). A session runs git by hand only where no script fits,
@@ -508,9 +512,9 @@ session id and title, and every rule below that finds a session reads that regis
 renamed session is still found. When another session has an open question for the owner, only say "<that session> has an open question", in one line; never repeat the question or its options. The app refuses a direct `start_session` on a turn another session's message started, so the AI Tech Lead is started by the session where the
 owner answered the setup offer, and the sub sessions by the AI Tech Lead on a turn the owner typed
 there, always with `use_worktree: false`, in the project's folder.
-**Advisor and Legal Team** (owner, 2026-11-30). Setup also starts "AI Advisory Committee" ("the Advisor" in
-these rules, still titled "Advisor" on an older install, P175; owner, 2026-12-13; `advisor`,
-`sessions/advisor-session.md`), a top-level session of its own beside the AI Tech Lead, never
+**Advisor and Legal Team** (owner, 2026-11-30). Setup also starts "AI Advisory Committee" (`advisor`,
+`sessions/advisor-session.md`, owner, 2026-12-13, P175), "the Advisor" in these rules and still titled "Advisor"
+on an older install (P175), a top-level session of its own beside the AI Tech Lead, never
 under it. Its sub sessions are "Legal Team" (`legal`, `sessions/legal-session.md`), "GTM" (`gtm`,
 `sessions/gtm-session.md`, owner, 2026-12-08), which helps with the Go To Market strategy, and "Researcher"
 (`researcher`, `sessions/researcher-session.md`, owner, 2026-12-13, P175), which does research for the team: the Advisor

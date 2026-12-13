@@ -99,7 +99,7 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   piece or once for the turn.
 - AUDIT: `auditor`, after QA, in every turn that changed something.
 - DEVOPS: anything that touches git beyond one local commit, or any server. `devops` proposes; the
-  owner approves each server write. A piece's own commit stays with its executor; every other git
+  owner approves each server write, except a project release under `Releases: DevOps decides` (P172). A piece's own commit stays with its executor; every other git
   step is its own DEVOPS piece, named on the GIT field. DevOps works only on server tasks (hosting, deploys, server checks, server setup) and on git beyond
   one local commit (pushes, merges, tags). It is not part of a feature's development (triage,
   design, plan, build, QA) unless that feature has a server requirement, and then only for that

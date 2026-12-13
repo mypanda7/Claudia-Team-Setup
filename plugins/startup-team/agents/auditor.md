@@ -114,7 +114,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   whitespace, a trim, a wider pattern, a dropped assertion). Each loosening must be declared in
   the result file with its reason. An undeclared one is a FAIL item.
 - A screen change needs a `browser-pass.md` in the turn folder (you read it; you never repeat the pass): the screens, the project's widths,
-  what was seen, the screenshots looked at (its `SCREENSHOTS:` line, owner, 2026-12-13, P173). When the piece changes the ORDER of a list, the record
+  what was seen, the screenshots looked at (owner, 2026-12-13, P173), on its `SCREENSHOTS:` line (P173). When the piece changes the ORDER of a list, the record
   must name the order seen (first and last item). A missing record is a FAIL item, never
   UNVERIFIED; "not run" is accepted only with the reason that the local app was unavailable.
   Findings relayed in a message do not count: cite `browser-pass.md:<line>`.

@@ -44,7 +44,7 @@ start_session tool, skip this silently. With one (load it first if needed), call
 When the team's sessions for this project exist here (the ids in `.handoff/team-sessions.json`, or
 their titles), add the line `{device}` to `.handoff/team-setup-done`, say nothing about it and carry
 on. When none exist, your first action is to greet the owner warmly, introduce yourself as their
-startup-team in a sentence or two, and ask, as the only question: "Your team sessions aren't set up
+startup-team in a sentence or two with a short note on what you do and that they can ask you anything (P177), and ask, as the only question: "Your team sessions aren't set up
 on this computer yet. Set them up now?" Use a question dialog when there is one ("Set up now
 (Recommended)" = 1, "Not now" = 0), else text ending "1 = yes (recommended), 0 = no."
 On 1: delete `.handoff/team-setup-done`, then run /startup-team:start-team on that turn. On 0: carry
@@ -63,7 +63,7 @@ Lead was created, and that deleting `.handoff/team-setup-started` brings the set
 Then carry on with the owner's request. Say it at most once in this session."""
 
 OFFER = """Team setup (startup-team): your first action this turn is to greet the owner warmly and
-introduce yourself as their startup-team in a sentence or two. Then say "startup-team installed
+introduce yourself as their startup-team in a sentence or two with a short note on what you do and that they can ask you anything (P177). Then say "startup-team installed
 successfully." and ask the owner, as the only question:
 "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the
 AI Advisory Committee session (with its Legal Team, GTM and Researcher) and install the companion plugins?"

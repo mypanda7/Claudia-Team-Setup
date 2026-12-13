@@ -12,14 +12,14 @@ may name sub sessions to start (`business-analyst`, `designer`, `developer`, `qa
 Where the project's CLAUDE.md names `TEAM REPO CLONE: <path>`, case A also starts "AI Team
 Optimization", a second session of its own beside the AI Tech Lead (never under it), where the
 owner improves the team itself.
-Case A also starts "AI Advisory Committee" (owner, 2026-12-13, P175; short name `advisor`, "the Advisor" here and in the briefs, P175), a top-level session of its own beside the AI Tech Lead (never under
+Case A also starts "AI Advisory Committee" (owner, 2026-12-13, P175), short name `advisor`, "the Advisor" here and in the briefs (P175), a top-level session of its own beside the AI Tech Lead (never under
 it), whose sub sessions are "Legal Team" (owner, 2026-11-30), "GTM" (owner, 2026-12-08) and "Researcher"
 (owner, 2026-12-13, P175): the Advisor starts all three under itself, and no other session ever starts them.
 Team lines the project's CLAUDE.md may hold, each the owner's standing yes (`team-workflow` skill):
 `TEAM REPO CLONE: <path>`, `Setup changes: automatic, straight to main`, `Remote Control clears:
 allowed`, `Setup repair: allowed` ("Setup repair"), `Sub sessions: bypass` (step 13),
 `Developer platforms: <names>` (which developers the Lead Developer starts, P154) and the
-optional `Pushes: only on the owner's command` (DevOps holds every push for the owner's own word)
+optional `Pushes: only on the owner's command` (DevOps holds every push for the owner's own word, except a project release under the next line, P172)
 and `Releases: DevOps decides` (DevOps decides when complete, approved features go to production, P172).
 
 The desktop app nests a session under the session that started it, and allows a direct `start_session` only on a turn the owner typed. Setup takes two runs of this command: run in any other

@@ -61,7 +61,7 @@ claude plugin install startup-team@startup-team --scope local
 Plugin commands and hooks load only when a session starts, so the setup question is asked here, in
 the session that installed the plugin, with no restart:
 
-1. First greet the owner and introduce yourself as their startup-team, then say "startup-team
+1. First greet the owner and introduce yourself as their startup-team with a short note on what you do and that they can ask you anything (P177), then say "startup-team
    installed successfully." (owner, 2026-12-13, P167)
 2. Ask the owner only this, and wait for the answer:
    "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the AI Advisory Committee session (with its Legal Team, GTM and Researcher) and install the companion plugins?"
