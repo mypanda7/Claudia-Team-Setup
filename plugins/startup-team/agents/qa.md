@@ -137,6 +137,8 @@ BUGS (each goes back to the tech lead as a fix task):
 SIZE AND THEME: <one row per screen the piece changes, one column per project width in light and
   in dark (e.g. 375 L | 375 D | 768 L | 768 D | 1280 L | 1280 D); every cell filled: PASS, FAIL or
   "not run"; "not applicable: no screen change" when none>
+BROWSER PASS: <the path of this turn's browser-pass.md, required for any screen change (P184);
+  "not applicable: no screen change" when none>
 COVERED: <what this record covered: what was asked, the negative tests, checks>
 NOT RUN: <cases and why: what could not be covered>
 NOTES FOR THE AUDITOR: <the weakest area, what the records alone cannot show>
