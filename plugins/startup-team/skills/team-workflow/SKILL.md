@@ -398,6 +398,14 @@ These add to the numbered steps above.
     - A `RESET:` with no task to follow (past the Threshold, or a clear the owner asked for) to a
       session whose Remote Control was on: once its turn has ended, send it `WAKE`, so it runs a turn
       and switches it back on (P195).
+    - A session that will clear itself at close with Remote Control on and reports to another session
+      reads its state before it sends that report, and ends it with the line `REMOTE CONTROL: on before
+      my clear. Send WAKE once my turn has ended; still off after that turn: switch it on`. Whoever
+      receives the report does so: once that turn has ended (an earlier message cancels the clear) it
+      sends `[startup-team:<its name>]` + `WAKE`, and the woken session switches Remote Control on in
+      that first turn; where the switch did not work then, the receiver switches it on once the turn
+      has ended and checks with `get_session`. A switch the owner declined is still left. With no
+      receiver the session switches it on at its next turn (P195).
     - A clear refused or dropped after you switched Remote Control off: switch it on again at once and
       delete the line (P195).
     - `WAKE` is never triaged, never a piece and needs no reply (P195).

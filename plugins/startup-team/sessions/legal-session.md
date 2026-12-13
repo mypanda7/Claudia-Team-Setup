@@ -84,6 +84,7 @@ is `legal`. The Advisor started you: you sit under it beside GTM (owner,
   `.handoff/checkpoints/legal.md` (at most 30 lines). Clear at close (owner, 2026-11-25): when your
   task closes with nothing ongoing (no open owner question, no running command, no open fix round),
   write your checkpoint; Remote Control on: switch it off, clear, and switch it on again after the clear; off: it stays off (owner, 2026-12-14, P195); first add `REMOTE CONTROL: on again (cleared <YYYY-MM-DD HH:MM>)` to your checkpoint (P195); owner away from the computer: no switch and no clear, tell the owner in one line (P195);
+  a report to another session then ends with the `REMOTE CONTROL:` line of "Step 12, clears", so its receiver wakes you (P195);
   then call the clear tool for `self`, and only then send your last message; anything
   ongoing: skip it and say so in one line. On `RESET: before new task from <name>` (never triaged),
   the same check first; nothing ongoing: write your checkpoint,
