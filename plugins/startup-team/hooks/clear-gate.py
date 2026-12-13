@@ -39,16 +39,17 @@ SKIP_LINE = re.compile(r"(?im)^\s*CLEAR: skipped\b([^\n]*)$")
 
 # Remote Control is a reason only with the owner away (P195): "Remote Control on" alone is the replaced habit (P181).
 REMOTE = re.compile(r"(?i)\bremote control\b")
-AWAY = re.compile(r"(?i)\bremote control on, owner away\b")
+# A reason naming Remote Control is that one form, whole, and nothing else (qa-P195 B4).
+AWAY = re.compile(r"(?i)[ \t]*remote control on, owner away[ \t.\r]*")
 
 
 def vague_skip(text: str) -> bool:
     """True when a `CLEAR: skipped` reason names nothing pending (a notice, \"not known\", \"none\", or Remote
-    Control without `Remote Control on, owner away`, P195)."""
+    Control in any wording but `Remote Control on, owner away` alone, P195, qa-P195 B4)."""
     m = SKIP_LINE.search(text)
-    if not m or CONCRETE.search(m.group(1)):
-        return False
-    return bool(VAGUE.search(m.group(1)) or (REMOTE.search(m.group(1)) and not AWAY.search(m.group(1))))
+    if m and REMOTE.search(m.group(1)):
+        return not AWAY.fullmatch(m.group(1))
+    return bool(m and VAGUE.search(m.group(1)) and not CONCRETE.search(m.group(1)))
 # Reports go up to these; they clear themselves at close, or each other past the written Threshold (P198).
 MAIN = ("tech-lead", "project-manager", "optimization", "advisor")
 # A sub session's reports to its parent pass (P153); `dev-<platform>` is a developer too (P154).
@@ -218,7 +219,10 @@ def selftest() -> None:
         for bad in ("Remote Control on", "Remote Control on, owner at computer", "Remote Control off"):
             said = call("SendMessage", to="local_qa", message=f"CLEAR: skipped {bad}\nx")
             assert said is not None, ("only the owner-away reason names Remote Control (qa-P195 B1)", bad)
-        assert not vague_skip("CLEAR: skipped Remote Control on and piece P3 out"), "a real pending item still counts"
+        for bad in ("Remote Control on (P181)", "Remote Control on, see P195", "Remote Control on, no question open",
+                    "Remote Control on and piece P3 out", "Remote Control on, owner away (P181)"):
+            assert vague_skip("CLEAR: skipped " + bad), ("only the whole owner-away form names Remote Control (qa-P195 B4)", bad)
+        assert not vague_skip("CLEAR: skipped Remote Control on, owner away"), "the one form passes (qa-P195 B4)"
         assert call(CLEAR_TOOL, session_id="local_abc") is None
         assert call("mcp__ccd_session_mgmt__send_message", session_id="local_abc", message="t") is not None, "Pre clear only"
         call(CLEAR_TOOL, event="PostToolUse", session_id="local_abc")
