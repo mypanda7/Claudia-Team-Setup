@@ -131,8 +131,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 6. **Build.** One piece per `executor` run, with the model the decision block names. One local
    commit per piece. A BLOCKED piece waits for its answer; it is never built on an assumption.
    Once a piece is committed, restart the project's local app at once so the owner sees the change,
-   without waiting for QA or asking (owner, 2026-12-03); git and production still wait for the owner, except a
-   project release under `Releases: DevOps decides` (P172).
+   without waiting for QA or asking (owner, 2026-12-03); git and production still wait for the owner.
    Every builder commits through the guarded commands below, never plain `git commit` (owner, 2026-12-09, P126);
    `commit-team` uses the previous commit's author. Never write git config.
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
@@ -163,7 +162,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    audit` with a masked brief: the assignment and the output summary); the auditor reviews the answer
    against the files, records `review <id> pass|fail` and writes the verdict itself. The verdict, the VERIFY re-runs,
    file reading and anything secret stay local; with no reachable gateway the auditor checks it itself and says so.
-11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each, except releases in a project whose CLAUDE.md has `Releases: DevOps decides` (owner, 2026-12-13, P172; rules in `sessions/devops-session.md`). QA tells DevOps which features are ready (P171). Any other sentence in this plugin that asks the owner's 1 or push word for a push or server write yields to such a release; QA and the audit PASS still hold, and it never covers the team repository, a force-push or anything that is not a release (P172).
+11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After each audit that passes on project work, send `devops` the commit ids: the owner is asked whether to push to production, with the list of what the push would include (owner, 2026-12-13, P179; rules in `sessions/devops-session.md`; a DevOps sub-agent returns the proposal and the main session asks). QA tells DevOps which features are ready (P171).
 12. **Close.** Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
     nothing approved is left unbuilt, tell the owner once, in one line. Run `team.py conversations
@@ -217,7 +216,7 @@ These add to the numbered steps above.
   session), `hotfix`, `release-train`, `deploy` (manual deploy or automatic-deploy control).
   `test-gate` runs before any merge; `release-notes`, `announcement` and `ship-log` after. Each
   push, merge, tag and deploy is its own `devops` proposal; pass the owner's 1 on verbatim with the
-  step ids it covers (a project release under `Releases: DevOps decides` needs none, P172). A devops
+  step ids it covers. A devops
   run that changed something is followed by the `auditor`.
 - **Step 12, close.** Apply the tech lead's MEMORY lines: `team.py memory done <id>` for DONE,
   `memory add` for KEEP, and for STALE a new entry whose text names the id it replaces.
@@ -284,8 +283,7 @@ These add to the numbered steps above.
   plain `git commit` (owner, 2026-12-09, P126). That is `team.py git commit-team` or, for a project's notes and
   records, `team.py git records-commit`, and never `git add` by hand; each brief names the exact command (P126).
   `team.py git push-project [sha] [--branch b] [--words
-  <file>] [--dry-run]` (only after the owner's push word for that project, or for a project release under
-  `Releases: DevOps decides` (P172); a push of a project's own repo skips
+  <file>] [--dry-run]` (only after the owner's push word for that project; a push of a project's own repo skips
   that project's own list too, never in the team repo (owner, 2026-12-09, P122)); `team.py git status
   [--repo]` (one line: branch, ahead/behind, changed); `team.py git sync [--repo]` (fast-forward
   only, never merge, rebase, stash or switch). A session runs git by hand only where no script fits,
@@ -620,7 +618,7 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
 - **QA Engineer** (`qa`): step 8, only once the pieces are committed and no `executor` (or
   developer session) is building. The QA record lands in the turn folder.
 - **DevOps** (`devops`): ANALYSE and PROPOSE requests. When the owner approves a proposal, send
-  the 1 on in the owner's words, verbatim; nothing runs without that, except a project release under `Releases: DevOps decides` (P172). DevOps works only on server tasks (hosting, deploys, server checks, server setup) and on git beyond
+  the 1 on in the owner's words, verbatim; nothing runs without that. DevOps works only on server tasks (hosting, deploys, server checks, server setup) and on git beyond
   one local commit (pushes, merges, tags). It is not part of a feature's development (triage,
   design, plan, build, QA) unless that feature has a server requirement, and then only for that
   requirement (owner).
@@ -1085,7 +1083,7 @@ answers are never sent. Without that section nothing here changes.
   not track
   (L0007), and,
   on a result with a FIX line, a RED WITHOUT FIX line that names no commit and does not say
-  `not applicable: <why>` (owner), and a result whose bug fix lacks proof its test failed without it (owner, 2026-12-12, P149): a FIX line with no RED WITHOUT FIX line, or a fix commit that adds tests that no RED WITHOUT FIX line covers with a quoted failing test and the commit, or `<commit>: not applicable: <why>`; the fix commits are the ids on the FIX lines, else on the COMMIT line, and an added test is an assert, `expect(`, `it(`, `test(`, `describe(` or test function line in a file that is not `.md` (P149), and a result with no RED WITHOUT FIX line, fix or not (owner, 2026-12-12, P152); `not applicable: <why>` counts as that line (P152), and a result citing a setup-change memory entry whose cited
+  `not applicable: <why>` (owner), and a result whose bug fix lacks proof its test failed without it (owner, 2026-12-12, P149): a FIX line with no RED WITHOUT FIX line, and, fix or not, a commit that adds tests that no RED WITHOUT FIX line covers with a quoted failing test and the commit (`not applicable` does not cover it: owner, 2026-12-13, P178); the commits are the ids on the FIX lines, else on the COMMIT line, and an added test is an assert, `expect(`, `it(`, `test(`, `describe(` or test function line in a file that is not `.md` (P149), and a result with no RED WITHOUT FIX line, fix or not (owner, 2026-12-12, P152); `not applicable: <why>` counts as that line (P152), and a result citing a setup-change memory entry whose cited
   setup-change entries do not, between them, quote each owner line on its OWNER ANSWERS line (owner),
   and a result whose commits add text to a rule or roster file (agents, sessions, commands, templates,
   SKILL.md, CLAUDE.md, ROSTER.md) that its GATEWAY line does not name, unless the line starts with
@@ -1153,7 +1151,7 @@ Flow, per change:
    exact commit, never the moving tip), with no per-change 1 (the CLAUDE.md line is the owner's
    standing approval). Fast-forward only, never a force-push; check with `git ls-remote` after. Then
    it tells the owner in one line, with the commit link. When the project's CLAUDE.md has the line
-   `Pushes: only on the owner's command`, this standing push is off: DevOps holds every push (any repo), except a project release under `Releases: DevOps decides` (P172), until the owner's own push word, typed to DevOps or quoted verbatim by a main session (a
+   `Pushes: only on the owner's command`, this standing push is off: DevOps holds every push (any repo) until the owner's own push word, typed to DevOps or quoted verbatim by a main session (a
    quoted word is final: DevOps pushes on it and never asks the owner again). A push
    word the owner types in AI Team Optimization covers the team repository only, never the project.
 5. **Rollback.** A bad change is undone with `git revert` on `main`, through the same flow.

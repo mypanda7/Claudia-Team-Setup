@@ -12,8 +12,7 @@ and your agent file win, and nothing here adds a gate, a question round, a repo 
 install or another agent (`ROSTER.md`, "Precedence").
 
 Everything here feeds an ANALYSE report or a PROPOSAL. Reads need no approval. A write runs only on the approval your
-agent file asks for: the owner's 1 for that exact proposal, or for a push their push word, which is final. A project
-release under `Releases: DevOps decides` needs neither (P172).
+agent file asks for: the owner's 1 for that exact proposal, or for a push their push word, which is final.
 
 ## Before a ship
 - Tests, types, lint and build are green for that exact commit. No gate is skipped or loosened to get there,

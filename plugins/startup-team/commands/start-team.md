@@ -19,8 +19,7 @@ Team lines the project's CLAUDE.md may hold, each the owner's standing yes (`tea
 `TEAM REPO CLONE: <path>`, `Setup changes: automatic, straight to main`, `Remote Control clears:
 allowed`, `Setup repair: allowed` ("Setup repair"), `Sub sessions: bypass` (step 13),
 `Developer platforms: <names>` (which developers the Lead Developer starts, P154) and the
-optional `Pushes: only on the owner's command` (DevOps holds every push for the owner's own word, except a project release under the next line, P172)
-and `Releases: DevOps decides` (DevOps decides when complete, approved features go to production, P172).
+optional `Pushes: only on the owner's command` (DevOps holds every push for the owner's own word).
 
 The desktop app nests a session under the session that started it, and allows a direct `start_session` only on a turn the owner typed. Setup takes two runs of this command: run in any other
 session, it starts the AI Tech Lead and the Advisor (case A); run in the AI Tech Lead on a turn the owner

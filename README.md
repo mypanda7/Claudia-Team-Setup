@@ -230,7 +230,7 @@ open question", in one line. A project whose CLAUDE.md says
 | Lead Developer | Hands each build piece to the developer of its platform and checks it. Starts and leads the developers below. | Every build piece. |
 | Full Stack, Android, Apple or any other platform's Developer | Each is started only when you build for its platform. Each builds for that platform from a brief by the `executor` agent's method, with one local commit per piece. Never pushes or deploys. | A build piece of its platform. |
 | QA Engineer | Runs the product and reports PASS or FAIL with steps to reproduce. Never fixes. | Testing, once the pieces are built. |
-| DevOps | Read-only analysis, and proposals for every push or deploy. Runs nothing before the owner's 1, except releases in a project whose CLAUDE.md has `Releases: DevOps decides`. | Shipping and server checks. |
+| DevOps | Read-only analysis, and proposals for every push or deploy. Runs nothing before the owner's 1; after each passed audit it asks you about a production push, with the list. | Shipping and server checks. |
 | Security | Analysis only, in the background: findings by severity, fixes as proposals queued for development. | Security checks. |
 
 A session exists for a role when there is a session whose id `.handoff/team-sessions.json` names for the role and that `list_sessions` shows non-archived in the project's folder, whatever its title is now; failing that, a non-archived session whose `cwd` is the project's folder (compared ignoring case, slash direction and a trailing slash; a worktree or subfolder does not count) and whose title is the role's title, ignoring case and spaces (for the Tech Lead, a title that ends with "Tech Lead", so "AI Tech Lead" matches; a title that only contains the word does not), found with `list_sessions` and messaged by its session id. A session whose title starts with `[run]` is a role session and never counts as a standing session.
@@ -263,7 +263,7 @@ does nothing.
 
 Every skill says near its top what the project's CLAUDE.md must name for it to work (branches,
 environments, commands, where records live). Nothing in a skill weakens the chain: each push,
-merge, tag, deploy, send or delete is proposed and waits for the owner's 1 (a project can let DevOps decide its own releases with `Releases: DevOps decides`).
+merge, tag, deploy, send or delete is proposed and waits for the owner's 1.
 
 Only `team-workflow` is listed in a session; the others cost nothing until a task needs one. Type
 `/startup-team:<name>` to run one, and the main session reads `skills/<name>/SKILL.md` when a step

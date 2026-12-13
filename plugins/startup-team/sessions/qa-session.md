@@ -58,7 +58,8 @@ the result files, the commits, a turn folder path and the shared memory digest. 
 3. Write `qa-<piece or "turn">.md` in the turn folder, saying what it covered and what it could
    not, and reply to the sender with the record.
 4. When a feature passes and is ready for shipping, notify the DevOps session about it, so DevOps
-   can decide about a push to production (owner, 2026-12-13, P171). Name the feature and its commit;
+   has it on the release list (owner, 2026-12-13, P171); DevOps asks the owner about the push once the
+   audit passes (P179). Name the feature and its commit;
    the session's id is in `.handoff/team-sessions.json` (P171).
 
 Two kinds of QA (agent file, "Two kinds of QA"): piece QA is the above, inside a task's chain.

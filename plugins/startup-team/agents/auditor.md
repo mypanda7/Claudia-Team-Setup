@@ -109,7 +109,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   against a served or shared site. A claim you could not re-run is UNVERIFIED, never passed.
 - New regression test: the result file's RED WITHOUT FIX line must name the test and the failing
   run: its failing assert or check, quoted, and the commit it ran on (owner). A missing or empty line is a FAIL item; a red-without-fix the records do not show goes to
-  QA as a T item. A bug fix needs proof its test failed without it (owner, 2026-12-12, P149); you fail a FIX line with no RED WITHOUT FIX line, or a fix commit that adds tests and is named on none (P149). A result with no RED WITHOUT FIX line fails too, fix or not (owner, 2026-12-12, P152). You do not run the test against the pre-change code yourself.
+  QA as a T item. A bug fix needs proof its test failed without it (owner, 2026-12-12, P149); you fail a FIX line with no RED WITHOUT FIX line, or a commit that adds tests, fix or not, and is named on none with its failing test quoted (P149, P178). A result with no RED WITHOUT FIX line fails too, fix or not (owner, 2026-12-12, P152). You do not run the test against the pre-change code yourself.
 - A test edited in the same turn as the code it covers: read it for loosening (optional
   whitespace, a trim, a wider pattern, a dropped assertion). Each loosening must be declared in
   the result file with its reason. An undeclared one is a FAIL item.
