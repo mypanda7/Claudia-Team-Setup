@@ -3,7 +3,8 @@
 PreToolUse on SendMessage / send_message / clear_session, PostToolUse on clear_session.
 - A message to a session in .handoff/team-sessions.json is allowed when, since the sender's last
   task message to it, the sender cleared it (clear_session) or sent it `RESET:`; or when the
-  message has a line `CLEAR: skipped <reason>` (something is pending there, or `Remote Control on, owner away`, P195). Otherwise it is
+  message has a line `CLEAR: skipped <reason>` (something is pending there, or `Remote Control on, owner away`, P195; a reason naming Remote Control passes only
+  as that form, alone, qa-P195 B4). Otherwise it is
   denied once with the steps, and the sender clears or states the reason and resends.
 - The exact one-line `RESET: before new task|threshold from <name>` and `WAKE` always pass. A `RULE:`
   notice is gated like a task (owner: clear before every message that starts a turn).

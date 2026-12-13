@@ -384,7 +384,8 @@ These add to the numbered steps above.
        send the task.
   - The clear gate (`hooks/clear-gate.py`) enforces this: a message to a session in the registry is
     refused unless, since your last task message to it, you cleared it or sent it `RESET:`, or the
-    message has a line `CLEAR: skipped <what is pending>` naming real pending work, or `Remote Control on, owner away` (P195; a notice, "none" or
+    message has a line `CLEAR: skipped <what is pending>` naming real pending work, or `Remote Control on, owner away` (P195; a reason naming Remote Control passes only as
+    that form, alone, qa-P195 B4; a notice, "none" or
     "not known" is refused: check with `get_session` and `RESET:` it). On a refusal, clear it or state the reason,
     then resend. Only the exact one-line `RESET: before new task|threshold from <name>` and `WAKE`
     pass on their own; messages to the main sessions (reports going up) are not gated. Off switch:
