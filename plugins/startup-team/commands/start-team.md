@@ -245,6 +245,13 @@ dismissed state, so the step waits for the click (or a typed reply).
     `bypassPermissions`. Main sessions (AI Tech Lead, Advisor, AI Team Optimization) keep their mode; any
     change there asks me first, every time. Why: auto mode cannot pass the Remote Control switch
     before a clear, so each pre-task clear would otherwise wait for my click.
+Standing permissions (same step; skipped when the project's CLAUDE.md already has both lines). Ask
+    me once: "May the team do two things without asking each time: clear its own sessions (Remote
+    Control off, clear, on again), and recreate a missing piece of the team setup from its last
+    approved version?" (the question dialog, options "Allow both (Recommended)" = 1 and "Not now" = 0;
+    as text ending "1 = yes (recommended), 0 = no." only if no dialog can be shown). Only a yes I give
+    adds the lines `Remote Control clears: allowed` and `Setup repair: allowed` to the project's
+    CLAUDE.md; a dismissed dialog adds nothing (owner, 2026-12-13: all rules ship with the install).
 14. Early compress (skipped on an on-demand start, except for adding the Sonnet window: P147). When the project's `.claude/settings.json` or
     `.claude/settings.local.json` already has `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` under `env`, skip
     this step, except that where its value is "30" and no Sonnet window is set yet you still add the one

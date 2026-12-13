@@ -691,10 +691,62 @@ def rec_selftest(_a) -> None:
     rec_git_selftest()
     slips_selftest()
     pieces_selftest()
+    unnamed_commit_selftest()
     print("records selftest ok")
 
 
 BLOCKED_STAGED = re.compile(r"(^|/)(gateway/maps/|\.private(/|$)|\.env(\.|$)|settings\.local\.json$)")
+
+
+UNNAMED_SINCE = "2026-12-13T12:00:00+08:00"  # P165: commits made before this are not asked for
+
+
+def unnamed_commit_problems(r: Path) -> list:
+    """Owner, 2026-12-13 (P165): an unpushed code commit that no result file names stops a records commit."""
+    named = set(re.findall(r"\b[0-9a-f]{7,40}\b", run_git(r, "grep", "--cached", "-h", "-I", "-E", "[0-9a-f]{7}", "--",
+                                                           ":(glob).handoff/**/result-*.md", check=False)))
+    out = []
+    for repo in repos(r):
+        if not run_git(repo, "for-each-ref", "refs/remotes", check=False).strip():
+            continue  # never pushed anywhere: every commit would count
+        for sha in run_git(repo, "rev-list", "--no-merges", f"--since={UNNAMED_SINCE}", "HEAD", "--not", "--remotes",
+                           check=False).split():
+            files = run_git(repo, "show", "--format=", "--name-only", sha, check=False).splitlines()
+            if all(f.startswith((".handoff/", "design/")) for f in files if f):
+                continue  # records and design papers are not code
+            if not any(sha.startswith(n) for n in named):
+                out.append(f"unpushed code commit {sha[:7]} is named in no result file: name it in a result-*.md under .handoff/")
+    return out
+
+
+def unnamed_commit_selftest() -> None:
+    import os
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        r = Path(tmp)
+        git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
+
+        def commit(path: str) -> str:
+            (r / path).parent.mkdir(parents=True, exist_ok=True)
+            (r / path).write_text(path + "\n", encoding="utf-8")
+            subprocess.run(git + ["add", path], check=True)
+            env = dict(os.environ, GIT_COMMITTER_DATE="2030-01-01T00:00:00+00:00")
+            subprocess.run(git + ["commit", "-qm", "x"], check=True, env=env)
+            return run_git(r, "rev-parse", "HEAD").strip()
+
+        subprocess.run(git + ["init", "-q"], check=True)
+        commit("a.txt")
+        assert unnamed_commit_problems(r) == [], "no remote: nothing asked"
+        subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+        commit("design/brief.md")
+        assert unnamed_commit_problems(r) == [], "design only"
+        sha = commit("b.txt")
+        assert len(unnamed_commit_problems(r)) == 1 and sha[:7] in unnamed_commit_problems(r)[0]
+        assert stop_line(unnamed_commit_problems(r)).endswith("(no need to ask the owner)")
+        (r / ".handoff" / "t1").mkdir(parents=True)
+        (r / ".handoff" / "t1" / "result-P1.md").write_text(f"COMMIT: {sha[:7]}\n", encoding="utf-8")
+        subprocess.run(git + ["add", ".handoff"], check=True)
+        assert unnamed_commit_problems(r) == [], "named in a staged result file"
 
 
 def commit_problems(r: Path) -> list:
@@ -731,6 +783,7 @@ def commit_problems(r: Path) -> list:
     out += browser_check_problems(r, [n for n in names if n])
     out += board_open_problems(r)
     out += checkpoint_next_problems(diff)
+    out += unnamed_commit_problems(r)
     return sorted(set(out))
 
 
@@ -845,10 +898,15 @@ def field(text: str, name: str) -> str:
     return m.group(1) if m else ""
 
 
-def commit_repo(r: Path, sha: str):
-    """The repo that holds `sha`: the project, else the `TEAM REPO CLONE:` named in its CLAUDE.md."""
+def repos(r: Path) -> list:
+    """The project, plus the `TEAM REPO CLONE:` named in its CLAUDE.md."""
     m = re.search(r"(?m)^\s*-?\s*TEAM REPO CLONE:\s*(.+?)\s*$", staged_text(r, "CLAUDE.md"))
-    for repo in [r] + ([Path(m.group(1))] if m else []):
+    return [r] + ([Path(m.group(1))] if m else [])
+
+
+def commit_repo(r: Path, sha: str):
+    """The repo that holds `sha`, of repos(r)."""
+    for repo in repos(r):
         if subprocess.run(["git", "-C", str(repo), "cat-file", "-e", sha + "^{commit}"],
                           capture_output=True).returncode == 0:
             return repo
@@ -1358,12 +1416,22 @@ STAYS_HERE = re.compile(r"\b(auth\w*|permission\w*|payment\w*|database\w*|migrat
                         r"(reading|writing|reading or writing) files?|browsers?)\b", re.I)
 
 
+# Owner, 2026-12-09: a reason-line stop and a title-left-a-piece-out stop are fixed and committed without asking.
+SELF_FIX = ("GATEWAY reason ", "GATEWAY 'not delegable'", "GATEWAY part done here", "records commit carries ", "unpushed code commit ")
+
+
+def stop_line(probs: list) -> str:
+    if all(p.startswith(SELF_FIX) for p in probs):
+        return "STOP: do not commit yet; fix what is listed and run it again (no need to ask the owner)"
+    return "STOP: do not commit; tell the owner"
+
+
 def rec_check_commit(_a) -> None:
     probs = commit_problems(root())
     for x in probs:
         print(x)
     if probs:
-        print("STOP: do not commit; tell the owner")
+        print(stop_line(probs))
         sys.exit(5)
     print("staged records ok")
 
@@ -1484,6 +1552,8 @@ def rec_git_selftest() -> None:
         assert any("e2.md" in x and "names nothing that stays here" in x for x in probs), probs
         assert "GATEWAY reason not allowed in .handoff/d.md: small change, nothing to draft" in probs, probs
         assert "GATEWAY reason not allowed in .handoff/e.md: (none)" in probs, probs
+        assert "no need to ask" in stop_line(["GATEWAY reason not allowed in x: y"]), "reason line fixes itself"
+        assert stop_line(["GATEWAY reason not allowed in x: y", "secret shape in z"]).endswith("tell the owner")
         here = [x for x in probs if "e3.md" in x]
         assert top_clauses("a (b; c); d)") == ["a (b; c)", " d)"], "qa-P63 B1: split outside parentheses only"
         assert here == ["GATEWAY part done here without a launch id or an allowed reason in .handoff/e3.md: "
@@ -2144,7 +2214,7 @@ def git_records_commit(a) -> None:
     if probs:
         for x in probs:
             print(x)
-        print("STOP: do not commit; tell the owner")
+        print(stop_line(probs))
         sys.exit(5)
     name = run_git(r, "log", "-1", "--format=%an").strip()
     mail = run_git(r, "log", "-1", "--format=%ae").strip()

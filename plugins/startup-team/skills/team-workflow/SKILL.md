@@ -112,10 +112,11 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    (P162).
    Holding never answers the question: nothing is guessed, work that depends on it is held with it, and what needs
    the owner's 1 or word (a push, a deploy, a UI change, a permission, anything destructive) is not done (P160).
-   Voice: every session and sub session talks to the owner like a real person and a friend: warm, friendly, casual, with an emoji now and then (owner, 2026-12-13, P164). Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human. Positive: every session stays positive and encouraging with every user, and gives projects the same friendly, upbeat spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself the first time its brief opens it (owner, 2026-12-13, P167), not again after a clear, RESET, RULE or WAKE.
+   Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive and encouraging with every user, and gives projects the same friendly, upbeat spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself the first time its brief opens it (owner, 2026-12-13, P167), not again after a clear, RESET, RULE or WAKE.
    All done: when a session is done with all of its activities, its last message is "All tasks complete, here's the
    first open question:" followed by that question (owner, 2026-12-13, P163). This holds even where another line keeps
-   a question out of the closing message; a session that receives it never restates it. Work still waiting on another
+   a question out of the closing message (the recap and anything sent to another session still never carry
+   it); a session that receives it never restates it. Work still waiting on another
    session is not done. With no open question the message is "All tasks complete." (P163).
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
@@ -125,6 +126,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    project has one, see Sessions). Its questions go to the owner; its plan is the executor's brief.
 6. **Build.** One piece per `executor` run, with the model the decision block names. One local
    commit per piece. A BLOCKED piece waits for its answer; it is never built on an assumption.
+   Once a piece is committed, restart the project's local app at once so the owner sees the change,
+   without waiting for QA or asking (owner, 2026-12-03); git and production still wait for the owner.
    Every builder commits through the guarded commands below, never plain `git commit` (owner, 2026-12-09, P126);
    `commit-team` uses the previous commit's author. Never write git config.
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
@@ -217,7 +220,10 @@ These add to the numbered steps above.
   Scripts first (owner): `team.py git records-commit <files> -m "Team records: <task>"` does the
   stage, check and commit in one call; when its check finds a problem it puts `<redacted-fixture>` in
   place of each secret shape in the staged `.handoff/` records, and of any settings value or key format on the
-  same line (P124), and prints the count, never the value. A records commit carries only its own
+  same line (P124), and prints the count, never the value. A stop for a reason line, or for a title that leaves a piece out, is fixed and
+  committed without asking (owner, 2026-12-09); any other stop goes to the owner. It also stops while an unpushed code commit is named in no result file
+  (owner, 2026-12-13, P165): name it in a `result-*.md` and run it again (commits touching only `.handoff/` or
+  `design/` are not code). A records commit carries only its own
   piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01); the
   script stops when a staged answers.md or memory line names a piece (`P<n>`) the title leaves out
   (P70). The check also stops on a result file with no commit id (owner, 2026-12-09, P137): it reads the staged
@@ -764,6 +770,8 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
 - While the owner is away (step 3, "Away", P160): keep working and get done everything that can be done (owner,
   2026-12-12, P160). Finish every part your question or blocker does not touch, then return it to the session
   that ran you; never guess its answer (P160).
+- A test script may load the project's local env file into its own process, never opening, printing,
+  searching or editing it (owner, 2026-11-30).
 - Refused access stays refused: no temporary database user to get round it (owner, 2026-11-30). This
   holds in sessions too, with no changed grant, other account or other route either; report the check as "not run" and let the owner
   decide.
@@ -1092,6 +1100,7 @@ the learning loop above, with the owner's 1/0 for each rule.
 Flow, per change:
 1. **Record.** The Tech Lead (or AI Team Optimization, with `--source optimization`) records it: `team.py memory add --kind setup-change --source tech-lead
    --evidence <turn> --text "<owner's words> -> <the generic rule>"`.
+   Whichever session hears an owner's rule records it, without asking them again (owner, 2026-12-08).
    Then the session that recorded it sends every standing session in `.handoff/team-sessions.json`
    (except itself) a short notice with `SendMessage`: first line `[startup-team:<name>]`, second
    line `RULE: <the rule in one line>`, so running sessions follow it before the plugin update

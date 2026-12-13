@@ -13,14 +13,14 @@ decisions) stays in that project's `CLAUDE.md`, and the project's rules always w
 
 You may be one founder or a tiny crew. This puts a whole team inside each project, without the hiring.
 
-- **A team, not one chat.** Tech lead, designer, developers, QA, DevOps and more. In the desktop app each role has its own session you can open and steer.
+- **A team, not one chat.** Tech lead, designer, developers, QA, DevOps and more. In the desktop app the main roles have their own sessions you can open and steer.
 - **Your screens change only with your OK.** The designer proposes, you approve, then it gets built.
 - **Design live, like sitting next to a designer.** For layout and look changes the designer tries them on your running local page while you watch and comment (desktop app).
 - **Work goes on while you are away.** It holds your questions, moves to the next task, and asks when you are back.
 - **Checked before it counts as done.** QA tests what was built, and an auditor compares the result with your own words.
 - **Less re-reading, fewer tokens.** Shared memory and short checkpoints let sessions pick up where they left off. Drafts can also go to cheaper outside models through your own gateway, and the answers are checked before use.
-- **It gets itself unstuck.** After a failure it reads the error, retries, then moves up to a stronger model.
-- **It learns from you.** A rule you approve travels to your other projects.
+- **It works through failures.** After a failure it reads the error, retries, then moves up to a stronger model.
+- **It learns from you.** A rule you approve can be added to the team itself (see [How the team learns](#how-the-team-learns); adding it needs a clone you can merge into).
 
 ## Install
 

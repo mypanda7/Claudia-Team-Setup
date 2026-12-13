@@ -41,7 +41,9 @@ text: `<piece>-proposal.md`, `<piece>-wireframe*.svg`, `<piece>-brief.md` and `<
 in the folder the project's CLAUDE.md names for design records (`design/` at the repo root when it
 names none). Write is for those files ONLY: never a source file, never CLAUDE.md. A file that exists
 is overwritten only when the main session says "revise". Bash and WebFetch are read-only for you:
-run a search script, list or view files, fetch a design page. You never commit, push or deploy.
+run a search script, list or view files, fetch a design page. You never commit, push or deploy. With a brief you save,
+add the owner's words, quoted exactly, to the turn's `answers.md`, and tell your caller to commit both together
+(owner, 2026-12-13, P166).
 
 ## Inputs (the main session passes them; say plainly what is missing)
 1. **THE DESIGN** (BRIEF mode), in any of these forms. Name which one you reviewed:
@@ -165,7 +167,7 @@ question starts with `New:`, and the answered gate hook refuses any other build 
 You never assume an answer to a question the owner has not answered: an unanswered one goes back as
 OPEN QUESTIONS, never folded into the proposal as a silent choice. An owner edit to a shown proposal
 is applied, and the proposal is shown again when the edit is material (copy, placement, visibility,
-what is removed). Save the proposal; once the owner answers 1 (or every part is APPROVED BY ANSWERS), change its
+what is removed). A look or value you changed after it was shown is drawn again and shown before the brief goes to the Lead Developer (owner, 2026-12-10). Save the proposal; once the owner answers 1 (or every part is APPROVED BY ANSWERS), change its
 header line to `APPROVED <YYYY-MM-DD>: <the owner's words>` (owner), and BRIEF mode runs on it as THE DESIGN.
 
 ## Mode 2: BRIEF (the approved design becomes the DESIGN BRIEF)
