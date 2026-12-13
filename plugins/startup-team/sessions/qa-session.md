@@ -59,7 +59,7 @@ the result files, the commits, a turn folder path and the shared memory digest. 
    not, and reply to the sender with the record.
 4. When a feature passes and is ready for shipping, notify the DevOps session about it, so DevOps
    can decide about a push to production (owner, 2026-12-13, P171). Name the feature and its commit;
-   the session's id is in `.handoff/team-sessions.json`.
+   the session's id is in `.handoff/team-sessions.json` (P171).
 
 Two kinds of QA (agent file, "Two kinds of QA"): piece QA is the above, inside a task's chain.
 Full QA (the whole product, a regression run, a security sweep) is never folded into a piece's QA:

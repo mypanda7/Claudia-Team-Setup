@@ -1198,7 +1198,10 @@ def left_out_problems(r: Path) -> list:
 
 
 # P173: the added lines of a browser-pass.md say which screenshots were looked at, or why none
-SCREENSHOTS_SEEN = re.compile(r"^\s*SCREENSHOTS:\s*(none looked at\b\W+\w|(?!(none|no|not|n/a)\b)\S)", re.I)
+# shortcut: a file name or an id holding a letter and a digit counts; an all-letter id on its own is refused
+SCREENSHOTS_SEEN = re.compile(
+    r"^\s*(?:-\s+)?SCREENSHOTS:\s*(?:none looked at\s*[:;,(\u2014\u2013-]\s*\w|(?!none\b).*?"
+    r"(?:\.(?:png|jpe?g|webp|gif)\b|\b(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]{6,}))", re.I)
 
 
 def screenshot_problems(diff: str) -> list:
@@ -1207,7 +1210,7 @@ def screenshot_problems(diff: str) -> list:
     for fname, line in added_by_file(diff):
         if fname.endswith("/browser-pass.md") and line[1:].strip():
             added.setdefault(fname, []).append(line[1:])
-    return [f"{fname} names no screenshot looked at: add `SCREENSHOTS: <files>` or `SCREENSHOTS: none looked at: <why>`"
+    return [f"{fname} names no screenshot looked at: add `SCREENSHOTS: <file names or ids>` or `SCREENSHOTS: none looked at: <why>`"
             for fname, lines in added.items() if not any(SCREENSHOTS_SEEN.match(x) for x in lines)]
 
 
@@ -1218,7 +1221,10 @@ def screenshot_selftest() -> None:
 
     assert screenshot_problems(diff("Seen: 768 light", "SCREENSHOTS: 1795572355370-09zlkh")) == []
     assert screenshot_problems(diff("SCREENSHOTS: none looked at: measured only")) == []
-    for bad in ("Seen: 768 light", "SCREENSHOTS:", "SCREENSHOTS: none", "SCREENSHOTS: none looked at:"):
+    assert screenshot_problems(diff("- SCREENSHOTS: ucum4h, yfdlkk")) == []
+    for bad in ("Seen: 768 light", "SCREENSHOTS:", "SCREENSHOTS: none", "SCREENSHOTS: none looked at:",
+                "SCREENSHOTS: nothing", "SCREENSHOTS: -", "SCREENSHOTS: TBD", "SCREENSHOTS: skipped",
+                "SCREENSHOTS: none looked at yet", "SCREENSHOTS: <the files you looked at>"):
         assert len(screenshot_problems(diff(bad))) == 1, bad
 
 
@@ -2307,7 +2313,7 @@ def git_push_team(a) -> None:
 
 
 def git_push_project(a) -> None:
-    """Push the project repo's branch (only after the owner's push word for this project)."""
+    """Push the project repo's branch (after the owner's push word, or a release under `Releases: DevOps decides`)."""
     repo = Path(a.repo).resolve() if a.repo else root()
     branch = a.branch or run_git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
     push_checked(repo, a.sha or "HEAD", branch, a.words, a.dry_run)
@@ -2781,7 +2787,7 @@ def main() -> None:
     gc.add_argument("--bump", action="store_true", help="raise the plugin's patch version and add it")
     gc.add_argument("--trailer", default="Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
     gc.set_defaults(fn=git_commit_team)
-    gq = g.add_parser("push-project", help="only after the owner's push word for this project")
+    gq = g.add_parser("push-project", help="after the owner's push word, or a release under Releases: DevOps decides")
     gq.add_argument("sha", nargs="?")
     gq.add_argument("--repo")
     gq.add_argument("--branch")

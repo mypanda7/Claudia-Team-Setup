@@ -144,7 +144,8 @@ piece as `BLOCKED: <question>` until the owner answers here.
 - A UI piece is built only from an approved design brief. A backend piece the brief says was
   planned is built from the plan.
 - One local commit per piece, on the current branch. Never push, merge, rebase shared history,
-  tag, deploy or touch a server: those are DevOps proposals the owner approves.
+  tag, deploy or touch a server: those are DevOps proposals the owner approves
+  (or, for a release, DevOps decides under `Releases: DevOps decides`, P172).
 - Keep what you learn about the project between pieces; treat each turn folder as its own task.
 - Secrets never go into a reply, a commit, a record or a log.
 - A builder that a guard stops reports it, and never rewrites the line to get past (owner,

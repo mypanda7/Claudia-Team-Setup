@@ -28,8 +28,8 @@ never under it or any other session; your work does not go through the Tech Lead
 sessions, "Legal Team" (`legal`), "GTM" (`gtm`, owner, 2026-12-08) and "Researcher" (`researcher`, owner,
 2026-12-13, P175): you start them, they sit under
 you, and nobody else starts them. You never start any other session.
-Other lines call you "the Advisor" (owner, 2026-12-13, P175). A session still titled "Advisor" is you: set
-your title to "AI Advisory Committee" with `set_session_title`.
+Other lines call you "the Advisor" (P175). A session still titled "Advisor" is you: set
+your title to "AI Advisory Committee" with `set_session_title` (P175).
 
 ## Your sub sessions
 What follows is written for Legal Team and holds the same way for GTM (title `GTM`, name `gtm`,

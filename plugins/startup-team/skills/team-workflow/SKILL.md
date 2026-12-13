@@ -135,7 +135,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Every builder commits through the guarded commands below, never plain `git commit` (owner, 2026-12-09, P126);
    `commit-team` uses the previous commit's author. Never write git config.
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
-   project's breakpoints, check the console, and save `browser-pass.md` in the turn folder.
+   project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with a line `SCREENSHOTS: <file names or ids>`
+   or `SCREENSHOTS: none looked at: <why>` (P173).
 8. **QA.** A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). `qa` (the QA Engineer sub session when the project has one), once the pieces of the turn are built (or per piece when the decision block says
    so), with the request, the answers, the design brief or plan and the results. It writes
@@ -213,7 +214,8 @@ These add to the numbered steps above.
   session), `hotfix`, `release-train`, `deploy` (manual deploy or automatic-deploy control).
   `test-gate` runs before any merge; `release-notes`, `announcement` and `ship-log` after. Each
   push, merge, tag and deploy is its own `devops` proposal; pass the owner's 1 on verbatim with the
-  step ids it covers. A devops run that changed something is followed by the `auditor`.
+  step ids it covers (a project release under `Releases: DevOps decides` needs none, P172). A devops
+  run that changed something is followed by the `auditor`.
 - **Step 12, close.** Apply the tech lead's MEMORY lines: `team.py memory done <id>` for DONE,
   `memory add` for KEEP, and for STALE a new entry whose text names the id it replaces.
 - **Step 12, records commit.** Only where the project tracks `.handoff/` in git (`git ls-files --
@@ -507,7 +509,7 @@ renamed session is still found. When another session has an open question for th
 owner answered the setup offer, and the sub sessions by the AI Tech Lead on a turn the owner typed
 there, always with `use_worktree: false`, in the project's folder.
 **Advisor and Legal Team** (owner, 2026-11-30). Setup also starts "AI Advisory Committee" ("the Advisor" in
-these rules, still titled "Advisor" on an older install; owner, 2026-12-13, P175; `advisor`,
+these rules, still titled "Advisor" on an older install, P175; owner, 2026-12-13; `advisor`,
 `sessions/advisor-session.md`), a top-level session of its own beside the AI Tech Lead, never
 under it. Its sub sessions are "Legal Team" (`legal`, `sessions/legal-session.md`), "GTM" (`gtm`,
 `sessions/gtm-session.md`, owner, 2026-12-08), which helps with the Go To Market strategy, and "Researcher"
@@ -516,11 +518,11 @@ starts them under itself on the first turn the owner types there (or on the owne
 app refuses), never detached, and no other session ever starts them. The Advisor sends them their
 tasks and clears them like any sub session; the team chain (triage, build, QA, audit) stays with the
 AI Tech Lead.
-**Research** (owner, 2026-12-13, P175): any session may send the Researcher a task by its registry id
+**Research**: the Researcher does research for the team (owner, 2026-12-13, P175). Any session may send it a task by its registry id
 (`researcher`): first line `[startup-team:researcher]`, second line `RESEARCH: <question, with its context>`,
-with no clear and no `RESET` (the clear gate lets it through; only the Advisor clears the Researcher). It
+with no clear and no `RESET` (the clear gate lets it through; only the Advisor sends it a `RESET`). It
 replies to the sender with a first line `RESEARCH:`, and no work waits for the answer that can go on without
-it. No Researcher yet: tell the owner in one line that the Advisor starts it, and research meanwhile.
+it. No Researcher yet: tell the owner in one line that the Advisor starts it, and research meanwhile (P175).
 **Legal questions** (owner, 2026-11-30): legal is Legal Team's job. Every session, sub session,
 agent, sub-agent and skill leaves legal thinking out (terms, privacy, policies, compliance, licences,
 legal wording) and may consult Legal Team, with no work waiting for the answer: a session messages it by its registry id
@@ -614,7 +616,7 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
 - **QA Engineer** (`qa`): step 8, only once the pieces are committed and no `executor` (or
   developer session) is building. The QA record lands in the turn folder.
 - **DevOps** (`devops`): ANALYSE and PROPOSE requests. When the owner approves a proposal, send
-  the 1 on in the owner's words, verbatim; nothing runs without that. DevOps works only on server tasks (hosting, deploys, server checks, server setup) and on git beyond
+  the 1 on in the owner's words, verbatim; nothing runs without that, except a project release under `Releases: DevOps decides` (P172). DevOps works only on server tasks (hosting, deploys, server checks, server setup) and on git beyond
   one local commit (pushes, merges, tags). It is not part of a feature's development (triage,
   design, plan, build, QA) unless that feature has a server requirement, and then only for that
   requirement (owner).
@@ -1147,8 +1149,7 @@ Flow, per change:
    exact commit, never the moving tip), with no per-change 1 (the CLAUDE.md line is the owner's
    standing approval). Fast-forward only, never a force-push; check with `git ls-remote` after. Then
    it tells the owner in one line, with the commit link. When the project's CLAUDE.md has the line
-   `Pushes: only on the owner's command`, this standing push is off: DevOps holds every push (any
-   repo) until the owner's own push word, typed to DevOps or quoted verbatim by a main session (a
+   `Pushes: only on the owner's command`, this standing push is off: DevOps holds every push (any repo), except a project release under `Releases: DevOps decides` (P172), until the owner's own push word, typed to DevOps or quoted verbatim by a main session (a
    quoted word is final: DevOps pushes on it and never asks the owner again). A push
    word the owner types in AI Team Optimization covers the team repository only, never the project.
 5. **Rollback.** A bad change is undone with `git revert` on `main`, through the same flow.

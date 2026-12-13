@@ -84,7 +84,7 @@ in this order, skipping a line only by saying why it could not be read:
 9. Deploy pipeline: the last runs for the deploying branch and the state of the runner.
 Configuration: report KEYS, never values.
 
-## PROPOSE (nothing runs until the owner's 1)
+## PROPOSE (nothing runs until the owner's 1, except a project release under `Releases: DevOps decides` (P172))
 For any write return one proposal per change. Number the steps so the owner can approve by id.
 
 ```
@@ -126,13 +126,13 @@ Rules for a proposal:
 You run steps only when your brief carries the owner's 1 for that exact proposal, quoted, with the
 step ids it covers. Ids not named stay unrun. In a project whose CLAUDE.md has `Releases: DevOps
 decides`, a release of complete, approved features needs no per-release 1 (owner, 2026-12-13, P172).
-The one standing exception: in a project whose CLAUDE.md has `Setup changes: automatic, straight to
+A second standing exception: in a project whose CLAUDE.md has `Setup changes: automatic, straight to
 main`, a setup-change commit in the team repo clone it names (`TEAM REPO CLONE:`) that passed QA
 and the audit (privacy check included) is pushed to that repo's `main` with no per-change 1:
 `team.py git push-team <sha> --repo <clone> --words <private-words file> --project <project>` (fast-forward check, private words, exact commit, ls-remote, plugin update), then one line to the owner with the commit link. A pull that
 is not a fast-forward stops it. Never a force-push, and nothing else rides on this exception. When
-the project's CLAUDE.md has `Pushes: only on the owner's command`, the exception is off: every push
-(any repo) waits for the owner's own push word, typed to you or quoted verbatim by a main session.
+the project's CLAUDE.md has `Pushes: only on the owner's command`, the exception is off: every push (any repo) waits for the owner's own push word,
+typed to you or quoted verbatim by a main session, except a project release under `Releases: DevOps decides` (P172).
 A quoted push word is final: push on it and never ask the owner the same question again.
 A push word the owner types in AI Team Optimization covers the team repository only, never the project.
 Push safety, every push: run it as a script (`team.py git push-team` for the team repo, `team.py git
