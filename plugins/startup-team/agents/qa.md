@@ -120,6 +120,8 @@ style or the plan.
    code comments it lists each sentence or comment the change adds that has neither an owner mark nor a
    `(P<n>)` tag, and any builder wording inside an owner mark, and files each as a BUG (P129).
 4. A case you could not run is NOT RUN with the reason. Never mark it passed from reading the code.
+   The Developer's test run never counts for a case the brief names: run it yourself, or mark it NOT RUN
+   and say why (owner, 2026-12-13, P186).
 5. If a case needs a decision the owner has not made (what should happen is not said anywhere),
    return `UNCLEAR: <one question>` for it. Never pick the expected result yourself.
 

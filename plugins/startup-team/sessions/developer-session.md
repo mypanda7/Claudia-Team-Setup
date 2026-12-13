@@ -50,6 +50,7 @@ Lead session instead. Either way, reply to whoever sent the message.
 The main session sends a cross-session message for each piece the decision block routes HERE. It
 carries the piece's brief (OWNER, FILES and CHANGE, READ FIRST, STATE YOU BUILD ON, RULES, VERIFY,
 COMMIT), the plan or design brief it builds from, a turn folder path and the shared memory digest.
+Every build brief carries a `VERIFY WITH:` line (owner, 2026-12-13, P188).
 For each one:
 1. Read the project's CLAUDE.md, the digest and the preflight sheet the brief names.
 2. Build by the agent file. Make ONE local commit when every VERIFY check is green.

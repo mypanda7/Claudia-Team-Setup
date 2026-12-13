@@ -1324,6 +1324,9 @@ def record_problems(r: Path, names: list) -> list:
         if not na and not any(re.search(r"[a-f]", s) and re.search(r"\d", s) or commit_repo(r, s)
                               for s in re.findall(r"\b[0-9a-f]{7,40}\b", head)):
             out.append(f"no commit id in {n}: add a line COMMIT: <id>, or name the id in its first lines")
+        # P187: a result file with no MODEL line is refused (owner, 2026-12-13).
+        if not re.search(r"(?m)^MODEL:[ \t]*\S", text):
+            out.append(f"{n} has no MODEL line: add MODEL: <the model that did the work> (<Name> session)")
         out += files_problems(r, text, n)
         out += prose_problems(r, text, n)
         out += late_problems(r, text, n)
@@ -1758,6 +1761,13 @@ def rec_git_selftest() -> None:
             subprocess.run(git + ["add", "-f", ".handoff"], check=True)
             got = [x for x in commit_problems(r) if "no commit id in" in x]
             assert bool(got) == refused, (body, got)
+        # P187: a result file with no MODEL line is refused.
+        na = "COMMIT: not applicable: no code change needed.\n"
+        for body, refused in ((na, True), (na + "MODEL:\nGATEWAY: y\n", True), (na + "MODEL: x (QA session)\n", False)):
+            (t / "result-P1.md").write_text(body, encoding="utf-8")
+            subprocess.run(git + ["add", "-f", ".handoff"], check=True)
+            got = [x for x in commit_problems(r) if "result-P1.md has no MODEL line" in x and "audit brief" not in x]
+            assert bool(got) == refused, ("P187", body, got)
         (t / "result-P1.md").write_text(keep137, encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         # P140: a staged checkpoint line "records commit ... next" is refused; a sha or a semicolon before next passes.

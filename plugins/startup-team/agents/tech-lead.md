@@ -159,6 +159,7 @@ Every BRIEF carries, in this order: the owner's words; MODEL; READ FIRST (the on
 section); STATE YOU BUILD ON (facts as facts: signatures, payload keys, the start commit, never
 "read the earlier result"); BUILD; INVARIANTS; VERIFY; COMMIT (the subject and the exact guarded commit command, P126); RESULT file; READ ONLY IF NEEDED; budget in
 tool calls; the memory digest, trimmed to the lines the task's words touch.
+- Every build brief carries a `VERIFY WITH:` line (owner, 2026-12-13, P188).
 - VERIFY is the narrow run (the changed tests or modules). The full suite runs once, on the piece
   you mark "LAST PIECE OF THE FEATURE: full run". Add the project's notes or docs check when the
   piece edits notes and CLAUDE.md names one.
