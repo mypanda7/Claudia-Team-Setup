@@ -1088,14 +1088,18 @@ RED_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**RED WITHOUT FIX(?!\s+lines
 RED_END = re.compile(r"\s*$|#|(?:\s*(?:[-*]|\d+[.)])\s+)?[A-Z]{2,}\b[^:\n]{0,40}:(?:\s|$)"
                      r"|(?![A-Za-z]*(?:Error|Exception)\b)[A-Z][A-Za-z-]*(?:[ ,]+[A-Za-z0-9()/'-]+){0,5}:(?:\s|$)")
 RED_ITEM = re.compile(r"(?:[-*]|\d+[.)])\s")
+# A FIX or COMMIT line, bulleted, bold or written "Fix:" or "Commit:" too; it runs on the way a RED line does (P178).
+ID_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**((?:FIX|COMMITS?)\b|(?i:fix|commits?)\b[^:\n]{0,40}:)(.*)")
+# "on top of <commit>" or "on top of origin/main <commit>" names the commit the work started from (P178).
+BASE = re.compile(r"\bon top of (?:[\w.-]+/[\w./-]+ )?([0-9a-f]{7,40})\b")
 
 
-def red_values(text: str) -> list:
+def red_values(text: str, head=RED_HEAD) -> list:
     """(label, value) of each RED WITHOUT FIX line, the value with the lines under it. When the line is itself a
     list item, the next item no deeper than it ends the value; otherwise bullets under it are its details."""
     lines, out = text.splitlines(), []
     for i, line in enumerate(lines):
-        m = RED_HEAD.match(line)
+        m = head.match(line)
         if not m:
             continue
         value, listed = [m.group(2)], RED_ITEM.match(line.lstrip())
@@ -1155,8 +1159,10 @@ FAILED_RUN = (r"(?:(?:[A-Za-z_$][\w$]*\.)*\w*(?:Error|Exception)(?=[:\"`]| \[)|F
               r"|Traceback\b|thread '[^']*' panicked\b|Test Case '[^']*' failed\b|XCTAssert\w* failed\b)")
 RED_PROOF = re.compile(rf"([0-9a-f]{{7,40}}): (?:\"{FAILED_RUN}[^\"]*\"|`{FAILED_RUN}[^`]*`)")
 PROOF_FORM = ('RED WITHOUT FIX: <commit>: "<what the failed run printed>" (nothing between FIX and the colon, double '
-              "quotes or backticks, nothing after the quote), one line for each commit that adds tests, the quote opening "
-              "with AssertionError (or another <Name>Error or <Name>Exception), FAIL, --- FAIL, not ok, Traceback, "
+              "quotes or backticks, nothing after the quote: the line ends at a blank line or an upper-case FIELD: line, "
+              "and text right under it is read as part of it), one line for each commit that adds tests, the quote opening "
+              "with AssertionError (or another <Name>Error or <Name>Exception, with a colon, \" [\" or the closing quote "
+              "right after the name), FAIL, --- FAIL, not ok, Traceback, "
               "thread '<name>' panicked, Test Case '<name>' failed or XCTAssert<Name> failed")
 
 
@@ -1164,25 +1170,36 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     """A bug fix needs proof its test failed without it (owner, 2026-12-12, P149). A result is blocked when a commit
     adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
     proof is a RED_PROOF line naming the commit (P178).
-    The commits are every id on the FIX and COMMIT lines."""
+    The commits are every id on every FIX and COMMIT line, wrapped lines included. An id after "on top of" is a base
+    and is not asked, only when every mention of it is one and it is an ancestor of another commit named there: that
+    hides no more than leaving the id out does (P178)."""
     reds = red_values(text)
     if not reds:  # with no FIX line the caller already reports the missing line (P178)
         return [f"no proof for the fix in {n}: it has a FIX line and no RED WITHOUT FIX line; write {PROOF_FORM}, "
                 f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>"] if fix else []
     proven = {m.group(1)[:7] for label, v in reds if not label.strip() and (m := RED_PROOF.fullmatch(v))}
-    fix_text = " ".join(re.findall(r"(?m)^FIX\b.*(?:\n[ \t]+\S.*)*", text))
-    found = [(s, commit_repo(r, s))
-             for s in re.findall(r"\b[0-9a-f]{7,40}\b", f"{fix_text} {field(text, 'COMMIT')}")]
+    named = " ".join(v for _, v in red_values(text, ID_HEAD)).lower()  # git reads an upper-case id too
+    ids = [s[:7] for s in re.findall(r"\b[0-9a-f]{7,40}\b", named)]
+    bases = [s[:7] for s in BASE.findall(named)]
+    found = {s: commit_repo(r, s) for s in ids}
     out = []
-    for sha, repo in {s[:7]: (s, repo) for s, repo in found}.values():
-        if not repo or sha[:7] in proven:
+    for sha, repo in found.items():
+        if not repo or sha in proven:
+            continue
+        if ids.count(sha) == bases.count(sha) and any(
+                o not in bases and found[o] == repo and subprocess.run(
+                    ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, o], capture_output=True).returncode == 0
+                for o in ids):
             continue
         diff = subprocess.run(["git", "-C", str(repo), "show", "--format=", "-U0", sha, "--", ".",
                                ":(exclude)*.md"],
                               capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
         if ADDED_TEST.search(diff):
+            more = next((v[m.end():] for _, v in reds if (m := RED_PROOF.match(v)) and m.group(1)[:7] == sha), "")
             out.append(f"no proof for the change in {n}: commit {sha} adds tests that no RED WITHOUT FIX line "
-                       f"covers; write {PROOF_FORM.replace('<commit>', sha)}")
+                       f"covers; write {PROOF_FORM.replace('<commit>', sha)}"
+                       + (f"; its line goes on after the quote with '{more.strip()[:50]}': put a blank line or an "
+                          f"upper-case FIELD: line after the quote" if more else ""))
     return out
 
 
@@ -1845,6 +1862,27 @@ def rec_git_selftest() -> None:
         bad = [(fix, rd, refused) for fix, rd, refused in rows
                if bool([x for x in red_line_problems(r, n, f"COMMIT: team {tests}.\n{fix}\n{rd}") if "no proof for the" in x]) != refused]
         assert not bad, bad
+        # QA B11, B14, B15 (P178): every FIX and COMMIT line counts, an "on top of" base does not, a note under a proof is named
+        ok, okm = red(f'{tests}: "AssertionError: 1 != 2"'), red(f'{more}: "FAIL: test_b"')
+        for body, refused in ((f"COMMIT: team {tests}.\nCOMMIT: plugin {more}.\n{ok}", True),
+                              (f"COMMIT: team {tests}.\nCOMMIT: plugin {more}.\n{ok}{okm}", False),
+                              (f"COMMIT: team {tests},\n  {more}.\n{ok}", True), (f"COMMIT: team {tests},\n{more} too.\n{ok}", True),
+                              (f"- COMMIT: {tests}\n- COMMIT: {more}\n{ok}", True), (f"**COMMIT:** {more}\n\n{ok}", True),
+                              (f"Commit: {more} (local only).\n{ok}", True), (f"COMMIT: team {tests}, {more.upper()}.\n{ok}", True),
+                              (f"COMMIT: team {tests}.\nFix: {more} answers B1.\n{ok}", True), (f"COMMITS {tests} and {more}\n{ok}", True),
+                              (f"COMMIT: team {tests}.\n- FIX: {more} answers B1.\n{ok}", True),
+                              (f"COMMIT: team {more} (on top of {tests}).\nFIX: {more} answers B1.\n{okm}", False),
+                              (f"COMMIT: team {more}\n  (on top of origin/main {tests}).\n{okm}", False),
+                              (f"COMMIT: team {tests} (on top of {more}).\n{ok}", True),  # not under it: no base
+                              (f"COMMIT: team {more} (on top of {tests}).\nFIX: {tests} answers B1.\n{okm}", True),
+                              (f"COMMIT: team {more} (on top of {more} {tests}).\n{okm}", True),
+                              (f"COMMIT: team (on top of {tests}).\n{na}", True),
+                              (f"COMMIT: team {tests}.\n{ok}\nRan on Windows.\n", False),
+                              (f"COMMIT: team {tests}.\n{ok}NOT PROVEN HERE: nothing\n", False)):
+            got = [x for x in red_line_problems(r, n, body) if "no proof for the" in x]
+            assert bool(got) == refused, (body, got)
+        got = red_line_problems(r, n, f"COMMIT: team {tests}.\n{ok}Ran on Windows.\n")
+        assert any("Ran on Windows" in x and "blank line" in x for x in got), got
         (t / "result-P1.md").write_text(f"COMMIT: team {tests}.\nFIX: {sha2}.\n", encoding="utf-8")  # wired into the commit check
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
         assert any("no proof for the" in x for x in commit_problems(r))
