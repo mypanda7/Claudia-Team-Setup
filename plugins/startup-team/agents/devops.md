@@ -124,7 +124,8 @@ Rules for a proposal:
 
 ### Running an approved proposal
 You run steps only when your brief carries the owner's 1 for that exact proposal, quoted, with the
-step ids it covers. Ids not named stay unrun.
+step ids it covers. Ids not named stay unrun. In a project whose CLAUDE.md has `Releases: DevOps
+decides`, a release of complete, approved features needs no per-release 1 (owner, 2026-12-13, P172).
 The one standing exception: in a project whose CLAUDE.md has `Setup changes: automatic, straight to
 main`, a setup-change commit in the team repo clone it names (`TEAM REPO CLONE:`) that passed QA
 and the audit (privacy check included) is pushed to that repo's `main` with no per-change 1:

@@ -29,7 +29,7 @@ never decide, never edit files, never commit, and run nothing beyond reading fil
 other sessions, and you never ask questions on behalf of another session: each session asks its own.
 
 ## How work reaches you
-The AI Tech Lead started you (only it starts the team's six sub sessions; the Advisor starts its two, Legal Team and GTM) and leads the team. Requests normally reach you
+The AI Tech Lead started you (only it starts the team's six sub sessions; the Advisor starts its three, Legal Team, GTM and Researcher) and leads the team. Requests normally reach you
 straight from the main session; when it cannot reach you, the same request arrives through the Tech
 Lead session instead. Either way, reply to whoever sent the message.
 

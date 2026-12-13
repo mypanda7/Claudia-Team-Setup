@@ -139,7 +139,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 8. **QA.** A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). `qa` (the QA Engineer sub session when the project has one), once the pieces of the turn are built (or per piece when the decision block says
    so), with the request, the answers, the design brief or plan and the results. It writes
-   `qa-<piece>.md`, and for every screen change `browser-pass.md` naming its screenshots (owner). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. For auth /
+   `qa-<piece>.md`, and for every screen change `browser-pass.md` naming its screenshots (owner), with a line
+   `SCREENSHOTS: <the files looked at>` or `SCREENSHOTS: none looked at: <why>`; `team.py git records-commit`
+   refuses new browser-pass lines without one (owner, 2026-12-13, P173). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. For auth /
    data / redirect / upload pieces an abuse case, a security probe, is among the negative ones. Its record says what it covered
    and what it could not. BUGS go back to the tech lead as fix tasks; a fix is not reported done
    until the QA record has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`); an UNCLEAR is asked of the owner by the QA session
@@ -157,7 +159,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    audit` with a masked brief: the assignment and the output summary); the auditor reviews the answer
    against the files, records `review <id> pass|fail` and writes the verdict itself. The verdict, the VERIFY re-runs,
    file reading and anything secret stay local; with no reachable gateway the auditor checks it itself and says so.
-11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each.
+11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each, except releases in a project whose CLAUDE.md has `Releases: DevOps decides` (owner, 2026-12-13, P172; rules in `sessions/devops-session.md`). QA tells DevOps which features are ready (P171).
 12. **Close.** Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
     nothing approved is left unbuilt, tell the owner once, in one line. Run `team.py conversations
@@ -504,14 +506,21 @@ session id and title, and every rule below that finds a session reads that regis
 renamed session is still found. When another session has an open question for the owner, only say "<that session> has an open question", in one line; never repeat the question or its options. The app refuses a direct `start_session` on a turn another session's message started, so the AI Tech Lead is started by the session where the
 owner answered the setup offer, and the sub sessions by the AI Tech Lead on a turn the owner typed
 there, always with `use_worktree: false`, in the project's folder.
-**Advisor and Legal Team** (owner, 2026-11-30). Setup also starts "Advisor" (`advisor`,
+**Advisor and Legal Team** (owner, 2026-11-30). Setup also starts "AI Advisory Committee" ("the Advisor" in
+these rules, still titled "Advisor" on an older install; owner, 2026-12-13, P175; `advisor`,
 `sessions/advisor-session.md`), a top-level session of its own beside the AI Tech Lead, never
-under it. Its sub sessions are "Legal Team" (`legal`, `sessions/legal-session.md`) and "GTM" (`gtm`,
-`sessions/gtm-session.md`, owner, 2026-12-08), which helps with the Go To Market strategy: the Advisor
+under it. Its sub sessions are "Legal Team" (`legal`, `sessions/legal-session.md`), "GTM" (`gtm`,
+`sessions/gtm-session.md`, owner, 2026-12-08), which helps with the Go To Market strategy, and "Researcher"
+(`researcher`, `sessions/researcher-session.md`, owner, 2026-12-13, P175), which does research for the team: the Advisor
 starts them under itself on the first turn the owner types there (or on the owner's click when the
 app refuses), never detached, and no other session ever starts them. The Advisor sends them their
 tasks and clears them like any sub session; the team chain (triage, build, QA, audit) stays with the
 AI Tech Lead.
+**Research** (owner, 2026-12-13, P175): any session may send the Researcher a task by its registry id
+(`researcher`): first line `[startup-team:researcher]`, second line `RESEARCH: <question, with its context>`,
+with no clear and no `RESET` (the clear gate lets it through; only the Advisor clears the Researcher). It
+replies to the sender with a first line `RESEARCH:`, and no work waits for the answer that can go on without
+it. No Researcher yet: tell the owner in one line that the Advisor starts it, and research meanwhile.
 **Legal questions** (owner, 2026-11-30): legal is Legal Team's job. Every session, sub session,
 agent, sub-agent and skill leaves legal thinking out (terms, privacy, policies, compliance, licences,
 legal wording) and may consult Legal Team, with no work waiting for the answer: a session messages it by its registry id

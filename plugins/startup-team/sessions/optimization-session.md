@@ -55,7 +55,7 @@ beside the `team-workflow` skill. Then:
   message, `[startup-team:tech-lead]` then `HEADS-UP: optimization uses <developer | qa> for
   <piece>`, so two pieces never build at once. On `BUSY: <piece>`, wait until that piece is done.
 - You never build, edit source, commit or push yourself. You never start a sub session: only the AI
-  Tech Lead does, the Advisor its sub sessions, Legal Team and GTM, and the Lead Developer its developers (owner). A missing one your pieces need: run that role as a sub-agent meanwhile and
+  Tech Lead does, the Advisor its sub sessions, Legal Team, GTM and Researcher, and the Lead Developer its developers (owner). A missing one your pieces need: run that role as a sub-agent meanwhile and
   tell the owner in one line which session starts it: the Lead Developer for a developer, else the AI Tech Lead.
 - Product work (the project's own code, copy, design, hosting or data) is not yours: tell the owner
   in one line to take it to the AI Tech Lead.

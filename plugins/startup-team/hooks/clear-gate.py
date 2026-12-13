@@ -126,6 +126,11 @@ def decide(payload: dict):
         return None
     if WAKE.match(text):
         return None
+    # P175: any session asks the Researcher, and it answers, with no clear; only the Advisory Committee clears it.
+    if text.startswith("RESEARCH:"):
+        ids = {n: e.get("id") for n, e in registry.items() if isinstance(e, dict)}
+        if (name == "researcher" and host != ids.get("advisor")) or host == ids.get("researcher"):
+            return None
     # P68: SendMessage to a desktop session also runs send_message, so the hook sees one message twice;
     # the same text within 60 s is that one message, not a new task.
     digest = hashlib.sha1(text.strip().encode("utf-8", "replace")).hexdigest()[:16]
@@ -156,7 +161,7 @@ def selftest() -> None:
         with open(os.path.join(root, ".handoff", "team-sessions.json"), "w", encoding="utf-8") as handle:
             json.dump({"designer": {"id": "local_abc", "title": "Designer"}, "tech-lead": {"id": "local_tl"},
                        "qa": {"id": "local_qa"}, "advisor": {"id": "local_adv"}, "legal": {"id": "local_legal"},
-                       "developer": {"id": "local_dev"}, "android": {"id": "local_and"},
+                       "developer": {"id": "local_dev"}, "android": {"id": "local_and"}, "researcher": {"id": "local_res"},
                        "dev-windows": {"id": "local_win"}}, handle)
         sender = "selftest-" + os.urandom(6).hex()
         def call(tool, event="PreToolUse", **args):
@@ -205,6 +210,15 @@ def selftest() -> None:
         os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "local_win"
         assert call("SendMessage", to="local_dev", message="P4 done") is None, "any platform reports up (P154)"
         assert call("SendMessage", to="local_and", message="task") is not None, "but not sideways (P154)"
+        os.environ.pop("CLAUDE_CODE_HOST_SESSION_ID")
+        ask = "[startup-team:researcher]\nRESEARCH: which"
+        assert call("SendMessage", to="local_res", message=ask) is None, "any session asks the Researcher (P175)"
+        assert call("SendMessage", to="local_res", message="build it") is not None, "other work is gated (P175)"
+        assert call("SendMessage", to="local_qa", message="RESEARCH: x") is not None, "only to or from it (P175)"
+        os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "local_adv"
+        assert call("SendMessage", to="local_res", message=ask) is not None, "the Committee clears it first (P175)"
+        os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "local_res"
+        assert call("SendMessage", to="local_abc", message="RESEARCH: answer") is None, "it answers (P175)"
         os.environ.pop("CLAUDE_CODE_HOST_SESSION_ID")
         os.remove(state_path(root, sender))
     finally:

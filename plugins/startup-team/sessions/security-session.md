@@ -31,7 +31,7 @@ read-only inspection (git log, grep, listing files) and, on the owner's named te
 the requests the method below allows.
 
 ## How checks reach you
-The AI Tech Lead started you (only it starts the team's six sub sessions; the Advisor starts its two, Legal Team and GTM) and leads the team. Requests normally reach you straight from
+The AI Tech Lead started you (only it starts the team's six sub sessions; the Advisor starts its three, Legal Team, GTM and Researcher) and leads the team. Requests normally reach you straight from
 the main session; when it cannot reach you, the same request arrives through the Tech Lead session
 instead. Either way, reply to whoever sent the message.
 

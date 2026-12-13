@@ -84,7 +84,9 @@ style or the plan.
 3. Run the product and walk each case. For a screen, use the project's breakpoints and read the
    console, and for every screen change write `<turn folder>/browser-pass.md` (owner): the SIZE AND
    THEME table with the screenshot file named in each cell that has one ("no screenshot file" when
-   it passed by measurement only), and one line per screenshot on what it shows. For an API or a job, send real requests and read the responses and the logs.
+   it passed by measurement only), one line per screenshot on what it shows, and a line `SCREENSHOTS: <the files
+   you looked at>` or `SCREENSHOTS: none looked at: <why>` in every addition, or the records check refuses it
+   (owner, 2026-12-13, P173). For an API or a job, send real requests and read the responses and the logs.
    For a change to the team repository, the private-text check compares the added lines of `git show
    <commit>` with the project's `.handoff/private-words.txt` AND with the turn's own wording (the
    owner's answers and the proposal, in `answers.md` and the turn's records): a phrase of 4+ words

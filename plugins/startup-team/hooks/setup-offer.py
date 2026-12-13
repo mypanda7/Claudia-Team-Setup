@@ -66,7 +66,7 @@ OFFER = """Team setup (startup-team): your first action this turn is to greet th
 introduce yourself as their startup-team in a sentence or two. Then say "startup-team installed
 successfully." and ask the owner, as the only question:
 "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the
-Advisor session (with its Legal Team and GTM) and install the companion plugins?"
+AI Advisory Committee session (with its Legal Team, GTM and Researcher) and install the companion plugins?"
 - First choice: if this session has, or can load, a tool that asks the owner a question with
   clickable options (in Claude Code: AskUserQuestion), ask it there with exactly two options:
   "Set up now (Recommended)" (= 1: creates the sessions and installs the companion plugins, turned on) and "Not now" (= 0:
@@ -77,11 +77,11 @@ Advisor session (with its Legal Team and GTM) and install the companion plugins?
 The agents, sub-agents and skills already came with the package; 1 creates the sessions and installs
 the companion plugins, turned on. Where the project's CLAUDE.md names `TEAM REPO CLONE:`, 1 also creates
 the AI Team Optimization session beside the AI Tech Lead (the question itself stays as above).
-1 always creates the Advisor, a top-level session beside the AI Tech Lead; the Advisor starts its
-sub sessions, Legal Team and GTM, under itself.
+1 always creates the AI Advisory Committee, a top-level session beside the AI Tech Lead; the Advisor starts its
+sub sessions, Legal Team, GTM and Researcher, under itself.
 Do not start the owner's request until they answer.
 - On 1 ("Set up now"): run /startup-team:start-team on that owner turn. It creates the AI Tech Lead
-  session (with the owner's pending request) and the Advisor (top level; its Legal Team and GTM start on the
+  session (with the owner's pending request) and the AI Advisory Committee (top level; its Legal Team, GTM and Researcher start on the
   owner's first message there); the companion plugins are set up inside it after one
   reply there, and its six sub sessions are created there when the setup finishes. Tell the owner to open AI Tech Lead and click Finish setup there (or type a reply).
 - On 0 ("Not now"): carry on with their request; the offer returns in the next session.
