@@ -1164,18 +1164,17 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     """A bug fix needs proof its test failed without it (owner, 2026-12-12, P149). A result is blocked when a commit
     adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
     proof is a RED_PROOF line naming the commit (P178).
-    Fix commits are the ids on the FIX lines, else on the COMMIT line."""
+    The commits are every id on the FIX and COMMIT lines."""
     reds = red_values(text)
     if not reds:  # with no FIX line the caller already reports the missing line (P178)
         return [f"no proof for the fix in {n}: it has a FIX line and no RED WITHOUT FIX line; write {PROOF_FORM}, "
                 f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>"] if fix else []
     proven = {m.group(1)[:7] for label, v in reds if not label.strip() and (m := RED_PROOF.fullmatch(v))}
     fix_text = " ".join(re.findall(r"(?m)^FIX\b.*(?:\n[ \t]+\S.*)*", text))
-    found = [(s, commit_repo(r, s)) for s in re.findall(r"\b[0-9a-f]{7,40}\b", fix_text)]
-    if not any(repo for _, repo in found):
-        found = [(s, commit_repo(r, s)) for s in re.findall(r"\b[0-9a-f]{7,40}\b", field(text, "COMMIT"))]
+    found = [(s, commit_repo(r, s))
+             for s in re.findall(r"\b[0-9a-f]{7,40}\b", f"{fix_text} {field(text, 'COMMIT')}")]
     out = []
-    for sha, repo in dict(found).items():
+    for sha, repo in {s[:7]: (s, repo) for s, repo in found}.values():
         if not repo or sha[:7] in proven:
             continue
         diff = subprocess.run(["git", "-C", str(repo), "show", "--format=", "-U0", sha, "--", ".",
@@ -1809,7 +1808,7 @@ def rec_git_selftest() -> None:
                 ("", na, True), ("", old, True), ("", red(f'{tests}: "AssertionError: 1 != 2"'), False),
                 (f"FIX: {tests} answers B1.", red(f"{tests} not run"), True),
                 (f"FIX: B1,\n  fixed in {tests}.", na, True), ("FIX: B1.", na, True),
-                (f"FIX: {sha2} answers B1.", na, False), (f"FIX: {prose} answers B1.", na, False),
+                (f"FIX: {sha2} answers B1.", na, True), (f"FIX: {prose} answers B1.", na, True),  # COMMIT counts too (P178)
                 (f"FIX: {sha2} answers B1.", "", True), ("", red(f"{tests}: `AssertionError: not applicable: old; x`"), False)]
         for v in ('"assert 1 == 2" failed on {t}', '"AssertionError: 1 != 2" on {t}', '{t}: not applicable - "assert 1" is new',
                   '"assert 1 == 1" did not fail on {t}', '"assert 1 == 1" passed without the fix on {t}',
