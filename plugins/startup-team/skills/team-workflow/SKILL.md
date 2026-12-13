@@ -360,21 +360,12 @@ These add to the numbered steps above.
     sender sees it in the tool result), the task is sent anyway, and the main session tells the
     owner once, in one line, which session and why; never change those settings. Without a clear
     tool, skip it.
-- **Step 12, early compress.** On the owner's yes only, the project's tracked `.claude/settings.json`
-  gets `"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "30"}` (created or merged, every other key kept;
-  never `settings.local.json`), so every session compresses its history at about 30% full (Sonnet sooner, below (P147)). The
-  skip check looks in both files. It applies on each session's next start. Never set it without the owner's yes.
-  Sonnet sessions compress their history at about 180k (owner, 2026-12-11, P147): on the same yes the file
-  also gets `"modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 600000}}`, whose 30% is 180k, and
-  other models stay as they are; a window already set for that model, in the project's or the user's settings,
-  is kept (P147). In a project that already has the line at 30, that earlier yes covers the window: nothing is
-  asked, `start-team` adds the window the same way, on an on-demand start too, and tells the owner in one line
-  (P147).
-  `start-team` asks it once in its step "Early compress" (skipped when the line is already set).
+- **No early compression.** Setup neither asks about it nor writes `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`
+  or an `autoCompactWindow`, and leaves a value already set as it is (owner, 2026-12-14, P189).
 - **Step 14, advisor mode.** Advisor mode is set up across the project, and all sessions, sub
   sessions, agents and sub-agents use it (owner, 2026-12-07). The advisor `start-team` writes is
   Opus (owner, 2026-12-08), so a session or sub-agent on any of the team's models can consult it at key
-  moments (P109). `start-team`, in its step "Early compress", writes `"advisorModel": "opus"`
+  moments (P109). `start-team`, in its step "Advisor mode", writes `"advisorModel": "opus"`
   into the tracked `.claude/settings.json` with no question, created or merged, keeping all other
   keys; never `settings.local.json`; a key already set is left as it is, so a project keeps an
   older model until that key is changed. It applies at each session's next start. Advisor calls bill
@@ -1157,7 +1148,7 @@ records commit, holding only the files the task changed (staged by path). Secret
 Applies only where the project's CLAUDE.md has the line `Setup repair: allowed` (the owner's
 standing yes). A session that finds a piece of the team setup missing (a standing session the
 registry names, a registry entry, a checkpoint, the `.handoff/team-setup-done` marker, the gateway
-or team lines in the project's CLAUDE.md, the early-compress environment line and its Sonnet window (P147), the team plugin
+or team lines in the project's CLAUDE.md, the team plugin
 install) recreates it from its last owner-approved version (git history, the `start-team` steps,
 the records) and tells the owner in one line what it recreated. Never product code, copy or data;
 never a key or secret, and never the contents of `.handoff/private-words.txt` (ask the owner); no
