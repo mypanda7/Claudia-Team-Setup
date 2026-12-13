@@ -1756,7 +1756,10 @@ KEY_SEP = r"(?i:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*"
 CODE_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:(?:\s+|(?<=[,;)\]}]))(?:#.*|//.*|/\*(?:[^*]|\*(?!/))*\*/))?\s*$)"
 FILE_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:\s+#.*)?\s*$)"
 # In program source a literal ends at its closing mark, so more fields may follow it on the line (qa-P196 B4).
-LITERAL_END_IN_CODE = r"(?=\s*(?:$|[,;)\]}](?:\s|$|[,;)\]}]))|\s+(?:#|//|/\*))"
+# After the literal and its closing marks only nothing, a comment or another "name:" / "name =" field may follow, so a
+# value written after the comma or bracket still stops (qa-P196 B6).
+LITERAL_END_IN_CODE = (r"(?=(?:\s*[,;)\]}])*(?:\s*$|(?:\s+|(?<=[,;)\]}]))(?:#|//|/\*)"
+                       r"|(?<=[,;)\]}])\s*[\w$]+\s*[:=](?!=)))")
 LITERAL = r"""(?=(?:true|false|True|False|null|None|undefined|''|""){})"""
 LITERAL_IN_CODE = re.compile(ASSIGN_START + KEY_SEP + LITERAL.format(LITERAL_END_IN_CODE))
 LITERAL_IN_FILE = re.compile(ASSIGN_START + KEY_SEP + LITERAL.format(FILE_END_OF_VALUE))
@@ -3146,6 +3149,13 @@ def git_selftest() -> None:
         for path, bad in (("a.py", f'# x = "a"; {kw} = {made}(2024)'), ("a.ts", f'// see "http://x" {kw}: {made}(2024)'),
                           ("a.ts", f"x = 1; // {kw}: {made}(2024)"), ("a.py", f"x = 1  # {kw}: {made}(2024)")):
             assert shaped_secret("+" + bad, path), ("qa-P196 B2: a commented call still stops", path, bad)
+        # qa-P196 B6: a value after a line-start literal's comma or closing mark still stops
+        for path, bad in (("a.py", f"{kw} = False, '{typed}'"), ("a.ts", f"  {kw}: false, '{typed}',"),
+                          ("a.ts", f"  {kw}: false, {typed}"), ("a.ts", f"  {kw}: false) '{typed}'")):
+            assert shaped_secret("+" + bad, path), ("qa-P196 B6: a value after the literal stops", path, bad)
+        for path, ok in (("a.py", f"{kw} = None, other = 1"), ("a.ts", f"  {kw}: null }}, // off"),
+                         ("a.ts", f"  has{kw.title()}: false, items: [], accepted: true, lastId: null,")):
+            assert not shaped_secret("+" + ok, path), ("qa-P196 B6: nothing, a comment or a field may follow", path, ok)
         # P124: in test files and task notes a made-up value passes; key formats and settings values still stop
         note = ".handoff/20260101-000000-a/result-P1.md"
         fake, real, inurl, quoted = f"{kw}: 'zq-made-up-1',", "zq-real-9x7", "zq-url-pw-3", "zq-php-pw-5"
