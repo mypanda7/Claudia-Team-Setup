@@ -19,12 +19,13 @@ itself and offer the setup (P167).
 Quiet for: STARTUP_TEAM_GATE_OFF=1, slash commands, pasted terminal output, agent reports and
 messages, and role-session briefs (they start with "[startup-team:"), so a role brief never triggers it (P167).
 
-Python 3.9+, standard library only. Never blocks: always exits 0 and swallows every error.
+Python 3.9+, standard library only. Never blocks: always exits 0 and swallows every error (self-test aside).
 """
 import hashlib
 import json
 import os
 import platform
+import subprocess
 import sys
 import tempfile
 
@@ -147,9 +148,16 @@ def text_for(now: str) -> str:
     return REMINDER if now == "started" else OFFER
 
 
+def session_start_output(cwd: str) -> str:
+    env = {k: v for k, v in os.environ.items() if k != "STARTUP_TEAM_GATE_OFF"}
+    return subprocess.run([sys.executable, os.path.abspath(__file__), "session-start"], env=env, check=True,
+                          input=json.dumps({"cwd": cwd}), capture_output=True, text=True).stdout
+
+
 def self_test() -> None:
     with tempfile.TemporaryDirectory() as cwd:
         assert state(cwd) == "none"
+        assert session_start_output(cwd), "session-start must speak when the team isn't set up"
         os.mkdir(os.path.join(cwd, ".handoff"))
         open(os.path.join(cwd, STARTED_MARKER), "w").close()
         assert state(cwd) == "started"
@@ -157,17 +165,14 @@ def self_test() -> None:
         with open(marker, "w") as handle:
             handle.write("2026-01-01\n")
         assert state(cwd) == "device" and device_line() in text_for("device")
+        assert not session_start_output(cwd), "an unlisted computer waits for the owner's first prompt"
         with open(marker, "a") as handle:
             handle.write(device_line() + "\n")
         assert state(cwd) == "done"
-    assert "device" not in SESSION_NOTICE
     print("setup-offer self-test ok")
 
 
 def main() -> None:
-    if sys.argv[1:2] == ["self-test"]:
-        self_test()
-        return
     if os.environ.get("STARTUP_TEAM_GATE_OFF") == "1":
         return
     try:
@@ -208,6 +213,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["self-test"]:
+        self_test()  # outside the swallow below: a failed check must exit non-zero
+        sys.exit(0)
     try:
         main()
     except Exception:
