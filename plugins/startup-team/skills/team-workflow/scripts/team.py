@@ -1493,6 +1493,19 @@ MADE_UP_OK = re.compile(
     r"|^\.handoff/\d{8}-\d{6}[^/]*/(?!(?:.*/)?answers\.md$)(?:[^/]+/)*[^/]+\.md$")
 SETTINGS_FILES = (".env", ".env.*", "settings.local.json", ".private/**")
 
+# P196: a secret word's value that is no secret (owner, 2026-12-14): a bare literal, or a function call with no quoted
+# or backtick text, the call only in program source (SOURCE_FILE, P196). Nothing but closing marks or a comment may
+# follow. As ENV_READ, only the word and its separator are dropped, so key shapes on the line still stop.
+# shortcut: calls nest 3 deep and end on their line, deeper or longer ones still stop.
+KEY_SEP = r"(?i:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*"
+VALUE_END = r"(?=(?:\s*[,;)\]}])*(?:(?:\s+|(?<=[,;)\]}]))(?:#.*|//.*|/\*(?:[^*]|\*(?!/))*\*/))?\s*$)"
+LITERAL_VALUE = re.compile(KEY_SEP + rf"""(?=(?:true|false|True|False|null|None|undefined|''|""){VALUE_END})""")
+CALL_NAME = r"[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*"
+PLAIN = r"""[^()'"`]"""
+CALL_ARGS = rf"\((?:{PLAIN}|\((?:{PLAIN}|\({PLAIN}*\))*\))*\)"
+CALL_VALUE = re.compile(KEY_SEP + rf"(?={CALL_NAME}{CALL_ARGS}(?:\??\.{CALL_NAME}{CALL_ARGS})*{VALUE_END})")
+SOURCE_FILE = re.compile(r"\.(?:py|tsx?|js|mjs|cjs|kt|swift|java|go)$")
+
 
 def setting_values(text: str) -> set:
     """The values of 6 or more characters in one settings file: NAME=value and NAME: value lines, quoted strings
@@ -1549,11 +1562,14 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
     code (P120, limits above CODE_VALUE). Where a made-up value may stand, such a line is one only if it holds
     a real key format or a value from the repo's secret settings files (owner, 2026-12-09, P124). Those places
     are the MADE_UP_OK paths, and only with the repo given (P124). A commit id in a web link's path is not one
-    either (URL_SHA, P158)."""
+    either (URL_SHA, P158). Nor is a bare literal or a quote-free call (P196, above LITERAL_VALUE)."""
     line = URL_SHA.sub(r"\1gitsha", line)
     if GIT_WORD.search(line):
         line = GIT_SHA.sub("gitsha", line)
-    if not SECRET.search(CODE_VALUE.sub(" ", ENV_READ.sub(r"\1", line))):
+    code = LITERAL_VALUE.sub(" ", ENV_READ.sub(r"\1", line))
+    if SOURCE_FILE.search(path):
+        code = CALL_VALUE.sub(" ", code)
+    if not SECRET.search(CODE_VALUE.sub(" ", code)):
         return False
     if repo is None or not MADE_UP_OK.search(path):
         return True
@@ -2821,6 +2837,23 @@ def git_selftest() -> None:
                     f"+id=https://e.io/{sha}/x", f'+href="https://e.io/{sha}/x"', f"+https://u:{sha}/x@example.com",
                     f"{link}{sha}/f {tk}={typed}"):
             assert shaped_secret(bad), ("P158 stops", bad)
+        # P196: a bare literal is no secret, nor in program source a call with no quoted text
+        sc = "sec" + "ret"
+        for path, ok in (("a.ts", f"const needs{big} = false;"), ("a.ts", f"  has{kw.title()}: false,"),
+                         ("a.tsx", f"  {kw}: undefined,"), ("a.ts", f"f({{ {kw}: false }});  // off"),
+                         (".env", f"{tk.upper()}=false;"), ("a.py", f"{sc} = make_value()"),
+                         ("a.py", f"{sc} = secrets.token_hex(32)  # fresh"),
+                         ("a.ts", f"const {tk} = build(user.id, load(n));"), ("a.go", f"{tk} = wrap(seed).String()")):
+            assert not shaped_secret("+" + ok, path), ("P196 passes", path, ok)
+        for path, bad in (("a.ts", f"{kw}: '{typed}',"), (".env", f"DB_{kw.upper()}={typed}"),
+                          ("a.py", f"{sc} = load('{typed}')"), ("a.ts", f"const {tk} = f(`{typed}`);"),
+                          ("a.py", f"{kw} = 123456789"), ("a.py", f"{kw} = falsehood12"), (".env", f"{kw}=null{typed}"),
+                          ("a.ts", f"{kw}: false{typed},"), (".env", f"{kw}=false,{typed}"), (".env", f"{kw}=false#{typed}"),
+                          ("a.ts", f"{kw}: false||{typed};"), ("a.py", f"{sc} = make() or {typed}"),
+                          ("a.py", f"{sc} = f({kw}={typed})"), (".env", f"{tk}=make_value()"), ("a.sh", f"{tk}=make_value()"),
+                          ("a.yml", f"{tk}: make_value()"), ("notes.md", f"{tk} = make_value()"),
+                          ("a.py", f"{tk} = {keys[0]}()"), ("a.py", f"{tk} = wrap({keys[3]})")):
+            assert shaped_secret("+" + bad, path), ("P196 stops", path, bad)
         # P124: in test files and task notes a made-up value passes; key formats and settings values still stop
         note = ".handoff/20260101-000000-a/result-P1.md"
         fake, real, inurl, quoted = f"{kw}: 'zq-made-up-1',", "zq-real-9x7", "zq-url-pw-3", "zq-php-pw-5"
