@@ -115,8 +115,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive and encouraging with every user, and gives projects the same friendly, upbeat spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself the first time its brief opens it (owner, 2026-12-13, P167), not again after a clear, RESET, RULE or WAKE.
    All done: when a session is done with all of its activities, its last message is "All tasks complete, here's the
    first open question:" followed by that question (owner, 2026-12-13, P163). This holds even where another line keeps
-   a question out of the closing message (the recap and anything sent to another session still never carry
-   it); a session that receives it never restates it. Work still waiting on another
+   a question out of the closing message; a session that receives it never restates it. Work still waiting on another
    session is not done. With no open question the message is "All tasks complete." (P163).
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
@@ -1096,6 +1095,12 @@ product) are never setup changes, and stay in the project.
 It applies only when the project's CLAUDE.md has the line `Setup changes: automatic, straight to
 main` and names the team repository clone with `TEAM REPO CLONE: <path>`. Every other project uses
 the learning loop above, with the owner's 1/0 for each rule.
+
+**Watched in one place** (owner, 2026-12-13, P170): AI Team Optimization monitors all changes in the workflow,
+and everybody else tells it, so it can put each one in git. Where the project has that session, any other
+session that changes the workflow, or hears the owner change it, sends it `WORKFLOW CHANGE:` with what changed
+and the owner's words quoted exactly; elsewhere the main session does the watching. A push still waits for the
+owner's word.
 
 Flow, per change:
 1. **Record.** The Tech Lead (or AI Team Optimization, with `--source optimization`) records it: `team.py memory add --kind setup-change --source tech-lead

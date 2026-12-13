@@ -698,7 +698,7 @@ def rec_selftest(_a) -> None:
 BLOCKED_STAGED = re.compile(r"(^|/)(gateway/maps/|\.private(/|$)|\.env(\.|$)|settings\.local\.json$)")
 
 
-UNNAMED_SINCE = "2026-12-13T12:00:00+08:00"  # P165: commits made before this are not asked for
+UNNAMED_SINCE = "2026-12-13T10:15:00+08:00"  # P165: commits made before this are not asked for
 
 
 def unnamed_commit_problems(r: Path) -> list:
