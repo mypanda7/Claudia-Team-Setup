@@ -18,8 +18,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 
 ## The chain
 
-1. **Turn folder.** `python <this skill's folder>/scripts/team.py turn new <short-slug>` creates
-   `.handoff/<stamp>-<slug>/` in the project and prints its path. Every record of the task goes
+1. **Turn folder.** `python <this skill's folder>/scripts/team.py turn new <short-slug> [<piece>]` creates
+   `.handoff/<stamp>-<slug>/` in the project and prints its path. `<piece>` is the id the task board names the piece
+   by: the record is named for it, so the board check sees it (P197). Every record of the task goes
    there. `.handoff/` is local and git-ignored.
 2. **Triage.** If this session is the Tech Lead (its own id, from `get_session` with `self`, is the
    `tech-lead` entry of `.handoff/team-sessions.json`, or else its title ends with "Tech Lead";
@@ -206,7 +207,8 @@ These add to the numbered steps above.
 - **One record file per change.** Every change, big ones too, has one record, `record-<piece>.md` in the turn
   folder, instead of seven files, with sections for the owner's words, the build, QA and the audit, and the
   automatic records check reads it (owner, 2026-12-14, P197). Its headings, each at the start of a line and all
-  present from the start (`team.py turn new` writes them; more pieces in a turn get their own record; P197):
+  present from the start (`team.py turn new <slug> <piece>` writes them; more pieces in a turn get their own record, each
+  `record-<piece>.md` under the id the task board uses; P197):
   `## Owner words` (the request and the answers, verbatim), `## Brief` (the decision block, the split and what the
   builder may change), `## Result` (the builder's result fields), `## QA` and `## Audit` (P197). Nothing but
   `#` titles stands above the first heading (P197). This replaces `answers.md`, `decision.md`, `brief-<piece>.md`,

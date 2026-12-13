@@ -8,7 +8,7 @@ All data lives in the project's .handoff/ folder (git-ignored unless the project
   .handoff/private-words.txt          words that must never leave the project (one per line)
 
 Usage:
-  team.py turn new <slug>
+  team.py turn new <slug> [<piece>]
   team.py memory add --kind K --text T [--source S] [--turn D] [--evidence E] [--for A] [--tags a,b]
   team.py memory query <words...>
   team.py memory digest [--for A] [--words w1 w2 ...]
@@ -134,7 +134,9 @@ def turn_new(a) -> None:
     slug = re.sub(r"[^a-z0-9]+", "-", a.slug.lower()).strip("-") or "task"
     d = handoff() / f"{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}-{slug}"
     d.mkdir()
-    (d / f"record-{slug}.md").write_text(f"# Record {slug}\n\n{RECORD_SKELETON}", encoding="utf-8")  # P197
+    piece = re.sub(r"[^\w.-]+", "-", a.piece or "").strip("-")
+    if piece:  # P197: named as the task board names it; with no piece id yet, no record to miss the board check
+        (d / f"record-{piece}.md").write_text(f"# Record {piece}\n\n{RECORD_SKELETON}", encoding="utf-8")
     print(d.as_posix())
 
 
@@ -857,6 +859,24 @@ def onefile_selftest() -> None:
         assert len(got) == 1 and "carries P7 lines" in got[0], ("P197: owner words", got)
         assert not MADE_UP_OK.search(".handoff/20261214-000000-a/record-P1.md"), "P197: owner words, no made-up values"
         assert record_kind(Path("t1/record-P1.md")) == "record"
+        # turn new names the record for the piece, so the task-board check sees it
+        u = r / "u"
+        u.mkdir()
+        subprocess.run(["git", "-C", str(u), "init", "-q"], check=True)
+
+        def turn(*a):
+            return subprocess.run([sys.executable, __file__, "turn", "new", *a], cwd=u, capture_output=True, text=True)
+
+        p = turn("demo task", "P7")
+        assert p.returncode == 0, "P197: turn new takes the piece id"
+        d = Path(p.stdout.strip())
+        rec7 = d / "record-P7.md"
+        rec7.write_text(rec7.read_text(encoding="utf-8").replace("## QA\n", "## QA\nQA: PASS\n"), encoding="utf-8")
+        (d / "tasks.md").write_text("| 1 | P7 | QA open |\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(u), "add", "-f", ".handoff"], check=True)
+        assert any("still shows it open" in x for x in commit_problems(u)), ("P197: the board sees it", commit_problems(u))
+        d = Path(turn("no piece yet").stdout.strip())
+        assert d.is_dir() and not list(d.iterdir()), "P197: no record under a name no board row has"
         h = r / "h"
         (h / "t").mkdir(parents=True)
         (h / "t" / "record-S.md").write_text(
@@ -3233,6 +3253,7 @@ def main() -> None:
     t = sub.add_parser("turn").add_subparsers(dest="cmd", required=True)
     tn = t.add_parser("new")
     tn.add_argument("slug")
+    tn.add_argument("piece", nargs="?", help="the id the task board names the piece by")
     tn.set_defaults(fn=turn_new)
 
     m = sub.add_parser("memory").add_subparsers(dest="cmd", required=True)
