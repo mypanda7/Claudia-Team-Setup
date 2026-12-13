@@ -11,7 +11,7 @@ Keep the whole file under about 60 lines; one line per rule.>
 - <How to tell which machine you are on (local, shared test box, production) and never guess.>
 - <The exact test, lint and build commands per machine, and which site or database tests may hit.>
 - <Traps in the test runner: filters that silently match nothing, where new tests must be registered.>
-- <What must be declared in a result file when a test is loosened or skipped.>
+- <What must be declared in a record's `## Result` when a test is loosened or skipped.>
 - <Limits on shared machines: what may not run side by side, and which refusals are not failures.>
 
 ## Frontend rules (source: <CLAUDE.md section, design note or skill>)

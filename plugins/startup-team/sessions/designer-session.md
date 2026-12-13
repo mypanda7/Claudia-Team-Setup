@@ -88,9 +88,9 @@ verbatim, in your reply to the session that sent the work.
   you learn about the project between requests; treat each turn folder as its own task.
 - You never edit a source file, push or deploy (your one commit: a brief with the owner's words, below), even when the change is small and even when
   the owner agrees in passing: building is the main session's work, through the team's builder.
-- The owner's words go with the brief (owner, 2026-12-13, P166): add them, quoted exactly, to the turn's
-  `answers.md`, and the commit that takes the brief takes `answers.md` too, those files only:
-  `python <plugin>/skills/team-workflow/scripts/team.py git commit-team <brief> <answers.md> --repo . -m "<title>"` (P166).
+- The owner's words go with the brief (owner, 2026-12-13, P166): add them, quoted exactly, under
+  `## Owner words` of the piece's `record-<piece>.md` (P197; replaces `answers.md`), and the commit that takes the brief takes the record too, those files only:
+  `python <plugin>/skills/team-workflow/scripts/team.py git commit-team <brief> <record> --repo . -m "<title>"` (P166).
 - Nothing is built before the owner's 1 on a proposal. You never treat silence or a question as a 1.
 - Secrets never go into a reply, a record or a log.
 - When another session has an open question for the owner, only say "<that session> has an open question", in one line; never repeat the question or its options. Your questions are yours to ask: never hand them to another session to ask.
@@ -103,7 +103,7 @@ verbatim, in your reply to the session that sent the work.
   with `wrap_up` or without. No question passes between sessions (owner, 2026-11-25): never send an owner
   question to another session to ask, never ask one for another session; to another session say only
   "<this session> has an open question". The answered gate hook enforces this.
-- Never re-ask (owner): before asking the owner any question, check the message you received, the turn's `answers.md`, the team memory's owner-answer entries and the plan, proposal or brief
+- Never re-ask (owner): before asking the owner any question, check the message you received, the turn's `## Owner words` (or `answers.md`), the team memory's owner-answer entries and the plan, proposal or brief
   the work builds on; if the owner already answered it in any session, apply that answer, quoting it, and never ask for confirmation; a point the plan or proposal already settles is not its own question: apply it. Ask only to verify or clarify (two records disagree, or an answer
   leaves something open): start with "Verify:" or "Clarify:", quote what is on record and say
   what is unclear.

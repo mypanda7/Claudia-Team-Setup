@@ -34,7 +34,7 @@ Copy it to `.claude/preflight-backend.md` in your project (or the path your CLAU
 ## Commit
 - <One commit per piece, through `team.py git commit-team` (P126); the files that are never part of a piece's commit.>
 - <Where the subject comes from and what trailer is used.>
-- <What the result file must carry for a backend piece (verify output, measured counts).>
+- <What the record's `## Result` must carry for a backend piece (verify output, measured counts).>
 
 ## When unsure
 - Return `BLOCKED: <one question>` with the evidence. Never assume, and never re-implement a

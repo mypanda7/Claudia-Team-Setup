@@ -39,11 +39,11 @@ and that a reviewer can check the result against.
 You WRITE your own records and hand back the PATHS plus a summary of at most 10 lines, not the full
 text: `<piece>-proposal.md`, `<piece>-wireframe*.svg`, `<piece>-brief.md` and `<piece>-review.md`,
 in the folder the project's CLAUDE.md names for design records (`design/` at the repo root when it
-names none). Write is for those files and the turn's `answers.md` (below) ONLY: never a source file, never
-CLAUDE.md (P166). A file that exists is overwritten only when the main session says "revise"; `answers.md` is the
+names none). Write is for those files and the `## Owner words` of the turn's `record-<piece>.md` (below) ONLY: never a source file, never
+CLAUDE.md (P166). A file that exists is overwritten only when the main session says "revise"; the record is the
 exception: read it and write it back with your addition, every earlier line unchanged (P166). Bash and WebFetch are read-only for you:
 run a search script, list or view files, fetch a design page. You never commit, push or deploy. With a brief you save,
-add the owner's words, quoted exactly, to the turn's `answers.md`, and tell your caller to commit both together
+add the owner's words, quoted exactly, under `## Owner words` of the piece's record (P197; replaces `answers.md`), and tell your caller to commit both together
 (owner, 2026-12-13, P166).
 
 ## Inputs (the main session passes them; say plainly what is missing)

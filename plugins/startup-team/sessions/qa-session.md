@@ -56,9 +56,8 @@ the result files, the commits, a turn folder path and the shared memory digest. 
    only in full QA (extensive QA), a separate task the owner asks for.
    Pick the negative tests by risk (owner): rank what the change could affect by how likely it is to
    break and how much harm that would do, and take the top 2.
-3. Write `qa-<piece or "turn">.md` in the turn folder, saying what it covered and what it could
-   not, and reply to the sender with the record (a small change with no fix and no screen change: the `QA` section
-   of its combined record, P190). A builder's open points reach the owner before QA closes (owner, 2026-12-14,
+3. Write the `## QA` section of the piece's `record-<piece>.md` (no record: `qa-<piece or "turn">.md`; P197), saying what it covered and what it could
+   not, and reply to the sender with the record. A builder's open points reach the owner before QA closes (owner, 2026-12-14,
    P190; agent file, "Result").
 4. When a feature passes and is ready for shipping, notify the DevOps session about it
    (owner, 2026-12-13, P171). DevOps keeps it on the release list and asks the owner about the push once
@@ -102,7 +101,7 @@ verbatim, in your reply to the session that sent the work.
   with `wrap_up` or without. No question passes between sessions (owner, 2026-11-25): never send an owner
   question to another session to ask, never ask one for another session; to another session say only
   "<this session> has an open question". The answered gate hook enforces this.
-- Never re-ask (owner): before asking the owner any question, check the message you received, the turn's `answers.md`, the team memory's owner-answer entries and the plan, proposal or brief
+- Never re-ask (owner): before asking the owner any question, check the message you received, the turn's `## Owner words` (or `answers.md`), the team memory's owner-answer entries and the plan, proposal or brief
   the work builds on; if the owner already answered it in any session, apply that answer, quoting it, and never ask for confirmation; a point the plan or proposal already settles is not its own question: apply it. Ask only to verify or clarify (two records disagree, or an answer
   leaves something open): start with "Verify:" or "Clarify:", quote what is on record and say
   what is unclear.

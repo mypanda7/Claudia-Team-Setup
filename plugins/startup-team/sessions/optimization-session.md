@@ -44,8 +44,8 @@ On a turn the owner typed, you are the main session for team work, and this brie
 beside the `team-workflow` skill. Then:
 - You triage, plan and audit your own work here, by the methods of `agents/tech-lead.md`,
   `agents/architect.md` and `agents/auditor.md` under the plugin folder. Nothing is sent to
-  yourself: show each result to the owner and save it in the turn folder (`decision.md`,
-  `plan-<piece>.md`, `audit.md`) yourself.
+  yourself: show each result to the owner and save it in the turn folder (the record's `## Brief` and
+  `## Audit`, `plan-<piece>.md`) yourself.
 - After triage, run `activator` START as a sub-agent with your decision block.
 - A message whose second line is `RESET: before new task from <name>` or `RESET: threshold from <name>` is never triaged: first the check before any clear (`team-workflow` skill, "Step 12, clears": an open task-list step, a background command, Monitor or timer, a piece out with any sub session, a question or approval open); anything ongoing: skip the clear and say so in one line; the task is sent anyway, and no later self-clear follows. Nothing ongoing: write your checkpoint; Remote Control on: switch it off, clear, and switch it on again after the clear; off: it stays off (owner, 2026-12-14, P195); first add `REMOTE CONTROL: on again (cleared <YYYY-MM-DD HH:MM>)` to your checkpoint (P195); owner away from the computer: no switch and no clear, tell the owner in one line (P195); then clear `self` as the turn's last call, replying nothing. On your first turn after a clear, when your checkpoint has `REMOTE CONTROL: on again`, switch Remote Control on for `self` before anything else and delete the line (P195). A message whose second line is `WAKE` is never triaged and never a piece: follow `team-workflow` skill, "Step 12, clears", Remote Control (P195).
 - You keep the turn folder and the shared memory, and message each sub session directly, by the

@@ -134,8 +134,7 @@ def turn_new(a) -> None:
     slug = re.sub(r"[^a-z0-9]+", "-", a.slug.lower()).strip("-") or "task"
     d = handoff() / f"{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}-{slug}"
     d.mkdir()
-    (d / "decision.md").write_text("# Decision block\n\n(the tech lead's output goes here)\n", encoding="utf-8")
-    (d / "answers.md").write_text("# Owner answers (verbatim, one per line, with the question id)\n", encoding="utf-8")
+    (d / f"record-{slug}.md").write_text(f"# Record {slug}\n\n{RECORD_SKELETON}", encoding="utf-8")  # P197
     print(d.as_posix())
 
 
@@ -560,7 +559,7 @@ def lo_selftest(_a) -> None:
 
 # ---- records: a searchable index of the record files, so sessions open only what they need ----
 
-RECORD_KINDS = ("decision", "answers", "brief", "result", "qa", "audit", "plan", "devops")
+RECORD_KINDS = ("record", "decision", "answers", "brief", "result", "qa", "audit", "plan", "devops")
 SKIP_DIRS = {"memory", "gateway", "loadout"}
 STOP = set("""this that with from have will what when where which there their them they then than
 into only must also each been were your here more some such over just like does done none line
@@ -693,6 +692,7 @@ def rec_selftest(_a) -> None:
     pieces_selftest()
     unnamed_commit_selftest()
     screenshot_selftest()
+    onefile_selftest()
     print("records selftest ok")
 
 
@@ -727,6 +727,15 @@ def unnamed_commit_problems(r: Path) -> list:
     """Owner, 2026-12-13 (P165): an unpushed code commit that no result file names stops a records commit."""
     named = set(re.findall(r"\b[0-9a-f]{7,40}\b", run_git(r, "grep", "--cached", "-h", "-I", "-E", "[0-9a-f]{7}", "--",
                                                            ":(glob).handoff/**/result-*.md", check=False)))
+    section = {}  # P197: in a one-file record only ## Result names a commit
+    for row in run_git(r, "grep", "--cached", "-z", "-I", "-E", "^##[[:space:]]|[0-9a-f]{7}", "--",
+                       ":(glob).handoff/**/record-*.md", check=False).splitlines():
+        path, _, line = row.partition("\0")
+        head = SECTION_HEAD.match(line)
+        if head:
+            section[path] = head.group(1)
+        elif section.get(path) == "Result":
+            named.update(re.findall(r"\b[0-9a-f]{7,40}\b", line))
     out = []
     for repo in repos(r):
         if not run_git(repo, "for-each-ref", "refs/remotes", check=False).strip():
@@ -737,8 +746,127 @@ def unnamed_commit_problems(r: Path) -> list:
             if all(f.startswith((".handoff/", "design/")) for f in files if f):
                 continue  # records and design papers are not code (P165)
             if not any(sha.startswith(n) for n in named):
-                out.append(f"unpushed code commit {sha[:7]} is named in no result file: name it in a result-*.md under .handoff/")
+                out.append(f"unpushed code commit {sha[:7]} is named in no result file: name it in the ## Result section of its record-*.md under .handoff/")
     return out
+
+
+def onefile_selftest() -> None:
+    """P197: every records check reads the sections of a one-file record."""
+    import os
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        r = Path(tmp)
+        git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
+        env = dict(os.environ, GIT_COMMITTER_DATE="2030-01-01T00:00:00+00:00")
+
+        def g(*a, **kw):
+            subprocess.run(git + list(a), check=True, **kw)
+
+        def commit(path: str, body: str = "a\n") -> str:
+            (r / path).parent.mkdir(parents=True, exist_ok=True)
+            (r / path).write_text(body, encoding="utf-8")
+            g("add", "--", path)
+            g("commit", "-qm", path, "-o", path, env=env)
+            return run_git(r, "rev-parse", "--short", "HEAD").strip()
+
+        g("init", "-q")
+        first = commit("x/z.py")
+        g("update-ref", "refs/remotes/origin/main", "HEAD")
+        sha = commit("x/a.py")
+        t = r / ".handoff" / "t1"
+        t.mkdir(parents=True)
+        rec, n = t / "record-P1.md", ".handoff/t1/record-P1.md"
+
+        def write(result="", qa="", audit="", words="", brief="") -> list:
+            rec.write_text(f"# P1\n\n## Owner words\n{words}\n## Brief\n{brief}\n## Result\n{result}\n## QA\n{qa}\n"
+                           f"## Audit\n{audit}\n", encoding="utf-8")
+            g("add", "-f", n)
+            return commit_problems(r)
+
+        def stops(probs: list, *want: str) -> None:
+            for w in want:
+                assert any(w in x for x in probs), ("P197: not stopped", w, probs)
+
+        na = "RED WITHOUT FIX: not applicable: rule text only\n"
+        head = f"COMMIT: {sha}\nMODEL: x (Developer session)\nGATEWAY: none: not delegable (running tests)\n"
+        good = head + "FILES: x/a.py.\n" + na
+        stops(write(good.replace("MODEL: x (Developer session)\n", ""), qa="MODEL: y\n"), "has no MODEL line")
+        stops(write(good.replace(f"COMMIT: {sha}\n", ""), qa=f"COMMIT: {sha}\n"), "no commit id in")
+        stops(write(good.replace("x/a.py", "x/b.py")), "FILES misses x/a.py", "FILES names x/b.py")
+        stops(write(good + "MEMORY: M0002\n"), "MEMORY M0002")
+        stops(write(head + na.replace("not applicable: rule text only", "two tests failed.")), "quotes no failing test")
+        stops(write(head), "no RED WITHOUT FIX line")
+        fix = head + f'FIX: B1.\nRED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
+        stops(write(fix, brief=f"RE-TEST {sha}: PASS\n"), "has no RE-TEST")
+        assert not write(fix, qa=f"RE-TEST {sha}: PASS\n"), ("P197: re-test in ## QA", commit_problems(r))
+        said = 'OWNER ANSWERS: "Use red now."\n'
+        stops(write(good + said, brief=said), "owner answer not in")
+        assert not write(good + said, words='- "Use red now."\n'), ("P197: ## Owner words", commit_problems(r))
+        assert not write(good), ("P197: a good record passes", commit_problems(r))
+        got = write()
+        assert len(got) == 1 and "named in no result" in got[0], ("P197: empty sections are not judged", got)
+        rule = commit("agents/qa.md", "rule\n")
+        ruled = good.replace(sha, f"{sha}, {rule}").replace("x/a.py", "x/a.py, agents/qa.md")
+        stops(write(ruled.replace("running tests", "writing files")), "adds rule or brief text")
+        stops(write(ruled), "does not name agents/qa.md")
+        later = (datetime.datetime.now() + datetime.timedelta(hours=1)).strftime("%Y%m%d-%H%M%S") + "-ab12"
+        stops(write(ruled.replace("none: not delegable (running tests)", f"{later} copy pass (agents/qa.md)")),
+              "is later than")
+        stops(write(qa=f"COMMIT: {sha}\n"), "named in no result")
+        assert not any("named in no" in x for x in write(f"COMMIT: {sha}, {rule}\n")), "P197: named in ## Result"
+        # the layout: every heading, nothing above the first
+        for body, want in ((RECORD_SKELETON.replace("## QA\n", ""), "no `## QA` heading"),
+                           ("COMMIT: x\n" + RECORD_SKELETON, "above its first heading")):
+            rec.write_text(body, encoding="utf-8")
+            g("add", "-f", n)
+            stops(commit_problems(r), want)
+        rec.write_text(RECORD_SKELETON, encoding="utf-8")
+        g("add", "-f", n)
+        assert not [x for x in commit_problems(r) if n in x], ("P197: a new record", commit_problems(r))
+        # a QA section that cites an uncommitted browser pass
+        (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\n", encoding="utf-8")
+        stops(write(good, qa="See browser-pass.md.\n"), "which has uncommitted changes")
+        (t / "browser-pass.md").unlink()
+        # an audit brief under ## Audit: its own record and each record it names
+        bare = f"COMMIT: {sha}, {rule}\nRED WITHOUT FIX: two tests failed.\n"
+        got = write(bare, audit="Audit P1 and record-P9.md; record-P1/2/3 too.\n")
+        stops(got, "record-P1.md has no GATEWAY line (audit brief", "record-P1.md has no RED WITHOUT FIX quote",
+              "record-P9.md, which is untracked or missing", "shortens a result file name (record-P1/2/3)")
+        got = write(good.replace(sha, f"{sha}, {rule}").replace("x/a.py", "x/a.py, agents/qa.md"),
+                    audit="VERDICT: PASS\nCHECKLIST: record-P9.md was read\n")
+        assert not any("audit brief" in x for x in got), ("P197: the report is not a brief", got)
+        # the task board: a section gaining its result or verdict
+        write()
+        g("commit", "-qm", "p1", "-o", n, env=env)
+        board = t / "tasks.md"
+        for row, kw, refused in (("| 1 | piece P1 | result open, QA open, audit open |", {}, False),
+                                 ("| 1 | piece P1 | result open |", {"result": good}, True),
+                                 ("| 1 | piece P1 | QA open |", {"result": good}, False),
+                                 ("| 1 | piece P1 | QA open |", {"qa": "QA: PASS\n"}, True),
+                                 ("| 1 | piece P1 | audit open |", {"audit": "Audit P1.\n"}, False),
+                                 ("| 1 | piece P1 | audit open |", {"audit": "VERDICT: PASS\n"}, True),
+                                 ("| 1 | audit-P1 open |", {"audit": "VERDICT: FAIL\n"}, True)):
+            board.write_text(row + "\n", encoding="utf-8")
+            g("add", "-f", ".handoff/t1/tasks.md")
+            got = [x for x in write(**kw) if "still shows it open" in x]
+            assert bool(got) == refused, ("P197: board", row, kw, got)
+        g("rm", "-qf", "--cached", ".handoff/t1/tasks.md")
+        # P70: a piece named in ## Owner words is one the records title names
+        write(words="- P7: yes\n", result="P8 only in the result\n")
+        got = piece_problems(r, "Team records: P1")
+        assert len(got) == 1 and "carries P7 lines" in got[0], ("P197: owner words", got)
+        assert not MADE_UP_OK.search(".handoff/20261214-000000-a/record-P1.md"), "P197: owner words, no made-up values"
+        assert record_kind(Path("t1/record-P1.md")) == "record"
+        h = r / "h"
+        (h / "t").mkdir(parents=True)
+        (h / "t" / "record-S.md").write_text(
+            "## Owner words\n\n## Brief\nMODEL: b (Brief session)\nGATEWAY: none: y\n## Result\n"
+            "MODEL: a (Developer session)\nGATEWAY: 20261201-101010-abcd code pass, slip: a\n## QA\n"
+            "MODEL: b (QA Engineer session)\nGATEWAY: 20261202-101010-abcd code pass, slip: b\n## Audit\n"
+            "MODEL: c (Tech Lead session)\nGATEWAY: 20261203-101010-abcd code pass, slip: c\n", encoding="utf-8")
+        got = slip_counts(h)
+        assert got == {"Developer": {"2026-12-01": 1}, "QA Engineer": {"2026-12-02": 1},
+                       "Tech Lead": {"2026-12-03": 1}}, ("P197: slips", got)
 
 
 def unnamed_commit_selftest() -> None:
@@ -811,6 +939,7 @@ def staged_problems(r: Path) -> list:
             if line[1:].lstrip().upper().startswith("GATEWAY:") and not (m and m.group(1).lower().startswith(GATEWAY_REASONS)):
                 out += [f"GATEWAY part done here without a launch id or an allowed reason in {fname}: {c.strip()[:60]}"
                         for c in top_clauses(line[1:]) if HERE_PART.search(c) and not HERE_REASON.search(c)]
+    out += layout_problems(r, names)
     out += record_problems(r, [n for n in names if n])
     out += red_problems(r, names)
     out += left_out_problems(r)
@@ -855,6 +984,44 @@ SECTION_QA = r"(?:#+[ \t]*QA\b|QA:[ \t]*(?:PASS|FAIL)\b)"
 SECTION_AUDIT = r"(?:#+[ \t]*AUDIT\b|AUDIT:?[ \t]*$|VERDICT:[ \t]*(?:PASS|FAIL)\b)"
 
 
+# P197: one record file per change; each section stands in for the separate file it replaces
+SECTIONS = ("Owner words", "Brief", "Result", "QA", "Audit")
+SECTION_HEAD = re.compile(rf"(?m)^##[ \t]+({'|'.join(SECTIONS)})[ \t\r]*$")
+RECORD_SKELETON = "".join(f"## {name}\n\n" for name in SECTIONS)
+RECORD_NAME = re.compile(r"(\.handoff/.+/)record-([^/]+)\.md$")
+VERDICT_LINE = re.compile(r"(?m)^[ \t*#]*(?:AUDIT[ \t:*]*)?VERDICT\b")  # where an audit's report starts
+
+
+def sections(text: str) -> dict:
+    """The sections of a one-file record, stripped; "" for one that is empty or missing (P197)."""
+    parts = SECTION_HEAD.split(text)
+    out = dict.fromkeys(SECTIONS, "")
+    for name, body in zip(parts[1::2], parts[2::2]):
+        out[name] = (out[name] + "\n" + body.strip()).strip()
+    return out
+
+
+def built_text(r: Path, n: str) -> str:
+    """A result file's text, or the ## Result section of a one-file record (P197)."""
+    text = staged_text(r, n)
+    return sections(text)["Result"] if RECORD_NAME.match(n) else text
+
+
+def layout_problems(r: Path, names: list) -> list:
+    """P197: a one-file record holds every heading, and no text above the first one, which no check would read."""
+    out = []
+    for n in names:
+        text = staged_text(r, n) if RECORD_NAME.match(n) else ""
+        if not text:
+            continue
+        parts = SECTION_HEAD.split(text)
+        out += [f"{n} has no `## {s}` heading: a record has " + ", ".join(f"## {x}" for x in SECTIONS)
+                for s in SECTIONS if s not in parts[1::2]]
+        if any(x.strip() and not x.startswith("#") for x in parts[0].splitlines()):
+            out.append(f"{n} has text above its first heading, which no check reads: move it under a heading")
+    return out
+
+
 def board_open_problems(r: Path, diff: str) -> list:
     """P139: a records commit is refused while a task-board row still shows an item open; it is checked when the
     commit adds a QA, result or audit file and the turn folder's tasks.md row naming that piece uses one of these
@@ -872,6 +1039,16 @@ def board_open_problems(r: Path, diff: str) -> list:
         for kind, section in (("qa", SECTION_QA), ("audit", SECTION_AUDIT)):
             if m and re.match(section, line[1:]):
                 found.append((f, m.group(1), kind, m.group(2)))
+    for n in dict.fromkeys(f for f, _ in added_by_file(diff)):  # P197: a section gaining its result or verdict
+        m = RECORD_NAME.match(n)
+        if not m:
+            continue
+        folder, piece = m.groups()
+        new, old = sections(staged_text(r, n)), sections(run_git(r, "show", f"HEAD:{n}", check=False))
+        found += [(n, folder, kind, piece) for kind, part in (("result", "Result"), ("qa", "QA"))
+                  if new[part] and not old[part]]
+        if VERDICT_LINE.search(new["Audit"]) and not VERDICT_LINE.search(old["Audit"]):
+            found += [(n, folder, "audit", piece), (n, folder, "audit", f"audit-{piece}")]
     for n, folder, kind, name in dict.fromkeys(found):
         piece = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])")
         for row in staged_text(r, folder + "tasks.md").splitlines():
@@ -887,10 +1064,13 @@ def browser_check_problems(r: Path, names: list) -> list:
     browser-check file (P91)."""
     git, out = ["git", "-C", str(r)], []
     for n in names:
-        m = re.match(r"(\.handoff/.+/)qa-[^/]+\.md$", n)
+        m = re.match(r"(\.handoff/.+/)(qa|record)-[^/]+\.md$", n)
         if not m:
             continue
-        for cited in sorted(set(re.findall(r"\b([\w.-]*browser[\w.-]*\.md)\b", staged_text(r, n), re.I))):
+        text = staged_text(r, n)
+        if m.group(2) == "record":
+            text = sections(text)["QA"]
+        for cited in sorted(set(re.findall(r"\b([\w.-]*browser[\w.-]*\.md)\b", text, re.I))):
             f = m.group(1) + cited
             if not (r / f).is_file():
                 continue
@@ -1170,6 +1350,8 @@ def red_problems(r: Path, names: list) -> list:
     for folder, piece in sorted(pairs):
         n = f"{folder}result-{piece}.md"
         out += red_line_problems(r, n, staged_text(r, n))
+    for n in filter(RECORD_NAME.match, names):
+        out += red_line_problems(r, n, built_text(r, n))
     return out
 
 
@@ -1364,11 +1546,14 @@ def record_problems(r: Path, names: list) -> list:
     out = []
     memory = staged_text(r, ".handoff/memory/agent-memory.jsonl")
     for n in names:
-        m = re.match(r"(\.handoff/.+/)result-([^/]+)\.md$", n)
+        m = re.match(r"(\.handoff/.+/)(result|record)-([^/]+)\.md$", n)
         if not m:
             continue
-        folder, piece = m.groups()
-        text = staged_text(r, n)
+        folder, form, piece = m.groups()
+        text, record = built_text(r, n), form == "record"
+        if record and not text:
+            continue  # P197: nothing built yet
+        parts = sections(staged_text(r, n)) if record else {}
         # P137: a result file with no commit id is refused; the id is on its COMMIT line or in its first 8 lines.
         # A date or a plain number is no id: it needs a letter and a digit, or to be a commit on this machine.
         head = field(text, "COMMIT") + " " + "\n".join(text.splitlines()[:8])
@@ -1388,14 +1573,16 @@ def record_problems(r: Path, names: list) -> list:
             if f'"id": "{mid}"' not in memory:
                 out.append(f"MEMORY {mid} not in the committed memory file ({n}); stage .handoff/memory/agent-memory.jsonl")
         sha = re.search(r"\b[0-9a-f]{7,40}\b", field(text, "COMMIT"))
-        qa = staged_text(r, f"{folder}qa-{piece}.md")
+        qa = parts["QA"] if record else staged_text(r, f"{folder}qa-{piece}.md")
         if re.search(r"(?m)^FIX\b", text) and sha and not re.search(rf"RE-TEST\s+{sha.group(0)[:7]}[0-9a-f]*:\s*PASS\b", qa):
-            out.append(f"FIX in {n} but qa-{piece}.md has no RE-TEST {sha.group(0)[:7]}: PASS")
-        answers = quote_norm(staged_text(r, f"{folder}answers.md"))
+            where = "its ## QA section" if record else f"qa-{piece}.md"
+            out.append(f"FIX in {n} but {where} has no RE-TEST {sha.group(0)[:7]}: PASS")
+        answers = quote_norm(staged_text(r, f"{folder}answers.md") + "\n" + parts.get("Owner words", ""))
         owner = field(text, "OWNER ANSWERS") or field(text, "OWNER")
         for q in owner_quotes(owner):
             if quote_norm(q) not in answers:
-                out.append(f"owner answer not in answers.md ({n}): {q[:50]}")
+                where = "## Owner words or answers.md" if record else "answers.md"
+                out.append(f"owner answer not in {where} ({n}): {q[:50]}")
         out += memory_quote_problems(memory, re.findall(r"\bM\d{3,}\b", field(text, "MEMORY")),
                                      owner_quotes(owner), n, quote_norm)
     return out
@@ -1408,24 +1595,30 @@ def audit_brief_problems(r: Path, names: list) -> list:
     """L0001 (owner, 2026-12-03): an audit brief's result files are tracked, with GATEWAY, MODEL and a quoted red run."""
     out = []
     for n in names:
-        m = re.match(r"(\.handoff/.+/)brief-audit-([^/]+)\.md$", n)
+        m = re.match(r"(\.handoff/.+/)(?:brief-audit-([^/]+)|record-([^/]+))\.md$", n)
         if not m:
             continue
-        folder, piece = m.groups()
-        brief = staged_text(r, n)
+        folder, piece, record = m.groups()
+        if piece:
+            brief = staged_text(r, n)
+            own = [f for f in (f"result-{piece}.md", f"record-{piece}.md") if (r / folder / f).exists()]
+        else:  # P197: ## Audit holds the brief, then the report, which may name any record
+            parts = sections(staged_text(r, n))
+            if not parts["Audit"]:
+                continue
+            brief = VERDICT_LINE.split(parts["Audit"])[0]
+            own = [f"record-{record}.md"] if parts["Result"] else []
         # P84: shortened file names in an audit brief are refused (owner, 2026-12-03); the two forms checked, a slash
         # list (result-ROW185/186/187) and a dash list (result-ROW185.md, -186), are builder detail (P84)
-        short = re.findall(r"\bresult-[\w.-]*\d[\w.-]*/[\w./-]*\w", brief)  # slash lists only; a bare result-P80 is fine
-        short += [t.rstrip(".") for t in re.findall(r"result-[\w.-]+\.md(?:,\s*-[\w.]+)+", brief)]
+        short = re.findall(r"\b(?:result|record)-[\w.-]*\d[\w.-]*/[\w./-]*\w", brief)  # slash lists only; a bare result-P80 is fine
+        short += [t.rstrip(".") for t in re.findall(r"(?:result|record)-[\w.-]+\.md(?:,\s*-[\w.]+)+", brief)]
         out += [f"audit brief {n} shortens a result file name ({t}); write each one in full" for t in short]
-        covered = set(re.findall(r"result-[\w.-]+\.md", brief))
-        if (r / folder / f"result-{piece}.md").exists():
-            covered.add(f"result-{piece}.md")
+        covered = set(re.findall(r"(?:result|record)-[\w.-]+\.md", brief)) | set(own)
         for p in sorted(folder + c for c in covered):
             if subprocess.run(["git", "-C", str(r), "ls-files", "--error-unmatch", p], capture_output=True).returncode:
                 out.append(f"audit brief {n} covers {p}, which is untracked or missing; stage it")
                 continue
-            text = staged_text(r, p)
+            text = built_text(r, p)
             out += [f"{p} has no {k} line (audit brief {n})" for k in ("GATEWAY", "MODEL") if not re.search(rf"(?m)^{k}:", text)]
             reds = [v for _, v in red_values(text)]
             if not any(QUOTED.search(v) or NONE_PROOF.match(v)
@@ -1487,10 +1680,10 @@ CODE_VALUE = re.compile(
 
 
 # P124: where a made-up value may stand: test-named files, and the .md notes in a task's records folder but never
-# answers.md, which holds the owner's own words.
+# answers.md or a one-file record, which hold the owner's own words (P197).
 MADE_UP_OK = re.compile(
     r"\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|/)test_[^/]+\.py$|_test\.(?:py|go)$"
-    r"|^\.handoff/\d{8}-\d{6}[^/]*/(?!(?:.*/)?answers\.md$)(?:[^/]+/)*[^/]+\.md$")
+    r"|^\.handoff/\d{8}-\d{6}[^/]*/(?!(?:.*/)?(?:answers|record-[^/]*)\.md$)(?:[^/]+/)*[^/]+\.md$")
 SETTINGS_FILES = (".env", ".env.*", "settings.local.json", ".private/**")
 
 # P196: a secret word's value that is no secret (owner, 2026-12-14): a bare literal, or a function call with no quoted
@@ -1657,7 +1850,8 @@ def slip_counts(h: Path) -> dict:
             continue
         text = f.read_text(encoding="utf-8", errors="replace")
         # P190: a combined record has its own MODEL and GATEWAY lines in its QA and AUDIT sections
-        for part in re.split(rf"(?m)^(?={SECTION_QA}|{SECTION_AUDIT})", text):
+        for part in (SECTION_HEAD.split(text)[::2] if f.name.startswith("record-")
+                     else re.split(rf"(?m)^(?={SECTION_QA}|{SECTION_AUDIT})", text)):
             g = field(part, "GATEWAY")
             n = sum(1 for c in top_clauses(g) if re.search(r"\bslip:", c, re.I))
             if not n:
@@ -2302,7 +2496,7 @@ SUMMARY_TEMPLATE = """# Conversation summary (read this first, open a sub file o
 
 Last updated <date>. One entry per task. Paths are relative to `.handoff/`.
 - **Chat** = what the owner typed and each reply, in `conversations/<session>-<date>.md`.
-- **Records** = the task's turn folder (`decision.md`, `answers.md`, `result-*.md`, `qa-*.md`, `audit.md`).
+- **Records** = the task's turn folder (`record-<piece>.md`; older folders: `result-*.md`, `qa-*.md`, `audit.md`).
 - Search instead of reading whole files: Grep `conversations/` for a word, or `team.py records find <words>`.
 
 ## Where things stand
@@ -2513,9 +2707,13 @@ def piece_problems(r: Path, message: str) -> list:
     diff = run_git(r, "diff", "--cached", "-U0", "--", ":(glob).handoff/*/answers.md",
                    ".handoff/memory/agent-memory.jsonl", check=False)
     named = set(PIECE_ID.findall(message))
-    return [f"records commit carries {p} lines (answers.md or agent-memory.jsonl) but its title does not name {p}: "
+    said = []  # P197: the lines this commit adds under ## Owner words
+    for n in run_git(r, "diff", "--cached", "--name-only", "--", ":(glob).handoff/*/record-*.md", check=False).splitlines():
+        old = set(sections(run_git(r, "show", f"HEAD:{n}", check=False))["Owner words"].splitlines())
+        said += [x for x in sections(run_git(r, "show", f":{n}", check=False))["Owner words"].splitlines() if x not in old]
+    return [f"records commit carries {p} lines (owner words or agent-memory.jsonl) but its title does not name {p}: "
             f"stage only this piece's lines, or name every piece it carries"
-            for p in sorted(set(PIECE_ID.findall(added_lines(diff))) - named, key=lambda x: int(x[1:]))]
+            for p in sorted(set(PIECE_ID.findall("\n".join([added_lines(diff), *said]))) - named, key=lambda x: int(x[1:]))]
 
 
 def pieces_selftest() -> None:

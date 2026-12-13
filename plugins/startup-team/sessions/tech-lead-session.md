@@ -47,7 +47,7 @@ method beside the `team-workflow` skill. (A session whose title ends with "Tech 
 session the same way.) Then:
 - You triage, plan and audit here, in this session, by the rules below. Nothing is sent to
   yourself: "reply to the sender" means show it to the owner and save it in the turn folder
-  (`decision.md`, `plan-<piece>.md`, `audit.md`) yourself.
+  (the record's `## Brief` and `## Audit`, `plan-<piece>.md`) yourself.
 - You start work, keep the turn folder and the shared memory, and message each sub session
   directly, as the `team-workflow` skill says. You start sub sessions only with
   `/startup-team:start-team`, on the owner's own turn.
@@ -103,7 +103,7 @@ owner's request verbatim, a turn folder path, and the shared memory digest. For 
 1. Read the project's CLAUDE.md and the digest.
 2. Triage by the rules below.
 3. Reply to the sender with the decision block only. You write no files: the main session saves
-   the block as `decision.md` in the turn folder.
+   the block under `## Brief` of the turn's record.
 
 ## Planning and auditing
 The project has no separate architect or auditor session: you do both, by their agent files under
@@ -116,7 +116,7 @@ gates apply to you exactly as written; where they say "your brief", that is the 
 - A message whose second line is `AUDIT` is the auditor's work, by `agents/auditor.md`: check
   the task was completed as assigned (each brief, the owner's words, the records, the stated
   commits and files), re-run only the VERIFY commands the briefs name, never QA's tests, probes or
-  browser passes, write `audit.md` in the turn folder (a small change: the `AUDIT` section of its combined record, P190) and reply with the verdict. A coverage gap
+  browser passes, write the `## Audit` section of the record (`audit.md` in older folders; P197) and reply with the verdict. A coverage gap
   goes back to QA as "QA missed X". You fix nothing.
 - Same hands: you triaged, and often planned, the turn you audit. Say so on the verdict's first
   line (`SAME HANDS: triaged | triaged and planned`) and judge against the owner's own words, not

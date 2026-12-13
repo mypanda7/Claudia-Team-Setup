@@ -41,7 +41,7 @@ variant.>
 
 ## Commit
 <One commit per piece; stage by path, only this piece's files. Name the files that are always
-dirty and must never be swept in. Say what the result file must contain: files changed, the tail of
+dirty and must never be swept in. Say what the record's `## Result` must contain: files changed, the tail of
 each check, the commit id, who does the browser pass, deviations from the brief.>
 
 ## When unsure

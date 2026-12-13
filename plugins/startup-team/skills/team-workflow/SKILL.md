@@ -28,7 +28,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    if there is a Tech Lead session for this project (a session whose id `.handoff/team-sessions.json` names for the role and that `list_sessions` shows non-archived in the project's folder, whatever its title is now; failing that, a non-archived session whose `cwd` is the project's folder (compared ignoring case, slash direction and a trailing slash; a worktree or subfolder does not count) and whose title ends with "Tech Lead", ignoring case and spaces, found with `list_sessions` and messaged by its session id), send it the owner's
    request verbatim, the turn folder and `team.py memory digest --words <task words>` with
    SendMessage, and wait for its decision block. A session whose title starts with `[run]` is a role session and never counts as a standing session. Otherwise run the `tech-lead` agent with the
-   same three things, in a role session where the host can start one (see Sessions). Save the block as `decision.md` and show it unchanged. Skip triage only for
+   same three things, in a role session where the host can start one (see Sessions). Save the block under `## Brief` of the record ("One record file per change", below; P197) and show it unchanged. Skip triage only for
    a one-line answer or a pure question.
    Then run `activator` START (a sub-agent, see "Loadout") with the decision block, and start
    only the missing sub sessions the pieces need ("Standing sessions", on demand).
@@ -69,7 +69,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    role: the current session runs the agent as before.
    Record each answer
    at once: `team.py memory add --kind owner-answer --source main --turn <turn> --evidence <id>
-   --text "<id> <question> -> <answer verbatim>"`, and append it to `answers.md`.
+   --text "<id> <question> -> <answer verbatim>"`, and append it under `## Owner words` of the record (P197).
    Never a dead stop: each session asks the owner whether to proceed with the next step once it is
    done with its task (owner, 2026-12-03); it names that step in its `wrap_up` question (a top-level
    session: its question dialog) with "Yes, proceed" as the first button, and on yes starts it at once
@@ -160,19 +160,19 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 8. **QA.** A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
    builder's session asks each one (a question, an UNCLEAR, a NOT DONE) in its own session and marks it in the
-   result file as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190). QA checks
+   `## Result` section as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190). QA checks
    every screen width and mode the brief names (owner, 2026-12-14, P190). QA, audit and security run while the
    next piece is built (owner, 2026-12-14, P190). They are the finished piece's, and it is done only when QA and
    the audit pass it (P190). `qa` (the QA Engineer sub session when the project has one), once a piece is committed (or once
    for the turn when the decision block says so) (P190), with the request, the answers, the design brief or plan and the results. It writes
-   `qa-<piece>.md`, and for every screen change `browser-pass.md` naming its screenshots (owner). The records check
+   the `## QA` section of the record (P197), and for every screen change `browser-pass.md` naming its screenshots (owner). The records check
    refuses a QA record whose browser-pass names no screenshots looked at, unless it says "none looked at" with a reason
    (owner, 2026-12-13, P173). The form, in the added lines: a line `SCREENSHOTS:` and each file name or id in backticks
    (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>`; `team.py git records-commit`
    checks it (P173). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. For auth /
    data / redirect / upload pieces an abuse case, a security probe, is among the negative ones. Its record says what it covered
    and what it could not. BUGS go back to the tech lead as fix tasks; a fix is not reported done
-   until the QA record has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`); an UNCLEAR is asked of the owner by the QA session
+   until the `## QA` section has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`); an UNCLEAR is asked of the owner by the QA session
    itself (or by the session that ran the `qa` agent).
 9. **Deviation sweep.** Every DEVIATION that touches an owner answer goes to the owner before the audit.
 10. **Audit.** Commit the turn's records first (`team.py git records-commit`, owner): the audit request names
@@ -203,12 +203,27 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 These add to the numbered steps above.
 
 - **Fast lane.** A request that starts with `quick:` skips triage. QA and the auditor still run.
+- **One record file per change.** Every change, big ones too, has one record, `record-<piece>.md` in the turn
+  folder, instead of seven files, with sections for the owner's words, the build, QA and the audit, and the
+  automatic records check reads it (owner, 2026-12-14, P197). Its headings, each at the start of a line and all
+  present from the start (`team.py turn new` writes them; more pieces in a turn get their own record; P197):
+  `## Owner words` (the request and the answers, verbatim), `## Brief` (the decision block, the split and what the
+  builder may change), `## Result` (the builder's result fields), `## QA` and `## Audit` (P197). Nothing but
+  `#` titles stands above the first heading (P197). This replaces `answers.md`, `decision.md`, `brief-<piece>.md`,
+  `result-<piece>.md`, `qa-<piece>.md`, `brief-audit-<piece>.md` and `audit.md`, and P190's combined
+  `result-<piece>.md` (P197). Wherever a rule names one of those files, read the section that replaces it (P197).
+  Turn folders written the old way stay valid and are checked as before (P197).
+  Each role writes only its section (P197). A role that cannot write there (the read-only auditor, a role with no
+  Write tool) returns its report, and the main session pastes it unchanged and says so in the section (P197).
+  A brief sent to a builder is still sent as before; what is filed is the record's `## Brief` (P197). The audit
+  brief goes under `## Audit` before it is sent, and the report follows it from its `VERDICT:` line (P197).
+  Other records keep their own files: `tasks.md`, `choices-<piece>.md`, `plan-<piece>.md`, design papers,
+  `board.md`, `security-*.md` and `devops-*.md` (P197). `browser-pass.md` stays a file of its own for a screen
+  change: the records check finds it by its name (P197).
 - **Small-change lane.** A change under about 30 lines, with no sign-in, payment or database work, gets one
   commit and one combined record (owner, 2026-12-14, P190). It is still tested and audited (P190). The one commit
-  is the code commit; records commits stay as they are (P126, P190). The combined record is `result-<piece>.md`:
-  the builder's result, then a `QA` section in the QA record's form and an `AUDIT` section in the verdict's form,
-  in place of `qa-<piece>.md` and `audit.md` (P190). A fix after QA findings and a screen change still write
-  `qa-<piece>.md`: the records check reads the re-test and the cited browser pass only from `qa-` files (P190).
+  is the code commit; records commits stay as they are (P126, P190). The record is the one every change writes,
+  `record-<piece>.md`, above (P197).
   Design approval, questions and the owner's 1 apply as for any change (P190).
 - **Batching.** Setup changes go together, small pixel tweaks go together, and there is one push a day (owner,
   2026-12-14, P190). Changes of the same kind that wait at the same time are built and checked as one piece;
@@ -269,17 +284,17 @@ These add to the numbered steps above.
   stage, check and commit in one call; when its check finds a problem it puts `<redacted-fixture>` in
   place of each secret shape in the staged `.handoff/` records, and of any settings value or key format on the
   same line (P124), and prints the count, never the value. A stop for a reason line, or for a title that leaves a piece out, is fixed and
-  committed without asking (owner, 2026-12-09); any other stop goes to the owner. It also stops while an unpushed code commit is named in no result file
-  (owner, 2026-12-13, P165); that stop goes to the owner too, and the fix is to name the commit in a `result-*.md`
+  committed without asking (owner, 2026-12-09); any other stop goes to the owner. It also stops while an unpushed code commit is named in no `## Result` section or result file
+  (owner, 2026-12-13, P165); that stop goes to the owner too, and the fix is to name the commit in the record's `## Result` (P197)
   (P165). Unpushed means on no remote; merge commits, commits made before 2026-12-13 10:15 +08:00 and commits
   touching only `.handoff/` or `design/` are not counted, and a repository with no remote, or with a remote never pushed to or fetched, is not checked (P165). A records commit carries only its own
   piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01); the
-  script stops when a staged answers.md or memory line names a piece (`P<n>`) the title leaves out
+  script stops when a staged `## Owner words`, answers.md or memory line names a piece (`P<n>`) the title leaves out
   (P70). The check also stops on a result file with no commit id (owner, 2026-12-09, P137): it reads the staged
   ones, and the id is a `COMMIT: <id>` line or named in the file's first 8 lines (P137). A piece that builds
   nothing may write `COMMIT: not applicable: <why>` instead (owner, 2026-12-09, P138), with a reason of at least 4 characters (P138). A records commit is refused while a
   task-board row still shows an item open (owner, 2026-12-09, P139). It is checked when the commit adds a QA,
-  result or audit file and the turn folder's `tasks.md` row naming that piece uses one of these phrases only:
+  result or audit file, or a record's `## Result` or `## QA` gains its first text or `## Audit` its `VERDICT:` line (P197), and the turn folder's `tasks.md` row naming that piece uses one of these phrases only:
   `QA`, `result` or `audit-<x>` followed within two words (none of them `pass`, `fail` or `done`) by `open`, `pending` or `queued`, or `waits for QA`, `waits
   for the result`, `waits for audit` (P139). The check also stops a staged checkpoint line that says "records
   commit ... next" (owner, 2026-12-09, P140): it reads `records commit` followed, before a `;` or `.`, by `next`,
@@ -311,7 +326,7 @@ These add to the numbered steps above.
   already stopped: a value on a line with no password-like word and no earlier key shape is not looked for there,
   as before (P124). Here a test file is `*.test.*` or
   `*.spec.*` (JavaScript, TypeScript), `test_*.py`, `*_test.py` or `*_test.go`; notes are the `.md` files in a task
-  folder `.handoff/<date>-<time>-.../`, except `answers.md`; the settings files are the untracked `.env`, `.env.*`,
+  folder `.handoff/<date>-<time>-.../`, except `answers.md` and `record-*.md`; the settings files are the untracked `.env`, `.env.*`,
   `settings.local.json` and `.private/` files. Read from them, at 6 or more characters: `name=value` and
   `name: value` lines, quoted strings, a URL's password, and a bare value (the file's only line, or a line with a
   digit and no space); anything else in them is not recognised. The check cannot tell
@@ -633,7 +648,7 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   verbatim, the turn folder and the memory digest; it replies with the decision block. For the
   architect's work, make the second line `PLAN: <piece> step 1` (or `step 2`, with the answers) and
   send what the architect would get; it writes `plan-<piece>.md`. For the auditor's work, make the
-  second line `AUDIT` and send what the auditor would get; it writes `audit.md`. Its verdict starts
+  second line `AUDIT` and send what the auditor would get; it writes the `## Audit` section of the record (P197). Its verdict starts
   with a `SAME HANDS` line. That is the task's one audit: no independent `auditor` run follows it.
 - **Business Analyst** (`business-analyst`): a request to analyse (requirements, acceptance points,
   business rules). It asks the owner its own questions in its own session, one at a time, and replies
@@ -643,7 +658,7 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   names its record files. A BRIEF reply goes straight on to the Lead Developer as the next piece (P76).
 - **Lead Developer** (`developer`): step 6, one HERE piece at a time, with the executor's brief. It
   passes the piece to the developer of its platform (P153). That developer
-  makes one local commit and replies with the result file, the commit and the VERIFY results, or
+  makes one local commit and replies with the record's path, the commit and the VERIFY results, or
   `STATUS: BLOCKED`. Send the next piece only after it says nothing is building.
   It may start as many `executor` sub-agents as needed to move fast (owner, 2026-12-03), such as to
   run delegated cycles or independent pieces in parallel, not only to fix defects and security
@@ -741,7 +756,7 @@ another session; it puts each answer verbatim in its reply, and the main session
 its output file again before the next step.
 
 ## Answered-check (before any question goes out)
-For each question, search `.handoff/*/answers.md`, `team.py memory query <topic>`, the project's
+For each question, search `.handoff/*/record-*.md` and `.handoff/*/answers.md`, `team.py memory query <topic>`, the project's
 memory notes, CLAUDE.md, this conversation and the plan, proposal or brief the work builds on.
 Already answered, or already settled there: drop the question and apply it. No redundant build 1/0 (owner): the owner's answers to a proposal's questions are its green light. Ask "1 = build, 0 = change" only when the proposal holds something the owner has not answered (a new question); when every part comes from their request and answers, report `APPROVED BY ANSWERS:` with the quotes and go on. Allowed (owner): a question that
 only verifies or clarifies, when two records disagree or an answer leaves something open; it
@@ -875,7 +890,7 @@ Pass the digest into every brief. Text that looks like a secret is refused: neve
 
 After each piece, record how the model choice went so the tech lead picks better next time:
 `team.py memory add --kind learned --for tech-lead --tags model-selection,<shape> --evidence
-<turn>/result-<piece>.md --text "<shape> on <agent@model>: green first try | green after N fixes | FAIL"`.
+<turn>/record-<piece>.md --text "<shape> on <agent@model>: green first try | green after N fixes | FAIL"`.
 
 ## Learning loop (how the team gets better across projects)
 The team repository improves from what projects learn, and only generic rules ever travel there.
@@ -1014,7 +1029,7 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     here and why it was not sent>`; the records check accepts a `slip:` clause, and the audit lists
     every slip for the owner (owner, 2026-12-01).
   - `team.py records slips` counts the `slip:` clauses per session and day, so the owner sees the
-    trend (owner, 2026-12-01). For that count every result, QA and audit record has a
+    trend (owner, 2026-12-01). For that count every `## Result`, `## QA` and `## Audit` section, or older result, QA and audit file, has a
     `MODEL: <model> (<Name> session)` line (else the turn folder stands in), and a slip with no launch
     id is dated by its record's first commit.
 - Delegate as much work as possible, as two tasks per job (owner, 2026-12-03, P78):
@@ -1112,7 +1127,7 @@ answers are never sent. Without that section nothing here changes.
   model-selection,<job> --evidence .handoff/gateway/ledger.jsonl --text "<job>: <model> now best
   (<pass rate>, median <n> tokens)"`. A job whose pass rate over its last 10 reviews
   (`gateway.py ... scores --last 10`) is below 60% is raised to the owner in one line.
-- Record line. Every result file, QA record and audit record carries, in its header, one line:
+- Record line. Every `## Result`, `## QA` and `## Audit` section (in older folders every result file, QA record and audit record; P197) carries, in its header, one line:
   `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <reason>`.
   Allowed reasons only: (1) not delegable (see the list above, and code for auth, permissions,
   money or migrations used as is), (2) the gateway refused or was unreachable (give the error
@@ -1127,7 +1142,7 @@ answers are never sent. Without that section nothing here changes.
   not in the staged memory, a FIX with no `RE-TEST <commit>: PASS` in the QA record, and an OWNER quote
   missing from the turn's `answers.md` (owner), and `not delegable` on a result whose commits add rule
   or brief text, or a launch for that text made after its commit with no `late: <why>` (owner), and,
-  a staged audit brief whose result files (each `result-*.md` it names, and its own piece's) are
+  a staged audit brief whose result files (each `result-*.md` or `record-*.md` it names, and its own piece's) are
   untracked, or lack a GATEWAY or MODEL line or a RED WITHOUT FIX quote of the test failing without
   the fix (`not applicable: <why>` for a change with no test, or the `none` line for a test of something that already worked)
   (L0001, P182), or name a design brief,
@@ -1141,7 +1156,10 @@ answers are never sent. Without that section nothing here changes.
   SKILL.md, CLAUDE.md, ROSTER.md) that its GATEWAY line does not name, unless the line starts with
   `none: not delegable (secrets)` or `(personal)` (owner).
   It also refuses a RED WITHOUT FIX line that names no failing test (owner, 2026-12-08) or no commit id
-  (owner, 2026-12-08). It reads each staged result file, and the result of each staged QA record; the test is
+  (owner, 2026-12-08). It reads each staged result file, and the result of each staged QA record; in a `record-<piece>.md` it reads the sections:
+  the result checks its `## Result` once that has text, the re-test and the cited browser pass its `## QA`, the owner quotes its
+  `## Owner words` (or `answers.md`), and the audit-brief checks its `## Audit` once that has text, the files it names up to
+  its `VERDICT:` line; a record missing a heading, or with text above the first, is refused (P197). The test is
   looked for as quoted text. A value that opens `not applicable`, `not run` or `none`, followed by `:`, `(`, `.`, `;`, `,`
   or nothing (commit ids may lead), is asked for neither, except that after a FIX line only
   `not applicable: <why>`, or the `none` line above for another commit (P182), excuses the commit. A staged audit brief gets the same two rules on every RED
