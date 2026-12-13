@@ -1742,25 +1742,29 @@ MADE_UP_OK = re.compile(
 SETTINGS_FILES = (".env", ".env.*", "settings.local.json", ".private/**")
 
 # P196: a secret word's value that is no secret (owner, 2026-12-14): a bare literal, or a function call with no quoted
-# or backtick text, the call only in program source (SOURCE_FILE, P196). Nothing but closing marks or a comment may
-# follow (P196). As ENV_READ, only the word and its separator are dropped, so key shapes on the line still stop (P196).
+# or backtick text, the call only in program source (SOURCE_FILE, P196). After a call nothing but closing marks or a
+# comment may follow (P196). As ENV_READ, only the word and its separator are dropped, so key shapes and a second
+# secret word on the line still stop (P196).
 # shortcut: calls nest 3 deep and end on their line, deeper or longer ones still stop (P196).
+# Only an assignment that starts its line counts: indentation, declaration words, "this." or "self.", the name, then
+# "=" or ":". With a comment mark or anything else before the name the line stops as before (qa-P196 B4).
+# shortcut: one line is read at a time, so a line of a multi-line string or comment block that opens this way still passes (P196).
+ASSIGN_START = (r"^(\+?\s*(?:(?:export|const|let|var|public|private|readonly|static)\s+)*"
+                r"(?:this\.#?|self\.)?[\w$]*?)")
 KEY_SEP = r"(?i:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*"
 # In other files (env, yaml, shell) "//", "/*" and a "#" with no space before it are part of the value (P196).
 CODE_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:(?:\s+|(?<=[,;)\]}]))(?:#.*|//.*|/\*(?:[^*]|\*(?!/))*\*/))?\s*$)"
 FILE_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:\s+#.*)?\s*$)"
+# In program source a literal ends at its closing mark, so more fields may follow it on the line (qa-P196 B4).
+LITERAL_END_IN_CODE = r"(?=\s*(?:$|[,;)\]}](?:\s|$|[,;)\]}]))|\s+(?:#|//|/\*))"
 LITERAL = r"""(?=(?:true|false|True|False|null|None|undefined|''|""){})"""
-LITERAL_IN_CODE = re.compile(KEY_SEP + LITERAL.format(CODE_END_OF_VALUE))
-LITERAL_IN_FILE = re.compile(KEY_SEP + LITERAL.format(FILE_END_OF_VALUE))
+LITERAL_IN_CODE = re.compile(ASSIGN_START + KEY_SEP + LITERAL.format(LITERAL_END_IN_CODE))
+LITERAL_IN_FILE = re.compile(ASSIGN_START + KEY_SEP + LITERAL.format(FILE_END_OF_VALUE))
 CALL_NAME = r"[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*"
 PLAIN = r"""[^()'"`]"""
 CALL_ARGS = rf"\((?:{PLAIN}|\((?:{PLAIN}|\({PLAIN}*\))*\))*\)"
-CALL_VALUE = re.compile(KEY_SEP + rf"(?={CALL_NAME}{CALL_ARGS}(?:\??\.{CALL_NAME}{CALL_ARGS})*{CODE_END_OF_VALUE})")
-# After a comment mark it is no call but whatever someone typed there (P196). The mark is the file's own: "#" in
-# Python, "//" or "/*" elsewhere, a leading "*" in any; one inside a closed quoted string is no mark (qa-P196 B2).
-# shortcut: one line is read at a time, so a line inside a multi-line string or comment block with no mark still passes (P196).
-COMMENT_BEFORE = {True: re.compile(r"#|^\+?\s*\*"), False: re.compile(r"//|/\*|^\+?\s*\*")}
-QUOTED_TEXT = re.compile(r"""(["'`])(?:\\.|(?!\1)[^\\\n])*\1""")
+CALL_VALUE = re.compile(
+    ASSIGN_START + KEY_SEP + rf"(?={CALL_NAME}{CALL_ARGS}(?:\??\.{CALL_NAME}{CALL_ARGS})*{CODE_END_OF_VALUE})")
 SOURCE_FILE = re.compile(r"\.(?:py|tsx?|js|mjs|cjs|kt|swift|java|go)$")
 
 
@@ -1824,10 +1828,9 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
     if GIT_WORD.search(line):
         line = GIT_SHA.sub("gitsha", line)
     source = SOURCE_FILE.search(path)
-    code = (LITERAL_IN_CODE if source else LITERAL_IN_FILE).sub(" ", ENV_READ.sub(r"\1", line))
+    code = (LITERAL_IN_CODE if source else LITERAL_IN_FILE).sub(r"\1 ", ENV_READ.sub(r"\1", line))
     if source:
-        mark = COMMENT_BEFORE[path.endswith(".py")]
-        code = CALL_VALUE.sub(lambda m: m.group() if mark.search(QUOTED_TEXT.sub("''", m.string[:m.start()])) else " ", code)
+        code = CALL_VALUE.sub(r"\1 ", code)
     if not SECRET.search(CODE_VALUE.sub(" ", code)):
         return False
     if repo is None or not MADE_UP_OK.search(path):
@@ -3104,7 +3107,9 @@ def git_selftest() -> None:
         # P196: a bare literal is no secret, nor in program source a call with no quoted text
         sc = "sec" + "ret"
         for path, ok in (("a.ts", f"const needs{big} = false;"), ("a.ts", f"  has{kw.title()}: false,"),
-                         ("a.tsx", f"  {kw}: undefined,"), ("a.ts", f"f({{ {kw}: false }});  // off"),
+                         ("a.tsx", f"  {kw}: undefined,"), ("a.ts", f"  readonly needs{big}: false;  // off"),
+                         ("a.ts", f"f({{ {kw}: false }});  // off"),
+                         ("a.ts", f"    has{kw.title()}: false, items: [], accepted: true, lastId: null,"),
                          (".env", f"{tk.upper()}=false;"), ("a.py", f"{sc} = make_value()"),
                          ("a.py", f"{sc} = secrets.token_hex(32)  # fresh"),
                          ("a.ts", f"const {tk} = build(user.id, load(n));"), ("a.go", f"{tk} = wrap(seed).String()")):
@@ -3124,10 +3129,20 @@ def git_selftest() -> None:
                           ("a.ts", f"  * {kw}: {made}(2024)"), ("a.py", f"x = 1  # old {kw}: {made}(2024)"),
                           ("a.ts", f"/* {kw}: {made}(2024)")):
             assert shaped_secret("+" + bad, path), ("qa-P196 B1: no call rule in a comment", path, bad)
-        ak = "api" + "Key"  # qa-P196 B2: a "#" or "//" that is no comment mark in the file's language
-        for path, ok in (("a.ts", f"this.#{ak} = loadKey();"), ("a.py", f'url = "http://h"; {sc} = make_{sc}()'),
-                         ("a.py", f'x = "#"; {sc} = make_{sc}()'), ("a.ts", f'const u = "http://h", {tk} = get();')):
+        ak = "api" + "Key"  # qa-P196 B2: a "#" that is no comment mark in the file's language
+        for path, ok in (("a.ts", f"this.#{ak} = loadKey();"), ("a.py", f"    self.{sc} = make_{sc}()"),
+                         ("a.ts", f"export const {tk} = get();")):
             assert not shaped_secret("+" + ok, path), ("qa-P196 B2: a real call passes", path, ok)
+        # qa-P196 B4: only an assignment that starts its line passes; the three mid-line call rows that passed before now stop
+        for path, bad in (("a.ts", f"""s = s.replace(/'/g, ""); // the user's {kw}: {made}(2024)"""),
+                          ("a.ts", f"""s = s.replace(/"/g, ''); // the "new" {kw}: {made}(2024)"""),
+                          ("a.py", f"#{kw}: {made}(2024)"), ("a.ts", f"//{kw}: {made}(2024)"),
+                          ("a.py", f'url = "http://h"; {sc} = make_{sc}()'), ("a.py", f'x = "#"; {sc} = make_{sc}()'),
+                          ("a.ts", f'const u = "http://h", {tk} = get();'),
+                          ("a.ts", f"// old {kw}: false, {typed}"), ("a.ts", f"  has{kw.title()}: false, {tk}: '{typed}',"),
+                          ("a.ts", f"  {kw}: false, {tk}: {made}(2024),"), (".env", f"{kw}=false, {typed}"),
+                          ("a.ts", f"{kw}: false,{typed}")):
+            assert shaped_secret("+" + bad, path), ("qa-P196 B4: only at the line start", path, bad)
         for path, bad in (("a.py", f'# x = "a"; {kw} = {made}(2024)'), ("a.ts", f'// see "http://x" {kw}: {made}(2024)'),
                           ("a.ts", f"x = 1; // {kw}: {made}(2024)"), ("a.py", f"x = 1  # {kw}: {made}(2024)")):
             assert shaped_secret("+" + bad, path), ("qa-P196 B2: a commented call still stops", path, bad)
