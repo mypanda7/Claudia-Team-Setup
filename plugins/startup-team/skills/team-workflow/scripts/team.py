@@ -1127,20 +1127,20 @@ def red_line_problems(r: Path, n: str, text: str) -> list:
     out = []
     fix = re.search(r"(?m)^FIX\b", text)
     if text and not fix and not red_values(text):  # owner, 2026-12-12 (P152): every result has one, fix or not
-        out.append(f"no RED WITHOUT FIX line in {n}: every result has one; quote the test that failed without "
-                   f"the change and its commit, or, where no commit adds a test, say not applicable: <why>")
+        out.append(f"no RED WITHOUT FIX line in {n}: every result has one; write {PROOF_FORM}, "
+                   f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>")
     for label, v in red_values(text):
         excused = re.match(NO_RED, v, re.I)
         seen = f"{label} {v}"  # the quote or the commit may sit in the label
         if not excused and not QUOTED.search(seen):
-            out.append(f"RED WITHOUT FIX quotes no failing test in {n}: {v[:50]}; quote the failing test's "
-                       f"name or assert, or, where no commit adds a test, say not applicable: <why>")
+            out.append(f"RED WITHOUT FIX quotes no failing test in {n}: {v[:50]}; write {PROOF_FORM}, "
+                       f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>")
         if fix:  # after a fix only a reasoned "not applicable" excuses the commit
             excused = re.match(r"not applicable\s*:\s*" + REAL_REASON, v, re.I)
         # a date is not a commit
         if not excused and not any(commit_repo(r, s) for s in re.findall(r"\b[0-9a-f]{7,40}\b", seen)):
-            out.append(f"RED WITHOUT FIX names no commit in {n}: {v[:50]}; name the commit it ran on, "
-                       f"or, where no commit adds a test, say not applicable: <why>")
+            out.append(f"RED WITHOUT FIX names no commit in {n}: {v[:50]}; write {PROOF_FORM}, "
+                       f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>")
     return out + fix_proof_problems(r, n, text, fix)
 
 
@@ -1149,28 +1149,27 @@ ADDED_TEST = re.compile(r"(?m)^\+(?!\+\+)(?:.*(?:\bexpect\(|\bassert[\w.]*!?\s*\
                         r"|\s*(?:assert\s|(?:it|test|describe)(?:\.\w+)*\(|def test_|func Test\w*\())")
 
 
-# What a failed run prints, looked for inside a quote; a test's source line alone holds none of it (P178).
-FAILURE = r"(?i)error\b|exception\b|traceback|\bfail(?:s|ed|ure)?\b|panicked"
-
-
-def claimed_red(seen: str) -> str:
-    """A RED line that quotes failure output, without the ids it calls not applicable; "" when it quotes none (P178)."""
-    # shortcut: failure output quoted and then denied in other words still passes; the auditor fails that line
-    if not any(re.search(FAILURE, q) for q in QUOTED.findall(seen)):
-        return ""
-    return re.sub(r"(?i)(?:\b[0-9a-f]{7,40}\b(?:\s*,\s*|\s+and\s+)?)+\W*(?:not applicable|not run|n/a)\b", "", seen)
+# The only proof for a commit that adds tests (P178): a RED WITHOUT FIX line whose whole value is the commit id,
+# ": " and one quote that opens with what a failed run prints. It reads the line's form, not whether the run happened.
+FAILED_RUN = (r"(?:(?:[A-Za-z_$][\w$]*\.)*\w*(?:Error|Exception)(?=[:\"`]| \[)|FAIL(?:ED)?\b|--- FAIL\b|not ok\b"
+              r"|Traceback\b|thread '[^']*' panicked\b|Test Case '[^']*' failed\b|XCTAssert\w* failed\b)")
+RED_PROOF = re.compile(rf"([0-9a-f]{{7,40}}): (?:\"{FAILED_RUN}[^\"]*\"|`{FAILED_RUN}[^`]*`)")
+PROOF_FORM = ('RED WITHOUT FIX: <commit>: "<what the failed run printed>" (nothing between FIX and the colon, double '
+              "quotes or backticks, nothing after the quote), one line for each commit that adds tests, the quote opening "
+              "with AssertionError (or another <Name>Error or <Name>Exception), FAIL, --- FAIL, not ok, Traceback, "
+              "thread '<name>' panicked, Test Case '<name>' failed or XCTAssert<Name> failed")
 
 
 def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
-    """Owner, 2026-12-12 (P149), 2026-12-13 (P178): a commit that adds tests needs proof they failed without it,
-    fix or not: it is named on a RED WITHOUT FIX line that quotes the test; not applicable does not cover it.
+    """A bug fix needs proof its test failed without it (owner, 2026-12-12, P149). A result is blocked when a commit
+    adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
+    proof is a RED_PROOF line naming the commit (P178).
     Fix commits are the ids on the FIX lines, else on the COMMIT line."""
     reds = red_values(text)
     if not reds:  # with no FIX line the caller already reports the missing line (P178)
-        return [f"no proof for the fix in {n}: it has a FIX line and no RED WITHOUT FIX line; quote the test that "
-                f"failed without the fix and its commit, or, where no commit adds a test, say not applicable: <why>"] if fix else []
-    proven = " ".join(claimed_red(f"{label} {v}") for label, v in reds if not re.match(NO_RED, v, re.I))
-    proven = {s[:7] for s in re.findall(r"\b[0-9a-f]{7,40}\b", proven)}
+        return [f"no proof for the fix in {n}: it has a FIX line and no RED WITHOUT FIX line; write {PROOF_FORM}, "
+                f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>"] if fix else []
+    proven = {m.group(1)[:7] for label, v in reds if not label.strip() and (m := RED_PROOF.fullmatch(v))}
     fix_text = " ".join(re.findall(r"(?m)^FIX\b.*(?:\n[ \t]+\S.*)*", text))
     found = [(s, commit_repo(r, s)) for s in re.findall(r"\b[0-9a-f]{7,40}\b", fix_text)]
     if not any(repo for _, repo in found):
@@ -1184,7 +1183,7 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
                               capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
         if ADDED_TEST.search(diff):
             out.append(f"no proof for the change in {n}: commit {sha} adds tests that no RED WITHOUT FIX line "
-                       f"covers; quote what the test printed when it failed without it (AssertionError: ..., FAIL: ...) and name {sha}")
+                       f"covers; write {PROOF_FORM.replace('<commit>', sha)}")
     return out
 
 
@@ -1789,40 +1788,64 @@ def rec_git_selftest() -> None:
         assert any("RED WITHOUT FIX names no commit" in x for x in commit_problems(r)), "checked with no FIX line too"
         # P149: a bug fix needs proof its test failed without it; a fix commit that adds tests is named.
         before, shas = (t / "result-P1.md").read_text(encoding="utf-8"), []
-        for name, code in (("d.py", "assert 1 == 2\n"), ("e.md", "assert in prose only\n")):
+        for name, code in (("d.py", "assert 1 == 2\n"), ("e.md", "assert in prose only\n"), ("f.py", "assert 2 == 3\n")):
             (r / "x" / name).write_text(code, encoding="utf-8")
             subprocess.run(git + ["add", f"x/{name}"], check=True)
             subprocess.run(git + ["commit", "-qm", name, "-o", f"x/{name}"], check=True)
             shas.append(subprocess.run(git + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip())
-        tests, prose = shas
+        tests, prose, more = shas
+        full = subprocess.run(git + ["rev-parse", tests], capture_output=True, text=True).stdout.strip()
         na = "RED WITHOUT FIX: not applicable: rule text only\n"
         old = f'RED WITHOUT FIX: "a test" failed on {sha}\n'
-        for fix, red, refused in ((f"FIX: {tests} answers B1.", old, True), (f"FIX: {tests} answers B1.", na, True),
-                                  (f"FIX: {tests} answers B1.", old + f'RED WITHOUT FIX: "AssertionError: 1 != 2" on {tests}\n', False),
-                                  (f"FIX: {tests} answers B1.", f"RED WITHOUT FIX: {tests}: not applicable: old behaviour\n", True),
-                                  (f"FIX: {tests} answers B1.", f'RED WITHOUT FIX: {tests}: not applicable: an "assert" line\n', True),
-                                  ("", na, True), ("", old, True), ("", f'RED WITHOUT FIX: "AssertionError: 1 != 2" on {tests}\n', False),
-                                  ("", f'RED WITHOUT FIX: "assert 1 == 2" failed on {tests}\n', True),
-                                  # the known hole: real output, then denied in words
-                                  ("", f'RED WITHOUT FIX: "AssertionError: 1 != 2" was not seen on {tests}\n', False),
-                                  ("", f'RED WITHOUT FIX: {sha2}: `FAIL: test_a` raised, {tests}: not applicable: wording\n', True),
-                                  (f"FIX: {tests} answers B1.", f"RED WITHOUT FIX: {tests} not run\n", True),
-                                  (f"FIX: B1,\n  fixed in {tests}.", na, True), ("FIX: B1.", na, True),
-                                  (f"FIX: {sha2} answers B1.", na, False), (f"FIX: {prose} answers B1.", na, False),
-                                  ("", f'RED WITHOUT FIX: {tests}: not applicable - "assert 1" is new\n', True),
-                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" did not fail on {tests}\n', True),
-                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" passed without the fix on {tests}\n', True),
-                                  ("", f'RED WITHOUT FIX: {tests}: `AssertionError: 1 != 2` raised, {sha2}: not applicable: wording\n', False),
-                                  ("", f"RED WITHOUT FIX: {tests}: `AssertionError: not applicable: old; x` raised\n", False),
-                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" passes without the fix on {tests}\n', True),
-                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" does not fail on {tests}\n', True),
-                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" stayed green on {tests}\n', True),
-                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" was not run on {tests}\n', True),
-                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" skipped on {tests}\n', True),
-                                  ("", f'RED WITHOUT FIX: "assert 1 == 1" never failed on {tests}\n', True),
-                                  (f"FIX: {sha2} answers B1.", "", True)):
-            got = [x for x in red_line_problems(r, n, f"COMMIT: team {tests}.\n{fix}\n{red}") if "no proof for the" in x]
-            assert bool(got) == refused, (fix, red, got)
+        both = f"FIX: {tests} {more} answer B1."
+
+        def red(v):
+            return f"RED WITHOUT FIX: {v}\n"
+        # P178: only "<commit>: <quote opening with failure output>" proves a commit that adds tests (QA B3, B8, B10)
+        rows = [(f"FIX: {tests} answers B1.", old, True), (f"FIX: {tests} answers B1.", na, True),
+                (f"FIX: {tests} answers B1.", old + red(f'{tests}: "AssertionError: 1 != 2"'), False),
+                (f"FIX: {tests} answers B1.", red(f"{tests}: not applicable: old behaviour"), True),
+                (f"FIX: {tests} answers B1.", red(f'{tests}: not applicable: an "assert" line'), True),
+                ("", na, True), ("", old, True), ("", red(f'{tests}: "AssertionError: 1 != 2"'), False),
+                (f"FIX: {tests} answers B1.", red(f"{tests} not run"), True),
+                (f"FIX: B1,\n  fixed in {tests}.", na, True), ("FIX: B1.", na, True),
+                (f"FIX: {sha2} answers B1.", na, False), (f"FIX: {prose} answers B1.", na, False),
+                (f"FIX: {sha2} answers B1.", "", True), ("", red(f"{tests}: `AssertionError: not applicable: old; x`"), False)]
+        for v in ('"assert 1 == 2" failed on {t}', '"AssertionError: 1 != 2" on {t}', '{t}: not applicable - "assert 1" is new',
+                  '"assert 1 == 1" did not fail on {t}', '"assert 1 == 1" passed without the fix on {t}',
+                  '"assert 1 == 1" stayed green on {t}', '"assert 1 == 1" never failed on {t}',
+                  # B10: real output, then denied in words (P178)
+                  '"AssertionError: 1 != 2" was not seen on {t}', '{t}: "AssertionError: 1 != 2" was not seen',
+                  '{t}: "FAIL: test_a" never appeared', '{t}: `AssertionError: 1 != 2` raised, {s}: not applicable: wording',
+                  '{s}: `FAIL: test_a` raised, {t}: not applicable: wording',
+                  # B3: a source line, a test name or a green run's output (P178)
+                  '`assert res.error is None` on {t}', '{t}: `assert res.error is None`', '{t}: `with pytest.raises(ValueError):`',
+                  '{t}: "it(should fail on bad input)"', '{t}: `assert status == "failed"`', '{t}: "login fails closed"',
+                  '{t}: `rejects with a TypeError`', '{t}: "12 passed, 0 failed"', '{t}: "# fail 0"', '{t}: "ValueError is raised"',
+                  '{t}: "failed: 0"', '"12 passed, 0 failed" on {t}',
+                  # borrowing: words before, after or around the quote, or the commit in the label (P178)
+                  'see {t}: "AssertionError: x"', '"AssertionError: x": {t}', '{t}: "AssertionError: x" (code of {s})',
+                  '{t}: "AssertionError: x".', '{t}: "AssertionError: x"\nand it was not run', '{t} "AssertionError: x"'):
+            rows.append(("", red(v.format(t=tests, s=sha2)), True))
+        rows += [("", f'RED WITHOUT FIX (on {tests}): "AssertionError: x"\n', True),
+                 ("", f'RED WITHOUT FIX (B1): {tests}: "AssertionError: x"\n', True),
+                 # B8: each commit that adds tests needs its own line (P178)
+                 (both, red(f'{tests}: "AssertionError: 1 != 2"; {more}: no test, not applicable'), True),
+                 (both, red(f'{tests}, {more}: "AssertionError: 1 != 2"'), True),
+                 (both, red(f'{tests}: "AssertionError: 1 != 2"') + red(f'{more}: "FAIL: test_b"'), False)]
+        for v in ('"FAIL: test_a (x.T)"', "`--- FAIL: TestA (0.00s)`", '"not ok 1 - adds numbers"', '"AssertionError"',
+                  '"Traceback (most recent call last):"', "\"thread 'main' panicked at src/lib.rs:5:9:\"",
+                  "`AssertionError [ERR_ASSERTION]: 1 == 2`", "`Test Case '-[T testA]' failed (0.01 seconds).`",
+                  '"XCTAssertEqual failed: (1) is not equal to (2)"', '"java.lang.AssertionError: expected"', '"Error: boom"',
+                  '"FAILED tests/t.py::test_a - assert 1 == 2"', "`NameError: name 'x' is not defined`"):
+            rows.append(("", red(f"{tests}: {v}"), False))
+        for v in ("{u}: not applicable: wording", "{u}: no test, not applicable", "{u} is not applicable", "not applicable for {u}",
+                  "{u} (wording only): not applicable", "{u} passed without it", "{u} was never run", "{u}: no red run"):
+            rows.append((both, red(f'{tests}: "AssertionError: 1 != 2"') + red(v.format(u=more)), True))  # QA B8 (P178)
+        rows.append(("", f'- RED WITHOUT FIX: {full}: "AssertionError: 1 != 2"\n', False))
+        bad = [(fix, rd, refused) for fix, rd, refused in rows
+               if bool([x for x in red_line_problems(r, n, f"COMMIT: team {tests}.\n{fix}\n{rd}") if "no proof for the" in x]) != refused]
+        assert not bad, bad
         (t / "result-P1.md").write_text(f"COMMIT: team {tests}.\nFIX: {sha2}.\n", encoding="utf-8")  # wired into the commit check
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
         assert any("no proof for the" in x for x in commit_problems(r))

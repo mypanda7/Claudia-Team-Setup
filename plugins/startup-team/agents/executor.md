@@ -112,9 +112,9 @@ COMMIT: <hash> <subject>
 FILES: <path — what changed>
 VERIFY: <command> -> <pass | fail + the failing lines>
 RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert or check, quoted,
-  and the commit it ran on (owner); quote what the failed run printed (`AssertionError: …`, `FAIL: …`), not only the test's source line (P178) | not applicable: <why>, never for a commit that adds tests (P178)>
+  and the commit it ran on (owner); for each commit that adds tests, one line of exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks, nothing after it), the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line proves nothing (P178) | not applicable: <why>, never for a commit that adds tests (P178)>
 FIX: <only for a fix after QA findings: the finding ids it fixes; it is not reported done until
-  qa-<piece>.md has `RE-TEST <commit>: PASS` for it (owner); the fix must also have proof its test failed without it (owner, 2026-12-12, P149); the proof is a RED WITHOUT FIX line, and each fix commit that adds tests is named on one with its failing test quoted (P149) | omit>
+  qa-<piece>.md has `RE-TEST <commit>: PASS` for it (owner); the fix must also have proof its test failed without it (owner, 2026-12-12, P149); the proof is a RED WITHOUT FIX line, and each fix commit that adds tests has its own proof line in the form above (P149, P178) | omit>
 NOT PROVEN HERE: <what the tests could not exercise because a part was stubbed or mocked | nothing>
 LIMITS: <what the change does not cover | none>; for every keyword exemption in a built check, one
   negated or off-topic phrase that also passes, for example "no secret involved" (owner)
@@ -143,7 +143,7 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
 ```
 STATUS: DONE | BLOCKED | FAILED
 COMMIT: <hash> | none
-RED WITHOUT FIX: <the failing run's printed output, quoted, and its commit, each commit that adds tests named too, fix or not (P149, P178) | not applicable: <why>, only for commits that add no tests>; every result has this line, fix or not (owner, 2026-12-12, P152)
+RED WITHOUT FIX: <commit>: "<what the failed run printed>", one such line for each commit that adds tests, fix or not, in the form of the result file's line above (P149, P178) | not applicable: <why>, only for commits that add no tests>; every result has this line, fix or not (owner, 2026-12-12, P152)
 DEVIATIONS: <n> (+ <m> neighbouring findings), all in the result file
 BLOCKED: <the one thing the main session must decide | none>
 RESULT: <path to result-<piece>.md>
