@@ -1762,22 +1762,27 @@ ASSIGN_START = (r"^(\+?\s*(?:(?:export|const|let|var|public|private|readonly|sta
                 r"(?:this\.#?|self\.)?[\w$]*?)")
 KEY_SEP = r"(?i:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*"
 # In other files (env, yaml, shell) "//", "/*" and a "#" with no space before it are part of the value (P196).
-CODE_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:(?:\s+|(?<=[,;)\]}]))(?:#.*|//.*|/\*(?:[^*]|\*(?!/))*\*/))?\s*$)"
+# "#" opens a comment only in .py, "//" and "/* */" only in the other program languages: in .py "//" is a division
+# and elsewhere "#x" is a name, and a value can follow either (audit-P196).
+CODE_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:(?:\s+|(?<=[,;)\]}]))(?://.*|/\*(?:[^*]|\*(?!/))*\*/))?\s*$)"
+PY_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:(?:\s+|(?<=[,;)\]}]))#.*)?\s*$)"
 FILE_END_OF_VALUE = r"(?=(?:\s*[,;)\]}])*(?:\s+#.*)?\s*$)"
 # In program source a literal ends at its closing mark, so more fields may follow it on the line (qa-P196 B4).
 # After the literal and its closing marks only nothing, a comment or another "name:" / "name =" field may follow, so a
 # value written after the comma or bracket still stops (qa-P196 B6). A "/*" comment is no such tail: it can close
 # on the line with a value after it (qa-P196 B7).
-LITERAL_END_IN_CODE = (r"(?=(?:\s*[,;)\]}])*(?:\s*$|(?:\s+|(?<=[,;)\]}]))(?:#|//)"
+LITERAL_END_IN_CODE = (r"(?=(?:\s*[,;)\]}])*(?:\s*$|(?:\s+|(?<=[,;)\]}]))//"
                        r"|(?<=[,;)\]}])\s*[\w$]+\s*[:=](?!=)))")
 LITERAL = r"""(?=(?:true|false|True|False|null|None|undefined|''|""){})"""
 LITERAL_IN_CODE = re.compile(ASSIGN_START + KEY_SEP + LITERAL.format(LITERAL_END_IN_CODE))
+LITERAL_IN_PY = re.compile(ASSIGN_START + KEY_SEP + LITERAL.format(LITERAL_END_IN_CODE.replace("//", "#")))
 LITERAL_IN_FILE = re.compile(ASSIGN_START + KEY_SEP + LITERAL.format(FILE_END_OF_VALUE))
 CALL_NAME = r"[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*"
 PLAIN = r"""[^()'"`]"""
 CALL_ARGS = rf"\((?:{PLAIN}|\((?:{PLAIN}|\({PLAIN}*\))*\))*\)"
-CALL_VALUE = re.compile(
-    ASSIGN_START + KEY_SEP + rf"(?={CALL_NAME}{CALL_ARGS}(?:\??\.{CALL_NAME}{CALL_ARGS})*{CODE_END_OF_VALUE})")
+CALL = ASSIGN_START + KEY_SEP + rf"(?={CALL_NAME}{CALL_ARGS}(?:\??\.{CALL_NAME}{CALL_ARGS})*"
+CALL_VALUE = re.compile(CALL + CODE_END_OF_VALUE + ")")
+CALL_IN_PY = re.compile(CALL + PY_END_OF_VALUE + ")")
 SOURCE_FILE = re.compile(r"\.(?:py|tsx?|js|mjs|cjs|kt|swift|java|go)$")
 
 
@@ -1841,9 +1846,10 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
     if GIT_WORD.search(line):
         line = GIT_SHA.sub("gitsha", line)
     source = SOURCE_FILE.search(path)
-    code = (LITERAL_IN_CODE if source else LITERAL_IN_FILE).sub(r"\1 ", ENV_READ.sub(r"\1", line))
+    py = path.endswith(".py")
+    code = (LITERAL_IN_PY if py else LITERAL_IN_CODE if source else LITERAL_IN_FILE).sub(r"\1 ", ENV_READ.sub(r"\1", line))
     if source:
-        code = CALL_VALUE.sub(r"\1 ", code)
+        code = (CALL_IN_PY if py else CALL_VALUE).sub(r"\1 ", code)
     if not SECRET.search(CODE_VALUE.sub(" ", code)):
         return False
     if repo is None or not MADE_UP_OK.search(path):
@@ -3168,6 +3174,11 @@ def git_selftest() -> None:
             assert not shaped_secret("+" + ok, path), ("qa-P196 B6: nothing, a comment or a field may follow", path, ok)
         for path, bad in (("a.ts", f"  {kw}: false, /* old */ '{typed}',"), ("a.ts", f"  {kw}: false, /* off */")):
             assert shaped_secret("+" + bad, path), ("qa-P196 B7: a /* comment after the literal stops", path, bad)
+        for path, bad in (("a.py", f"{kw} = load() // '{typed}'"), ("a.ts", f"  {kw}: false, #x '{typed}'"),
+                          ("a.py", f"{kw} = False, // '{typed}'"), ("a.ts", f"const {tk} = build(seed) #x '{typed}'")):
+            assert shaped_secret("+" + bad, path), ("audit-P196: the comment mark is the file's own", path, bad)
+        for path, ok in (("a.py", f"{kw} = None,  # off"), ("a.ts", f"  {kw}: null, // off"), ("a.go", f"{tk} = wrap(seed) // new")):
+            assert not shaped_secret("+" + ok, path), ("audit-P196: the file's own comment still passes", path, ok)
         # P124: in test files and task notes a made-up value passes; key formats and settings values still stop
         note = ".handoff/20260101-000000-a/result-P1.md"
         fake, real, inurl, quoted = f"{kw}: 'zq-made-up-1',", "zq-real-9x7", "zq-url-pw-3", "zq-php-pw-5"
