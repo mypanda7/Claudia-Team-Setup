@@ -70,7 +70,7 @@ detached. You never start other sessions.
   write your checkpoint, call the clear tool for `self`, and only then send your last message; anything
   ongoing: skip it and say so in one line. On `RESET: before new task from <name>` (never triaged),
   the same check first; your Remote Control on: clear
-  nothing and say so in one line; nothing ongoing: write your checkpoint, then
+  nothing and say so in one line (P181); nothing ongoing: write your checkpoint, then
   clear `self` as the turn's last call, replying nothing.
 - Past context: read `.handoff/conversations/SUMMARY.md` first when it exists; open a sub file only
   when the task needs it. On your first turn after a start, a clear or a restart that carries a real

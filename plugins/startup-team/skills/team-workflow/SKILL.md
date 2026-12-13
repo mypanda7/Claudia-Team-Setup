@@ -318,7 +318,7 @@ These add to the numbered steps above.
        out, no FAIL awaiting a re-test, no Developer fix round open, and no owner question or
        approval it holds.
     2. Something pending: send the task without clearing. Its Remote Control on (below): no clear and no
-       `RESET:`; send the task with the line `CLEAR: skipped Remote Control on`. Nothing pending: run
+       `RESET:`; send the task with the line `CLEAR: skipped Remote Control on` (P181). Nothing pending: run
        `team.py conversations build` (so its chat lands in the history files first), clear it, then
        send the task. A session this one started: clear it with the clear tool. Any other: send `[startup-team:<its name>]` + `RESET: before new task from <own name>`,
        wait until its turn has ended (a background command of about a minute, then `get_session`
@@ -334,7 +334,7 @@ These add to the numbered steps above.
   - On `RESET: before new task from <name>` or `RESET: threshold from <name>` (never triaged, never
     a piece): first the check before any clear, above. Anything ongoing: skip the clear and say so
     in one line; the task is sent anyway (none follows a threshold `RESET:`), and no later
-    self-clear follows. Your Remote Control on: clear nothing and say so in one line. Nothing ongoing:
+    self-clear follows. Your Remote Control on: clear nothing and say so in one line (P181). Nothing ongoing:
     write your checkpoint; then clear `self` as the turn's last call, replying nothing.
   - Limit: a message the owner types into a main session cannot be preceded by a clear, so a main
     session is cleared only by the other main session: before it sends it a task, or past the
@@ -348,7 +348,9 @@ These add to the numbered steps above.
     `CLEAR: skipped Remote Control on`, a session clearing itself at close just carries on, and a
     `RESET:` target says so in one line. `connecting` or `unavailable`, or
     `startedViaRemoteControl` true: a refused clear. A `REMOTE CONTROL: on again` line left in a
-    checkpoint is old: delete it without switching anything.
+    checkpoint is old: delete it without switching anything (P181).
+  - A clear call that is refused because a hook changed its input is repeated once with exactly the
+    input the refusal quotes; that is not a refused clear (P181).
   - A refused clear (pinned, queued work, owner declined, or Remote Control `connecting`, `unavailable` or locked): the target says so in its reply (or the
     sender sees it in the tool result), the task is sent anyway, and the main session tells the
     owner once, in one line, which session and why; never change those settings. Without a clear
@@ -1112,8 +1114,8 @@ Flow, per change:
    (except itself) a short notice with `SendMessage`: first line `[startup-team:<name>]`, second
    line `RULE: <the rule in one line>`, so running sessions follow it before the plugin update
    reaches them; a `RULE:` notice is not a task, but it starts the target's turn, so the check-and-clear runs
-   before it like before a task (owner): idle targets get `RESET:` (or the clear tool) first, then the
-   notice; `CLEAR: skipped` only with what is actually pending there, never "notice only" or "not known". A `RULE:` notice is never
+   before it like before a task (owner): idle targets get `RESET:` (or the clear tool) first, then the notice (Remote Control on: no clear and no `RESET:`, send it with the line
+   `CLEAR: skipped Remote Control on`, P181); `CLEAR: skipped` otherwise only with what is actually pending there, never "notice only" or "not known". A `RULE:` notice is never
    triaged and never a piece; the receiver follows the rule from then on and replies nothing.
    A change that replaces an owner rule updates every place that states the old rule: the plugin's
    briefs, agents, hooks and skill, plus the project's memory note and its `MEMORY.md` index line (owner).
