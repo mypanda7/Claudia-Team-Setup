@@ -9,6 +9,19 @@ Where the host can start sessions (the Claude desktop app), each role runs in it
 The team is project-agnostic. Everything specific to a project (brand, stack, hosting, standing
 decisions) stays in that project's `CLAUDE.md`, and the project's rules always win.
 
+## Built for people building startups
+
+You may be one founder or a tiny crew. This puts a whole team inside each project, without the hiring.
+
+- **A team, not one chat.** Tech lead, designer, developers, QA, DevOps and more. In the desktop app each role has its own session you can open and steer.
+- **Your screens change only with your OK.** The designer proposes, you approve, then it gets built.
+- **Design live, like sitting next to a designer.** For layout and look changes the designer tries them on your running local page while you watch and comment (desktop app).
+- **Work goes on while you are away.** It holds your questions, moves to the next task, and asks when you are back.
+- **Checked before it counts as done.** QA tests what was built, and an auditor compares the result with your own words.
+- **Less re-reading, fewer tokens.** Shared memory and short checkpoints let sessions pick up where they left off. Drafts can also go to cheaper outside models through your own gateway, and the answers are checked before use.
+- **It gets itself unstuck.** After a failure it reads the error, retries, then moves up to a stronger model.
+- **It learns from you.** A rule you approve travels to your other projects.
+
 ## Install
 
 Easiest way: ask Claude "install startup-team from mypanda7/startup-team and follow its After

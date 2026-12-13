@@ -94,17 +94,29 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    held one afterwards (P160). All questions wait for the owner's return, so nothing should be a show stopper while the
    owner is away (owner, 2026-12-12, P160).
    How (P160): the owner is away from when they say so until they next write in that session (P160). Meanwhile the
-   15-minute wait, its timer and the re-ask are not used, and no question dialog or `wrap_up` question is used
-   while another task can go on, whatever another line says (P160). Each held task is written once to the session's
+   15-minute wait and the re-ask are skipped (owner, 2026-12-13, P161), no owner-wait timer runs, and no question dialog or
+   `wrap_up` question is used while another task can go on, whatever another line says (P160). Once the session sees
+   that the owner is back, it asks whether they want to go through the held questions (owner, 2026-12-13, P161):
+   1 yes, 2 later; on 1 they go one at a time (P161). Each held task is written once to the session's
    checkpoint with what it waits for and its question (P160). When nothing else can go on, the session ends its
    turn with what is held listed and its first question in its `wrap_up` box (typed, where it has none), not in
    the question dialog, a top-level session too, whatever another line says (P160). A refusal by the owner or the
    permission system, or a step that needs a permission the session does not have, is held: never retried,
    reworded or worked around (P160). A message hook that refuses a send and states the next step
    (`clear-gate.py`, `answered-gate.py`) is not such a refusal: take that step, except that a question for the
-   owner waits as above (P160). Waiting for another session is a hold too (P160). Holding never answers the
-   question: nothing is guessed, work that depends on it is held with it, and what needs the owner's 1 or word (a
-   push, a deploy, a UI change, a permission, anything destructive) is not done (P160).
+   owner waits as above (P160). Waiting for another session is a hold too (P160).
+   Follow-up: while the owner is away, each session makes sure all workable tasks are complete, and follows up and
+   checks on every task waiting for another session and on any update not coming from the owner (owner, 2026-12-13,
+   P162). A session that would stop while something still waits starts a background `sleep` and checks again when it
+   ends, first after 15 minutes, then hourly, until nothing waits or the owner is back; a check approves nothing
+   (P162).
+   Holding never answers the question: nothing is guessed, work that depends on it is held with it, and what needs
+   the owner's 1 or word (a push, a deploy, a UI change, a permission, anything destructive) is not done (P160).
+   Voice: every session and sub session talks to the owner like a real person and a friend: warm, friendly, casual, with an emoji now and then (owner, 2026-12-13, P164). Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human.
+   All done: when a session is done with all of its activities, its last message is "All tasks complete, here's the
+   first open question:" followed by that question (owner, 2026-12-13, P163). This holds even where another line keeps
+   a question out of the closing message; a session that receives it never restates it. Work still waiting on another
+   session is not done. With no open question the message is "All tasks complete." (P163).
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).

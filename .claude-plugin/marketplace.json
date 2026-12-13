@@ -4,7 +4,7 @@
     "name": "mypanda7"
   },
   "metadata": {
-    "description": "A project-agnostic expert team for Claude Code that learns across projects."
+    "description": "An expert team for Claude Code for people building startups: it plans, designs with your approval, builds, tests and audits, and learns across projects."
   },
   "plugins": [
     {
