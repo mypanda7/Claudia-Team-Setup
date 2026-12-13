@@ -1158,6 +1158,9 @@ ADDED_TEST = re.compile(r"(?m)^\+(?!\+\+)(?:.*(?:\bexpect\(|\bassert[\w.]*!?\s*\
 FAILED_RUN = (r"(?:(?:[A-Za-z_$][\w$]*\.)*\w*(?:Error|Exception)(?=[:\"`]| \[)|FAIL(?:ED)?\b|--- FAIL\b|not ok\b"
               r"|Traceback\b|thread '[^']*' panicked\b|Test Case '[^']*' failed\b|XCTAssert\w* failed\b)")
 RED_PROOF = re.compile(rf"([0-9a-f]{{7,40}}): (?:\"{FAILED_RUN}[^\"]*\"|`{FAILED_RUN}[^`]*`)")
+# A test of something that already worked has no red run: "<commit>: none: <why>" is accepted for it, and the audit
+# judges the why (owner, 2026-12-13, P182). Never on a result with a FIX line (P182).
+NONE_PROOF = re.compile(r"([0-9a-f]{7,40}): none: " + REAL_REASON)
 PROOF_FORM = ('RED WITHOUT FIX: <commit>: "<what the failed run printed>" (nothing between FIX and the colon, double '
               "quotes or backticks, nothing after the quote: the line ends at a blank line or an upper-case FIELD: line, "
               "and text right under it is read as part of it), one line for each commit that adds tests, the quote opening "
@@ -1169,7 +1172,7 @@ PROOF_FORM = ('RED WITHOUT FIX: <commit>: "<what the failed run printed>" (nothi
 def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     """A bug fix needs proof its test failed without it (owner, 2026-12-12, P149). A result is blocked when a commit
     adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
-    proof is a RED_PROOF line naming the commit (P178).
+    proof is a RED_PROOF line naming the commit (P178), or, with no FIX line, a NONE_PROOF line naming it (P182).
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
     in the file whose commit is on no remote (P178). An id after "on top of" is a base and is not asked, only when,
     where its ids are read from (the whole file for a commit on no remote, the FIX and COMMIT lines for a pushed one),
@@ -1180,6 +1183,8 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
         return [f"no proof for the fix in {n}: it has a FIX line and no RED WITHOUT FIX line; write {PROOF_FORM}, "
                 f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>"] if fix else []
     proven = {m.group(1)[:7] for label, v in reds if not label.strip() and (m := RED_PROOF.fullmatch(v))}
+    if not fix:  # (P182)
+        proven |= {m.group(1)[:7] for label, v in reds if not label.strip() and (m := NONE_PROOF.match(v))}
     def mentions(s: str) -> list:  # (ids, bases) in s; git reads an upper-case id too (P178)
         s = s.lower()
         return [[x[:7] for x in re.findall(p, s)] for p in (r"\b[0-9a-f]{7,40}\b", BASE)]
@@ -1207,7 +1212,9 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
             more = next((v[m.end():] for _, v in reds if (m := RED_PROOF.match(v)) and m.group(1)[:7] == sha), "")
             out.append(f"no proof for the change in {n}: commit {sha} adds tests that no RED WITHOUT FIX line "
                        f"covers; write {PROOF_FORM.replace('<commit>', sha)}"
-                       + (f"; its line goes on after the quote with '{more.strip()[:50]}': put a blank line or an "
+                       + ("" if fix else f", or, for a test of something that already worked, RED WITHOUT FIX: {sha}: "
+                                         f"none: <why>")
+                       +(f"; its line goes on after the quote with '{more.strip()[:50]}': put a blank line or an "
                           f"upper-case FIELD: line after the quote" if more else ""))
     return out
 
@@ -1350,7 +1357,8 @@ def audit_brief_problems(r: Path, names: list) -> list:
             text = staged_text(r, p)
             out += [f"{p} has no {k} line (audit brief {n})" for k in ("GATEWAY", "MODEL") if not re.search(rf"(?m)^{k}:", text)]
             reds = [v for _, v in red_values(text)]
-            if not any(QUOTED.search(v) or re.search(r"not applicable\s*:\s*" + REAL_REASON, v, re.I) for v in reds):
+            if not any(QUOTED.search(v) or NONE_PROOF.match(v)
+                       or re.search(r"not applicable\s*:\s*" + REAL_REASON, v, re.I) for v in reds):
                 out.append(f"{p} has no RED WITHOUT FIX quote of its test failing without the fix (audit brief {n})")
             out += [f"{x} (audit brief {n})" for x in red_line_problems(r, p, text)]  # P125: every line, not one
             out += [f"{p} names {d}, a design brief, proposal or plan git does not track; stage it (audit brief {n})"
@@ -1868,6 +1876,9 @@ def rec_git_selftest() -> None:
                   "{u} (wording only): not applicable", "{u} passed without it", "{u} was never run", "{u}: no red run"):
             rows.append((both, red(f'{tests}: "AssertionError: 1 != 2"') + red(v.format(u=more)), True))  # QA B8 (P178)
         rows.append(("", f'- RED WITHOUT FIX: {full}: "AssertionError: 1 != 2"\n', False))
+        worked = red(f"{tests}: none: the behaviour already worked")  # P182
+        rows += [("", worked, False), (f"FIX: {tests} answers B1.", worked, True),
+                 ("", red(f"{tests}: none: nothing"), True), (both, worked, True)]
         bad = [(fix, rd, refused) for fix, rd, refused in rows
                if bool([x for x in red_line_problems(r, n, f"COMMIT: team {tests}.\n{fix}\n{rd}") if "no proof for the" in x]) != refused]
         assert not bad, bad
