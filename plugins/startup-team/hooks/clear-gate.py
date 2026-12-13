@@ -9,7 +9,7 @@ PreToolUse on SendMessage / send_message / clear_session, PostToolUse on clear_s
   notice is gated like a task (owner: clear before every message that starts a turn).
 - A skip reason that names nothing pending ("notice only", "not known", "none", "not a task")
   is denied: check the target with get_session and RESET it instead (owner, 2026-11-25).
-  Targets outside the registry, and the main sessions (tech-lead, optimization, advisor), always pass,
+  Targets outside the registry, and the main sessions (tech-lead, project-manager, optimization, advisor), always pass,
   and so does a developer sub session's message up to the Lead Developer (P153).
 - One message runs the hook twice (SendMessage to a desktop session, then send_message): the same
   text to the same session within 60 s passes as that one message.
@@ -49,8 +49,8 @@ def vague_skip(text: str) -> bool:
     if not m or CONCRETE.search(m.group(1)):
         return False
     return bool(VAGUE.search(m.group(1)) or (REMOTE.search(m.group(1)) and not AWAY.search(m.group(1))))
-# Reports go up to these; they are cleared only by each other, by the written Threshold rule.
-MAIN = ("tech-lead", "optimization", "advisor")
+# Reports go up to these; they clear themselves at close, or each other past the written Threshold (P198).
+MAIN = ("tech-lead", "project-manager", "optimization", "advisor")
 # A sub session's reports to its parent pass (P153); `dev-<platform>` is a developer too (P154).
 PARENT = {"fullstack": "developer", "android": "developer", "apple": "developer"}
 
@@ -172,7 +172,7 @@ def selftest() -> None:
         os.makedirs(os.path.join(root, ".handoff"))
         with open(os.path.join(root, ".handoff", "team-sessions.json"), "w", encoding="utf-8") as handle:
             json.dump({"designer": {"id": "local_abc", "title": "Designer"}, "tech-lead": {"id": "local_tl"},
-                       "qa": {"id": "local_qa"}, "advisor": {"id": "local_adv"}, "legal": {"id": "local_legal"},
+                       "qa": {"id": "local_qa"}, "project-manager": {"id": "local_pm"}, "advisor": {"id": "local_adv"}, "legal": {"id": "local_legal"},
                        "developer": {"id": "local_dev"}, "android": {"id": "local_and"}, "researcher": {"id": "local_res"},
                        "dev-windows": {"id": "local_win"}}, handle)
         sender = "selftest-" + os.urandom(6).hex()
@@ -196,6 +196,7 @@ def selftest() -> None:
         assert call("SendMessage", to="local_abc", message="task after reset") is not None, "same text after 60 s is gated (P68)"
         assert call("SendMessage", to="local_tl", message="[startup-team:tech-lead] QA done") is None, "reports up pass"
         assert call("SendMessage", to="local_adv", message="[startup-team:advisor] legal answer done") is None, "advisor is a main session (P45)"
+        assert call("SendMessage", to="local_pm", message="[startup-team:project-manager] QA done") is None, "project manager is a main session (P198)"
         assert call("SendMessage", to="local_legal", message="[startup-team:legal] LEGAL: terms check") is not None, "legal task gated until cleared (P45)"
         for bad in ("x", "CLEAR: skipped none\nx"):
             said = call("SendMessage", to="local_qa", message=bad)

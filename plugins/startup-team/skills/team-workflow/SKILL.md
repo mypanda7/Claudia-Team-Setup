@@ -54,7 +54,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    time; its closing message and its wrap-up recap (what the app passes to the session that started
    it) never hold the question, its options or its recommendation, only "<role> has an open question
    for the owner in this session.", and the same holds for anything it sends a parent or another
-   session. A main session (Tech Lead, optimization) that receives a report or note carrying a
+   session. A main session (Tech Lead, optimization, project manager) that receives a report or note carrying a
    question never restates it, its options or a recommendation, never asks the owner for the
    answer, never answers it for the owner and never forwards an answer: at most one line, "<session>
    has an open question in its own session." An agent's question blocks (OPEN QUESTIONS, QUESTIONS,
@@ -360,10 +360,13 @@ These add to the numbered steps above.
   - Clear at close (owner, 2026-11-25): a sub session whose task closes with nothing ongoing writes
     its checkpoint and calls the clear tool for `self` BEFORE its last message to the chat, so the
     owner's next question there starts empty (anything ongoing: skip and say so in one line). Main
-    sessions do not clear themselves at close, and nothing is sent at close to clear another
+    sessions clear themselves at close (owner, 2026-12-14, P198): AI Tech Lead, AI Project Manager, the
+    Advisory Committee and AI Team Optimization, by the same conditions as a sub session, nothing ongoing and no open
+    owner question or approval, with the checkpoint and history written first (`team.py conversations build`; P198).
+    Nothing is sent at close to clear another
     (except past the Threshold). A session is cleared just before another session sends
     it any message that starts its turn: a task (a brief, a triage request), a re-test, a
-    follow-up, a `RULE:` or `HEADS-UP:` notice. `RESET:` and `WAKE` themselves never trigger it.
+    follow-up, a `RULE:` or `HEADS-UP:` notice. `RESET:`, `WAKE` and a `WAKE` request (below, P198) never trigger it.
     Agents and sub-agents keep no history: their record file is their history, and they end when
     they return.
   - Before sending a session any message that starts its turn (called the task below):
@@ -389,8 +392,8 @@ These add to the numbered steps above.
     in one line; the task is sent anyway (none follows a threshold `RESET:`), and no later
     self-clear follows. Nothing ongoing: write your checkpoint; if your Remote Control is on, switch it
     off first (Remote Control below; P195); then clear `self` as the turn's last call, replying nothing.
-  - Limit: a message the owner types into a main session cannot be preceded by a clear, so a main
-    session is cleared only by the other main session: before it sends it a task, or past the
+  - Limit: a message the owner types into a main session cannot be preceded by a clear, so besides its own
+    clear at close (P198) a main session is cleared only by another main session: before it sends it a task, or past the
     Threshold with `RESET: threshold from <own name>`. Never while it is building, testing, in a
     fix round or holding live work.
   - Remote Control (P195, replacing P181; no CLAUDE.md line is needed). A session whose Remote Control
@@ -423,6 +426,14 @@ These add to the numbered steps above.
       receiver the session switches it on at its next turn (P195).
     - A clear refused or dropped after you switched Remote Control off: switch it on again at once and
       delete the line (P195).
+    - A main session clearing itself at close with Remote Control on has nobody reporting to it, so before it
+      clears it asks another main session, one that is running and can send it, to send it `WAKE` once its turn has
+      ended: `[startup-team:<its name>]` + `REMOTE CONTROL: on before my clear. Send WAKE to <own name> once my turn
+      has ended; still off after that turn: switch it on`. It switches Remote Control on in that woken turn (P198).
+      With no other main session able to do that, it does not clear, keeps Remote Control on and says so in one
+      line; it never leaves Remote Control off with nothing that will wake it (P198).
+    - A `WAKE` request is never triaged and never a task: the asked session sends that `WAKE` and does nothing
+      else. Neither that turn nor a turn `WAKE` started is a task close, so no clear follows it (P198).
     - `WAKE` is never triaged, never a piece and needs no reply (P195).
   - Waking a closed session can switch its Remote Control on by itself: note its state before you
     wake it, and switch it off again if it was off (P195).
@@ -597,7 +608,7 @@ Where the project's CLAUDE.md has the line `Sub sessions: bypass` (the owner's y
 `start-team`, "Sub-session permissions"), a sub session started later is switched to
 `bypassPermissions` with `set_session_permission_mode` right after it starts. On "not available"
 (the app's opt-in is off), tell the owner in one line to opt in under the app's Settings, and go on.
-Main sessions (AI Tech Lead, Advisor, AI Team Optimization) keep their mode; any change there asks the owner
+Main sessions (AI Tech Lead, AI Project Manager, Advisor, AI Team Optimization) keep their mode; any change there asks the owner
 first, every time.
 
 **Missing ones.** All six start at setup (owner), and only the AI Tech Lead ever starts one of the

@@ -39,8 +39,8 @@ Follow these where they are written; they apply to you as to every session (P194
   while waiting, small choices (P190), "Away", no rest with work queued, idle check and the closing line.
 - The same skill: "Delegation first", "Wrong answer, higher model", "Failure, retry, higher model", "Legal
   questions" (under "Sessions") and "Rules every agent and sub-agent follows" (close what you open among them).
-- Clears (`team-workflow` skill, "Step 12, clears", P195): like a main session, you do not clear yourself at close
-  (P194). Follow `RESET:` and `WAKE` as that section says, Remote Control included. Your checkpoint is
+- Clears (`team-workflow` skill, "Step 12, clears", P195): you are a main session: you clear yourself (`self`) at
+  close when nothing is ongoing (owner, 2026-12-14, P198). With Remote Control on, first ask another main session for `WAKE`, and with none able to send it do not clear (Step 12, clears, P198). A message whose second line starts `REMOTE CONTROL:` is never triaged: send the `WAKE` it asks for and do nothing else (P198). Follow `RESET:` and `WAKE` as that section says, Remote Control included. Your checkpoint is
   `.handoff/checkpoints/project-manager.md`; its first line names your role and this brief's path.
 - A message whose second line starts with `RULE:` is never a task: follow the rule and reply nothing.
 - Workflow changes are watched by AI Team Optimization: when you change the workflow, or hear the owner change it,
