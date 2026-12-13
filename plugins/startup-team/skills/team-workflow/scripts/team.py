@@ -1139,8 +1139,10 @@ def red_line_problems(r: Path, n: str, text: str) -> list:
         if not excused and not QUOTED.search(seen):
             out.append(f"RED WITHOUT FIX quotes no failing test in {n}: {v[:50]}; write {PROOF_FORM}, "
                        f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>")
-        if fix:  # after a fix only a reasoned "not applicable" excuses the commit
-            excused = re.match(r"not applicable\s*:\s*" + REAL_REASON, v, re.I)
+        if fix:  # after a fix only a reasoned "not applicable", or "none" for another commit, excuses
+            m = not label.strip() and NONE_PROOF.match(v)
+            excused = (re.match(r"not applicable\s*:\s*" + REAL_REASON, v, re.I)
+                       or m and none_ok(text, m.group(1)))
         # a date is not a commit
         if not excused and not any(commit_repo(r, s) for s in re.findall(r"\b[0-9a-f]{7,40}\b", seen)):
             out.append(f"RED WITHOUT FIX names no commit in {n}: {v[:50]}; write {PROOF_FORM}, "
@@ -1159,7 +1161,8 @@ FAILED_RUN = (r"(?:(?:[A-Za-z_$][\w$]*\.)*\w*(?:Error|Exception)(?=[:\"`]| \[)|F
               r"|Traceback\b|thread '[^']*' panicked\b|Test Case '[^']*' failed\b|XCTAssert\w* failed\b)")
 RED_PROOF = re.compile(rf"([0-9a-f]{{7,40}}): (?:\"{FAILED_RUN}[^\"]*\"|`{FAILED_RUN}[^`]*`)")
 # A test of something that already worked has no red run: "<commit>: none: <why>" is accepted for it, and the audit
-# judges the why (owner, 2026-12-13, P182). Never on a result with a FIX line (P182).
+# judges the why (owner, 2026-12-13, P182). Not for a commit a FIX line names, nor where a FIX line names no
+# commit: a fix needs its red run (the builder's limit, keeping P149).
 NONE_PROOF = re.compile(r"([0-9a-f]{7,40}): none: " + REAL_REASON)
 PROOF_FORM = ('RED WITHOUT FIX: <commit>: "<what the failed run printed>" (nothing between FIX and the colon, double '
               "quotes or backticks, nothing after the quote: the line ends at a blank line or an upper-case FIELD: line, "
@@ -1169,10 +1172,17 @@ PROOF_FORM = ('RED WITHOUT FIX: <commit>: "<what the failed run printed>" (nothi
               "thread '<name>' panicked, Test Case '<name>' failed or XCTAssert<Name> failed")
 
 
+def none_ok(text: str, sha: str) -> bool:
+    """Whether a "none" line may cover this commit: every FIX line names a commit, and none names this one."""
+    fixes = [re.findall(r"\b[0-9a-f]{7,40}\b", v.lower())
+             for k, v in red_values(text, ID_HEAD) if k.lower() == "fix"]
+    return all(fixes) and sha[:7].lower() not in {s[:7] for f in fixes for s in f}
+
+
 def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     """A bug fix needs proof its test failed without it (owner, 2026-12-12, P149). A result is blocked when a commit
     adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
-    proof is a RED_PROOF line naming the commit (P178), or, with no FIX line, a NONE_PROOF line naming it (P182).
+    proof is a RED_PROOF line naming the commit (P178), or a NONE_PROOF line naming it (P182) where none_ok allows it.
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
     in the file whose commit is on no remote (P178). An id after "on top of" is a base and is not asked, only when,
     where its ids are read from (the whole file for a commit on no remote, the FIX and COMMIT lines for a pushed one),
@@ -1183,8 +1193,8 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
         return [f"no proof for the fix in {n}: it has a FIX line and no RED WITHOUT FIX line; write {PROOF_FORM}, "
                 f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>"] if fix else []
     proven = {m.group(1)[:7] for label, v in reds if not label.strip() and (m := RED_PROOF.fullmatch(v))}
-    if not fix:  # (P182)
-        proven |= {m.group(1)[:7] for label, v in reds if not label.strip() and (m := NONE_PROOF.match(v))}
+    proven |= {m.group(1)[:7] for label, v in reds if not label.strip() and (m := NONE_PROOF.match(v))
+               and none_ok(text, m.group(1))}
     def mentions(s: str) -> list:  # (ids, bases) in s; git reads an upper-case id too (P178)
         s = s.lower()
         return [[x[:7] for x in re.findall(p, s)] for p in (r"\b[0-9a-f]{7,40}\b", BASE)]
@@ -1212,8 +1222,8 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
             more = next((v[m.end():] for _, v in reds if (m := RED_PROOF.match(v)) and m.group(1)[:7] == sha), "")
             out.append(f"no proof for the change in {n}: commit {sha} adds tests that no RED WITHOUT FIX line "
                        f"covers; write {PROOF_FORM.replace('<commit>', sha)}"
-                       + ("" if fix else f", or, for a test of something that already worked, RED WITHOUT FIX: {sha}: "
-                                         f"none: <why>")
+                       + (f", or, for a test of something that already worked, RED WITHOUT FIX: {sha}: none: <why>"
+                          if none_ok(text, sha) else "")
                        +(f"; its line goes on after the quote with '{more.strip()[:50]}': put a blank line or an "
                           f"upper-case FIELD: line after the quote" if more else ""))
     return out
@@ -1878,10 +1888,13 @@ def rec_git_selftest() -> None:
         rows.append(("", f'- RED WITHOUT FIX: {full}: "AssertionError: 1 != 2"\n', False))
         worked = red(f"{tests}: none: the behaviour already worked")  # P182
         rows += [("", worked, False), (f"FIX: {tests} answers B1.", worked, True),
-                 ("", red(f"{tests}: none: nothing"), True), (both, worked, True)]
+                 ("", red(f"{tests}: none: nothing"), True), (both, worked, True),
+                 (f"FIX: {prose} answers B1.", worked, False), ("FIX: B1.", worked, True)]
         bad = [(fix, rd, refused) for fix, rd, refused in rows
                if bool([x for x in red_line_problems(r, n, f"COMMIT: team {tests}.\n{fix}\n{rd}") if "no proof for the" in x]) != refused]
         assert not bad, bad
+        got = red_line_problems(r, n, f"COMMIT: team {tests}.\nFIX: {prose} answers B1.\n{worked}")
+        assert not got, got  # P182: a fix elsewhere in the result leaves the none line clean
         # QA B11, B14, B15 (P178): every FIX and COMMIT line counts, an "on top of" base does not, a note under a proof is named
         ok, okm = red(f'{tests}: "AssertionError: 1 != 2"'), red(f'{more}: "FAIL: test_b"')
         for body, refused in ((f"COMMIT: team {tests}.\nCOMMIT: plugin {more}.\n{ok}", True),
