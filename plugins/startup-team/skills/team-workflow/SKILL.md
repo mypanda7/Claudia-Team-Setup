@@ -388,7 +388,7 @@ These add to the numbered steps above.
     a piece): first the check before any clear, above. Anything ongoing: skip the clear and say so
     in one line; the task is sent anyway (none follows a threshold `RESET:`), and no later
     self-clear follows. Nothing ongoing: write your checkpoint; if your Remote Control is on, switch it
-    off first (Remote Control below); then clear `self` as the turn's last call, replying nothing.
+    off first (Remote Control below; P195); then clear `self` as the turn's last call, replying nothing.
   - Limit: a message the owner types into a main session cannot be preceded by a clear, so a main
     session is cleared only by the other main session: before it sends it a task, or past the
     Threshold with `RESET: threshold from <own name>`. Never while it is building, testing, in a
@@ -400,7 +400,7 @@ These add to the numbered steps above.
     set, so it cannot wake itself (P195). Right before every clean-up (a clear, a `RESET:`, a clear at
     close) read `remoteControlState` with `get_session` (`self` for your own), never from an old
     checkpoint note (P195). `connecting` or `unavailable`, or `startedViaRemoteControl` true (its
-    switch is locked): a refused clear. `on`:
+    switch is locked): a refused clear (P195). `on`:
     - Clearing `self` (at close or on `RESET:`): add `REMOTE CONTROL: on again (cleared <YYYY-MM-DD HH:MM>)`
       to your checkpoint, switch Remote Control off and clear as the turn's last call (P195).
     - On your first turn after a clear, whatever message started it (a task, `WAKE` or anything else),

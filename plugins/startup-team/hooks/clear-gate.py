@@ -37,10 +37,18 @@ CONCRETE = re.compile(r"(?i)\b(piece|P\d+|fail\w*|re-?test|fix round|question|ap
 SKIP_LINE = re.compile(r"(?im)^\s*CLEAR: skipped\b([^\n]*)$")
 
 
+# Remote Control is a reason only with the owner away (P195): "Remote Control on" alone is the replaced habit (P181).
+REMOTE = re.compile(r"(?i)\bremote control\b")
+AWAY = re.compile(r"(?i)\bremote control on, owner away\b")
+
+
 def vague_skip(text: str) -> bool:
-    """True when a `CLEAR: skipped` reason names nothing pending (a notice, \"not known\", \"none\")."""
+    """True when a `CLEAR: skipped` reason names nothing pending (a notice, \"not known\", \"none\", or Remote
+    Control without `Remote Control on, owner away`, P195)."""
     m = SKIP_LINE.search(text)
-    return bool(m and VAGUE.search(m.group(1)) and not CONCRETE.search(m.group(1)))
+    if not m or CONCRETE.search(m.group(1)):
+        return False
+    return bool(VAGUE.search(m.group(1)) or (REMOTE.search(m.group(1)) and not AWAY.search(m.group(1))))
 # Reports go up to these; they are cleared only by each other, by the written Threshold rule.
 MAIN = ("tech-lead", "optimization", "advisor")
 # A sub session's reports to its parent pass (P153); `dev-<platform>` is a developer too (P154).
@@ -140,7 +148,8 @@ def decide(payload: dict):
         return None
     if state.get(sid) != "ready" and vague_skip(text):
         return (f"Clear gate: `CLEAR: skipped` must name what is pending in {name} (a piece out, a FAIL "
-                f"awaiting a re-test, an open question). A notice, or not knowing, is no reason: check it "
+                f"awaiting a re-test, an open question). A notice, or not knowing, is no reason, and Remote "
+                f"Control counts only as `Remote Control on, owner away`: check it "
                 f"with get_session; idle -> send `[startup-team:{name}] RESET: before new task from "
                 f"<your name>` (Remote Control on: it is switched off, cleared and on again, team-workflow "
                 f"Step 12), wait for its turn to end, then resend.")
@@ -205,6 +214,10 @@ def selftest() -> None:
         assert call("SendMessage", to="local_abc", message="CLEAR: skipped piece P3 out\ntask") is None, "stated skip passes"
         assert call("SendMessage", to="local_abc", message="[startup-team:designer]\nCLEAR: skipped Remote Control on, owner away\ntask") is None, "owner away skip passes (P195)"
         assert call("SendMessage", to="local_abc", message="CLEAR: skipped\ntask") is not None, "empty reason denied"
+        for bad in ("Remote Control on", "Remote Control on, owner at computer", "Remote Control off"):
+            said = call("SendMessage", to="local_qa", message=f"CLEAR: skipped {bad}\nx")
+            assert said is not None, ("only the owner-away reason names Remote Control (qa-P195 B1)", bad)
+        assert not vague_skip("CLEAR: skipped Remote Control on and piece P3 out"), "a real pending item still counts"
         assert call(CLEAR_TOOL, session_id="local_abc") is None
         assert call("mcp__ccd_session_mgmt__send_message", session_id="local_abc", message="t") is not None, "Pre clear only"
         call(CLEAR_TOOL, event="PostToolUse", session_id="local_abc")
