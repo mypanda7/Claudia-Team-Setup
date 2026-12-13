@@ -243,7 +243,7 @@ dismissed state, so the step waits for the click (or a typed reply).
     question dialog, options "Switch (Recommended)" = 1 and "Not now" = 0, a dismissed dialog = Switch; as text ending "1 = yes (recommended), 0 = no." only
     if no dialog can be shown). Dialog or text, your message lists the numbered choices. On my yes, typed in this session: add the line `Sub sessions:
     bypass` to the project's CLAUDE.md, then switch every sub session in the registry to
-    `bypassPermissions`. Main sessions (AI Tech Lead, AI Project Manager, Advisor, AI Team Optimization) keep their mode; any
+    `bypassPermissions`. Main sessions (AI Tech Lead, AI Project Manager, Advisor, AI Team Optimization; P198) keep their mode; any
     change there asks me first, every time.
 Standing permissions (owner, 2026-12-13: all our rules are implemented upon installation). Same step,
     skipped when the project's CLAUDE.md already has the line `Setup repair: allowed` (P168). Ask

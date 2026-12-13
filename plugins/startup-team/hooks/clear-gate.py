@@ -9,7 +9,7 @@ PreToolUse on SendMessage / send_message / clear_session, PostToolUse on clear_s
   notice is gated like a task (owner: clear before every message that starts a turn).
 - A skip reason that names nothing pending ("notice only", "not known", "none", "not a task")
   is denied: check the target with get_session and RESET it instead (owner, 2026-11-25).
-  Targets outside the registry, and the main sessions (tech-lead, project-manager, optimization, advisor), always pass,
+  Targets outside the registry, and the main sessions (tech-lead, project-manager, optimization, advisor; P198), always pass,
   and so does a developer sub session's message up to the Lead Developer (P153).
 - One message runs the hook twice (SendMessage to a desktop session, then send_message): the same
   text to the same session within 60 s passes as that one message.
