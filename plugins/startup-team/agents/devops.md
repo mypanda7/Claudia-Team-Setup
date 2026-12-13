@@ -125,14 +125,15 @@ Rules for a proposal:
 ### Running an approved proposal
 You run steps only when your brief carries the owner's 1 for that exact proposal, quoted, with the
 step ids it covers. Ids not named stay unrun.
-After each completed audit, the owner is asked whether to push to production, with a
-list of what will be included in the push (owner, 2026-12-13, P179). The audit is one that passed, on project work; the
+After a completed audit, the owner is asked whether to push to production, with a
+list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner, 2026-12-14,
+P190), so ask at most once a day, with the list (P190; replaces P179's ask after each audit). The audit is one that passed, on project work; the
 list is every commit the push would carry (`git log --oneline origin/<branch>..<sha>`), with any that
 has no audit PASS or is half-built marked; the owner's 1 covers only the listed commits; a frozen
 environment is not asked about (P179).
 The one standing exception: in a project whose CLAUDE.md has `Setup changes: automatic, straight to
 main`, a setup-change commit in the team repo clone it names (`TEAM REPO CLONE:`) that passed QA
-and the audit (privacy check included) is pushed to that repo's `main` with no per-change 1:
+and the audit (privacy check included) is pushed to that repo's `main` with no per-change 1, setup changes together, at most one push a day (P190):
 `team.py git push-team <sha> --repo <clone> --words <private-words file> --project <project>` (fast-forward check, private words, exact commit, ls-remote, plugin update), then one line to the owner with the commit link. A pull that
 is not a fast-forward stops it. Never a force-push, and nothing else rides on this exception. When
 the project's CLAUDE.md has `Pushes: only on the owner's command`, the exception is off: every push (any repo) waits for the owner's own push word,

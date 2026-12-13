@@ -35,7 +35,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 3. **Questions.** Run the answered-check (below), then put each open question to the owner ONE AT A
    TIME, in this session (the question dialog where the session has one, else typed with numbered
    options, or `1 = yes, 0 = no` for a proposal), the recommended option first, and wait for each
-   answer before the next. Every question, in any session, shows numbered options, so the owner can reply with a
+   answer (or a small choice's go-ahead, below, P190) before the next. Every question, in any session, shows numbered options, so the owner can reply with a
    number; 1 is yes by default (owner, 2026-12-09). The reply lists them (where the closing message is passed to
    another session, in the text before the `wrap_up` call, never in the closing message or recap), and dialog and button labels carry the same
    numbers. Setup questions (owner): the startup-team configuration is the default, the first option,
@@ -93,7 +93,21 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    answer it may work on the next task, and asks again after that task (owner, 2026-12-11, P146). It asks one
    question at a time (P146). No question uses the question dialog while another task can go on, whatever another
    line says; a background `sleep 900` times the 15 minutes (P146). Only the stopped task waits: nothing is
-   guessed, and what needs the owner's 1 still waits for it (P123).
+   guessed (a small choice's go-ahead aside, next, P190), and what needs the owner's 1 still waits for it (P123).
+   Decision sheet: one decision sheet per piece (owner, 2026-12-14, P190). A piece's open choices are put
+   together in one place and asked one at a time, as above (P190). That place is `choices-<piece>.md` in the turn
+   folder: each session adds its own there and still asks only its own, in its own session; the sheet never
+   carries a question to another session (P190).
+   Small choices: a small choice goes ahead on the recommendation after 15 minutes without an answer (owner,
+   2026-12-14, P190). Never on a timer: design approvals, pushes, deploys, deletions and security still wait for
+   the owner (owner, 2026-12-14, P190). Nor does anything a rule already makes wait for an explicit yes, such as
+   permissions, settings, hooks, CLAUDE.md, installs, money or legal points, nor a design proposal's questions
+   (their answers are its green light), nor a conflict ("Conflicts go to the owner") (P190). Only a choice with a
+   recommendation counts, and in doubt whether it is small, it waits (P190). It is asked without the question
+   dialog, so the background `sleep 900` can time it (P190). The go-ahead applies only while the owner is not
+   away: the Away rules (P160, P161) stay (P190). The sheet records a choice taken this way as taken on the
+   recommendation, never as an owner answer, and a later answer from the owner wins (P190). For such a choice
+   only, this replaces the waiting of P146 and "nothing is guessed" of P123 (P190).
    Away (P160): while the owner is away, every session and agent keeps working and gets done everything that can
    be done. A task that meets a show stopper or has to wait is held: move on to the next task and go back to the
    held one afterwards (P160). All questions wait for the owner's return, so nothing should be a show stopper while the
@@ -135,7 +149,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    project has one, see Sessions). Its questions go to the owner; its plan is the executor's brief.
 6. **Build.** One piece per `executor` run, with the model the decision block names. Every brief sent to the
    Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188). One local
-   commit per piece. A BLOCKED piece waits for its answer; it is never built on an assumption.
+   commit per piece. A BLOCKED piece waits for its answer, or for a small choice's go-ahead (step 3, P190); it is never built on an assumption.
    Once a piece is committed, restart the project's local app at once so the owner sees the change,
    without waiting for QA or asking (owner, 2026-12-03); git and production still wait for the owner.
    Every builder commits through the guarded commands below, never plain `git commit` (owner, 2026-12-09, P126);
@@ -144,8 +158,13 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with a line `SCREENSHOTS:` and each
    file name or id in backticks (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>` (P173).
 8. **QA.** A DEVIATION that differs from an owner answer or changes what users see goes to the owner
-   before QA (owner, 2026-12-08). `qa` (the QA Engineer sub session when the project has one), once the pieces of the turn are built (or per piece when the decision block says
-   so), with the request, the answers, the design brief or plan and the results. It writes
+   before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
+   builder's session asks each one (a question, an UNCLEAR, a NOT DONE) in its own session and marks it in the
+   result file as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190). QA checks
+   every screen width and mode the brief names (owner, 2026-12-14, P190). QA, audit and security of a finished
+   piece run while the next piece is built (owner, 2026-12-14, P190); a piece is done only when QA and the audit
+   pass it (P190). `qa` (the QA Engineer sub session when the project has one), once a piece is committed (or once
+   for the turn when the decision block says so) (P190), with the request, the answers, the design brief or plan and the results. It writes
    `qa-<piece>.md`, and for every screen change `browser-pass.md` naming its screenshots (owner). The records check
    refuses a QA record whose browser-pass names no screenshots looked at, unless it says "none looked at" with a reason
    (owner, 2026-12-13, P173). The form, in the added lines: a line `SCREENSHOTS:` and each file name or id in backticks
@@ -159,7 +178,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 10. **Audit.** Commit the turn's records first (`team.py git records-commit`, owner): the audit request names
    that commit, so the auditor reads committed files. Then `auditor` (the Tech Lead session when the project
    has one, see Sessions), with the request, the decision block, the answers, the briefs, the results and the QA records. FAIL
-   items go back to the tech lead. W items go to the owner as one list of 1/0 proposals. One audit per task: the
+   items go back to the tech lead. The auditor fails only real product problems, and a paperwork slip is fixed on
+   the spot (owner, 2026-12-14, P190): no FAIL for it, it is listed under `PAPERWORK` (P190). W items go to the
+   owner as one list of 1/0 proposals. One audit per task: the
    auditor checks the task was completed as assigned (each brief's DONE WHEN, VERIFY WITH and DO NOT, the owner's
    words, the records, and that the stated commits and files exist). It re-runs only the VERIFY commands the briefs
    name, never QA's tests, probes or browser passes; a coverage gap goes back to QA as "QA missed X". No separate
@@ -168,7 +189,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    audit` with a masked brief: the assignment and the output summary); the auditor reviews the answer
    against the files, records `review <id> pass|fail` and writes the verdict itself. The verdict, the VERIFY re-runs,
    file reading and anything secret stay local; with no reachable gateway the auditor checks it itself and says so.
-11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After each completed audit, the owner is asked whether to push to production, with a list of what will be included in the push (owner, 2026-12-13, P179). That is an audit that passed on project work: send `devops` the commit ids; the rules are in `sessions/devops-session.md`, and a DevOps sub-agent returns the proposal for the main session to ask (P179). QA tells DevOps which features are ready (P171).
+11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After a completed audit, the owner is asked whether to push to production, with a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner, 2026-12-14, P190), so the ask comes at most once a day, with the list (P190; replaces P179's ask after each audit). That is an audit that passed on project work: send `devops` the commit ids; the rules are in `sessions/devops-session.md`, and a DevOps sub-agent returns the proposal for the main session to ask (P179). QA tells DevOps which features are ready (P171).
 12. **Close.** Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
     nothing approved is left unbuilt, tell the owner once, in one line. Run `team.py conversations
@@ -182,6 +203,17 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 These add to the numbered steps above.
 
 - **Fast lane.** A request that starts with `quick:` skips triage. QA and the auditor still run.
+- **Small-change lane.** A change under about 30 lines, with no sign-in, payment or database work, gets one
+  commit and one combined record (owner, 2026-12-14, P190). It is still tested and audited (P190). The one commit
+  is the code commit; records commits stay as they are (P126, P190). The combined record is `result-<piece>.md`:
+  the builder's result, then a `QA` section in the QA record's form and an `AUDIT` section in the verdict's form,
+  in place of `qa-<piece>.md` and `audit.md` (P190). A fix after QA findings and a screen change still write
+  `qa-<piece>.md`: the records check reads the re-test and the cited browser pass only from `qa-` files (P190).
+  Design approval, questions and the owner's 1 apply as for any change (P190).
+- **Batching.** Setup changes go together, small pixel tweaks go together, and there is one push a day (owner,
+  2026-12-14, P190). Changes of the same kind that wait at the same time are built and checked as one piece;
+  nothing is held back to wait for more, so P76 and P150 hold (P190). Batching changes no permission to push, and
+  a push the owner asks for is not held back (P190).
 - **Step 2, triage.** The tech lead reads the project's routing digest instead of the whole
   CLAUDE.md when the project has one (see "Project setup files"). Save the decision block before
   any piece starts.
@@ -371,6 +403,8 @@ These add to the numbered steps above.
   older model until that key is changed. It applies at each session's next start. Advisor calls bill
   at the set model's rate. A session on a model stronger than
   the advisor skips it with a warning, while its sub-agents may still use it (P100, P101).
+  At most two advisor checks per piece, and fewer plan updates (owner, 2026-12-14, P190): the task list is
+  updated when a piece starts or ends, not at each step inside it (P190).
 
 ## Task board
 The task board is `tasks.md` in the main session's open turn folder. The main session keeps the
@@ -593,8 +627,8 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   can create sub sessions focused on different platforms (owner, 2026-12-12, P154): any beyond those
   three is `dev-<platform>`, by `sessions/platform-session.md` (P154). It starts them without being
   asked (owner, 2026-12-12, P155); where the app refuses a direct start, it proposes each as a card (P155).
-- **QA Engineer** (`qa`): step 8, only once the pieces are committed and no `executor` (or
-  developer session) is building. The QA record lands in the turn folder.
+- **QA Engineer** (`qa`): step 8, for a committed piece, also while the next piece is built (owner,
+  2026-12-14, P190). This replaces the wait until nothing is building (P190). The QA record lands in the turn folder.
 - **DevOps** (`devops`): ANALYSE and PROPOSE requests. When the owner approves a proposal, send
   the 1 on in the owner's words, verbatim; nothing runs without that. DevOps works only on server tasks (hosting, deploys, server checks, server setup) and on git beyond
   one local commit (pushes, merges, tags). It is not part of a feature's development (triage,
@@ -652,10 +686,12 @@ title `[run] <role>: <turn slug> <piece>`. The first line of the brief is exactl
 git-ignored, so a separate worktree would not see the turn folder, and the executor's commit has
 to land on the current branch. So only ONE session that writes source runs at a time (one
 `executor` piece, then the next). Sessions that only read source or run it (`tech-lead`,
-`designer`, `architect`, `qa`, `auditor`, `devops` ANALYSE, `security`) may run side by side, but
-never `qa` or `auditor` while an `executor` is still building. The same holds for a standing
-session: send nothing for `qa` while an `executor` or a developer session is building, and never
-run an `executor` role session while a developer session is building.
+`designer`, `architect`, `qa`, `auditor`, `devops` ANALYSE, `security`) may run side by side. QA,
+audit and security of a finished piece run while the next piece is built (owner, 2026-12-14, P190). This replaces
+the wait until nothing is building (P190): they judge that piece's commit, named in their brief (P190). A red that
+comes only from the next piece's uncommitted work is not that piece's, and two test runs never share one
+database or environment at once (P190). Never run an `executor` role session while a developer session is
+building.
 
 **Getting the result.** The host tells you when a role session ends its turn. Do not poll. Its note
 is a report, not the result: read the file it wrote in the turn folder and carry on from that. A
@@ -664,7 +700,7 @@ that already has the context, not to a new one. Add one line per session to `ses
 turn folder: role, piece, session id, outcome.
 
 **Each session asks its own questions.** A role session asks the owner its own questions in its
-own session, as in step 3: one at a time, waiting for each answer, never a batch and never through
+own session, as in step 3: one at a time, waiting for each answer (or a small choice's go-ahead, P190), never a batch and never through
 another session; it puts each answer verbatim in its reply, and the main session records it. The
 1/0 proposals and every approval for the main session's steps are put to the owner here, as before. If the owner steers a role session directly, read
 its output file again before the next step.
@@ -777,6 +813,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
 - Close what you open (owner, 2026-12-13, P174): once you have used it, close everything you opened, such as
   windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up
   with no visible window, and nobody closes what someone else opened (P174).
+- At most two advisor checks per piece, and fewer plan updates (owner, 2026-12-14, P190).
 - Scope is the request: nothing beyond it.
 - Never a secret, key or the contents of the private-words file in any output.
 - Nothing about the project goes into the team repo. No push, deploy or install.
@@ -1129,7 +1166,7 @@ Flow, per change:
    local path, the project's name or its web addresses.
 4. **Push.** DevOps runs `team.py git push-team <sha> --repo <clone> --words <private-words file> --project <project>` (the
    exact commit, never the moving tip), with no per-change 1 (the CLAUDE.md line is the owner's
-   standing approval). Fast-forward only, never a force-push; check with `git ls-remote` after. Then
+   standing approval). Setup changes waiting at the same time go in one push, at most one a day (P190). Fast-forward only, never a force-push; check with `git ls-remote` after. Then
    it tells the owner in one line, with the commit link. When the project's CLAUDE.md has the line
    `Pushes: only on the owner's command`, this standing push is off: DevOps holds every push (any repo) until the owner's own push word, typed to DevOps or quoted verbatim by a main session (a
    quoted word is final: DevOps pushes on it and never asks the owner again). A push

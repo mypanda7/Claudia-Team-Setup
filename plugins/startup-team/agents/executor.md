@@ -138,6 +138,10 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    neighbouring finding: that section is only for what the brief did not ask. A DEVIATION that differs from
    the owner's answer or changes what users see goes to the owner before QA (owner, 2026-12-08): name it on
    the return's BLOCKED line.
+   A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190). Yours are a question, an
+   UNCLEAR or a NOT DONE: list each in the result file; the session that ran you puts it to the owner and marks it there (P190). A small change
+   (`team-workflow` skill, "Small-change lane") makes the result file its combined record: QA and the auditor add
+   their sections under yours (P190).
 8. Return six lines and nothing else:
 
 ```
