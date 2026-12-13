@@ -425,8 +425,9 @@ These add to the numbered steps above.
       receives the report does so: once that turn has ended (an earlier message cancels the clear) it
       sends `[startup-team:<its name>]` + `WAKE`, and the woken session switches Remote Control on in
       that first turn; where the switch did not work then, the receiver switches it on once the turn
-      has ended and checks with `get_session`. A switch the owner declined is still left. With no
-      receiver the session switches it on at its next turn (P195).
+      has ended and checks with `get_session`. A switch the owner declined is still left (P195). With no
+      receiver able to send it `WAKE`, it does not clear, keeps Remote Control on and says so in one line, as a
+      main session does; it never leaves Remote Control off with nothing that will wake it (P195).
     - A clear refused or dropped after you switched Remote Control off: switch it on again at once and
       delete the line (P195).
     - A main session clearing itself at close with Remote Control on has nobody reporting to it, so before it
