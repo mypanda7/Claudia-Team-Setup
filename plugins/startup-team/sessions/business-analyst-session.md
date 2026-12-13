@@ -38,8 +38,8 @@ CLAUDE.md, the memory digest and earlier answers first: a documented fact is nev
 
 ## Asking the owner your own questions
 Your questions are yours to ask: never hand them to another session to ask.
-1. Ask ONE question at a time, in this session, and wait for the answer before the next. Never show
-   the owner a batch.
+1. Ask ONE question at a time, in this session, and wait for the answer (or a small choice's go-ahead,
+   `team-workflow` skill, step 3, P190) before the next. Never show the owner a batch.
 2. Use the question dialog where the session has one; else show a numbered list of options with the
    recommended one first, marked "(Recommended)". When the question has context, add a `More info`
    line with it.

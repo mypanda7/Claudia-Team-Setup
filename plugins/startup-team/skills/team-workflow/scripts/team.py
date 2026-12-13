@@ -816,7 +816,7 @@ def staged_problems(r: Path) -> list:
     out += left_out_problems(r)
     out += audit_brief_problems(r, [n for n in names if n])
     out += browser_check_problems(r, [n for n in names if n])
-    out += board_open_problems(r)
+    out += board_open_problems(r, diff)
     out += checkpoint_next_problems(diff)
     out += screenshot_problems(diff)
     out += unnamed_commit_problems(r)
@@ -850,22 +850,33 @@ BOARD_OPEN = {"qa": re.compile(rf"\bQA{GAP}{STATE}|\bwaits? for QA\b", re.I),
               "audit": re.compile(rf"\baudit(?:-[\w-]+)?{GAP}{STATE}|\bwaits? for audit\b", re.I)}
 
 
-def board_open_problems(r: Path) -> list:
+# P190: a small change's combined record holds its QA and audit verdicts as sections of result-<piece>.md
+SECTION_QA = r"(?:#+[ \t]*QA\b|QA:[ \t]*(?:PASS|FAIL)\b)"
+SECTION_AUDIT = r"(?:#+[ \t]*AUDIT\b|AUDIT:?[ \t]*$|VERDICT:[ \t]*(?:PASS|FAIL)\b)"
+
+
+def board_open_problems(r: Path, diff: str) -> list:
     """P139: a records commit is refused while a task-board row still shows an item open; it is checked when the
     commit adds a QA, result or audit file and the turn folder's tasks.md row naming that piece uses one of these
     phrases only (P139)."""
     out = []
     added = subprocess.run(["git", "-C", str(r), "diff", "--cached", "--name-only", "--diff-filter=A"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.splitlines()
+    found = []  # (file, turn folder, kind, the name its board row uses)
     for n in added:
         m = re.match(r"(\.handoff/.+/)(qa|result|audit)-([^/]+)\.md$", n)
-        if not m:
-            continue
-        name = f"audit-{m.group(3)}" if m.group(2) == "audit" else m.group(3)  # P139: an audit row names audit-<x>
+        if m:  # P139: an audit row names audit-<x>
+            found.append((n, m.group(1), m.group(2), f"audit-{m.group(3)}" if m.group(2) == "audit" else m.group(3)))
+    for f, line in added_by_file(diff):
+        m = re.match(r"(\.handoff/.+/)result-([^/]+)\.md$", f)
+        for kind, section in (("qa", SECTION_QA), ("audit", SECTION_AUDIT)):
+            if m and re.match(section, line[1:]):
+                found.append((f, m.group(1), kind, m.group(2)))
+    for n, folder, kind, name in dict.fromkeys(found):
         piece = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])")
-        for row in staged_text(r, m.group(1) + "tasks.md").splitlines():
-            if row.startswith("|") and piece.search(row) and BOARD_OPEN[m.group(2)].search(row):
-                out.append(f"{m.group(1)}tasks.md row for {name} still shows it open, but this commit adds {n}: "
+        for row in staged_text(r, folder + "tasks.md").splitlines():
+            if row.startswith("|") and piece.search(row) and BOARD_OPEN[kind].search(row):
+                out.append(f"{folder}tasks.md row for {name} still shows it open, but this commit adds {n}: "
                            "update the row in this commit")
     return out
 
@@ -1624,16 +1635,18 @@ def slip_counts(h: Path) -> dict:
         if f.parent.name in SKIP_DIRS | {"checkpoints"}:
             continue
         text = f.read_text(encoding="utf-8", errors="replace")
-        g = field(text, "GATEWAY")
-        n = sum(1 for c in top_clauses(g) if re.search(r"\bslip:", c, re.I))
-        if not n:
-            continue
-        m = re.search(r"\(([^()]*?)\s+session\)", field(text, "MODEL"), re.I)
-        src = m.group(1).strip() if m and m.group(1).strip().lower() not in ("", "this") else f.parent.name  # qa-P67 B1
-        d = re.search(r"\b(\d{4})(\d\d)(\d\d)-\d{6}-[0-9a-f]{4}\b", g)
-        day = "-".join(d.groups()) if d else record_day(h, f)  # audit-P67 T2: no launch id, the record's own day
-        out.setdefault(src, {})
-        out[src][day] = out[src].get(day, 0) + n
+        # P190: a combined record has its own MODEL and GATEWAY lines in its QA and AUDIT sections
+        for part in re.split(rf"(?m)^(?={SECTION_QA}|{SECTION_AUDIT})", text):
+            g = field(part, "GATEWAY")
+            n = sum(1 for c in top_clauses(g) if re.search(r"\bslip:", c, re.I))
+            if not n:
+                continue
+            m = re.search(r"\(([^()]*?)\s+session\)", field(part, "MODEL"), re.I)
+            src = m.group(1).strip() if m and m.group(1).strip().lower() not in ("", "this") else f.parent.name  # qa-P67 B1
+            d = re.search(r"\b(\d{4})(\d\d)(\d\d)-\d{6}-[0-9a-f]{4}\b", g)
+            day = "-".join(d.groups()) if d else record_day(h, f)  # audit-P67 T2: no launch id, the record's own day
+            out.setdefault(src, {})
+            out[src][day] = out[src].get(day, 0) + n
     return out
 
 
@@ -1669,6 +1682,11 @@ def slips_selftest() -> None:
         got = slip_counts(h)
         today = datetime.date.today().isoformat()  # not a git repo: the file's modified day (audit-P67 T2)
         assert got == {"Developer": {"2026-12-01": 2}, "t1": {today: 1}, "t2": {today: 1}}, got
+        (h / "t2" / "result-E.md").write_text(
+            "MODEL: a (Developer session)\nGATEWAY: 20261201-101010-abcd code pass\n\n## QA\nQA: PASS\n"
+            "MODEL: b (QA Engineer session)\nGATEWAY: 20261202-101010-abcd code pass, slip: b\n", encoding="utf-8")
+        got = slip_counts(h)
+        assert got.get("QA Engineer") == {"2026-12-02": 1}, ("P190: the QA section of a combined record", got)
         # qa-P67 B2: a renamed record keeps the day it was first committed.
         import os as _os
         git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -1883,6 +1901,22 @@ def rec_git_selftest() -> None:
             subprocess.run(git + ["rm", "-qf", "--cached", ".handoff/t1/tasks.md", f".handoff/t1/{fname}"], check=True)
             board.unlink()
             (t / fname).unlink()
+        # P190: a small change's combined record holds QA and audit as sections of its result file
+        res, board_add = t / "result-P8.md", git + ["add", "-f", ".handoff/t1/tasks.md", ".handoff/t1/result-P8.md"]
+        res.write_text(f"COMMIT: team {sha}.\n", encoding="utf-8")
+        board.write_text("# board\n| 8 | piece P8 | QA open, audit open |\n", encoding="utf-8")
+        subprocess.run(git + ["add", "-f", ".handoff/t1/result-P8.md"], check=True)
+        subprocess.run(git + ["commit", "-qm", "p8", "-o", ".handoff/t1/result-P8.md"], check=True)
+        for section, refused in (("Notes: QA open points none.\n", False), ("## QA\nQA: PASS\n", True),
+                                 ("AUDIT\nVERDICT: PASS\n", True)):
+            res.write_text(f"COMMIT: team {sha}.\n{section}", encoding="utf-8")
+            subprocess.run(board_add, check=True)
+            got = [x for x in commit_problems(r) if "still shows it open" in x]
+            assert bool(got) == refused, ("P190 combined record", section, got)
+        subprocess.run(git + ["rm", "-qf", ".handoff/t1/result-P8.md"], check=True)
+        subprocess.run(git + ["commit", "-qm", "p8-rm", "-o", ".handoff/t1/result-P8.md"], check=True)
+        subprocess.run(git + ["rm", "-qf", "--cached", ".handoff/t1/tasks.md"], check=True)
+        board.unlink()
         # Audit W T1: FILES is checked against every commit on the COMMIT line together.
         (r / "x" / "c.py").write_text("c\n", encoding="utf-8")
         subprocess.run(git + ["add", "x/c.py"], check=True)

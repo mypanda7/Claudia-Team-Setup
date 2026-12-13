@@ -717,12 +717,12 @@ title `[run] <role>: <turn slug> <piece>`. The first line of the brief is exactl
 git-ignored, so a separate worktree would not see the turn folder, and the executor's commit has
 to land on the current branch. So only ONE session that writes source runs at a time (one
 `executor` piece, then the next). Sessions that only read source or run it (`tech-lead`,
-`designer`, `architect`, `qa`, `auditor`, `devops` ANALYSE, `security`) may run side by side. QA,
+`designer`, `architect`, `qa`, `auditor`, `devops` ANALYSE, `security`) may run side by side (P190). QA,
 audit and security run while the next piece is built (owner, 2026-12-14, P190). This replaces the wait until
 nothing is building (P190): they judge that piece's commit, named in their brief (P190). A red that
 comes only from the next piece's uncommitted work is not that piece's, and two test runs never share one
 database or environment at once (P190). Never run an `executor` role session while a developer session is
-building.
+building (P190).
 
 **Getting the result.** The host tells you when a role session ends its turn. Do not poll. Its note
 is a report, not the result: read the file it wrote in the turn folder and carry on from that. A
