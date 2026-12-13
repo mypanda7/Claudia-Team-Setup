@@ -133,8 +133,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    When the designer finalizes a build brief for an approved design, the main session immediately forwards that brief to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece, without consulting the owner (owner, 2026-12-02, P76); a piece that also needs a plan waits for the plan.
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
    project has one, see Sessions). Its questions go to the owner; its plan is the executor's brief.
-6. **Build.** One piece per `executor` run, with the model the decision block names. Every build brief
-   carries a `VERIFY WITH:` line (owner, 2026-12-13, P188). One local
+6. **Build.** One piece per `executor` run, with the model the decision block names. Every brief sent to the
+   Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188). One local
    commit per piece. A BLOCKED piece waits for its answer; it is never built on an assumption.
    Once a piece is committed, restart the project's local app at once so the owner sees the change,
    without waiting for QA or asking (owner, 2026-12-03); git and production still wait for the owner.
