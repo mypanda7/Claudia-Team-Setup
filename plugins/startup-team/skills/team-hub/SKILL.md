@@ -1,15 +1,19 @@
 ---
 name: team-hub
-description: A small local page listing the team's sessions with their status, a task board and a chat, where a session can queue a question for the owner. Use when a session asks the owner through the hub, adds a card note, or runs the hub's session hooks.
+description: A small local page listing the team's sessions with their status, a task board and a chat, where a session can queue a question for the owner (P202). Use when a session asks the owner through the hub, adds a card note, or runs the hub's session hooks (P202).
 disable-model-invocation: true
 ---
 
 # Team hub
 
 `scripts/hub.py` (Python 3.9+, standard library only) serves a local page on 127.0.0.1, guarded by a random key that
-changes on every start, with the team's sessions and their status, a task board and a chat. `ask` queues one question
-for the owner from stdin, one open question per session (exit 0 queued, 1 not queued, 3 another of yours is still
-open); on exit 1, for example when the hub is not running, ask the question in your own session instead. `note <n>`
-adds one line from stdin to card n's updates, `wait` and `reply` are the session's hooks (wait for a message, send the
-turn's answer back), and `selftest` prints "hub selftest ok". Only the session itself asks through the hub; a
-sub-agent returns its question to the session that ran it. Never print or paste the hub key.
+changes on every start, with the team's sessions and their status, a task board and a chat (P202). `ask` queues one
+question for the owner from stdin, one open question per session (exit 0 queued, 1 not queued, 3 another of yours is
+still open, 4 the text holds a secret or personal data) (P202). On exit 1, for example when the hub is not running, ask
+the question in your own session instead (P202). On exit 4 (an email, a key or a sign-in link) nothing was sent:
+remove it and ask again (P202). `note <n>` adds one line from stdin to card n's updates, and exits 4 for the same
+reason (P202). `wait` and `reply` are the session's hooks: wait for a message, send the turn's answer back (P202).
+`wait --no-retry` tries once and exits 0 at once when the hub cannot be reached; without it, a wait that has not yet
+reached the hub retries for up to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself
+asks through the hub; a sub-agent returns its question to the session that ran it (P202). Never print or paste the
+hub key (P202).

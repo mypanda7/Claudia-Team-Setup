@@ -106,9 +106,11 @@ WAIT_FIRST = 3600  # a waiter that never reached the hub stops retrying after an
 GATEWAY_PY = os.path.join(HERE, "..", "..", "team-workflow", "scripts", "gateway.py")  # its SECRET_SHAPES and EMAIL
 # a sign-in or hub address: a key-like parameter in the query or the fragment (the hub's own is /#k=...&p=...)
 LINK_KEY = re.compile(r"[?&#](?:token|code|key|sig|k|p)=[^\s&#]+", re.I)
-# a key-like run of the base64 or URL-safe alphabet; upper case, lower case and a digit, so plain ids pass
-KEY_RUN = re.compile(r"(?<![A-Za-z0-9+/_=-])(?=[A-Za-z0-9+/_-]*[A-Z])(?=[A-Za-z0-9+/_-]*[a-z])"
-                     r"(?=[A-Za-z0-9+/_-]*[0-9])[A-Za-z0-9+/_-]{24,}=*(?![A-Za-z0-9+/_=-])")
+# a run of 24+ base64 or URL-safe characters: a key unless plain_run() reads it as names and ids
+KEY_RUN = re.compile(r"(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_-]{24,}=*(?![A-Za-z0-9+/_=-])")
+# one part of a name between + / _ -: a word, camelCase words, ALLCAPS, a number, or such with a number (ROW12, C4b)
+NAME_PART = re.compile(r"[A-Z]+[0-9]*[a-z]?|[A-Z]?[a-z]+(?:[A-Z][a-z]{2,})*[0-9]*[a-z]?|[0-9]+")
+HEX_PART, HEX_MAX = re.compile(r"[0-9a-f]+"), 40  # ids: a commit (40) or a UUID (32); token_hex(32) is 64
 _SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
 POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
@@ -1270,12 +1272,24 @@ def secret_shapes():
     return _SHAPES[0]
 
 
+def plain_run(run):
+    """True when a KEY_RUN match is a path, file name or id: every part a NAME_PART or hex, HEX_MAX hex at most."""
+    hexed = 0
+    for part in re.split(r"[+/_-]", run.rstrip("=")):
+        if part and not NAME_PART.fullmatch(part):
+            if not HEX_PART.fullmatch(part):
+                return False
+            hexed += len(part)
+    return hexed <= HEX_MAX
+
+
 def hide_secrets(text):
     """The text with each secret, email or sign-in link as [hidden], overlaps merged; None when the shapes are missing."""
     shapes = secret_shapes()
     if shapes is None:
         return None
-    spans = sorted((m.start(), m.end()) for s in shapes for m in s.finditer(text) if m.end() > m.start())
+    spans = sorted((m.start(), m.end()) for s in shapes for m in s.finditer(text)
+                   if m.end() > m.start() and (s is not KEY_RUN or not plain_run(m.group())))
     out, at = [], 0
     for a, b in spans:
         if a < at:
@@ -3483,8 +3497,21 @@ def secret_samples():
            ("http://127.0.0.1:41234/#" + "k=" + key + "&" + "p=" + "cd34" * 8, "http://127.0.0.1:41234/[hidden][hidden]"),
            ("/sign-in?" + "code=" + "Zz9" * 9, "/sign-in[hidden]"), (key, "[hidden]")]
     fine = ["commit " + hx, "short 1a2b3c4", "session 0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b",
-            "host local_0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b", "folder .handoff/20260101-120000-some-long-piece-name"]
+            "host local_0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b", "folder .handoff/20260101-120000-some-long-piece-name",
+            "read .handoff/20260101-120000-some-piece/record-C4b.md", "see xx-built-ROW123-4-56.md and qa-ROW412.md",
+            ".handoff/20260101-120000-other-piece/result-some-app-P1-P2.md", "probe-some-qa408b.mts",
+            "src/components/RoomHeaderBar.tsx", "handleNotificationPermissionChange", "plugins/x-y/skills/z/scripts/hub.py"]
     return bad, fine
+
+
+def generated_secrets(n):
+    """n fresh values of each kind the hub must hide: its key's shape, 32 random bytes as URL-safe or hex, sign-in links."""
+    for _ in range(n):
+        yield secrets.token_urlsafe(32)  # the hub key
+        yield secrets.token_urlsafe(24)  # 32 characters
+        yield secrets.token_hex(32)
+        yield "http://localhost:3000/api/auth/email/verify?" + "token=" + secrets.token_urlsafe(32)
+        yield "http://127.0.0.1:41234/#" + "k=" + secrets.token_urlsafe(32) + "&" + "p=" + secrets.token_hex(16)
 
 
 def secret_selftest(proj, tmp):
@@ -3499,6 +3526,12 @@ def secret_selftest(proj, tmp):
     for t in fine:  # past the check: only the missing hub stops it
         assert ask_hub("Go? " + t, "s-lead", uid(2), proj, nowhere) == (1, "NOT queued: Team Hub is not running. Ask the question here."), t
         assert note_hub("1", "done " + t, "s-lead", uid(2), proj, nowhere)[0] == 1 and hide_secrets(t) == t, t
+    missed = [0, 0, 0]  # counts only: a value is never printed
+    for t in generated_secrets(1000):
+        missed[0] += "[hidden]" not in hide_secrets("a %s b" % t) or t[-12:] in hide_secrets("a %s b" % t)
+        missed[1] += ask_hub("Go? " + t, "s-lead", uid(2), proj, nowhere)[0] != 4
+        missed[2] += note_hub("1", "done " + t, "s-lead", uid(2), proj, nowhere)[0] != 4
+    assert missed == [0, 0, 0], "of 5000 generated secrets, not masked / ask passed / note passed: %s" % missed
     was = globals()["GATEWAY_PY"]
     globals()["GATEWAY_PY"] = os.path.join(tmp, "no-gateway.py")
     _SHAPES.clear()
