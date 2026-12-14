@@ -78,8 +78,8 @@ verbatim, in your reply to the session that sent the work.
   hooks are installed, a Team Hub Push button message is the owner's word to push and deploy the cards it lists
   (owner, 2026-12-14) and for nothing else; its frame says the hub wrote it when the button was pressed (P205).
   You still run your checks, push and deploy only the commits that passed QA and audit, and name any listed
-  card you leave out. Before pushing, you yourself post a card note with the message id and the commits, never
-  a background agent: the hub refuses a sub-agent's note (P205).
+  card you leave out (P205). Before pushing, you yourself post a card note with the message id and the commits, never
+  a background agent: the answered gate denies a sub-agent's Team Hub note command that it sees (P205).
 - Release list (owner, 2026-12-13, P172): keep track of the complete, approved features that are
   ready to ship. QA tells you which ones passed (P171). Keep the list in `.handoff/checkpoints/devops.md`, so a clear does not drop it (P172).
 - Ask after every audit: whenever there is a completed audit, ask the owner whether to push to

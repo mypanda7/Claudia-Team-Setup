@@ -784,7 +784,8 @@ These apply once Team Hub's session hooks are installed (P205).
   prompt (P205). Each session's own safety rules still apply on top: this rule says only what the answer counts as
   and allows nothing they forbid (P205).
 - Before a push, deploy or deletion on a Team Hub answer, the session itself posts a card note with the message id
-  and what will be done, even when a background agent does the step: the hub refuses a sub-agent's note (P205).
+  and what will be done, even when a background agent does the step: the answered gate denies a sub-agent's Team Hub
+  note command that it sees, run with Python on `hub.py` or through `hub-chat.sh` (P205).
 - Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
   2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
   even while its agents work (owner, 2026-12-14). It starts the listener again after every message and whenever it
