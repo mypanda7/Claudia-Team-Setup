@@ -3240,7 +3240,7 @@ def script_hash(plug: Path) -> str:
 
 
 def chain_setup_change(a) -> None:
-    """Memory entry, exclude fix and every selftest (records only after a script or hook change), one line each."""
+    """Memory entry, exclude fix and every selftest (records only after a script or hook change, always without git; P208), one line each."""
     r = root()
     a.kind, a.turn, a.tags = "setup-change", None, None
     setattr(a, "for", None)
@@ -3257,7 +3257,7 @@ def chain_setup_change(a) -> None:
              [str(plug / "hooks" / "notes.py"), "selftest"], [str(plug / "hooks" / "clear-gate.py"), "selftest"], [str(plug / "hooks" / "version-sync.py"), "--selftest"], [str(plug / "hooks" / "answered-gate.py"), "selftest"],
              [str(Path(me).with_name("gateway.py")), "selftest"]]
     # P208: records selftest takes minutes, so it runs only when a script or hook changed since it last passed.
-    # The stamp sits in the project's git folder, so it outlives plugin updates; with no git folder it always runs.
+    # The stamp sits in the project's git folder, so it outlives plugin updates; with no git folder it always runs (P208).
     at = run_git(r, "rev-parse", "--git-path", "records-selftest.sha256", check=False).strip()
     stamp, now = r / at if at else None, script_hash(plug)
     bad = 0
@@ -3711,7 +3711,7 @@ def main() -> None:
     g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), print("git selftest ok")))
 
     ch = sub.add_parser("chain").add_subparsers(dest="cmd", required=True)
-    cs = ch.add_parser("setup-change", help="memory entry + exclude fix + every selftest (records only after a script or hook change)")
+    cs = ch.add_parser("setup-change", help="memory entry + exclude fix + every selftest (records only after a script or hook change, always without git; P208)")
     cs.add_argument("--text", required=True)
     cs.add_argument("--evidence", required=True)
     cs.add_argument("--source", default="optimization")

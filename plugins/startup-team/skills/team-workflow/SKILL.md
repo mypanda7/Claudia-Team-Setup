@@ -313,7 +313,7 @@ These add to the numbered steps above.
   <team repo> --words <private-words file> [--project <dir>]` pushes the team repo only after the
   owner's push word (fast-forward, private words, ls-remote, plugin update). `team.py chain
   setup-change --text ... --evidence ...` does the memory entry, the exclude fix and the selftests; `records selftest` runs only when the plugin's
-  scripts or hooks changed since its last pass (P208).
+  scripts or hooks changed since its last pass, and always where the project has no git folder (P208).
   The session still decides when each runs and reads its one-line result.
   All other git work runs as scripts too (owner): `team.py git commit-team <files> --repo <repo>
   [--words <file>] -m <msg> [--bump]` (one local commit in any repo, the team repo or the project: given files only, patch bump,
@@ -384,7 +384,7 @@ These add to the numbered steps above.
     Agents and sub-agents keep no history: their record file is their history, and they end when
     they return.
   - Every `clear_session` call, for `self` or another session: first read the target's `label` with
-    `get_session` (`self` for your own) and pass it unchanged as `session`. Without it the app's own hook
+    `get_session` (`self` for your own) and pass it unchanged as `session` (P209). Without it the app's own hook
     rewrites the call and auto mode then refuses it (P209).
   - Before sending a session any message that starts its turn (called the task below):
     1. Check that it holds nothing pending (the check before any clear, above), and also: no piece

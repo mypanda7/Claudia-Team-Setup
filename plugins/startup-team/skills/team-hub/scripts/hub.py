@@ -2922,7 +2922,7 @@ def kanban_selftest(hub, port, req, proj, tmp):
         ("design asked", "design"), ("found by QA", "triage"), ("from audit", "triage"), ("queued", "backlog"),
         ("goes live with release 9", "backlog"), ("x; " + moved("QA"), "qa"), (moved("Live / Done") + "; built x", "qa"),
         (moved("Live / Done") + ", built x", "qa"), ("built; " + moved("ready to push").upper(), "ready"),
-        ("x; card moved to QA in Team Hub 2026-12-14", "qa"),  # a row marked before the rename
+        ("x; card moved to QA in Team Hub 2026-12-14", "qa"),  # a row marked before the rename (P210)
     )
     for stage, col in cases:
         assert stage_col(stage)[0] == col, (stage, stage_col(stage))
