@@ -99,6 +99,7 @@ CHILDREN = {"tech-lead": ["business-analyst", "designer", "developer", "qa", "de
 TOP = ["tech-lead", "advisor", "optimization", "project-manager"]
 CHAT_MAXT, CHAT_MAXBODY, CHAT_KEEP, CHAT_PER_MIN = 4000, 65536, 200, 30
 MAXPAIR, CODE_TTL = 5, 60
+AGENTS_KEEP = 60  # how long the last good agents list stands in for a failed `claude agents` (P202)
 NONCE_CAP = 100000
 ATTACH_MAX, ATTACH_PER_MSG, ATTACH_PER_MIN, ATTACH_FOLDER_MAX, ATTACH_HOLD = 10 * 1024 * 1024, 10, 20, 200 * 1024 * 1024, 1800
 STORED_RE = re.compile(r"[0-9a-f]{32}\.[a-z0-9]{1,10}")
@@ -277,18 +278,33 @@ def team_doc(project, registry, agents):
 
 
 class Fetcher:
-    """`claude agents --json`, cached for 3 s. Returns the parsed list or None."""
+    """`claude agents --json`, cached for 3 s. Returns the parsed list or None. A failed run keeps the last good list for (P202)
+    AGENTS_KEEP seconds, so one slow call does not turn every session away; current() never returns such an old one (P202)."""
 
-    def __init__(self, claude):
+    def __init__(self, claude, clock=time.monotonic):
         self.claude, self.at, self.val, self.lock = claude, -99.0, None, threading.Lock()
+        self.clock, self.good_at, self.old = clock, -99.0, False
 
     def __call__(self):
         with self.lock:
-            if time.monotonic() - self.at < 3:
-                return self.val
-            self.val = self._run()
-            self.at = time.monotonic()
-            return self.val
+            return self._get()
+
+    def current(self):
+        """The list only when the last run gave it: a status (idle or busy) is never taken from an older one (P202)."""
+        with self.lock:
+            val = self._get()
+            return None if self.old else val
+
+    def _get(self):  # lock held (P202)
+        if self.clock() - self.at >= 3:
+            got = self._run()
+            self.at = self.clock()
+            self.old = got is None
+            if got is not None:
+                self.val, self.good_at = got, self.at
+        if self.old and self.clock() - self.good_at > AGENTS_KEEP:
+            self.val = None
+        return self.val
 
     def _run(self):
         if not self.claude:
@@ -2044,7 +2060,7 @@ class Hub:
 
     def idle(self, sid):
         return any(isinstance(a, dict) and a.get("sessionId") == sid and a.get("status") == "idle"
-                   for a in self.fetch() or [])
+                   for a in getattr(self.fetch, "current", self.fetch)() or [])
 
     def page(self):
         if self.index is None:
@@ -2805,6 +2821,7 @@ def selftest():
             chat_selftest(hub, port, req, proj, tmp)
             delivery_selftest(hub, port, req, proj, tmp)
             attach_selftest(hub, port, req, proj, tmp)
+            fetch_selftest(proj)
             question_selftest(hub, port, req, proj, tmp)
             note_selftest(hub, port, req, proj, tmp)
             secret_selftest(proj, tmp)
@@ -3430,6 +3447,31 @@ def chat_selftest(hub, port, req, proj, tmp):
     for x in scripts:
         want = base64.b64encode(hashlib.sha256(x.split("</script>")[0].encode("utf-8")).digest()).decode("ascii")
         assert "'sha256-%s'" % want in script_src
+
+
+def fetch_selftest(proj):
+    """A failed `claude agents` keeps the last good list for a while, but no status from it hands a message out (P202)."""
+    now, runs = [100.0], []
+    f = Fetcher("x", lambda: now[0])
+    f._run = lambda: runs.pop(0)
+    one = [{"sessionId": "s", "status": "idle", "kind": "interactive", "cwd": proj}]
+    hub = Hub(proj, "k", None, f)
+    runs[:] = [None]
+    assert f() is None, "nothing good yet"
+    now[0] += 3
+    runs[:] = [one]
+    assert f() == one and hub.idle("s")
+    now[0] += 3
+    runs[:] = [None]
+    assert f() == one and f.current() is None and not hub.idle("s"), "a failed run turned sessions away, or vouched"
+    now[0] += AGENTS_KEEP - 3
+    runs[:] = [None]
+    assert f() == one
+    now[0] += 1
+    assert f() is None, "an old list outlived its time"
+    now[0] += 3
+    runs[:] = [[]]
+    assert f() == [] and f.current() == [], "a session that is gone stayed"
 
 
 def attach_selftest(hub, port, req, proj, tmp):
