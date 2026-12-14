@@ -16,6 +16,10 @@ The project's CLAUDE.md wins over this brief (P194). Read it before the first re
 - Follow up on every open row until its session reports it done (P194; `team-workflow` skill, step 3, "No rest with
   work queued" and "Away"). For a row held by an owner question, say which session has an open question, never the
   question itself (P194).
+- Sweep for stuck work: make sure that no task is stuck (owner, 2026-12-14, P199). Sweep at each turn and whenever you
+  are idle (P199).
+- Follow up with a session that owes another session an answer (owner, 2026-12-14, P199): send it one line naming the
+  task and who is waiting (P199), sent as above (P199). Never restate, forward or answer an owner question (P199).
 - You do no development work yourself (owner, 2026-12-14, P194): you edit no code and run no builder sub-agents
   (P194). You start no sessions: for a missing one, tell the owner which session starts it (P194).
 
