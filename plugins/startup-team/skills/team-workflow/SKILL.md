@@ -426,16 +426,18 @@ These add to the numbered steps above.
       sends `[startup-team:<its name>]` + `WAKE`, and the woken session switches Remote Control on in
       that first turn; where the switch did not work then, the receiver switches it on once the turn
       has ended and checks with `get_session`. A switch the owner declined is still left (P195). With no
-      receiver able to send it `WAKE`, it does not clear, keeps Remote Control on and says so in one line, as a
-      main session does; it never leaves Remote Control off with nothing that will wake it (P195).
+      receiver able to send it `WAKE`, it is still cleared, and Remote Control stays off until its next message
+      (owner, 2026-12-14, P195): it writes the checkpoint line before the clear as above, says in one line that
+      Remote Control stays off until its next message, and switches it on at that turn (P195).
     - A clear refused or dropped after you switched Remote Control off: switch it on again at once and
       delete the line (P195).
     - A main session clearing itself at close with Remote Control on has nobody reporting to it, so before it
       clears it asks another main session, one that is running and can send it, to send it `WAKE` once its turn has
       ended (P198): `[startup-team:<its name>]` + `REMOTE CONTROL: on before my clear. Send WAKE to <own name> once my turn
       has ended; still off after that turn: switch it on`. It switches Remote Control on in that woken turn (P198).
-      With no other main session able to do that, it does not clear, keeps Remote Control on and says so in one
-      line; it never leaves Remote Control off with nothing that will wake it (P198).
+      With no other main session able to do that, it is still cleared, and Remote Control stays off until its next
+      message (owner, 2026-12-14, P195): it writes the checkpoint line before the clear, says so in one line, and
+      switches Remote Control on at that turn (P195).
     - A `WAKE` request is never triaged and never a task: the asked session sends that `WAKE` and does nothing
       else (P198). Neither that turn nor a turn `WAKE` started is a task close, so no clear follows it (P198).
     - `WAKE` is never triaged, never a piece and needs no reply (P195).
