@@ -31,11 +31,13 @@ Subcommands:
                                            without a message is exit 0 with nothing said (P202)
   reply    [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
                                            with each email and each secret shape the check knows shown as [hidden] (P202)
+                                           (nothing is sent when that check takes more than CHECK_MAX seconds) (P202)
   note <n> [--project P] [--state-dir D]   add one line (stdin) to card n's updates
   ask      [--project P] [--state-dir D]   run by a session: queue the question on stdin for the owner
                                            (exit 0 queued, 1 not queued, 3 another question of yours is open)
                                            ask and note: exit 4, nothing sent, when the text holds an email or a (P202)
                                            secret shape the check knows; it is a safety net, other shapes pass (P202)
+                                           (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
   selftest                                 prints "hub selftest ok"
 """
 import argparse
@@ -117,7 +119,19 @@ KEY_RUN = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}=*(?![A-Za-z0-9+/
 NAME_PART = re.compile(r"[A-Z]+[0-9]*[a-z]?|[A-Z]?[a-z]+(?:[A-Z][a-z]{2,})*[0-9]*[a-z]?|[0-9]+")
 HEX_PART, HEX_MAX = re.compile(r"[0-9a-f]+"), 40  # ids: a commit (40) or a UUID (32); token_hex(32) is 64 (P202)
 PATH_CHAR = re.compile(r"[\w.:/\\+-]")  # what a path is written with (P202)
+PATH_REST = re.compile(PATH_CHAR.pattern + "*")  # the path characters from a place in the text on (P202)
 PATH_SEP = re.compile("[%s]" % re.escape(os.sep + (os.altsep or "")))  # what parts it: a backslash only where the system does (P202)
+# Three of gateway.py's shapes, to the letter, with where each can begin: only inside a run the first pattern finds, and (P202)
+# from the first place in it the second finds (from any place when None) or from no place in that run. So per_run() (P202)
+# tries each once in a run, where finditer tries it from every place in the run and takes seconds over one long word (P202).
+# A shape whose pattern is not written here exactly is read with finditer over the whole text, as before (P202)
+RUNS = {
+    r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}": (re.compile(r"(?<![\w.%+-])[\w.%+-]+(?=@)"), None),
+    r"(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@\S*":
+        (re.compile(r"(?i)(?<![a-z0-9+.-])[a-z0-9+.-]+(?=://)"), re.compile(r"(?i)\b[a-z]")),
+    r"(?i)\b[\w-]*(?:secret|password|passwd|token|key)[\w-]*\s*[=:]\s*\S+":
+        (re.compile(r"(?<![\w-])[\w-]+(?=\s*[=:]\s*\S)"), re.compile(r"\b"))}
+CHECK_MAX = REPLY_GRACE - 2  # seconds one check may take: the reply hook's limit less its start and its two calls (P202)
 _SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded (P202)
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
 POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
@@ -1328,9 +1342,11 @@ class ChatStore:
 
 
 def reply_text(s, hide=None):
-    """A session's answer as shown: no control characters, then `hide` (before the cut), at most MAXREPLY (P202)."""
+    """A session's answer as shown: no control characters, then `hide` (before the cut), at most MAXREPLY (P202);
+    None when `hide` could not check it (P202)."""
     t = BADCTL.sub("", s.replace("\r\n", "\n").replace("\r", "\n")).encode("utf-8", "replace").decode("utf-8")
-    return _cut((hide or str)(t.strip()), MAXREPLY)
+    t = (hide or str)(t.strip())
+    return t if t is None else _cut(t, MAXREPLY)
 
 
 def secret_shapes():
@@ -1362,16 +1378,23 @@ def plain_run(run):
     return hexed <= HEX_MAX
 
 
-def on_disk(text, a, b, project):
-    """True when text[a:b] lies in a written path whose every part is, as written, a name listed inside the project (P202)."""
+def on_disk(text, a, b, project, seen):
+    """True when text[a:b] lies in a written path whose every part is, as written, a name listed inside the project (P202).
+    `seen` keeps, for the one text being checked, the last path's two ends, each path's answer and each folder's listing (P202)."""
     if not project:
         return False
-    while a and PATH_CHAR.match(text[a - 1]):
-        a -= 1
-    while b < len(text) and PATH_CHAR.match(text[b]):
-        b += 1
+    lo, hi = seen.get(0, (0, 0))
+    if not lo <= a < hi:  # not in the stretch of path characters the run before was in: find this one's ends, once (P202)
+        lo = a
+        while lo and PATH_CHAR.match(text[lo - 1]):
+            lo -= 1
+        lo, hi = seen[0] = lo, PATH_REST.match(text, a).end()
+    key = lo, hi if b <= hi else PATH_REST.match(text, b).end()  # after the run's own = signs the path goes on (P202)
+    if key in seen:
+        return seen[key]
+    seen[key] = False  # the answer for every run in this path, unless the walk below gets to its end (P202)
     at = os.path.abspath(project)
-    parts, own = PATH_SEP.split(re.sub(r"(?::\d+)?[.,:;]*$", "", text[a:b])), PATH_SEP.split(at)
+    parts, own = PATH_SEP.split(re.sub(r"(?::\d+)?[.,:;]*$", "", text[key[0]:key[1]])), PATH_SEP.split(at)
     if parts[:len(own)] == own:  # written in full: the project's own path first, part for part (P202)
         parts = parts[len(own):]
     if parts and not parts[-1]:  # a slash that closes the path names nothing more (P202)
@@ -1379,32 +1402,57 @@ def on_disk(text, a, b, project):
     # the written text is never normalised and never handed to the system: each part is only looked up in the listing of (P202)
     # the folder before it, so `..`, `.`, another case, a dot after a name, a colon suffix, an empty part, a drive or a (P202)
     # network name ends the walk, and only the project and folders listed in it are read (P202)
-    # shortcut: a folder is listed again for every long run written under it, keep the listings for one text if a long answer slows (P202)
     try:
         for part in parts:
-            if part not in os.listdir(at):
+            if at not in seen:
+                seen[at] = set(os.listdir(at))
+            if part not in seen[at]:
                 return False
             at = os.path.join(at, part)
     except OSError:  # a part written below a file, or a folder that cannot be read (P202)
         return False
-    return bool(parts)
+    seen[key] = bool(parts)
+    return seen[key]
 
 
-def key_run(text, m, project):
+def key_run(text, m, project, seen):
     """True when a KEY_RUN match is taken for a key: no existing project path, and a value after = or no plain_run (P202)."""
-    if on_disk(text, m.start(), m.end(), project):
+    if on_disk(text, m.start(), m.end(), project, seen):
         return False
     return text[m.start() - 1:m.start()] == "=" or not plain_run(m.group())
 
 
+def per_run(s, text, runs, first):
+    """The matches s.finditer(text) gives, for a shape of RUNS: found with one try in each run (P202)."""
+    at = 0
+    for r in runs.finditer(text):
+        a = max(r.start(), at)  # a match before this one may end inside the run (P202)
+        if first:
+            f = first.search(text, a, r.end())
+            a = f.start() if f else r.end()
+        m = s.match(text, a) if a < r.end() else None
+        if m:
+            at = m.end()
+            yield m
+
+
 def hide_secrets(text, project=None):
     """The text with each email and each secret shape the check knows as [hidden], overlaps merged; None when the shapes (P202)
-    are missing. A safety net: a phone number, a bare 32 or 40 hex value or a key made of words is not hidden (P202)."""
+    are missing or the check took more than CHECK_MAX seconds. A safety net: a phone number, a bare 32 or 40 hex value or (P202)
+    a key made of words is not hidden (P202)."""
     shapes = secret_shapes()
     if shapes is None:
         return None
-    spans = sorted((m.start(), m.end()) for s in shapes for m in s.finditer(text)
-                   if m.end() > m.start() and (s is not KEY_RUN or key_run(text, m, project)))
+    end, seen, spans = time.monotonic() + CHECK_MAX, {}, []
+    for s in shapes:
+        for m in per_run(s, text, *RUNS[s.pattern]) if s.pattern in RUNS else s.finditer(text):
+            if time.monotonic() > end:
+                return None
+            if m.end() > m.start() and (s is not KEY_RUN or key_run(text, m, project, seen)):
+                spans.append((m.start(), m.end()))
+    if time.monotonic() > end:  # not done in time: fail closed, the caller sends nothing (P202)
+        return None
+    spans.sort()
     out, at = [], 0
     for a, b in spans:
         if a < at:
@@ -1414,9 +1462,11 @@ def hide_secrets(text, project=None):
             continue
         out.append((a, b))
         at = b
-    for a, b in reversed(out):
-        text = text[:a] + "[hidden]" + text[b:]
-    return text
+    shown, at = [], 0  # joined once: cutting the text anew for every span is slow in a long answer (P202)
+    for a, b in out:
+        shown += text[at:a], "[hidden]"
+        at = b
+    return "".join(shown) + text[at:]
 
 
 def frame(mid, text, mark=None, paths=(), ask=None, window=None, push=False):
@@ -1522,7 +1572,9 @@ def reply_hook(data, host, project, state_dir):
 
     op = {"sid": sid, "host": host}
     if call(op).get("awaited"):
-        call(dict(op, text=reply_text(text, lambda t: hide_secrets(t, project))))
+        shown = reply_text(text, lambda t: hide_secrets(t, project))
+        if shown is not None:  # a check not done in time: nothing is sent (P202)
+            call(dict(op, text=shown))
 
 
 def ask_hub(text, sid, host, project, state_dir):
@@ -3573,6 +3625,12 @@ def delivery_selftest(hub, port, req, proj, tmp):
     finally:
         globals()["GATEWAY_PY"] = was
     assert conv()[-1]["text"] == "again" and hub.chat.awaited("tech-lead", "s-lead"), "sent without the secret shapes"
+    was, globals()["CHECK_MAX"] = CHECK_MAX, -1  # a check that is out of time: nothing is sent either (P202)
+    try:
+        answer(dict(stop, last_assistant_message="anything"))
+    finally:
+        globals()["CHECK_MAX"] = was
+    assert conv()[-1]["text"] == "again" and hub.chat.awaited("tech-lead", "s-lead"), "sent without a finished check"
 
     # an owed answer lasts 30 minutes, and goes with its pairing
     def hand(text, p=None, q=None, row="tech-lead"):
@@ -3816,7 +3874,7 @@ def secret_samples():
            ("http://127.0.0.1:41234/#" + "k=" + key + "&" + "p=" + "cd34" * 8, "http://127.0.0.1:41234/[hidden][hidden]"),
            ("/sign-in?" + "code=" + "Zz9" * 9, "/sign-in[hidden]"), (key, "[hidden]"),
            ("auth=" + key, "auth=[hidden]"), ("session=" + key, "session=[hidden]"), ("sid=" + hx + "cd34" * 6, "sid=[hidden]"),
-           ("k=" + key, "k=[hidden]"), ("p=" + "cd34" * 8, "p=[hidden]"),
+           ("k=" + key, "k=[hidden]"), ("p=" + "cd34" * 8, "p=[hidden]"), ("https://user:" + "pw9" + "@" + "host.test/x", "[hidden]"),
            ("up/" + key + "=/x", "[hidden]=/x")]
     fine = ["commit " + hx, "short 1a2b3c4", "session 0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b",
             "host local_0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b", "folder .handoff/20260101-120000-some-long-piece-name",
@@ -3891,6 +3949,34 @@ def secret_selftest(proj, tmp):
               "UP/" + name, "up/" + name.upper()):
         assert "[hidden]" in hide_secrets(t, proj), "a path not written as its names are listed passed"
     assert hide_secrets(odd + "/", proj) == odd + "/", "a slash after an existing path lost it its pass"
+    bare = odd[:-4]  # a file named as a run alone: the run written with = signs after it is another name, and stays hidden (P202)
+    with open(os.path.join(proj, bare), "wb"):
+        pass
+    assert hide_secrets(bare, proj) == bare, "an existing file's path was refused"
+    for t in (bare + "=", bare + "==.", "see %s= and" % bare):
+        assert "[hidden]" in hide_secrets(t, proj), "a name passed with an = sign after it"
+    os.remove(os.path.join(proj, bare))
+    # a long answer full of file names (P202): each folder is listed once for the whole text, the names that exist pass and (P202)
+    # the made-up names and values beside them stay hidden, before the cut too (P202)
+    many = " ".join("%s `up/%s%d.jpg` %s%d," % (odd, "9zQv" * 6, i, val, i) for i in range(1000))
+    listed, real = [], os.listdir
+    os.listdir = lambda p: listed.append(p) or real(p)
+    try:
+        shown = hide_secrets(many, proj)
+    finally:
+        os.listdir = real
+    assert len(listed) == 2, "one text had a folder listed again: %d listings" % len(listed)
+    assert shown == " ".join(["%s `[hidden].jpg` [hidden]," % odd] * 1000), "a long answer was not masked as expected"
+    assert reply_text(many, lambda t: hide_secrets(t, proj)) == shown[:MAXREPLY - 1] + "\u2026"
+    # one unbroken stretch of 1000 made-up runs took 15 s and more, over the reply hook's limit; it and longer answers are (P202)
+    # now checked well inside it, with every run still hidden (P202)
+    began = time.monotonic()
+    shown = hide_secrets(".".join(["3wYx" * 8] * 1000), proj)
+    assert time.monotonic() - began < CHECK_MAX / 2, "a long stretch took %.1f s to check" % (time.monotonic() - began)
+    assert shown == ".".join(["[hidden]"] * 1000), "a long stretch was not masked as expected"
+    for t in (sep.join(["3wYx" * 8] * 2000) + tail for sep in (".", "-", "\\", " ") for tail in ("", "@", "://", "=x")):
+        assert "3wYx" not in hide_secrets(t, proj), "a value passed in a long answer"
+    assert time.monotonic() - began < CHECK_MAX / 2, "long answers took %.1f s to check" % (time.monotonic() - began)
     os.remove(os.path.join(proj, odd))
     os.rmdir(os.path.join(proj, "up"))
     was = globals()["GATEWAY_PY"]
@@ -3902,6 +3988,25 @@ def secret_selftest(proj, tmp):
         assert hide_secrets("x") is None
     finally:
         globals()["GATEWAY_PY"] = was
+    assert hide_secrets("x") == "x" and not os.path.exists(nowhere)
+    # the three shapes tried once per run: still gateway.py's, and the same matches as finditer gives, also where one match (P202)
+    # ends inside the next run or takes the next run's name for its value (P202)
+    once = [s for s in secret_shapes() if s.pattern in RUNS]
+    assert len(once) == len(RUNS) == 3, "a shape of gateway.py's changed: RUNS no longer speeds it up"
+    sign = "@"  # joined in below, so that no line of this file is shaped like an email (P202)
+    bits = ("key", "Token=", "key = ", "x-y", "--", "=", ":", " ", "\n", sign, ".", "a" + sign + "b.cc", sign + "d.ee",
+            "x" + sign + "y.ab1c", "9z", "://", "u://v:w" + sign + "z", "ftp", "a.io", "\u017fecret")
+    for t in (a + b + c for a in bits for b in bits for c in bits):
+        for s in once:
+            assert [m.span() for m in per_run(s, t, *RUNS[s.pattern])] == [m.span() for m in s.finditer(t)], "per_run is not finditer"
+    was, globals()["CHECK_MAX"] = CHECK_MAX, -1  # a check that is out of time fails closed: no text comes back to be sent (P202)
+    try:
+        assert hide_secrets("x") is None and hide_secrets("x", proj) is None, "a check out of time gave text back"
+        assert ask_hub("Go?", "s-lead", uid(2), proj, nowhere) == (1, "NOT queued: the question could not be checked. Ask it here.")
+        assert note_hub("1", "done", "s-lead", uid(2), proj, nowhere) == (1, "NOT posted: the update could not be checked")
+        assert reply_text("x", hide_secrets) is None
+    finally:
+        globals()["CHECK_MAX"] = was
     assert hide_secrets("x") == "x" and not os.path.exists(nowhere)
 
 
