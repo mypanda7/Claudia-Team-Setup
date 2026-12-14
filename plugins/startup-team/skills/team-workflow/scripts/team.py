@@ -736,7 +736,8 @@ def shown(repo, sha: str, *opts) -> str:
 
 
 def unnamed_commit_problems(r: Path) -> list:
-    """Owner, 2026-12-13 (P165): an unpushed code commit that no result file names stops a records commit."""
+    """Owner, 2026-12-13 (P165): an unpushed code commit that no result file names stops a records commit; a day old
+    or more (owner, 2026-12-14), as its commit time shows, while a younger one only warns (P203)."""
     named = set(re.findall(r"\b[0-9a-f]{7,40}\b", run_git(r, "grep", "--cached", "-h", "-I", "-E", "[0-9a-f]{7}", "--",
                                                            ":(glob).handoff/**/result-*.md", check=False)))
     section = {}  # P197: in a one-file record only ## Result names a commit

@@ -287,8 +287,8 @@ These add to the numbered steps above.
   place of each secret shape in the staged `.handoff/` records, and of any settings value or key format on the
   same line (P124), and prints the count, never the value. A stop for a reason line, or for a title that leaves a piece out, is fixed and
   committed without asking (owner, 2026-12-09); any other stop goes to the owner. It also stops while an unpushed code commit is named in no `## Result` section (P197) or result file
-  (owner, 2026-12-13, P165), but only from 24 hours old by its commit time: until then it only warns (owner, 2026-12-14),
-  printing the commit and the time it starts to stop, and the check still passes (P203). That stop goes to the owner too,
+  (owner, 2026-12-13, P165), but only from 24 hours old: until then it only warns (owner, 2026-12-14). The age is read from
+  its commit time, and the warning prints the commit and the time it starts to stop, and the check still passes (P203). That stop goes to the owner too,
   and the fix is to name the commit in the record's `## Result` (P197) (P165). Unpushed means on no remote; merge commits, commits made before 2026-12-13 10:15 +08:00 and commits
   touching only `.handoff/` or `design/` are not counted, and a repository with no remote, or with a remote never pushed to or fetched, is not checked (P165). A records commit carries only its own
   piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01); the
