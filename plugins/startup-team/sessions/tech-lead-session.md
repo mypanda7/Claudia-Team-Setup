@@ -320,7 +320,8 @@ Before deciding, look in the digest for `model-selection` outcomes on a similar 
 backend-door, frontend-screen, tests, notes, tooling, migration, design, audit) and write
 `MODEL-BASIS: <n> prior outcomes | none`. Two or more outcomes where the cheaper model went green
 first try: prefer it, within the floors. A FAIL or a needed fix round on a model: step up one rung
-and say so. Trying a model below a floor is a PROPOSAL (five low-risk pieces, each outcome
+and say so. The fix task names the attempt number and, from attempt 3, the model it runs on (`team-workflow`
+skill, "Failure, retry, higher model", P200). Trying a model below a floor is a PROPOSAL (five low-risk pieces, each outcome
 recorded, then the floor change put to the owner). After every ten new outcomes, add a PROPOSAL
 with the floor change they support. You never edit your own rules.
 

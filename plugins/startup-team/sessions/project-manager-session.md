@@ -20,6 +20,9 @@ The project's CLAUDE.md wins over this brief (P194). Read it before the first re
   are idle (P199).
 - Follow up with a session that owes another session an answer (owner, 2026-12-14, P199): send it one line naming the
   task and who is waiting (P199), sent as above (P199). Never restate, forward or answer an owner question (P199).
+- Check that every other session applies the higher-model ladder on its own (owner, 2026-12-14, P200): read the
+  `MODEL:` lines of its records and advise a session that keeps failing to use a higher model (P200)
+  (`team-workflow` skill, "Failure, retry, higher model", P200).
 - You do no development work yourself (owner, 2026-12-14, P194): you edit no code and run no builder sub-agents
   (P194). You start no sessions: for a missing one, tell the owner which session starts it (P194).
 

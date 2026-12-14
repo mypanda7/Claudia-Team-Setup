@@ -843,9 +843,26 @@ highest model (owner, 2026-12-12, P151).
   the record names each cycle's model, effort and error (P151).
 - A failed gateway launch follows the gateway rules first (a retry, another model); this ladder starts when
   those are used up (P151). Each role's own limits stay (P151).
+- Every session and agent applies this ladder and the redo of "Wrong answer, higher model" on its own, without
+  being told (owner, 2026-12-14, P200).
+- Attempts at one piece of work are counted (P200): the first run is attempt 1; its retry, or the first fix after
+  a QA or audit FAIL, is attempt 2 and may stay on the same model; attempt 3 and each later one run higher than the
+  failed attempt ran (P200). A QA or audit FAIL stays outside the failure cycle above (P151); this count is how a
+  piece that keeps failing goes up (P200). An owner's "wrong" follows P148, not this count, and its `MODEL:` line
+  names no attempt (P200).
+- The fix task written after a FAIL, or the brief of a rerun, names the attempt number and, from attempt 3, the
+  model it runs on (P200).
+- From attempt 2 the result says so on its `MODEL:` line: `MODEL: <model> (<Name> session), attempt <n> after
+  <model the failed attempt ran on>`, each model one of haiku, sonnet, opus, fable, with the effort after each
+  `fable`, such as `fable xhigh` (P200).
+- The records check stops (P200): an attempt 3 or later whose model is not higher on the ladder (on fable, not at
+  a higher effort); an attempt it cannot read; and a new `FIX` line with no attempt number above the count of `FIX`
+  lines in that result, so a second fix is attempt 3 or later.
 
 ## Rules every agent and sub-agent follows
 Every agent in `agents/` and every sub-agent it runs keeps these, beside its own file's rules:
+- Apply the higher-model ladder on your own, without being told (owner, 2026-12-14, P200); from attempt 2 your
+  result's `MODEL:` line says the attempt ("Failure, retry, higher model", P200).
 - On a failure: understand the error and retry; not resolved, go one model up for another cycle, then higher;
   last resort is more effort on the highest model (owner, 2026-12-12, P151). The ladder is haiku, sonnet, opus,
   fable (P151). Report FAILED with the error and what you tried when your own cycle does not resolve it; your
@@ -1155,6 +1172,8 @@ answers are never sent. Without that section nothing here changes.
   A "failed" line cites its ledger ids and the real try count, e.g. `GATEWAY: none: failed twice (2 tries:
   <id>, <id>)`; the check refuses an id missing from `.handoff/gateway/ledger.jsonl` or a count that
   does not match (owner). It refuses a result file with no MODEL line (owner, 2026-12-13, P187).
+  It also stops a repeat attempt that did not go up a model when it had to, or a new fix that does not say its
+  attempt ("Failure, retry, higher model", P200).
   It also refuses a result whose FILES line and COMMIT disagree, a MEMORY id
   not in the staged memory, a FIX with no `RE-TEST <commit>: PASS` in the QA record, and an OWNER quote
   missing from the turn's `answers.md` (owner), and `not delegable` on a result whose commits add rule

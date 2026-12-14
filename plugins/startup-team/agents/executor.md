@@ -108,7 +108,8 @@ brief names.
 
 ```
 PIECE: <id and name>
-MODEL: <the model that did the work> (<Name> session)
+MODEL: <the model that did the work> (<Name> session)<from attempt 2 add: , attempt <n> after <model the failed
+  attempt ran on>; a fix is attempt 2 or later; `team-workflow` skill, "Failure, retry, higher model" (P200)>
 COMMIT: <hash> <subject>
 FILES: <path — what changed>
 VERIFY: <command> -> <pass | fail + the failing lines>

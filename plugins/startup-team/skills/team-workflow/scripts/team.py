@@ -799,9 +799,29 @@ def onefile_selftest() -> None:
         stops(write(good + "MEMORY: M0002\n"), "MEMORY M0002")
         stops(write(head + na.replace("not applicable: rule text only", "two tests failed.")), "quotes no failing test")
         stops(write(head), "no RED WITHOUT FIX line")
-        fix = head + f'FIX: B1.\nRED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
+        fix = head.replace("x (Developer session)", "sonnet (Developer session), attempt 2 after sonnet") + \
+            f'FIX: B1.\nRED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
         stops(write(fix, brief=f"RE-TEST {sha}: PASS\n"), "has no RE-TEST")
         assert not write(fix, qa=f"RE-TEST {sha}: PASS\n"), ("P197: re-test in ## QA", commit_problems(r))
+        # P200: a repeat attempt says so on its MODEL line, and from attempt 3 it ran higher than the failed one
+        def ran(model: str, more: str = "") -> list:
+            return write(good.replace("x (Developer session)", model) + more)
+
+        for model, want in (("sonnet (Developer session), attempt 3 after sonnet", "did not go up"),
+                            ("sonnet (Developer session), attempt 3 after opus", "did not go up"),
+                            ("fable high (Developer session), attempt 4 after fable high", "did not go up"),
+                            ("fable (Developer session), attempt 4 after fable", "did not go up"),
+                            ("sonnet (Developer session), attempt 3", "cannot read the attempt"),
+                            ("x (Developer session), attempt 3 after sonnet", "on each side"),
+                            ("sonnet, advisor opus (Developer session), attempt 3 after sonnet", "on each side")):
+            stops(ran(model), want)
+        stops(ran("opus (Developer session)", "ATTEMPT: 3 after sonnet\n"), "on the MODEL line")
+        stops(write(fix.replace(", attempt 2 after sonnet", ""), qa=f"RE-TEST {sha}: PASS\n"), "needs attempt 2")
+        stops(write(fix + "FIX: B2.\n", qa=f"RE-TEST {sha}: PASS\n"), "needs attempt 3")
+        for model in ("claude-opus-5 (Developer session), attempt 3 after claude-sonnet-5-5.",
+                      "sonnet (Developer session), attempt 2 after sonnet",
+                      "fable xhigh (Developer session), attempt 4 after fable high"):
+            assert not ran(model), ("P200: passes", model, commit_problems(r))
         said = 'OWNER ANSWERS: "Use red now."\n'
         stops(write(good + said, brief=said), "owner answer not in")
         assert not write(good + said, words='- "Use red now."\n'), ("P197: ## Owner words", commit_problems(r))
@@ -826,6 +846,11 @@ def onefile_selftest() -> None:
         rec.write_text(RECORD_SKELETON, encoding="utf-8")
         g("add", "-f", n)
         assert not [x for x in commit_problems(r) if n in x], ("P197: a new record", commit_problems(r))
+        # P200: a FIX record already committed with no attempt on its MODEL line stays valid
+        write(fix.replace(", attempt 2 after sonnet", ""), qa=f"RE-TEST {sha}: PASS\n")
+        g("commit", "-qm", "old record", env=env)
+        got = write(fix.replace(", attempt 2 after sonnet", ""), qa=f"RE-TEST {sha}: PASS\nmore\n")
+        assert not any("attempt" in x for x in got), ("P200: an old record", got)
         # a QA section that cites an uncommitted browser pass (P197)
         (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\n", encoding="utf-8")
         stops(write(good, qa="See browser-pass.md.\n"), "which has uncommitted changes")
@@ -1604,6 +1629,47 @@ def screenshot_selftest() -> None:
         assert len(screenshot_problems(diff(f"SCREENSHOTS: {bad}"))) == 1, bad
 
 
+# P200: the ladder of P151, and the one form a repeat attempt takes, on its MODEL line
+LADDER = ("haiku", "sonnet", "opus", "fable")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+ATTEMPT_LINE = re.compile(r"(?m)^\W*MODEL\**\s*:(.*?)\b((?i:attempt)\b.*?)\s*$")
+ATTEMPT_FORM = "MODEL: <model> (<Name> session), attempt <n> after <model the failed attempt ran on>"
+
+
+def rank(s: str):
+    """(rung, effort) of the one ladder model `s` names, effort -1 where unnamed; None for no model or two."""
+    words = re.findall(r"[a-z]+", s.lower())
+    rungs = {LADDER.index(w) for w in words if w in LADDER}
+    if len(rungs) != 1:
+        return None
+    return rungs.pop(), max((EFFORTS.index(w) for w in words if w in EFFORTS), default=-1)
+
+
+def attempt_problems(text: str, before: str, n: str) -> list:
+    """P200: from attempt 3 the model is higher than the failed one (P151; on fable, more effort), and a FIX line
+    that is new since `before`, the text at HEAD, needs an attempt number above the count of FIX lines. Records
+    with no new FIX line and no attempt are not judged."""
+    out, numbers = [], []
+    if re.search(r"(?mi)^\W*ATTEMPT\**\s*:", text):
+        out.append(f"the attempt goes on the MODEL line in {n}: {ATTEMPT_FORM}")
+    for model, said in ATTEMPT_LINE.findall(text):
+        m = re.fullmatch(r"attempt (\d+) after ([^;()]+)", said.rstrip("."), re.I)
+        if not m:
+            out.append(f"cannot read the attempt in {n}: {said[:40]}; write {ATTEMPT_FORM}")
+            continue
+        numbers.append(int(m[1]))
+        now, was = rank(model), rank(m[2])
+        if not now or not was:
+            out.append(f"name one of {', '.join(LADDER)} on each side of the attempt in {n}: {said[:40]}")
+        elif int(m[1]) >= 3 and not (now[0] > was[0] or now[0] == was[0] == 3 and -1 < was[1] < now[1]):
+            out.append(f"the model did not go up in {n}: attempt {m[1]} after {m[2][:30]} runs one rung higher, "
+                       f"on fable with more effort, both named (P151)")
+    fixes = len(re.findall(r"(?m)^FIX\b", text))
+    if fixes > len(re.findall(r"(?m)^FIX\b", before)) and max(numbers, default=0) <= fixes:
+        out.append(f"a new FIX line in {n} needs attempt {fixes + 1} or later on a MODEL line: {ATTEMPT_FORM}")
+    return out
+
+
 def record_problems(r: Path, names: list) -> list:
     """Checks on staged result files (owner, 2026-11-27): FILES vs the commit, MEMORY ids committed,
     a FIX re-tested by QA, quoted owner answers on record."""
@@ -1629,6 +1695,8 @@ def record_problems(r: Path, names: list) -> list:
         # P187: a result file with no MODEL line is refused (owner, 2026-12-13).
         if not re.search(r"(?m)^MODEL:[ \t]*\S", text):
             out.append(f"{n} has no MODEL line: add MODEL: <the model that did the work> (<Name> session)")
+        old = run_git(r, "show", f"HEAD:{n}", check=False)
+        out += attempt_problems(text, sections(old)["Result"] if record else old, n)
         out += files_problems(r, text, n)
         out += prose_problems(r, text, n)
         out += late_problems(r, text, n)
