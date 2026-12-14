@@ -106,7 +106,9 @@ style or the plan.
    set but leaves the change out is a BUG.
    A re-test after a fix writes `RE-TEST <commit>: PASS | FAIL` under `## QA` of the record (P197), naming that fix
    commit (owner). Each re-test starts under its own `### Re-test at <commit>` heading with its own `QA: PASS | FAIL`
-   line (P204).
+   line, one per run, above its `RE-TEST` lines (P204). The records check counts a failed run by that `QA: FAIL` line
+   alone and stops a `RE-TEST <commit>: FAIL` line added with no new `QA: FAIL` line, so a failed `RE-TEST` line never
+   stands alone; the last verdict line of a failed run is a FAIL, as a PASS line last reads as a passing run (P204).
    For a built check with a keyword exemption, QA tries the LIMITS phrase and other negated or
    off-topic phrases against the check, and files any that passes something the RULE excludes as a
    BUG, never as a note for the auditor (owner).

@@ -874,12 +874,13 @@ highest model (owner, 2026-12-12, P151).
   `fable`, such as `fable xhigh` (P200).
 - The records check stops (P200): an attempt 3 or later whose model is not higher on the ladder (on fable, not at
   a higher effort); an attempt it cannot read; and a result whose attempt numbers are lower than QA's verdict lines
-  show. It counts one failed round per QA run, not per verdict line (owner, 2026-12-14). A run is a `QA:` line with
-  the `RE-TEST` lines in its first lines, before a list item or an upper-case field such as `CASES:`, or `RE-TEST`
-  lines in a row; any other verdict line, a heading or a bold line starts a new run. While the committed lines stay
-  the first lines of the staged section (trailing spaces aside), a verdict line added below them never joins a run in
-  them; after an edit above, the other rules decide alone. A doubtful shape counts more (P204). A run fails on its
-  `QA: FAIL` verdict or, with no `QA:` line, when a `RE-TEST` line fails (P204). After the second failed run the next attempt is 3 or later (P204).
+  show. It counts one failed round per QA run, not per verdict line (owner, 2026-12-14). A failed run is a `QA: FAIL`
+  line under `## QA`: `RE-TEST` lines add nothing, but a section with no `QA:` line and a failed `RE-TEST` line is
+  one failed run, and a last verdict line that is a PASS, of either kind, adds the attempt it judged (P204). So that
+  no failed run hides under an earlier `QA:` line, the check stops a records commit that adds a `RE-TEST <commit>:
+  FAIL` line to `## QA` without adding a `QA: FAIL` line (P204). When the last committed verdict line is a FAIL, a
+  new id on a COMMIT or FIX line is the next attempt, whatever the same commit adds to `## QA` (P204). The old
+  two-file `qa-<piece>.md` keeps the count of every FAIL line (P204). After the second failed run the next attempt is 3 or later (P204).
 
 ## Rules every agent and sub-agent follows
 Every agent in `agents/` and every sub-agent it runs keeps these, beside its own file's rules:
