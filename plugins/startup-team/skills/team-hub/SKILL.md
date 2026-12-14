@@ -9,11 +9,19 @@ disable-model-invocation: true
 `scripts/hub.py` (Python 3.9+, standard library only) serves a local page on 127.0.0.1, guarded by a random key that
 changes on every start, with the team's sessions and their status and a task board; a chat shows only when the project
 has built its own chat page for the hub (P202). `ask` queues one question for the owner from stdin, one open question
-per session (exit 0 queued, 1 not queued, 3 another of yours is still open, 4 the text holds a secret or personal
-data) (P202). On exit 1, for example when the hub is not running or has no chat page, ask the question in your own
-session instead (P202). On exit 4 (an email, a key or a sign-in link) nothing was sent: remove it and ask again
-(P202). `note <n>` adds one line from stdin to card n's updates, and exits 4 for the same reason (P202). `wait` and
-`reply` are the session's hooks: wait for a message, send the turn's answer back (P202). `wait --no-retry` tries once
-and exits 0 at once when the hub cannot be reached; without it, a wait that has not yet reached the hub retries for up
-to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself asks through the hub; a
-sub-agent returns its question to the session that ran it (P202). Never print or paste the hub key (P202).
+per session (exit 0 queued, 1 not queued, 3 another of yours is still open, 4 the text holds an email address or one
+of the secret shapes the check knows) (P202). Those known shapes include an email address, a sign-in link or hub link
+carrying a key, a value given to a name that holds secret, password, token or key, a long random key (24 characters or
+more; all hex only when longer than 40), and any run of 24 or more letters, digits, + / _ or - written straight after
+an equals sign (P202). The check is a safety net and not a guarantee: a phone number, a bare 32 or 40 character hex
+value, or a hand-made key built from ordinary words passes, so the writer must still leave secrets out (P202). A long
+name in the path of a file or folder that exists inside the project, written from the project's root, is not taken for
+a key even when it looks random; a path with a space in it, or of a file that does not exist yet, may still be refused
+(P202). On exit 1, for example when the hub is not running or has no chat page, ask the question in your own session
+instead (P202). On exit 4 nothing was sent: remove it and ask again (P202). `note <n>` adds one line from stdin to
+card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are the session's hooks: wait for a
+message, send the turn's answer back, with each of those known shapes shown as [hidden] in it (P202).
+`wait --no-retry` tries once and exits 0 at once when the hub cannot be reached; without it, a wait that has not yet reached
+the hub retries for up to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself asks
+through the hub; a sub-agent returns its question to the session that ran it (P202). Never print or paste the hub key
+(P202).

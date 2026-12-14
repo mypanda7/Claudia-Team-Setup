@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Team Hub: a small local web page that lists a team's sessions with their status.
 
-Python 3.9+, standard library only, plus the secret shapes of the plugin's own team-workflow/scripts/gateway.py
-(loaded by `ask`, `note` and `reply` only). One hub per project, bound to 127.0.0.1 and guarded by a random key.
+Python 3.9+, standard library only, plus the secret shapes of the plugin's own team-workflow/scripts/gateway.py (P202)
+(loaded by `ask`, `note` and `reply` only). One hub per project, bound to 127.0.0.1 and guarded by a random key (P202).
 The rows come from <project>/.handoff/team-sessions.json; the status comes from `claude agents --json`.
 The hub writes only attached files (below), its own task list, its own state file (port and key) in its state folder (default
 ~/.claude/team-hub) and, on a card move, one appended marker in the Stage cell of the project's task board; a session's card note goes to
@@ -23,15 +23,16 @@ Subcommands:
   ensure   [--project P] [--state-dir D]   start the hub hidden when a team exists and none runs (prints nothing)
   open     [--project P] [--state-dir D]   ensure, then open the page in the browser
   serve    --project P [--claude EXE] [--state-dir D]
-  wait     [--project P] [--state-dir D] [--no-retry]
-                                           session hook: wait for a message; exit 2 with it on stderr, else exit 0.
-                                           Retries for the hub up to an hour; --no-retry: none, exit 0 at once
-  reply    [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one,
-                                           each secret, email or sign-in link in it shown as [hidden]
+  wait     [--project P] [--state-dir D] [--no-retry]   (P202)
+                                           session hook: wait for a message; exit 2 with it on stderr, else exit 0 (P202).
+                                           Retries for the hub up to an hour; --no-retry: none, exit 0 at once (P202)
+  reply    [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
+                                           with each email and each secret shape the check knows shown as [hidden] (P202)
   note <n> [--project P] [--state-dir D]   add one line (stdin) to card n's updates
   ask      [--project P] [--state-dir D]   run by a session: queue the question on stdin for the owner
                                            (exit 0 queued, 1 not queued, 3 another question of yours is open)
-                                           ask and note: exit 4, nothing sent, when the text holds a secret or email
+                                           ask and note: exit 4, nothing sent, when the text holds an email or a (P202)
+                                           secret shape the check knows; it is a safety net, other shapes pass (P202)
   selftest                                 prints "hub selftest ok"
 """
 import argparse
@@ -103,16 +104,17 @@ SENT_IDS = 500  # sends remembered by the page's clientId, so a retry is not a s
 NOTE_MAXT, NOTE_PER_MIN, NOTE_SHOWN = 300, 30, 100  # a card update; shortcut: older ones stay in the file only
 # WAITER_TTL outlives one 25 s poll; REPLY_GRACE is the reply hook's own 10 s limit
 WAIT_HOLD, WAIT_MAX, WAITER_TTL, REPLY_GRACE, MAXWAIT = 25, 86400, 35, 10, 32
-WAIT_FIRST = 3600  # a waiter that never reached the hub stops retrying after an hour
-GATEWAY_PY = os.path.join(HERE, "..", "..", "team-workflow", "scripts", "gateway.py")  # its SECRET_SHAPES and EMAIL
-# a sign-in or hub address: a key-like parameter in the query or the fragment (the hub's own is /#k=...&p=...)
+WAIT_FIRST = 3600  # a waiter that never reached the hub stops retrying after an hour (P202)
+GATEWAY_PY = os.path.join(HERE, "..", "..", "team-workflow", "scripts", "gateway.py")  # its SECRET_SHAPES and EMAIL (P202)
+# a sign-in or hub address: a key-like parameter in the query or the fragment (the hub's own is /#k=...&p=...) (P202)
 LINK_KEY = re.compile(r"[?&#](?:token|code|key|sig|k|p)=[^\s&#]+", re.I)
-# a run of 24+ base64 or URL-safe characters: a key unless plain_run() reads it as names and ids
-KEY_RUN = re.compile(r"(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_-]{24,}=*(?![A-Za-z0-9+/_=-])")
-# one part of a name between + / _ -: a word, camelCase words, ALLCAPS, a number, or such with a number (ROW12, C4b)
+# a run of 24+ base64 or URL-safe characters, also straight after an equals sign: a key unless key_run() lets it pass (P202)
+KEY_RUN = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}=*(?![A-Za-z0-9+/_-])")
+# one part of a name between + / _ -: a word, camelCase words, ALLCAPS, a number, or such with a number (TAB12, A1b) (P202)
 NAME_PART = re.compile(r"[A-Z]+[0-9]*[a-z]?|[A-Z]?[a-z]+(?:[A-Z][a-z]{2,})*[0-9]*[a-z]?|[0-9]+")
-HEX_PART, HEX_MAX = re.compile(r"[0-9a-f]+"), 40  # ids: a commit (40) or a UUID (32); token_hex(32) is 64
-_SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded
+HEX_PART, HEX_MAX = re.compile(r"[0-9a-f]+"), 40  # ids: a commit (40) or a UUID (32); token_hex(32) is 64 (P202)
+PATH_CHAR = re.compile(r"[\w.:/\\+-]")  # what a path is written with (P202)
+_SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded (P202)
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
 POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
          "/api/chat/reply", "/api/chat/file", "/api/chat/ask", "/api/chat/drop", "/api/chat/read",
@@ -1250,31 +1252,31 @@ class ChatStore:
 
 
 def reply_text(s, hide=None):
-    """A session's answer as shown: no control characters, then `hide` (before the cut), at most MAXREPLY."""
+    """A session's answer as shown: no control characters, then `hide` (before the cut), at most MAXREPLY (P202)."""
     t = BADCTL.sub("", s.replace("\r\n", "\n").replace("\r", "\n")).encode("utf-8", "replace").decode("utf-8")
     return _cut((hide or str)(t.strip()), MAXREPLY)
 
 
 def secret_shapes():
-    """gateway.py's secret shapes and EMAIL plus the hub's link and key-run shapes; None when gateway.py cannot be loaded."""
+    """gateway.py's secret shapes and EMAIL plus the hub's link and key-run shapes; None when gateway.py cannot be loaded (P202)."""
     if not _SHAPES:
         try:
             import importlib.util
             spec = importlib.util.spec_from_file_location("team_gateway", GATEWAY_PY)
             g = importlib.util.module_from_spec(spec)
-            was, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ beside gateway.py
+            was, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ beside gateway.py (P202)
             try:
                 spec.loader.exec_module(g)
             finally:
                 sys.dont_write_bytecode = was
             _SHAPES.append([s for _, s in g.SECRET_SHAPES] + [g.EMAIL, LINK_KEY, KEY_RUN])
         except Exception:
-            return None  # not cached: a later call tries again
+            return None  # not cached: a later call tries again (P202)
     return _SHAPES[0]
 
 
 def plain_run(run):
-    """True when a KEY_RUN match is a path, file name or id: every part a NAME_PART or hex, HEX_MAX hex at most."""
+    """True when a KEY_RUN match reads as names and ids: every part a NAME_PART or hex, HEX_MAX hex at most (P202)."""
     hexed = 0
     for part in re.split(r"[+/_-]", run.rstrip("=")):
         if part and not NAME_PART.fullmatch(part):
@@ -1284,13 +1286,35 @@ def plain_run(run):
     return hexed <= HEX_MAX
 
 
-def hide_secrets(text):
-    """The text with each secret, email or sign-in link as [hidden], overlaps merged; None when the shapes are missing."""
+def on_disk(text, a, b, project):
+    """True when text[a:b] lies in the written path of a file or folder that exists inside the project (P202)."""
+    if not project:
+        return False
+    while a and PATH_CHAR.match(text[a - 1]):
+        a -= 1
+    while b < len(text) and PATH_CHAR.match(text[b]):
+        b += 1
+    root = os.path.normcase(os.path.abspath(project))
+    full = os.path.normcase(os.path.normpath(os.path.join(root, re.sub(r"(?::\d+)?[.,:;]*$", "", text[a:b]))))
+    # the prefix test comes before any look at the disk, so a network or outside path is never touched (P202)
+    return full.startswith(root + os.sep) and (os.path.isfile(full) or os.path.isdir(full))
+
+
+def key_run(text, m, project):
+    """True when a KEY_RUN match is taken for a key: no existing project path, and a value after = or no plain_run (P202)."""
+    if on_disk(text, m.start(), m.end(), project):
+        return False
+    return text[m.start() - 1:m.start()] == "=" or not plain_run(m.group())
+
+
+def hide_secrets(text, project=None):
+    """The text with each email and each secret shape the check knows as [hidden], overlaps merged; None when the shapes (P202)
+    are missing. A safety net: a phone number, a bare 32 or 40 hex value or a key made of words is not hidden (P202)."""
     shapes = secret_shapes()
     if shapes is None:
         return None
     spans = sorted((m.start(), m.end()) for s in shapes for m in s.finditer(text)
-                   if m.end() > m.start() and (s is not KEY_RUN or not plain_run(m.group())))
+                   if m.end() > m.start() and (s is not KEY_RUN or key_run(text, m, project)))
     out, at = [], 0
     for a, b in spans:
         if a < at:
@@ -1350,8 +1374,8 @@ def hook_session(data, host, project):
 
 
 def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=True, first=WAIT_FIRST):
-    """(exit code, stderr text). Retries only until the hub first proves itself, for at most `first` seconds and never
-    without `retry`; after that any change ends it quietly."""
+    """(exit code, stderr text). Retries only until the hub first proves itself, for at most `first` seconds and never (P202)
+    without `retry`; after that any change ends it quietly (P202)."""
     sid = hook_session(data, host, project)
     if not sid:
         return 0, ""
@@ -1383,7 +1407,7 @@ def reply_hook(data, host, project, state_dir):
     """Send the turn's last message, but only after the proven hub said this session owes an answer."""
     sid, text = hook_session(data, host, project), data.get("last_assistant_message")
     st = sid and isinstance(text, str) and _read_state(state_file(state_dir, project))
-    if not st or secret_shapes() is None:  # no shapes: nothing is sent
+    if not st or secret_shapes() is None:  # no shapes: nothing is sent (P202)
         return
 
     def call(op):
@@ -1395,15 +1419,15 @@ def reply_hook(data, host, project, state_dir):
 
     op = {"sid": sid, "host": host}
     if call(op).get("awaited"):
-        call(dict(op, text=reply_text(text, hide_secrets)))
+        call(dict(op, text=reply_text(text, lambda t: hide_secrets(t, project))))
 
 
 def ask_hub(text, sid, host, project, state_dir):
     """(exit code, the one line printed). The hub proves itself before the question is sent; the key never is."""
-    clean = hide_secrets(text)
+    clean = hide_secrets(text, project)
     if clean is None:
         return 1, "NOT queued: the question could not be checked. Ask it here."
-    if clean != text:  # never echo the match
+    if clean != text:  # never echo the match (P202)
         return 4, "NOT queued: remove the secret or personal data"
     st = _read_state(state_file(state_dir, project))
     if not (st and health(st["port"], st["key"], project)):
@@ -1430,7 +1454,7 @@ def ask_hub(text, sid, host, project, state_dir):
 
 def note_hub(n, text, sid, host, project, state_dir):
     """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent."""
-    clean = hide_secrets(text)
+    clean = hide_secrets(text, project)
     if clean is None:
         return 1, "NOT posted: the update could not be checked"
     if clean != text:
@@ -3279,7 +3303,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
     assert hub.chat.claim("tech-lead", "a" * 32, True)[1]["text"] == "third"
     assert not hub.chat.awaited("tech-lead", "s-dev")
 
-    # the answer: secrets, emails and sign-in links hidden before the cut, plain ids kept; no shapes, nothing is sent
+    # the answer: emails and the known secret shapes hidden before the cut, plain ids kept; no shapes, nothing is sent (P202)
     bad, fine = secret_samples()
     hub.chat = ChatStore(lambda: now[0])
     say("check")
@@ -3289,7 +3313,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
     key = "Hb7_" + "kQ2x" * 10
     say("long")
     assert wait()[0] == 2
-    answer(dict(stop, last_assistant_message="x" * (MAXREPLY - 25) + " " + key))  # the cut would keep 23 of its characters
+    answer(dict(stop, last_assistant_message="x" * (MAXREPLY - 25) + " " + key))  # the cut would keep 23 of its characters (P202)
     assert conv()[-1]["text"].endswith(" [hidden]") and key[:8] not in conv()[-1]["text"], "a secret was cut, not hidden"
     say("again")
     assert wait()[0] == 2
@@ -3479,7 +3503,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
     assert wait_hook(stop, lead, proj, os.path.join(tmp, "no-state"), pause=0.02, limit=0.1) == (0, "")
     assert not os.path.exists(os.path.join(tmp, "no-state")), "a hook created a state folder"
 
-    # a hub that never answers: an hour of retries at most, and none with --no-retry
+    # a hub that never answers: an hour of retries at most, and none with --no-retry (P202)
     began = time.monotonic()
     assert wait_hook(stop, lead, proj, os.path.join(tmp, "no-state"), pause=0.02, limit=20, first=0.1) == (0, "")
     assert time.monotonic() - began < 2, "the first-contact limit did not end the retries"
@@ -3508,33 +3532,44 @@ def delivery_selftest(hub, port, req, proj, tmp):
 
 
 def secret_samples():
-    """([(must be hidden, as shown)], must pass): made-up values, built here so this file holds no secret-shaped line."""
+    """([(must be hidden, as shown)], must pass): made-up values, built here so this file holds no secret-shaped line (P202)."""
     hx = "ab12" * 10
     key = "Hb7_" + "kQ2x" * 10
     bad = [("ann.lee" + "@" + "example.test", "[hidden]"), ("=".join(("SECRET_KEY", "x")), "[hidden]"),
            ("http://localhost:3000/api/auth/email/verify?" + "token=" + hx, "http://localhost:3000/api/auth/email/verify[hidden]"),
            ("http://127.0.0.1:41234/#" + "k=" + key + "&" + "p=" + "cd34" * 8, "http://127.0.0.1:41234/[hidden][hidden]"),
-           ("/sign-in?" + "code=" + "Zz9" * 9, "/sign-in[hidden]"), (key, "[hidden]")]
+           ("/sign-in?" + "code=" + "Zz9" * 9, "/sign-in[hidden]"), (key, "[hidden]"),
+           ("auth=" + key, "auth=[hidden]"), ("session=" + key, "session=[hidden]"), ("sid=" + hx + "cd34" * 6, "sid=[hidden]"),
+           ("k=" + key, "k=[hidden]"), ("p=" + "cd34" * 8, "p=[hidden]"),
+           ("up/" + key + "=/x", "[hidden]=/x")]
     fine = ["commit " + hx, "short 1a2b3c4", "session 0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b",
             "host local_0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b", "folder .handoff/20260101-120000-some-long-piece-name",
-            "read .handoff/20260101-120000-some-piece/record-C4b.md", "see xx-built-ROW123-4-56.md and qa-ROW412.md",
-            ".handoff/20260101-120000-other-piece/result-some-app-P1-P2.md", "probe-some-qa408b.mts",
+            "read .handoff/20260101-120000-some-piece/notes-A1b.md", "see xx-built-TAB123-4-56.md and zz-TAB412.md",
+            ".handoff/20260101-120000-other-piece/result-some-app-P1-P2.md", "sample-some-zz408b.mts",
             "src/components/RoomHeaderBar.tsx", "handleNotificationPermissionChange", "plugins/x-y/skills/z/scripts/hub.py"]
     return bad, fine
 
 
 def generated_secrets(n):
-    """n fresh values of each kind the hub must hide: its key's shape, 32 random bytes as URL-safe or hex, sign-in links."""
-    for _ in range(n):
-        yield secrets.token_urlsafe(32)  # the hub key
-        yield secrets.token_urlsafe(24)  # 32 characters
-        yield secrets.token_hex(32)
-        yield "http://localhost:3000/api/auth/email/verify?" + "token=" + secrets.token_urlsafe(32)
-        yield "http://127.0.0.1:41234/#" + "k=" + secrets.token_urlsafe(32) + "&" + "p=" + secrets.token_hex(16)
+    """(text, the fresh value in it) for n rounds of each kind the hub must hide: its key's shape and 32 random bytes as (P202)
+    URL-safe or hex, each written bare, after = or a colon, in backticks or inside a path; then sign-in links (P202)."""
+    around = ("%s", "auth=%s", "sid=%s", "sid: %s", "x:%s", "`%s`", ".handoff/20260101-120000-some-piece/%s/notes.md",
+              "docs/%s.md")
+    for i in range(n):
+        for j, v in enumerate((secrets.token_urlsafe(32),  # the hub key (P202)
+                               secrets.token_urlsafe(24),  # 32 characters (P202)
+                               secrets.token_hex(32))):
+            yield around[(i + j) % len(around)] % v, v
+        v = secrets.token_urlsafe(32)
+        yield "http://localhost:3000/api/auth/email/verify?" + "token=" + v, v
+        v = secrets.token_hex(16)
+        yield "http://127.0.0.1:41234/#" + "k=" + secrets.token_urlsafe(32) + "&" + "p=" + v, v
+        yield "p=" + v, v
 
 
 def secret_selftest(proj, tmp):
-    """ask and note: a secret or email is refused (exit 4) before anything is sent; plain ids pass; no shapes, no send."""
+    """ask and note: an email or a known secret shape is refused (exit 4) before anything is sent; plain ids pass; no (P202)
+    shapes, no send (P202)."""
     bad, fine = secret_samples()
     uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
     nowhere = os.path.join(tmp, "secret-none")
@@ -3542,15 +3577,30 @@ def secret_selftest(proj, tmp):
         assert ask_hub("Go? " + t, "s-lead", uid(2), proj, nowhere) == (4, "NOT queued: remove the secret or personal data"), shown
         assert note_hub("1", "done " + t, "s-lead", uid(2), proj, nowhere)[0] == 4, shown
         assert hide_secrets("a %s b" % t) == "a %s b" % shown, shown
-    for t in fine:  # past the check: only the missing hub stops it
+    for t in fine:  # past the check: only the missing hub stops it (P202)
         assert ask_hub("Go? " + t, "s-lead", uid(2), proj, nowhere) == (1, "NOT queued: Team Hub is not running. Ask the question here."), t
         assert note_hub("1", "done " + t, "s-lead", uid(2), proj, nowhere)[0] == 1 and hide_secrets(t) == t, t
-    missed = [0, 0, 0]  # counts only: a value is never printed
-    for t in generated_secrets(1000):
-        missed[0] += "[hidden]" not in hide_secrets("a %s b" % t) or t[-12:] in hide_secrets("a %s b" % t)
+    missed = [0, 0, 0]  # counts only: a value is never printed (P202)
+    for t, v in generated_secrets(1000):
+        missed[0] += "[hidden]" not in hide_secrets("a %s b" % t, proj) or v[-12:] in hide_secrets("a %s b" % t, proj)
         missed[1] += ask_hub("Go? " + t, "s-lead", uid(2), proj, nowhere)[0] != 4
         missed[2] += note_hub("1", "done " + t, "s-lead", uid(2), proj, nowhere)[0] != 4
-    assert missed == [0, 0, 0], "of 5000 generated secrets, not masked / ask passed / note passed: %s" % missed
+    assert missed == [0, 0, 0], "of 6000 generated secrets, not masked / ask passed / note passed: %s" % missed
+    # a made-up name no rule reads as plain passes only as the path of a file that exists inside the project (P202)
+    odd = "up/" + "3wYx" * 6 + ".jpg"
+    for t in (odd, "see %s:12." % odd, "out=" + odd):
+        assert "[hidden]" in hide_secrets(t, proj) and ask_hub(t, "s-lead", uid(2), proj, nowhere)[0] == 4, "a made-up name passed"
+    os.makedirs(os.path.join(proj, "up"))
+    with open(os.path.join(proj, odd), "wb"):
+        pass
+    for t in (odd, "see %s:12." % odd, "out=" + odd):
+        assert hide_secrets(t, proj) == t and ask_hub(t, "s-lead", uid(2), proj, nowhere)[0] == 1, "an existing file's path was refused"
+        assert note_hub("1", t, "s-lead", uid(2), proj, nowhere)[0] == 1, "an existing file's path was refused"
+    for t in (odd.replace("up/", "down/"), "up/../../" + odd, "//127.0.0.1/" + odd, odd + "x", "3wYx" * 6):
+        assert "[hidden]" in hide_secrets(t, proj), "a path that is no existing project file passed"
+    assert "[hidden]" in hide_secrets(odd) and "[hidden]" in hide_secrets(odd, tmp), "a path passed outside its project"
+    os.remove(os.path.join(proj, odd))
+    os.rmdir(os.path.join(proj, "up"))
     was = globals()["GATEWAY_PY"]
     globals()["GATEWAY_PY"] = os.path.join(tmp, "no-gateway.py")
     _SHAPES.clear()
@@ -3714,7 +3764,7 @@ def main():
         p.add_argument("--project")
         p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
         if name == "wait":
-            p.add_argument("--no-retry", action="store_true")  # the Stop hook's: no hub, no proof -> exit 0 at once
+            p.add_argument("--no-retry", action="store_true")  # the Stop hook's: no hub, no proof -> exit 0 at once (P202)
     p = sub.add_parser("ask")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
