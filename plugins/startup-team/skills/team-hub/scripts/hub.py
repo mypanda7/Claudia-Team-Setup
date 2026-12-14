@@ -12,7 +12,7 @@ It never starts a session; a chat message reaches one only when that session's o
 A built page is served only from <state-dir>/<first 16 hex of sha(project)>-ui/ (hub.html and assets/), and only when
 that folder is outside the project and nothing on the way to the file is a link. Otherwise the built-in index.html.
 Chat (memory, but for what is waiting and for attached files): the page pairs once with a single-use code and (P202)
-then signs its requests. A signed message goes to the session bound to its row, and only that session's direct answer to it comes back.
+then signs its requests. A signed message goes to the session bound to its row, and only that session's direct answer to it comes back. (P202)
 A session can also queue a question for the owner (`ask`), only while a built page is served (the built-in one has no chat (P202)
 view). One shows at a time, across all sessions; the owner's signed (P202)
 message naming it is the answer, held up to a day.
@@ -1763,7 +1763,8 @@ WAIT_ALREADY = (1, "Team Hub listener already running for this session: do not s
 WAIT_FAILS = 7  # failures in a row that end a wait: six pauses of 10 s, about a minute (P202)
 
 
-def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=True, first=WAIT_FIRST):
+def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=True, first=WAIT_FIRST,
+              ttl=WAITER_TTL + 5):
     """(exit code, stderr text). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
     seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
     Without `retry` it tries once, and every end without a message is silent, exit 0: the Stop hook runs it each (P202)
@@ -1774,6 +1775,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
     waiter, run, end = secrets.token_hex(16), None, time.monotonic() + limit
     reach = time.monotonic() + (min(first, limit) if retry else 0)
     fails, why = 0, None  # why: a fixed word for the last failure, never the key or a message (P202)
+    held = None  # when a row held by this session's other waiter counts as a live listener (P202)
     while time.monotonic() < end:
         st = _read_state(state_file(state_dir, project))  # never load_state: a hook creates nothing
         try:
@@ -1793,11 +1795,12 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
         else:
             why = "unproven answer"
         if got and got[0] == 200:
-            if run not in (None, got[1]["run"]):
+            m = got[1]["message"]
+            if run not in (None, got[1]["run"]) and not m:
                 why = "run changed"
                 break
-            fails, why, run, m = 0, None, got[1]["run"], got[1]["message"]
-            if m:
+            fails, why, run = 0, None, got[1]["run"]
+            if m:  # also from a restarted hub: it marked the message sent, so dropping it here would lose it (P202)
                 return 2, frame(m["id"], m["text"], paths=m.get("files") or (), ask=m.get("ask"),
                               window=m.get("window"), push=m.get("push") is True, restored=m.get("restored"),
                               lost=m.get("lostFile"))
@@ -1806,9 +1809,15 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
             name = str(got[1].get("error"))
             why = "HTTP %d %s" % (got[0], name if re.fullmatch("[a-z_]{1,30}", name) else "")
             if got[0] == 409 and name == "listening":  # this session's other waiter holds the row (P202)
-                if run is None and retry:
-                    return WAIT_ALREADY  # never listened itself; one that did and then lost the row says it ended (P202)
-                break
+                if run is not None or not retry:
+                    break  # it was listening and lost the row: it says it ended; --no-retry ends at once, silent (P202)
+                # a waiter that just ended or was killed still holds the row for WAITER_TTL (its last poll may even (P202)
+                # have been answered by a restarted hub): only one still there after that is a live listener (P202)
+                held = held or time.monotonic() + ttl
+                if time.monotonic() >= held:
+                    return WAIT_ALREADY
+                time.sleep(pause)
+                continue
         fails += 1
         if fails >= WAIT_FAILS or not retry:
             break
@@ -3821,7 +3830,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
     state = lambda p: write_state(state_file(sd, proj), {"project": norm(proj), "port": p, "key": hub.key})
     state(port)
     stop = {"session_id": "s-lead", "cwd": proj, "last_assistant_message": "the answer \U0001F43C\r\nline\x00"}
-    wait = lambda data=stop, host=lead, limit=0.4: wait_hook(data, host, proj, sd, pause=0.02, limit=limit)
+    wait = lambda data=stop, host=lead, limit=0.4, ttl=0.1: wait_hook(data, host, proj, sd, pause=0.02, limit=limit, ttl=ttl)
     say = lambda t, row="tech-lead", p=None: hub.chat.send(row, t, {row}, p)[1]["msg"]
     conv = lambda row="tech-lead": hub.chat.view(None)[1]["convs"].get(row, [])
     answer = lambda data=stop, host=lead: reply_hook(data, host, proj, sd)
@@ -3850,6 +3859,16 @@ def delivery_selftest(hub, port, req, proj, tmp):
     assert wait()[0] == 2, "an idle session got nothing"
     hub.chat = ChatStore(lambda: now[0])
 
+    # a waiter that died (or ended on a restarted hub) holds the row for WAITER_TTL: the next wait gets in after it (P202)
+    assert hub.chat.listen("tech-lead", "s-lead", "e" * 32, {"s-lead"})
+    after = say("after a dead one")
+    lapse = threading.Timer(0.3, lambda: now.__setitem__(0, now[0] + WAITER_TTL + 1))
+    lapse.start()
+    got = wait(limit=10, ttl=10)
+    lapse.join()
+    assert got[0] == 2 and after["id"] in got[1], ("a dead waiter's hold turned the next wait away", got)
+    hub.chat = ChatStore(lambda: now[0])
+
     # nothing queued: nothing to say; then a waiter that is already listening gets the message, once
     assert wait(limit=0.1) == WAIT_ENDED
     hub.chat.waiters.clear()
@@ -3861,7 +3880,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
             break
         time.sleep(0.01)
     assert not hub.chat.listen("tech-lead", "s-lead", "f" * 32, {"s-lead"}), "a second live waiter was let in"
-    assert wait(limit=5) == WAIT_ALREADY  # the hook of that second waiter ends at once (P202)
+    assert wait(limit=5) == WAIT_ALREADY  # the hook of that second waiter ends once the first outlived a dead one's hold (P202)
     first = say("hello \U0001F43C")
     t.join(10)
     assert got and got[0][0] == 2 and first["id"] in got[0][1] and "\nhello \U0001F43C\n" in got[0][1], got
@@ -4050,10 +4069,13 @@ def delivery_selftest(hub, port, req, proj, tmp):
         if "tech-lead" in hub.chat.waiters:
             break
         time.sleep(0.01)
-    r = run("wait", stop)  # refused: this session's first waiter is still listening (P202)
-    assert (r.returncode, r.stdout, r.stderr.strip()) == (1, b"", WAIT_ALREADY[1].strip().encode()), ("second waiter", r)
-    # refused while the session's own listener holds the hub: --no-retry stays silent (P202)
+    # refused: this session's first waiter is still listening (in-process: the command itself holds on for (P202)
+    # WAITER_TTL) (P202)
+    assert wait(limit=5) == WAIT_ALREADY, "second waiter"
+    # refused while the session's own listener holds the hub: --no-retry stays silent, and does not hold on (P202)
+    began = time.monotonic()
     assert wait_hook(stop, lead, proj, sd, pause=0, limit=5, retry=False) == (0, ""), "a refused --no-retry wait spoke"
+    assert time.monotonic() - began < 3, "a refused --no-retry wait held on"
     with hub.chat.lock:
         hub.chat.waiters["tech-lead"]["waiter"] = "9" * 32
     t.join(5)
@@ -4089,7 +4111,9 @@ def delivery_selftest(hub, port, req, proj, tmp):
             msg = {"id": "ab", "text": "planted"} if mode[0] == "forged" else None
             if mode[0] in ("blip", "refused") and len(seen) == 3:
                 msg = {"id": "cd", "text": "arrived"}
-            body = json.dumps({"run": "r%d" % (len(seen) if mode[0] == "runs" else 1), "message": msg}).encode()
+            if mode[0] == "moved" and len(seen) == 2:  # a restarted hub hands a message out on its first answer (P202)
+                msg = {"id": "ef", "text": "kept"}
+            body = json.dumps({"run": "r%d" % (len(seen) if mode[0] in ("runs", "moved") else 1), "message": msg}).encode()
             # "old": a hub from before "listening". "lost": it was listening, then another took the row (P202)
             refusal = "superseded" if mode[0] == "old" else "listening" if mode[0] == "lost" and len(seen) > 1 else None
             if bad and mode[0] == "refused":
@@ -4122,6 +4146,11 @@ def delivery_selftest(hub, port, req, proj, tmp):
         got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
         assert got[0] == 2 and "arrived" in got[1] and len(seen) == 3, ("one failure ended the wait", name, got, len(seen))
         close(s)
+    seen[:], mode[0] = [], "moved"
+    s = serve_fake()
+    got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
+    assert got[0] == 2 and "kept" in got[1] and len(seen) == 2, ("a restarted hub's message was dropped", got, len(seen))
+    close(s)
     for name, calls, why in (("forged", WAIT_FAILS, "unproven answer"), ("runs", 2, "run changed"),
                              ("once", 1, "Error"), ("old", WAIT_FAILS, "HTTP 409 superseded"),
                              ("lost", 2, "HTTP 409 listening")):
