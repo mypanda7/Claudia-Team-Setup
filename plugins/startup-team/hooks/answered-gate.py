@@ -17,6 +17,11 @@ hub.py run directly, eval or a glob; a command that only quotes "python hub.py a
 The hook wrapper `hub-chat.sh` passes every subcommand to hub.py, so a call of it (the command's first word, or after
 a shell program's name) is a hub call too: a sub-agent's ask or note through it is denied, and an ask through it is
 denied for everyone, as it is not the one shape (P202). Not seen: the wrapper after any other word (env, timeout) (P202).
+A call that is captured or follows an assignment is read the same (P202): `$(` or a backtick pair opens a command of
+its own and `NAME=value` words before a command are skipped (P202), so `r=$(bash hub-chat.sh note 1)`, its backtick
+form, `X=1 ./hub-chat.sh note 1` and `q=$(python hub.py ask ...)` are hub calls, the last not the one shape (P202).
+May be missed: a backtick capture glued to a word when a stray backtick comes before it (P202). Not seen: the wrapper
+as a command's first word after `X="a b"` or `X=$(date)`, a value holding a space or a capture (P202).
 PreToolUse on AskUserQuestion, the app's wrap_up question, the session messaging tools and the shell tools (P202).
 STARTUP_TEAM_ANSWERED_GATE_OFF=1 turns it off. Any error lets the call through.
 Python 3.9+, standard library only.
@@ -41,6 +46,8 @@ SEND = ("SendMessage", "mcp__ccd_session_mgmt__send_message", "mcp__ccd_session_
 SHELLS = ("Bash", "PowerShell", "Monitor")
 PYTHON = re.compile(r"python[\d.]*w?(\.exe)?|py(\.exe)?")  # a Python program's file name, lower case (P202)
 SHELL = re.compile(r"(ba|z|da|k|a)?sh(\.exe)?")  # a shell program's file name, lower case (P202)
+ASSIGN = re.compile(r"[A-Za-z_]\w*=.*")  # a `NAME=value` word, which may stand before a command's first word (P202)
+CAPTURE = "\0"  # put where `$(` or a backtick pair opens: a command of its own starts there (P202)
 # One shell word: double-quoted with nothing expanded, single-quoted, or bare with no shell character (P202).
 WORD = r"""(?:"(?:[^"\\$`\n]|\\[^"\\$`\n])*"|'[^'\n]*'|[^\s"'\\<>|&;(){}`$#*?\[\]]+)"""
 # The one ask the gate allows: the whole first line is Python, hub.py, ask, its options and a quoted heredoc (P202).
@@ -95,15 +102,20 @@ def name(word: str) -> str:
 
 def hub_calls(cmd: str):
     """The subcommand of each Python program running a hub.py path, continuations joined and quotes removed (P202)."""
-    # Braces, parentheses, backticks and `$` are dropped, not split on: `${ROOT}/hub.py`, `$(command -v python)` (P202).
-    flat = re.sub(r"[\"'${}()`]", "", re.sub(r"\\\r?\n", "", cmd))
+    # A capture is cut off the word it is glued to: `r=$(bash ...)` reads `r=`, CAPTURE, `bash`, never `r=bash` (P202).
+    # shortcut: backticks pair left to right, so a stray one before a capture misreads it; a tokenizer if that bites (P202).
+    flat = re.sub(r"`([^`]*)`", r"$(\1)", re.sub(r"\\\r?\n", "", cmd)).replace("$(", " " + CAPTURE + " ")
+    # Braces, parentheses, stray backticks and `$` are dropped, not split on: `${ROOT}/hub.py` (P202).
+    flat = re.sub(r"[\"'${}()`]", "", flat)
     for seg in re.split(r"[;&|<>\n]", flat):
         words = seg.split()
         for j, w in enumerate(words):
             before = [n for v in words[:j] for n in name(v).split("/")]
+            # A command's first word: only `NAME=value` words between it and the segment's or the capture's start (P202).
+            first = all(ASSIGN.fullmatch(v) for v in " ".join(words[:j]).split(CAPTURE)[-1].split())
             # The hook wrapper hub-chat.sh, run directly or by a shell, is a hub call like Python running hub.py (P202).
             if ("hub.py" in name(w).split("/") and any(PYTHON.fullmatch(n) for n in before)
-                    or "hub-chat.sh" in name(w).split("/") and (not j or any(SHELL.fullmatch(n) for n in before))):
+                    or "hub-chat.sh" in name(w).split("/") and (first or any(SHELL.fullmatch(n) for n in before))):
                 yield next((v.replace("\\", "").lower() for v in words[j + 1:] if not v.startswith("-")), "")
 
 
@@ -268,6 +280,15 @@ def selftest() -> None:
     for said in ('grep -n "hub-chat.sh note" hooks.json', 'git log --grep="hub-chat.sh ask"', "bash -n hooks/hub-chat.sh",
                  wrap + "wait --no-retry", wrap + "reply"):
         assert sh(said, agent_id="a1") is None, "a wrapper mention or another subcommand passes: " + said
+    for caught in ("r=$(bash hooks/hub-chat.sh note 412)", "r=`bash hooks/hub-chat.sh note 412`",
+                   "q=$(python x/hub.py ask <<'EOF'\nWhich?\nEOF\n)", 'echo "$(./hooks/hub-chat.sh note 412)"',
+                   "X=1 ./hooks/hub-chat.sh note 412", 'echo "x$(python x/hub.py note 3)"'):
+        assert sh(caught, agent_id="a1") == HUB_AGENT_DENY, "B7 a captured hub call gets the gate's rules: " + caught
+    assert sh("q=$(python x/hub.py ask <<'EOF'\nBuild it?\nEOF\n)") == HUB_INLINE_DENY, "B7 a captured ask is not the one shape"
+    assert sh("r=$(bash hooks/hub-chat.sh note 412)") is None, "B7 a session's captured note passes"
+    for said in ('n=$(grep -c "hub-chat.sh note" hooks.json)', 'n=`grep -c "hub.py ask" notes.txt`', 'echo `date` "hub-chat.sh note"',
+                 'f=hooks/hub-chat.sh; bash -n "$f"', 'X=1 grep -rn "hub-chat.sh ask" .', 'echo $(date) hooks/hub-chat.sh note'):
+        assert sh(said, agent_id="a1") is None, "B7 a mention after an assignment or capture passes: " + said
     assert BUILD_DENY.split(" (owner, 2026-11-25)")[0].endswith("do not ask for a build 1/0"), "B6 owner mark on owner words only"
     print("answered-gate selftest ok")
 
