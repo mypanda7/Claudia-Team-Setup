@@ -114,6 +114,7 @@ KEY_RUN = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}=*(?![A-Za-z0-9+/
 NAME_PART = re.compile(r"[A-Z]+[0-9]*[a-z]?|[A-Z]?[a-z]+(?:[A-Z][a-z]{2,})*[0-9]*[a-z]?|[0-9]+")
 HEX_PART, HEX_MAX = re.compile(r"[0-9a-f]+"), 40  # ids: a commit (40) or a UUID (32); token_hex(32) is 64 (P202)
 PATH_CHAR = re.compile(r"[\w.:/\\+-]")  # what a path is written with (P202)
+PATH_SEP = re.compile("[%s]" % re.escape(os.sep + (os.altsep or "")))  # what parts it: a backslash only where the system does (P202)
 _SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded (P202)
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
 POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
@@ -1287,17 +1288,31 @@ def plain_run(run):
 
 
 def on_disk(text, a, b, project):
-    """True when text[a:b] lies in the written path of a file or folder that exists inside the project (P202)."""
+    """True when text[a:b] lies in a written path whose every part is, as written, a name listed inside the project (P202)."""
     if not project:
         return False
     while a and PATH_CHAR.match(text[a - 1]):
         a -= 1
     while b < len(text) and PATH_CHAR.match(text[b]):
         b += 1
-    root = os.path.normcase(os.path.abspath(project))
-    full = os.path.normcase(os.path.normpath(os.path.join(root, re.sub(r"(?::\d+)?[.,:;]*$", "", text[a:b]))))
-    # the prefix test comes before any look at the disk, so a network or outside path is never touched (P202)
-    return full.startswith(root + os.sep) and (os.path.isfile(full) or os.path.isdir(full))
+    at = os.path.abspath(project)
+    parts, own = PATH_SEP.split(re.sub(r"(?::\d+)?[.,:;]*$", "", text[a:b])), PATH_SEP.split(at)
+    if parts[:len(own)] == own:  # written in full: the project's own path first, part for part (P202)
+        parts = parts[len(own):]
+    if parts and not parts[-1]:  # a slash that closes the path names nothing more (P202)
+        parts.pop()
+    # the written text is never normalised and never handed to the system: each part is only looked up in the listing of (P202)
+    # the folder before it, so `..`, `.`, another case, a dot after a name, a colon suffix, an empty part, a drive or a (P202)
+    # network name ends the walk, and only the project and folders listed in it are read (P202)
+    # shortcut: a folder is listed again for every long run written under it, keep the listings for one text if a long answer slows (P202)
+    try:
+        for part in parts:
+            if part not in os.listdir(at):
+                return False
+            at = os.path.join(at, part)
+    except OSError:  # a part written below a file, or a folder that cannot be read (P202)
+        return False
+    return bool(parts)
 
 
 def key_run(text, m, project):
@@ -3599,6 +3614,22 @@ def secret_selftest(proj, tmp):
     for t in (odd.replace("up/", "down/"), "up/../../" + odd, "//127.0.0.1/" + odd, odd + "x", "3wYx" * 6):
         assert "[hidden]" in hide_secrets(t, proj), "a path that is no existing project file passed"
     assert "[hidden]" in hide_secrets(odd) and "[hidden]" in hide_secrets(odd, tmp), "a path passed outside its project"
+    # no value rides on names that exist: with `..` (also with backslashes, after an equals sign, on a drive or written (P202)
+    # in full), `.`, an empty part, a dot after a name or a colon in the path, or below or beside a file, it stays hidden (P202)
+    val, name, drive = "Hb7_" + "kQ2x" * 10, odd[3:], os.path.splitdrive(proj)[0] or "x:"
+    for t in (val + "/../.handoff", val + "/../" + odd, ".handoff/" + val + "/../", ".handoff/" + val + "/../.", "up/" + val + "/../" + name,
+              "up/../" + val + "/../up", "auth=" + val + "/../.handoff", val + "\\..\\.handoff", "up\\" + val + "\\..\\" + name,
+              val + "/./../up", val + "./../up", val + ":/../up", val + "//..//up", ".." + val + "/../up", val + "../../up",
+              drive + val + "/../up", proj + "/" + val + "/../up", os.path.join(proj, val, "..", "up"), "up/" + val + "/",
+              odd + ":" + val, odd + "/" + val, odd + "." + val, "up:" + val):
+        assert val[-12:] not in hide_secrets(t, proj), "a value passed beside names that exist"
+        assert ask_hub(t, "s-lead", uid(2), proj, nowhere)[0] == 4, "a value passed beside names that exist"
+        assert note_hub("1", t, "s-lead", uid(2), proj, nowhere)[0] == 4, "a value passed beside names that exist"
+    # an existing name passes only as it is listed: not behind `.` or `..`, an empty part or a drive, not in another case (P202)
+    for t in ("./" + odd, "up/./" + name, "up//" + name, "/" + odd, "up./" + name, "up/../" + odd, drive + odd, odd.swapcase(),
+              "UP/" + name, "up/" + name.upper()):
+        assert "[hidden]" in hide_secrets(t, proj), "a path not written as its names are listed passed"
+    assert hide_secrets(odd + "/", proj) == odd + "/", "a slash after an existing path lost it its pass"
     os.remove(os.path.join(proj, odd))
     os.rmdir(os.path.join(proj, "up"))
     was = globals()["GATEWAY_PY"]
