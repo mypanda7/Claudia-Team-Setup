@@ -105,7 +105,8 @@ style or the plan.
    `commands/start-team.md`, the `team-workflow` skill and the session briefs; a file that lists the
    set but leaves the change out is a BUG.
    A re-test after a fix writes `RE-TEST <commit>: PASS | FAIL` under `## QA` of the record (P197), naming that fix
-   commit (owner).
+   commit (owner). Each re-test starts under its own `### Re-test at <commit>` heading with its own `QA: PASS | FAIL`
+   line (P204).
    For a built check with a keyword exemption, QA tries the LIMITS phrase and other negated or
    off-topic phrases against the check, and files any that passes something the RULE excludes as a
    BUG, never as a note for the auditor (owner).

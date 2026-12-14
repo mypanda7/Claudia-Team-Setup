@@ -850,6 +850,18 @@ def onefile_selftest() -> None:
         stops(write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed), "needs attempt 2")
         assert not write(fix, qa=once + passed), ("P200: a first fix on the same model", commit_problems(r))
         stops(write(fix, qa=two + passed), "needs attempt 3")
+        # qa-P204 B1: a later run with no heading, a heading that is the verdict, or a bold heading, counts again
+        body = "QA: FAIL\nMODEL: x\n\nCASES:\n- C1 (positive) works - FAIL\n"
+        for later in (f"\nRE-TEST {sha}: FAIL\n", f"\n### RE-TEST {sha}: FAIL\n", f"\n**Re-test at {sha}**\n\nRE-TEST {sha}: FAIL\n",
+                      f"\n**RE-TEST {sha}: FAIL**\n"):
+            assert attempts_due(body + later) == 2, ("P204: a later run counts again", attempts_due(body + later), later)
+        assert attempts_due(body + f"\nRE-TEST {sha}: PASS\n") == 2, "P204: a fail, then a passing re-test"
+        # qa-P204 B1: a line added since HEAD never joins the run committed above it, whatever its shape
+        top = run_git(r, "rev-parse", "HEAD").strip()
+        write(fix, qa=run1)
+        g("commit", "-qm", n, "-o", n, env=env)
+        stops(write(fix.replace(", attempt 2 after sonnet", ""), qa=run1 + f"\nRE-TEST {sha}: FAIL\n"), "needs attempt 2")
+        g("update-ref", "HEAD", top)
         assert not [x for x in write(fix, qa=two) if "attempt" in x], ("P200: the second FAIL is recorded", commit_problems(r))
         up = fix.replace("sonnet (Developer session), attempt 2 after sonnet", "opus (Developer session), attempt 3 after sonnet")
         assert not write(up, qa=two + passed), ("P200: a second fix one rung up", commit_problems(r))
@@ -1686,8 +1698,11 @@ LADDER = ("haiku", "sonnet", "opus", "fable")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 ATTEMPT_LINE = re.compile(r"(?m)^\W*MODEL\**\s*:(.*?)\b((?i:attempt)\b.*?)\s*$")
 ATTEMPT_FORM = "MODEL: <model> (<Name> session), attempt <n> after <model the failed attempt ran on>"
-# P200: QA's verdict lines, "QA: FAIL" or "RE-TEST <commit>: PASS", one for each round it judged
+# P200: QA's verdict lines, "QA: FAIL" or "RE-TEST <commit>: PASS"; qa_runs counts them by run, not by line (P204)
 QA_ROUND = re.compile(r"(?m)^[ \t*#>-]*(?:QA|RE-TEST\b[^\n:]*):[ \t*]*(PASS|FAIL)\b")
+RUN_END = re.compile(r"[ \t>]*(?:#|\*\*|__)")  # P204: a heading or a bold line, a verdict one too, starts a new run
+# P204: a run's body has begun at a list item or an upper-case field other than MODEL or GATEWAY (CASES:, BUGS:)
+RUN_BODY = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]|[ \t]*(?!MODEL:|GATEWAY:)[A-Z][A-Z ]*[A-Z]:")
 
 
 def rank(s: str):
@@ -1699,30 +1714,36 @@ def rank(s: str):
     return rungs.pop(), max((EFFORTS.index(w) for w in words if w in EFFORTS), default=-1)
 
 
-def qa_runs(qa: str) -> list:
-    """One verdict per QA run (owner, 2026-12-14): a `QA:` line with the RE-TEST lines below it, up to the next heading
-    or `QA:` line; RE-TEST lines alone under a heading are one run. Its verdict is the QA line's, else FAIL when a
-    RE-TEST failed (P204)."""
-    runs, cur = [], None
+def qa_runs(qa: str, old_qa: str = "") -> list:
+    """One verdict per QA run (owner, 2026-12-14). A run is a `QA:` line with the RE-TEST lines in its first lines,
+    before a list item or an upper-case field, or RE-TEST lines in a row. Any other verdict line, a heading or a bold
+    line starts a new run, and a verdict line added below `old_qa`, the text at HEAD, never joins a run in it: a doubtful
+    shape counts more (P204). A run's verdict is its QA line's, else FAIL when a RE-TEST failed (P204)."""
+    if old_qa and qa.startswith(old_qa) and qa[len(old_qa):][:1] in ("", "\n", "\r"):
+        return qa_runs(old_qa) + qa_runs(qa[len(old_qa):])
+    runs, cur, last = [], None, ""
     for line in qa.splitlines():
         m = QA_ROUND.match(line)
         if m:
             retest = "RE-TEST" in line.split(":")[0]
-            if cur is None or not retest and cur[0]:
-                cur = [None, []]
+            if not (retest and cur and not RUN_END.match(line) and (QA_ROUND.match(last) or cur[0] and not cur[2])):
+                cur = [None, [], False]
                 runs.append(cur)
             if retest:
                 cur[1].append(m[1])
             else:
                 cur[0] = m[1]
-        elif re.match(r"[ \t]*#", line):
-            cur = None  # P204: a heading ends the run
-    return [q or ("FAIL" if "FAIL" in rt else "PASS") for q, rt in runs]
+        elif RUN_END.match(line):
+            cur = None
+        elif cur and RUN_BODY.match(line):
+            cur[2] = True
+        last = line
+    return [q or ("FAIL" if "FAIL" in rt else "PASS") for q, rt, _ in runs]
 
 
-def attempts_due(qa: str) -> int:
+def attempts_due(qa: str, old_qa: str = "") -> int:
     """How many attempts QA's runs have judged: each failed run, plus the one a last passing run judged (P200, P204)."""
-    rounds = qa_runs(qa)
+    rounds = qa_runs(qa, old_qa)
     return rounds.count("FAIL") + (rounds[-1:] == ["PASS"])
 
 
@@ -1746,7 +1767,7 @@ def attempt_problems(text: str, before: str, qa: str, old_qa: str, n: str) -> li
             out.append(f"the model did not go up in {n}: attempt {m[1]} after {m[2][:30]} runs one rung higher, "
                        f"on fable with more effort, both named (P151)")
     ids = lambda t: set(re.findall(r"\b[0-9a-f]{7,40}\b", " ".join(re.findall(r"(?m)^(?:COMMIT|FIX)\b.*$", t))))
-    due = attempts_due(qa)
+    due = attempts_due(qa, old_qa)
     new = due > attempts_due(old_qa)
     # a new commit after a FAIL that QA has not judged yet is the next attempt
     if qa == old_qa and qa_runs(qa)[-1:] == ["FAIL"] and ids(text) - ids(before):
