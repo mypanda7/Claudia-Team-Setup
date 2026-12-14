@@ -816,8 +816,15 @@ def onefile_selftest() -> None:
                             ("sonnet, advisor opus (Developer session), attempt 3 after sonnet", "on each side")):
             stops(ran(model), want)
         stops(ran("opus (Developer session)", "ATTEMPT: 3 after sonnet\n"), "on the MODEL line")
-        stops(write(fix.replace(", attempt 2 after sonnet", ""), qa=f"RE-TEST {sha}: PASS\n"), "needs attempt 2")
-        stops(write(fix + "FIX: B2.\n", qa=f"RE-TEST {sha}: PASS\n"), "needs attempt 3")
+        # failed rounds are counted from QA's verdict lines, not FIX lines (qa-P200 B1)
+        once, two = f"QA: FAIL\n", f"QA: FAIL\nRE-TEST {sha}: FAIL\n"
+        passed = f"RE-TEST {sha}: PASS\n"
+        stops(write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed), "needs attempt 2")
+        assert not write(fix, qa=once + passed), ("P200: a first fix on the same model", commit_problems(r))
+        stops(write(fix, qa=two + passed), "needs attempt 3")
+        assert not [x for x in write(fix, qa=two) if "attempt" in x], ("P200: the second FAIL is recorded", commit_problems(r))
+        up = fix.replace("sonnet (Developer session), attempt 2 after sonnet", "opus (Developer session), attempt 3 after sonnet")
+        assert not write(up, qa=two + passed), ("P200: a second fix one rung up", commit_problems(r))
         for model in ("claude-opus-5 (Developer session), attempt 3 after claude-sonnet-5-5.",
                       "sonnet (Developer session), attempt 2 after sonnet",
                       "fable xhigh (Developer session), attempt 4 after fable high"):
@@ -847,10 +854,14 @@ def onefile_selftest() -> None:
         g("add", "-f", n)
         assert not [x for x in commit_problems(r) if n in x], ("P197: a new record", commit_problems(r))
         # P200: a FIX record already committed with no attempt on its MODEL line stays valid
-        write(fix.replace(", attempt 2 after sonnet", ""), qa=f"RE-TEST {sha}: PASS\n")
+        write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed)
         g("commit", "-qm", "old record", env=env)
-        got = write(fix.replace(", attempt 2 after sonnet", ""), qa=f"RE-TEST {sha}: PASS\nmore\n")
+        got = write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed + "more\n")
         assert not any("attempt" in x for x in got), ("P200: an old record", got)
+        # the second fix is stopped at hand-over too, before QA re-tests it (qa-P200 B1)
+        write(fix, qa=two)
+        g("commit", "-qm", "two rounds", env=env)
+        stops(write(fix.replace("FIX: B1.", f"FIX: B1; {rule} answers B2."), qa=two), "needs attempt 3")
         # a QA section that cites an uncommitted browser pass (P197)
         (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\n", encoding="utf-8")
         stops(write(good, qa="See browser-pass.md.\n"), "which has uncommitted changes")
@@ -1634,10 +1645,12 @@ LADDER = ("haiku", "sonnet", "opus", "fable")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 ATTEMPT_LINE = re.compile(r"(?m)^\W*MODEL\**\s*:(.*?)\b((?i:attempt)\b.*?)\s*$")
 ATTEMPT_FORM = "MODEL: <model> (<Name> session), attempt <n> after <model the failed attempt ran on>"
+# P200: QA's verdict lines, "QA: FAIL" or "RE-TEST <commit>: PASS", one for each round it judged
+QA_ROUND = re.compile(r"(?m)^[ \t*#>-]*(?:QA|RE-TEST\b[^\n:]*):[ \t*]*(PASS|FAIL)\b")
 
 
 def rank(s: str):
-    """(rung, effort) of the one ladder model `s` names, effort -1 where unnamed; None for no model or two."""
+    """(rung, effort) of the one ladder model `s` names, effort -1 where unnamed; None for no model or two (P200)."""
     words = re.findall(r"[a-z]+", s.lower())
     rungs = {LADDER.index(w) for w in words if w in LADDER}
     if len(rungs) != 1:
@@ -1645,10 +1658,16 @@ def rank(s: str):
     return rungs.pop(), max((EFFORTS.index(w) for w in words if w in EFFORTS), default=-1)
 
 
-def attempt_problems(text: str, before: str, n: str) -> list:
-    """P200: from attempt 3 the model is higher than the failed one (P151; on fable, more effort), and a FIX line
-    that is new since `before`, the text at HEAD, needs an attempt number above the count of FIX lines. Records
-    with no new FIX line and no attempt are not judged."""
+def attempts_due(qa: str) -> int:
+    """How many attempts QA's verdict lines have judged: each FAIL, plus the one a last PASS judged (P200)."""
+    rounds = QA_ROUND.findall(qa)
+    return rounds.count("FAIL") + (rounds[-1:] == ["PASS"])
+
+
+def attempt_problems(text: str, before: str, qa: str, old_qa: str, n: str) -> list:
+    """P200: from attempt 3 the model is higher than the failed one (P151; on fable, more effort), and the MODEL
+    lines reach the attempt QA's verdicts show, from attempt 2. `before` and `old_qa` are the text at HEAD: a
+    record with no new verdict round and no new COMMIT or FIX id is not asked, so old records pass."""
     out, numbers = [], []
     if re.search(r"(?mi)^\W*ATTEMPT\**\s*:", text):
         out.append(f"the attempt goes on the MODEL line in {n}: {ATTEMPT_FORM}")
@@ -1664,9 +1683,14 @@ def attempt_problems(text: str, before: str, n: str) -> list:
         elif int(m[1]) >= 3 and not (now[0] > was[0] or now[0] == was[0] == 3 and -1 < was[1] < now[1]):
             out.append(f"the model did not go up in {n}: attempt {m[1]} after {m[2][:30]} runs one rung higher, "
                        f"on fable with more effort, both named (P151)")
-    fixes = len(re.findall(r"(?m)^FIX\b", text))
-    if fixes > len(re.findall(r"(?m)^FIX\b", before)) and max(numbers, default=0) <= fixes:
-        out.append(f"a new FIX line in {n} needs attempt {fixes + 1} or later on a MODEL line: {ATTEMPT_FORM}")
+    ids = lambda t: set(re.findall(r"\b[0-9a-f]{7,40}\b", " ".join(re.findall(r"(?m)^(?:COMMIT|FIX)\b.*$", t))))
+    due = attempts_due(qa)
+    new = due > attempts_due(old_qa)
+    # a new commit after a FAIL that QA has not judged yet is the next attempt
+    if qa == old_qa and QA_ROUND.findall(qa)[-1:] == ["FAIL"] and ids(text) - ids(before):
+        due, new = due + 1, True
+    if new and due >= 2 and max(numbers, default=0) < due:
+        out.append(f"{n} needs attempt {due} or later on a MODEL line, as QA's verdicts show: {ATTEMPT_FORM}")
     return out
 
 
@@ -1695,8 +1719,6 @@ def record_problems(r: Path, names: list) -> list:
         # P187: a result file with no MODEL line is refused (owner, 2026-12-13).
         if not re.search(r"(?m)^MODEL:[ \t]*\S", text):
             out.append(f"{n} has no MODEL line: add MODEL: <the model that did the work> (<Name> session)")
-        old = run_git(r, "show", f"HEAD:{n}", check=False)
-        out += attempt_problems(text, sections(old)["Result"] if record else old, n)
         out += files_problems(r, text, n)
         out += prose_problems(r, text, n)
         out += late_problems(r, text, n)
@@ -1706,6 +1728,9 @@ def record_problems(r: Path, names: list) -> list:
                 out.append(f"MEMORY {mid} not in the committed memory file ({n}); stage .handoff/memory/agent-memory.jsonl")
         sha = re.search(r"\b[0-9a-f]{7,40}\b", field(text, "COMMIT"))
         qa = parts["QA"] if record else staged_text(r, f"{folder}qa-{piece}.md")
+        old = run_git(r, "show", f"HEAD:{n}", check=False)
+        old_qa = sections(old)["QA"] if record else run_git(r, "show", f"HEAD:{folder}qa-{piece}.md", check=False)
+        out += attempt_problems(text, sections(old)["Result"] if record else old, qa, old_qa, n)
         if re.search(r"(?m)^FIX\b", text) and sha and not re.search(rf"RE-TEST\s+{sha.group(0)[:7]}[0-9a-f]*:\s*PASS\b", qa):
             where = "its ## QA section" if record else f"qa-{piece}.md"
             out.append(f"FIX in {n} but {where} has no RE-TEST {sha.group(0)[:7]}: PASS")

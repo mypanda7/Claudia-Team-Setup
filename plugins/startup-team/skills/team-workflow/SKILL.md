@@ -856,8 +856,9 @@ highest model (owner, 2026-12-12, P151).
   <model the failed attempt ran on>`, each model one of haiku, sonnet, opus, fable, with the effort after each
   `fable`, such as `fable xhigh` (P200).
 - The records check stops (P200): an attempt 3 or later whose model is not higher on the ladder (on fable, not at
-  a higher effort); an attempt it cannot read; and a new `FIX` line with no attempt number above the count of `FIX`
-  lines in that result, so a second fix is attempt 3 or later.
+  a higher effort); an attempt it cannot read; and a result whose attempt numbers are lower than QA's verdict lines
+  show. Each `QA: FAIL` or `RE-TEST <commit>: FAIL` in the record is a failed round, so after the second the next
+  attempt is 3 or later.
 
 ## Rules every agent and sub-agent follows
 Every agent in `agents/` and every sub-agent it runs keeps these, beside its own file's rules:
@@ -1172,8 +1173,8 @@ answers are never sent. Without that section nothing here changes.
   A "failed" line cites its ledger ids and the real try count, e.g. `GATEWAY: none: failed twice (2 tries:
   <id>, <id>)`; the check refuses an id missing from `.handoff/gateway/ledger.jsonl` or a count that
   does not match (owner). It refuses a result file with no MODEL line (owner, 2026-12-13, P187).
-  It also stops a repeat attempt that did not go up a model when it had to, or a new fix that does not say its
-  attempt ("Failure, retry, higher model", P200).
+  It also stops a repeat attempt that did not go up a model when it had to, or one that does not say its
+  attempt after QA's FAIL ("Failure, retry, higher model", P200).
   It also refuses a result whose FILES line and COMMIT disagree, a MEMORY id
   not in the staged memory, a FIX with no `RE-TEST <commit>: PASS` in the QA record, and an OWNER quote
   missing from the turn's `answers.md` (owner), and `not delegable` on a result whose commits add rule
