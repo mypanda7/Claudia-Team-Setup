@@ -1877,6 +1877,11 @@ CALL = ASSIGN_START + KEY_SEP + rf"(?={CALL_NAME}{CALL_ARGS}(?:\??\.{CALL_NAME}{
 CALL_VALUE = re.compile(CALL + CODE_END_OF_VALUE + ")")
 CALL_IN_PY = re.compile(CALL + PY_END_OF_VALUE + ")")
 SOURCE_FILE = re.compile(r"\.(?:py|tsx?|js|mjs|cjs|kt|swift|java|go)$")
+# P201: in TypeScript a secret word whose value is one plain type name from this fixed list, with at most one
+# "| null" or "| undefined", then only ";", ",", "}", ")" or the line end, is a type, not a value (owner,
+# 2026-12-14). Only the word and its colon are dropped, so another secret word on the line still stops (P201).
+TYPE_ONLY = re.compile(r"(?i:password|passwd|secret|token|api[_-]?key)\s*:\s*(?=(?:string|number|boolean|unknown|"
+                       r"CryptoKey)(?:\s*\|\s*(?:null|undefined))?\s*(?:[;,})]|$))")
 
 
 def setting_values(text: str) -> set:
@@ -1943,6 +1948,8 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
     code = (LITERAL_IN_PY if py else LITERAL_IN_CODE if source else LITERAL_IN_FILE).sub(r"\1 ", ENV_READ.sub(r"\1", line))
     if source:
         code = (CALL_IN_PY if py else CALL_VALUE).sub(r"\1 ", code)
+    if path.endswith((".ts", ".tsx")):
+        code = TYPE_ONLY.sub(" ", code)
     if not SECRET.search(CODE_VALUE.sub(" ", code)):
         return False
     if repo is None or not MADE_UP_OK.search(path):
@@ -3272,6 +3279,16 @@ def git_selftest() -> None:
             assert shaped_secret("+" + bad, path), ("audit-P196: the comment mark is the file's own", path, bad)
         for path, ok in (("a.py", f"{kw} = None,  # off"), ("a.ts", f"  {kw}: null, // off"), ("a.go", f"{tk} = wrap(seed) // new")):
             assert not shaped_secret("+" + ok, path), ("audit-P196: the file's own comment still passes", path, ok)
+        # P201: in TypeScript a plain type name after the colon is no value
+        for path, ok in (("a.ts", f"interface Pairing {{ id: string; {sc}: CryptoKey; seq: number }}"),
+                         ("a.ts", f"const got = body as {{ pair: string; {sc}: string }};"),
+                         ("a.tsx", f"  {kw}: string | null,"), ("a.ts", f"  {tk}: unknown")):
+            assert not shaped_secret("+" + ok, path), ("P201 passes", path, ok)
+        for path, bad in (("a.ts", f"  {sc}: '{typed}',"), ("a.ts", f"  {sc}: string{typed},"),
+                          ("a.ts", f"  {sc}: string = '{typed}';"), ("a.ts", f"  {sc}: CryptoKey | {typed};"),
+                          ("a.ts", f"  {sc}: string; {tk}: '{typed}' }}"),
+                          (".env", f"{sc}: string;"), ("a.yml", f"{sc}: string"), ("notes.txt", f"{sc}: CryptoKey;")):
+            assert shaped_secret("+" + bad, path), ("P201 stops", path, bad)
         # P124: in test files and task notes a made-up value passes; key formats and settings values still stop
         note = ".handoff/20260101-000000-a/result-P1.md"
         fake, real, inurl, quoted = f"{kw}: 'zq-made-up-1',", "zq-real-9x7", "zq-url-pw-3", "zq-php-pw-5"
