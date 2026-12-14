@@ -871,10 +871,27 @@ def onefile_selftest() -> None:
             g("commit", "-qm", n, "-o", n, env=env)
             more = fix + f"FIX: B2, in {ids[1]}\n"
             stops(write(more, qa=again), "needs attempt 3")
-            # and it stays attempt 3 when the same commit also changes ## QA or brings a passing re-test line
+            # and it stays attempt 3 when the same commit also changes ## QA or brings a passing re-test line (P204)
             stops(write(more, qa=again + "\nNote for the auditor.\n"), "needs attempt 3")
             stops(write(more, qa=again + f"\nRE-TEST {ids[1]}: PASS\n"), "needs attempt 3")
             g("update-ref", "HEAD", top)
+        # qa-P204 B5: QA's second failed run and the build made after it, staged in one records commit, whatever HEAD
+        # holds (nothing, build one and run one, or both builds and run one): that third build is attempt 3
+        one = good + f"COMMIT: {ids[0]}\nMODEL: sonnet (Developer session), attempt 2 after sonnet\n"
+        both = once + f"\n### Re-test at {ids[0]}\n\nQA: FAIL\nRE-TEST {ids[0]}: FAIL\n"
+        for held in ("", good, one):
+            if held:
+                write(held, qa=once)
+                g("commit", "-qm", n, "-o", n, env=env)
+            for third in (f"COMMIT: {ids[1]}\n", f"FIX: B2 in {ids[1]}\n"):
+                stops(write(one + third, qa=both), "needs attempt 3")
+            # no third build (P204): the second one as QA failed it, the commit it started from, a third one gone up
+            for built in (one, one.replace(ids[0], f"{ids[0]} (on top of {ids[2]})"),
+                          one + f"COMMIT: {ids[1]}\nMODEL: opus (Developer session), attempt 3 after sonnet\n"):
+                assert not [x for x in write(built, qa=both) if "attempt" in x], ("P204: no attempt owed", held, built)
+            g("update-ref", "HEAD", top)
+        # the same after one failed run (P204): a build written below the commit QA failed is attempt 2
+        stops(write(good + f"COMMIT: {ids[0]}\n", qa=once + f"Tested at {sha}.\n"), "needs attempt 2")
         assert not [x for x in write(fix, qa=two) if "attempt" in x], ("P200: the second FAIL is recorded", commit_problems(r))
         up = fix.replace("sonnet (Developer session), attempt 2 after sonnet", "opus (Developer session), attempt 3 after sonnet")
         assert not write(up, qa=two + passed), ("P200: a second fix one rung up", commit_problems(r))
@@ -1736,8 +1753,9 @@ def attempts_due(qa: str, lines: bool = False) -> int:
 
 
 def retest_problems(qa: str, old_qa: str, n: str) -> list:
-    """P204: a records commit that adds a failed RE-TEST line to ## QA adds a `QA: FAIL` line too, so a new failed
-    run cannot hide under an earlier run's `QA:` line, where RE-TEST lines add nothing."""
+    """P204: a records commit that adds a failed RE-TEST line to ## QA adds a `QA: FAIL` line too, as RE-TEST lines
+    add nothing under an earlier run's `QA:` line. It asks one for the commit, not one per run: a second failed run
+    added in the same commit as a RE-TEST line alone passes, and counts as nothing (qa-P204 B6)."""
     fails = lambda t, retest: collections.Counter(m[0].strip() for m in QA_ROUND.finditer(t)
                                                   if m[1] == "FAIL" and ("RE-TEST" in m[0]) == retest)
     if fails(qa, True) - fails(old_qa, True) and sum(fails(qa, False).values()) <= sum(fails(old_qa, False).values()):
@@ -1766,12 +1784,22 @@ def attempt_problems(text: str, before: str, qa: str, old_qa: str, n: str, lines
         elif int(m[1]) >= 3 and not (now[0] > was[0] or now[0] == was[0] == 3 and -1 < was[1] < now[1]):
             out.append(f"the model did not go up in {n}: attempt {m[1]} after {m[2][:30]} runs one rung higher, "
                        f"on fable with more effort, both named (P151)")
-    ids = lambda t: set(re.findall(r"\b[0-9a-f]{7,40}\b", " ".join(re.findall(r"(?m)^(?:COMMIT|FIX)\b.*$", t))))
+    hexes = lambda t: re.findall(r"\b[0-9a-f]{7,40}\b", t)
+    rows = lambda t: re.findall(r"(?m)^(?:COMMIT|FIX)\b.*$", t)
+    ids = lambda t: set(hexes(" ".join(rows(t))))
     due, was = attempts_due(qa, lines), attempts_due(old_qa, lines)
-    new = due > was
+    new, runs = due > was, max(due, was)
     # a new commit after a committed FAIL is the next attempt, whatever QA wrote since (P204)
     if QA_ROUND.findall(old_qa)[-1:] == ["FAIL"] and ids(text) - ids(before):
         due, new = max(due, was + 1), True
+    # qa-P204 B5: so is a new commit first written on a COMMIT or FIX line below the last commit ## QA names, when
+    # the last verdict line is a FAIL: it was built after every run there, staged or at HEAD, whatever this commit
+    # holds. An id beside a named one on its line (the commit it started from) is not below it.
+    first = {s: k for k, row in reversed(list(enumerate(rows(text)))) for s in hexes(row)}  # each id's first line
+    seen = {s[:7] for s in hexes(qa + old_qa)}
+    judged = [k for s, k in first.items() if s[:7] in seen]
+    if QA_ROUND.findall(qa)[-1:] == ["FAIL"] and judged and {s for s in first if first[s] > max(judged)} - ids(before):
+        due, new = runs + 1, True
     if new and due >= 2 and max(numbers, default=0) < due:
         out.append(f"{n} needs attempt {due} or later on a MODEL line, as QA's verdicts show: {ATTEMPT_FORM}")
     return out

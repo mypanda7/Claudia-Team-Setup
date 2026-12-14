@@ -878,10 +878,19 @@ highest model (owner, 2026-12-12, P151).
   a higher effort); an attempt it cannot read; and a result whose attempt numbers are lower than QA's verdict lines
   show. It counts one failed round per QA run, not per verdict line (owner, 2026-12-14). A failed run is a `QA: FAIL`
   line under `## QA`: `RE-TEST` lines add nothing, but a section with no `QA:` line and a failed `RE-TEST` line is
-  one failed run, and a last verdict line that is a PASS, of either kind, adds the attempt it judged (P204). So that
-  no failed run hides under an earlier `QA:` line, the check stops a records commit that adds a `RE-TEST <commit>:
-  FAIL` line to `## QA` without adding a `QA: FAIL` line (P204). When the last committed verdict line is a FAIL, a
-  new id on a COMMIT or FIX line is the next attempt, whatever the same commit adds to `## QA` (P204). The old
+  one failed run, and a last verdict line that is a PASS, of either kind, adds the attempt it judged (P204). The
+  check stops a records commit that adds a `RE-TEST <commit>: FAIL` line to `## QA` and adds no `QA: FAIL` line
+  (P204). A commit passes when it adds a `QA: FAIL` line for one run and only a `RE-TEST <commit>: FAIL` line for a
+  second run, so the second run counts as nothing (P204). When the last committed verdict line is a FAIL and the
+  staged `## Result` adds a commit id on a COMMIT or FIX line, the result must reach one attempt more than the
+  committed `## QA` counts (P204). When the last verdict line of the staged `## QA` is a FAIL and a new commit id is
+  first written on a COMMIT or FIX line below the line where the last commit `## QA` names is first written, the
+  result must reach one attempt more than the larger of the staged and the committed `## QA` counts, whatever else
+  the same commit holds (P204). A failed run that does not name the commit it tested leaves that build below the
+  last named one, and the check then asks it for the next attempt too (P204). Outside these two cases the check does
+  not see a build made after the last failed run, for example when `## QA` names no commit of the result, when the
+  new id is first written on the line of a commit `## QA` names or above it, or when `## QA` names the new id
+  itself, each while the last committed verdict line is not a FAIL (P204). The old
   two-file `qa-<piece>.md` keeps the count of every FAIL line (P204). After the second failed run the next attempt is 3 or later (P204).
 
 ## Rules every agent and sub-agent follows

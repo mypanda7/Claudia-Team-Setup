@@ -106,9 +106,15 @@ style or the plan.
    set but leaves the change out is a BUG.
    A re-test after a fix writes `RE-TEST <commit>: PASS | FAIL` under `## QA` of the record (P197), naming that fix
    commit (owner). Each re-test starts under its own `### Re-test at <commit>` heading with its own `QA: PASS | FAIL`
-   line, one per run, above its `RE-TEST` lines (P204). The records check counts a failed run by that `QA: FAIL` line
-   alone and stops a `RE-TEST <commit>: FAIL` line added with no new `QA: FAIL` line, so a failed `RE-TEST` line never
-   stands alone; the last verdict line of a failed run is a FAIL, as a PASS line last reads as a passing run (P204).
+   line, one per run, above its `RE-TEST` lines (P204). Write one `QA: FAIL` line for every failed run, as the records
+   check counts a failed run by that line alone (P204). It stops a records commit that adds a `RE-TEST <commit>: FAIL`
+   line and no `QA: FAIL` line, and looks no further: a failed run with no `QA: FAIL` line of its own, added in the
+   same commit as another run's `QA: FAIL` line, is not counted (P204). Name the commit the run tested in its heading
+   (P204). When the last verdict line is a FAIL, the check reads a new commit first written on a later COMMIT or FIX
+   line of `## Result` than the last commit `## QA` names as built after every run, and asks the result for one
+   attempt more than the runs it counts (P204). So a failed run that leaves its commit unnamed can get that very
+   build asked for the next attempt, and with no commit named at all this reading is off (P204). The last verdict
+   line of a failed run is a FAIL, as a PASS line last reads as a passing run (P204).
    For a built check with a keyword exemption, QA tries the LIMITS phrase and other negated or
    off-topic phrases against the check, and files any that passes something the RULE excludes as a
    BUG, never as a note for the auditor (owner).
