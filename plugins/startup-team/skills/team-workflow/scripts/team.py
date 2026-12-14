@@ -862,6 +862,7 @@ def onefile_selftest() -> None:
         g("commit", "-qm", n, "-o", n, env=env)
         stops(write(fix.replace(", attempt 2 after sonnet", ""), qa=run1 + f"\nRE-TEST {sha}: FAIL\n"), "needs attempt 2")
         g("update-ref", "HEAD", top)
+        assert qa_runs(f"QA: FAIL  \nRE-TEST {sha}: FAIL", "QA: FAIL") == ["FAIL", "FAIL"], "P204: trailing spaces at HEAD"
         assert not [x for x in write(fix, qa=two) if "attempt" in x], ("P200: the second FAIL is recorded", commit_problems(r))
         up = fix.replace("sonnet (Developer session), attempt 2 after sonnet", "opus (Developer session), attempt 3 after sonnet")
         assert not write(up, qa=two + passed), ("P200: a second fix one rung up", commit_problems(r))
@@ -1717,10 +1718,12 @@ def rank(s: str):
 def qa_runs(qa: str, old_qa: str = "") -> list:
     """One verdict per QA run (owner, 2026-12-14). A run is a `QA:` line with the RE-TEST lines in its first lines,
     before a list item or an upper-case field, or RE-TEST lines in a row. Any other verdict line, a heading or a bold
-    line starts a new run, and a verdict line added below `old_qa`, the text at HEAD, never joins a run in it: a doubtful
-    shape counts more (P204). A run's verdict is its QA line's, else FAIL when a RE-TEST failed (P204)."""
-    if old_qa and qa.startswith(old_qa) and qa[len(old_qa):][:1] in ("", "\n", "\r"):
-        return qa_runs(old_qa) + qa_runs(qa[len(old_qa):])
+    line starts a new run. When every line of `old_qa`, the text at HEAD, is still the first lines of `qa` (trailing
+    spaces aside), a verdict line added below them never joins a run in them; otherwise the rules above decide alone.
+    A doubtful shape counts more (P204). A run's verdict is its QA line's, else FAIL when a RE-TEST failed (P204)."""
+    old, new = [x.rstrip() for x in old_qa.splitlines()], qa.splitlines()
+    if old and len(new) > len(old) and [x.rstrip() for x in new[:len(old)]] == old:
+        return qa_runs("\n".join(new[:len(old)])) + qa_runs("\n".join(new[len(old):]))
     runs, cur, last = [], None, ""
     for line in qa.splitlines():
         m = QA_ROUND.match(line)
