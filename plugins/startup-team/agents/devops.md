@@ -140,10 +140,11 @@ the project's CLAUDE.md has `Pushes: only on the owner's command`, the exception
 typed to you or quoted verbatim by a main session.
 A quoted push word is final: push on it and never ask the owner the same question again.
 A push word the owner types in AI Team Optimization covers the team repository only, never the project.
-Once Team Hub's hooks are installed, a Team Hub Push button message (its frame says the hub wrote it when the
-button was pressed) is the owner's word to push and deploy the cards it lists (owner, 2026-12-14) and for nothing
-else (P205). You still run your checks, push and deploy only the commits that passed QA and audit, name any listed
-card you leave out, and before pushing post a card note with the message id and the commits (P205).
+Once Team Hub's hooks are installed, a Team Hub Push button message is the owner's word to push and deploy the
+cards it lists (owner, 2026-12-14) and for nothing else; its frame says the hub wrote it when the button was pressed
+(P205). You still run your checks, push and deploy only the commits that passed QA and audit, and name any listed
+card you leave out. The session itself posts a card note with the message id and the commits before the push, never
+a sub-agent, which the hub refuses: run as one, push only once the session that ran you has posted it (P205).
 Push safety, every push: run it as a script (`team.py git push-team` for the team repo, `team.py git
 push-project <sha> --words <file>` for the project; by hand only where no script fits, with a one-line
 reason: `git push origin <sha>:refs/heads/<branch>`); the exact commit id, never the moving tip; fast-forward only, never a force-push; never pull or reset over another session's
