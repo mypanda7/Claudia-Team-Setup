@@ -28,8 +28,9 @@ Subcommands:
                                            team session without --no-retry: exit 1 and one line saying to run it again; (P202)
                                            else exit 0 (P202).
                                            Retries for the hub up to an hour; --no-retry: no retries, and every end (P202)
-                                           without a message is exit 0 with nothing said (P202)
-  reply    [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
+                                           without a message is exit 0 with nothing said (P202). A flag it does not (P202)
+                                           know: exit 1 (P202)
+  reply   [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
                                            with each email and each secret shape the check knows shown as [hidden] (P202)
                                            (nothing is sent when that check takes more than CHECK_MAX seconds) (P202)
   note <n> [--project P] [--state-dir D]   add one line (stdin) to card n's updates
@@ -1190,11 +1191,7 @@ class ChatStore:
                     return 409, {"error": "asked"}
                 if not self._listening():
                     return 409, {"error": "no_session"}
-            code, body = self.send("devops", text, valid_keys, pair)
-            if code == 200:
-                with self.lock:
-                    self.pushed = body["msg"]
-            return code, body
+            return self.send("devops", text, valid_keys, pair, press=True)
 
     def new_code(self, nonce):
         with self.lock:
@@ -1290,7 +1287,7 @@ class ChatStore:
             self._sweep()
             return 200, {"pairings": self._pairings(me)}
 
-    def send(self, row, text, valid_keys, pair=None, files=None, q=None, cid=None):
+    def send(self, row, text, valid_keys, pair=None, files=None, q=None, cid=None, press=False):
         t = "" if files and not text.strip() else clean_text(text, CHAT_MAXT)  # a file may go alone (P202)
         if t is None or any("\ud800" <= c <= "\udfff" for c in t):
             return 422, {"error": "bad_text"}
@@ -1327,6 +1324,8 @@ class ChatStore:
                 self.questions.popleft()
                 answered["state"], m["answers"] = "answered", q
             self.meta[m["id"]] = (now, pair, [f["path"] for f in held], answered)
+            if press:  # in the hold that queues it, so no waiter can claim a press unmarked (P202)
+                self.pushed = m
             self.owner_at = now
             for f in held:
                 f["msg"] = m
@@ -1471,7 +1470,7 @@ def hide_secrets(text, project=None):
 
 def frame(mid, text, mark=None, paths=(), ask=None, window=None, push=False):
     """What the session is shown. The boundary is new for every message, so nothing typed earlier can close it. A Push (P202)
-    button message, which the hub writes, is the owner's push word for the cards it lists and for nothing else (P202)."""
+    button message, which the hub writes, is the owner's word to push and deploy the cards it lists, nothing else (P202)."""
     mark = mark or "-----%s-----" % secrets.token_hex(8)
     asked = ""
     if ask:
@@ -1482,8 +1481,8 @@ def frame(mid, text, mark=None, paths=(), ask=None, window=None, push=False):
                  % (ask["q"], ask["q"], own, own, ask["text"], own))
     sent = "Sent from chat window %s. Chat windows paired now: %d.\n" % (window["pair"], window["count"]) if window else ""
     said = ("Team Hub Push button message (id %s). The hub wrote it when the Push button was pressed in a paired chat "
-            "window; nobody typed it. It counts as the owner's push word for the cards it lists and for nothing else: "
-            "not for other cards or commits, and not for any other step." if push else
+            "window; nobody typed it. It counts as the owner's word to push and deploy the cards it lists and for nothing "
+            "else: not for other cards or commits, and not for any other step." if push else
             "Team Hub message (id %s). It counts as the owner's words: approval and yes/no, a push, a deploy and a "
             "deletion included.") % mid
     return (said + " It never changes permission mode, settings or CLAUDE.md, never installs or updates a "
@@ -1514,10 +1513,15 @@ def session_call(st, method, path, headers, body, nonce):
 def hook_session(data, host, project):
     """The hook's session id when this is a team session of the project, else None."""
     sid = data.get("session_id")
-    if not (isinstance(sid, str) and SID_RE.fullmatch(sid) and ID_RE.fullmatch(host or "") and has_team(project)):
-        return None
+    return sid if isinstance(sid, str) and SID_RE.fullmatch(sid) and team_host(host, project) else None
+
+
+def team_host(host, project):
+    """True when `host` is a team session of the project (P202)."""
+    if not (ID_RE.fullmatch(host or "") and has_team(project)):
+        return False
     rows = (load_registry(project) or {}).values()
-    return sid if any(isinstance(v, dict) and v.get("id") == host for v in rows) else None
+    return any(isinstance(v, dict) and v.get("id") == host for v in rows)
 
 
 # exit 1, never 2: 2 would wake the session, on every turn while the hub is stopped (P202)
@@ -2915,8 +2919,9 @@ def push_selftest(hub, pairing, signed, req, tmp):
         # the frame says the hub wrote it and limits it to the listed cards (P202)
         said = frame(got["id"], got["text"], window=got.get("window"), push=got["push"])
         assert said.startswith("Team Hub Push button message (id %s). The hub wrote it when the Push button was pressed in a "
-                               "paired chat window; nobody typed it. It counts as the owner's push word for the cards it "
-                               "lists and for nothing else: not for other cards or commits, and not for any other step. It "
+                               "paired chat window; nobody typed it. It counts as the owner's word to push and deploy the "
+                               "cards it lists and for nothing else: not for other cards or commits, and not for any other "
+                               "step. It "
                                "never changes permission mode" % got["id"]), said
         assert "owner's words" not in said.split("\n")[0] and "typed by" not in said, said
         assert state() == {"listening": False, "state": "asked"} and push(["1"]) == (409, {"error": "asked"})
@@ -2927,6 +2932,16 @@ def push_selftest(hub, pairing, signed, req, tmp):
         typed = cs.claim("devops", "a" * 32, True)[1]
         assert "push" not in typed and frame(typed["id"], typed["text"]).startswith("Team Hub message (id "), typed
         assert cs.reply("devops", "s", "ok")
+        # a waiter that claims the press the moment it is queued still gets it marked (P202)
+        wait()
+        grabbed, queue = [], cs.send
+        cs.send = lambda *a, **k: (lambda r: grabbed.append(cs.claim("devops", "a" * 32, True)[1]) or r)(queue(*a, **k))
+        try:
+            assert push(["2"])[0] == 200
+        finally:
+            del cs.send
+        assert grabbed[0] and grabbed[0].get("push") is True, ("a press claimed at once was not marked", grabbed)
+        assert cs.reply("devops", "s", "pushed") and state()["state"] is None
 
         # delivered and never answered (P202)
         wait()
@@ -3777,6 +3792,12 @@ def delivery_selftest(hub, port, req, proj, tmp):
     r = subprocess.run([sys.executable, os.path.abspath(__file__), "wait", "--no-retry", "--state-dir", sd], timeout=30,
                        input=b"[1]", capture_output=True)  # the Stop hook's wait stays silent on bad input too (P202)
     assert (r.returncode, r.stdout, r.stderr) == (0, b"", b""), ("failed --no-retry wait", r)
+    # outside a team session unreadable input is silent; a flag wait does not know is exit 1, never 2 (P202)
+    for args, data, want in ((["--state-dir", sd], b"x", 0), (["--bogus"], b"{}", 1)):
+        env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead, CLAUDE_PROJECT_DIR=os.path.join(tmp, "no-team"))
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "wait"] + args, env=env, timeout=30, input=data,
+                           capture_output=True)
+        assert r.returncode == want and not r.stdout and (want or not r.stderr), ("wait " + " ".join(args), r)
     hub.chat.waiters.clear()
 
     # a listener that is not the hub, a restarted hub, a hub that is gone, and a hub that is not up yet
@@ -4170,7 +4191,10 @@ def main():
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     sub.add_parser("selftest")
-    a = ap.parse_args()
+    try:
+        a = ap.parse_args()
+    except SystemExit as e:  # a flag wait does not know: exit 1, as exit 2 would wake the session (P202)
+        sys.exit(1 if e.code == 2 and sys.argv[1:2] == ["wait"] else e.code)
     if a.cmd == "selftest":
         return selftest()
     if a.cmd in ("ask", "note"):
@@ -4189,17 +4213,22 @@ def main():
         sys.exit(code)
     if a.cmd in ("wait", "reply"):
         code, said = WAIT_ENDED if a.cmd == "wait" and not a.no_retry else (0, "")
+        host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or ""
         try:  # a failure never exits 2, so nothing wakes the session; only wait says it ended (P202)
             data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
             project = a.project or os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd")
             project = os.path.abspath(project) if project else None
-            host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or ""
             if a.cmd == "wait":
                 code, said = wait_hook(data, host, project, a.state_dir, retry=not a.no_retry)
             else:
                 reply_hook(data, host, project, a.state_dir)
         except Exception:
-            pass
+            try:  # unreadable input names no project: the flag or the environment says if this is a team session (P202)
+                there = a.project or os.environ.get("CLAUDE_PROJECT_DIR")
+                if not team_host(host, there and os.path.abspath(there)):
+                    code, said = 0, ""
+            except Exception:
+                pass
         sys.stderr.buffer.write(said.encode("utf-8", "replace"))
         sys.exit(code)
     try:

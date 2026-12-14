@@ -30,7 +30,8 @@ question in your own session
 instead (P202). On exit 4 nothing was sent: remove it and ask again (P202). `note <n>` adds one line from stdin to
 card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are the session's hooks: wait for a
 message, send the turn's answer back, with each of those known shapes shown as [hidden] in it (P202).
-`wait` exits 2 and writes the message to stderr when it delivers one, and never uses exit 2 for anything else (P202). Any
+`wait` exits 2 and writes the message to stderr when it delivers one, and never uses exit 2 for anything else; a flag
+it does not know exits 1 (P202). Any
 other end of a `wait` without `--no-retry` in a team session exits 1 with the line "Team Hub listener ended: run wait again", so run `wait` again; outside
 a team session it exits 0 and prints nothing (P202).
 `wait --no-retry` tries once and, unless it delivers a message, exits 0 and prints nothing, whatever the reason (P202).
