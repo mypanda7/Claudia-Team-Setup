@@ -11,13 +11,15 @@ A new key on every start; reopen the page with `hub.py open` (P202).
 It never starts a session; a chat message reaches one only when that session's own `wait` hook asks for it.
 A built page is served only from <state-dir>/<first 16 hex of sha(project)>-ui/ (hub.html and assets/), and only when
 that folder is outside the project and nothing on the way to the file is a link. Otherwise the built-in index.html.
-Chat (memory only): the page pairs once with a single-use code and then signs its requests. A signed message goes to the
-session bound to its row, and only that session's direct answer to it comes back.
+Chat (memory, but for what is waiting and for attached files): the page pairs once with a single-use code and (P202)
+then signs its requests. A signed message goes to the session bound to its row, and only that session's direct answer to it comes back.
 A session can also queue a question for the owner (`ask`), only while a built page is served (the built-in one has no chat (P202)
 view). One shows at a time, across all sessions; the owner's signed (P202)
 message naming it is the answer, held up to a day.
-Attached files are the one part of chat on disk: <state-dir>-files/<first 16 hex of sha(project)>/, beside the state
-folder and never in it. They are wiped when the hub starts and stops; no route returns their bytes.
+Messages not yet handed to their session and open questions are also kept in <state-dir>/<first 16 hex>-waiting.json, so (P202)
+a restart loses none; each leaves the file before it is handed out, and no delivered history is written. (P202)
+Attached files are in <state-dir>-files/<first 16 hex of sha(project)>/, beside the state folder and never in it. They are (P202)
+wiped when the hub starts and stops, but for those of a waiting message; no route returns their bytes. (P202)
 
 Subcommands:
   ensure   [--project P] [--state-dir D]   start the hub hidden when a team exists and none runs (prints nothing)
@@ -25,8 +27,11 @@ Subcommands:
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
                                            session hook: wait for a message; exit 2 with it on stderr. Any other end in a (P202)
-                                           team session without --no-retry: exit 1 and one line saying to run it again; (P202)
-                                           else exit 0 (P202).
+                                           team session without --no-retry: exit 1 and a line saying to run it again, (P202)
+                                           after a "Last failure:" line when one ended it; or, when this session's (P202)
+                                           first wait still listens, one line not to start another; else exit 0 (P202).
+                                           Once listening, it ends after WAIT_FAILS failures in a row, or at once (P202)
+                                           when the hub restarted or this session's other wait took the row (P202).
                                            Retries for the hub up to an hour; --no-retry: no retries, and every end (P202)
                                            without a message is exit 0 with nothing said (P202). A flag it does not (P202)
                                            know: exit 1 (P202)
@@ -137,13 +142,15 @@ _SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be lo
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
 POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
          "/api/chat/reply", "/api/chat/file", "/api/chat/ask", "/api/chat/drop", "/api/chat/read",
-         "/api/board/note", "/api/board/push")
+         "/api/board/note", "/api/board/push", "/api/chat/discard")
 PUSH_MAX = 100  # rows in one press (P202)
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
 SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/board/note")
 # other routes are signed when X-Hub-Pair is sent
 SIGNED = ("/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
-          "/api/board/push")
+          "/api/board/push", "/api/chat/discard")
+# a load guard only: the rate limits and CHAT_KEEP keep what is saved far below it (P202)
+WAIT_FILE_MAX = 128 * 1024 * 1024
 
 
 def norm(p):
@@ -835,7 +842,7 @@ def board_rows(project):
         return []
 
 
-# ---------- chat (memory only, but for attached files) ----------
+# ---------- chat (memory, but for what is waiting and for attached files) ---------- (P202)
 #
 # What the signatures do not prevent: anything running as the same user as the hub can read the hub key from the
 # state file, ask for a pair code, pair and send messages (it can also just edit this file). That is not prevented,
@@ -904,6 +911,59 @@ def remove_copy(path):
         pass  # held open by a reader: the next wipe takes it
 
 
+def saved_text(t, empty=False):
+    """A saved text is one the hub itself would have accepted. (P202)"""
+    return (isinstance(t, str) and (empty and t == "" or clean_text(t, CHAT_MAXT) == t)
+            and not any("\ud800" <= c <= "\udfff" for c in t))
+
+
+def saved_epoch(at):
+    return datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
+def parse_waiting(raw):
+    """(messages, questions) of a waiting file, or None when it is not exactly what the hub writes. Anything able to (P202)
+    write the file can put words in the owner's mouth (as with the hub key); it cannot name a path or a window. (P202)"""
+    def shape(d, *keys):
+        return isinstance(d, dict) and set(d) == set(keys)
+
+    def tid(x):
+        return isinstance(x, str) and TID_RE.fullmatch(x)
+
+    def when(x):
+        return isinstance(x, str) and TIME_RE.fullmatch(x) and saved_epoch(x) is not None
+
+    try:
+        if len(raw) > WAIT_FILE_MAX:
+            return None
+        d = json.loads(raw.decode("utf-8"))
+        if not (shape(d, "v", "messages", "questions") and type(d["v"]) is int and d["v"] == 1
+                and isinstance(d["messages"], list) and isinstance(d["questions"], list) and len(d["questions"]) <= ASK_MAX):
+            return None
+        for m in d["messages"]:
+            if not (shape(m, "id", "row", "text", "at", "files", "q", "lost") and tid(m["id"]) and isinstance(m["row"], str)
+                    and when(m["at"]) and type(m["lost"]) is bool and isinstance(m["files"], list)
+                    and len(m["files"]) <= ATTACH_PER_MSG and saved_text(m["text"], empty=bool(m["files"]))):
+                return None
+            if not (m["q"] is None or shape(m["q"], "q", "text") and tid(m["q"]["q"]) and saved_text(m["q"]["text"])):
+                return None
+            if not all(shape(f, "stored", "name", "kind", "size") and isinstance(f["stored"], str)
+                       and isinstance(f["name"], str) and f["kind"] in ("photo", "file") and type(f["size"]) is int
+                       for f in m["files"]):
+                return None
+        for q in d["questions"]:
+            if not (shape(q, "q", "row", "text", "at") and tid(q["q"]) and isinstance(q["row"], str) and when(q["at"])
+                    and saved_text(q["text"])):
+                return None
+        per_row = collections.Counter(m["row"] for m in d["messages"])
+        if (len({m["id"] for m in d["messages"]}) != len(d["messages"]) or any(n > CHAT_KEEP for n in per_row.values())
+                or len({q["q"] for q in d["questions"]}) != len(d["questions"])):
+            return None
+        return d["messages"], d["questions"]
+    except (UnicodeError, ValueError, TypeError, OverflowError, RecursionError):
+        return None
+
+
 class ChatStore:
     def __init__(self, clock=time.monotonic, folder=None, project=None):
         self.clock, self.lock = clock, threading.Lock()
@@ -920,6 +980,109 @@ class ChatStore:
         self.meta, self.waiters, self.awaiting, self.polling = {}, {}, {}, set()
         # the last Push button message until DevOps answers it; push_lock makes "one at a time" hold for two presses (P202)
         self.pushed, self.push_lock = None, threading.Lock()
+        # the waiting file: set by restore() alone, so only the hub that holds the port reads or writes it (P202)
+        self.keep, self.kept, self.closed, self.restore_failed = None, None, False, False
+
+    def restore(self, path, rows):
+        """At hub start: what was waiting comes back, then every attachment copy it does not name goes. No rows means the (P202)
+        registry could not be read: nothing is dropped for its row. (P202)"""
+        with self.lock:
+            folder = os.path.realpath(os.path.dirname(path))
+            if not (os.path.islink(path) or self.project and inside(folder, os.path.realpath(self.project))):
+                self._load(path, rows)
+        self.wipe()
+        with self.lock:
+            self._save()
+
+    def close(self):
+        """Before the port is let go: the file is the next hub's from here, so nothing more is taken or handed out. (P202)"""
+        with self.lock:
+            self.closed = True
+
+    def _load(self, path, rows):  # lock held (P202)
+        for name in os.listdir(os.path.dirname(path)):  # a write cut off half way leaves message text behind (P202)
+            if name.startswith(os.path.basename(path) + ".") and name.endswith(".tmp"):
+                remove_copy(os.path.join(os.path.dirname(path), name))
+        try:
+            with open(path, "rb") as f:
+                raw = f.read(WAIT_FILE_MAX + 1)
+        except FileNotFoundError:
+            self.keep = path
+            return
+        except OSError:  # unreadable just now: left as it is for the next start, never written over (P202)
+            self.restore_failed = True
+            return
+        self.keep = path
+        saved = parse_waiting(raw)
+        if saved is None:
+            self.restore_failed = True
+            return
+        messages, questions = saved
+        wall, now = time.time(), self.clock()
+        for s in messages:
+            age = wall - saved_epoch(s["at"])
+            if rows and s["row"] not in rows or not 0 <= age <= (ANSWER_HOLD if s["q"] else UNDELIVERED):
+                continue
+            copies = [(f, self._kept_copy(f)) for f in s["files"]]
+            good = [(f, c) for f, c in copies if c]
+            if not s["text"] and not good:
+                continue
+            m = {"id": s["id"], "from": "me", "text": s["text"], "at": s["at"], "state": "queued", "restored": True,
+                 "files": [{"name": shown_name(f["name"]), "kind": f["kind"], "size": c[1]} for f, c in good]}
+            if s["lost"] or len(good) < len(copies):
+                m["lostFile"] = True
+            q = s["q"] and {"q": s["q"]["q"], "row": s["row"], "text": s["q"]["text"], "state": "answered"}
+            self.meta[m["id"]] = (now - age, None, [c[0] for _, c in good], q)
+            for shown, (_, c) in zip(m["files"], good):
+                self.files[secrets.token_hex(16)] = dict(shown, path=c[0], at=now, pair=None, msg=m)
+            self.convs.setdefault(s["row"], []).append(m)
+        for s in questions:  # a question has no time limit; one dated in the future was not written by the hub (P202)
+            if (not rows or s["row"] in rows) and saved_epoch(s["at"]) <= wall:
+                self.questions.append(dict(s, state="open", restored=True))
+        self._show()
+
+    def _kept_copy(self, f):
+        """(path, size) of a saved file's copy, the path built here; None unless it is still a copy the hub would make. (P202)"""
+        folder = self._folder()
+        if not (folder and STORED_RE.fullmatch(f["stored"])):
+            return None
+        path = os.path.join(folder, f["stored"])
+        try:
+            if (os.path.islink(path) or not os.path.isfile(path)
+                    or norm(os.path.realpath(path)) != norm(os.path.join(os.path.realpath(folder), f["stored"]))):
+                return None
+            size = os.path.getsize(path)
+            with open(path, "rb") as h:
+                head = h.read(16)
+        except OSError:
+            return None
+        if size > ATTACH_MAX or stored_ext(f["kind"], shown_name(f["name"]), head) != f["stored"].split(".", 1)[1]:
+            return None
+        return path, size
+
+    def _waiting(self):  # lock held: the owner's messages not yet handed out, as (row, message) (P202)
+        return [(row, m) for row, conv in self.convs.items() for m in conv if m["from"] == "me" and m["state"] == "queued"]
+
+    def _save(self):  # lock held. False: the file may still hold what memory no longer does (P202)
+        if not self.keep:
+            return True
+        if self.closed:
+            return False
+        messages = []
+        for row, m in self._waiting():
+            if self.pushed and self.pushed["id"] == m["id"]:
+                continue  # a press is never saved: restored it would lose its mark, so the owner presses again (P202)
+            _, _, paths, q = self.meta[m["id"]]
+            messages.append({"id": m["id"], "row": row, "text": m["text"], "at": m["at"], "lost": m.get("lostFile", False),
+                             "q": {"q": q["q"], "text": q["text"]} if q else None,
+                             "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], paths)]})
+        questions = [{k: q[k] for k in ("q", "row", "text", "at")} for q in self.questions]
+        data = json.dumps({"v": 1, "messages": messages, "questions": questions}, ensure_ascii=False).encode("utf-8")
+        if data != self.kept:
+            if replace_file(self.keep, data, "%s.%s.tmp" % (self.keep, secrets.token_hex(4))) is not True:
+                return False
+            self.kept = data
+        return True
 
     def fresh(self, nonce):
         """True the first time a proof's nonce is seen."""
@@ -946,21 +1109,24 @@ class ChatStore:
         return self.folder
 
     def wipe(self):
-        """At hub start and exit: every copy goes. Only files with a stored name, never a folder."""
+        """At hub start and exit: every copy goes, but those of a message the waiting file still holds. Only files with (P202)
+        a stored name, never a folder. (P202)"""
         with self.lock:
+            spare = {p for _, m in self._waiting() for p in self.meta[m["id"]][2]} if self.keep else set()
             folder = self._folder()
             try:
                 names = os.listdir(folder) if folder else []
             except OSError:
                 names = []
             for n in names:
-                if STORED_RE.fullmatch(n):
+                if STORED_RE.fullmatch(n) and os.path.join(folder, n) not in spare:
                     remove_copy(os.path.join(folder, n))
-            self.files.clear()
+            self.files = {k: f for k, f in self.files.items() if f["path"] in spare}
 
     def sweep(self):
         with self.lock:
             self._sweep()
+            self._save()  # again, should a write have failed (P202)
 
     def _sweep(self):  # lock held. Goes: unsent after ATTACH_HOLD or its window revoked, or its message expired
         self._expire()
@@ -1008,11 +1174,14 @@ class ChatStore:
             return 200, {"file": fid}
 
     def _expire(self):  # lock held
-        now = self.clock()
+        now, lost = self.clock(), False
         for conv in self.convs.values():
             for m in conv:
                 if m["state"] == "queued" and now - self.meta[m["id"]][0] > (ANSWER_HOLD if self.meta[m["id"]][3] else UNDELIVERED):
                     self._lose(m)
+                    lost = True
+        if lost:
+            self._save()
         for row, owed in list(self.awaiting.items()):
             if now - owed[2] > OWED_HOLD:
                 del self.awaiting[row]
@@ -1034,6 +1203,8 @@ class ChatStore:
         conv = self.convs.setdefault(q["row"], [])
         conv.append({"id": secrets.token_hex(8), "from": "them", "text": q["text"], "at": utc(), "state": "sent",
                      "files": [], "ask": q["q"]})
+        if q.get("restored"):
+            conv[-1]["restored"] = True
         del conv[:-CHAT_KEEP]
 
     def ask(self, row, text):
@@ -1041,6 +1212,8 @@ class ChatStore:
         if t is None or any("\ud800" <= c <= "\udfff" for c in t):
             return 422, {"error": "bad_text"}
         with self.lock:
+            if self.closed:
+                return 503, {"error": "closing"}
             self._expire()
             now = self.clock()
             idle = None if self.owner_at is None else int((now - self.owner_at) // 60)
@@ -1059,10 +1232,11 @@ class ChatStore:
             if len(self.asked) >= ASK_PER_MIN or len(self.questions) >= ASK_MAX:
                 return 429, {"error": "too_many"}
             self.asked.append(now)
-            q = {"q": secrets.token_hex(8), "row": row, "text": t, "state": "open"}
+            q = {"q": secrets.token_hex(8), "row": row, "text": t, "state": "open", "at": utc()}
             ahead = len(self.questions)
             self.questions.append(q)
             self._show()
+            self._save()
             return 200, {"q": q["q"], "ahead": ahead, "ownerIdleMin": idle}
 
     def drop_question(self, qid):
@@ -1077,7 +1251,31 @@ class ChatStore:
                     m["dropped"] = True
             self.owner_at = self.clock()
             self._show()
+            self._save()
             return 200, {}
+
+    def discard(self, mid):
+        """The owner removes a restored message that is still waiting: it is never delivered. (P202)"""
+        with self.lock:
+            self._expire()
+            for row, m in self._waiting():
+                if m["id"] == mid and m.get("restored"):
+                    conv = self.convs[row]
+                    at = conv.index(m)
+                    del conv[at]
+                    if not self._save():  # still in the file: it would come back (P202)
+                        conv.insert(at, m)
+                        return 500, {"error": "save_failed"}
+                    if self.meta[mid][3]:
+                        self.meta[mid][3]["state"] = "undelivered"
+                    for fid, f in list(self.files.items()):
+                        if f["msg"] is m:
+                            if self._folder():
+                                remove_copy(f["path"])
+                            del self.files[fid]
+                    self.owner_at = self.clock()
+                    return 200, {}
+            return 422, {"error": "unknown_message"}
 
     def listen(self, row, sid, waiter, live):
         """Make waiter the row's one listener; False while another one of a live session still polls."""
@@ -1131,6 +1329,9 @@ class ChatStore:
             for m in self.convs.get(row, []):
                 if m["from"] == "me" and m["state"] == "queued":
                     m["state"] = "sent"
+                    if not self._save():  # out of the file first, so a restart cannot hand it out twice; else it waits (P202)
+                        m["state"] = "queued"
+                        return True, None
                     del self.waiters[row]
                     got, q = {"id": m["id"], "text": m["text"], "files": self.meta[m["id"]][2]}, self.meta[m["id"]][3]
                     if not q:
@@ -1140,6 +1341,9 @@ class ChatStore:
                         # one line, whatever line breaks it holds
                         got["ask"] = {"q": q["q"], "text": " ".join(q["text"].split())[:QUOTED]}
                     pid = self.meta[m["id"]][1]
+                    for k in ("restored", "lostFile"):
+                        if m.get(k):
+                            got[k] = True
                     if pid:  # the sending window's id, as the panel lists it, and how many could send now (P202)
                         got["window"] = {"pair": pid, "count": self._live()}
                     if self.pushed and self.pushed["id"] == m["id"]:
@@ -1252,9 +1456,12 @@ class ChatStore:
             unread = {row: self._unread(row, conv) for row, conv in self.convs.items()}
             convs = {k: [dict(m, other=True) if m.get("pair") not in (None, me) else m for m in v]
                      for k, v in self.convs.items()}
-            return 200, {"convs": convs, "pairings": self._pairings(me),
-                         "push": {"listening": self._listening(), "state": self._push_state()},
-                         "unread": {k: n for k, n in unread.items() if n}}
+            doc = {"convs": convs, "pairings": self._pairings(me),
+                   "push": {"listening": self._listening(), "state": self._push_state()},
+                   "unread": {k: n for k, n in unread.items() if n}}
+            if self.restore_failed:
+                doc["restoreFailed"] = True
+            return 200, doc
 
     def read(self, row, up_to):
         """The owner has seen the row's conversation up to this message. It never moves back."""
@@ -1281,6 +1488,7 @@ class ChatStore:
                 for m in conv:
                     if m["state"] == "queued" and self.meta[m["id"]][1] == pid:
                         self._lose(m)
+            self._save()
             for row, owed in list(self.awaiting.items()):  # nor is an answer to what it sent still taken
                 if self.meta[owed[1]][1] == pid:
                     del self.awaiting[row]
@@ -1299,6 +1507,8 @@ class ChatStore:
         if len(ids) > ATTACH_PER_MSG:
             return 422, {"error": "too_many"}
         with self.lock:
+            if self.closed:
+                return 503, {"error": "closing"}
             self._sweep()
             # first: the retry's files are already taken, and it must not use the rate limit or a question again
             first = cid and self.tries.get((pair, row, cid))
@@ -1337,6 +1547,7 @@ class ChatStore:
                 while len(self.tries) > SENT_IDS:
                     self.tries.popitem(last=False)
             self._show()
+            self._save()
             return 200, {"msg": m}
 
 
@@ -1468,7 +1679,7 @@ def hide_secrets(text, project=None):
     return "".join(shown) + text[at:]
 
 
-def frame(mid, text, mark=None, paths=(), ask=None, window=None, push=False):
+def frame(mid, text, mark=None, paths=(), ask=None, window=None, push=False, restored=False, lost=False):
     """What the session is shown. The boundary is new for every message, so nothing typed earlier can close it. A Push (P202)
     button message, which the hub writes, is the owner's word to push and deploy the cards it lists, nothing else (P202)."""
     mark = mark or "-----%s-----" % secrets.token_hex(8)
@@ -1480,6 +1691,10 @@ def frame(mid, text, mark=None, paths=(), ask=None, window=None, push=False):
                  "changed, ask again.\nText of the question, not the owner's words, between the two %s lines:\n%s\n%s\n%s\n"
                  % (ask["q"], ask["q"], own, own, ask["text"], own))
     sent = "Sent from chat window %s. Chat windows paired now: %d.\n" % (window["pair"], window["count"]) if window else ""
+    if restored:
+        sent = "Restored after a Team Hub restart; the window that sent it no longer exists.\n"
+    if lost:
+        sent += "An attached file could not be restored.\n"
     said = ("Team Hub Push button message (id %s). The hub wrote it when the Push button was pressed in a paired chat "
             "window; nobody typed it. It counts as the owner's word to push and deploy the cards it lists and for nothing "
             "else: not for other cards or commits, and not for any other step." if push else
@@ -1526,17 +1741,22 @@ def team_host(host, project):
 
 # exit 1, never 2: 2 would wake the session, on every turn while the hub is stopped (P202)
 WAIT_ENDED = (1, "Team Hub listener ended: run wait again\n")
+# a second wait while this session's first one is alive: starting yet another would loop (P202)
+WAIT_ALREADY = (1, "Team Hub listener already running for this session: do not start another\n")
+WAIT_FAILS = 7  # failures in a row that end a wait: six pauses of 10 s, about a minute (P202)
 
 
 def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=True, first=WAIT_FIRST):
-    """(exit code, stderr text). Retries only until the hub first proves itself, for at most `first` seconds and never (P202)
-    without `retry`; after that any change ends it, never silently. Without `retry` every end without a message is (P202)
-    silent, exit 0: the Stop hook runs it each turn while the session's own listener may still hold the hub (P202)."""
+    """(exit code, stderr text). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
+    seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
+    Without `retry` it tries once, and every end without a message is silent, exit 0: the Stop hook runs it each (P202)
+    turn while the session's own listener may still hold the hub (P202)."""
     sid = hook_session(data, host, project)
     if not sid:
         return 0, ""
     waiter, run, end = secrets.token_hex(16), None, time.monotonic() + limit
     reach = time.monotonic() + (min(first, limit) if retry else 0)
+    fails, why = 0, None  # why: a fixed word for the last failure, never the key or a message (P202)
     while time.monotonic() < end:
         st = _read_state(state_file(state_dir, project))  # never load_state: a hook creates nothing
         try:
@@ -1546,18 +1766,39 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
             got = session_call(st, "GET", "/api/chat/wait", {
                 "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter,
                 "X-Hub-Proof": proof(st["key"], "w", st["port"], "|".join((n, host, sid, waiter)))}, None, n)
-        except (OSError, http.client.HTTPException):
-            if run is not None or time.monotonic() >= reach:
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            if run is None:
+                if time.monotonic() >= reach:
+                    break
+                time.sleep(pause)
+                continue
+            got, why = None, type(e).__name__
+        else:
+            why = "unproven answer"
+        if got and got[0] == 200:
+            if run not in (None, got[1]["run"]):
+                why = "run changed"
                 break
-            time.sleep(pause)
+            fails, why, run, m = 0, None, got[1]["run"], got[1]["message"]
+            if m:
+                return 2, frame(m["id"], m["text"], paths=m.get("files") or (), ask=m.get("ask"),
+                              window=m.get("window"), push=m.get("push") is True, restored=m.get("restored"),
+                              lost=m.get("lostFile"))
             continue
-        if got is None or got[0] != 200 or run not in (None, got[1]["run"]):
+        if got:
+            name = str(got[1].get("error"))
+            why = "HTTP %d %s" % (got[0], name if re.fullmatch("[a-z_]{1,30}", name) else "")
+            if got[0] == 409 and name == "listening":  # this session's other waiter holds the row (P202)
+                if run is None and retry:
+                    return WAIT_ALREADY  # never listened itself; one that did and then lost the row says it ended (P202)
+                break
+        fails += 1
+        if fails >= WAIT_FAILS or not retry:
             break
-        run, m = got[1]["run"], got[1]["message"]
-        if m:
-            return 2, frame(m["id"], m["text"], paths=m.get("files") or (), ask=m.get("ask"),
-                          window=m.get("window"), push=m.get("push") is True)
-    return WAIT_ENDED if retry else (0, "")  # --no-retry: silent, so a refused second waiter says nothing (P202)
+        time.sleep(pause)
+    if not retry:  # --no-retry: silent, so a refused second waiter says nothing (P202)
+        return 0, ""
+    return WAIT_ENDED if why is None else (1, "Last failure: %s\n%s" % (why, WAIT_ENDED[1]))
 
 
 def reply_hook(data, host, project, state_dir):
@@ -1689,6 +1930,10 @@ def load_state(state_dir, project):
         return new
     write_state(path, new)  # still unreadable after 2 s: replace it
     return new
+
+
+def waiting_file(state_dir, project):
+    return os.path.join(state_dir, sha(project)[:16] + "-waiting.json")
 
 
 def files_dir(state_dir, project):
@@ -1996,7 +2241,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """(status, answer) of one wait, or None when the waiter hung up."""
         row, end = found[0], time.monotonic() + hub.hold
         if not hub.chat.listen(row, sid, waiter, found[1]):
-            return 409, {"error": "superseded"}
+            own = hub.chat.waiters.get(row, {}).get("sid") == sid
+            return 409, {"error": "listening" if own else "superseded"}
         while True:
             if select.select([self.connection], [], [], 0)[0]:  # the waiter hung up: claim nothing for it
                 return hub.chat.drop(row, waiter)
@@ -2067,6 +2313,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.js(code, body)
         if path == "/api/chat/drop" and strings("q"):
             return self.js(*hub.chat.drop_question(op["q"]))
+        if path == "/api/chat/discard" and strings("id"):
+            return self.js(*hub.chat.discard(op["id"]))
         if path == "/api/chat/revoke" and strings("pair"):
             return self.js(*hub.chat.revoke(op["pair"], me))
         self.err(400, "bad_request")
@@ -2131,7 +2379,9 @@ def serve(project, claude, state_dir):
     st["port"] = srv.server_address[1]
     write_state(path, st)
     srv.timeout = 60
-    hub.chat.wipe()  # only now: a second serve that lost the port must not empty the running hub's folder
+    # only now: a second serve that lost the port must not touch the running hub's file or empty its folder (P202)
+    hub.chat.restore(waiting_file(state_dir, project),
+                     {r["key"] for r in team_rows(load_registry(project), None, project)})
     home = os.path.join(os.path.expanduser("~"), ".claude")
     last, idle_since = time.monotonic(), None
     try:
@@ -2153,6 +2403,7 @@ def serve(project, claude, state_dir):
                 if now - idle_since >= 1800:
                     break
     finally:
+        hub.chat.close()
         srv.server_close()
         hub.chat.wipe()
 
@@ -2532,6 +2783,7 @@ def selftest():
             question_selftest(hub, port, req, proj, tmp)
             note_selftest(hub, port, req, proj, tmp)
             secret_selftest(proj, tmp)
+            waiting_selftest(hub, port, req, proj, tmp)
             try:
                 make_server(hub, port).server_close()
                 raise SystemExit("second bind on the same port succeeded")
@@ -3557,6 +3809,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
     say = lambda t, row="tech-lead", p=None: hub.chat.send(row, t, {row}, p)[1]["msg"]
     conv = lambda row="tech-lead": hub.chat.view(None)[1]["convs"].get(row, [])
     answer = lambda data=stop, host=lead: reply_hook(data, host, proj, sd)
+    done = lambda got, why="": got[0] == 1 and got[1].endswith(WAIT_ENDED[1]) and why in got[1]
 
     # the frame, to the letter, and a new boundary every time
     assert frame("ab", "yes\npush", "-----x-----") == (
@@ -3592,7 +3845,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
             break
         time.sleep(0.01)
     assert not hub.chat.listen("tech-lead", "s-lead", "f" * 32, {"s-lead"}), "a second live waiter was let in"
-    assert wait(limit=5) == WAIT_ENDED  # the hook of that second waiter ends at once (P202)
+    assert wait(limit=5) == WAIT_ALREADY  # the hook of that second waiter ends at once (P202)
     first = say("hello \U0001F43C")
     t.join(10)
     assert got and got[0][0] == 2 and first["id"] in got[0][1] and "\nhello \U0001F43C\n" in got[0][1], got
@@ -3693,12 +3946,13 @@ def delivery_selftest(hub, port, req, proj, tmp):
     for data, host in ((dict(stop, session_id="s-dev"), dev), (dict(stop, session_id="s-gone"), lead),
                        (stop, uid(99)), (stop, ""), ({"session_id": 5}, lead)):
         silent = host in (uid(99), "") or data["session_id"] == 5  # not a team session: no listener, no line (P202)
-        assert wait(data, host, limit=0.1) == ((0, "") if silent else WAIT_ENDED), (data, host)
+        got = wait(data, host, limit=0.1)
+        assert got == (0, "") if silent else done(got), (data, host, got)
         hub.chat.waiters.clear()
     out = os.path.join(tmp, "elsewhere")
     for bad in ([ag("s-lead", out)], [ag("s-lead", "")], [ag("s-lead", kind="background")], [ag("s-lead"), ag("s-lead")]):
         agents[:] = bad
-        assert hub.bound("s-lead", lead) is None and wait(limit=0.1) == WAIT_ENDED, bad
+        assert hub.bound("s-lead", lead) is None and done(wait(limit=0.1), "HTTP 403 forbidden"), bad
     alias = os.path.join(tmp, "alias")
     if WIN:
         import _winapi
@@ -3779,16 +4033,16 @@ def delivery_selftest(hub, port, req, proj, tmp):
         if "tech-lead" in hub.chat.waiters:
             break
         time.sleep(0.01)
-    r = run("wait", stop)  # superseded: another waiter is listening (P202)
-    assert (r.returncode, r.stdout, r.stderr.strip()) == (1, b"", line), ("second waiter", r)
+    r = run("wait", stop)  # refused: this session's first waiter is still listening (P202)
+    assert (r.returncode, r.stdout, r.stderr.strip()) == (1, b"", WAIT_ALREADY[1].strip().encode()), ("second waiter", r)
     # refused while the session's own listener holds the hub: --no-retry stays silent (P202)
     assert wait_hook(stop, lead, proj, sd, pause=0, limit=5, retry=False) == (0, ""), "a refused --no-retry wait spoke"
     with hub.chat.lock:
         hub.chat.waiters["tech-lead"]["waiter"] = "9" * 32
     t.join(5)
-    assert ended == [WAIT_ENDED], ("replaced waiter", ended)
+    assert len(ended) == 1 and done(ended[0], "HTTP 409 listening"), ("replaced waiter", ended)
     r = run("wait", [1])  # input the command cannot read (P202)
-    assert (r.returncode, r.stdout, r.stderr.strip()) == (1, b"", line), ("failed wait", r)
+    assert (r.returncode, r.stdout) == (1, b"") and r.stderr.strip().endswith(line), ("failed wait", r)
     r = subprocess.run([sys.executable, os.path.abspath(__file__), "wait", "--no-retry", "--state-dir", sd], timeout=30,
                        input=b"[1]", capture_output=True)  # the Stop hook's wait stays silent on bad input too (P202)
     assert (r.returncode, r.stdout, r.stderr) == (0, b"", b""), ("failed --no-retry wait", r)
@@ -3798,6 +4052,10 @@ def delivery_selftest(hub, port, req, proj, tmp):
         r = subprocess.run([sys.executable, os.path.abspath(__file__), "wait"] + args, env=env, timeout=30, input=data,
                            capture_output=True)
         assert r.returncode == want and not r.stdout and (want or not r.stderr), ("wait " + " ".join(args), r)
+    hub.chat.waiters.clear()
+    assert hub.chat.listen("tech-lead", "s-dev", "f" * 32, {"s-dev"})  # held by another session: not "this session's" (P202)
+    got = wait(limit=5)
+    assert done(got, "HTTP 409 superseded"), ("the row is another session's", got)
     hub.chat.waiters.clear()
 
     # a listener that is not the hub, a restarted hub, a hub that is gone, and a hub that is not up yet
@@ -3809,12 +4067,22 @@ def delivery_selftest(hub, port, req, proj, tmp):
 
         def do_GET(self):
             seen.append(dict(self.headers))
+            # "blip": one good poll, one bad answer, then the message; the listener must still be there for it (P202)
+            bad = mode[0] in ("blip", "refused") and len(seen) == 2
             msg = {"id": "ab", "text": "planted"} if mode[0] == "forged" else None
+            if mode[0] in ("blip", "refused") and len(seen) == 3:
+                msg = {"id": "cd", "text": "arrived"}
             body = json.dumps({"run": "r%d" % (len(seen) if mode[0] == "runs" else 1), "message": msg}).encode()
-            self.send_response(200)
+            # "old": a hub from before "listening". "lost": it was listening, then another took the row (P202)
+            refusal = "superseded" if mode[0] == "old" else "listening" if mode[0] == "lost" and len(seen) > 1 else None
+            if bad and mode[0] == "refused":
+                refusal = "forbidden"
+            if refusal:
+                body = json.dumps({"error": refusal}).encode()
+            self.send_response(409 if refusal else 200)
             self.send_header("Content-Length", str(len(body)))
             good = body_proof(hub.key.encode("utf-8"), self.server.server_address[1], self.headers["X-Hub-Nonce"], body)
-            self.send_header("X-Hub-Body-Proof", "0" * 64 if mode[0] == "forged" else good)
+            self.send_header("X-Hub-Body-Proof", "0" * 64 if mode[0] == "forged" or bad and mode[0] == "blip" else good)
             self.end_headers()
             self.wfile.write(body)
 
@@ -3831,13 +4099,21 @@ def delivery_selftest(hub, port, req, proj, tmp):
         s.shutdown()
         s.server_close()
 
-    for name, calls in (("forged", 1), ("runs", 2), ("once", 1)):
+    for name in ("blip", "refused"):
+        seen[:], mode[0] = [], name
+        s = serve_fake()
+        got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
+        assert got[0] == 2 and "arrived" in got[1] and len(seen) == 3, ("one failure ended the wait", name, got, len(seen))
+        close(s)
+    for name, calls, why in (("forged", WAIT_FAILS, "unproven answer"), ("runs", 2, "run changed"),
+                             ("once", 1, "Error"), ("old", WAIT_FAILS, "HTTP 409 superseded"),
+                             ("lost", 2, "HTTP 409 listening")):
         seen[:], mode[0] = [], name
         s = serve_fake()
         began = time.monotonic()
-        got = wait_hook(stop, lead, proj, sd, pause=30, limit=20)
-        assert got == WAIT_ENDED and len(seen) == calls, ("hub " + name, got, seen)
-        assert time.monotonic() - began < 10 and hub.key not in str(seen), name
+        got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=60)
+        assert done(got, why) and len(seen) == calls, ("hub " + name, got, seen)
+        assert time.monotonic() - began < 40 and hub.key not in str(seen) + got[1] and "planted" not in got[1], name
         if name != "once":
             close(s)
     seen[:], mode[0] = [], "forged"
@@ -4166,6 +4442,172 @@ def note_selftest(hub, port, req, proj, tmp):
         assert not os.path.exists(nowhere), "note created a state folder"
     finally:
         hub.project, hub.fetch, hub.chat = was
+
+
+def waiting_selftest(hub, port, req, proj, tmp):
+    """What is waiting survives a restart, once, and nothing else in the file is believed. (P202)"""
+    sd = os.path.join(tmp, "waiting-state")
+    os.makedirs(sd)
+    path, folder, rows = waiting_file(sd, proj), files_dir(sd, proj), {"tech-lead", "developer"}
+    now = [100.0]
+
+    def start():  # a hub start, as serve() does it (P202)
+        cs = ChatStore(lambda: now[0], folder, proj)
+        cs.restore(path, rows)
+        return cs
+
+    def take(cs, row):
+        cs.awaiting.clear()
+        cs.waiters.clear()
+        assert cs.listen(row, "s", "a" * 32, set())
+        return cs.claim(row, "a" * 32, True)[1]
+
+    def read():
+        with open(path, "rb") as f:
+            return f.read()
+
+    def write(messages=(), questions=(), raw=None):
+        with open(path, "wb") as f:
+            f.write(raw if raw is not None else json.dumps({"v": 1, "messages": list(messages),
+                                                             "questions": list(questions)}).encode())
+
+    one = start()
+    assert inside(path, sd) and not inside(path, folder) and not one.restore_failed
+    pair = one.pair(one.new_code("n")[1]["code"])[1]
+    fid = one.add_file("file", "plan.txt", b"attached", pair["pair"])[1]["file"]
+    gone = one.add_file("file", "other.txt", b"never sent", pair["pair"])[1]["file"]
+    qid = one.ask("developer", "Ship it?")[1]["q"]
+    first = one.send("tech-lead", "with a file", rows, pair["pair"], [fid], cid="c-1")[1]["msg"]
+    press = one.send("developer", "Push button: x", rows, pair["pair"], press=True)[1]["msg"]
+    assert first["id"].encode() in read() and press["id"].encode() not in read(), "a press was saved, to come back typed"
+    kept_copy = one.files[fid]["path"]
+    assert gone in one.files
+    for bad in (pair["pair"], pair["seal"], "c-1", "other.txt", json.dumps(folder)[1:-1]):
+        assert bad.encode() not in read(), ("the file holds more than what waits", bad)
+    one.close()
+    assert one.send("tech-lead", "late", rows)[0] == 503 and one.ask("tech-lead", "late")[0] == 503
+    one.wipe()
+    assert os.listdir(folder) == [os.path.basename(kept_copy)], "the exit wipe took a waiting copy, or left another"
+
+    two = start()
+    seen = two.view(None)[1]
+    m = seen["convs"]["tech-lead"][0]
+    assert (m["id"], m["restored"], m["state"], "pair" in m) == (first["id"], True, "queued", False), m
+    assert seen["convs"]["developer"][0]["restored"] is True and seen["convs"]["developer"][0]["ask"] == qid
+    assert "restoreFailed" not in seen
+    # a write that fails hands nothing out (P202)
+    real = globals()["replace_file"]
+    globals()["replace_file"] = lambda *a, **kw: False
+    try:
+        assert take(two, "tech-lead") is None and two.discard(first["id"]) == (500, {"error": "save_failed"})
+        assert two.view(None)[1]["convs"]["tech-lead"][0]["state"] == "queued"
+    finally:
+        globals()["replace_file"] = real
+    got = take(two, "tech-lead")
+    assert got["text"] == "with a file" and got["restored"] and got["files"] == [kept_copy] and "window" not in got, got
+    said = frame(got["id"], got["text"], restored=got["restored"])
+    assert "\nRestored after a Team Hub restart; the window that sent it no longer exists.\n" in said
+    assert b"with a file" not in read() and take(start(), "tech-lead") is None, "handed out twice"
+
+    # the question is still open and answerable, and its answer survives the next restart once (P202)
+    three = start()
+    assert three.send("developer", "yes", rows, q=qid)[1]["msg"]["answers"] == qid
+    three.close()
+    four = start()
+    got = take(four, "developer")
+    assert got["text"] == "yes" and got["ask"] == {"q": qid, "text": "Ship it?"} and got["restored"], got
+    assert not start().convs and json.loads(read()) == {"v": 1, "messages": [], "questions": []}
+
+    # expired, future and unknown rows are dropped; an answer waits a day; a revoked window's message stays gone (P202)
+    stamp = lambda ago: datetime.fromtimestamp(time.time() - ago, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    msg = lambda n, ago=5, row="tech-lead", **kw: dict(
+        {"id": "%016x" % n, "row": row, "text": "m%d" % n, "at": stamp(ago), "files": [], "q": None, "lost": False}, **kw)
+    ans = {"q": "b" * 16, "text": "old?"}
+    ask = lambda n, ago, row="developer": {"q": "%016x" % n, "row": row, "text": "q%d" % n, "at": stamp(ago)}
+    write([msg(1, UNDELIVERED + 5), msg(2, -3600), msg(3, row="nobody"), msg(4), msg(5, UNDELIVERED + 60, q=ans),
+           msg(6, ANSWER_HOLD + 5, q=ans)], [ask(7, -3600), ask(8, 5, "nobody"), ask(9, ANSWER_HOLD * 3)])
+    five = start()
+    assert [m["text"] for m in five.convs["tech-lead"]] == ["m4", "m5"], five.convs
+    assert [q["q"] for q in five.questions] == ["%016x" % 9]
+    now[0] += UNDELIVERED  # the limit keeps running from the first send (P202)
+    assert [m["text"] for m in five.view(None)[1]["convs"]["tech-lead"] if m["state"] == "queued"] == ["m5"]
+    assert b'"m4"' not in read()
+    w = five.pair(five.new_code("w")[1]["code"])[1]["pair"]
+    five.send("tech-lead", "revoked", rows, w)
+    five.revoke(w, None)
+    assert b"revoked" not in read()
+
+    # discard: restored and waiting only, with its copy (P202)
+    six = start()
+    own = six.send("tech-lead", "typed now", rows)[1]["msg"]
+    assert six.discard(own["id"]) == (422, {"error": "unknown_message"}) and six.discard("0" * 16)[0] == 422
+    write([msg(10, text="", files=[{"stored": "c" * 32 + ".txt", "name": "a.txt", "kind": "file", "size": 1}])])
+    put = lambda name, data: open(os.path.join(folder, name), "wb").write(data)
+    put("c" * 32 + ".txt", b"x")
+    seven = start()
+    assert seven.discard("%016x" % 10) == (200, {}) and seven.convs["tech-lead"] == [] and os.listdir(folder) == []
+    assert take(start(), "tech-lead") is None
+
+    # a path is never taken from the file, and a copy the hub would not have made is not attached (P202)
+    outside = os.path.join(tmp, "outside.txt")
+    with open(outside, "wb") as f:
+        f.write(b"private")
+    put("d" * 32 + ".exe", b"x")
+    put("e" * 32 + ".png", b"not a picture")
+    os.makedirs(os.path.join(folder, "f" * 32 + ".txt"))
+    named = ["../../outside.txt", outside, "d" * 32 + ".exe", "e" * 32 + ".png", "f" * 32 + ".txt", "1" * 32 + ".txt"]
+    write([msg(11, files=[{"stored": x, "name": "a.txt", "kind": "photo" if x.endswith("png") else "file", "size": 1}
+                          for x in named])])
+    eight = start()
+    got = take(eight, "tech-lead")
+    assert got["files"] == [] and got["lostFile"] and os.path.isfile(outside), got
+    assert "An attached file could not be restored." in frame("ab", "x", restored=True, lost=True)
+    os.rmdir(os.path.join(folder, "f" * 32 + ".txt"))
+
+    # an unreadable registry drops nothing for its row (P202)
+    write([msg(16, row="designer")])
+    cs = ChatStore(project=proj)
+    cs.restore(path, set())
+    assert cs.queued("designer")
+
+    # anything but the hub's own shape: start empty, say so, and write a good file again (P202)
+    for raw in (b"\xff garbage", b"[" * 100000, b" " * 10, b'{"v":2,"messages":[],"questions":[]}'):
+        write(raw=raw)
+        cs = start()
+        assert cs.restore_failed and cs.view(None)[1]["restoreFailed"] is True and not cs.convs, raw[:20]
+        assert not start().restore_failed
+    good = {"stored": "c" * 32 + ".txt", "name": "a", "kind": "file", "size": 1}
+    for bad in (msg(12, path=outside), msg(12, pair="x"), msg(12, files=[dict(good, path=outside)]), msg(12, id="x"),
+                msg(12, text=" a "), msg(12, text="\ud800"), msg(12, at="2026-99-99T00:00:00Z")):
+        write([msg(13), bad])
+        assert start().restore_failed, bad
+    write([msg(14), msg(14)])
+    assert start().restore_failed
+    real_max = WAIT_FILE_MAX
+    write([msg(15)])
+    globals()["WAIT_FILE_MAX"] = 10
+    try:
+        assert start().restore_failed
+    finally:
+        globals()["WAIT_FILE_MAX"] = real_max
+
+    # never a file inside the project (P202)
+    inner = os.path.join(proj, ".handoff", "waiting.json")
+    cs = ChatStore(project=proj)
+    cs.restore(inner, rows)
+    cs.send("tech-lead", "x", rows)
+    assert not os.path.exists(inner)
+
+    # over HTTP: signed, like Dismiss (P202)
+    hub.chat = ChatStore()
+    assert req("POST", "/api/chat/discard", {"Test-Signer": hub.key, "Content-Type": "application/json"},
+               b'{"id":"0000000000000000"}')[0] == 403, "discard without a pairing"
+    p = hub.chat.pair(hub.chat.new_code("z")[1]["code"])[1]
+    n, body = secrets.token_hex(16), b'{"id":"0000000000000000"}'
+    sig = sign_request(bytes.fromhex(p["seal"]), "POST", "/api/chat/discard", port, p["pair"], "1", n, body)
+    c, d, _ = req("POST", "/api/chat/discard", {"Test-Signer": hub.key, "Content-Type": "application/json", "X-Hub-Nonce": n,
+                                                "X-Hub-Pair": p["pair"], "X-Hub-Seq": "1", "X-Hub-Sig": sig}, body)
+    assert (c, json.loads(d)) == (422, {"error": "unknown_message"}), (c, d)
 
 
 def main():
