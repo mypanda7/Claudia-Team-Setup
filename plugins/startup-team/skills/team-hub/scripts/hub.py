@@ -13,7 +13,8 @@ A built page is served only from <state-dir>/<first 16 hex of sha(project)>-ui/ 
 that folder is outside the project and nothing on the way to the file is a link. Otherwise the built-in index.html.
 Chat (memory only): the page pairs once with a single-use code and then signs its requests. A signed message goes to the
 session bound to its row, and only that session's direct answer to it comes back.
-A session can also queue a question for the owner (`ask`). One shows at a time, across all sessions; the owner's signed
+A session can also queue a question for the owner (`ask`), only while a built page is served (the built-in one has no chat
+view). One shows at a time, across all sessions; the owner's signed
 message naming it is the answer, held up to a day.
 Attached files are the one part of chat on disk: <state-dir>-files/<first 16 hex of sha(project)>/, beside the state
 folder and never in it. They are wiped when the hub starts and stops; no route returns their bytes.
@@ -88,7 +89,7 @@ NONCE_CAP = 100000
 ATTACH_MAX, ATTACH_PER_MSG, ATTACH_PER_MIN, ATTACH_FOLDER_MAX, ATTACH_HOLD = 10 * 1024 * 1024, 10, 20, 200 * 1024 * 1024, 1800
 STORED_RE = re.compile(r"[0-9a-f]{32}\.[a-z0-9]{1,10}")
 NAME_RE = re.compile(r"[!-~]{1,2400}")  # X-Hub-Name: percent-encoded UTF-8
-# a copy of BLOCKED_FILE_EXTENSIONS in shared/src/index.ts (this file imports no project code); selftest compares the two
+# this file imports no project code; selftest compares this list with a project's own copy only when that file exists
 BLOCKED_EXT = ("exe", "msi", "bat", "cmd", "com", "scr", "pif", "lnk", "vbs", "vbe", "js", "jse", "wsf", "hta", "ps1", "jar",
                "apk", "dmg", "pkg", "app", "sh", "reg", "dll", "iso", "img")
 PROGRAM_MAGIC = (b"MZ", b"\x7fELF", b"#!", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
@@ -824,7 +825,7 @@ def body_proof(key, port, nonce, body):
 
 
 def shown_name(raw):
-    """The sender's file name, for display only (as cleanFileName in the chat app): never part of a path."""
+    """The sender's file name, for display only: never part of a path."""
     n = unicodedata.normalize("NFC", re.split(r"[/\\]", raw)[-1])
     n = "".join(c for c in n if unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Zl", "Zp"))
     n = re.sub(r"^[\s.]+|[\s.]+$", "", re.sub(r"\s+", " ", n))
@@ -1200,7 +1201,7 @@ class ChatStore:
             return 200, {"pairings": self._pairings(me)}
 
     def send(self, row, text, valid_keys, pair=None, files=None, q=None, cid=None):
-        t = "" if files and not text.strip() else clean_text(text, CHAT_MAXT)  # a file may go alone, as in the chat app
+        t = "" if files and not text.strip() else clean_text(text, CHAT_MAXT)  # a file may go alone
         if t is None or any("\ud800" <= c <= "\udfff" for c in t):
             return 422, {"error": "bad_text"}
         if row not in valid_keys:
@@ -1414,6 +1415,8 @@ def ask_hub(text, sid, host, project, state_dir):
     code, d = got or (0, {})
     if code == 409 and "q" not in d:
         return 3, "NOT queued: another question from you is open"
+    if code == 503 and d.get("error") == "no_chat_page":
+        return 1, "NOT queued: Team Hub has no chat page here. Ask the question here."
     if code not in (200, 409):
         why = {403: "Team Hub does not know this session", 422: "the question must be 1 to 4000 characters of plain text",
                429: "too many questions, try again in a minute"}.get(code, "no proven answer from Team Hub")
@@ -1778,6 +1781,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not found:
                 return self.err(403, "forbidden")
             if path == "/api/chat/ask":
+                if hub.ui_file("hub.html") is None:  # the built-in page shows no questions: nobody could answer
+                    return self.err(503, "no_chat_page")
                 return self.js(*hub.chat.ask(found[0], op["text"]))
             if path == "/api/board/note":  # who is the hub's own reading of the bound row, never sent
                 who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or found[0]
@@ -2936,7 +2941,7 @@ def attach_selftest(hub, port, req, proj, tmp):
     hub.chat.wipe()
     assert on_disk() == ["keep.txt"] and not hub.chat.files
 
-    # a file may go without text, as in the chat app; nothing at all may not; the cap stays
+    # a file may go without text; nothing at all may not; the cap stays
     alone = up("alone.txt", b"x")[1]["file"]
     bare = lambda op: call("POST", "/api/chat/send", json.dumps(op).encode(), "application/json")
     for op in ({"row": "tech-lead", "text": ""}, {"row": "tech-lead", "text": " \n "}):
@@ -2950,12 +2955,12 @@ def attach_selftest(hub, port, req, proj, tmp):
     bad = ChatStore(folder=files_dir(os.path.join(proj, "state"), proj), project=proj)
     assert bad.add_file("file", "a.txt", b"x", None)[0] == 500 and not os.path.exists(os.path.join(proj, "state-files"))
 
-    # the block list is the chat app's
+    # compared only when the project's own list sits at this path; otherwise skipped
     shared = os.path.join(HERE, "..", "..", "..", "shared", "src", "index.ts")
     if os.path.isfile(shared):
         with open(shared, encoding="utf-8") as f:
             listed = re.search(r"BLOCKED_FILE_EXTENSIONS[^=]*=\s*\[(.*?)\]", f.read(), re.S)[1]
-        assert tuple(re.findall(r"'([^']+)'", listed)) == BLOCKED_EXT, "block list differs from shared/src/index.ts"
+        assert tuple(re.findall(r"'([^']+)'", listed)) == BLOCKED_EXT, "block list differs from the project's own list"
 
     # the remembered nonces stop growing; a recent one is still refused
     small = ChatStore()
@@ -3007,6 +3012,19 @@ def question_selftest(hub, port, req, proj, tmp):
     assert req("POST", "/api/chat/ask", {"Test-Signer": hub.key, "Content-Type": "application/json"}, b"{}")[0] == 403, "no proof"
     assert ask("x", side="y")[0] == 403 and ask("x", swap=b'{"sid":"s-lead","host":"","text":"y"}')[0] == 403, "wrong proof"
     assert ask("x", extra={"Sec-Fetch-Site": "cross-site"})[0] == 403 and ask("x", extra={"Origin": "http://evil.test"})[0] == 403
+
+    # the built-in page shows no questions: nothing is queued and ask says to ask in the session; a built page has them
+    sdir = os.path.join(tmp, "q-state")
+    os.makedirs(sdir, exist_ok=True)
+    write_state(state_file(sdir, proj), {"project": norm(proj), "port": port, "key": hub.key})
+    hub.ui = None
+    assert ask("Ship it?") == (503, {"error": "no_chat_page"}), "queued with no chat page"
+    assert ask_hub("Ship it?", "s-lead", lead, proj, sdir) == (1, "NOT queued: Team Hub has no chat page here. Ask the question here.")
+    assert not hub.chat.questions and conv() == [], "queued with no chat page"
+    hub.ui = os.path.join(tmp, "q-ui")
+    os.makedirs(hub.ui, exist_ok=True)
+    with open(os.path.join(hub.ui, "hub.html"), "wb") as f:
+        f.write(b"<html>built</html>")
     assert ask("a" * 4001) == (422, {"error": "bad_text"}) and ask("  ")[0] == 422 and ask("a\x00")[0] == 422
     assert ask(5)[0] == 400
     assert not hub.chat.questions and conv() == [], "something was queued"
@@ -3183,6 +3201,7 @@ def question_selftest(hub, port, req, proj, tmp):
     say("last", clientId="c5")
     assert len(hub.chat.tries) == SENT_IDS, "the memory of sends grows without end"
     hub.chat.wipe()
+    hub.ui = None
 
 
 def delivery_selftest(hub, port, req, proj, tmp):
