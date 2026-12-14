@@ -24,8 +24,11 @@ right before and after it, or the text starts or ends there (P202). So a name wi
 a comma or an apostrophe in it gets no such pass (P202). A path written any other way, and the path of a file that
 does not exist yet, may be refused (P202). Every other shape the check knows still applies to the path: a name shaped
 like an email address is refused, and so is a name that starts like a known key, for example `sk-` followed by eight
-or more letters or digits (P202). A check that takes more than 8 seconds sends nothing: `ask` and `note` exit 1, and
-`reply` sends no answer (P202). On exit 1, for example when the hub is not running or has no chat page, ask the
+or more letters or digits (P202). When a check takes more than 8 seconds, `ask` and `note` send nothing and exit 1
+(P202). When the check of a reply takes more than 8 seconds, `reply` posts a short note in place of the answer to say
+the reply is too long and to see the session chat (owner, 2026-12-14, P206). This note is a fixed text that holds
+nothing from the reply, and `reply` still sends nothing if it cannot load the secret shapes to check with (P206).
+On exit 1, for example when the hub is not running or has no chat page, ask the
 question in your own session
 instead (P202). On exit 4 nothing was sent: remove it and ask again (P202). `note <n>` adds one line from stdin to
 card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are the session's hooks: wait for a

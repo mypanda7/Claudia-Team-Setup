@@ -38,7 +38,8 @@ Subcommands:
                                            know: exit 1 (P202)
   reply   [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
                                            with each email and each secret shape the check knows shown as [hidden] (P202)
-                                           (nothing is sent when that check takes more than CHECK_MAX seconds) (P202)
+                                           (when that check takes more than CHECK_MAX seconds, a short fixed note (P206)
+                                           goes in the answer's place, with nothing of the answer in it) (P206)
   note <n> [--project P] [--state-dir D]   add one line (stdin) to card n's updates
   ask      [--project P] [--state-dir D]   run by a session: queue the question on stdin for the owner
                                            (exit 0 queued, 1 not queued, 3 another question of yours is open)
@@ -139,6 +140,8 @@ RUNS = {
     r"(?i)\b[\w-]*(?:secret|password|passwd|token|key)[\w-]*\s*[=:]\s*\S+":
         (re.compile(r"(?<![\w-])[\w-]+(?=\s*[=:]\s*\S)"), re.compile(r"\b"))}
 CHECK_MAX = REPLY_GRACE - 2  # seconds one check may take: the reply hook's limit less its start and its two calls (P202)
+# what the reply hook sends in place of an answer whose check ran out of time: fixed, with nothing of the answer in it (P206)
+REPLY_NOTE = "Reply too long, see the session chat."
 _SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded (P202)
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
 POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
@@ -1594,6 +1597,14 @@ def plain_run(run):
     return hexed <= HEX_MAX
 
 
+def path_named(s):
+    """A written path without the punctuation that ends it and the line number before that, in one pass over the ending: (P206)
+    the pattern used before tried the rest again from every dot and colon, seconds over a long stretch of them (P206)."""
+    s = s.rstrip(".,:;")
+    head, colon, num = s.rpartition(":")
+    return head if colon and not re.search(r"\D", num) else s
+
+
 def on_disk(text, a, b, project, seen):
     """True when text[a:b] lies in a written path whose every part is, as written, a name listed inside the project (P202).
     `seen` keeps, for the one text being checked, the last path's two ends, each path's answer and each folder's listing (P202)."""
@@ -1610,7 +1621,7 @@ def on_disk(text, a, b, project, seen):
         return seen[key]
     seen[key] = False  # the answer for every run in this path, unless the walk below gets to its end (P202)
     at = os.path.abspath(project)
-    parts, own = PATH_SEP.split(re.sub(r"(?::\d+)?[.,:;]*$", "", text[key[0]:key[1]])), PATH_SEP.split(at)
+    parts, own = PATH_SEP.split(path_named(text[key[0]:key[1]])), PATH_SEP.split(at)
     if parts[:len(own)] == own:  # written in full: the project's own path first, part for part (P202)
         parts = parts[len(own):]
     if parts and not parts[-1]:  # a slash that closes the path names nothing more (P202)
@@ -1666,7 +1677,7 @@ def hide_secrets(text, project=None):
                 return None
             if m.end() > m.start() and (s is not KEY_RUN or key_run(text, m, project, seen)):
                 spans.append((m.start(), m.end()))
-    if time.monotonic() > end:  # not done in time: fail closed, the caller sends nothing (P202)
+    if time.monotonic() > end:  # not done in time: fail closed, the caller sends none of the text (P206)
         return None
     spans.sort()
     out, at = [], 0
@@ -1824,8 +1835,7 @@ def reply_hook(data, host, project, state_dir):
     op = {"sid": sid, "host": host}
     if call(op).get("awaited"):
         shown = reply_text(text, lambda t: hide_secrets(t, project))
-        if shown is not None:  # a check not done in time: nothing is sent (P202)
-            call(dict(op, text=shown))
+        call(dict(op, text=REPLY_NOTE if shown is None else shown))  # a check not done in time: the fixed note, nothing of the answer (P206)
 
 
 def ask_hub(text, sid, host, project, state_dir):
@@ -3899,12 +3909,13 @@ def delivery_selftest(hub, port, req, proj, tmp):
     finally:
         globals()["GATEWAY_PY"] = was
     assert conv()[-1]["text"] == "again" and hub.chat.awaited("tech-lead", "s-lead"), "sent without the secret shapes"
-    was, globals()["CHECK_MAX"] = CHECK_MAX, -1  # a check that is out of time: nothing is sent either (P202)
+    was, globals()["CHECK_MAX"] = CHECK_MAX, -1  # a check that is out of time: the fixed note goes in the answer's place (P206)
     try:
         answer(dict(stop, last_assistant_message="anything"))
     finally:
         globals()["CHECK_MAX"] = was
-    assert conv()[-1]["text"] == "again" and hub.chat.awaited("tech-lead", "s-lead"), "sent without a finished check"
+    assert conv()[-1]["text"] == REPLY_NOTE and "anything" not in REPLY_NOTE, "a check out of time did not send the fixed note"
+    assert not hub.chat.awaited("tech-lead", "s-lead"), "the fixed note did not count as the answer"
 
     # an owed answer lasts 30 minutes, and goes with its pairing
     def hand(text, p=None, q=None, row="tech-lead"):
@@ -4280,6 +4291,19 @@ def secret_selftest(proj, tmp):
     for t in (sep.join(["3wYx" * 8] * 2000) + tail for sep in (".", "-", "\\", " ") for tail in ("", "@", "://", "=x")):
         assert "3wYx" not in hide_secrets(t, proj), "a value passed in a long answer"
     assert time.monotonic() - began < CHECK_MAX / 2, "long answers took %.1f s to check" % (time.monotonic() - began)
+    # one run with 60 000 dots or colons after it took 11.8 s, over the reply hook's limit, in the cut of the path's (P206)
+    # ending alone; that cut now goes over the ending once, and the run stays hidden (P206)
+    began = time.monotonic()
+    for t in ("3wYx" * 8 + tail + "x" for tail in ("." * 60000, ":" * 60000, ":1" * 30000, ".:" * 30000, ":" + "1" * 60000)):
+        shown = hide_secrets(t, proj)
+        assert shown is not None, "a long ending was not checked in time"
+        assert "3wYx" not in shown, "a value passed before a long ending"
+    assert time.monotonic() - began < CHECK_MAX / 2, "long endings took %.1f s to check" % (time.monotonic() - began)
+    ends, was = {""}, re.compile(r"(?::\d+)?[.,:;]*$")  # the cut as it was: the same answer for every short ending (P206)
+    for _ in range(5):
+        ends |= {e + c for e in ends for c in "a1:.,\u0661\u00b2"}
+    for t in ends:
+        assert path_named(t) == was.sub("", t), "the cut of a path's ending changed"
     os.remove(os.path.join(proj, odd))
     os.rmdir(os.path.join(proj, "up"))
     was = globals()["GATEWAY_PY"]
@@ -4311,6 +4335,7 @@ def secret_selftest(proj, tmp):
     finally:
         globals()["CHECK_MAX"] = was
     assert hide_secrets("x") == "x" and not os.path.exists(nowhere)
+    assert hide_secrets(REPLY_NOTE) == REPLY_NOTE == reply_text(REPLY_NOTE), "the fixed note would not be shown as written"
 
 
 def note_selftest(hub, port, req, proj, tmp):
