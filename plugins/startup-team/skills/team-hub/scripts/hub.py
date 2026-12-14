@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Team Hub: a small local web page that lists a team's sessions with their status.
 
-Python 3.9+, standard library only. One hub per project, bound to 127.0.0.1 and guarded by a random key.
+Python 3.9+, standard library only, plus the secret shapes of the plugin's own team-workflow/scripts/gateway.py
+(loaded by `ask`, `note` and `reply` only). One hub per project, bound to 127.0.0.1 and guarded by a random key.
 The rows come from <project>/.handoff/team-sessions.json; the status comes from `claude agents --json`.
 The hub writes only attached files (below), its own task list, its own state file (port and key) in its state folder (default
 ~/.claude/team-hub) and, on a card move, one appended marker in the Stage cell of the project's task board; a session's card note goes to
@@ -21,11 +22,15 @@ Subcommands:
   ensure   [--project P] [--state-dir D]   start the hub hidden when a team exists and none runs (prints nothing)
   open     [--project P] [--state-dir D]   ensure, then open the page in the browser
   serve    --project P [--claude EXE] [--state-dir D]
-  wait     [--project P] [--state-dir D]   session hook: wait for a message; exit 2 with it on stderr, else exit 0
-  reply    [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one
+  wait     [--project P] [--state-dir D] [--no-retry]
+                                           session hook: wait for a message; exit 2 with it on stderr, else exit 0.
+                                           Retries for the hub up to an hour; --no-retry: none, exit 0 at once
+  reply    [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one,
+                                           each secret, email or sign-in link in it shown as [hidden]
   note <n> [--project P] [--state-dir D]   add one line (stdin) to card n's updates
   ask      [--project P] [--state-dir D]   run by a session: queue the question on stdin for the owner
                                            (exit 0 queued, 1 not queued, 3 another question of yours is open)
+                                           ask and note: exit 4, nothing sent, when the text holds a secret or email
   selftest                                 prints "hub selftest ok"
 """
 import argparse
@@ -83,7 +88,7 @@ NONCE_CAP = 100000
 ATTACH_MAX, ATTACH_PER_MSG, ATTACH_PER_MIN, ATTACH_FOLDER_MAX, ATTACH_HOLD = 10 * 1024 * 1024, 10, 20, 200 * 1024 * 1024, 1800
 STORED_RE = re.compile(r"[0-9a-f]{32}\.[a-z0-9]{1,10}")
 NAME_RE = re.compile(r"[!-~]{1,2400}")  # X-Hub-Name: percent-encoded UTF-8
-# a copy of BLOCKED_FILE_EXTENSIONS in shared/src/index.ts (this file imports nothing); selftest compares the two
+# a copy of BLOCKED_FILE_EXTENSIONS in shared/src/index.ts (this file imports no project code); selftest compares the two
 BLOCKED_EXT = ("exe", "msi", "bat", "cmd", "com", "scr", "pif", "lnk", "vbs", "vbe", "js", "jse", "wsf", "hta", "ps1", "jar",
                "apk", "dmg", "pkg", "app", "sh", "reg", "dll", "iso", "img")
 PROGRAM_MAGIC = (b"MZ", b"\x7fELF", b"#!", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
@@ -97,6 +102,14 @@ SENT_IDS = 500  # sends remembered by the page's clientId, so a retry is not a s
 NOTE_MAXT, NOTE_PER_MIN, NOTE_SHOWN = 300, 30, 100  # a card update; shortcut: older ones stay in the file only
 # WAITER_TTL outlives one 25 s poll; REPLY_GRACE is the reply hook's own 10 s limit
 WAIT_HOLD, WAIT_MAX, WAITER_TTL, REPLY_GRACE, MAXWAIT = 25, 86400, 35, 10, 32
+WAIT_FIRST = 3600  # a waiter that never reached the hub stops retrying after an hour
+GATEWAY_PY = os.path.join(HERE, "..", "..", "team-workflow", "scripts", "gateway.py")  # its SECRET_SHAPES and EMAIL
+# a sign-in or hub address: a key-like parameter in the query or the fragment (the hub's own is /#k=...&p=...)
+LINK_KEY = re.compile(r"[?&#](?:token|code|key|sig|k|p)=[^\s&#]+", re.I)
+# a key-like run of the base64 or URL-safe alphabet; upper case, lower case and a digit, so plain ids pass
+KEY_RUN = re.compile(r"(?<![A-Za-z0-9+/_=-])(?=[A-Za-z0-9+/_-]*[A-Z])(?=[A-Za-z0-9+/_-]*[a-z])"
+                     r"(?=[A-Za-z0-9+/_-]*[0-9])[A-Za-z0-9+/_-]{24,}=*(?![A-Za-z0-9+/_=-])")
+_SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
 POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
          "/api/chat/reply", "/api/chat/file", "/api/chat/ask", "/api/chat/drop", "/api/chat/read",
@@ -1233,10 +1246,48 @@ class ChatStore:
             return 200, {"msg": m}
 
 
-def reply_text(s):
-    """A session's answer as shown: no control characters, at most MAXREPLY."""
+def reply_text(s, hide=None):
+    """A session's answer as shown: no control characters, then `hide` (before the cut), at most MAXREPLY."""
     t = BADCTL.sub("", s.replace("\r\n", "\n").replace("\r", "\n")).encode("utf-8", "replace").decode("utf-8")
-    return _cut(t.strip(), MAXREPLY)
+    return _cut((hide or str)(t.strip()), MAXREPLY)
+
+
+def secret_shapes():
+    """gateway.py's secret shapes and EMAIL plus the hub's link and key-run shapes; None when gateway.py cannot be loaded."""
+    if not _SHAPES:
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("team_gateway", GATEWAY_PY)
+            g = importlib.util.module_from_spec(spec)
+            was, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ beside gateway.py
+            try:
+                spec.loader.exec_module(g)
+            finally:
+                sys.dont_write_bytecode = was
+            _SHAPES.append([s for _, s in g.SECRET_SHAPES] + [g.EMAIL, LINK_KEY, KEY_RUN])
+        except Exception:
+            return None  # not cached: a later call tries again
+    return _SHAPES[0]
+
+
+def hide_secrets(text):
+    """The text with each secret, email or sign-in link as [hidden], overlaps merged; None when the shapes are missing."""
+    shapes = secret_shapes()
+    if shapes is None:
+        return None
+    spans = sorted((m.start(), m.end()) for s in shapes for m in s.finditer(text) if m.end() > m.start())
+    out, at = [], 0
+    for a, b in spans:
+        if a < at:
+            if b > at:
+                out[-1] = (out[-1][0], b)
+                at = b
+            continue
+        out.append((a, b))
+        at = b
+    for a, b in reversed(out):
+        text = text[:a] + "[hidden]" + text[b:]
+    return text
 
 
 def frame(mid, text, mark=None, paths=(), ask=None):
@@ -1283,12 +1334,14 @@ def hook_session(data, host, project):
     return sid if any(isinstance(v, dict) and v.get("id") == host for v in rows) else None
 
 
-def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX):
-    """(exit code, stderr text). Retries only until the hub first proves itself; after that any change ends it quietly."""
+def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=True, first=WAIT_FIRST):
+    """(exit code, stderr text). Retries only until the hub first proves itself, for at most `first` seconds and never
+    without `retry`; after that any change ends it quietly."""
     sid = hook_session(data, host, project)
     if not sid:
         return 0, ""
     waiter, run, end = secrets.token_hex(16), None, time.monotonic() + limit
+    reach = time.monotonic() + (min(first, limit) if retry else 0)
     while time.monotonic() < end:
         st = _read_state(state_file(state_dir, project))  # never load_state: a hook creates nothing
         try:
@@ -1299,7 +1352,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX):
                 "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter,
                 "X-Hub-Proof": proof(st["key"], "w", st["port"], "|".join((n, host, sid, waiter)))}, None, n)
         except (OSError, http.client.HTTPException):
-            if run is not None:
+            if run is not None or time.monotonic() >= reach:
                 break
             time.sleep(pause)
             continue
@@ -1315,7 +1368,7 @@ def reply_hook(data, host, project, state_dir):
     """Send the turn's last message, but only after the proven hub said this session owes an answer."""
     sid, text = hook_session(data, host, project), data.get("last_assistant_message")
     st = sid and isinstance(text, str) and _read_state(state_file(state_dir, project))
-    if not st:
+    if not st or secret_shapes() is None:  # no shapes: nothing is sent
         return
 
     def call(op):
@@ -1327,11 +1380,16 @@ def reply_hook(data, host, project, state_dir):
 
     op = {"sid": sid, "host": host}
     if call(op).get("awaited"):
-        call(dict(op, text=reply_text(text)))
+        call(dict(op, text=reply_text(text, hide_secrets)))
 
 
 def ask_hub(text, sid, host, project, state_dir):
     """(exit code, the one line printed). The hub proves itself before the question is sent; the key never is."""
+    clean = hide_secrets(text)
+    if clean is None:
+        return 1, "NOT queued: the question could not be checked. Ask it here."
+    if clean != text:  # never echo the match
+        return 4, "NOT queued: remove the secret or personal data"
     st = _read_state(state_file(state_dir, project))
     if not (st and health(st["port"], st["key"], project)):
         return 1, "NOT queued: Team Hub is not running. Ask the question here."
@@ -1355,6 +1413,11 @@ def ask_hub(text, sid, host, project, state_dir):
 
 def note_hub(n, text, sid, host, project, state_dir):
     """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent."""
+    clean = hide_secrets(text)
+    if clean is None:
+        return 1, "NOT posted: the update could not be checked"
+    if clean != text:
+        return 4, "NOT queued: remove the secret or personal data"
     st = _read_state(state_file(state_dir, project))
     if not (st and health(st["port"], st["key"], project)):
         return 1, "Team Hub not running: update not posted"
@@ -2258,6 +2321,7 @@ def selftest():
             attach_selftest(hub, port, req, proj, tmp)
             question_selftest(hub, port, req, proj, tmp)
             note_selftest(hub, port, req, proj, tmp)
+            secret_selftest(proj, tmp)
             try:
                 make_server(hub, port).server_close()
                 raise SystemExit("second bind on the same port succeeded")
@@ -3182,6 +3246,29 @@ def delivery_selftest(hub, port, req, proj, tmp):
     assert hub.chat.claim("tech-lead", "a" * 32, True)[1]["text"] == "third"
     assert not hub.chat.awaited("tech-lead", "s-dev")
 
+    # the answer: secrets, emails and sign-in links hidden before the cut, plain ids kept; no shapes, nothing is sent
+    bad, fine = secret_samples()
+    hub.chat = ChatStore(lambda: now[0])
+    say("check")
+    assert wait()[0] == 2
+    answer(dict(stop, last_assistant_message=" | ".join([t for t, _ in bad] + fine)))
+    assert conv()[-1]["text"] == " | ".join([h for _, h in bad] + fine), "a reply was not masked as expected"
+    key = "Hb7_" + "kQ2x" * 10
+    say("long")
+    assert wait()[0] == 2
+    answer(dict(stop, last_assistant_message="x" * (MAXREPLY - 25) + " " + key))  # the cut would keep 23 of its characters
+    assert conv()[-1]["text"].endswith(" [hidden]") and key[:8] not in conv()[-1]["text"], "a secret was cut, not hidden"
+    say("again")
+    assert wait()[0] == 2
+    was = globals()["GATEWAY_PY"]
+    globals()["GATEWAY_PY"] = os.path.join(tmp, "no-gateway.py")
+    _SHAPES.clear()
+    try:
+        answer(dict(stop, last_assistant_message="anything"))
+    finally:
+        globals()["GATEWAY_PY"] = was
+    assert conv()[-1]["text"] == "again" and hub.chat.awaited("tech-lead", "s-lead"), "sent without the secret shapes"
+
     # an owed answer lasts 30 minutes, and goes with its pairing
     def hand(text, p=None, q=None, row="tech-lead"):
         hub.chat.send(row, text, {row}, p, q=q)
@@ -3359,6 +3446,70 @@ def delivery_selftest(hub, port, req, proj, tmp):
     assert wait_hook(stop, lead, proj, os.path.join(tmp, "no-state"), pause=0.02, limit=0.1) == (0, "")
     assert not os.path.exists(os.path.join(tmp, "no-state")), "a hook created a state folder"
 
+    # a hub that never answers: an hour of retries at most, and none with --no-retry
+    began = time.monotonic()
+    assert wait_hook(stop, lead, proj, os.path.join(tmp, "no-state"), pause=0.02, limit=20, first=0.1) == (0, "")
+    assert time.monotonic() - began < 2, "the first-contact limit did not end the retries"
+    assert WAIT_FIRST == 3600
+    began = time.monotonic()
+    assert wait_hook(stop, lead, proj, os.path.join(tmp, "no-state"), pause=30, limit=20, retry=False) == (0, "")
+    assert time.monotonic() - began < 2, "a --no-retry wait retried"
+    env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead)
+    began = time.monotonic()
+    ps = [subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "wait", "--no-retry", "--project", proj,
+                            "--state-dir", os.path.join(tmp, "no-state")], env=env, stdin=subprocess.PIPE,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(10)]
+    for p in ps:
+        p.stdin.write(json.dumps(stop).encode("utf-8"))
+        p.stdin.close()
+    codes = []
+    for p in ps:
+        try:
+            codes.append(p.wait(max(0.1, 15 - (time.monotonic() - began))))
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            codes.append(None)
+    took = time.monotonic() - began
+    assert codes == [0] * 10 and took < 2, "10 wait --no-retry runs: exits %s in %.1f s" % (codes, took)
+
+
+def secret_samples():
+    """([(must be hidden, as shown)], must pass): made-up values, built here so this file holds no secret-shaped line."""
+    hx = "ab12" * 10
+    key = "Hb7_" + "kQ2x" * 10
+    bad = [("ann.lee" + "@" + "example.test", "[hidden]"), ("=".join(("SECRET_KEY", "x")), "[hidden]"),
+           ("http://localhost:3000/api/auth/email/verify?" + "token=" + hx, "http://localhost:3000/api/auth/email/verify[hidden]"),
+           ("http://127.0.0.1:41234/#" + "k=" + key + "&" + "p=" + "cd34" * 8, "http://127.0.0.1:41234/[hidden][hidden]"),
+           ("/sign-in?" + "code=" + "Zz9" * 9, "/sign-in[hidden]"), (key, "[hidden]")]
+    fine = ["commit " + hx, "short 1a2b3c4", "session 0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b",
+            "host local_0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b", "folder .handoff/20260101-120000-some-long-piece-name"]
+    return bad, fine
+
+
+def secret_selftest(proj, tmp):
+    """ask and note: a secret or email is refused (exit 4) before anything is sent; plain ids pass; no shapes, no send."""
+    bad, fine = secret_samples()
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    nowhere = os.path.join(tmp, "secret-none")
+    for t, shown in bad:
+        assert ask_hub("Go? " + t, "s-lead", uid(2), proj, nowhere) == (4, "NOT queued: remove the secret or personal data"), shown
+        assert note_hub("1", "done " + t, "s-lead", uid(2), proj, nowhere)[0] == 4, shown
+        assert hide_secrets("a %s b" % t) == "a %s b" % shown, shown
+    for t in fine:  # past the check: only the missing hub stops it
+        assert ask_hub("Go? " + t, "s-lead", uid(2), proj, nowhere) == (1, "NOT queued: Team Hub is not running. Ask the question here."), t
+        assert note_hub("1", "done " + t, "s-lead", uid(2), proj, nowhere)[0] == 1 and hide_secrets(t) == t, t
+    was = globals()["GATEWAY_PY"]
+    globals()["GATEWAY_PY"] = os.path.join(tmp, "no-gateway.py")
+    _SHAPES.clear()
+    try:
+        assert ask_hub("Go?", "s-lead", uid(2), proj, nowhere) == (1, "NOT queued: the question could not be checked. Ask it here.")
+        assert note_hub("1", "done", "s-lead", uid(2), proj, nowhere) == (1, "NOT posted: the update could not be checked")
+        assert hide_secrets("x") is None
+    finally:
+        globals()["GATEWAY_PY"] = was
+    assert hide_secrets("x") == "x" and not os.path.exists(nowhere)
+
 
 def note_selftest(hub, port, req, proj, tmp):
     """Card updates: the gate, the one-line append, the reader's limits, and the `note` command."""
@@ -3510,6 +3661,8 @@ def main():
         p = sub.add_parser(name)
         p.add_argument("--project")
         p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+        if name == "wait":
+            p.add_argument("--no-retry", action="store_true")  # the Stop hook's: no hub, no proof -> exit 0 at once
     p = sub.add_parser("ask")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
@@ -3543,7 +3696,7 @@ def main():
             project = os.path.abspath(project) if project else None
             host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or ""
             if a.cmd == "wait":
-                code, said = wait_hook(data, host, project, a.state_dir)
+                code, said = wait_hook(data, host, project, a.state_dir, retry=not a.no_retry)
             else:
                 reply_hook(data, host, project, a.state_dir)
         except Exception:
