@@ -19,6 +19,28 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/hub-chat.sh\" wait",
+            "asyncRewake": true,
+            "timeout": 3600
+          }
+        ]
+      },
+      {
+        "matcher": "clear|compact|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/hub-chat.sh\" wait --no-retry",
+            "asyncRewake": true,
+            "timeout": 86400
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -59,6 +81,17 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/notes.sh\" stop",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/hub-chat.sh\" wait --no-retry",
+            "asyncRewake": true,
+            "timeout": 86400
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/hub-chat.sh\" reply",
+            "timeout": 10
           }
         ]
       }
@@ -75,7 +108,7 @@
         ]
       },
       {
-        "matcher": "AskUserQuestion|mcp__ccd_turn__wrap_up|SendMessage|mcp__ccd_session_mgmt__send_message|mcp__ccd_session__send_message",
+        "matcher": "AskUserQuestion|mcp__ccd_turn__wrap_up|SendMessage|mcp__ccd_session_mgmt__send_message|mcp__ccd_session__send_message|Bash|PowerShell|Monitor",
         "hooks": [
           {
             "type": "command",
