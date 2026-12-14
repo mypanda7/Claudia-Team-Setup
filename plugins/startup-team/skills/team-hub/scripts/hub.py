@@ -7,14 +7,14 @@ The rows come from <project>/.handoff/team-sessions.json; the status comes from 
 The hub writes only attached files (below), its own task list, its own state file (port and key) in its state folder (default
 ~/.claude/team-hub) and, on a card move, one appended marker in the Stage cell of the project's task board; a session's card note goes to
 card-updates.md beside that board.
-A new key on every start; reopen the page with `hub.py open`.
+A new key on every start; reopen the page with `hub.py open` (P202).
 It never starts a session; a chat message reaches one only when that session's own `wait` hook asks for it.
 A built page is served only from <state-dir>/<first 16 hex of sha(project)>-ui/ (hub.html and assets/), and only when
 that folder is outside the project and nothing on the way to the file is a link. Otherwise the built-in index.html.
 Chat (memory only): the page pairs once with a single-use code and then signs its requests. A signed message goes to the
 session bound to its row, and only that session's direct answer to it comes back.
-A session can also queue a question for the owner (`ask`), only while a built page is served (the built-in one has no chat
-view). One shows at a time, across all sessions; the owner's signed
+A session can also queue a question for the owner (`ask`), only while a built page is served (the built-in one has no chat (P202)
+view). One shows at a time, across all sessions; the owner's signed (P202)
 message naming it is the answer, held up to a day.
 Attached files are the one part of chat on disk: <state-dir>-files/<first 16 hex of sha(project)>/, beside the state
 folder and never in it. They are wiped when the hub starts and stops; no route returns their bytes.
@@ -90,7 +90,7 @@ NONCE_CAP = 100000
 ATTACH_MAX, ATTACH_PER_MSG, ATTACH_PER_MIN, ATTACH_FOLDER_MAX, ATTACH_HOLD = 10 * 1024 * 1024, 10, 20, 200 * 1024 * 1024, 1800
 STORED_RE = re.compile(r"[0-9a-f]{32}\.[a-z0-9]{1,10}")
 NAME_RE = re.compile(r"[!-~]{1,2400}")  # X-Hub-Name: percent-encoded UTF-8
-# this file imports no project code; selftest compares this list with a project's own copy only when that file exists
+# this file imports no project code; selftest compares this list with a project's own copy only when that file exists (P202)
 BLOCKED_EXT = ("exe", "msi", "bat", "cmd", "com", "scr", "pif", "lnk", "vbs", "vbe", "js", "jse", "wsf", "hta", "ps1", "jar",
                "apk", "dmg", "pkg", "app", "sh", "reg", "dll", "iso", "img")
 PROGRAM_MAGIC = (b"MZ", b"\x7fELF", b"#!", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
@@ -827,7 +827,7 @@ def body_proof(key, port, nonce, body):
 
 
 def shown_name(raw):
-    """The sender's file name, for display only: never part of a path."""
+    """The sender's file name, for display only: never part of a path (P202)."""
     n = unicodedata.normalize("NFC", re.split(r"[/\\]", raw)[-1])
     n = "".join(c for c in n if unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Zl", "Zp"))
     n = re.sub(r"^[\s.]+|[\s.]+$", "", re.sub(r"\s+", " ", n))
@@ -1203,7 +1203,7 @@ class ChatStore:
             return 200, {"pairings": self._pairings(me)}
 
     def send(self, row, text, valid_keys, pair=None, files=None, q=None, cid=None):
-        t = "" if files and not text.strip() else clean_text(text, CHAT_MAXT)  # a file may go alone
+        t = "" if files and not text.strip() else clean_text(text, CHAT_MAXT)  # a file may go alone (P202)
         if t is None or any("\ud800" <= c <= "\udfff" for c in t):
             return 422, {"error": "bad_text"}
         if row not in valid_keys:
@@ -1805,7 +1805,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not found:
                 return self.err(403, "forbidden")
             if path == "/api/chat/ask":
-                if hub.ui_file("hub.html") is None:  # the built-in page shows no questions: nobody could answer
+                if hub.ui_file("hub.html") is None:  # the built-in page shows no questions: nobody could answer (P202)
                     return self.err(503, "no_chat_page")
                 return self.js(*hub.chat.ask(found[0], op["text"]))
             if path == "/api/board/note":  # who is the hub's own reading of the bound row, never sent
@@ -2965,7 +2965,7 @@ def attach_selftest(hub, port, req, proj, tmp):
     hub.chat.wipe()
     assert on_disk() == ["keep.txt"] and not hub.chat.files
 
-    # a file may go without text; nothing at all may not; the cap stays
+    # a file may go without text; nothing at all may not; the cap stays (P202)
     alone = up("alone.txt", b"x")[1]["file"]
     bare = lambda op: call("POST", "/api/chat/send", json.dumps(op).encode(), "application/json")
     for op in ({"row": "tech-lead", "text": ""}, {"row": "tech-lead", "text": " \n "}):
@@ -2979,7 +2979,7 @@ def attach_selftest(hub, port, req, proj, tmp):
     bad = ChatStore(folder=files_dir(os.path.join(proj, "state"), proj), project=proj)
     assert bad.add_file("file", "a.txt", b"x", None)[0] == 500 and not os.path.exists(os.path.join(proj, "state-files"))
 
-    # compared only when the project's own list sits at this path; otherwise skipped
+    # compared only when the project's own list sits at this path; otherwise skipped (P202)
     shared = os.path.join(HERE, "..", "..", "..", "shared", "src", "index.ts")
     if os.path.isfile(shared):
         with open(shared, encoding="utf-8") as f:
@@ -3037,7 +3037,7 @@ def question_selftest(hub, port, req, proj, tmp):
     assert ask("x", side="y")[0] == 403 and ask("x", swap=b'{"sid":"s-lead","host":"","text":"y"}')[0] == 403, "wrong proof"
     assert ask("x", extra={"Sec-Fetch-Site": "cross-site"})[0] == 403 and ask("x", extra={"Origin": "http://evil.test"})[0] == 403
 
-    # the built-in page shows no questions: nothing is queued and ask says to ask in the session; a built page has them
+    # the built-in page shows no questions: nothing is queued and ask says to ask in the session; a built page has them (P202)
     sdir = os.path.join(tmp, "q-state")
     os.makedirs(sdir, exist_ok=True)
     write_state(state_file(sdir, proj), {"project": norm(proj), "port": port, "key": hub.key})
