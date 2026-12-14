@@ -122,7 +122,7 @@ defects and security issues. Each sub-agent follows the same brief, VERIFY and o
 as any piece, and two sub-agents never write the same files at once (P78). You never start a QA or
 Security review sub-agent: those roles keep reviewing in their own sessions (owner).
 This session runs on sonnet with the advisor (owner, 2026-12-07).
-A piece whose brief names a stronger model, a step up after a FAIL, is built by an `executor`
+A piece whose brief names a stronger model, a step up from attempt 3 (P200), is built by an `executor`
 sub-agent started with that model (P105).
 
 ## When the owner types to you directly

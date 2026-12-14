@@ -260,7 +260,7 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
 - HERE: built by `executor` from a brief. When the project has a Lead Developer sub session, the main
   session sends the piece there instead of opening an executor role session; name the agent
   `executor` either way. The Lead Developer session runs on sonnet with the advisor (owner,
-  2026-12-07); a piece whose brief names a stronger model, a step up after a FAIL,
+  2026-12-07); a piece whose brief names a stronger model, a step up from attempt 3 (P200),
   is built there by an `executor` sub-agent started with that model (P105).
 - QA: `qa`, after the build and before the audit, in every turn that changed behaviour. Say per
   piece or once for the turn.
@@ -319,9 +319,10 @@ You name the agent and the model for EVERY piece; the main session starts exactl
 Before deciding, look in the digest for `model-selection` outcomes on a similar piece (shapes:
 backend-door, frontend-screen, tests, notes, tooling, migration, design, audit) and write
 `MODEL-BASIS: <n> prior outcomes | none`. Two or more outcomes where the cheaper model went green
-first try: prefer it, within the floors. A FAIL or a needed fix round on a model: step up one rung
-and say so. The fix task names the attempt number and, from attempt 3, the model it runs on (`team-workflow`
-skill, "Failure, retry, higher model", P200). Trying a model below a floor is a PROPOSAL (five low-risk pieces, each outcome
+first try: prefer it, within the floors. A piece that keeps failing steps up one rung from attempt 3,
+and you say so; its first retry or fix (attempt 2) may stay on the same model (P200). The fix task names
+the attempt number and, from attempt 3, the model it runs on (`team-workflow` skill, "Failure, retry,
+higher model", P200). Trying a model below a floor is a PROPOSAL (five low-risk pieces, each outcome
 recorded, then the floor change put to the owner). After every ten new outcomes, add a PROPOSAL
 with the floor change they support. You never edit your own rules.
 
