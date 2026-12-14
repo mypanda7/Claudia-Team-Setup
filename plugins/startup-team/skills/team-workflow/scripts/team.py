@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 KINDS = ("owner-answer", "fact", "open-item", "pointer", "learned", "setup-change")
@@ -690,12 +691,17 @@ def rec_selftest(_a) -> None:
     assert got == ["a/b.cjs", "c.mjs", "d/e.cts", "f.mts"], got
     got = FILE_NAME_RE.findall("app/icon.png, a.jpg, b.jpeg, f/x.woff2, y.woff, z.pdf and v.webm")  # P72: binary files
     assert got == ["app/icon.png", "a.jpg", "b.jpeg", "f/x.woff2", "y.woff", "z.pdf", "v.webm"], got
-    rec_git_selftest()
-    slips_selftest()
-    pieces_selftest()
-    unnamed_commit_selftest()
-    screenshot_selftest()
-    onefile_selftest()
+    global UNNAMED_NOW
+    UNNAMED_NOW = 1893456000 + 25 * 3600  # P203: the selftest commits, dated 2030-01-01 or earlier, are a day old or more
+    try:
+        rec_git_selftest()
+        slips_selftest()
+        pieces_selftest()
+        unnamed_commit_selftest()
+        screenshot_selftest()
+        onefile_selftest()
+    finally:
+        UNNAMED_NOW = None
     print("records selftest ok")
 
 
@@ -703,6 +709,9 @@ BLOCKED_STAGED = re.compile(r"(^|/)(gateway/maps/|\.private(/|$)|\.env(\.|$)|set
 
 
 UNNAMED_SINCE = "2026-12-13T10:15:00+08:00"  # P165: commits made before this are not asked for
+UNNAMED_GRACE = 24 * 3600  # owner, 2026-12-14: a fresh unrecorded commit only warns until it is a day old
+UNNAMED_NOW = None  # P203: the selftests set the clock here; None reads the real one
+WARNINGS = []  # P203: printed by the records check, never a stop
 
 
 _ONCE = None  # P191: what one records check already asked git; None outside a check, where nothing is kept
@@ -740,15 +749,23 @@ def unnamed_commit_problems(r: Path) -> list:
         elif section.get(path) == "Result":
             named.update(re.findall(r"\b[0-9a-f]{7,40}\b", line))
     out = []
+    now = time.time() if UNNAMED_NOW is None else UNNAMED_NOW
     for repo in repos(r):
         if not run_git(repo, "for-each-ref", "refs/remotes", check=False).strip():
             continue  # never pushed anywhere: every commit would count (P165)
-        log = run_git(repo, "log", "--no-merges", "--no-show-signature", f"--since={UNNAMED_SINCE}", "--format=%x01%H",
+        log = run_git(repo, "log", "--no-merges", "--no-show-signature", f"--since={UNNAMED_SINCE}", "--format=%x01%H %ct",
                       "--name-only", "HEAD", "--not", "--remotes", check=False)  # one call for every commit (P191)
-        for sha, *files in (block.splitlines() for block in log.split("\x01")[1:]):
+        for top, *files in (block.splitlines() for block in log.split("\x01")[1:]):
+            sha, ct = top.split()
             if all(f.startswith((".handoff/", "design/")) for f in files if f):
                 continue  # records and design papers are not code (P165)
-            if not any(sha.startswith(n) for n in named):
+            if any(sha.startswith(n) for n in named):
+                continue
+            if now - int(ct) < UNNAMED_GRACE:  # owner, 2026-12-14: warn, and the check still passes (P203)
+                when = datetime.datetime.fromtimestamp(int(ct) + UNNAMED_GRACE).strftime("%Y-%m-%d %H:%M")
+                WARNINGS.append(f"warning: unpushed code commit {sha[:7]} is named in no result file yet; the records check "
+                                f"stops on it from {when}: name it in the ## Result section of its record-*.md under .handoff/")
+            else:
                 out.append(f"unpushed code commit {sha[:7]} is named in no result file: name it in the ## Result section of its record-*.md under .handoff/")
     return out
 
@@ -985,6 +1002,18 @@ def unnamed_commit_selftest() -> None:
         sha = commit("b.txt")
         assert len(unnamed_commit_problems(r)) == 1 and sha[:7] in unnamed_commit_problems(r)[0]
         assert stop_line(unnamed_commit_problems(r)).endswith("tell the owner")
+        global UNNAMED_NOW
+        old_now, UNNAMED_NOW = UNNAMED_NOW, 1893456000 + 23 * 3600  # P203: 23 hours old warns, and nothing stops
+        try:
+            got = unnamed_commit_problems(r)
+            assert got == [], ("P203: a commit under a day old only warns", got)
+            WARNINGS.clear()
+            assert commit_problems(r) == [] and len(WARNINGS) == 1 and sha[:7] in WARNINGS[0], ("P203", WARNINGS)
+            assert "stops on it from " in WARNINGS[0], WARNINGS
+            UNNAMED_NOW = 1893456000 + 24 * 3600  # P203: from a day old it stops as before
+            assert len(unnamed_commit_problems(r)) == 1, "P203: a day old stops"
+        finally:
+            UNNAMED_NOW = old_now
         (r / ".handoff" / "t1").mkdir(parents=True)
         (r / ".handoff" / "t1" / "result-P1.md").write_text(f"COMMIT: {sha[:7]}\n", encoding="utf-8")
         subprocess.run(git + ["add", ".handoff"], check=True)
@@ -998,6 +1027,7 @@ def unnamed_commit_selftest() -> None:
 def commit_problems(r: Path) -> list:
     global _ONCE
     _ONCE = {}
+    WARNINGS.clear()  # P203: only this run's warnings are printed
     try:
         return staged_problems(r)
     finally:
@@ -2016,7 +2046,7 @@ def scratch_problems(r: Path, files: list) -> list:
 def rec_check_commit(a) -> None:
     files = getattr(a, "files", None)
     probs = scratch_problems(root(), files) if files else commit_problems(root())
-    for x in probs:
+    for x in WARNINGS + probs:  # P203
         print(x)
     if probs:
         print(stop_line(probs))
@@ -2935,6 +2965,8 @@ def git_records_commit(a) -> None:
                     run_git(r, "add", "--", n)
         probs = commit_problems(r)  # again only when the first run found something (P191)
     probs += piece_problems(r, a.message)
+    for x in WARNINGS:  # P203
+        print(x)
     if probs:
         for x in probs:
             print(x)
