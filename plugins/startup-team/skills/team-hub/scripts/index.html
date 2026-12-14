@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Team Hub</title>
+<title>Claudia</title>
 <style>
 :root{color-scheme:light dark;--bg:#F8FFF0;--fg:#211C25;--muted:#5c5660;--card:#fff;--line:#d6e3c4;--accent:#65B82E;--accent-fg:#211C25;--accent-text:#3f7d1a;--tint:#e4f3d2;--error:#b3261e;--wait:#9a6700;--wait-bg:#fff4dc;--glass:rgb(255 255 255/.72);--glass-line:rgb(33 28 37/.09);--shadow:0 8px 28px rgb(33 28 37/.08);--orb:rgb(101 184 46/.10);--a:#a5e66f;--b:#72c63a}
 @media(prefers-color-scheme:dark){:root{--bg:#16121a;--fg:#f4f8ec;--muted:#a8a3ad;--card:#211C25;--line:#38303d;--accent-text:#7cc94a;--tint:#263d1b;--error:#ff8a80;--wait:#e0b04a;--wait-bg:#2b2412;--glass:rgb(44 38 51/.66);--glass-line:rgb(255 255 255/.12);--shadow:0 8px 28px rgb(0 0 0/.35);--orb:rgb(101 184 46/.2)}}
@@ -133,7 +133,7 @@ var okTop=el('h2'),cardW=el('div','card'),h3Work=el('h3',null,'Working now'),car
 var emptyH=el('h2',null,'No team yet'),emptyP=el('p','note'),emptyCode=el('code',null,'/startup-team:start-team');
 emptyP.append('In Claude, open your project and run ',emptyCode,'. Your sessions show up here.');
 var banner=el('div','banner'),again=btn('Try again');
-banner.setAttribute('role','alert');banner.append(el('span',null,"Can't reach Team Hub. Statuses are out of date."),again);
+banner.setAttribute('role','alert');banner.append(el('span',null,"Can't reach Claudia. Statuses are out of date."),again);
 var downNodes=[banner,el('h2',null,'Your team'),el('p','note','You can still pick a session on the left.')];
 
 var tasksSec=el('section','tasks');tasksSec.setAttribute('aria-labelledby','t-h');

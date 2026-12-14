@@ -25,6 +25,7 @@ import argparse
 import collections
 import datetime
 import functools
+import hashlib
 import json
 import os
 import re
@@ -558,6 +559,15 @@ def lo_selftest(_a) -> None:
         assert len(read(proj / ".handoff" / "loadout" / "log.jsonl")) == 3, "log lines"
         acts = {(act, p["name"]) for act, p, _ in plan(inv, ["hidden"], always_on(proj))}
         assert acts == {("on", "hidden@m"), ("off", "light@m"), ("off", "hooked@m")}, acts
+        # P208: a script or hook change moves the hash that lets setup-change skip records selftest; bytecode does not
+        hook = t / "p208" / "hooks" / "h.py"
+        (hook.parent / "__pycache__").mkdir(parents=True)
+        hook.write_text("a", encoding="utf-8")
+        one = script_hash(t / "p208")
+        (hook.parent / "__pycache__" / "h.pyc").write_bytes(b"x")
+        assert script_hash(t / "p208") == one, "bytecode counted"
+        hook.write_text("b", encoding="utf-8")
+        assert script_hash(t / "p208") != one, "hook change not seen"
     print("loadout selftest ok")
 
 
@@ -3217,8 +3227,20 @@ def git_sync(a) -> None:
     print(f"{repo.name}: {br} at {run_git(repo, 'rev-parse', '--short', 'HEAD').strip()} (fast-forward only)")
 
 
+def script_hash(plug: Path) -> str:
+    """One hash of the plugin's script and hook files, names and bytes (P208)."""
+    h = hashlib.sha256()
+    for d in ("skills/team-workflow/scripts", "hooks"):
+        for f in sorted((plug / d).rglob("*")):
+            rel = f.relative_to(plug)
+            if f.is_file() and "__pycache__" not in rel.parts:
+                data = f.read_bytes()
+                h.update(f"{rel.as_posix()}\0{len(data)}\0".encode() + data)
+    return h.hexdigest()
+
+
 def chain_setup_change(a) -> None:
-    """Memory entry, exclude fix and every selftest for one setup change, one line each."""
+    """Memory entry, exclude fix and every selftest (records only after a script or hook change), one line each."""
     r = root()
     a.kind, a.turn, a.tags = "setup-change", None, None
     setattr(a, "for", None)
@@ -3234,12 +3256,23 @@ def chain_setup_change(a) -> None:
     tests = [[me, "records", "selftest"], [me, "git", "selftest"], [me, "loadout", "selftest"], [me, "conversations", "selftest"],
              [str(plug / "hooks" / "notes.py"), "selftest"], [str(plug / "hooks" / "clear-gate.py"), "selftest"], [str(plug / "hooks" / "version-sync.py"), "--selftest"], [str(plug / "hooks" / "answered-gate.py"), "selftest"],
              [str(Path(me).with_name("gateway.py")), "selftest"]]
+    # P208: records selftest takes minutes, so it runs only when a script or hook changed since it last passed.
+    # The stamp sits in the project's git folder, so it outlives plugin updates; with no git folder it always runs.
+    at = run_git(r, "rev-parse", "--git-path", "records-selftest.sha256", check=False).strip()
+    stamp, now = r / at if at else None, script_hash(plug)
     bad = 0
     for t in tests:
         if not Path(t[0]).exists():
             continue
-        out = subprocess.run([sys.executable, *t], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+        records = t[1] == "records"
+        if records and stamp and stamp.is_file() and stamp.read_text(encoding="utf-8") == now:
+            print("skip team.py records selftest (scripts and hooks unchanged since it last passed)")
+            continue
+        out = subprocess.run([sys.executable, *t], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                             timeout=900 if records else 300)
         bad += out.returncode != 0
+        if records and stamp and out.returncode == 0:
+            stamp.write_text(now, encoding="utf-8")
         print(("ok " if out.returncode == 0 else "FAIL ") + Path(t[0]).name + " " + " ".join(t[1:]))
     reg = r / ".handoff" / "team-sessions.json"
     if reg.is_file():
@@ -3678,7 +3711,7 @@ def main() -> None:
     g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), print("git selftest ok")))
 
     ch = sub.add_parser("chain").add_subparsers(dest="cmd", required=True)
-    cs = ch.add_parser("setup-change", help="memory entry + exclude fix + every selftest")
+    cs = ch.add_parser("setup-change", help="memory entry + exclude fix + every selftest (records only after a script or hook change)")
     cs.add_argument("--text", required=True)
     cs.add_argument("--evidence", required=True)
     cs.add_argument("--source", default="optimization")

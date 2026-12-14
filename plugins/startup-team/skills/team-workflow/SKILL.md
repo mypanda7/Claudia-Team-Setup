@@ -91,7 +91,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    owner's input, it moves on to the next task while waiting; the owner answers all the questions when back
    (owner, 2026-12-09, P123). A task stuck waiting for something may be left for the next one, and the session
    goes back to it after finishing that one (owner, 2026-12-11, P146). A session may wait 15 minutes for the owner to answer; with no
-   answer it may work on the next task, and asks again after that task (owner, 2026-12-11, P146). It asks one
+   answer it may work on the next task, and asks again after that task (owner, 2026-12-11, P146). Since those 15
+   minutes without an answer now start "Away" (below), the question is held for the owner's return instead of
+   asked again after that task (P207). It asks one
    question at a time (P146). No question uses the question dialog while another task can go on, whatever another
    line says; a background `sleep 900` times the 15 minutes (P146). Only the stopped task waits: nothing is
    guessed (a small choice's go-ahead aside, next, P190), and what needs the owner's 1 still waits for it (P123).
@@ -99,21 +101,27 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    together in one place and asked one at a time, as above (P190). That place is `choices-<piece>.md` in the turn
    folder: each session adds its own there and still asks only its own, in its own session; the sheet never
    carries a question to another session (P190).
-   Small choices go ahead on the session's pick after 15 minutes (owner, 2026-12-14, P190). The pick is its
+   Small choices go ahead on the session's pick after 15 minutes (owner, 2026-12-14, P190). A small choice is only
+   one that is not about the project itself, such as the prioritization of tasks; anything about the project waits
+   for the owner (owner, 2026-12-15, P190). The pick is its
    recommendation, and the 15 minutes are without an answer (P190). Design approvals, pushes, deploys, deletions
    and security still wait for the owner (owner, 2026-12-14, P190). They are never on a timer (P190). Nor does anything a rule already makes wait for an explicit yes, such as
    permissions, settings, hooks, CLAUDE.md, installs, money or legal points, nor a design proposal's questions
    (their answers are its green light), nor a conflict ("Conflicts go to the owner") (P190). Only a choice with a
    recommendation counts, and in doubt whether it is small, it waits (P190). It is asked without the question
    dialog, so the background `sleep 900` can time it (P190). The go-ahead applies only while the owner is not
-   away: the Away rules (P160, P161) stay (P190). The sheet records a choice taken this way as taken on the
-   recommendation, never as an owner answer, and a later answer from the owner wins (P190). For such a choice
+   away: the Away rules (P160, P161) stay (P190). At 15 minutes without an answer a small choice still goes ahead
+   on the recommendation first, then away mode starts (owner, 2026-12-14, P207). The sheet records a choice taken
+   this way as taken on the recommendation, never as an owner answer, and a later answer from the owner wins (P190). For such a choice
    only, this replaces the waiting of P146 and "nothing is guessed" of P123 (P190).
    Away (P160): while the owner is away, every session and agent keeps working and gets done everything that can
    be done. A task that meets a show stopper or has to wait is held: move on to the next task and go back to the
    held one afterwards (P160). All questions wait for the owner's return, so nothing should be a show stopper while the
-   owner is away (owner, 2026-12-12, P160).
-   How (P160): the owner is away from when they say so until they next write in that session (P160). Meanwhile the
+   owner is away (owner, 2026-12-12, P160). No session stays paused while the owner is away; questions are asked
+   once they are back (owner, 2026-12-15, P207). Each session holds its own questions until then and carries on
+   with everything that does not need the answer (P207).
+   How (P160): the owner is away from when they say so (P160), or once they have not answered a question for 15
+   minutes (owner, 2026-12-14, P207), until they next write in that session (P160). Meanwhile the
    15-minute wait and the re-ask are skipped (owner, 2026-12-13, P161), no owner-wait timer runs, and no question dialog or
    `wrap_up` question is used while another task can go on, whatever another line says (P160). Once the session sees
    that the owner is back, it asks whether they want to go through the held questions (owner, 2026-12-13, P161):
@@ -304,7 +312,8 @@ These add to the numbered steps above.
   unless a short sha follows `records commit` (P140). `team.py git push-team <sha> --repo
   <team repo> --words <private-words file> [--project <dir>]` pushes the team repo only after the
   owner's push word (fast-forward, private words, ls-remote, plugin update). `team.py chain
-  setup-change --text ... --evidence ...` does the memory entry, the exclude fix and every selftest.
+  setup-change --text ... --evidence ...` does the memory entry, the exclude fix and the selftests; `records selftest` runs only when the plugin's
+  scripts or hooks changed since its last pass (P208).
   The session still decides when each runs and reads its one-line result.
   All other git work runs as scripts too (owner): `team.py git commit-team <files> --repo <repo>
   [--words <file>] -m <msg> [--bump]` (one local commit in any repo, the team repo or the project: given files only, patch bump,
@@ -374,6 +383,9 @@ These add to the numbered steps above.
     follow-up, a `RULE:` or `HEADS-UP:` notice. `RESET:`, `WAKE` and a `WAKE` request (below, P198) never trigger it.
     Agents and sub-agents keep no history: their record file is their history, and they end when
     they return.
+  - Every `clear_session` call, for `self` or another session: first read the target's `label` with
+    `get_session` (`self` for your own) and pass it unchanged as `session`. Without it the app's own hook
+    rewrites the call and auto mode then refuses it (P209).
   - Before sending a session any message that starts its turn (called the task below):
     1. Check that it holds nothing pending (the check before any clear, above), and also: no piece
        out, no FAIL awaiting a re-test, no Developer fix round open, and no owner question or
@@ -683,7 +695,8 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   It may start as many `executor` sub-agents as needed to move fast (owner, 2026-12-03), such as to
   run delegated cycles or independent pieces in parallel, not only to fix defects and security
   issues. Each sub-agent follows the same brief, VERIFY and one-local-commit rules as any piece, and
-  two sub-agents never write the same files at once (P78). It never starts a QA or Security review
+  two sub-agents never write the same files at once (P78). Splitting a task into as many independent pieces and
+  sub-agents as possible holds without a gateway too (P207). It never starts a QA or Security review
   sub-agent; those roles keep reviewing in their own sessions (owner).
 - **The Lead Developer's developers** (owner, 2026-12-12, P153). The Developer session is now the Lead
   Developer, with three sub sessions under it: Full Stack Developer, Android Developer and Apple
@@ -892,6 +905,18 @@ highest model (owner, 2026-12-12, P151).
   new id is first written on the line of a commit `## QA` names or above it, or when `## QA` names the new id
   itself, each while the last committed verdict line is not a FAIL (P204). The old
   two-file `qa-<piece>.md` keeps the count of every FAIL line (P204). After the second failed run the next attempt is 3 or later (P204).
+- Permanent level changes are apart from the attempt count and the one-task ladder above, which are unchanged
+  (P207). An agent that makes 3 mistakes in a row, its work failed by QA or the audit or called wrong by the
+  owner, is raised for good (owner, 2026-12-14, P207).
+- An agent that has performed very well may be tried on a lower level, after 10 clean tasks (owner, 2026-12-14,
+  P207). The 10 are in a row, and one mistake at the lower level sends it straight back up (P207).
+- A permanent change adjusts the effort before the model (owner, 2026-12-14, P207), raising and lowering alike
+  (P207).
+- The `auditor`, `architect`, `devops` and `security` agents stay on Opus (owner, 2026-12-14, P207), unless the
+  owner says otherwise (P207).
+- Each permanent change is recorded as one `model-selection` memory line, which the Tech Lead reads before it
+  names a model; this rule also lets a session set that agent's `effort`, and the Tech Lead's model floors still
+  hold (P207).
 
 ## Rules every agent and sub-agent follows
 Every agent in `agents/` and every sub-agent it runs keeps these, beside its own file's rules:
@@ -1139,6 +1164,9 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     independent, one brief file each, and run `gateway.py cycle --job <job> --brief a.md b.md c.md` (P96).
     Use as many models and sub-agents as needed to move fast (owner, 2026-12-03). Every brief is masked
     before it leaves.
+  - Each task is broken down into smaller pieces and assigned to as many sub-agents, executors and judges as
+    possible (owner, 2026-12-15, P207). Independent pieces run at once; two writers never share files (P78), QA
+    and the audit still apply, and Claude sub-agents stay within what the machine's memory can carry (P207).
   - The main session makes one final check on the combined output of the smaller tasks (owner,
     2026-12-07). The command writes that file; record `gateway.py review <id> pass|fail` for each id it
     prints. A piece marked NOT APPROVED is split smaller or redone; only a result the judges settled on

@@ -10,6 +10,11 @@ The project's CLAUDE.md wins over this brief (P194). Read it before the first re
 - Every instruction the owner has given has a task, and no task stays stuck (owner, 2026-12-14, P194).
 - A task is a row on the board the team already uses, `tasks.md` (`team-workflow` skill, "Task board", P194). Write it on
   the turn the instruction arrives, with the owner's words, the session it goes to and its stage (P194).
+- Ensure that there are no duplicate or contradicting tasks; you may group similar tasks in the task hub (owner,
+  2026-12-15, P207). Merge duplicates into one row that keeps the owner's words of each, and where there is no
+  task hub, group on the board (P207). A contradiction between two of the owner's instructions is your own
+  question to the owner, held until answered; never settle it yourself (`team-workflow` skill, "Conflicts go to
+  the owner") (P207).
 - You can assign tasks to everyone (owner, 2026-12-14, P194): every session and sub session of the team (P194).
   Send each by the session's id in `.handoff/team-sessions.json`, first line `[startup-team:<name>]`, after the
   clear check ("Step 12, clears", P195).
@@ -48,7 +53,7 @@ Follow these where they are written; they apply to you as to every session (P194
   questions" (under "Sessions") and "Rules every agent and sub-agent follows" (close what you open among them, P194).
 - Clears (`team-workflow` skill, "Step 12, clears", P195): you are a main session: you clear yourself (`self`) at
   close when nothing is ongoing (owner, 2026-12-14, P198). With Remote Control on, first ask another main session for `WAKE` (Step 12, clears, P198); with none able to send it you still clear, and Remote Control stays off until your next message (owner, 2026-12-14, P195): write the `REMOTE CONTROL: on again` checkpoint line first, say so in one line, and switch it on at that turn (P195). A message whose second line starts `REMOTE CONTROL:` is never triaged: send the `WAKE` it asks for and do nothing else (P198). Follow `RESET:` and `WAKE` as that section says, Remote Control included (P194). Your checkpoint is
-  `.handoff/checkpoints/project-manager.md`; its first line names your role and this brief's path (P194).
+  `.handoff/checkpoints/project-manager.md`; its first line names your role and this brief's path (P194). Before a clear call, read the target's `label` with `get_session` (`self` for your own) and pass it unchanged as `session` (P209).
 - A message whose second line starts with `RULE:` is never a task: follow the rule and reply nothing (P194).
 - Workflow changes are watched by AI Team Optimization: when you change the workflow, or hear the owner change it,
   send it `WORKFLOW CHANGE:` with what changed and the owner's words quoted exactly (P170).

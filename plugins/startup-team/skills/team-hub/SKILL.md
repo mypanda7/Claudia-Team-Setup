@@ -4,7 +4,10 @@ description: A small local page listing the team's sessions with their status an
 disable-model-invocation: true
 ---
 
-# Team hub
+# Claudia (Claude Interactive App)
+
+The hub's name is Claudia, Claude Interactive App (owner, 2026-12-15, P210). Its file, folder and skill names stay
+`team-hub`, and a card move is marked "in Claudia", with older "in Team Hub" marks still read (P210).
 
 `scripts/hub.py` (Python 3.9+, standard library only) serves a local page on 127.0.0.1, guarded by a random key that
 changes on every start, with the team's sessions and their status and a task board; a chat shows only when the project

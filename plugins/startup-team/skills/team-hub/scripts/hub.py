@@ -501,7 +501,7 @@ BOARD_LOCK = threading.Lock()
 TURN_RE = re.compile(r"^Turn folder:[ \t]*\.handoff/([0-9]{8}-[0-9]{6}-[A-Za-z0-9_-]+)/?(?=\s|$)", re.M)
 COLS = (("backlog", "Backlog"), ("triage", "Triage"), ("design", "Design"), ("plan", "Plan"), ("build", "Build"),
         ("qa", "QA"), ("audit", "Audit"), ("ready", "Ready to push"), ("done", "Live / Done"))
-MARK = re.compile(r"card moved to (%s) in Team Hub [0-9]{4}-[0-9]{2}-[0-9]{2}" % "|".join(n for _, n in COLS), re.I)
+MARK = re.compile(r"card moved to (%s) in (?:Claudia|Team Hub) [0-9]{4}-[0-9]{2}-[0-9]{2}" % "|".join(n for _, n in COLS), re.I)
 NEG = re.compile(r"\b(?:not|nothing|never|until|no|before)(?: yet| \w+)? (?:pushed|live)\b|\bgo(?:es|ing)? live\b", re.I)
 STAGE_MAP = tuple((re.compile(rx, re.I), col) for rx, col in (  # first match wins
     (r"\b(?:live|pushed|done in|done live|closed)\b", "done"),
@@ -756,7 +756,7 @@ def board_move(project, op):
             return 422, {"error": "not_movable"}
         if row["col"] == op["to"]:
             return 200, board_doc(project)
-        mark = "card moved to %s in Team Hub %s" % (cols[op["to"]], time.strftime("%Y-%m-%d"))
+        mark = "card moved to %s in Claudia %s" % (cols[op["to"]], time.strftime("%Y-%m-%d"))
         data = move_stage(text, op["line"], mark).encode("utf-8")
         if len(data) > MAXFILE:
             return failed
@@ -2491,13 +2491,13 @@ def open_hub(project, state_dir, wait=10):
         if health(st["port"], st["key"], project):  # the browser opens only after the proof passed
             break
         if time.time() > end:
-            print("Team Hub did not start in time. Try again in a moment.")
+            print("Claudia did not start in time. Try again in a moment.")
             return
         time.sleep(0.25)
     code = pair_code(st["port"], st["key"])  # "" (cap reached) or None (older hub): the page opens without chat (P202)
     # in the fragment: the browser keeps it to itself, so a later visit from history puts no key on the wire
     webbrowser.open("http://127.0.0.1:%d/#k=%s" % (st["port"], st["key"]) + ("&p=" + code if code else "&full=1" if code == "" else ""))
-    print("Team Hub is open in your browser: http://127.0.0.1:%d/" % st["port"])
+    print("Claudia is open in your browser: http://127.0.0.1:%d/" % st["port"])
 
 
 # ---------- selftest ----------
@@ -2912,7 +2912,7 @@ def kanban_selftest(hub, port, req, proj, tmp):
         with open(path, "wb") as f:
             f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
 
-    moved = lambda name: "card moved to %s in Team Hub 2026-12-14" % name
+    moved = lambda name: "card moved to %s in Claudia 2026-12-14" % name
     cases = (
         ("LIVE in release 7", "done"), ("pushed", "done"), ("done in abc", "done"), ("closed", "done"),
         ("deliver the unpushed, disclosed", "backlog"), ("audit-31: PASS", "ready"), ("done local", "ready"),
@@ -2922,6 +2922,7 @@ def kanban_selftest(hub, port, req, proj, tmp):
         ("design asked", "design"), ("found by QA", "triage"), ("from audit", "triage"), ("queued", "backlog"),
         ("goes live with release 9", "backlog"), ("x; " + moved("QA"), "qa"), (moved("Live / Done") + "; built x", "qa"),
         (moved("Live / Done") + ", built x", "qa"), ("built; " + moved("ready to push").upper(), "ready"),
+        ("x; card moved to QA in Team Hub 2026-12-14", "qa"),  # a row marked before the rename
     )
     for stage, col in cases:
         assert stage_col(stage)[0] == col, (stage, stage_col(stage))
@@ -3053,7 +3054,7 @@ def move_selftest(hub, pairing, signed, req, tmp):
     put(start)
     rev = lambda: hashlib.sha256(get()).hexdigest()
     op = lambda line=3, n="1", to="design", **kw: dict({"op": "move", "rev": rev(), "line": line, "n": n, "to": to}, **kw)
-    mark = lambda name: ("card moved to %s in Team Hub %s" % (name, time.strftime("%Y-%m-%d"))).encode()
+    mark = lambda name: ("card moved to %s in Claudia %s" % (name, time.strftime("%Y-%m-%d"))).encode()
     move = lambda o: board_move(pj, o)
     leftover = lambda: [x for x in os.listdir(folder) if x != "tasks.md"]
 
