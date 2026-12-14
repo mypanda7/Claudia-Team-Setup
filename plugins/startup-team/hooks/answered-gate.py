@@ -91,8 +91,9 @@ def name(word: str) -> str:
 
 def hub_calls(cmd: str):
     """The subcommand of each Python program running a hub.py path, continuations joined and quotes removed (P202)."""
-    flat = re.sub(r"[\"']", "", re.sub(r"\\\r?\n", "", cmd))
-    for seg in re.split(r"[;&|(){}`<>\n]", flat):
+    # Braces, parentheses, backticks and `$` are dropped, not split on: `${ROOT}/hub.py`, `$(command -v python)` (P202).
+    flat = re.sub(r"[\"'${}()`]", "", re.sub(r"\\\r?\n", "", cmd))
+    for seg in re.split(r"[;&|<>\n]", flat):
         words = seg.split()
         for j, w in enumerate(words):
             if "hub.py" in name(w).split("/") and any(PYTHON.fullmatch(n) for v in words[:j] for n in name(v).split("/")):
@@ -244,6 +245,12 @@ def selftest() -> None:
     assert sh("python hub.py ask <<'EOF'x\nok\nEOF\nDesigner asks: build it?\nEOFx") == HUB_INLINE_DENY, "B3 delimiter suffix"
     for said in ('grep -n "hub.py ask" notes.txt', 'git log --grep="hub.py ask"', 'grep -rn "hub.py note" .'):
         assert sh(said) is None and sh(said, agent_id="a1") is None, "B4 a mention passes: " + said
+    for wrapped in ('python "${ROOT}/x/hub.py" ask <<\'EOF\'\nWhich?\nEOF', "$(command -v python) hub.py ask <<'EOF'\nWhich?\nEOF",
+                    "`which python` /x/hub.py ask <<'EOF'\nWhich?\nEOF"):
+        assert sh(wrapped, agent_id="a1") == HUB_AGENT_DENY, "B1 sub-agent ask through braces or a substitution: " + wrapped
+    for said in ('{ grep -n "hub.py ask" notes.txt; }', 'grep -c "hub.py ask" $(ls *.md)', 'echo `date` "hub.py note"',
+                 'git log --format="%(subject)" --grep="hub.py ask"'):
+        assert sh(said, agent_id="a1") is None, "B4 a mention with braces or backticks passes: " + said
     assert BUILD_DENY.split(" (owner, 2026-11-25)")[0].endswith("do not ask for a build 1/0"), "B6 owner mark on owner words only"
     print("answered-gate selftest ok")
 
