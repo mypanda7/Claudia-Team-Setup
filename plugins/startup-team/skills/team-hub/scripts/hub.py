@@ -25,9 +25,10 @@ Subcommands:
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
                                            session hook: wait for a message; exit 2 with it on stderr. Any other end in a (P202)
-                                           team session: exit 1 and one line saying to run it again; else exit 0 (P202).
-                                           Retries for the hub up to an hour; --no-retry: none, and exit 0 at once when (P202)
-                                           the hub cannot be reached (P202)
+                                           team session without --no-retry: exit 1 and one line saying to run it again; (P202)
+                                           else exit 0 (P202).
+                                           Retries for the hub up to an hour; --no-retry: no retries, and every end (P202)
+                                           without a message is exit 0 with nothing said (P202)
   reply    [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
                                            with each email and each secret shape the check knows shown as [hidden] (P202)
   note <n> [--project P] [--state-dir D]   add one line (stdin) to card n's updates
@@ -1413,12 +1414,12 @@ WAIT_ENDED = (1, "Team Hub listener ended: run wait again\n")
 
 def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=True, first=WAIT_FIRST):
     """(exit code, stderr text). Retries only until the hub first proves itself, for at most `first` seconds and never (P202)
-    without `retry`; after that any change ends it, never silently. Without `retry`, a hub that never proved itself (P202)
-    ends it silently with exit 0 (P202)."""
+    without `retry`; after that any change ends it, never silently. Without `retry` every end without a message is (P202)
+    silent, exit 0: the Stop hook runs it each turn while the session's own listener may still hold the hub (P202)."""
     sid = hook_session(data, host, project)
     if not sid:
         return 0, ""
-    waiter, run, end, proven = secrets.token_hex(16), None, time.monotonic() + limit, False
+    waiter, run, end = secrets.token_hex(16), None, time.monotonic() + limit
     reach = time.monotonic() + (min(first, limit) if retry else 0)
     while time.monotonic() < end:
         st = _read_state(state_file(state_dir, project))  # never load_state: a hook creates nothing
@@ -1434,14 +1435,13 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                 break
             time.sleep(pause)
             continue
-        proven = proven or got is not None
         if got is None or got[0] != 200 or run not in (None, got[1]["run"]):
             break
         run, m = got[1]["run"], got[1]["message"]
         if m:
             return 2, frame(m["id"], m["text"], paths=m.get("files") or (), ask=m.get("ask"),
                           window=m.get("window"))
-    return WAIT_ENDED if retry or proven else (0, "")  # --no-retry: a hub that cannot be reached ends silently (P202)
+    return WAIT_ENDED if retry else (0, "")  # --no-retry: silent, so a refused second waiter says nothing (P202)
 
 
 def reply_hook(data, host, project, state_dir):
@@ -3547,14 +3547,17 @@ def delivery_selftest(hub, port, req, proj, tmp):
         time.sleep(0.01)
     r = run("wait", stop)  # superseded: another waiter is listening (P202)
     assert (r.returncode, r.stdout, r.stderr.strip()) == (1, b"", line), ("second waiter", r)
-    # a hub that answered and refused was reached: --no-retry says so too (P202)
-    assert wait_hook(stop, lead, proj, sd, pause=0, limit=5, retry=False) == WAIT_ENDED, "a refused --no-retry wait was silent"
+    # refused while the session's own listener holds the hub: --no-retry stays silent (P202)
+    assert wait_hook(stop, lead, proj, sd, pause=0, limit=5, retry=False) == (0, ""), "a refused --no-retry wait spoke"
     with hub.chat.lock:
         hub.chat.waiters["tech-lead"]["waiter"] = "9" * 32
     t.join(5)
     assert ended == [WAIT_ENDED], ("replaced waiter", ended)
     r = run("wait", [1])  # input the command cannot read (P202)
     assert (r.returncode, r.stdout, r.stderr.strip()) == (1, b"", line), ("failed wait", r)
+    r = subprocess.run([sys.executable, os.path.abspath(__file__), "wait", "--no-retry", "--state-dir", sd], timeout=30,
+                       input=b"[1]", capture_output=True)  # the Stop hook's wait stays silent on bad input too (P202)
+    assert (r.returncode, r.stdout, r.stderr) == (0, b"", b""), ("failed --no-retry wait", r)
     hub.chat.waiters.clear()
 
     # a listener that is not the hub, a restarted hub, a hub that is gone, and a hub that is not up yet
@@ -3919,7 +3922,7 @@ def main():
         print(said)
         sys.exit(code)
     if a.cmd in ("wait", "reply"):
-        code, said = WAIT_ENDED if a.cmd == "wait" else (0, "")
+        code, said = WAIT_ENDED if a.cmd == "wait" and not a.no_retry else (0, "")
         try:  # a failure never exits 2, so nothing wakes the session; only wait says it ended (P202)
             data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
             project = a.project or os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd")

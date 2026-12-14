@@ -24,9 +24,9 @@ instead (P202). On exit 4 nothing was sent: remove it and ask again (P202). `not
 card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are the session's hooks: wait for a
 message, send the turn's answer back, with each of those known shapes shown as [hidden] in it (P202).
 `wait` exits 2 and writes the message to stderr when it delivers one, and never uses exit 2 for anything else (P202). Any
-other end in a team session exits 1 with the line "Team Hub listener ended: run wait again", so run `wait` again; outside
+other end of a `wait` without `--no-retry` in a team session exits 1 with the line "Team Hub listener ended: run wait again", so run `wait` again; outside
 a team session it exits 0 and prints nothing (P202).
-`wait --no-retry` tries once and exits 0 at once when the hub cannot be reached; without it, a wait that has not yet reached
-the hub retries for up to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself asks
+`wait --no-retry` tries once and, unless it delivers a message, exits 0 and prints nothing, whatever the reason (P202).
+Without it, a wait that has not yet reached the hub retries for up to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself asks
 through the hub; a sub-agent returns its question to the session that ran it (P202). Never print or paste the hub key
 (P202).
