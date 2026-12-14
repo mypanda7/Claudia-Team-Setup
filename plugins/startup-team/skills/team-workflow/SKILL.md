@@ -860,8 +860,10 @@ highest model (owner, 2026-12-12, P151).
   `fable`, such as `fable xhigh` (P200).
 - The records check stops (P200): an attempt 3 or later whose model is not higher on the ladder (on fable, not at
   a higher effort); an attempt it cannot read; and a result whose attempt numbers are lower than QA's verdict lines
-  show. Each `QA: FAIL` or `RE-TEST <commit>: FAIL` in the record is a failed round, so after the second the next
-  attempt is 3 or later.
+  show. It counts one failed round per QA run, not per verdict line (owner, 2026-12-14). A run is a `QA:` line with
+  the `RE-TEST` lines below it, up to the next heading or `QA:` line, or `RE-TEST` lines alone under a heading, and it
+  fails on its `QA: FAIL` verdict or, with no `QA:` line, when a `RE-TEST` line fails (P204). After the second failed
+  run the next attempt is 3 or later.
 
 ## Rules every agent and sub-agent follows
 Every agent in `agents/` and every sub-agent it runs keeps these, beside its own file's rules:
