@@ -30,8 +30,9 @@ Subcommands:
                                            team session without --no-retry: exit 1 and a line saying to run it again, (P202)
                                            after a "Last failure:" line when one ended it; or, when this session's (P202)
                                            first wait still listens, one line not to start another; else exit 0 (P202).
-                                           Once listening, it ends after WAIT_FAILS failures in a row, or at once (P202)
-                                           when the hub restarted or this session's other wait took the row (P202).
+                                           Once listening, without --no-retry it ends after WAIT_FAILS failures (P202)
+                                           in a row, or at once when the hub restarted or this session's other wait (P202)
+                                           took the row (P202).
                                            Retries for the hub up to an hour; --no-retry: no retries, and every end (P202)
                                            without a message is exit 0 with nothing said (P202). A flag it does not (P202)
                                            know: exit 1 (P202)

@@ -33,11 +33,12 @@ message, send the turn's answer back, with each of those known shapes shown as [
 `wait` exits 2 and writes the message to stderr when it delivers one, and never uses exit 2 for anything else; a flag
 it does not know exits 1 (P202). Any
 other end of a `wait` without `--no-retry` in a team session exits 1 with the line "Team Hub listener ended: run wait again", so run `wait` again; a line
-"Last failure: ..." naming what ended it may come before that line (P202). A second `wait` while this session's first
+"Last failure: ..." naming what ended it may come before that line (P202). A second `wait` without `--no-retry` while this session's first
 one still listens exits 1 with "Team Hub listener already running for this session: do not start another"; then do
-not start another (P202). Once listening, a `wait` ends after seven failures in a row, about a minute, or at once when
-the hub restarted or this session's other `wait` took its row (P202). Outside a team session `wait` exits 0 and prints nothing (P202).
-`wait --no-retry` tries once and, unless it delivers a message, exits 0 and prints nothing, whatever the reason (P202).
+not start another (P202). Once listening, a `wait` without `--no-retry` ends after seven failures in a row, about a minute, or at once when
+the hub restarted or this session's other `wait` took its row (P202). Outside a team session, a `wait` with only the flags named here exits 0 and prints
+nothing (P202).
+`wait --no-retry` tries once and, unless it delivers a message, exits 0 and prints nothing, whatever the reason but a flag it does not know (P202).
 Without it, a wait that has not yet reached the hub retries for up to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself asks
 through the hub; a sub-agent returns its question to the session that ran it (P202). Never print or paste the hub key
 (P202).
