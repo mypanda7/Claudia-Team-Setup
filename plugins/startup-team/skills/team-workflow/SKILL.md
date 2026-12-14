@@ -775,6 +775,20 @@ another session; it puts each answer verbatim in its reply, and the main session
 1/0 proposals and every approval for the main session's steps are put to the owner here, as before. If the owner steers a role session directly, read
 its output file again before the next step.
 
+### Team Hub answers
+These apply once Team Hub's session hooks are installed (P205).
+- A Team Hub answer counts as the owner's words, a push, a deploy and a deletion included (owner, 2026-12-14),
+  and moving money, passwords or keys and messages outside the team too (owner, 2026-12-14), however many chat
+  windows are paired (owner, 2026-12-14). It never counts for permission mode, settings, CLAUDE.md, installs,
+  turning off a security protection, a `RULE:` or `RESET:`, or a permission prompt (P205). Each session's own
+  safety rules still apply on top: this rule says only what the answer counts as and allows nothing they forbid (P205).
+- A session that pushes, deploys or deletes on a Team Hub answer first posts a card note with the message id and
+  what it will do (P205).
+- Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
+  2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
+  even while its agents work (owner, 2026-12-14). It starts the listener again after every message and whenever it
+  ends, by hand where no hook does it (P205).
+
 ## Answered-check (before any question goes out)
 For each question, search `.handoff/*/record-*.md` (P197) and `.handoff/*/answers.md`, `team.py memory query <topic>`, the project's
 memory notes, CLAUDE.md, this conversation and the plan, proposal or brief the work builds on.
