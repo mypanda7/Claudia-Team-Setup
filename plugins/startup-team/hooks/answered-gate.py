@@ -14,6 +14,9 @@ heredoc the gate can read (P202); a sub-agent's `hub.py note` is denied too (P20
 running a hub.py path, read with line continuations joined, quotes removed and any case (P202). A command with no
 Python program running hub.py (grep, git log) passes (P202). Not seen: a path held in a variable, another file name,
 hub.py run directly, eval or a glob; a command that only quotes "python hub.py ask" is denied (P202).
+The hook wrapper `hub-chat.sh` passes every subcommand to hub.py, so a call of it (the command's first word, or after
+a shell program's name) is a hub call too: a sub-agent's ask or note through it is denied, and an ask through it is
+denied for everyone, as it is not the one shape (P202). Not seen: the wrapper after any other word (env, timeout) (P202).
 PreToolUse on AskUserQuestion, the app's wrap_up question, the session messaging tools and the shell tools (P202).
 STARTUP_TEAM_ANSWERED_GATE_OFF=1 turns it off. Any error lets the call through.
 Python 3.9+, standard library only.
@@ -37,6 +40,7 @@ RELAY = re.compile(r"(?i)(\b(ask|put|pass|relay|forward|check)\w* (it |this |tha
 SEND = ("SendMessage", "mcp__ccd_session_mgmt__send_message", "mcp__ccd_session__send_message")
 SHELLS = ("Bash", "PowerShell", "Monitor")
 PYTHON = re.compile(r"python[\d.]*w?(\.exe)?|py(\.exe)?")  # a Python program's file name, lower case (P202)
+SHELL = re.compile(r"(ba|z|da|k|a)?sh(\.exe)?")  # a shell program's file name, lower case (P202)
 # One shell word: double-quoted with nothing expanded, single-quoted, or bare with no shell character (P202).
 WORD = r"""(?:"(?:[^"\\$`\n]|\\[^"\\$`\n])*"|'[^'\n]*'|[^\s"'\\<>|&;(){}`$#*?\[\]]+)"""
 # The one ask the gate allows: the whole first line is Python, hub.py, ask, its options and a quoted heredoc (P202).
@@ -96,7 +100,10 @@ def hub_calls(cmd: str):
     for seg in re.split(r"[;&|<>\n]", flat):
         words = seg.split()
         for j, w in enumerate(words):
-            if "hub.py" in name(w).split("/") and any(PYTHON.fullmatch(n) for v in words[:j] for n in name(v).split("/")):
+            before = [n for v in words[:j] for n in name(v).split("/")]
+            # The hook wrapper hub-chat.sh, run directly or by a shell, is a hub call like Python running hub.py (P202).
+            if ("hub.py" in name(w).split("/") and any(PYTHON.fullmatch(n) for n in before)
+                    or "hub-chat.sh" in name(w).split("/") and (not j or any(SHELL.fullmatch(n) for n in before))):
                 yield next((v.replace("\\", "").lower() for v in words[j + 1:] if not v.startswith("-")), "")
 
 
@@ -251,6 +258,16 @@ def selftest() -> None:
     for said in ('{ grep -n "hub.py ask" notes.txt; }', 'grep -c "hub.py ask" $(ls *.md)', 'echo `date` "hub.py note"',
                  'git log --format="%(subject)" --grep="hub.py ask"'):
         assert sh(said, agent_id="a1") is None, "B4 a mention with braces or backticks passes: " + said
+    wrap = 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/hub-chat.sh" '
+    for through in (wrap + "note 412", "bash hooks/hub-chat.sh note 412 <<'EOF'\nmoved\nEOF", wrap + "ask <<'EOF'\nWhich?\nEOF",
+                    "./hooks/hub-chat.sh note 412", "cd hooks && sh Hub-Chat.sh ask <<'EOF'\nWhich?\nEOF"):
+        assert sh(through, agent_id="a1") == HUB_AGENT_DENY, "sub-agent ask or note through the wrapper denied: " + through
+    assert sh(wrap + "ask <<'EOF'\nWhich?\nEOF") == HUB_INLINE_DENY, "an ask through the wrapper is not the one shape"
+    assert sh(wrap + "note 412") is None, "session note through the wrapper passes"
+    assert sh(wrap + "note 412", tool="PowerShell") == HUB_SHELL_DENY, "PowerShell note through the wrapper denied"
+    for said in ('grep -n "hub-chat.sh note" hooks.json', 'git log --grep="hub-chat.sh ask"', "bash -n hooks/hub-chat.sh",
+                 wrap + "wait --no-retry", wrap + "reply"):
+        assert sh(said, agent_id="a1") is None, "a wrapper mention or another subcommand passes: " + said
     assert BUILD_DENY.split(" (owner, 2026-11-25)")[0].endswith("do not ask for a build 1/0"), "B6 owner mark on owner words only"
     print("answered-gate selftest ok")
 
