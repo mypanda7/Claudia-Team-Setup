@@ -15,8 +15,10 @@ carrying a key, a value given to a name that holds secret, password, token or ke
 more; all hex only when longer than 40), and any run of 24 or more letters, digits, + / _ or - written straight after
 an equals sign (P202). The check is a safety net and not a guarantee: a phone number, a bare 32 or 40 character hex
 value, or a hand-made key built from ordinary words passes, so the writer must still leave secrets out (P202). A long
-name in the path of a file or folder that exists inside the project, written from the project's root, is not taken for
-a key even when it looks random; a path with a space in it, or of a file that does not exist yet, may still be refused
+name in the path of a file or folder that exists inside the project is not taken for a key even when it looks random,
+but only when the path is written from the project's root, starting with its first name, with single slashes between
+the names, every name exactly as its folder lists it, letter case included, and no `.` or `..` part (P202). A path
+written any other way, a path with a space in it, or of a file that does not exist yet, may still be refused
 (P202). On exit 1, for example when the hub is not running or has no chat page, ask the question in your own session
 instead (P202). On exit 4 nothing was sent: remove it and ask again (P202). `note <n>` adds one line from stdin to
 card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are the session's hooks: wait for a
