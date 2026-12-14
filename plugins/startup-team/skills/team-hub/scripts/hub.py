@@ -941,8 +941,12 @@ def parse_waiting(raw):
         if not (shape(d, "v", "messages", "questions") and type(d["v"]) is int and d["v"] == 1
                 and isinstance(d["messages"], list) and isinstance(d["questions"], list) and len(d["questions"]) <= ASK_MAX):
             return None
+        if sum("push" in m for m in d["messages"] if isinstance(m, dict)) > 1:  # the hub holds one press at a time (P202)
+            return None
         for m in d["messages"]:
-            if not (shape(m, "id", "row", "text", "at", "files", "q", "lost") and tid(m["id"]) and isinstance(m["row"], str)
+            if not (isinstance(m, dict) and m.get("push", True) is True  # "push": the Push button's message (P202)
+                    and shape({k: v for k, v in m.items() if k != "push"}, "id", "row", "text", "at", "files", "q", "lost")
+                    and tid(m["id"]) and isinstance(m["row"], str)
                     and when(m["at"]) and type(m["lost"]) is bool and isinstance(m["files"], list)
                     and len(m["files"]) <= ATTACH_PER_MSG and saved_text(m["text"], empty=bool(m["files"]))):
                 return None
@@ -1037,6 +1041,8 @@ class ChatStore:
             for shown, (_, c) in zip(m["files"], good):
                 self.files[secrets.token_hex(16)] = dict(shown, path=c[0], at=now, pair=None, msg=m)
             self.convs.setdefault(s["row"], []).append(m)
+            if "push" in s:  # still a press, framed as one; a late one was dropped above with the rest (P202)
+                self.pushed = m
         for s in questions:  # a question has no time limit; one dated in the future was not written by the hub (P202)
             if (not rows or s["row"] in rows) and saved_epoch(s["at"]) <= wall:
                 self.questions.append(dict(s, state="open", restored=True))
@@ -1071,10 +1077,9 @@ class ChatStore:
             return False
         messages = []
         for row, m in self._waiting():
-            if self.pushed and self.pushed["id"] == m["id"]:
-                continue  # a press is never saved: restored it would lose its mark, so the owner presses again (P202)
             _, _, paths, q = self.meta[m["id"]]
-            messages.append({"id": m["id"], "row": row, "text": m["text"], "at": m["at"], "lost": m.get("lostFile", False),
+            press = {"push": True} if self.pushed and self.pushed["id"] == m["id"] else {}  # kept with its mark (P202)
+            messages.append({**press, "id": m["id"], "row": row, "text": m["text"], "at": m["at"], "lost": m.get("lostFile", False),
                              "q": {"q": q["q"], "text": q["text"]} if q else None,
                              "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], paths)]})
         questions = [{k: q[k] for k in ("q", "row", "text", "at")} for q in self.questions]
@@ -4479,8 +4484,6 @@ def waiting_selftest(hub, port, req, proj, tmp):
     gone = one.add_file("file", "other.txt", b"never sent", pair["pair"])[1]["file"]
     qid = one.ask("developer", "Ship it?")[1]["q"]
     first = one.send("tech-lead", "with a file", rows, pair["pair"], [fid], cid="c-1")[1]["msg"]
-    press = one.send("developer", "Push button: x", rows, pair["pair"], press=True)[1]["msg"]
-    assert first["id"].encode() in read() and press["id"].encode() not in read(), "a press was saved, to come back typed"
     kept_copy = one.files[fid]["path"]
     assert gone in one.files
     for bad in (pair["pair"], pair["seal"], "c-1", "other.txt", json.dumps(folder)[1:-1]):
@@ -4548,6 +4551,19 @@ def waiting_selftest(hub, port, req, proj, tmp):
     seven = start()
     assert seven.discard("%016x" % 10) == (200, {}) and seven.convs["tech-lead"] == [] and os.listdir(folder) == []
     assert take(start(), "tech-lead") is None
+
+    # a waiting press survives a restart as a press, never framed as typed; a late one is dropped (P202)
+    pressed = start().send("tech-lead", "Push button: x", rows, press=True)[1]["msg"]
+    assert b'"push": true' in read()
+    back = start()
+    got = take(back, "tech-lead")
+    said = frame(got["id"], got["text"], restored=got["restored"], push=got.get("push") is True)
+    assert got["id"] == pressed["id"] and got.get("push") is True, ("a restored press came back typed", got)
+    assert said.startswith("Team Hub Push button message") and "\nRestored after a Team Hub restart" in said, said
+    write([msg(20, UNDELIVERED + 5, push=True)])
+    assert not start().convs.get("tech-lead"), "a late press came back"
+    write([msg(21, push=True), msg(22, push=True)])
+    assert start().restore_failed, "two presses were believed"
 
     # a path is never taken from the file, and a copy the hub would not have made is not attached (P202)
     outside = os.path.join(tmp, "outside.txt")
