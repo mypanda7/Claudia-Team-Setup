@@ -1877,9 +1877,9 @@ CALL = ASSIGN_START + KEY_SEP + rf"(?={CALL_NAME}{CALL_ARGS}(?:\??\.{CALL_NAME}{
 CALL_VALUE = re.compile(CALL + CODE_END_OF_VALUE + ")")
 CALL_IN_PY = re.compile(CALL + PY_END_OF_VALUE + ")")
 SOURCE_FILE = re.compile(r"\.(?:py|tsx?|js|mjs|cjs|kt|swift|java|go)$")
-# P201: in TypeScript a secret word whose value is one plain type name from this fixed list, with at most one
-# "| null" or "| undefined", then only ";", ",", "}", ")" or the line end, is a type, not a value (owner,
-# 2026-12-14). Only the word and its colon are dropped, so another secret word on the line still stops (P201).
+# A plain type name after the colon, only in TypeScript files, is no secret (owner, 2026-12-14). The type name is one
+# from this fixed list, with at most one "| null" or "| undefined", then only ";", ",", "}", ")" or the line end
+# (P201). Only the word and its colon are dropped, so another secret word on the line still stops (P201).
 TYPE_ONLY = re.compile(r"(?i:password|passwd|secret|token|api[_-]?key)\s*:\s*(?=(?:string|number|boolean|unknown|"
                        r"CryptoKey)(?:\s*\|\s*(?:null|undefined))?\s*(?:[;,})]|$))")
 

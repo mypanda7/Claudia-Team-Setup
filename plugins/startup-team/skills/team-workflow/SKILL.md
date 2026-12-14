@@ -320,7 +320,9 @@ These add to the numbered steps above.
   one `${...}` of a name or one call that closes a template string (more `&x=` parameters may come first), or a
   dotted call chain closed on its line. Key shapes inside it are still caught. Nothing else typed is told apart
   there: not a value spelled like a name or method in the code, not up to 5 characters in an `&x=` parameter,
-  and not text after the closing mark and a space or `.name(`. A line
+  and not text after the closing mark and a space or `.name(`. A plain type name after the colon, only in
+  TypeScript files, is no secret shape either (owner, 2026-12-14): one of `string`, `number`, `boolean`, `unknown`
+  or `CryptoKey`, with at most one `| null` or `| undefined`, then only `;`, `,`, `}`, `)` or the line end (P201). A line
   that only reads a password from the environment is no secret shape, and a typed-in value is still
   stopped (owner, 2026-12-09). Such a line is just the name, the read and its closing comma or semicolon.
   In test files and notes, made-up values pass, while real key formats and any value from the project's secret
