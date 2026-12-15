@@ -135,6 +135,10 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Project Manager reads the board and the sessions' states at every report and whenever a session goes idle, and gives
    each workable row to an idle session, in batches (P217, P221). Independent pieces run at once in sub-agents, as many
    as the machine's free memory allows (P221).
+   Work the row nearest to a push first (owner, 2026-12-16, P224: "work on the task that are closest to be pushed, work on
+   the tasks in Audit first, then QA, then build, I want our pipeline to be as clear as possible."). Audit comes first, then
+   QA, then build; a session starts nothing new while a nearer stage has work for it, and the Project Manager hands out
+   rows in that order (P224).
    Holding never answers the question: nothing is guessed, work that depends on it is held with it, and what needs
    the owner's 1 or word (a push, a deploy, a UI change, a permission, anything destructive) is not done (P160).
    Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive with every user, and gives projects the same positive spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself (owner, 2026-12-13, P167), the first time its brief opens it and not again after a clear, RESET, RULE or WAKE (P167). The first introduction explains what the session does, asks the owner if they have any question and/or whether to start any setup still missing (owner, 2026-12-13, P177). A session that starts no sessions tells the owner, on a yes, which session does that setup, so they say it there (AI Tech Lead; the Advisor for Legal Team, GTM and Researcher; the Lead Developer for its platform developers), and passes neither the question nor the answer to another session (P177).
