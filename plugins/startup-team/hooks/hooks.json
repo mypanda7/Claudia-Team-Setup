@@ -27,7 +27,7 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/hub-chat.sh\" wait",
             "asyncRewake": true,
-            "timeout": 3600
+            "timeout": 86400
           }
         ]
       },

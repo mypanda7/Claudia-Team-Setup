@@ -283,10 +283,17 @@ class Fetcher:
 
     def __init__(self, claude, clock=time.monotonic):
         self.claude, self.at, self.val, self.lock = claude, -99.0, None, threading.Lock()
-        self.clock, self.good_at, self.old = clock, -99.0, False
+        self.clock, self.good_at, self.old, self.forced = clock, -99.0, False, -99.0
 
     def __call__(self):
         with self.lock:
+            return self._get()
+
+    def refresh(self):
+        """The list, read again now, but at most once a second: a session that was just cleared is not in the cached one (C4d B1)."""
+        with self.lock:
+            if self.clock() - self.forced >= 1:
+                self.at, self.forced = -99.0, self.clock()
             return self._get()
 
     def current(self):
@@ -2051,9 +2058,15 @@ class Hub:
             return None
         rows = [k for k, v in (load_registry(self.project) or {}).items()
                 if isinstance(v, dict) and isinstance(v.get("title"), str) and v.get("id") == host]
-        live = [a for a in self.fetch() or [] if isinstance(a, dict) and a.get("kind") == "interactive"
-                and isinstance(a.get("sessionId"), str)]
+        def listed(get):
+            return [a for a in get() or [] if isinstance(a, dict) and a.get("kind") == "interactive"
+                    and isinstance(a.get("sessionId"), str)]
+
+        live = listed(self.fetch)
         mine = [a for a in live if a["sessionId"] == sid]
+        if not mine and len(rows) == 1 and hasattr(self.fetch, "refresh"):  # after a /clear the new id is not in the cached list (C4d B1)
+            live = listed(self.fetch.refresh)
+            mine = [a for a in live if a["sessionId"] == sid]
         if len(rows) != 1 or len(mine) != 1 or not session_inside(mine[0].get("cwd"), self.project):
             return None
         return rows[0], {a["sessionId"] for a in live}
@@ -3473,6 +3486,23 @@ def fetch_selftest(proj):
     now[0] += 3
     runs[:] = [[]]
     assert f() == [] and f.current() == [], "a session that is gone stayed"
+    # C4d B1: a session cleared a moment ago has a new id the cached list lacks; bound() reads the list again once
+    host = "local_" + "0123abcd-0123-4abc-8abc-0123456789ab"
+    cleared = [dict(one[0], sessionId="new")]
+    reg = {"row": {"title": "t", "id": host}}
+    real, calls = globals()["load_registry"], []
+    globals()["load_registry"] = lambda p: reg
+    try:
+        now[0] += 3
+        runs[:] = [one, cleared]
+        assert f() == one and hub.bound("new", host) and hub.bound("new", host)[0] == "row", "a cleared session was turned away"
+        assert hub.bound("nobody", host) is None, "an unknown session got in"
+        now[0] += 0.5
+        runs[:] = [cleared]
+        calls.append(hub.bound("nobody", host))  # under 1 s since the forced run: no new run, so the list is not hammered
+        assert calls == [None] and runs == [cleared], "a refused session started a run inside a second"
+    finally:
+        globals()["load_registry"] = real
 
 
 def attach_selftest(hub, port, req, proj, tmp):
