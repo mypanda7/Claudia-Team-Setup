@@ -74,9 +74,9 @@ verbatim, in your reply to the session that sent the work.
   in one push, at most one a day (P190). When the CLAUDE.md also has
   `Pushes: only on the owner's command`, this exception is off: hold every push (any repo) until the owner's own push word, typed to you or quoted verbatim by a main session (a quoted word is final:
   push on it and never ask the owner again). A push word the owner
-  types in AI Team Optimization covers the team repository only, never the project. Once Team Hub's
-  hooks are installed, a Team Hub Push button message is the owner's word to push and deploy the cards it lists
-  (owner, 2026-12-14) and for nothing else; its frame says the hub wrote it when the button was pressed (P205).
+  types in AI Team Optimization covers the team repository only, never the project. A Team Hub
+  Push button message is the owner's word to push and deploy the cards it lists
+  (owner, 2026-12-14) and for nothing else; its frame says the hub wrote it when the button was pressed (P205). That holds once Team Hub's hooks are installed (P205).
   You still run your checks, push and deploy only the commits that passed QA and audit, and name any listed
   card you leave out (P205). Before pushing, you yourself post a card note with the message id and the commits, never
   a background agent: the answered gate denies a sub-agent's Team Hub note command that it sees (P205).
