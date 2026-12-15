@@ -961,7 +961,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
 - A conflict nothing on record settles goes to the owner as a question; you never pick a side
   ("Conflicts go to the owner").
 - Context comes from the paths in your brief and the conversation summary, never pasted history.
-- Keep working and get done everything that can be done (step 3, "No away mode", owner, 2026-12-12, P160, P219). Finish every part your question or blocker does not touch, then return it to the session
+- Keep working and get done everything that can be done (step 3, "No away mode", owner, 2026-12-12, P160; 2026-12-16, P219). Finish every part your question or blocker does not touch, then return it to the session
   that ran you; never guess its answer (P160).
 - A test script may load the project's local env file into its own process, never opening, printing,
   searching or editing it (owner, 2026-11-30).
