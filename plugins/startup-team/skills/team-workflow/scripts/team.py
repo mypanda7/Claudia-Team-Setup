@@ -48,7 +48,7 @@ SECRET = re.compile(
     re.I,
 )
 # P124: the real key formats that still stop where a made-up value may stand.
-# shortcut: SECRET's key patterns are written again here, merge the two when SECRET is next changed.
+# shortcut: SECRET's key patterns are written again here (P223 changed both prefix lists; still not merged: this list adds AIza and GOCSPX and has no keyword or web-address pattern), merge the two when this is next worked on.
 KEY_FORMAT = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----"
     r"|\b(sk|pk|rk|ghp|gho|ghs|ghu|ghr|github_pat|xox[abprs])[-_][A-Za-z0-9_\-]{16,}"
