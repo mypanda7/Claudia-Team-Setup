@@ -82,13 +82,13 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    its session (owner, 2026-12-11, P146). Its queue is every task of its own not completed yet, wherever it
    came from, including those in the summary's open items, its checkpoint, the open task boards and its task
    list, and what it sent out that has not come back (P146). A queued task counts as ongoing before a clear at close or
-   past the Threshold, so neither happens while one is queued (P146). A session never gets stuck while waiting: it goes on with its next piece (owner, 2026-12-12, P150). That includes waiting for QA or an audit: it starts the next piece even when it builds on a piece still in QA, and takes QA's findings as fixes when they come; waiting for the owner's answer stays as P146 says (P150).
+   past the Threshold, so neither happens while one is queued (P146). A session never gets stuck while waiting: it goes on with its next piece (owner, 2026-12-12, P150). That includes waiting for QA or an audit: it starts the next piece even when it builds on a piece still in QA, and takes QA's findings as fixes when they come; waiting for the owner's answer parks only the task that needs it (P150, P219).
    Idle check: whenever a session goes idle, it checks that there are no stuck, pending or waiting tasks
    (owner, 2026-12-13, P185). It does this before ending any turn, for its own tasks: its queue, what it sent
    out and what it waits on; what can go on is started and a wait is followed up as the waiting rules here say
    (P185).
    Move on while waiting: a session never sits waiting for the owner's answer: the task that needs it is parked (held) and the session
-   moves on to the next one and goes back to the held one afterwards (owner, 2026-12-09, P123; 2026-12-11, P146; 2026-12-15,
+   moves on to the next one and goes back to the held one afterwards (owner, 2026-12-09, P123; 2026-12-11, P146; 2026-12-16,
    P219). A session has one open question at a time (P146, P213, P219), asked as the Team Hub rules say; the next goes
    out as soon as the owner answers it, and later ones stay held, each noted once in the checkpoint with what it waits
    for (P219). No question uses the question dialog while another task can go on, whatever another line says; a
@@ -109,7 +109,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    dialog, so the background `sleep 900` can time it (P190). The sheet records a choice taken
    this way as taken on the recommendation, never as an owner answer, and a later answer from the owner wins (P190). For such a choice
    only, this replaces the waiting of P146 and "nothing is guessed" of P123 (P190).
-   No away mode (owner, 2026-12-15, P219: "There will no more away mode, we will keep the rule that no one should be idle,
+   No away mode (owner, 2026-12-16, P219: "There will no more away mode, we will keep the rule that no one should be idle,
    each session can have one open question, and continue work while waiting for may answer"). Whether or not the owner
    is at the computer, every session and agent keeps working and gets done everything that can be done (P160, P219). A
    task that has to wait is held: move on to the next task and go back to it afterwards (P160). When nothing else can
