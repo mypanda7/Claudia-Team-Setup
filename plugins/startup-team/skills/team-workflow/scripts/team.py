@@ -37,10 +37,13 @@ from pathlib import Path
 KINDS = ("owner-answer", "fact", "open-item", "pointer", "learned", "setup-change")
 SECRET = re.compile(
     r"(-----BEGIN [A-Z ]*PRIVATE KEY-----"
-    r"|\b(sk|pk|rk|ghp|gho|ghs|github_pat|xox[abprs])[-_][A-Za-z0-9_\-]{16,}"
+    r"|\b(sk|pk|rk|ghp|gho|ghs|ghu|ghr|github_pat|xox[abprs])[-_][A-Za-z0-9_\-]{16,}"
     r"|\bAKIA[0-9A-Z]{16}\b"
     r"|\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\."
     r"|(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S{6,}"
+    r"|(password|passwd|secret|token|api[_-]?key)[\"']\s*[:=]\s*[\"']\S{6,}"  # P223: a quoted key with a quoted value
+    r"|\bbearer\s+[A-Za-z0-9._~+/=\-]{16,}"
+    r"|://[A-Za-z0-9._~%-]+:(?![{<$%]|password@|pass@|secret@)[^/\s@]{4,}@"  # a password inside a web address
     r"|\b[A-Fa-f0-9]{40,}\b)",
     re.I,
 )
@@ -48,7 +51,7 @@ SECRET = re.compile(
 # shortcut: SECRET's key patterns are written again here, merge the two when SECRET is next changed.
 KEY_FORMAT = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----"
-    r"|\b(sk|pk|rk|ghp|gho|ghs|github_pat|xox[abprs])[-_][A-Za-z0-9_\-]{16,}"
+    r"|\b(sk|pk|rk|ghp|gho|ghs|ghu|ghr|github_pat|xox[abprs])[-_][A-Za-z0-9_\-]{16,}"
     r"|\bAKIA[0-9A-Z]{16}\b"
     r"|\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\."
     r"|\b[A-Fa-f0-9]{40,}\b"
@@ -674,6 +677,11 @@ def rec_selftest(_a) -> None:
         assert rows["20260102-0900-beta/qa-final.md"]["kind"] == "qa"
         assert rows["checkpoints/developer.md"]["kind"] == "checkpoint" and rows["checkpoints/developer.md"]["turn"] == ""
         assert rows["20260102-0900-beta/qa-final.md"]["title"] == "[title withheld]", "secret in title"
+        for shape in ('{"password": "hunter2hunter2"}', "'api_key': 'abcdef123456'", "Authorization: Bearer abcdEFGH1234567890xyz",
+                      "ghu_" + "a" * 24, "ghr_" + "a" * 24, "db://admin:s3cretpass@host/x"):
+            assert SECRET.search(shape), ("P223", shape)
+        for fine in ('{"secret": secret, "seq": 0}', "scheme://user:password@host", "db://u:{inurl}@h/d", "bearer of bad news"):
+            assert not SECRET.search(fine), ("P223", fine)
         assert rows["20260101-0900-alpha/decision.md"]["keywords"][0] == "widget"
         # secret shapes: no part of the value may reach the title or the keywords
         vals = ["zqvalpwdxyzz", "zqvalapikeyzz", "zqvalghptokenzz0123456789", "deadbeef" * 5]
