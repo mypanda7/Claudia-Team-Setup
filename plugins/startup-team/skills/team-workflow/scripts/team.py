@@ -41,7 +41,7 @@ SECRET = re.compile(
     r"|\bAKIA[0-9A-Z]{16}\b"
     r"|\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\."
     r"|(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S{6,}"
-    r"|(password|passwd|secret|token|api[_-]?key)[\"']\s*[:=]\s*[\"']\S{6,}"  # P223: a quoted key with a quoted value
+    r"|(password|passwd|secret|token|api[_-]?key)[\"']\s*[:=]\s*[\"'](?![{<$%*]|x{4}|your_|string[\"'])\S{6,}"  # P223: a quoted key with a quoted value, not a placeholder
     r"|\bbearer\s+[A-Za-z0-9._~+/=\-]{16,}"
     r"|://[A-Za-z0-9._~%-]+:(?![{<$%]|password@|pass@|secret@)[^/\s@]{4,}@"  # a password inside a web address
     r"|\b[A-Fa-f0-9]{40,}\b)",
@@ -680,7 +680,8 @@ def rec_selftest(_a) -> None:
         for shape in ('{"password": "hunter2hunter2"}', "'api_key': 'abcdef123456'", "Authorization: Bearer abcdEFGH1234567890xyz",
                       "ghu_" + "a" * 24, "ghr_" + "a" * 24, "db://admin:s3cretpass@host/x"):
             assert SECRET.search(shape), ("P223", shape)
-        for fine in ('{"secret": secret, "seq": 0}', "scheme://user:password@host", "db://u:{inurl}@h/d", "bearer of bad news"):
+        for fine in ('{"secret": secret, "seq": 0}', "scheme://user:password@host", "db://u:{inurl}@h/d", "bearer of bad news",
+                     '"password": "********"', '"token": "<redacted>"', '"token": "${TOKEN}"', '"api_key": "YOUR_API_KEY"', '"secret": "xxxxxxxx"'):
             assert not SECRET.search(fine), ("P223", fine)
         assert rows["20260101-0900-alpha/decision.md"]["keywords"][0] == "widget"
         # secret shapes: no part of the value may reach the title or the keywords
