@@ -803,6 +803,13 @@ These apply once Team Hub's session hooks are installed (P205).
 - Before a push, deploy or deletion on a Team Hub answer, the session itself posts a card note with the message id
   and what will be done, even when a background agent does the step: the answered gate denies a sub-agent's Team Hub
   note command that it sees, run with Python on `hub.py` or through `hub-chat.sh` (P205).
+- Questions: while Team Hub is running with its chat page, every session puts each question to the owner with `hub.py ask`
+  (see the `team-hub` skill: the text goes in a quoted heredoc, one question open at a time), not in its own window, the question dialog or
+  the `wrap_up` box (owner, 2026-12-14 and again 2026-12-15, P214). Exit 1 (the hub is not running or has no chat page)
+  sends the question to its own session as before; exit 3 means another of yours is still open, so hold this one until that one is answered; exit 4
+  means a secret shape was found in the text: take it out of the text and ask again (P214). Each session still asks only its own questions and
+  never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
+  first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
 - Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
   2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
   even while its agents work (owner, 2026-12-14). It starts the listener again after every message and whenever it
