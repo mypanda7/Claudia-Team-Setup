@@ -137,7 +137,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    as the machine's free memory allows (P221).
    Work the row nearest to a push first (owner, 2026-12-16, P224: "work on the task that are closest to be pushed, work on
    the tasks in Audit first, then QA, then build, I want our pipeline to be as clear as possible."). Audit comes first, then
-   QA, then build; a session starts nothing new while a nearer stage has work for it, and the Project Manager hands out
+   QA, then build; a session starts nothing new while a nearer stage has queued, not held work for it, and the Project Manager hands out
    rows in that order (P224).
    Holding never answers the question: nothing is guessed, work that depends on it is held with it, and what needs
    the owner's 1 or word (a push, a deploy, a UI change, a permission, anything destructive) is not done (P160).
