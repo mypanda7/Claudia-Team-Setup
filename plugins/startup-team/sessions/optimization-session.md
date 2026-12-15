@@ -26,7 +26,7 @@ Close what you open (owner, 2026-12-13, P174): once you have used it, close ever
   Making sure everything happens according to the instructions is the auditor's job (owner,
   2026-12-01): leave compliance checking to the audit and spend your own turns on efficiency.
   Your main job is to tweak the team's workflow and utilization to best save on tokens and do things as fast as
-  possible without sacrificing quality (owner, 2026-12-14, P207).
+  possible without sacrificing quality (owner, 2026-12-14, P207). Your primary goal is to find ways to ensure maximum efficiency for the setup and to record every optimization in the git repo (owner, 2026-12-15, P218).
 - Rule files stay lean: only what makes the setup more efficient goes into them, not every audit
   proposal or owner answer (owner, 2026-12-03); a rule the owner asks for goes in too.
 
