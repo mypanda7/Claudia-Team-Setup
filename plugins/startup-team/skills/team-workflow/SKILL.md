@@ -813,6 +813,10 @@ These apply once Team Hub's session hooks are installed (P205).
   A question whose answer would count for permission mode, settings, CLAUDE.md, installing or updating a plugin, hook or
   program, turning off a security protection, a `RULE:` or `RESET:` or a permission prompt stays in its own session, since a Team Hub
   answer never counts for those (P205, P214).
+- Working mark: Team Hub marks a busy session on the card of its newest card note, so a session that starts a card, or
+  switches to another, posts a card note on it first with `hub.py note <row>`, one line saying what it starts (P215).
+  Without a note its mark stays on the last card it noted, even a finished one (P215). The session itself posts it, as
+  with the push note above; the same checks apply (P215).
 - Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
   2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
   even while its agents work (owner, 2026-12-14). It starts the listener again after every message and whenever it
