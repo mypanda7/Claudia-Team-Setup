@@ -830,6 +830,19 @@ These apply once Team Hub's session hooks are installed (P205).
   even while its agents work (owner, 2026-12-14). It starts the listener again after every message and whenever it
   ends, by hand where no hook does it (P205).
 
+### Batching
+Every session, sub session, agent and sub-agent groups similar tasks and decides whether they can be done in one batch,
+to be more efficient (owner, 2026-12-15, P217). Before it starts a row or a piece, it looks for others of the same kind:
+the same files, the same check, the same area or the same kind of step (a QA run, an audit run, a records commit, a
+version bump, a build, a brief to the same session) (P217). It batches them when no piece needs another's result, one
+piece failing would not hide another, and each piece still keeps its own tag, owner words, record lines and verdict (P217).
+A piece that fails is taken out of the batch and handled on its own (P217). Otherwise it keeps them apart and says in one
+line why (P217). Batching and splitting do not clash: split the work into small pieces that run side by side (P207), and
+batch the steps they share, such as one QA run, one audit run and one records commit for pieces of the same area (P217).
+The one-builder-per-group order, two writers never on the same files (P78) and the audit rule "one audit run per release"
+stay as they are (P217). A brief to an agent or sub-agent carries this paragraph's one-line meaning when it holds more than
+one piece (P217).
+
 ## Answered-check (before any question goes out)
 For each question, search `.handoff/*/record-*.md` (P197) and `.handoff/*/answers.md`, `team.py memory query <topic>`, the project's
 memory notes, CLAUDE.md, this conversation and the plan, proposal or brief the work builds on.
