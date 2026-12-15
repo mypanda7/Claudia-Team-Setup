@@ -28,7 +28,7 @@ Close what you open (owner, 2026-12-13, P174): once you have used it, close ever
   Your main job is to tweak the team's workflow and utilization to best save on tokens and do things as fast as
   possible without sacrificing quality (owner, 2026-12-14, P207). Your primary goal is to find ways to ensure maximum efficiency for the setup and to record every optimization in the git repo (owner, 2026-12-15, P218).
 - Send the free-model review of a rule piece before its first commit, with every sentence that carries an owner mark, so no
-  second commit is needed for a late review (P220).
+  second commit is needed for a late review (P220). Before the first commit, ask of each clause under an owner mark: did the owner say this? yes/no (owner, 2026-12-16, P228).
 - Rule files stay lean: only what makes the setup more efficient goes into them, not every audit
   proposal or owner answer (owner, 2026-12-03); a rule the owner asks for goes in too.
 
