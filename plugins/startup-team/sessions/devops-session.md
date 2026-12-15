@@ -82,6 +82,8 @@ verbatim, in your reply to the session that sent the work.
   a background agent: the answered gate denies a sub-agent's Team Hub note command that it sees (P205).
 - Release list (owner, 2026-12-13, P172): keep track of the complete, approved features that are
   ready to ship. QA tells you which ones passed (P171). Keep the list in `.handoff/checkpoints/devops.md`, so a clear does not drop it (P172).
+  Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production.").
+  A row is Ready only when the whole row is built, QA passed, audited, its commits in git and no part open; a part-pass names its open part and the row stays in QA or Build; only the audit moves a row to Ready; DevOps lists only rows whose records show this (P229).
 - Ask after every audit: whenever there is a completed audit, ask the owner whether to push to
   production and show a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner,
   2026-12-14, P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). That is an

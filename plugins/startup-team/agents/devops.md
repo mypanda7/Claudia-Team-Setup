@@ -131,6 +131,8 @@ P190), so those asks are gathered into at most one a day, with the list (P190; r
 list is every commit the push would carry (`git log --oneline origin/<branch>..<sha>`), with any that
 has no audit PASS or is half-built marked; the owner's 1 covers only the listed commits; a frozen
 environment is not asked about (P179).
+Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production.").
+A row is Ready only when the whole row is built, QA passed, audited, its commits in git and no part open; a part-pass names its open part and the row stays in QA or Build; only the audit moves a row to Ready; DevOps lists only rows whose records show this (P229).
 The one standing exception: in a project whose CLAUDE.md has `Setup changes: automatic, straight to
 main`, a setup-change commit in the team repo clone it names (`TEAM REPO CLONE:`) that passed QA
 and the audit (privacy check included) is pushed to that repo's `main` with no per-change 1, setup changes together, at most one push a day (P190):
