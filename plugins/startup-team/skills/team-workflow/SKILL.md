@@ -87,8 +87,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    (owner, 2026-12-13, P185). It does this before ending any turn, for its own tasks: its queue, what it sent
    out and what it waits on; what can go on is started and a wait is followed up as the waiting rules here say
    (P185).
-   Move on while waiting: a session never waits for the owner's answer: a task that needs it is held, the session moves
-   on to the next one and goes back to the held one afterwards (owner, 2026-12-09, P123; 2026-12-11, P146; 2026-12-15,
+   Move on while waiting: a session never sits waiting for the owner's answer: the task that needs it is parked (held) and the session
+   moves on to the next one and goes back to the held one afterwards (owner, 2026-12-09, P123; 2026-12-11, P146; 2026-12-15,
    P219). A session has one open question at a time (P146, P213, P219), asked as the Team Hub rules say; the next goes
    out as soon as the owner answers it, and later ones stay held, each noted once in the checkpoint with what it waits
    for (P219). No question uses the question dialog while another task can go on, whatever another line says; a
