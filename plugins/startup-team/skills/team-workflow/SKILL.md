@@ -811,7 +811,7 @@ These apply once Team Hub's session hooks are installed (P205).
   never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
   first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
   A question whose answer would count for permission mode, settings, CLAUDE.md, installing or updating a plugin, hook or
-  program, a security protection, a `RULE:` or `RESET:` or a permission prompt stays in its own session, since a Team Hub
+  program, turning off a security protection, a `RULE:` or `RESET:` or a permission prompt stays in its own session, since a Team Hub
   answer never counts for those (P205, P214).
 - Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
   2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
