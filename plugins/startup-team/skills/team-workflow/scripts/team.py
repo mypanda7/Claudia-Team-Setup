@@ -712,13 +712,24 @@ def rec_selftest(_a) -> None:
     assert got == ["app/icon.png", "a.jpg", "b.jpeg", "f/x.woff2", "y.woff", "z.pdf", "v.webm"], got
     global UNNAMED_NOW
     UNNAMED_NOW = 1893456000 + 25 * 3600  # P203: the selftest commits, dated 2030-01-01 or earlier, are a day old or more
+    parts = ("rec_git_selftest", "slips_selftest", "pieces_selftest", "unnamed_commit_selftest", "screenshot_selftest",
+             "onefile_selftest")
+    only = os.environ.get("TEAM_SELFTEST_PART")  # a child run of the parent below (P227)
     try:
-        rec_git_selftest()
-        slips_selftest()
-        pieces_selftest()
-        unnamed_commit_selftest()
-        screenshot_selftest()
-        onefile_selftest()
+        if only:
+            assert only in parts, only
+            globals()[only]()
+        else:
+            # The six parts share nothing but the clock, and each waits mostly on git: run them side by side (P227).
+            kids = [(p, subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "records", "selftest"],
+                                         env={**os.environ, "TEAM_SELFTEST_PART": p}, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True)) for p in parts]
+            bad = []
+            for p, k in kids:
+                out = k.communicate()[0]
+                if k.returncode != 0 or "records selftest ok" not in out:
+                    bad.append(f"--- {p} (exit {k.returncode}) ---\n{out[-3000:]}")
+            assert not bad, "\n".join(bad)
     finally:
         UNNAMED_NOW = None
     print("records selftest ok")
