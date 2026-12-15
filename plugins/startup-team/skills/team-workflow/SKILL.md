@@ -815,7 +815,12 @@ These apply once Team Hub's session hooks are installed (P205).
   finishes a piece it sets the Stage cell of that row in `tasks.md`, in one read-and-write script run that reads the file
   again just before writing so another session's change is not lost, checks afterwards that its own change is in the file, and posts the card note (P212, P215, P222). It posts
   the note for the agents it runs, naming the agent, when the agent starts and when it finishes (P222). Rows it does not
-  work on stay as their owner left them (P222).
+  work on stay as their owner left them, except for the Project Manager's corrections (P212, P222). A stage change is
+  written by the session that finishes the step, in the board's own words: the builder sets built (<commit>), the QA
+  session QA PASS or QA FAIL, the audit session audit PASS or audit FAIL, and a session that hands the piece on or drops
+  it says so in the Stage; never an open or pending phrase for a step that is done (P139, P222). A sub-agent hands back
+  with its report the row number, the stage word, the commit id if there is one and one line for the card note, and its
+  session writes the Stage and posts the note before it passes the report on (P222).
 - Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
   2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
   even while its agents work (owner, 2026-12-14). It starts the listener again after every message and whenever it
