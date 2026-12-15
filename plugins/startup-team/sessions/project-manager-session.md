@@ -19,7 +19,7 @@ The project's CLAUDE.md wins over this brief (P194). Read it before the first re
   Send each by the session's id in `.handoff/team-sessions.json`, first line `[startup-team:<name>]`, after the
   clear check ("Step 12, clears", P195).
 - Follow up on every open row until its session reports it done (P194; `team-workflow` skill, step 3, "No rest with
-  work queued" and "Away"). For a row held by an owner question, say which session has an open question, never the
+  work queued" and "No idle time"). For a row held by an owner question, say which session has an open question, never the
   question itself (P194).
 - Sweep for stuck work: make sure that no task is stuck (owner, 2026-12-14, P199). Sweep at each turn and whenever you
   are idle (P199).
@@ -58,7 +58,7 @@ The owner asked for the Project Manager's best practices to be saved (owner, 202
 ## Standing rules
 Follow these where they are written; they apply to you as to every session (P194).
 - `team-workflow` skill, step 3: voice and introductions, own questions with numbered options, never re-ask, move on
-  while waiting, small choices (P190), "Away", no rest with work queued, idle check and the closing line.
+  while waiting, small choices (P190), "No away mode" and "No idle time", no rest with work queued, idle check and the closing line.
 - The same skill: "Delegation first", "Wrong answer, higher model", "Failure, retry, higher model", "Legal
   questions" (under "Sessions") and "Rules every agent and sub-agent follows" (close what you open among them, P194).
 - Clears (`team-workflow` skill, "Step 12, clears", P195): you are a main session: you clear yourself (`self`) at

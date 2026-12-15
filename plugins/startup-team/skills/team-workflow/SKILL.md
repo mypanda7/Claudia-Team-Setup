@@ -87,15 +87,12 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    (owner, 2026-12-13, P185). It does this before ending any turn, for its own tasks: its queue, what it sent
    out and what it waits on; what can go on is started and a wait is followed up as the waiting rules here say
    (P185).
-   Move on while waiting: when a session works on multiple tasks and one is stopped because it needs the
-   owner's input, it moves on to the next task while waiting; the owner answers all the questions when back
-   (owner, 2026-12-09, P123). A task stuck waiting for something may be left for the next one, and the session
-   goes back to it after finishing that one (owner, 2026-12-11, P146). A session may wait 15 minutes for the owner to answer; with no
-   answer it may work on the next task, and asks again after that task (owner, 2026-12-11, P146). Since those 15
-   minutes without an answer now start "Away" (below), the question is held for the owner's return instead of
-   asked again after that task (P207). It asks one
-   question at a time (P146). No question uses the question dialog while another task can go on, whatever another
-   line says; a background `sleep 900` times the 15 minutes (P146). Only the stopped task waits: nothing is
+   Move on while waiting: a session never waits for the owner's answer: a task that needs it is held, the session moves
+   on to the next one and goes back to the held one afterwards (owner, 2026-12-09, P123; 2026-12-11, P146; 2026-12-15,
+   P219). A session has one open question at a time (P146, P213, P219), asked as the Team Hub rules say; the next goes
+   out as soon as the owner answers it, and later ones stay held, each noted once in the checkpoint with what it waits
+   for (P219). No question uses the question dialog while another task can go on, whatever another line says; a
+   background `sleep 900` times the 15 minutes of a small choice (P146, P190). Only the stopped task waits: nothing is
    guessed (a small choice's go-ahead aside, next, P190), and what needs the owner's 1 still waits for it (P123).
    One decision sheet per piece (owner, 2026-12-14, P190). A piece's open choices are put
    together in one place and asked one at a time, as above (P190). That place is `choices-<piece>.md` in the turn
@@ -109,47 +106,29 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    permissions, settings, hooks, CLAUDE.md, installs, money or legal points, nor a design proposal's questions
    (their answers are its green light), nor a conflict ("Conflicts go to the owner") (P190). Only a choice with a
    recommendation counts, and in doubt whether it is small, it waits (P190). It is asked without the question
-   dialog, so the background `sleep 900` can time it (P190). The go-ahead applies only while the owner is not
-   away: the Away rules (P160, P161) stay (P190). At 15 minutes without an answer a small choice still goes ahead
-   on the recommendation first, then away mode starts (owner, 2026-12-14, P207). The sheet records a choice taken
+   dialog, so the background `sleep 900` can time it (P190). The sheet records a choice taken
    this way as taken on the recommendation, never as an owner answer, and a later answer from the owner wins (P190). For such a choice
    only, this replaces the waiting of P146 and "nothing is guessed" of P123 (P190).
-   Away (P160): while the owner is away, every session and agent keeps working and gets done everything that can
-   be done. A task that meets a show stopper or has to wait is held: move on to the next task and go back to the
-   held one afterwards (P160). All questions but one wait for the owner's return, so nothing should be a show stopper while the
-   owner is away (owner, 2026-12-12, P160). No session stays paused while the owner is away; questions are asked
-   once they are back (owner, 2026-12-15, P207). Each session holds its own questions until then and carries on
-   with everything that does not need the answer (P207).
-   One open question (owner, 2026-12-15, P213): while the owner is away a session may have one question open at a time, asked
-   in its own message, not in the question dialog while another task can go on; the next goes out as soon as the owner
-   answers it, and the rest stay held (P213). These words are later and more specific than "questions are asked once
-   they are back", so they win where the two differ (P213).
-   How (P160): the owner is away from when they say so (P160), or once they have not answered a question for 15
-   minutes (owner, 2026-12-14, P207), until they next write in that session (P160). Meanwhile the
-   15-minute wait and the re-ask are skipped (owner, 2026-12-13, P161), no owner-wait timer runs, and no question dialog or
-   `wrap_up` question is used while another task can go on, whatever another line says (P160). Once the session sees
-   that the owner is back, it asks whether they want to go through the held questions (owner, 2026-12-13, P161):
-   1 yes, 2 later; on 1 they go one at a time (P161). Each held task is written once to the session's
-   checkpoint with what it waits for and its question (P160). When nothing else can go on, the session ends its
-   turn with what is held listed and its first question in its `wrap_up` box (typed, where it has none), not in
-   the question dialog, a top-level session too, whatever another line says (P160). A refusal by the owner or the
-   permission system, or a step that needs a permission the session does not have, is held: never retried,
-   reworded or worked around (P160). A message hook that refuses a send and states the next step
-   (`clear-gate.py`, `answered-gate.py`) is not such a refusal: take that step, except that a question for the
-   owner waits as above (P160). Waiting for another session is a hold too (P160).
-   Follow-up: while the owner is away, each session makes sure all workable tasks are complete, and follows up and
-   checks on every task waiting for another session and on any update not coming from the owner (owner, 2026-12-13,
-   P162). A session that would stop while something still waits starts a background `sleep` and checks again when it
-   ends, first after 15 minutes, then hourly, until nothing waits or the owner is back; a check approves nothing
-   (P162).
-   No idle time (owner, 2026-12-15, P216: "always make sure that we don't have idle time"). The follow-up above applies
-   whether or not the owner is away (P216). A session that would end its turn with one of its own rows still queued, a
-   piece it sent out not back yet, or a wait on another session writes no "All tasks complete" (P163) and starts that
-   background `sleep` instead, after it has done everything it can, and says in one line what it waits for and when it
-   looks again (P216). When the sleep ends it takes one short look at the board and its own pieces: work found is
-   started at once; with nothing queued and nothing waited for, the timer stops (P216). An open question to the owner
-   does not stop its other rows (P146, P213), and a row held by a rule the owner gave, such as a hold, is not queued (P216).
-   These words are later and win over "while the owner is away" and "or the owner is back" in the paragraph above (P216).
+   No away mode (owner, 2026-12-15, P219: "There will no more away mode, we will keep the rule that no one should be idle,
+   each session can have one open question, and continue work while waiting for may answer"). Whether or not the owner
+   is at the computer, every session and agent keeps working and gets done everything that can be done (P160, P219). A
+   task that has to wait is held: move on to the next task and go back to it afterwards (P160). When nothing else can
+   go on, the session ends its turn with what is held listed and its open question in its `wrap_up` box (typed, where it
+   has none), not in the question dialog, a top-level session too, whatever another line says; with Team Hub running
+   the question goes through `hub.py ask` (P160, P214). A refusal by the owner or the permission system, or a step that
+   needs a permission the session does not have, is held: never retried, reworded or worked around (P160). A message
+   hook that refuses a send and states the next step (`clear-gate.py`, `answered-gate.py`) is not such a refusal: take
+   that step, except that a question for the owner waits as above (P160). Waiting for another session is a hold too
+   (P160).
+   No idle time (owner, 2026-12-15, P216: "always make sure that we don't have idle time"). Each session makes sure all
+   workable tasks are complete, and follows up and checks on every task waiting for another session and on any update
+   not coming from the owner (owner, 2026-12-13, P162). A session that would end its turn with one of its own rows still
+   queued, a piece it sent out not back yet, or a wait on another session writes no "All tasks complete" (P163): after
+   it has done everything it can, it says in one line what it waits for and starts a background `sleep` that ends
+   first after 15 minutes, then hourly (P162, P216). When the sleep ends it takes one short look at the board and its
+   own pieces: work found is started at once; with nothing queued and nothing waited for, the timer stops; a check
+   approves nothing (P162, P216). An open question to the owner does not stop its other rows (P146, P213), and a row
+   held by a rule the owner gave, such as a hold, is not queued (P216).
    Holding never answers the question: nothing is guessed, work that depends on it is held with it, and what needs
    the owner's 1 or word (a push, a deploy, a UI change, a permission, anything destructive) is not done (P160).
    Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive with every user, and gives projects the same positive spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself (owner, 2026-12-13, P167), the first time its brief opens it and not again after a clear, RESET, RULE or WAKE (P167). The first introduction explains what the session does, asks the owner if they have any question and/or whether to start any setup still missing (owner, 2026-12-13, P177). A session that starts no sessions tells the owner, on a yes, which session does that setup, so they say it there (AI Tech Lead; the Advisor for Legal Team, GTM and Researcher; the Lead Developer for its platform developers), and passes neither the question nor the answer to another session (P177).
@@ -982,8 +961,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
 - A conflict nothing on record settles goes to the owner as a question; you never pick a side
   ("Conflicts go to the owner").
 - Context comes from the paths in your brief and the conversation summary, never pasted history.
-- While the owner is away (step 3, "Away", P160): keep working and get done everything that can be done (owner,
-  2026-12-12, P160). Finish every part your question or blocker does not touch, then return it to the session
+- Keep working and get done everything that can be done (step 3, "No away mode", owner, 2026-12-12, P160, P219). Finish every part your question or blocker does not touch, then return it to the session
   that ran you; never guess its answer (P160).
 - A test script may load the project's local env file into its own process, never opening, printing,
   searching or editing it (owner, 2026-11-30).
