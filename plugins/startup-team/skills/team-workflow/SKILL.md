@@ -134,7 +134,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    it can do is queued and not held starts it, or tells the Project Manager when the row is another session's (P221). The
    Project Manager reads the board and the sessions' states at every report and whenever a session goes idle, and gives
    each workable row to an idle session, in batches (P217, P221). Independent pieces run at once in sub-agents, as many
-   as there are (P221), and free memory does not hold them back: use the RAM fully and let Windows swap to disk
+   as there are (P221), and free memory does not hold them back (P225). Use the RAM fully and let Windows swap to disk
    (owner, 2026-12-16, P225: "I want you to maximize ram so that system will start swapping to disk"). Slow-downs from
    swapping are accepted (P225).
    Work the row nearest to a push first (owner, 2026-12-16, P224: "work on the task that are closest to be pushed, work on
