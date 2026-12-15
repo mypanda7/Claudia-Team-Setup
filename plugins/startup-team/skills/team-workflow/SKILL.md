@@ -116,10 +116,14 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    only, this replaces the waiting of P146 and "nothing is guessed" of P123 (P190).
    Away (P160): while the owner is away, every session and agent keeps working and gets done everything that can
    be done. A task that meets a show stopper or has to wait is held: move on to the next task and go back to the
-   held one afterwards (P160). All questions wait for the owner's return, so nothing should be a show stopper while the
+   held one afterwards (P160). All questions but one wait for the owner's return, so nothing should be a show stopper while the
    owner is away (owner, 2026-12-12, P160). No session stays paused while the owner is away; questions are asked
    once they are back (owner, 2026-12-15, P207). Each session holds its own questions until then and carries on
    with everything that does not need the answer (P207).
+   One open question (owner, 2026-12-15, P213): while the owner is away a session may have one question open at a time, asked
+   in its own message, not in the question dialog while another task can go on; the next goes out as soon as the owner
+   answers it, and the rest stay held (P213). These words are later and more specific than "questions are asked once
+   they are back", so they win where the two differ (P213).
    How (P160): the owner is away from when they say so (P160), or once they have not answered a question for 15
    minutes (owner, 2026-12-14, P207), until they next write in that session (P160). Meanwhile the
    15-minute wait and the re-ask are skipped (owner, 2026-12-13, P161), no owner-wait timer runs, and no question dialog or
