@@ -819,7 +819,7 @@ piece failing would not hide another, and each piece still keeps its own tag, ow
 A piece that fails is taken out of the batch and handled on its own (P217). Otherwise it keeps them apart and says in one
 line why (P217). Batching and splitting do not clash: split the work into small pieces that run side by side (P207), and
 batch the steps they share, such as one QA run, one audit run and one records commit for pieces of the same area (P217).
-The one-builder-per-group order, two writers never on the same files (P78) and the audit rule "one audit run per release"
+The one-builder-per-group order, two writers never on the same files (P78) and any audit limit the project sets
 stay as they are (P217). A brief to an agent or sub-agent carries this paragraph's one-line meaning when it holds more than
 one piece (P217).
 
