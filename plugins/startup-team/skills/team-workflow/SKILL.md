@@ -129,6 +129,12 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    own pieces: work found is started at once; with nothing queued and nothing waited for, the timer stops; a check
    approves nothing (P162, P216). An open question to the owner does not stop its other rows (P146, P213), and a row
    held by a rule the owner gave, such as a hold, is not queued (P216).
+   Use all available resources (owner, 2026-12-16, P221: "I also need you to ensure that there are not idle time when we
+   have tasks in the pipeline. Make sure that we maximize all available resource."). A session that is idle while a row
+   it can do is queued and not held starts it, or tells the Project Manager when the row is another session's (P221). The
+   Project Manager reads the board and the sessions' states at every report and whenever a session goes idle, and gives
+   each workable row to an idle session, in batches (P217, P221). Independent pieces run at once in sub-agents, as many
+   as the machine's free memory allows (P221).
    Holding never answers the question: nothing is guessed, work that depends on it is held with it, and what needs
    the owner's 1 or word (a push, a deploy, a UI change, a permission, anything destructive) is not done (P160).
    Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive with every user, and gives projects the same positive spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself (owner, 2026-12-13, P167), the first time its brief opens it and not again after a clear, RESET, RULE or WAKE (P167). The first introduction explains what the session does, asks the owner if they have any question and/or whether to start any setup still missing (owner, 2026-12-13, P177). A session that starts no sessions tells the owner, on a yes, which session does that setup, so they say it there (AI Tech Lead; the Advisor for Legal Team, GTM and Researcher; the Lead Developer for its platform developers), and passes neither the question nor the answer to another session (P177).
@@ -804,7 +810,12 @@ These apply once Team Hub's session hooks are installed (P205).
   switches to another, posts a card note on it before it begins the work, with `hub.py note <row>` (the card's board row
   number) and one line saying what it starts or switches to (P215). Without a note its mark stays on the last card it
   posted a note on, even a finished one, and a note posted afterwards comes late (P215). The session itself posts it,
-  never a sub-agent, and the push note's checks above apply to it (P205, P215).
+  never a sub-agent, and the push note's checks above apply to it (P205, P215). Each session also keeps its own card current in the kanban
+  (owner, 2026-12-16, P222: "Each agent should update their own card in the kanban"): when it starts, hands over or
+  finishes a piece it sets the Stage cell of that row in `tasks.md`, in one read-and-write script run that reads the file
+  again just before writing so another session's change is not lost, checks afterwards that its own change is in the file, and posts the card note (P212, P215, P222). It posts
+  the note for the agents it runs, naming the agent, when the agent starts and when it finishes (P222). Rows it does not
+  work on stay as their owner left them (P222).
 - Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
   2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
   even while its agents work (owner, 2026-12-14). It starts the listener again after every message and whenever it
