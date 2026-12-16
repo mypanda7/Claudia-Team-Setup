@@ -149,7 +149,7 @@ POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send"
          "/api/chat/reply", "/api/chat/file", "/api/chat/ask", "/api/chat/drop", "/api/chat/read",
          "/api/board/note", "/api/board/push", "/api/chat/discard")
 PUSH_MAX = 100  # rows in one press (P202)
-# Security: the Push button stays off until the owner of the project decides to turn it on.
+# Security: the Push button stays off until the owner of the project decides to turn it on. (P202)
 PUSH_ON = False
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
 SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/board/note")
@@ -1055,6 +1055,8 @@ class ChatStore:
         for s in messages:
             age = wall - saved_epoch(s["at"])
             if rows and s["row"] not in rows or not 0 <= age <= (ANSWER_HOLD if s["q"] else UNDELIVERED):
+                continue
+            if "push" in s and not PUSH_ON:  # a press saved by a copy without the switch is dropped (P202)
                 continue
             copies = [(f, self._kept_copy(f)) for f in s["files"]]
             good = [(f, c) for f, c in copies if c]
@@ -3199,7 +3201,7 @@ def push_selftest(hub, pairing, signed, req, tmp):
             assert req("POST", "/api/board/push", dict(hd, **{"Content-Type": "application/json"}), body)[0] == 403
         assert not sent()
 
-        wait()  # off, as shipped: a waiting devops session changes nothing
+        wait()  # off, as shipped: a waiting devops session changes nothing (P202)
         assert push(["1"]) == (409, {"error": "no_session"}) and not sent(), "the switched-off route queued a message"
         assert state() == {"listening": False, "state": None}, "the switched-off button showed as available"
         PUSH_ON = True
@@ -4588,6 +4590,7 @@ def note_selftest(hub, port, req, proj, tmp):
 
 def waiting_selftest(hub, port, req, proj, tmp):
     """What is waiting survives a restart, once, and nothing else in the file is believed. (P202)"""
+    global PUSH_ON
     sd = os.path.join(tmp, "waiting-state")
     os.makedirs(sd)
     path, folder, rows = waiting_file(sd, proj), files_dir(sd, proj), {"tech-lead", "developer"}
@@ -4691,6 +4694,13 @@ def waiting_selftest(hub, port, req, proj, tmp):
     # a waiting press survives a restart as a press, never framed as typed; a late one is dropped (P202)
     pressed = start().send("tech-lead", "Push button: x", rows, press=True)[1]["msg"]
     assert b'"push": true' in read()
+    saved, was_on = read(), PUSH_ON
+    PUSH_ON = False
+    off = start()
+    assert not off.convs.get("tech-lead") and off.pushed is None and take(off, "tech-lead") is None, "a press came back while off"
+    with open(path, "wb") as f:
+        f.write(saved)
+    PUSH_ON = True
     back = start()
     got = take(back, "tech-lead")
     said = frame(got["id"], got["text"], restored=got["restored"], push=got.get("push") is True)
@@ -4700,6 +4710,7 @@ def waiting_selftest(hub, port, req, proj, tmp):
     assert not start().convs.get("tech-lead"), "a late press came back"
     write([msg(21, push=True), msg(22, push=True)])
     assert start().restore_failed, "two presses were believed"
+    PUSH_ON = was_on
 
     # a path is never taken from the file, and a copy the hub would not have made is not attached (P202)
     outside = os.path.join(tmp, "outside.txt")
