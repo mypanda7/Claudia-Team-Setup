@@ -149,6 +149,8 @@ POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send"
          "/api/chat/reply", "/api/chat/file", "/api/chat/ask", "/api/chat/drop", "/api/chat/read",
          "/api/board/note", "/api/board/push", "/api/chat/discard")
 PUSH_MAX = 100  # rows in one press (P202)
+# Security: the Push button stays off until the owner of the project decides to turn it on.
+PUSH_ON = False
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
 SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/board/note")
 # other routes are signed when X-Hub-Pair is sent
@@ -1416,7 +1418,7 @@ class ChatStore:
 
     def _listening(self):  # lock held. A devops session, bound when it began to wait, is waiting now (P202)
         w = self.waiters.get("devops")
-        return bool(w) and self.clock() - w["seen"] <= WAITER_TTL
+        return PUSH_ON and bool(w) and self.clock() - w["seen"] <= WAITER_TTL
 
     def push(self, text, valid_keys, pair):
         """The Push button's message to devops: (code, body) (P202)."""
@@ -3163,7 +3165,8 @@ def move_selftest(hub, pairing, signed, req, tmp):
 
 
 def push_selftest(hub, pairing, signed, req, tmp):
-    """The Push button's route: every refusal, the fixed words and how "asked" ends (P202)."""
+    """The Push button's route: off by default; switched on, every refusal, the fixed words and how "asked" ends (P202)."""
+    global PUSH_ON
     pj = os.path.join(tmp, "push")
     folder = os.path.join(pj, ".handoff", "20260101-000000-tl")
     board = os.path.join(folder, "tasks.md")
@@ -3178,6 +3181,7 @@ def push_selftest(hub, pairing, signed, req, tmp):
                 b"| 2 | b | done local |\n| 3 | c | done local, held until Friday |\n| 4 | d | queued |\n"
                 b"| 5 | e | done local |\n| 5 | f | done local |\n| 6 | g | pushed |\n")
     now = [5000.0]
+    was_on = PUSH_ON
     was, chat, hub.project = hub.project, hub.chat, pj
     cs = hub.chat = ChatStore(lambda: now[0])
     cs.pairs = chat.pairs
@@ -3194,6 +3198,11 @@ def push_selftest(hub, pairing, signed, req, tmp):
         for hd in ({}, {"Test-Signer": hub.key}):
             assert req("POST", "/api/board/push", dict(hd, **{"Content-Type": "application/json"}), body)[0] == 403
         assert not sent()
+
+        wait()  # off, as shipped: a waiting devops session changes nothing
+        assert push(["1"]) == (409, {"error": "no_session"}) and not sent(), "the switched-off route queued a message"
+        assert state() == {"listening": False, "state": None}, "the switched-off button showed as available"
+        PUSH_ON = True
 
         cs.waiters.clear()
         assert state() == {"listening": False, "state": None}
@@ -3265,7 +3274,7 @@ def push_selftest(hub, pairing, signed, req, tmp):
         wait()
         assert push(["2"])[0] == 200, "an expired press blocks the next one"
     finally:
-        hub.project, hub.chat = was, chat
+        hub.project, hub.chat, PUSH_ON = was, chat, was_on
 
 
 def chat_selftest(hub, port, req, proj, tmp):
