@@ -79,7 +79,7 @@ the session that installed the plugin, with no restart:
    owner opens it and replies there once, and the AI Tech Lead then finishes the setup and
    installs the companion plugins (turned on) and starts all six sub sessions under itself (the Lead Developer starts its own developers by itself (where the app refuses a direct start, as cards you click); where the project's `Developer platforms:` line is missing, open it and it first asks which platforms you'll build for); only
    the AI Tech Lead ever starts one of those six. The same run also starts the "AI Advisory Committee", a top-level
-   session whose sub sessions, Legal Team, GTM and Researcher, it starts under itself. If `start_session` is not loaded, first run ToolSearch query
+   session whose sub sessions, Legal Team, GTM and Researcher, it starts under itself. It also starts the top-level "AI Project Manager" (P232). If `start_session` is not loaded, first run ToolSearch query
    `select:mcp__ccd_session__start_session`, alone in its message. Only if that finds no match, say
    in one line that this session offers no session-start tool (the terminal CLI, or a desktop app
    that is older or has session tools off; suggest updating the app) and that the team keeps using
@@ -205,7 +205,7 @@ AI Advisory Committee          advice; leads its three sub sessions
     └── Researcher       research for the whole team
 
 AI Team Optimization           improves the team itself (only with TEAM REPO CLONE)
-AI Project Manager             turns the owner's instructions into tasks (not started by setup, P194)
+AI Project Manager             turns the owner's instructions into tasks (started at setup, P232)
 ```
 
 You carry on in the AI Tech Lead: on your turns it is the main session, so it triages, plans and
@@ -222,7 +222,7 @@ open question", in one line. A project whose CLAUDE.md says
 |---|---|---|
 | AI Tech Lead (main session) | Triages, plans backend pieces by the `architect` method and audits each turn by the `auditor` method; starts and leads the sub sessions. Never builds, edits source, commits or pushes. | Each request (a decision block), each plan and each audit. |
 | AI Team Optimization (main session for team work) | Only where the project's CLAUDE.md names `TEAM REPO CLONE:`; started beside the AI Tech Lead, never under it. Triages, plans and audits its own changes to the team (setup, sessions, agents, hooks, skills, token use, gateway, code graph), messages the sub sessions directly with no relay through the Tech Lead, and sends the Tech Lead a `HEADS-UP:` line before it uses the Developer or QA. Never does product work. | Every change to the team: built in the clone, tested, audited, pushed, installed. |
-| AI Project Manager (top-level session; not started by setup) | Understands the requirements, turns every owner instruction into a task, assigns it to any session and follows up; does no development (P194). Works inside the standard chain (P194). | Keeping every instruction on the task board and moving (P194). |
+| AI Project Manager (top-level session; started at setup, P232) | Understands the requirements, turns every owner instruction into a task, assigns it to any session and follows up; does no development (P194). Works inside the standard chain (P194). | Keeping every instruction on the task board and moving (P194). |
 | AI Advisory Committee (top-level session) | Started at setup beside the AI Tech Lead, never under it. Takes the owner's advisory tasks and leads three sub sessions, Legal Team, GTM and Researcher, which it starts under itself; no other session starts them. Never builds, commits or pushes. | Advice; legal work through Legal Team, Go To Market through GTM, research through the Researcher. |
 | Legal Team (the Advisory Committee's sub session) | Starts empty, studies the project and researches the laws for it and its regions; notes every legal point and replies "Noted." unless something is illegal, which it calls out. Every other session and agent may consult it and leaves legal thinking to it. Drafts legal texts when asked; drafts, not legal sign-off. Asks its own questions with its `wrap_up` box. | All legal work. |
 | GTM (the Advisory Committee's sub session) | Works on the Go To Market strategy and keeps its notes in `.handoff/gtm/`. Nothing is posted or sent outside without the owner's approval. | Go To Market work. |
@@ -238,7 +238,7 @@ open question", in one line. A project whose CLAUDE.md says
 A session exists for a role when there is a session whose id `.handoff/team-sessions.json` names for the role and that `list_sessions` shows non-archived in the project's folder, whatever its title is now; failing that, a non-archived session whose `cwd` is the project's folder (compared ignoring case, slash direction and a trailing slash; a worktree or subfolder does not count) and whose title is the role's title, ignoring case and spaces (for the Tech Lead, a title that ends with "Tech Lead", so "AI Tech Lead" matches; a title that only contains the word does not), found with `list_sessions` and messaged by its session id. A session whose title starts with `[run]` is a role session and never counts as a standing session.
 An existing session is used, whoever started it, and a second one is never started. If more than
 one session matches a role, they are listed and the owner says which one to use. The command keeps
-the title of the session it runs in: run elsewhere it starts only the AI Tech Lead and the AI Advisory Committee (and AI Team
+the title of the session it runs in: run elsewhere it starts only the AI Tech Lead, the AI Advisory Committee and the AI Project Manager (and AI Team
 Optimization, where the project names `TEAM REPO CLONE:`), each at the top level; run in the AI
 Tech Lead it starts the sub sessions you name (all six with no argument). Only the
 Lead Developer and its developers write source.

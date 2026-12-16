@@ -591,7 +591,7 @@ role and end with it. A role whose standing session exists for the project gets 
 
 ### Standing sessions
 `/startup-team:start-team`, run in the session where the owner answers the setup offer, starts
-only a session of its own titled "AI Tech Lead", where the owner carries on; there the AI Tech
+a session of its own titled "AI Tech Lead", where the owner carries on, beside the other top-level sessions its case A names (P232); there the AI Tech
 Lead is the main session (by `sessions/tech-lead-session.md`, section "When you are the main
 session"). After one reply from the owner there, the AI Tech Lead runs `start-team` itself to
 finish the setup, and then starts all six sub sessions under it (owner: all sessions and sub
@@ -664,7 +664,7 @@ the AI Tech Lead. Without that line it is not started, and the setup is as above
 
 **Project Manager** (P194). "AI Project Manager" (`project-manager`, `sessions/project-manager-session.md`)
 understands the requirements, creates the tasks and assigns them to any session, and does no development itself
-(owner, 2026-12-14, P194). It works inside this chain; setup does not start it (P194).
+(owner, 2026-12-14, P194). It works inside this chain (P194); `start-team` starts it at setup (owner, 2026-12-13, P232).
 
 A project may still keep a separate Tech Lead session (the owner chooses when `start-team` finds
 one); the rest of this section is about that case where it names the Tech Lead session. When this

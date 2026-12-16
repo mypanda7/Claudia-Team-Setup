@@ -79,10 +79,11 @@ the companion plugins, turned on. Where the project's CLAUDE.md names `TEAM REPO
 the AI Team Optimization session beside the AI Tech Lead (the question itself stays as above).
 1 always creates the AI Advisory Committee, a top-level session beside the AI Tech Lead; the Advisor starts its
 sub sessions, Legal Team, GTM and Researcher, under itself.
+1 also creates the AI Project Manager, a top-level session beside the AI Tech Lead (P232).
 Do not start the owner's request until they answer.
 - On 1 ("Set up now"): run /startup-team:start-team on that owner turn. It creates the AI Tech Lead
   session (with the owner's pending request) and the AI Advisory Committee (top level; its Legal Team, GTM and Researcher start on the
-  owner's first message there); the companion plugins are set up inside it after one
+  owner's first message there) and the AI Project Manager; the companion plugins are set up inside it after one
   reply there, and its six sub sessions are created there when the setup finishes. Tell the owner to open AI Tech Lead and click Finish setup there (or type a reply).
 - On 0 ("Not now"): carry on with their request; the offer returns in the next session.
 Ask at most once in this session: once it was asked (answered or not), never ask it again here.
