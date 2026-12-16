@@ -152,7 +152,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Close what you open (owner, 2026-12-13, P174): every session, sub session, agent and sub-agent closes
    everything it opened once it has used it, such as windows, command prompts, browser and terminal tabs and
    helper programs (P174). A server still needed stays up with no visible window, and nobody closes what
-   someone else opened (P174).
+   someone else opened (P174), except the Project Manager turning off sessions (P230).
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
@@ -827,7 +827,18 @@ These apply once Team Hub's session hooks are installed (P205).
   it says so in the Stage; never an open or pending phrase for a step that is done (P139, P222). A sub-agent hands back
   with its report the row number, the stage word, the commit id if there is one and one line for the card note, and its
   session writes the Stage and posts the note before it passes the report on (P222).
-- Waking a session (owner, 2026-12-16, P226: "I want project manager to wake them up when i send a message through claudia"). A session that is turned off or unloaded never reads its Team Hub messages, and the hub starts no session (P202). The Project Manager wakes it: at every report, whenever a session goes idle and on each turn it takes, it reads the held messages in the hub's waiting file (`<state-dir>/<first 16 hex of the project's sha>-waiting.json`, the `row` of each message names its session) and checks `list_sessions` for the session behind each row; one that is not live gets `[startup-team:<its name>]` + `WAKE` through `SendMessage` to its `local_` id (P198, P226). The woken session reads the message from its Team Hub listener and answers it as the front desk does (P205, P226). The Project Manager never reads out, answers or acts on a message meant for another session, and wakes a session only for a message that waits for it (P226). The hub itself telling the Project Manager the moment a message waits for a session that is not listening is a hub.py change, queued for the Lead Developer; until it is built the Project Manager's own turns are the trigger (P226).
+- Waking a session (owner, 2026-12-16, P226: "I want project manager to wake them up when i send a message through claudia"). A session that is turned off or unloaded never reads its Team Hub messages, and the hub starts no session (P202). The Project Manager wakes it: at every report, whenever a session goes idle and on each turn it takes, it reads the held messages in the hub's waiting file (`<state-dir>/<first 16 hex of the project's sha>-waiting.json`, the `row` of each message names its session) and checks `list_sessions` for the session behind each row; one that is not live gets `[startup-team:<its name>]` + `WAKE` through `SendMessage` to its `local_` id (P198, P226). The woken session reads the message from its Team Hub listener and answers it as the front desk does (P205, P226). The Project Manager never reads out, answers or acts on a message meant for another session, and for a Team Hub message wakes only the session it waits for; its other wakes are under "Turning sessions on and off" (P226, P230). The hub itself telling the Project Manager the moment a message waits for a session that is not listening is a hub.py change, queued for the Lead Developer; until it is built the Project Manager's own turns are the trigger (P226).
+- Turning sessions on and off (owner, 2026-12-16, P230: "It is project manager's job to turn on needed sessions and turn
+  off sessions that are not needed."). The Project Manager does both for the sessions in `.handoff/team-sessions.json`,
+  at every report, whenever a session goes idle and on each turn it takes (P230). A session is needed while it has a
+  workable row, a held Team Hub message or another session waiting on it (P230). It is not needed when none of these
+  apply, `list_sessions` shows it neither working (background work included) nor `needs_input`, it holds no open owner
+  question, its checkpoint names nothing out or awaited and its Remote Control is off (P230). Turn on: send a needed
+  session that is not live its row, or `[startup-team:<its name>]` + `WAKE`; for Remote Control see "Step 12, clears"
+  (P195, P230). Turn off: stop the process that a `list_sessions` call of the same turn reports as its `pid`, never the
+  Project Manager's own; with no `pid` listed, leave it (P230). Never archive it (owner, 2026-12-16: "I don't want you to
+  archive anything"), and never delete it (P230). A refused stop gets one line to the owner and no other way round it
+  (P230). This creates no session: a missing one is started as "Missing ones" says (P230).
 - Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
   2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
   even while its agents work (owner, 2026-12-14). It starts the listener again after every message and whenever it
@@ -996,7 +1007,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   illegal.
 - Close what you open (owner, 2026-12-13, P174): once you have used it, close everything you opened, such as
   windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up
-  with no visible window, and nobody closes what someone else opened (P174).
+  with no visible window, and nobody closes what someone else opened (P174), except the Project Manager turning off sessions (P230).
 - At most two advisor checks per piece, and fewer plan updates (owner, 2026-12-14, P190).
 - Scope is the request: nothing beyond it.
 - Never a secret, key or the contents of the private-words file in any output.

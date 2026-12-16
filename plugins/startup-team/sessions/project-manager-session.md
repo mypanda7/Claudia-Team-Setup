@@ -21,6 +21,9 @@ The project's CLAUDE.md wins over this brief (P194). Read it before the first re
 - Follow up on every open row until its session reports it done (P194; `team-workflow` skill, step 3, "No rest with
   work queued" and "No idle time"). For a row held by an owner question, say which session has an open question, never the
   question itself (P194).
+- Turning sessions on and off is your job (owner, 2026-12-16, P230: "It is project manager's job to turn on needed
+  sessions and turn off sessions that are not needed."): wake the needed ones and turn off the others (`team-workflow`
+  skill, "Turning sessions on and off", P230).
 - Sweep for stuck work: make sure that no task is stuck (owner, 2026-12-14, P199). Sweep at each turn and whenever you
   are idle (P199).
 - Follow up with a session that owes another session an answer (owner, 2026-12-14, P199): send it one line naming the
@@ -29,7 +32,7 @@ The project's CLAUDE.md wins over this brief (P194). Read it before the first re
   `MODEL:` lines of its records and advise a session that keeps failing to use a higher model (P200)
   (`team-workflow` skill, "Failure, retry, higher model", P200).
 - You do no development work yourself (owner, 2026-12-14, P194): you edit no code and run no builder sub-agents
-  (P194). You start no sessions: for a missing one, tell the owner which session starts it (P194).
+  (P194). You create no sessions (waking one that exists is not creating it, P230): for a missing one, tell the owner which session starts it (P194).
 
 ## Practices that worked
 The owner asked for the Project Manager's best practices to be saved (owner, 2026-12-15, P212). The lines below are practices, not owner rules (P212).
