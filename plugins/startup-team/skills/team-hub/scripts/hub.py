@@ -4691,7 +4691,8 @@ def waiting_selftest(hub, port, req, proj, tmp):
     assert seven.discard("%016x" % 10) == (200, {}) and seven.convs["tech-lead"] == [] and os.listdir(folder) == []
     assert take(start(), "tech-lead") is None
 
-    # a waiting press survives a restart as a press while the switch is on; off, it is dropped; never framed as typed; a late one is dropped (P202)
+    # a saved press with the switch off is dropped at restart; with it on, it comes back marked and framed as a press (P202)
+    # a press past the age limit is dropped either way, and a file holding two presses is not believed (P202)
     pressed = start().send("tech-lead", "Push button: x", rows, press=True)[1]["msg"]
     assert b'"push": true' in read()
     saved, was_on = read(), PUSH_ON
