@@ -2364,7 +2364,7 @@ class ChatStore:
         for fid, f in list(self.files.items()):
             m = f["msg"]
             if (m["state"] == "expired" or id(m) not in kept if m
-                    else now - f["at"] > ATTACH_HOLD or self.pairs.get(f["pair"], {}).get("revoked")):
+                    else now - f["at"] > ATTACH_HOLD or f["pair"] is not None and (f["pair"] not in self.pairs or self.pairs[f["pair"]].get("revoked"))):  # (P255) a deleted window's file goes too
                 if self._folder():
                     remove_copy(f["path"])
                 del self.files[fid]
@@ -2767,7 +2767,10 @@ class ChatStore:
         return push_enabled(self.project) and bool(w) and self.clock() - w["seen"] <= WAITER_TTL
 
     def _confirm(self, me):  # lock held. A remembered browser's sign-in may not Push until a link spent in that browser confirmed it (P243)
-        p = self.pairs.get(me) or {}
+        p = self.pairs.get(me)
+        if me is not None and p is None:  # (P255) a window whose row is gone (revoked mid-request) has nothing proved: confirm
+            return True
+        p = p or {}
         return p.get("via") == "device" and not (self.devices and self.devices.fresh(p.get("device")))
 
     def push(self, text, rows, valid_keys, pair):
@@ -2987,6 +2990,9 @@ class ChatStore:
         with self.lock:
             if self.closed:
                 return 503, {"error": "closing"}
+            # (owner, 2026-12-18, P255: "1 Yes, hold them") anything sent to DevOps from an unconfirmed remembered browser is held until Confirm it's you
+            if ("devops" == row or "devops" in (members or ())) and self._confirm(pair):  # (P255) before anything is stored, answered or handed over; a room that reaches DevOps counts
+                return 403, {"error": "confirm"}
             self._sweep()
             # first: the retry's files are already taken, and it must not use the rate limit or a question again
             first = cid and self.tries.get((pair, row, cid))
@@ -7648,7 +7654,8 @@ def device_push_selftest(hub, port, req, proj, tmp):
     with open(os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"), "w") as f:
         f.write("Turn folder: .handoff/20260101-000000-tl/\n")
     with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w") as f:
-        json.dump({"devops": {"id": "local_" + "0" * 36, "title": "DevOps"}}, f)
+        json.dump({"devops": {"id": "local_" + "0" * 36, "title": "DevOps"},
+                   "designer": {"id": "local_" + "1" * 36, "title": "Designer"}}, f)
     with open(os.path.join(folder, "tasks.md"), "w") as f:
         f.write("| # | Piece | Stage |\n|---|---|---|\n| 1 | a | done local |\n")
     with open(os.path.join(pj, "CLAUDE.md"), "w") as f:
@@ -7781,6 +7788,46 @@ def device_push_selftest(hub, port, req, proj, tmp):
         fresh()
         q = link(auto=True)
         assert q["device"] in hub.chat.devices.devs and not hub.chat.devices.fresh(q["device"]), "an automatic link with no proof"
+        # (P255) a send that reaches DevOps from an unconfirmed remembered browser is refused and changes nothing; a link window, a
+        # confirmed browser and any other row are not held
+        fresh()
+        p1 = link()
+        dev, sec = p1["device"], bytes.fromhex(p1["secret"])
+        c, p2 = login(dev, sec)
+        assert c == 200 and confirm(p2) is True, "(P255) the sign-in is not unconfirmed"
+        card_copy(pj, "=", "devops", "1", "ok to push?")
+        qid = hub.chat.ask("devops", "may I push?")[1]["q"]
+        say = lambda p, row, **k: signed(p, "POST", "/api/chat/send", dict({"row": row, "text": "hello"}, **k))
+        talk = lambda p, **k: signed(p, "POST", "/api/board/comment", dict({"n": "1", "text": "go on"}, **k))
+        changed = lambda: (repr(hub.chat.convs), repr(hub.chat.questions), len(hub.chat.meta), repr(hub.chat.notices), hub.chat.pushed,
+                           open(updates_path(pj), encoding="utf-8").read())
+        before = changed()
+        assert say(p2, "devops") == (403, {"error": "confirm"}), "(P255) an unconfirmed sign-in typed to DevOps"
+        assert say(p2, "tech") == (403, {"error": "confirm"}), "(P255) an unconfirmed sign-in typed to a room that holds DevOps"
+        assert changed() == before, "(P255) a refused send changed something"
+        assert say(p2, "devops", q=qid) == (403, {"error": "confirm"}), "(P255) an unconfirmed sign-in answered a DevOps question"
+        assert talk(p2) == (403, {"error": "confirm"}), "(P255) an unconfirmed sign-in commented on a DevOps card"
+        assert changed() == before and all(x["state"] != "answered" for x in hub.chat.questions), "(P255) a refused answer or comment changed something: %r" % (
+            [a[:300] for a, b in zip(changed(), before) if a != b] + [x["state"] for x in hub.chat.questions])
+        assert say(p2, "designer")[0] == 200, "(P255) an unconfirmed sign-in could not type to another row"
+        assert say(p1, "devops")[0] == 200, "(P255) a link window could not type to DevOps"
+        p3 = link(dev, sec)
+        assert confirm(p2) is False and say(p2, "devops", q=qid)[1]["msg"]["answers"] == qid, "(P255) a confirmed browser's sign-in could not answer DevOps"
+        assert talk(p2)[0] == 200 and say(p3, "devops")[0] == 200 and say(p2, "tech")[0] == 200, "(P255) a confirmed browser could not send to DevOps"
+        # (P255) a window whose row is gone (revoked while its request was in flight) is asked to confirm, and its unsent file is swept
+        fresh()
+        p1 = link()
+        c, p2 = login(p1["device"], bytes.fromhex(p1["secret"]))
+        assert c == 200 and signed(p1, "POST", "/api/chat/revoke", {"pair": p2["pair"]})[0] == 200 and p2["pair"] not in hub.chat.pairs, "(P255) the sign-in row stayed"
+        hub.chat.files.update({"gone": {"path": os.path.join(tmp, "none.bin"), "name": "a", "kind": "file", "size": 1, "at": now[0], "pair": p2["pair"], "msg": None},
+                               "live": {"path": os.path.join(tmp, "none.bin"), "name": "a", "kind": "file", "size": 1, "at": now[0], "pair": p1["pair"], "msg": None}})
+        hub.chat._sweep()
+        assert "live" in hub.chat.files, "(P255) a live window's unsent file was swept"
+        assert "gone" not in hub.chat.files, "(P255) a deleted window's unsent file was kept"
+        assert hub.chat.push("push", ["1"], {"devops"}, p2["pair"]) == (403, {"error": "confirm"}), "(P255) a Push from a window whose row is gone got past the confirm gate"
+        assert hub.chat.send("devops", "typed", {"devops"}, p2["pair"]) == (403, {"error": "confirm"}), "(P255) a send to DevOps from a deleted window got past the confirm gate"
+        assert hub.chat.send("designer", "typed", {"designer"}, p2["pair"])[0] == 200 and hub.chat.send("devops", "typed", {"devops"})[0] == 200, "(P255) a send with no window, or to another row, was held"
+        assert push(p1)[0] == 200, "(P255) a link window met the confirm gate"
     finally:
         hub.chat, hub.project = was, was_project
 
