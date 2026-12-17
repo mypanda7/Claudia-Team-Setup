@@ -12,12 +12,13 @@ The hub's name is Claudia, Claude Interactive App (owner, 2026-12-15, P210). Its
 `scripts/hub.py` (Python 3.9+, standard library only) serves a local page on 127.0.0.1, guarded by a random key that
 changes on every start, with the team's sessions and their status and a task board; a chat shows only when the project
 has built its own chat page for the hub (P202). The Push to Prod button is on only for a project whose own CLAUDE.md has the
-line `Push to Prod button: on` (read again on each page load and press, no restart); everywhere else it is off. That line belongs to the owner: no session adds, edits or removes it unless the
-owner typed that change himself, in the session's own box or in Team Hub (owner, 2026-12-17, P240: "no session edits or
-removes the 'Push to Prod button: on' line in this project's CLAUDE.md unless you typed that change yourself, and the
-session that changes it leaves a note on the board card"), and the session that changes it on his typed word posts a card
-note on the board saying so. A session that finds the line changed without that note says so to the owner and changes
-nothing (P240). `ask` queues one question for the owner from stdin, one open question
+line `Push to Prod button: on` (read again on each page load and press, no restart); everywhere else it is off. No session edits or removes the project's `Push to Prod button: on` line unless the owner typed that change himself,
+and the session that changes it leaves a note on the board card (owner, 2026-12-17, P240: "no session edits or removes
+the 'Push to Prod button: on' line in this project's CLAUDE.md unless you typed that change yourself, and the session
+that changes it leaves a note on the board card"). Plain rule text, not his words: the line belongs to the owner, so no
+session adds it either; his typed word counts when it was typed in the session's own box or in Team Hub; the session
+that changes it on that word posts a card note on the board saying so (P240). A session that finds the line changed
+without that note says so to the owner and changes nothing (P240). `ask` queues one question for the owner from stdin, one open question
 per session (exit 0 queued, 1 not queued, 3 another of yours is still open, 4 the text holds an email address or one
 of the secret shapes the check knows) (P202). Those known shapes include an email address, a sign-in link or hub link
 carrying a key, a value given to a name that holds secret, password, token or key, a long random key (24 characters or
