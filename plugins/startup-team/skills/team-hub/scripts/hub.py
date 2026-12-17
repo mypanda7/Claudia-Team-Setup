@@ -432,21 +432,28 @@ class Fetcher:
         self.claude, self.at, self.val, self.lock = claude, -99.0, None, threading.Lock()
         self.clock, self.good_at, self.old, self.forced = clock, -99.0, False, -99.0
         self.first = False  # the very first run is going on (P245)
+        self.running, self.stamp = False, -99.0  # a forced run is going on; the start time of the run whose list is stored (P246)
 
     def __call__(self):
         return self._read()
 
     def refresh(self):
         """The list, read again now, but at most once a second: a session that was just cleared is not in the cached one (C4d B1).
-        `claude` runs outside the lock (P245): a reader meanwhile gets the cached list at once."""
+        `claude` runs outside the lock (P245): a reader meanwhile gets the cached list at once. One forced run at a time (P246):
+        a caller that finds one going gets the cached list and starts none."""
         with self.lock:
-            go = self.clock() - self.forced >= 1
+            go = not self.running and self.clock() - self.forced >= 1
             if go:  # read here, never in the background: the caller needs this very list
-                self.forced = self.clock()
+                self.forced = start = self.clock()
+                self.running = True
         if go:
-            got = self._run()
-            with self.lock:
-                self._store(got)
+            try:
+                got = self._run()
+                with self.lock:
+                    self._store(got, start)
+            finally:
+                with self.lock:
+                    self.running = False
         return self._read()
 
     def current(self):
@@ -462,14 +469,18 @@ class Fetcher:
             t.join()
 
     def _bg(self):
+        start = self.clock()
         try:
             got = self._run()
         except Exception:  # whatever goes wrong, the board still answers with the last list or none
             got = None
         with self.lock:
-            self._store(got)
+            self._store(got, start)
 
-    def _store(self, got):  # lock held
+    def _store(self, got, start):  # lock held; a run that started before the stored one is dropped (P246)
+        if start < self.stamp:
+            return
+        self.stamp = start
         self.at = self.clock()
         self.old = got is None
         if got is not None:
@@ -482,19 +493,20 @@ class Fetcher:
             if self.at >= 0 or self.first:
                 return self._get()
             self.first = True
+            start = self.clock()
         got = None
         try:
             got = self._run()
         finally:
             with self.lock:
                 self.first = False
-                self._store(got)
+                self._store(got, start)
         with self.lock:
             return self._get()
 
     def _get(self):  # lock held
         t = getattr(self, "t", None)
-        if self.clock() - self.at >= 3 and not self.first and not (t and t.is_alive()):
+        if self.clock() - self.at >= 3 and not self.first and not self.running and not (t and t.is_alive()):  # no background run beside a forced one (P246)
             self.t = threading.Thread(target=self._bg, daemon=True)
             self.t.start()
         if self.old and self.clock() - self.good_at > AGENTS_KEEP:
@@ -5120,6 +5132,92 @@ def housekeeping_selftest(tmp):
         time.sleep(0.02)
     assert seen and quick(f) == ([1], True), "a reader waited for the lock while `claude` ran"
     gate.set()
+    # (P246) one forced run at a time: six callers a second apart start one `claude`, and every one gets a list
+    held, calls, clk = threading.Event(), [], [10.0]
+
+    def counted():
+        calls.append(1)
+        held.wait(10)
+        return [2]
+
+    f2, outs = Fetcher("x", lambda: clk[0]), []
+    f2.at, f2.val, f2._run = 10.0, [0], counted
+    ts = [threading.Thread(target=lambda: outs.append(f2.refresh()), daemon=True) for _ in range(6)]
+    ts[0].start()
+    for _ in range(100):
+        if calls:
+            break
+        time.sleep(0.02)
+    for t in ts[1:]:
+        clk[0] += 1.0
+        t.start()
+        t.join(2)
+    assert len(calls) == 1 and len(outs) == 5 and all(isinstance(o, list) for o in outs), "a second forced run started, or a caller waited: %s %s" % (calls, outs)
+    held.set()
+    ts[0].join(5)
+    assert len(outs) == 6 and all(isinstance(o, list) for o in outs), "a forced refresh gave no list: %s" % outs
+    # (P246) a run that started earlier and ends later does not replace the newer list
+    held, runs, clk = threading.Event(), [], [10.0]
+
+    def older_then_newer():
+        runs.append(1)
+        if len(runs) == 1:
+            held.wait(10)
+            return ["older"]
+        return ["newer"]
+
+    f3 = Fetcher("x", lambda: clk[0])
+    f3.at, f3.val, f3._run = 10.0, [0], older_then_newer
+    t = threading.Thread(target=f3.refresh, daemon=True)
+    t.start()
+    for _ in range(100):
+        if runs:
+            break
+        time.sleep(0.02)
+    clk[0] = 20.0
+    f3._bg()
+    held.set()
+    t.join(5)
+    assert f3.val == ["newer"], "an older run replaced the newer list: %s" % f3.val
+    # (P246) a run that raises frees the marker, so the next refresh runs
+    f4 = Fetcher("x", lambda: clk[0])
+    f4.at, f4.val = 10.0, [0]
+
+    def bad():
+        raise RuntimeError("run failed")
+
+    f4._run = bad
+    try:
+        f4.refresh()
+    except RuntimeError:
+        pass
+    clk[0] += 1.0
+    f4._run = lambda: [3]
+    assert f4.refresh() == [3], "a failed run left the forced refresh stuck"
+    # (P246) a fetch that raises is logged and never ends the minute work, whatever the sweep does
+    seen4, stop4, out4 = [], threading.Event(), {}
+
+    class Boom:
+        chat = type("Chat", (), {"sweep": lambda self: None})()
+
+        def fetch(self):
+            seen4.append(1)
+            raise ValueError("fetch failed")
+
+    keep = {n: globals()[n] for n in ("HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "installed")}
+    globals().update(HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", installed=lambda home, project: ("9.9.9", ""))
+    hk4 = threading.Thread(target=housekeeping, args=(Boom(), tmp, tmp, os.path.join(tmp, "hk4-state"), stop4, out4), daemon=True)
+    try:
+        hk4.start()
+        for _ in range(150):
+            if len(seen4) >= 2:
+                break
+            time.sleep(0.02)
+        assert len(seen4) >= 2 and not stop4.is_set() and not out4, "a raising fetch ended the minute work: %s %s" % (seen4, out4)
+    finally:
+        stop4.set()
+        hk4.join(5)
+        globals().update(keep)
     # (P245) the served hub, with a `claude` that sleeps longer than the fetch timeout and a sweep that raises
     pj, sd, d = (os.path.join(tmp, "hk proj"), os.path.join(tmp, "hk", "state"), os.path.join(tmp, "hk", "bin"))
     os.makedirs(os.path.join(pj, ".handoff"))
