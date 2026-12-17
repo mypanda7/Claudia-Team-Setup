@@ -3888,7 +3888,30 @@ def start_lock(path):
         return None
 
 
+def exit_log(state_dir, reason):
+    """The one line `serve` leaves when it ends or declines: `exit <reason>`, a fixed word or `crashed: <ExceptionType>`,
+    once per run of the same line, and never an error (P235)."""
+    try:
+        ensure_log(state_dir, "exit", reason, once=True)
+    except Exception:
+        pass
+
+
 def serve(project, claude, state_dir):
+    """serve_run, with its ending written to the ensure log (P235). A SIGTERM kills the process before any line can be written."""
+    try:
+        why = serve_run(project, claude, state_dir)
+    except (KeyboardInterrupt, SystemExit):
+        exit_log(state_dir, "stopped")
+        raise
+    except Exception as e:
+        exit_log(state_dir, "crashed: " + type(e).__name__)  # the type name only, never the message
+        raise
+    exit_log(state_dir, why)
+
+
+def serve_run(project, claude, state_dir):
+    """Returns why it ended: a fixed word (P235)."""
     how = os.environ.pop("TEAM_HUB_START", "")  # "auto": by `ensure`; "open": by `open`, which opens the window itself
     project = os.path.abspath(project)
     st = load_state(state_dir, project)
@@ -3918,7 +3941,7 @@ def serve(project, claude, state_dir):
         if hl or not lock or how == "auto":
             if lock:
                 lock.close()
-            return
+            return "port busy" if lock else "lost the lock"
         srv = make_server(hub, 0)  # the port belongs to something else
     # a new key on every start, only after the bind succeeded
     st["key"] = hub.key = secrets.token_urlsafe(32)
@@ -3934,7 +3957,7 @@ def serve(project, claude, state_dir):
     if how != "open" and norm(os.path.abspath(state_dir)) == norm(DEFAULT_STATE_DIR):
         threading.Thread(target=start_window, args=(hub, st["port"]), daemon=True).start()
     home = os.path.join(os.path.expanduser("~"), ".claude")
-    last, idle_since = time.monotonic(), None
+    last, idle_since, why = time.monotonic(), None, "stopped"
     try:
         while True:
             srv.handle_request()
@@ -3945,6 +3968,7 @@ def serve(project, claude, state_dir):
             hub.chat.sweep()
             v = installed(home, project)[0]
             if VERSION and v and v != VERSION:
+                why = "version changed"
                 break
             agents = hub.fetch()
             if agents is None or any(isinstance(a, dict) and a.get("kind") == "interactive" and session_inside(a.get("cwd"), project) for a in agents):
@@ -3958,6 +3982,7 @@ def serve(project, claude, state_dir):
         srv.server_close()
         hub.chat.wipe()
         lock.close()
+    return why
 
 
 def project_of(arg):
@@ -4530,12 +4555,108 @@ def ensure_selftest(tmp):
         subprocess.run, globals()["WIN"] = real_run, real_win
 
 
+def exit_selftest(tmp):
+    """`serve`'s one exit line, with the lock, the bind, the hub's answer, the installed version and the clock faked (P235)."""
+    pj, sd = os.path.join(tmp, "exit proj"), os.path.join(tmp, "exit", "state")
+    os.makedirs(os.path.join(pj, ".handoff"))
+    with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w") as f:
+        f.write("{}")
+    log = os.path.abspath(sd) + "-ensure.log"
+    v = "9.9.9"
+    seen, clock = {}, [0.0]
+
+    class Quiet:
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    class FakeSrv(Quiet):
+        server_address, timeout = ("127.0.0.1", 1), 0
+
+        def handle_request(self):
+            if seen["serving"]:
+                raise seen["serving"]
+
+    class FakeHub(Quiet):
+        def __init__(self, *a):
+            self.chat, self.done, self.key = Quiet(), None, ""
+
+        def fetch(self):
+            return []
+
+    def fake_lock(path):
+        return Quiet() if seen["lock"] else None
+
+    def fake_server(h, port):
+        if seen["bind"]:
+            raise OSError("in use")
+        return FakeSrv()
+
+    def fake_installed(home, project):
+        if seen["installed"] is None:
+            raise RuntimeError("secret-text-that-must-not-be-logged")
+        return seen["installed"], ""
+
+    def tick():
+        clock[0] += 2000
+        return clock[0]
+
+    def go(**over):
+        seen.update(dict(lock=True, bind=False, hub=None, installed=v, serving=None, how="auto"), **over)
+        os.environ["TEAM_HUB_START"] = seen["how"]
+        try:
+            serve(pj, "x", sd)
+        except BaseException as e:
+            return type(e)
+
+    def lines():
+        return [l.split(" ", 1)[1] for l in open(log, encoding="utf-8").read().splitlines()] if os.path.isfile(log) else []
+
+    names = ("start_lock", "make_server", "health", "installed", "VERSION", "Hub")
+    real, real_time = {n: globals()[n] for n in names}, (time.monotonic, time.sleep)
+    globals().update(start_lock=fake_lock, make_server=fake_server, health=lambda port, key, project: seen["hub"],
+                     installed=fake_installed, VERSION=v, Hub=FakeHub)
+    time.monotonic, time.sleep = tick, lambda s: None
+    try:
+        # each way out writes its own line, and serve itself ends or raises as before
+        assert go(lock=False, hub={"version": v}) is None and lines() == ["exit lost the lock"], lines()
+        assert go(lock=False, hub={"version": v}) is None and lines() == ["exit lost the lock"], "the same exit twice must log once"
+        assert go(bind=True, hub={"version": v}, how="") is None and lines()[-1] == "exit port busy", lines()
+        assert go(bind=True) is None and lines()[-1] == "exit port busy" and len(lines()) == 2, lines()  # automatic start, no hub
+        assert go(installed="9.9.8") is None and lines()[-1] == "exit version changed", lines()
+        assert go() is None and lines()[-1] == "exit stopped", lines()  # the idle end, after serving
+        assert go(serving=KeyboardInterrupt()) is KeyboardInterrupt and lines()[-1] == "exit stopped" and len(lines()) == 4, lines()
+        assert go(serving=SystemExit(0)) is SystemExit and len(lines()) == 4, "the same exit twice must log once"
+        # a crash logs the exception type only, then raises it again
+        assert go(installed=None) is RuntimeError and lines()[-1] == "exit crashed: RuntimeError", lines()
+        assert go(serving=ValueError("secret-text-that-must-not-be-logged")) is ValueError and lines()[-1] == "exit crashed: ValueError", lines()
+        assert not any("secret" in l for l in lines()), lines()
+        # a key shape in a reason is hidden
+        exit_log(sd, "crashed: sk-" + "a1B2c3D4" * 4)
+        assert lines()[-1] == "exit crashed: [hidden]", lines()[-1]
+        # a log that cannot be written never raises, nor does a failing helper
+        os.remove(log)
+        os.makedirs(log)
+        assert go(lock=False, hub={"version": v}) is None and os.path.isdir(log)
+        os.rmdir(log)
+        real_log = ensure_log
+        globals()["ensure_log"] = lambda *a, **k: 1 / 0
+        try:
+            assert go(lock=False, hub={"version": v}) is None
+        finally:
+            globals()["ensure_log"] = real_log
+    finally:
+        globals().update(real)
+        time.monotonic, time.sleep = real_time
+        os.environ.pop("TEAM_HUB_START", None)
+
+
 def run_selftest():
     ach ="access-" + "control"
     with tempfile.TemporaryDirectory() as tmp:
         om1_selftest(tmp)
         done_selftest(tmp)
         ensure_selftest(tmp)
+        exit_selftest(tmp)
         proj = os.path.join(tmp, "proj")
         other = os.path.join(tmp, "other")
         state_dir = os.path.join(tmp, "state")
