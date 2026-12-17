@@ -279,6 +279,7 @@ WAIT_FILE_MAX = 128 * 1024 * 1024
 # The history file holds the whole conversation; at this size nothing more is saved and the page says so
 HIST_FILE_MAX, HIST_PAGE = 16 * 1024 * 1024, 100
 ENSURE_LOG_KEEP = 200  # lines kept in the file `ensure` writes beside the state folder
+HUNG_RUNS = 3  # P236: consecutive `ensure` runs a port-holding hub gives no valid answer before it is stopped
 HSAVE_GAP, ASIDE_KEEP = 5.0, 7 * 86400  # history file: seconds between rewrites; age at which a set-aside copy goes
 
 
@@ -4101,6 +4102,52 @@ def stop_hub(st, state_dir, project):
     return False, "still answering after the stop"
 
 
+def hung_clear(state_dir):
+    try:
+        os.remove(os.path.abspath(state_dir) + "-hung")
+    except OSError:
+        pass
+
+
+def hung_runs(state_dir, pid):
+    """P236: this run counted. A file beside the state folder holds `<pid> <count>` only (no key, no port); a different
+    pid, or a file that cannot be read, starts at 1. Written best effort through a temp file: when it cannot be written
+    the count never gets ahead of what was really seen."""
+    path = os.path.abspath(state_dir) + "-hung"
+    n = 0
+    try:
+        with open(path, encoding="utf-8") as f:
+            p, c = map(int, f.read().split())
+        n = c if p == pid and c > 0 else 0
+    except (OSError, ValueError):
+        pass
+    n += 1
+    tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("%d %d\n" % (pid, n))
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return n
+
+
+def stop_hung(st, state_dir, project):
+    """P236: stop the hub the state file names, with stop_hub's own checks, then wait up to 5 s for its port to free.
+    Returns (gone, short reason for the log)."""
+    gone, r = stop_hub(st, state_dir, project)
+    if gone:
+        end = time.time() + 5
+        while port_busy(st["port"]) and time.time() < end:
+            time.sleep(0.25)
+        if port_busy(st["port"]):
+            return False, "port still held after the stop"
+    return gone, r
+
+
 def ensure(project, state_dir, opening=False):
     if not has_team(project):
         return
@@ -4108,10 +4155,25 @@ def ensure(project, state_dir, opening=False):
     hl = health(st["port"], st["key"], project)
     act = ensure_action(hl, VERSION)
     if hl and not act:
+        hung_clear(state_dir)
         return
     kind, why = act, "no hub answered"
+    pid = st.get("pid")
     if act == "start" and port_busy(st["port"]):  # the new serve would give up at once (an automatic start keeps the port)
         kind, why = "failed", "a listener holds the port but gave no valid hub answer"
+        if isinstance(pid, int) and pid > 1 and pid != os.getpid():
+            # P236: the same recorded hub gave no valid answer on HUNG_RUNS runs in a row; a hub with no pid is never stopped
+            if hung_runs(state_dir, pid) >= HUNG_RUNS and installed(os.path.join(os.path.expanduser("~"), ".claude"), project)[0] == VERSION:
+                gone, r = stop_hung(st, state_dir, project)
+                ensure_log(state_dir, "restart", "hub unresponsive for %d runs: %s" % (HUNG_RUNS, r), once=True)
+                if not gone:
+                    return
+                hung_clear(state_dir)
+                kind = None
+        else:
+            hung_clear(state_dir)
+    else:
+        hung_clear(state_dir)
     if act == "restart":
         old = ".".join(map(str, vkey(hl.get("version", ""))))
         # only when a hub of this copy would stay: else it leaves within a minute (serve checks the installed version)
@@ -4471,7 +4533,7 @@ def ensure_selftest(tmp):
 
     def fake_kill(pid, sig):
         seen["kill"].append(pid)
-        seen["hub"] = None
+        seen["hub"], seen["busy"] = None, False
 
     def fake_popen(cmd, **kw):
         if seen["popfail"]:
@@ -4542,6 +4604,55 @@ def ensure_selftest(tmp):
         assert len(lines()) == n, "a Popen failing again with the same text must not log again: %d lines" % (len(lines()) - n)
         seen["popfail"] = False
         assert run(None) == (1, []) and len(lines()) == n + 1 and lines()[-1].split(" ", 2)[1] == "start"
+        # P236: a hub that holds the port but gives no valid answer on 3 runs in a row is stopped on the 3rd, then replaced
+        hung, why3 = os.path.abspath(sd) + "-hung", "restart hub unresponsive for 3 runs: "
+        os.remove(log)
+        hung_clear(sd)
+        count = lambda: open(hung, encoding="utf-8").read().split() if os.path.exists(hung) else []
+        assert [run(None, busy=True) for _ in range(2)] == [(1, [])] * 2 and count() == ["4242", "2"], count()
+        assert not [l for l in lines() if "unresponsive" in l], lines()
+        assert run(None, busy=True) == (1, [4242]) and not os.path.exists(hung), "the 3rd run must stop the pid once and start one hub"
+        assert [l.split(" ", 2)[1:] for l in lines() if "unresponsive" in l] == [["restart", why3[8:] + "stopped"]], lines()
+        assert run(None) == (1, []) and not count(), "one stop only"
+        # a good answer between runs resets the count
+        run(None, busy=True), run(None, busy=True)
+        assert count() == ["4242", "2"]
+        assert run({"version": v}) == (0, []) and not count()
+        assert [run(None, busy=True) for _ in range(2)] == [(1, [])] * 2 and count() == ["4242", "2"], "count did not restart at 1"
+        # no listener on the port resets it too
+        assert run(None) == (1, []) and not count()
+        # a different recorded pid starts a new count
+        run(None, busy=True), run(None, busy=True)
+        assert [run(None, busy=True, pid=5555)] == [(1, [])] and count() == ["5555", "1"], count()
+        assert run(None, busy=True, pid=5555) == (1, []) and run(None, busy=True, pid=5555) == (1, [5555])
+        # no pid on record, or an unusable one: never stopped, however many runs, and no count kept
+        for bad in (None, 1, os.getpid()):
+            assert [run(None, busy=True, pid=bad) for _ in range(5)] == [(1, [])] * 5 and not count(), bad
+        # a command line that is not this folder's hub: no kill, no new serve, one refusal line
+        os.remove(log)
+        other = ours.replace(os.path.abspath(sd), os.path.abspath(sd) + "-other")
+        for cmd in (other, ours.replace(os.path.abspath(pj), os.path.join(tmp, "elsewhere")), "pythonw.exe " + os.path.abspath(sd)):
+            hung_clear(sd)
+            got = [run(None, busy=True, cmd=cmd) for _ in range(5)]
+            assert got == [(1, [])] * 2 + [(0, [])] * 3, (cmd, got)
+            assert [l for l in lines() if "unresponsive" in l][-1].endswith(why3 + "recorded pid is not this folder's hub"), lines()
+            assert len([l for l in lines() if "unresponsive" in l]) == 1, lines()
+            os.remove(log)
+        # the installed version differs: a hub of this copy would leave within a minute, so nothing is stopped
+        hung_clear(sd)
+        assert [run(None, busy=True, installed="9.9.7") for _ in range(5)] == [(1, [])] * 5 and not [l for l in lines() if "unresponsive" in l]
+        # a count file that cannot be written (a folder is in its place) never raises and never stops early
+        hung_clear(sd)
+        os.mkdir(hung)
+        try:
+            assert [run(None, busy=True) for _ in range(5)] == [(1, [])] * 5, "the count must not get ahead without a file"
+        finally:
+            os.rmdir(hung)
+        # the count file holds nothing but the pid and the count, and no temp file stays beside it
+        run(None, busy=True)
+        assert open(hung, encoding="utf-8").read().split() == ["4242", "1"] and not [
+            n for n in os.listdir(os.path.dirname(hung)) if n.endswith(".tmp")], os.listdir(os.path.dirname(hung))
+        hung_clear(sd)
         # the log: one line each, cut at 100 characters, secret shapes hidden, only the last 200 kept
         os.remove(log)
         key = "sk-" + "a1B2c3D4" * 4
