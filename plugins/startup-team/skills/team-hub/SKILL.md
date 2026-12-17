@@ -49,3 +49,12 @@ nothing (P202).
 Without it, a wait that has not yet reached the hub retries for up to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself asks
 through the hub; a sub-agent returns its question to the session that ran it (P202). Never print or paste the hub key
 (P202).
+
+## Keeping Claudia up
+
+When `hub.py open` prints "Claudia does not restart itself after a crash yet. To fix that, ask the owner, then run:
+hub.py ensure-task install", no logon task keeps the hub running (P235). The session then asks the owner ONE question
+through Team Hub, with numbered options and 1 = yes, before it runs `ensure-task install` (P235). `install` needs the
+owner's yes each time, and `open` never installs or asks by itself (P235). A hand-made task that already exists is left
+alone, and `--replace` is used only on the owner's word (P235). `ensure-task status` only reads: it prints `missing`,
+`ok`, `different: <reason>` or `unknown`, and `open` prints its line at most once a day (P235).

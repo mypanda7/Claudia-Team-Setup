@@ -4266,6 +4266,25 @@ def ensure_task(action, project, state_dir, name=None, replace=False, script=Non
     return r.returncode
 
 
+def task_hint(state_dir):
+    """After `open` (P235): when no keep-up task exists, one line saying so, at most once a day (a marker file beside the
+    state folder, written best effort). It never installs and never asks: the session asks the owner first."""
+    marker = os.path.abspath(state_dir) + "-task-hint"
+    try:
+        if time.time() - os.path.getmtime(marker) < 86400:
+            return
+    except OSError:
+        pass
+    if not WIN or task_state(task_name(), marketplace_hub()) != "missing":
+        return
+    print("Claudia does not restart itself after a crash yet. To fix that, ask the owner, then run: hub.py ensure-task install")
+    try:
+        with open(marker, "w") as f:
+            f.write(utc() + "\n")
+    except OSError:
+        pass
+
+
 def open_hub(project, state_dir, wait=10):
     if not has_team(project):
         print("No team here yet: run /startup-team:start-team first.")
@@ -4282,6 +4301,7 @@ def open_hub(project, state_dir, wait=10):
         time.sleep(0.25)
     show(st["port"], st["key"])
     print("Claudia is open in your browser: http://127.0.0.1:%d/" % st["port"])
+    task_hint(state_dir)
 
 
 def show(port, key):
@@ -4753,6 +4773,41 @@ def task_selftest(tmp):
         globals()["WIN"] = False
         del calls[:]
         assert status(good) == ("ensure-task is for Windows only: nothing done.", 0) and calls == []
+        # the hint after `open` (P235): only when the task is missing, once a day, from a marker beside the state folder
+        hint = "Claudia does not restart itself after a crash yet. To fix that, ask the owner, then run: hub.py ensure-task install"
+        marker = os.path.abspath(sd) + "-task-hint"
+        real_ensure, real_health, real_show = globals()["ensure"], globals()["health"], globals()["show"]
+        globals().update(ensure=lambda *a: None, health=lambda *a: {"version": "1"}, show=lambda *a: None)
+        os.makedirs(os.path.join(pj, ".handoff"), exist_ok=True)
+        with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w") as f:
+            f.write("{}")
+
+        def opened(xml, rc=0):
+            seen.update({"q": (rc, xml), "raise": None})
+            del calls[:]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                open_hub(pj, sd)
+            return [l for l in out.getvalue().splitlines() if "restart itself" in l], len(calls)
+        try:
+            globals()["WIN"] = True
+            assert opened(good) == ([], 1) and not os.path.exists(marker), "a task that is there needs no hint"
+            assert opened("odd") == ([], 1) and not os.path.exists(marker), "an unreadable task needs no hint"
+            assert opened(good.replace("PT1M", "PT5M")) == ([], 1), "a task that is there but different needs no hint"
+            assert opened("ERROR", 1) == ([hint], 1) and os.path.isfile(marker), "no task: one hint line and a marker"
+            assert not os.path.exists(os.path.join(sd, os.path.basename(marker))), "the marker sits beside the state folder"
+            assert opened("ERROR", 1) == ([], 0), "a second hint within a day"
+            os.utime(marker, (time.time() - 90000, time.time() - 90000))
+            assert opened("ERROR", 1) == ([hint], 1), "the hint did not come back after a day"
+            os.remove(marker)
+            os.makedirs(marker)  # a marker that cannot be written: the line still prints and nothing raises
+            os.utime(marker, (time.time() - 90000, time.time() - 90000))
+            assert opened("ERROR", 1) == ([hint], 1)
+            os.rmdir(marker)
+            globals()["WIN"] = False
+            assert opened("ERROR", 1) == ([], 0) and not os.path.exists(marker), "not Windows: no hint, nothing asked"
+        finally:
+            globals().update(ensure=real_ensure, health=real_health, show=real_show)
     finally:
         subprocess.run, globals()["WIN"] = real_run, real_win
 
