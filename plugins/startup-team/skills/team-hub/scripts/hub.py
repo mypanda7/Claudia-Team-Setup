@@ -127,6 +127,9 @@ LEASE, MAXMADE = 240, 20
 # remembered browsers (P241): at most DEVICE_MAX (the least recently used makes room), each lapsing DEVICE_DAYS after its last use;
 # its last use is written at most once in DEVICE_TOUCH seconds; a device login's time may be DEVICE_SKEW seconds off the hub's clock
 DEVICE_MAX, DEVICE_DAYS, DEVICE_TOUCH, DEVICE_SKEW = 3, 30, 3600, 60
+# remembered browsers' sign-ins have a pool of their own, DEVWIN live windows (a sign-in makes one on each tab open); the MAXPAIR
+# slots are the links' alone, so neither can starve the other (P251)
+DEVWIN = 10
 # a window is "open" while a page request of the last SEEN seconds; automatic opens: one in OPEN_GAP, AUTO_OPENS per run
 # and OPENS_HOUR an hour across runs
 SEEN, OPEN_GAP, AUTO_OPENS, OPENS_HOUR = 180, 60, 3, 3
@@ -1499,7 +1502,7 @@ def board_rows(project):
 # What the signatures do not prevent: anything running as the same user as the hub can read the hub key from the
 # state file, ask for a pair code, pair and send messages (it can also just edit this file). That is not prevented,
 # only shown: every pairing is listed with its time in GET /api/chat and can be revoked, MAXPAIR slots are open at
-# a time and a run makes at most MAXMADE link pairings (a remembered browser's sign-in makes none of those, P241). A pairing with no signed request for LEASE seconds lapses: it can
+# a time (links only: a remembered browser's sign-in has its own pool of DEVWIN, P251) and a run makes at most MAXMADE link pairings (a sign-in makes none of those, P241). A pairing with no signed request for LEASE seconds lapses: it can
 # never sign again and its slot is free, but what it queued stays, until the owner removes it.
 # A revoked pairing can still read that list (GET /api/chat/windows), so a window cut off by another one sees it.
 # With the hub key and a bound session's two ids it can also wait in that session's place (taking a message), answer or
@@ -2834,15 +2837,17 @@ class ChatStore:
                 if made:
                     out["device"], out["secret"] = made[0], made[1].hex()
                     if made[2]:
-                        out["replaced"] = True  # the least recently used browser was forgotten to make room
+                        out["replaced"] = True  # the least recently used browser was forgotten to make room (P251)
             self.pairs[pid] = {"secret": secret, "seq": 0, "at": utc(), "revoked": False,
                                "seen": self.clock(), "closed": False, "via": "link", "device": device if self.devices else None}
             return 200, out
 
     def device_pair(self, device):
-        """The pairing of a remembered browser's sign-in (P241): it takes a live slot, but no part of the run's MAXMADE."""
+        """The pairing of a remembered browser's sign-in (P241): it takes one of the DEVWIN live windows of its own pool, no link
+        slot and no part of the run's MAXMADE (P251)."""
         with self.lock:
-            if self._slots() >= MAXPAIR:
+            self._lapse()
+            if sum(p.get("via") == "device" and not p["revoked"] for p in self.pairs.values()) >= DEVWIN:
                 return 409, {"error": "too_many"}
             pid, secret = secrets.token_hex(8), secrets.token_bytes(32)
             self.pairs[pid] = {"secret": secret, "seq": 0, "at": utc(), "revoked": False,
@@ -2879,9 +2884,9 @@ class ChatStore:
         self._lapse()
         return sum(not (p["revoked"] or p["closed"]) for p in self.pairs.values())
 
-    def _slots(self):  # lock held: a removed pairing keeps its slot, a lapsed one does not
+    def _slots(self):  # lock held: the links' slots. A removed link keeps its slot, a lapsed one or a removed browser's does not (P251)
         self._lapse()
-        return sum(p["revoked"] or not p["closed"] for p in self.pairs.values())
+        return sum(p.get("via") != "device" and not p.get("freed") and (p["revoked"] or not p["closed"]) for p in self.pairs.values())
 
     def _full(self):  # lock held
         return sum(p.get("via") != "device" for p in self.pairs.values()) >= MAXMADE or self._slots() >= MAXPAIR
@@ -2943,6 +2948,7 @@ class ChatStore:
             self.owner_at = self.clock()
             for i in [pid] if device is None else [i for i, p in self.pairs.items() if p.get("device") == device]:
                 self.pairs[i]["revoked"] = True
+                self.pairs[i]["freed"] = device is not None  # a removed browser's windows give their slots back at once (P251)
                 for conv in self.convs.values():  # what a revoked window queued is never delivered
                     for m in conv:
                         if m["state"] == "queued" and self.meta[m["id"]][1] == i:
@@ -7337,8 +7343,9 @@ def device_selftest(hub, port, req, proj, tmp):
         n = secrets.token_hex(16)
         return req("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}, **(extra or {})), body)
 
-    def link(dev=None, secret=None, sig=None):  # the link `open` makes, spent in a browser: with a device's proof, or with none (P244)
-        now[0] += LEASE + 1  # the earlier pairings lapse, so no slot is short (P244)
+    def link(dev=None, secret=None, sig=None, lap=True):  # the link `open` makes, spent in a browser: with a device's proof, or with none (P244)
+        if lap:
+            now[0] += LEASE + 1  # the earlier pairings lapse, so no slot is short (P244)
         c, d, _ = code()
         assert c == 200, "pair code: %d" % c
         cd = json.loads(d)["code"]
@@ -7398,8 +7405,8 @@ def device_selftest(hub, port, req, proj, tmp):
                             ("no Origin", {"Sec-Fetch-Site": "same-origin"}), ("no Sec-Fetch-Site", own),
                             ("cross-site", dict(own, **{"Sec-Fetch-Site": "cross-site"}))):
             assert login(dev, sec, heads=heads)[0] == 403, what
-        # five live pairings fill the slots: the sixth is a proved 409, with no key (P244)
-        for _ in range(MAXPAIR):
+        # a full pool of sign-ins: the next is a proved 409, with no key (P244, P251)
+        for _ in range(DEVWIN):
             assert login(dev, sec, lap=False)[0] == 200
         c, d, h, n = login(dev, sec, lap=False)
         assert c == 409 and b"key" not in d and h["x-hub-body-proof"] == body_proof(sec, port, n, d), "no slot left: %d" % c
@@ -7435,7 +7442,7 @@ def device_selftest(hub, port, req, proj, tmp):
         assert q4.get("replaced") is True, "the fourth link did not say a browser was replaced"
         assert login(*three[1])[0] == 403, "the least recently used browser stayed"
         assert [login(*three[i])[0] for i in (0, 2, 3)] == [200] * 3 and len(hub.chat.devices.devs) == DEVICE_MAX, "a browser was lost"
-        # a link that pairs with no browser made (the devices file unwritable, at the cap) says nothing was replaced
+        # a link that pairs with no browser made (the devices file unwritable, at the cap) says nothing was replaced (P251)
         real_write = write_state
 
         def refuse(*_):
@@ -7473,6 +7480,43 @@ def device_selftest(hub, port, req, proj, tmp):
         for _ in range(MAXMADE + 5):
             assert login(*a)[0] == 200
         assert code()[0] == 200 and link(*a)["pair"], "sign-ins used up the run's pairings"
+        # (P251) sign-ins and links have a pool each. Positive: five sign-ins held, a CLI link pairs and a "Confirm it's you" link is made
+        hub.chat = ChatStore(lambda: now[0])
+        hub.chat.devices = load(os.path.join(sd, "pool-devices.json"))
+        a, b = made(link()), made(link())
+        now[0] += LEASE + 1
+        held = [login(*a, lap=False) for _ in range(5)]
+        assert [x[0] for x in held] == [200] * 5 and sum(v.get("via") == "device" for v in hub.chat.pairs.values()) == 5
+        c3 = made(link(lap=False))  # the CLI's link
+        assert not hub.chat.devices.fresh(a[0]) and link(*a, lap=False)["pair"] and hub.chat.devices.fresh(a[0]), "the confirming link"
+        # negative: b holds two windows, a fills the rest of the pool; one more is a 409, takes nothing and leaves the link slots alone
+        mine = [login(*b, lap=False) for _ in range(2)]
+        for _ in range(DEVWIN - 7):
+            assert login(*a, lap=False)[0] == 200
+        before, slots = len(hub.chat.pairs), hub.chat._slots()
+        c, d, h, n = login(*b, lap=False)
+        assert c == 409 and b"key" not in d and len(hub.chat.pairs) == before and hub.chat._slots() == slots, "the sign-in past its pool"
+        assert code()[0] == 200 and link(*c3, lap=False)["pair"], "a full sign-in pool refused a link"
+        # negative: links fill the five slots, then removing browser a gives back its windows' slots and leaves b's alone
+        while hub.chat._slots() < MAXPAIR:
+            assert link(*a, lap=False)["pair"]
+        assert code()[0] == 409 and login(*b, lap=False)[0] == 409, "full pools answered"
+        assert hub.chat.revoke(None, None, a[0])[0] == 200
+        assert hub.chat._slots() == 2 and code()[0] == 200 and link(*b, lap=False)["pair"], "a removed browser kept its slots"
+        assert [signs(json.loads(x[1])) for x in mine] == [200] * 2 and login(*b, lap=False)[0] == 200, "another browser's windows lost theirs"
+        assert login(*a, lap=False)[0] == 403, "the removed browser signed in"
+        # negative: five revokes in a run use no slot
+        hub.chat = ChatStore(lambda: now[0])
+        hub.chat.devices = load(os.path.join(sd, "revoke-devices.json"))
+        a = made(link())
+        now[0] += LEASE + 1
+        wins = [json.loads(login(*a, lap=False)[1])["pair"] for _ in range(5)]
+        for w in wins:
+            assert hub.chat.revoke(w, None)[0] == 200
+        assert hub.chat._slots() == 0 and login(*a, lap=False)[0] == 200, "revokes took slots"
+        for _ in range(MAXPAIR):
+            assert link(*a, lap=False)["pair"], "a revoke blocked a link"
+        assert code()[0] == 409
     finally:
         hub.chat = was
 
