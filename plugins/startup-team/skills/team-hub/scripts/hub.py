@@ -1737,9 +1737,12 @@ class Devices:
             return bool(self.devs.get(dev, {}).get("fresh"))
 
     def remove(self, dev):
+        """True when the browser was known (P243)."""
         with self.lock:
-            if self.devs.pop(dev, None) is not None:
+            gone = self.devs.pop(dev, None) is not None
+            if gone:
                 self._save()
+            return gone
 
     def rows(self):
         """[{device, made, last (a date)}] of the browsers that have not lapsed: no secret (P241)."""
@@ -2715,10 +2718,16 @@ class ChatStore:
         w = self.waiters.get("devops")
         return push_enabled(self.project) and bool(w) and self.clock() - w["seen"] <= WAITER_TTL
 
+    def _confirm(self, me):  # lock held. A remembered browser's sign-in may not Push until a link spent in that browser confirmed it (P243)
+        p = self.pairs.get(me) or {}
+        return p.get("via") == "device" and not (self.devices and self.devices.fresh(p.get("device")))
+
     def push(self, text, rows, valid_keys, pair):
         """The Push button's message to devops: (code, body). It is queued with no devops listening too."""
         with self.push_lock:
             with self.lock:
+                if self._confirm(pair):
+                    return 403, {"error": "confirm"}
                 if not push_enabled(self.project, True):
                     return 409, {"error": "off"}
                 self._expire()
@@ -2831,9 +2840,11 @@ class ChatStore:
 
     def _pairings(self, me):  # lock held
         # made reaches max exactly when no window can be added: the page's words hang on that
-        return {"count": self._live(), "made": MAXPAIR if self._full() else self._slots(), "max": MAXPAIR,
+        dev = (self.pairs.get(me) or {}).get("device")
+        return {"devices": [dict(r, self=r["device"] == dev) for r in self.devices.rows()] if self.devices else [], "deviceMax": DEVICE_MAX,
+                "count": self._live(), "made": MAXPAIR if self._full() else self._slots(), "max": MAXPAIR,
                 "list": [{"pair": i, "at": p["at"], "revoked": p["revoked"], "closed": p["closed"] and not p["revoked"],
-                          "self": i == me} for i, p in self.pairs.items()]}
+                          "self": i == me, "device": p.get("device")} for i, p in self.pairs.items()]}
 
     def _unread(self, row, conv):  # lock held. A read point trimmed out of the conversation is older than all of it
         at = next((n for n, m in enumerate(conv) if m["id"] == self.seen.get(row)), -1)
@@ -2846,7 +2857,8 @@ class ChatStore:
             convs = {k: [dict(m, other=True) if m.get("pair") not in (None, me) else m for m in v if "via" not in m]
                      for k, v in self.convs.items()}
             doc = {"convs": convs, "pairings": self._pairings(me),
-                   "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state()},
+                   "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state(),
+                            "confirm": self._confirm(me)},
                    "unread": {k: n for k, n in unread.items() if n}}
             if self.restore_failed:
                 doc["restoreFailed"] = True
@@ -2869,20 +2881,24 @@ class ChatStore:
         with self.lock:
             return 200, {"pairings": self._pairings(me)}
 
-    def revoke(self, pid, me):
+    def revoke(self, pid, me, device=None):
+        """Removes one window, or (device) a remembered browser: its entry and every window it made (P243)."""
         with self.lock:
-            if pid not in self.pairs:
+            if device is None and pid not in self.pairs:
                 return 422, {"error": "unknown_pair"}
-            self.pairs[pid]["revoked"] = True
+            if device is not None and not (self.devices and self.devices.remove(device)):
+                return 422, {"error": "unknown_device"}
             self.owner_at = self.clock()
-            for conv in self.convs.values():  # what a revoked window queued is never delivered
-                for m in conv:
-                    if m["state"] == "queued" and self.meta[m["id"]][1] == pid:
-                        self._lose(m)
-            self._save()
-            for row, owed in list(self.awaiting.items()):  # nor is an answer to what it sent still taken
-                if self.meta[owed[1]][1] == pid:
-                    del self.awaiting[row]
+            for i in [pid] if device is None else [i for i, p in self.pairs.items() if p.get("device") == device]:
+                self.pairs[i]["revoked"] = True
+                for conv in self.convs.values():  # what a revoked window queued is never delivered
+                    for m in conv:
+                        if m["state"] == "queued" and self.meta[m["id"]][1] == i:
+                            self._lose(m)
+                self._save()
+                for row, owed in list(self.awaiting.items()):  # nor is an answer to what it sent still taken
+                    if self.meta[owed[1]][1] == i:
+                        del self.awaiting[row]
             self._sweep()
             return 200, {"pairings": self._pairings(me)}
 
@@ -3993,6 +4009,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.out(200, found[0], found[1], more=(("Content-Disposition", "inline"),))
         if path == "/api/chat/revoke" and strings("pair"):
             return self.js(*hub.chat.revoke(op["pair"], me))
+        if path == "/api/chat/revoke" and strings("device"):
+            return self.js(*hub.chat.revoke(None, me, op["device"]))
         self.err(400, "bad_request")
 
     def do_GET(self): self.handle_one("GET")
@@ -5514,6 +5532,7 @@ def run_selftest():
             lease_selftest(tmp)
             window_selftest(hub, port, req, proj, tmp)
             device_selftest(hub, port, req, proj, tmp)
+            device_push_selftest(hub, port, req, proj, tmp)
             media_selftest(hub, port, req, proj, tmp)
             fetch_selftest(proj)
             question_selftest(hub, port, req, proj, tmp)
@@ -5927,7 +5946,7 @@ def push_selftest(hub, pairing, signed, req, tmp):
             assert req("POST", "/api/board/push", dict(hd, **{"Content-Type": "application/json"}), body)[0] == 403
         assert not sent()
 
-        view = lambda on, listening, st=None: {"on": on, "listening": listening, "state": st}
+        view = lambda on, listening, st=None: {"on": on, "listening": listening, "state": st, "confirm": False}
         setmd(None)  # no CLAUDE.md, or no such line: off
         for listener in (False, True):  # switched off: with and without a devops session, nothing and no notice
             cs.waiters.clear()
@@ -7127,6 +7146,116 @@ def device_selftest(hub, port, req, proj, tmp):
         assert code()[0] == 200 and link(*a)["pair"], "sign-ins used up the run's pairings"
     finally:
         hub.chat = was
+
+
+def device_push_selftest(hub, port, req, proj, tmp):
+    """Push and the list for remembered browsers (P243): a sign-in's pairing may not Push until a link spent in that browser
+    confirmed it; the list names the browsers; a browser can be removed with its windows; a lapsed one is gone from list and file."""
+    was, was_project, now, wall = hub.chat, hub.project, [1000.0], [time.time()]
+    pj = os.path.join(tmp, "device-push")
+    folder = os.path.join(pj, ".handoff", "20260101-000000-tl")
+    os.makedirs(folder)
+    os.makedirs(os.path.join(pj, ".handoff", "checkpoints"))
+    with open(os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"), "w") as f:
+        f.write("Turn folder: .handoff/20260101-000000-tl/\n")
+    with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w") as f:
+        json.dump({"devops": {"id": "local_" + "0" * 36, "title": "DevOps"}}, f)
+    with open(os.path.join(folder, "tasks.md"), "w") as f:
+        f.write("| # | Piece | Stage |\n|---|---|---|\n| 1 | a | done local |\n")
+    with open(os.path.join(pj, "CLAUDE.md"), "w") as f:
+        f.write("- Push to Prod button: on\n")
+    sd, J, seqs, runs = os.path.join(tmp, "device-push-state"), {"Content-Type": "application/json"}, collections.Counter(), [0]
+    os.makedirs(sd)
+    page = {"Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"}
+
+    def fresh():  # a new hub run with its own devices file: no slot or browser carries over
+        runs[0] += 1
+        hub.chat = ChatStore(lambda: now[0], project=pj)
+        hub.chat.lease = float("inf")  # lease_selftest covers it; at most five windows are made in a run here
+        hub.chat.devices = Devices(os.path.join(sd, "devices%d.json" % runs[0]), lambda: wall[0])
+        return hub.chat.devices
+
+    def link(dev=None, dkey=None):  # the link `open` makes, spent in a browser: with its device's proof, or with none
+        n = secrets.token_hex(16)
+        c, d, _ = req("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}), b"{}")
+        assert c == 200, "pair code: %d" % c
+        cd, hd = json.loads(d)["code"], dict(J, **{"Test-Signer": hub.key})
+        if dev:
+            hd.update({"X-Hub-Device": dev, "X-Hub-Device-Proof": mac(dkey, "team-hub|d|%d|pair|%s|%s" % (port, cd, dev))})
+        c, d, _ = req("POST", "/api/chat/pair", hd, json.dumps({"code": cd}).encode())
+        assert c == 200, "pair: %d" % c
+        return json.loads(d)
+
+    def login(dev, dkey):
+        n, stamp = secrets.token_hex(16), str(int(time.time()))
+        hd = dict(J, **page, **{"X-Hub-Nonce": n, "X-Hub-Time": stamp,
+                                "X-Hub-Device-Proof": mac(dkey, "team-hub|d|%d|POST|/api/device/login|%s|%s|%s" % (port, stamp, n, dev))})
+        c, d, _ = req("POST", "/api/device/login", hd, json.dumps({"device": dev}).encode())
+        return c, (json.loads(d) if c == 200 else d)
+
+    def signed(p, method, path, obj=None):
+        body, n = None if obj is None else json.dumps(obj).encode(), secrets.token_hex(16)
+        seqs[p["pair"]] += 1
+        sig = sign_request(bytes.fromhex(p["seal"]), method, path, port, p["pair"], str(seqs[p["pair"]]), n, body or b"")
+        c, d, _ = req(method, path, dict(J, **{"Test-Signer": hub.key, "X-Hub-Pair": p["pair"], "X-Hub-Seq": str(seqs[p["pair"]]),
+                                               "X-Hub-Nonce": n, "X-Hub-Sig": sig}), body)
+        return c, json.loads(d)
+
+    try:
+        hub.project = pj
+        rev = json.loads(req("GET", "/api/board", {"Test-Signer": hub.key})[1])["rev"]
+        push = lambda p: signed(p, "POST", "/api/board/push", {"rows": ["1"], "rev": rev})
+        confirm = lambda p: signed(p, "GET", "/api/chat")[1]["push"]["confirm"]
+        # a link with no device proof makes a browser and can push; its sign-in later may not, until a link spent in it confirms it
+        fresh()
+        p1 = link()
+        dev, sec = p1["device"], bytes.fromhex(p1["secret"])
+        assert confirm(p1) is False and push(p1)[0] == 200, "a link pairing met the confirm gate"
+        c, p2 = login(dev, sec)
+        assert c == 200 and confirm(p2) is True, "a sign-in's pairing is not asked to confirm"
+        assert push(p2) == (403, {"error": "confirm"}), "an unconfirmed browser pushed"
+        p3 = link(dev, sec)  # the link that proves the browser: confirmed, and the gate lets the next press by (this one is asked, not refused)
+        assert "device" not in p3 and confirm(p3) is False and push(p3) == (409, {"error": "asked"}), "a confirming link did not open the gate"
+        assert confirm(p2) is False, "confirmation stays with its browser"
+        # the list: each browser once, with its own marked, no secret; a window made by a browser names it; another browser is not confirmed
+        o = link()
+        other = o["device"]
+        assert confirm(login(other, bytes.fromhex(o["secret"]))[1]) is True, "another browser was confirmed"
+        j = signed(p3, "GET", "/api/chat/windows")[1]["pairings"]
+        assert j["deviceMax"] == DEVICE_MAX and {r["device"]: r["self"] for r in j["devices"]} == {dev: True, other: False}, j["devices"]
+        assert all(set(r) == {"device", "made", "last", "self"} and TIME_RE.fullmatch(r["made"]) for r in j["devices"]), j["devices"]
+        assert {x["pair"]: x["device"] for x in j["list"]}[p3["pair"]] == dev, "a window does not name its browser"
+        # 30 days with no use: gone from the list and the file, and its sign-in is refused; a browser in use stays
+        fresh()
+        a, b = link(), link()
+        (da, sa), db = (a["device"], bytes.fromhex(a["secret"])), b["device"]
+        wall[0] += 20 * 86400
+        assert signed(b, "GET", "/api/chat")[0] == 200  # b is used again
+        wall[0] += 15 * 86400
+        assert [r["device"] for r in signed(b, "GET", "/api/chat/windows")[1]["pairings"]["devices"]] == [db], "a lapsed browser is listed"
+        assert login(da, sa)[0] == 403, "a browser unused for 30 days signed in"
+        with open(hub.chat.devices.path, encoding="utf-8") as f:
+            assert list(json.load(f)["devices"]) == [db], "a lapsed browser stays in the file"
+        # remove by browser: its windows, its sign-in and its file entry go; another browser is untouched; an unknown one is 422
+        fresh()
+        a, b = link(), link()
+        (da, sa), db = (a["device"], bytes.fromhex(a["secret"])), b["device"]
+        c, pa = login(da, sa)
+        assert c == 200 and signed(pa, "GET", "/api/chat")[0] == 200
+        c, j = signed(b, "POST", "/api/chat/revoke", {"device": "ab" * 8})
+        assert (c, j) == (422, {"error": "unknown_device"}) and signed(a, "GET", "/api/chat")[0] == 200, "an unknown browser changed something"
+        c, j = signed(b, "POST", "/api/chat/revoke", {"device": da})
+        assert c == 200 and [r["device"] for r in j["pairings"]["devices"]] == [db], "remove by browser"
+        for p in (a, pa):
+            assert signed(p, "GET", "/api/chat") == (403, {"error": "bad_sig"}), "a window of a removed browser still signs"
+        assert login(da, sa)[0] == 403, "a removed browser signed in"
+        with open(hub.chat.devices.path, encoding="utf-8") as f:
+            assert list(json.load(f)["devices"]) == [db], "a removed browser stays in the file"
+        assert signed(b, "GET", "/api/chat")[0] == 200, "another browser's window was removed"
+        c, j = signed(b, "POST", "/api/chat/revoke", {"pair": b["pair"]})
+        assert c == 200, "removing a window by its id stopped working"
+    finally:
+        hub.chat, hub.project = was, was_project
 
 
 def attach_selftest(hub, port, req, proj, tmp):
