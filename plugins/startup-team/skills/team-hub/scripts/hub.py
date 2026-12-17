@@ -3891,7 +3891,8 @@ def start_lock(path):
 
 def exit_log(state_dir, reason):
     """The one line `serve` leaves when it ends or declines: `exit <reason>`, a fixed word or `crashed: <ExceptionType>`,
-    once per run of the same line, and never an error (P235)."""
+    once per run of the same line, and never an error (P235). An `exit port busy` is also skipped after ensure's
+    `failed a listener holds the port ...` line, and that line after it: one event (PORT_HELD) (P237)."""
     try:
         ensure_log(state_dir, "exit", reason, once=True)
     except Exception:
@@ -4547,7 +4548,7 @@ def ensure_selftest(tmp):
             raise PermissionError("secret-text-that-must-not-be-logged")
         seen["pop"].append(cmd)
         if seen["serve"]:
-            exit_log(sd, "port busy")  # the new serve declines at once and writes its line
+            exit_log(sd, "port busy")  # the new serve declines at once and writes its line (P237)
 
     names = ("health", "process_cmdline", "installed", "VERSION", "port_busy")
     real = {n: globals()[n] for n in names}
@@ -4623,21 +4624,21 @@ def ensure_selftest(tmp):
         assert run(None, busy=True) == (1, [4242]) and not os.path.exists(hung), "the 3rd run must stop the pid once and start one hub"
         assert [l.split(" ", 2)[1:] for l in lines() if "unresponsive" in l] == [["restart", why3[8:] + "stopped"]], lines()
         assert run(None) == (1, []) and not count(), "one stop only"
-        # a good answer between runs resets the count
+        # a good answer between runs resets the count (P237)
         run(None, busy=True), run(None, busy=True)
         assert count() == ["4242", "2"]
         assert run({"version": v}) == (0, []) and not count()
         assert [run(None, busy=True) for _ in range(2)] == [(1, [])] * 2 and count() == ["4242", "2"], "count did not restart at 1"
-        # no listener on the port resets it too
+        # no listener on the port resets it too (P237)
         assert run(None) == (1, []) and not count()
-        # a different recorded pid starts a new count
+        # a different recorded pid starts a new count (P237)
         run(None, busy=True), run(None, busy=True)
         assert [run(None, busy=True, pid=5555)] == [(1, [])] and count() == ["5555", "1"], count()
         assert run(None, busy=True, pid=5555) == (1, []) and run(None, busy=True, pid=5555) == (1, [5555])
-        # no pid on record, or an unusable one: never stopped, however many runs, and no count kept
+        # no pid on record, or an unusable one: never stopped, however many runs, and no count kept (P237)
         for bad in (None, 1, os.getpid()):
             assert [run(None, busy=True, pid=bad) for _ in range(5)] == [(1, [])] * 5 and not count(), bad
-        # a command line that is not this folder's hub: no kill, no new serve, one refusal line
+        # a command line that is not this folder's hub: no kill, no new serve, one refusal line (P237)
         os.remove(log)
         other = ours.replace(os.path.abspath(sd), os.path.abspath(sd) + "-other")
         for cmd in (other, ours.replace(os.path.abspath(pj), os.path.join(tmp, "elsewhere")), "pythonw.exe " + os.path.abspath(sd)):
@@ -4647,17 +4648,17 @@ def ensure_selftest(tmp):
             assert [l for l in lines() if "unresponsive" in l][-1].endswith(why3 + "recorded pid is not this folder's hub"), lines()
             assert len([l for l in lines() if "unresponsive" in l]) == 1, lines()
             os.remove(log)
-        # the installed version differs: a hub of this copy would leave within a minute, so nothing is stopped
+        # the installed version differs: a hub of this copy would leave within a minute, so nothing is stopped (P237)
         hung_clear(sd)
         assert [run(None, busy=True, installed="9.9.7") for _ in range(5)] == [(1, [])] * 5 and not [l for l in lines() if "unresponsive" in l]
-        # a count file that cannot be written (a folder is in its place) never raises and never stops early
+        # a count file that cannot be written (a folder is in its place) never raises and never stops early (P237)
         hung_clear(sd)
         os.mkdir(hung)
         try:
             assert [run(None, busy=True) for _ in range(5)] == [(1, [])] * 5, "the count must not get ahead without a file"
         finally:
             os.rmdir(hung)
-        # the count file holds nothing but the pid and the count, and no temp file stays beside it
+        # the count file holds nothing but the pid and the count, and no temp file stays beside it (P237)
         run(None, busy=True)
         assert open(hung, encoding="utf-8").read().split() == ["4242", "1"] and not [
             n for n in os.listdir(os.path.dirname(hung)) if n.endswith(".tmp")], os.listdir(os.path.dirname(hung))
@@ -4669,7 +4670,7 @@ def ensure_selftest(tmp):
             for _ in range(4):
                 run(None, busy=True, pid=None, serve=not late)
                 if late:
-                    exit_log(sd, "port busy")  # the serve's line after ensure's
+                    exit_log(sd, "port busy")  # the serve's line after ensure's (P237)
             assert len(lines()) == 1, (late, lines())
         exit_log(sd, "stopped")
         assert len(lines()) == 2, "a different exit text still logs"
