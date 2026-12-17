@@ -829,9 +829,11 @@ These apply once Team Hub's session hooks are installed (P205).
   session writes the Stage and posts the note before it passes the report on (P222).
 - Every session raises its question and updates its tasks in the kanban and raises a callout to the Project Manager if
   Claudia is down (owner, 2026-12-17, P242: "I want all session to raise their question and update tasks in kanban and
-  raise a callout to project manager if claudia is down."). A session counts Claudia as down when `hub.py ask` or
-  `hub.py note` exits 1 because no hub answered (not exit 3 or 4) (P242). It then sends the AI Project Manager (id from
-  the `project-manager` entry of `.handoff/team-sessions.json`, else its title) ONE short message through `SendMessage`,
+  raise a callout to project manager if claudia is down."). A session counts Claudia as down only when the line that
+  `hub.py ask` or `hub.py note` printed with exit 1 is "NOT queued: Team Hub is not running. Ask the question here.",
+  "Team Hub not running: update not posted" or "NOT published: Team Hub is not running" (P242). Any other exit 1 line
+  (too long, too many, unknown card, no proven answer, no chat page) and exits 3 and 4 are not a callout (P242). It
+  then sends the AI Project Manager (id from the `project-manager` entry of `.handoff/team-sessions.json`, else its title) ONE short message through `SendMessage`,
   first line `CLEAR: skipped reply only`, naming itself and what waits (a question or a note) (P242). It sends one per
   outage per session, another only after a hub command has worked again (P242). It does not wait: it carries on with
   other work (P219) and asks the question in its own session as before (P214, P242).
