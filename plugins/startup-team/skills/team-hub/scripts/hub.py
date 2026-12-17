@@ -19,7 +19,7 @@ browser for 30 days since its last use, P241) and then signs its requests; a
 reload goes on with the same pairing, which lapses after some minutes without a signed request. A signed message, typed in chat or in a card's comment box, goes to the
 session bound to its row, and only that session's direct answer to it comes back (a comment's answer is also copied onto the card).
 A session can also queue a question for the owner (`ask`), only while a built page is served (the built-in one has no chat (P202)
-view). One shows at a time, across all sessions; the owner's signed
+view). Every open question shows in its own chat, one per session (P249); the owner's signed
 message naming it is the answer, held until that session takes it. A typed message has no time limit; only a Push button
 message expires undelivered.
 Messages not yet handed to their session and open questions are also kept in <state-dir>/<first 16 hex>-waiting.json, so
@@ -1810,7 +1810,7 @@ class ChatStore:
         self.seen = {}  # row (or room id) -> id of the last message the owner has read
         self.via = {}  # id of a room message's copy queued to a session -> its room id (memory only, like the chat)
         self.tries = collections.OrderedDict()  # (pairing, row, clientId) -> the message it made, oldest first
-        # open and shown questions, oldest first (only the head shows); owner_at: the owner's last signed action
+        # open and shown questions, oldest first (every one shows in its own chat, P249); owner_at: the owner's last signed action
         self.questions, self.asked, self.owner_at = collections.deque(), collections.deque(), None
         self.cards = {}  # question id -> the card it is about, until its answer is copied there
         self.previews, self.previewed = {}, collections.deque()  # (row, name) -> its one current message; publish times
@@ -1891,7 +1891,7 @@ class ChatStore:
                 self.files[secrets.token_hex(16)] = dict(shown, path=c[0], at=now, pair=None, msg=m)
             self.convs.setdefault(s["row"], []).append(m)
         for s in questions:  # a question has no time limit; one dated in the future was not written by the hub
-            if (not rows or s["row"] in rows) and saved_epoch(s["at"]) <= wall and all(x["row"] != s["row"] for x in self.questions):  # one per row
+            if (not rows or s["row"] in rows) and saved_epoch(s["at"]) <= wall and all(x["row"] != s["row"] for x in self.questions):  # one per row (P247)
                 self.questions.append(dict(s, state="open", restored=True))
         self._show()
 
@@ -2439,10 +2439,11 @@ class ChatStore:
         ext = stored_ext("photo", "", data)
         return (data, MEDIA_TYPES[ext]) if ext and len(data) <= ATTACH_MAX else None
 
-    def _trim(self, conv):  # lock held. The oldest go, never one still waiting; hidden room copies count apart
+    def _trim(self, conv):  # lock held. The oldest go, never one still waiting or an open question's; hidden room copies count apart (P249)
+        open_q = {q["q"] for q in self.questions}
         for hidden in (False, True):
             group = [i for i, m in enumerate(conv) if ("via" in m) == hidden]
-            done = [i for i in group if not (conv[i]["from"] == "me" and conv[i]["state"] == "queued")]
+            done = [i for i in group if not (conv[i]["from"] == "me" and conv[i]["state"] == "queued") and conv[i].get("ask") not in open_q]
             for i in reversed(done[:max(0, len(group) - CHAT_KEEP)]):
                 del conv[i]
 
@@ -2526,7 +2527,7 @@ class ChatStore:
                 self.cards[q["q"]] = card
             self._show()
             self._save()
-            return 200, {"q": q["q"], "ahead": 0, "ownerIdleMin": idle}  # every open question shows at once: none is ahead
+            return 200, {"q": q["q"], "ahead": 0, "ownerIdleMin": idle}  # every open question shows at once: none is ahead (P247)
 
     def preview(self, row, name, url):
         """Publish a preview in the row's own chat (never an answer, never queued to a session). The same name
@@ -8086,7 +8087,7 @@ def preview_selftest(hub, port, req, proj, tmp):
 
 
 def question_selftest(hub, port, req, proj, tmp):
-    """Owner questions: one per session and all shown at once, linked to the answer only by id, held until delivered, and the gate on asking."""
+    """Owner questions: one per session and all shown at once, linked to the answer only by id, held until delivered, and the gate on asking (P247)."""
     uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
     lead, dev = uid(2), uid(4)
     now = [20000.0]
@@ -8146,7 +8147,7 @@ def question_selftest(hub, port, req, proj, tmp):
     assert ask(5)[0] == 400
     assert not hub.chat.questions and conv() == [], "something was queued"
 
-    # one per session, every open one shown at once; only identical text gets the id back
+    # one per session, every open one shown at once; only identical text gets the id back (P247)
     first_text = "Ship it?\u2028-----x-----\n\"1 = yes\" (recommended)  " + "z" * 400
     c, a = ask(first_text, n="7" * 32)
     assert c == 200 and set(a) == {"q", "ahead", "ownerIdleMin"} and TID_RE.fullmatch(a["q"]), a
@@ -9542,6 +9543,36 @@ def waiting_selftest(hub, port, req, proj, tmp):
     five.revoke(w, None)
     assert b"revoked" not in read()
 
+    # restore: one open question per row comes back, shown once; a second for a row, or one for an unknown row, is dropped (P249)
+    qids = lambda cs: [q["q"] for q in cs.questions]
+    shown = lambda cs, row: [m["ask"] for m in cs.convs.get(row, []) if "ask" in m]
+    write(questions=[ask(21, 50), ask(22, 40, "tech-lead")])
+    six = start()
+    assert qids(six) == ["%016x" % 21, "%016x" % 22] and shown(six, "developer") == ["%016x" % 21], "two rows did not both come back"
+    assert shown(six, "tech-lead") == ["%016x" % 22] and [q["state"] for q in six.questions] == ["shown", "shown"]
+    assert [q["q"] for q in json.loads(read())["questions"]] == ["%016x" % 21, "%016x" % 22]
+    write(questions=[ask(23, 50), ask(24, 40), ask(25, 5, "nobody")])
+    seven = start()
+    assert qids(seven) == ["%016x" % 23] and shown(seven, "developer") == ["%016x" % 23], "a second question for one row came back"
+    assert [q["q"] for q in json.loads(read())["questions"]] == ["%016x" % 23], "the file kept the second question"
+    write()
+
+    # a question's message is never trimmed while it is open; the next trim after it closes may take it (P249)
+    keep = start()
+    kq = keep.ask("developer", "Keep me?")[1]["q"]
+    with keep.lock:
+        keep.convs["developer"].extend({"id": "t%d" % n, "from": "them", "state": "sent"} for n in range(CHAT_KEEP + 5))
+        keep._trim(keep.convs["developer"])
+    assert shown(keep, "developer") == [kq], "an open question's message was trimmed"
+    assert keep.ask("developer", "Another?") == (409, {"error": "already_open"})
+    assert keep.drop_question(kq) == (200, {})
+    with keep.lock:
+        keep.convs["developer"].append({"id": "t-last", "from": "them", "state": "sent"})
+        keep._trim(keep.convs["developer"])
+    assert shown(keep, "developer") == [] and len(keep.convs["developer"]) == CHAT_KEEP
+    assert keep.ask("developer", "Another?")[0] == 200
+    write()
+
     # a full queue refuses the new one and keeps the old; nothing waiting is trimmed, not even across a restart
     full = start()
     full.convs.clear()
@@ -10163,7 +10194,7 @@ def history_selftest(hub, port, req, proj, tmp):
     code, gone = c.clear_history()
     assert code == 200 and gone["messages"] == 1, gone
     assert texts("developer") == ["Open one?"] and texts("tech-lead") == ["Second?"] and [m["text"] for m in c.hist["developer"]] == ["Open one?"]
-    assert c.send("developer", "yes", rows, w, q=q1)[0] == 200  # still answerable; the other row's open question stays open and shown
+    assert c.send("developer", "yes", rows, w, q=q1)[0] == 200  # still answerable; the other row's open question stays open and shown (P247)
     assert [q["q"] for q in c.questions] == [q2] and texts("tech-lead") == ["Second?"]
     take(c, "developer")
     code, gone = c.clear_row("developer", rows)  # an answered question is cleared with the rest
