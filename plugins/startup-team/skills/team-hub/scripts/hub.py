@@ -5,7 +5,8 @@ Python 3.9+, standard library only, plus the secret shapes of the plugin's own t
 (loaded by `ask`, `note` and `reply` only). One hub per project, bound to 127.0.0.1 and guarded by a random key (P202).
 The rows come from <project>/.handoff/team-sessions.json; the status comes from `claude agents --json`.
 The hub writes only attached files (below), its own task list, its own state file (port and key) in its state folder (default
-~/.claude/team-hub) and, on a card move, one appended marker in the Stage cell of the project's task board; a session's card note or
+~/.claude/team-hub), a devices file beside it (remembered browsers: secret, made, last used; 0600; a link remembers the browser
+for 30 days since its last use, and a remembered browser signs in by itself) (P241) and, on a card move, one appended marker in the Stage cell of the project's task board; a session's card note or
 question, the owner's answer to a card's question and the owner's comment-box reply, go to card-updates.md beside that board (display only; nothing acts on it).
 A new key on every start, so a hub that has just started opens a window itself (default state folder only, not when
 `open` started it). Automatic opens: one a minute, 3 per run and 3 an hour across runs, never in an SSH or cloud session.
@@ -13,7 +14,8 @@ Else reopen the page with `hub.py open` (P202).
 It never starts a session; a chat message reaches one only when that session's own `wait` hook asks for it.
 A built page is served only from <state-dir>/<first 16 hex of sha(project)>-ui/ (hub.html and assets/), and only when
 that folder is outside the project and nothing on the way to the file is a link. Otherwise the built-in index.html.
-Chat (memory, but for what is waiting and for attached files): the page pairs once with a single-use code and then signs its requests; a
+Chat (memory, but for what is waiting and for attached files): the page pairs once with a single-use code (that link also remembers the
+browser for 30 days since its last use, P241) and then signs its requests; a
 reload goes on with the same pairing, which lapses after some minutes without a signed request. A signed message, typed in chat or in a card's comment box, goes to the
 session bound to its row, and only that session's direct answer to it comes back (a comment's answer is also copied onto the card).
 A session can also queue a question for the owner (`ask`), only while a built page is served (the built-in one has no chat (P202)
@@ -119,8 +121,12 @@ TOP = ["tech-lead", "advisor", "optimization", "project-manager"]
 CHAT_MAXT, CHAT_MAXBODY, CHAT_KEEP, CHAT_PER_MIN = 4000, 65536, 200, 30
 ROOM_PER_MIN, ROOM_PER_HOUR = 4, 40  # room sends a minute and an hour, each once whatever the member count
 MAXPAIR, CODE_TTL = 5, 60
-# a window unheard from for LEASE seconds gives up its slot; MAXMADE pairings at most are made in one run
+# a window unheard from for LEASE seconds gives up its slot; MAXMADE link pairings at most are made in one run (a remembered
+# browser's sign-in is no part of that, P241)
 LEASE, MAXMADE = 240, 20
+# remembered browsers (P241): at most DEVICE_MAX (the least recently used makes room), each lapsing DEVICE_DAYS after its last use;
+# its last use is written at most once in DEVICE_TOUCH seconds; a device login's time may be DEVICE_SKEW seconds off the hub's clock
+DEVICE_MAX, DEVICE_DAYS, DEVICE_TOUCH, DEVICE_SKEW = 3, 30, 3600, 60
 # a window is "open" while a page request of the last SEEN seconds; automatic opens: one in OPEN_GAP, AUTO_OPENS per run
 # and OPENS_HOUR an hour across runs
 SEEN, OPEN_GAP, AUTO_OPENS, OPENS_HOUR = 180, 60, 3, 3
@@ -137,6 +143,7 @@ PROGRAM_MAGIC = (b"MZ", b"\x7fELF", b"#!", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\x
                  b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 MP4_BRANDS = (b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ")
 HEX32 = re.compile(r"[0-9a-f]{32}")
+HEX16, HEX64 = re.compile(r"[0-9a-f]{16}"), re.compile(r"[0-9a-f]{64}")
 # what a paired window may be shown, by the stored copy's first bytes
 MEDIA_TYPES = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "mp4": "video/mp4",
                "mov": "video/quicktime"}
@@ -181,7 +188,7 @@ POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send"
          "/api/chat/reply", "/api/chat/file", "/api/chat/ask", "/api/chat/drop", "/api/chat/read",
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
-         "/api/chat/preview")
+         "/api/chat/preview", "/api/device/login")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -1459,7 +1466,7 @@ def board_rows(project):
 # What the signatures do not prevent: anything running as the same user as the hub can read the hub key from the
 # state file, ask for a pair code, pair and send messages (it can also just edit this file). That is not prevented,
 # only shown: every pairing is listed with its time in GET /api/chat and can be revoked, MAXPAIR slots are open at
-# a time and a run makes at most MAXMADE pairings. A pairing with no signed request for LEASE seconds lapses: it can
+# a time and a run makes at most MAXMADE link pairings (a remembered browser's sign-in makes none of those, P241). A pairing with no signed request for LEASE seconds lapses: it can
 # never sign again and its slot is free, but what it queued stays, until the owner removes it.
 # A revoked pairing can still read that list (GET /api/chat/windows), so a window cut off by another one sees it.
 # With the hub key and a bound session's two ids it can also wait in that session's place (taking a message), answer or
@@ -1651,12 +1658,104 @@ def parse_history(raw):
         return None
 
 
+class Devices:
+    """Remembered browsers (P241): id -> {secret (hex), made, last (epoch seconds), fresh}, in a 0600 file that a hub start or
+    stop leaves alone. One lapses DEVICE_DAYS after its last use; DEVICE_MAX at most, a new one taking the place of the least
+    recently used. Nothing here logs or prints, and check() answers the same None for unknown, lapsed and wrongly signed."""
+
+    def __init__(self, path, clock=time.time):
+        self.path, self.clock, self.lock, self.saved, self.dirty = path, clock, threading.Lock(), 0, False
+        try:
+            with open(path, encoding="utf-8") as f:
+                raw = json.load(f)["devices"]
+        except (OSError, ValueError, KeyError, TypeError):
+            raw = {}
+        now = clock()
+        ok = lambda i, d: (HEX16.fullmatch(i) and isinstance(d, dict) and HEX64.fullmatch(str(d.get("secret"))) and isinstance(d.get("made"), str)
+                           and type(d.get("fresh")) is bool and type(d.get("last")) in (int, float) and abs(now - d["last"]) <= DEVICE_DAYS * 86400)
+        raw = raw if isinstance(raw, dict) else {}
+        self.devs = {i: d for i, d in raw.items() if ok(i, d)}
+        if len(self.devs) != len(raw):
+            self._save()
+
+    def _save(self):  # lock held (P241)
+        try:
+            write_state(self.path, {"devices": self.devs})
+        except OSError:
+            return False
+        self.saved, self.dirty = self.clock(), False
+        return True
+
+    def add(self):
+        """(id, secret bytes) of a new browser, the least recently used one making room; None when it could not be written (P241)."""
+        with self.lock:
+            while len(self.devs) >= DEVICE_MAX:
+                del self.devs[min(self.devs, key=lambda i: self.devs[i]["last"])]
+            i, secret = secrets.token_hex(8), secrets.token_bytes(32)
+            self.devs[i] = {"secret": secret.hex(), "made": utc(), "last": self.clock(), "fresh": False}
+            if self._save():
+                return i, secret
+            del self.devs[i]
+            return None
+
+    def check(self, dev, text, sig):
+        """The device's secret (bytes) when it is known, not lapsed and sig is the MAC of text under it, else None (P241)."""
+        with self.lock:
+            d = self.devs.get(dev)
+            if d and self.clock() - d["last"] > DEVICE_DAYS * 86400:
+                del self.devs[dev]
+                self._save()
+                d = None
+            if d is None:
+                return None
+            dkey = bytes.fromhex(d["secret"])
+            return dkey if hmac.compare_digest(sig.encode("utf-8"), mac(dkey, text).encode("ascii")) else None
+
+    def touch(self, dev):
+        """Last used now: in memory, written when the last write is DEVICE_TOUCH old (flush() writes the rest at stop) (P241)."""
+        with self.lock:
+            d, now = self.devs.get(dev), self.clock()
+            if d:
+                d["last"], self.dirty = now, True
+                if now - self.saved >= DEVICE_TOUCH:
+                    self._save()
+
+    def flush(self):
+        with self.lock:
+            if self.dirty:
+                self._save()
+
+    def confirm(self, dev):
+        with self.lock:
+            d = self.devs.get(dev)
+            if d:
+                d["fresh"], d["last"] = True, self.clock()
+                self._save()
+
+    def fresh(self, dev):
+        with self.lock:
+            return bool(self.devs.get(dev, {}).get("fresh"))
+
+    def remove(self, dev):
+        with self.lock:
+            if self.devs.pop(dev, None) is not None:
+                self._save()
+
+    def rows(self):
+        """[{device, made, last (a date)}] of the browsers that have not lapsed: no secret (P241)."""
+        with self.lock:
+            now = self.clock()
+            return [{"device": i, "made": d["made"], "last": time.strftime("%Y-%m-%d", time.gmtime(d["last"]))}
+                    for i, d in self.devs.items() if now - d["last"] <= DEVICE_DAYS * 86400]
+
+
 class ChatStore:
     def __init__(self, clock=time.monotonic, folder=None, project=None):
         self.clock, self.lock = clock, threading.Lock()
         self.codes, self.nonces, self.pairs, self.convs = {}, collections.OrderedDict(), {}, {}
         self.folder, self.project, self.nonce_cap = folder, project, NONCE_CAP
         self.lease = LEASE
+        self.devices = None  # Devices, set by serve_run: remembered browsers (P241)
         # when a page last asked anything, when a window was last opened, automatic opens of this run and their file
         self.window_at, self.opened_at, self.auto_opens, self.opens_file = None, None, 0, None
         self.files, self.added = {}, collections.deque()  # file id -> one held or sent copy
@@ -1704,6 +1803,8 @@ class ChatStore:
         with self.lock:
             self._hflush(True)
             self.closed = True
+        if self.devices:
+            self.devices.flush()
 
     def _load(self, path, rows):  # lock held
         for name in os.listdir(os.path.dirname(path)):  # a write cut off half way leaves message text behind
@@ -2655,7 +2756,9 @@ class ChatStore:
             self.opened_at, self.auto_opens = now, self.auto_opens + 1
             return True
 
-    def pair(self, code):
+    def pair(self, code, device=None, proved=False):
+        """A link's pairing. With a remembered browser that proved itself (device, proved) it is bound to it and marks it
+        confirmed; otherwise a new browser is remembered, the least recently used making room, and its id and secret are returned (P241)."""
         with self.lock:
             t = self.codes.pop(code, None)
             if t is None or self.clock() - t > CODE_TTL:
@@ -2663,8 +2766,27 @@ class ChatStore:
             if self._full():
                 return 409, {"error": "too_many"}
             pid, secret = secrets.token_hex(8), secrets.token_bytes(32)
+            out = {"pair": pid, "seal": secret.hex()}
+            if self.devices and proved:
+                self.devices.confirm(device)
+            elif self.devices:
+                made = self.devices.add()
+                device = made and made[0]
+                if made:
+                    out["device"], out["secret"] = made[0], made[1].hex()
             self.pairs[pid] = {"secret": secret, "seq": 0, "at": utc(), "revoked": False,
-                               "seen": self.clock(), "closed": False}
+                               "seen": self.clock(), "closed": False, "via": "link", "device": device if self.devices else None}
+            return 200, out
+
+    def device_pair(self, device):
+        """The pairing of a remembered browser's sign-in (P241): it takes a live slot, but no part of the run's MAXMADE."""
+        with self.lock:
+            if self._slots() >= MAXPAIR:
+                return 409, {"error": "too_many"}
+            pid, secret = secrets.token_hex(8), secrets.token_bytes(32)
+            self.pairs[pid] = {"secret": secret, "seq": 0, "at": utc(), "revoked": False,
+                               "seen": self.clock(), "closed": False, "via": "device", "device": device}
+            self.devices.touch(device)
             return 200, {"pair": pid, "seal": secret.hex()}
 
     def verify(self, method, target, port, pid, seq, nonce, body, sig, extra="", list_only=False):
@@ -2680,6 +2802,8 @@ class ChatStore:
             if not hmac.compare_digest(sig.encode("utf-8"), want.encode("ascii")) or int(seq) <= p["seq"]:
                 return None
             p["seq"], p["seen"] = int(seq), self.clock()
+            if p.get("device") and self.devices:
+                self.devices.touch(p["device"])
             return p["secret"]
 
     def _lapse(self):  # lock held. For good: the slot may be taken by now. Nothing it queued or is owed is touched
@@ -2687,6 +2811,8 @@ class ChatStore:
         for p in self.pairs.values():
             if not p["revoked"] and now - p["seen"] > self.lease:
                 p["closed"] = True
+        for i in [i for i, p in self.pairs.items() if p["closed"] and p.get("via") == "device"]:
+            del self.pairs[i]  # a sign-in makes one on each tab open: they do not pile up (P241)
 
     def _live(self):  # lock held
         self._lapse()
@@ -2697,7 +2823,7 @@ class ChatStore:
         return sum(p["revoked"] or not p["closed"] for p in self.pairs.values())
 
     def _full(self):  # lock held
-        return len(self.pairs) >= MAXMADE or self._slots() >= MAXPAIR
+        return sum(p.get("via") != "device" for p in self.pairs.values()) >= MAXMADE or self._slots() >= MAXPAIR
 
     def others(self):
         with self.lock:
@@ -3376,6 +3502,11 @@ def history_leftovers(path, start):
     return size
 
 
+def devices_file(state_dir, project):
+    """Remembered browsers (P241), in the state folder like the history file: outside the project, so never committed."""
+    return os.path.join(state_dir, sha(project)[:16] + "-devices.json")
+
+
 def history_file(state_dir, project):
     """The whole conversation, in the state folder: outside the project, so never committed."""
     return os.path.join(state_dir, sha(project)[:16] + "-history.json")
@@ -3565,11 +3696,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.refuse(403)
             v = VERSION or "0"
             return self.js(200, {"app": "team-hub", "version": v, "proof": proof(hub.key, "s", port, nonce + "|" + norm(hub.project) + "|" + v)})
+        if path == "/api/device/login":
+            return self.device_login(hub, port, nonce)
         if path in SESSION_ROUTES:
             return self.session(hub, path, nonce, given)
         digest = ""  # set for a page request: its proof is checked before any body is read
         if path.startswith("/api/"):
             if path == "/api/chat/pair-code":  # asked by `open`, which proves the key instead of sending it
+                # only a client that is no browser: a page that signed in as a remembered browser must not make a link (P241)
+                if self.headers.get("Sec-Fetch-Site") is not None or self.headers.get("Origin") is not None:
+                    return self.refuse(403)
                 if not (HEX32.fullmatch(nonce) and hmac.compare_digest(given, proof(hub.key, "o", port, nonce).encode("utf-8"))):
                     return self.refuse(403)
             else:
@@ -3635,6 +3771,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if code == 200:
             body["board"] = board_rows(hub.project)
         self.js(code, body)
+
+    def device_login(self, hub, port, nonce):
+        """A remembered browser's sign-in (P241): the hub key and a new pairing, for a proof made with the device's secret.
+        Browser only. The proof holds the time (DEVICE_SKEW) and is checked before the nonce is spent; every refusal is the
+        same bare 403, naming nothing."""
+        origin, stamp = self.headers.get("Origin"), self.headers.get("X-Hub-Time") or ""
+        if (origin != "http://" + self.headers.get("Host") or self.headers.get("Sec-Fetch-Site") != "same-origin"
+                or not HEX32.fullmatch(nonce) or not re.fullmatch(r"[0-9]{1,12}", stamp) or abs(time.time() - int(stamp)) > DEVICE_SKEW):
+            return self.refuse(403)
+        raw = self.read_body(CHAT_MAXBODY)
+        if raw is None:
+            return
+        try:
+            op = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            op = None
+        dev = op.get("device") if isinstance(op, dict) and len(op) == 1 else None
+        dkey = (hub.chat.devices and isinstance(dev, str) and HEX16.fullmatch(dev) and hub.chat.devices.check(
+            dev, "team-hub|d|%d|POST|/api/device/login|%s|%s|%s" % (port, stamp, nonce, dev), self.headers.get("X-Hub-Device-Proof") or ""))
+        if not dkey or not hub.chat.fresh(nonce):
+            return self.refuse(403)
+        self.signer = (dkey, nonce)
+        code, body = hub.chat.device_pair(dev)
+        self.js(code, dict(body, key=hub.key) if code == 200 else body)
 
     def session(self, hub, path, nonce, given):
         """/api/chat/wait, /api/chat/reply, /api/chat/ask, /api/board/note and /api/window/claim."""
@@ -3736,7 +3896,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def read_body(self, limit, ctype="application/json"):
         """The raw body (JSON, or an attached file's bytes), or None after the refusal was sent."""
         origin = self.headers.get("Origin")
-        if origin is not None and origin != "http://" + self.headers.get("Host"):
+        # a browser sends Origin on every POST: one that sends Sec-Fetch-Site without it is no browser of ours (P241)
+        if origin is None and self.headers.get("Sec-Fetch-Site") is not None or origin is not None and origin != "http://" + self.headers.get("Host"):
             return self.refuse(403)
         if self.headers.get("Transfer-Encoding") is not None:
             return self.err(400, "bad_request")
@@ -3788,7 +3949,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/chat/pair-code" and not op:
             return self.js(*hub.chat.new_code(nonce))
         if path == "/api/chat/pair" and strings("code"):
-            return self.js(*hub.chat.pair(op["code"]))
+            dev, sig = self.headers.get("X-Hub-Device") or "", self.headers.get("X-Hub-Device-Proof") or ""
+            proved = bool(hub.chat.devices and HEX16.fullmatch(dev) and HEX32.fullmatch(op["code"]) and hub.chat.devices.check(
+                dev, "team-hub|d|%d|pair|%s|%s" % (self.server.server_address[1], op["code"], dev), sig))
+            return self.js(*hub.chat.pair(op["code"], dev, proved))
         if (path == "/api/chat/send" and set(op) - {"files", "q", "clientId", "quote"} == {"row", "text"}
                 and isinstance(op["row"], str) and isinstance(op["text"], str)):
             q, cid = op.get("q"), op.get("clientId")
@@ -3958,6 +4122,7 @@ def serve_run(project, claude, state_dir):
     hub.chat.restore(waiting_file(state_dir, project),
                      {r["key"] for r in team_rows(load_registry(project), None, project)}, history_file(state_dir, project))
     hub.chat.opens_file = path[:-len(".json")] + "-opens.json"
+    hub.chat.devices = Devices(devices_file(state_dir, project))
     # a scratch state folder never opens a window by itself
     if how != "open" and norm(os.path.abspath(state_dir)) == norm(DEFAULT_STATE_DIR):
         threading.Thread(target=start_window, args=(hub, st["port"]), daemon=True).start()
@@ -5348,6 +5513,7 @@ def run_selftest():
             attach_selftest(hub, port, req, proj, tmp)
             lease_selftest(tmp)
             window_selftest(hub, port, req, proj, tmp)
+            device_selftest(hub, port, req, proj, tmp)
             media_selftest(hub, port, req, proj, tmp)
             fetch_selftest(proj)
             question_selftest(hub, port, req, proj, tmp)
@@ -6825,6 +6991,142 @@ def window_selftest(hub, port, req, proj, tmp):
         os.environ.pop("TEAM_HUB_START", None)
         hub.chat, webbrowser.open = was[0], was[1]
         globals()["DEFAULT_STATE_DIR"], globals()["make_server"] = was[2], was[3]
+
+
+def device_selftest(hub, port, req, proj, tmp):
+    """Remembered browsers (P241): a link remembers one, its sign-in works after a restart and by itself for 30 days since its
+    last use, a fourth makes the least recently used one room, and the sign-in and the link door refuse what is no proof or no CLI."""
+    was, now, wall = hub.chat, [1000.0], [time.time()]
+    hub.chat = ChatStore(lambda: now[0])
+    sd = os.path.join(tmp, "device-state")
+    os.makedirs(sd)
+    dfile = devices_file(sd, proj)
+    load = lambda path: Devices(path, lambda: wall[0])
+    hub.chat.devices = load(dfile)
+    J, own = {"Content-Type": "application/json"}, {"Origin": "http://127.0.0.1:%d" % port}
+    page = dict(own, **{"Sec-Fetch-Site": "same-origin"})
+
+    def code(extra=None):
+        n = secrets.token_hex(16)
+        return req("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}, **(extra or {})), b"{}")
+
+    def link(dev=None, secret=None, sig=None):  # the link `open` makes, spent in a browser: with a device's proof, or with none
+        now[0] += LEASE + 1  # the earlier pairings lapse, so no slot is short
+        c, d, _ = code()
+        assert c == 200, "pair code: %d" % c
+        cd = json.loads(d)["code"]
+        hd = dict(J, **{"Test-Signer": hub.key})
+        if dev:
+            hd["X-Hub-Device"] = dev
+            hd["X-Hub-Device-Proof"] = sig or mac(secret, "team-hub|d|%d|pair|%s|%s" % (port, cd, dev))
+        c, d, _ = req("POST", "/api/chat/pair", dict(hd), json.dumps({"code": cd}).encode())
+        assert c == 200, "pair: %d" % c
+        return json.loads(d)
+
+    def login(dev, secret, stamp=None, n=None, heads=None, lap=True):
+        if lap:
+            now[0] += LEASE + 1
+        n, stamp = n or secrets.token_hex(16), str(int(time.time()) if stamp is None else stamp)
+        hd = dict(J, **(page if heads is None else heads), **{
+            "X-Hub-Nonce": n, "X-Hub-Time": stamp,
+            "X-Hub-Device-Proof": mac(secret, "team-hub|d|%d|POST|/api/device/login|%s|%s|%s" % (port, stamp, n, dev))})
+        c, d, h = req("POST", "/api/device/login", hd, json.dumps({"device": dev}).encode())
+        return c, d, h, n
+
+    def signs(p):
+        n = secrets.token_hex(16)
+        sig = sign_request(bytes.fromhex(p["seal"]), "GET", "/api/chat", port, p["pair"], "1", n, b"")
+        return req("GET", "/api/chat", {"Test-Signer": hub.key, "X-Hub-Pair": p["pair"], "X-Hub-Seq": "1", "X-Hub-Nonce": n, "X-Hub-Sig": sig})[0]
+
+    def made(q):
+        assert "device" in q, "a link made no remembered browser"
+        return q["device"], bytes.fromhex(q["secret"])
+
+    try:
+        # a link with no remembered browser remembers one: its id and secret come once, and the file sits with the state file
+        p1 = link()
+        dev, sec = made(p1)
+        assert len(sec) == 32 and HEX16.fullmatch(dev) and signs(p1) == 200, "a link pairing"
+        assert os.path.dirname(dfile) == os.path.dirname(state_file(sd, proj)) and os.path.isfile(dfile), "the devices file's place"
+        if not WIN:
+            assert os.stat(dfile).st_mode & 0o777 == 0o600, "the devices file is not 0600"
+        assert hub.chat.pairs[p1["pair"]]["via"] == "link" and not hub.chat.devices.fresh(dev), "the first link confirms nothing"
+        # a restart: a fresh load of the file still signs in; the answer is proved with the device secret and the pairing signs
+        hub.chat.devices = load(dfile)
+        c, d, h, n = login(dev, sec)
+        j = json.loads(d)
+        assert c == 200 and j["key"] == hub.key and h["x-hub-body-proof"] == body_proof(sec, port, n, d), "sign-in after a restart: %d" % c
+        assert signs(j) == 200 and hub.chat.pairs[j["pair"]]["via"] == "device", "the sign-in's pairing"
+        # refusals: one bare answer for a wrong proof, an unknown browser, a time out of the window; no key in it
+        far = DEVICE_SKEW + 5
+        for what, res in (("wrong proof", login(dev, b"0" * 32)), ("unknown browser", login("ab" * 8, sec)),
+                          ("an old proof", login(dev, sec, int(time.time()) - far)), ("a future proof", login(dev, sec, int(time.time()) + far))):
+            assert res[0] == 403 and res[1] == b"forbidden", "%s: %d" % (what, res[0])
+        s, n = int(time.time()), secrets.token_hex(16)
+        assert login(dev, sec, s, n)[0] == 200 and login(dev, sec, s, n)[0] == 403, "a replayed nonce"
+        n = secrets.token_hex(16)
+        assert login(dev, b"0" * 32, n=n)[0] == 403 and login(dev, sec, n=n)[0] == 200, "an unproven request spent the nonce"
+        # browser only: the page's own Origin and Sec-Fetch-Site, both
+        for what, heads in (("a foreign origin", dict(page, Origin="http://evil.test")), ("no headers", {}),
+                            ("no Origin", {"Sec-Fetch-Site": "same-origin"}), ("no Sec-Fetch-Site", own),
+                            ("cross-site", dict(own, **{"Sec-Fetch-Site": "cross-site"}))):
+            assert login(dev, sec, heads=heads)[0] == 403, what
+        # five live pairings fill the slots: the sixth is a proved 409, with no key
+        for _ in range(MAXPAIR):
+            assert login(dev, sec, lap=False)[0] == 200
+        c, d, h, n = login(dev, sec, lap=False)
+        assert c == 409 and b"key" not in d and h["x-hub-body-proof"] == body_proof(sec, port, n, d), "no slot left: %d" % c
+        now[0] += LEASE + 1
+        # the door's Origin rule: a POST with Sec-Fetch-Site and no Origin is no browser of ours; the CLI sends neither
+        hk, op = dict(J, **{"Test-Signer": hub.key}), b'{"op":"rename"}'  # past the door: 400; refused at it: 403
+        assert req("POST", "/api/tasks", hk, op)[0] == 400, "a request with neither header"
+        assert req("POST", "/api/tasks", dict(hk, **{"Sec-Fetch-Site": "same-origin"}), op)[0] == 403, "Sec-Fetch-Site without Origin"
+        assert req("POST", "/api/tasks", dict(hk, **page), op)[0] == 400, "the page's own POST"
+        # the link door: no Sec-Fetch-Site and no Origin, or a page that signed in could make a link of its own
+        for extra in ({"Sec-Fetch-Site": "same-origin"}, own, page):
+            assert code(extra)[0] == 403, "a link asked for by a browser: %s" % sorted(extra)
+        assert code()[0] == 200 and HEX32.fullmatch(pair_code(port, hub.key) or ""), "the CLI's link"
+        # the fourth link makes room: the browser used least recently goes, the other three sign in
+        hub.chat.devices = load(os.path.join(sd, "evict-devices.json"))
+        three = []
+        for _ in range(DEVICE_MAX):
+            wall[0] += 10
+            three.append(made(link()))
+        wall[0] += 10
+        assert login(*three[0])[0] == 200  # used again: the second one is now the oldest
+        wall[0] += 10
+        three.append(made(link()))
+        assert login(*three[1])[0] == 403, "the least recently used browser stayed"
+        assert [login(*three[i])[0] for i in (0, 2, 3)] == [200] * 3 and len(hub.chat.devices.devs) == DEVICE_MAX, "a browser was lost"
+        # 30 days since the last use, not since it was made; then it lapses and the file forgets it
+        wall[0] += (DEVICE_DAYS - 1) * 86400
+        assert login(*three[0])[0] == 200
+        wall[0] += (DEVICE_DAYS - 1) * 86400
+        assert login(*three[0])[0] == 200, "a browser used within 30 days lapsed"
+        wall[0] += DEVICE_DAYS * 86400 + 1
+        assert login(*three[0])[0] == 403, "a browser unused for 30 days signed in"
+        with open(os.path.join(sd, "evict-devices.json"), encoding="utf-8") as f:
+            assert three[0][0] not in json.load(f)["devices"], "a lapsed browser stays in the file"
+        assert not load(os.path.join(sd, "evict-devices.json")).devs, "lapsed browsers survived a load"
+        # a link spent in a remembered browser, with its proof, confirms it (and survives a restart); a wrong proof makes a new one
+        cf = os.path.join(sd, "confirm-devices.json")
+        hub.chat.devices = load(cf)
+        a, b = made(link()), made(link())
+        q = link(*a)
+        assert "device" not in q and hub.chat.pairs[q["pair"]]["device"] == a[0] and hub.chat.devices.fresh(a[0]), "a proved link"
+        assert not hub.chat.devices.fresh(b[0]) and load(cf).fresh(a[0]), "confirmation must stay with its browser and the file"
+        q = link(b[0], b[1], sig="0" * 64)
+        assert q.get("device") not in (None, b[0]) and not hub.chat.devices.fresh(b[0]), "a wrong proof confirmed a browser"
+        rows = hub.chat.devices.rows()
+        assert len(rows) == 3 and all(set(r) == {"device", "made", "last"} for r in rows), rows
+        hub.chat.devices.remove(b[0])
+        assert login(*b)[0] == 403 and login(*a)[0] == 200, "remove"
+        # sign-ins use up no part of the run's MAXMADE
+        for _ in range(MAXMADE + 5):
+            assert login(*a)[0] == 200
+        assert code()[0] == 200 and link(*a)["pair"], "sign-ins used up the run's pairings"
+    finally:
+        hub.chat = was
 
 
 def attach_selftest(hub, port, req, proj, tmp):

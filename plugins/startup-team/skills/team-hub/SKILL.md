@@ -55,6 +55,8 @@ nothing (P202).
 Without it, a wait that has not yet reached the hub retries for up to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself asks
 through the hub; a sub-agent returns its question to the session that ran it (P202). Never print or paste the hub key
 (P202).
+The hub also writes a devices file (remembered browsers: secret, made, last used; 0600), and a link remembers the browser for
+30 days since its last use (P241).
 
 ## Keeping Claudia up
 
