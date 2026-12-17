@@ -1786,6 +1786,7 @@ class ChatStore:
     def __init__(self, clock=time.monotonic, folder=None, project=None):
         self.clock, self.lock = clock, threading.Lock()
         self.codes, self.nonces, self.pairs, self.convs = {}, collections.OrderedDict(), {}, {}
+        self.autos = set()  # the codes asked for by an automatic window open; a spent or lapsed one is dropped at the next new code (P246)
         self.folder, self.project, self.nonce_cap = folder, project, NONCE_CAP
         self.lease = LEASE
         self.devices = None  # Devices, set by serve_run: remembered browsers (P241)
@@ -2766,7 +2767,7 @@ class ChatStore:
             return self.send("devops", text, valid_keys, pair, press=rows)
 
 
-    def new_code(self, nonce):
+    def new_code(self, nonce, auto=False):
         with self.lock:
             if nonce in self.nonces:  # one code per proof: a replayed request gets nothing
                 return 403, {"error": "forbidden"}
@@ -2775,8 +2776,11 @@ class ChatStore:
             self._remember(nonce)
             now = self.clock()
             self.codes = {c: t for c, t in self.codes.items() if now - t <= CODE_TTL}
+            self.autos &= set(self.codes)
             code = secrets.token_hex(16)
             self.codes[code] = self.opened_at = now  # a window is on its way
+            if auto:
+                self.autos.add(code)
             return 200, {"code": code}
 
     def window_seen(self):
@@ -2797,9 +2801,11 @@ class ChatStore:
 
     def pair(self, code, device=None, proved=False):
         """A link's pairing. With a remembered browser that proved itself (device, proved) it is bound to it and marks it
-        confirmed; otherwise a new browser is remembered, the least recently used making room, and its id and secret are returned (P241)."""
+        confirmed, unless the hub opened the link by itself: that one only binds and touches it (P246). Otherwise a new browser is
+        remembered, the least recently used making room, and its id and secret are returned (P241)."""
         with self.lock:
             t = self.codes.pop(code, None)
+            auto = code in self.autos
             if t is None or self.clock() - t > CODE_TTL:
                 return 403, {"error": "expired"}
             if self._full():
@@ -2807,7 +2813,7 @@ class ChatStore:
             pid, secret = secrets.token_hex(8), secrets.token_bytes(32)
             out = {"pair": pid, "seal": secret.hex()}
             if self.devices and proved:
-                self.devices.confirm(device)
+                (self.devices.touch if auto else self.devices.confirm)(device)  # only a link the owner opened himself confirms (P246)
             elif self.devices:
                 made = self.devices.add()
                 device = made and made[0]
@@ -3593,12 +3599,13 @@ def health(port, key, project):
         return None
 
 
-def pair_code(port, key):
-    """A single-use chat code from a hub that proved its answer; "" when it proved it has no slot left, else None (P202)."""
+def pair_code(port, key, auto=False):
+    """A single-use chat code from a hub that proved its answer; "" when it proved it has no slot left, else None (P202).
+    auto marks a code for a window the hub opens by itself, which never confirms a browser (P246)."""
     n = secrets.token_hex(16)
     try:
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-        c.request("POST", "/api/chat/pair-code", body=b"{}", headers={
+        c.request("POST", "/api/chat/pair-code", body=b'{"auto":true}' if auto else b"{}", headers={
             "Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(key, "o", port, n)})
         r = c.getresponse()
         raw = r.read()
@@ -3999,8 +4006,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.js(*(refused or hub.chat.push(text, op["rows"], keys(), me)))
         if path == "/api/tasks":
             return self.js(*apply_op(hub.store, op, keys()))
-        if path == "/api/chat/pair-code" and not op:
-            return self.js(*hub.chat.new_code(nonce))
+        if path == "/api/chat/pair-code" and set(op) <= {"auto"} and op.get("auto", True) is True:  # {} or {"auto": true}, nothing else (P246)
+            return self.js(*hub.chat.new_code(nonce, bool(op)))
         if path == "/api/chat/pair" and strings("code"):
             dev, sig = self.headers.get("X-Hub-Device") or "", self.headers.get("X-Hub-Device-Proof") or ""
             proved = bool(hub.chat.devices and HEX16.fullmatch(dev) and HEX32.fullmatch(op["code"]) and hub.chat.devices.check(
@@ -4238,7 +4245,7 @@ def serve_run(project, claude, state_dir):
             raise out["exc"]
     finally:
         stop.set()
-        hk.join(3)  # a slow `claude` may still run: the thread is a daemon and ends with the process
+        hk.join(3)  # (P245) a slow `claude` may still run: the thread is a daemon and ends with the process
         hub.chat.close()
         srv.server_close()
         hub.chat.wipe()
@@ -4642,8 +4649,8 @@ def open_hub(project, state_dir, wait=10):
     task_hint(state_dir)
 
 
-def show(port, key):
-    code = pair_code(port, key)  # "" (cap reached) or None (older hub): the page opens without chat
+def show(port, key, auto=False):
+    code = pair_code(port, key, auto)  # "" (cap reached) or None (older hub): the page opens without chat
     # in the fragment: the browser keeps it to itself, so a later visit from history puts no key on the wire
     webbrowser.open("http://127.0.0.1:%d/#k=%s" % (port, key) + ("&p=" + code if code else "&full=1" if code == "" else ""))
 
@@ -4656,7 +4663,7 @@ def remote():
 def start_window(hub, port):
     """At a hub start: the window comes back, unless one is already there."""
     if not remote() and hub.chat.claim_open():
-        show(port, hub.key)
+        show(port, hub.key, True)
 
 
 def open_if_closed(project, state_dir):
@@ -4669,7 +4676,7 @@ def open_if_closed(project, state_dir):
         "Content-Type": "application/json", "X-Hub-Proof": proof(
             st["key"], "i", st["port"], "POST|/api/window/claim|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
     if got and got[0] == 200 and got[1].get("open") is True:
-        show(st["port"], st["key"])
+        show(st["port"], st["key"], True)
 
 
 # ---------- selftest ----------
@@ -5073,7 +5080,7 @@ def housekeeping_selftest(tmp):
     """The minute work runs off the accept thread, and `claude` never runs under the Fetcher's lock (P245): a slow
     `claude agents` and a failing sweep leave the hub answering."""
     assert Server.request_queue_size >= 64, "the listen queue is the small default"
-    # a reader gets an answer at once while `claude` runs: the very first run, and a forced refresh
+    # (P245) a reader gets an answer at once while `claude` runs: the very first run, and a forced refresh
     gate, seen = threading.Event(), []
 
     def slow():
@@ -5081,7 +5088,7 @@ def housekeeping_selftest(tmp):
         gate.wait(10)
         return [1]
 
-    def quick(call):  # (answer, finished within 2 s) of a call made from another thread
+    def quick(call):  # (P245) (answer, finished within 2 s) of a call made from another thread
         r = []
         t = threading.Thread(target=lambda: r.append(call()), daemon=True)
         t.start()
@@ -5098,7 +5105,7 @@ def housekeeping_selftest(tmp):
     assert seen and quick(f) == (None, True), "a reader waited for the very first run of `claude`"
     gate.set()
     f.settle()
-    for _ in range(100):  # the first run ends and stores
+    for _ in range(100):  # (P245) the first run ends and stores
         if f.current() == [1]:
             break
         time.sleep(0.02)
@@ -5113,7 +5120,7 @@ def housekeeping_selftest(tmp):
         time.sleep(0.02)
     assert seen and quick(f) == ([1], True), "a reader waited for the lock while `claude` ran"
     gate.set()
-    # the served hub, with a `claude` that sleeps longer than the fetch timeout and a sweep that raises
+    # (P245) the served hub, with a `claude` that sleeps longer than the fetch timeout and a sweep that raises
     pj, sd, d = (os.path.join(tmp, "hk proj"), os.path.join(tmp, "hk", "state"), os.path.join(tmp, "hk", "bin"))
     os.makedirs(os.path.join(pj, ".handoff"))
     os.makedirs(d)
@@ -5150,7 +5157,7 @@ def housekeeping_selftest(tmp):
     t = threading.Thread(target=serve_it, daemon=True)
     try:
         t.start()
-        for _ in range(250):  # the housekeeping has run its sweep, and `claude` is running
+        for _ in range(250):  # (P245) the housekeeping has run its sweep, and `claude` is running
             if swept and os.path.exists(marker):
                 break
             time.sleep(0.02)
@@ -5167,7 +5174,7 @@ def housekeeping_selftest(tmp):
         r = c.getresponse()
         assert r.status == 200 and json.loads(r.read())["readable"] is False, "a second request was not served during the slow `claude`"
         c.close()
-        ver[0] = "9.9.8"  # the version check ends the run once the slow fetch has been given up
+        ver[0] = "9.9.8"  # (P245) the version check ends the run once the slow fetch has been given up
         t.join(30)
         assert not t.is_alive() and res.get("why") == "version changed", "the hub did not end as asked: %s" % res
     finally:
@@ -6762,6 +6769,7 @@ def chat_selftest(hub, port, req, proj, tmp):
         globals()["ensure"], webbrowser.open, sys.stdout = real_ensure, real_open, real_out
     assert "?" not in urls[0] and "/#k=%s&p=" % hub.key in urls[0], "the key is in the address query"
     code = urls[0].split("&p=")[1]
+    assert not hub.chat.autos, "`open` asked for an automatic link (P246)"
     assert code not in said and hub.key not in said and pair(code)[0] == 200
 
     # every slot used: `open` says so in the address, so that window warns too (PW1)
@@ -7055,6 +7063,12 @@ def window_selftest(hub, port, req, proj, tmp):
         ask()
         ask()
         assert len(urls) == 1 and "&p=" in urls[0], urls
+        assert len(hub.chat.autos) == 1, "the automatic open asked for a confirming link (P246)"
+        # (P246) a hub start's window is automatic too
+        hub.chat = ChatStore(lambda: now[0])
+        start_window(hub, port)
+        assert len(urls) == 2 and len(hub.chat.autos) == 1, "a start's window asked for a confirming link"
+        urls.pop()  # (P246) the next block counts from one open
         # a page request (a hidden tab's heartbeat) keeps the window "seen"; unheard from, it is closed
         hub.chat = ChatStore(lambda: now[0])
         assert req("GET", "/api/chat/others", {"Test-Signer": hub.key})[0] == 200
@@ -7211,9 +7225,9 @@ def device_selftest(hub, port, req, proj, tmp):
     J, own = {"Content-Type": "application/json"}, {"Origin": "http://127.0.0.1:%d" % port}
     page = dict(own, **{"Sec-Fetch-Site": "same-origin"})
 
-    def code(extra=None):
+    def code(extra=None, body=b"{}"):
         n = secrets.token_hex(16)
-        return req("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}, **(extra or {})), b"{}")
+        return req("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}, **(extra or {})), body)
 
     def link(dev=None, secret=None, sig=None):  # the link `open` makes, spent in a browser: with a device's proof, or with none (P244)
         now[0] += LEASE + 1  # the earlier pairings lapse, so no slot is short (P244)
@@ -7291,6 +7305,12 @@ def device_selftest(hub, port, req, proj, tmp):
         for extra in ({"Sec-Fetch-Site": "same-origin"}, own, page):
             assert code(extra)[0] == 403, "a link asked for by a browser: %s" % sorted(extra)
         assert code()[0] == 200 and HEX32.fullmatch(pair_code(port, hub.key) or ""), "the CLI's link"
+        # (P246) the automatic flag is the CLI's too: a browser cannot ask for it, and only {"auto": true} is taken
+        for extra in ({"Sec-Fetch-Site": "same-origin"}, own, page):
+            assert code(extra, b'{"auto":true}')[0] == 403, "a browser asked for an automatic link: %s" % sorted(extra)
+        for bad in (b'{"auto":false}', b'{"auto":1}', b'{"auto":"yes"}', b'{"auto":true,"x":1}', b'{"x":1}'):
+            assert code(None, bad)[0] == 400, bad
+        assert code(None, b'{"auto":true}')[0] == 200 and HEX32.fullmatch(pair_code(port, hub.key, True) or ""), "the automatic link"
         # the fourth link makes room: the browser used least recently goes, the other three sign in (P244)
         hub.chat.devices = load(os.path.join(sd, "evict-devices.json"))
         three = []
@@ -7376,7 +7396,7 @@ def device_store_selftest(tmp):
         tp = os.path.join(sd, name + ".json")
         with open(tp, "w", encoding="utf-8") as f:
             f.write(text)
-        loaded = Devices(tp)  # must not raise
+        loaded = Devices(tp)  # (P244) must not raise
         assert len(loaded.devs) == (DEVICE_MAX if name == "five" else 0), "%s: %d loaded" % (name, len(loaded.devs))
     with open(os.path.join(sd, "deep.json"), encoding="utf-8") as f:
         assert f.read() == shapes["deep"], "an unreadable file was overwritten at load"
@@ -7403,16 +7423,17 @@ def device_push_selftest(hub, port, req, proj, tmp):
     os.makedirs(sd)
     page = {"Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"}
 
-    def fresh():  # a new hub run with its own devices file: no slot or browser carries over
+    def fresh():  # (P243) a new hub run with its own devices file: no slot or browser carries over
         runs[0] += 1
         hub.chat = ChatStore(lambda: now[0], project=pj)
-        hub.chat.lease = float("inf")  # lease_selftest covers it; at most five windows are made in a run here
+        hub.chat.lease = float("inf")  # (P243) lease_selftest covers it; at most five windows are made in a run here
         hub.chat.devices = Devices(os.path.join(sd, "devices%d.json" % runs[0]), lambda: wall[0])
         return hub.chat.devices
 
-    def link(dev=None, dkey=None):  # the link `open` makes, spent in a browser: with its device's proof, or with none
+    def link(dev=None, dkey=None, auto=False):  # (P243) the link `open` makes, or one the hub opens itself (P246), spent in a browser: with its device's proof, or with none
         n = secrets.token_hex(16)
-        c, d, _ = req("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}), b"{}")
+        c, d, _ = req("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}),
+                      b'{"auto":true}' if auto else b"{}")
         assert c == 200, "pair code: %d" % c
         cd, hd = json.loads(d)["code"], dict(J, **{"Test-Signer": hub.key})
         if dev:
@@ -7441,7 +7462,7 @@ def device_push_selftest(hub, port, req, proj, tmp):
         rev = json.loads(req("GET", "/api/board", {"Test-Signer": hub.key})[1])["rev"]
         push = lambda p: signed(p, "POST", "/api/board/push", {"rows": ["1"], "rev": rev})
         confirm = lambda p: signed(p, "GET", "/api/chat")[1]["push"]["confirm"]
-        # a link with no device proof makes a browser and can push; its sign-in later may not, until a link spent in it confirms it
+        # (P243) a link with no device proof makes a browser and can push; its sign-in later may not, until a link spent in it confirms it
         fresh()
         p1 = link()
         dev, sec = p1["device"], bytes.fromhex(p1["secret"])
@@ -7449,10 +7470,10 @@ def device_push_selftest(hub, port, req, proj, tmp):
         c, p2 = login(dev, sec)
         assert c == 200 and confirm(p2) is True, "a sign-in's pairing is not asked to confirm"
         assert push(p2) == (403, {"error": "confirm"}), "an unconfirmed browser pushed"
-        p3 = link(dev, sec)  # the link that proves the browser: confirmed, and the gate lets the next press by (this one is asked, not refused)
+        p3 = link(dev, sec)  # (P243) the link that proves the browser: confirmed, and the gate lets the next press by (this one is asked, not refused)
         assert "device" not in p3 and confirm(p3) is False and push(p3) == (409, {"error": "asked"}), "a confirming link did not open the gate"
         assert confirm(p2) is False, "confirmation stays with its browser"
-        # the list: each browser once, with its own marked, no secret; a window made by a browser names it; another browser is not confirmed
+        # (P243) the list: each browser once, with its own marked, no secret; a window made by a browser names it; another browser is not confirmed
         o = link()
         other = o["device"]
         assert confirm(login(other, bytes.fromhex(o["secret"]))[1]) is True, "another browser was confirmed"
@@ -7460,18 +7481,18 @@ def device_push_selftest(hub, port, req, proj, tmp):
         assert j["deviceMax"] == DEVICE_MAX and {r["device"]: r["self"] for r in j["devices"]} == {dev: True, other: False}, j["devices"]
         assert all(set(r) == {"device", "made", "last", "self"} and TIME_RE.fullmatch(r["made"]) for r in j["devices"]), j["devices"]
         assert {x["pair"]: x["device"] for x in j["list"]}[p3["pair"]] == dev, "a window does not name its browser"
-        # 30 days with no use: gone from the list and the file, and its sign-in is refused; a browser in use stays
+        # (P243) 30 days with no use: gone from the list and the file, and its sign-in is refused; a browser in use stays
         fresh()
         a, b = link(), link()
         (da, sa), db = (a["device"], bytes.fromhex(a["secret"])), b["device"]
         wall[0] += 20 * 86400
-        assert signed(b, "GET", "/api/chat")[0] == 200  # b is used again
+        assert signed(b, "GET", "/api/chat")[0] == 200  # (P243) b is used again
         wall[0] += 15 * 86400
         assert [r["device"] for r in signed(b, "GET", "/api/chat/windows")[1]["pairings"]["devices"]] == [db], "a lapsed browser is listed"
         assert login(da, sa)[0] == 403, "a browser unused for 30 days signed in"
         with open(hub.chat.devices.path, encoding="utf-8") as f:
             assert list(json.load(f)["devices"]) == [db], "a lapsed browser stays in the file"
-        # remove by browser: its windows, its sign-in and its file entry go; another browser is untouched; an unknown one is 422
+        # (P243) remove by browser: its windows, its sign-in and its file entry go; another browser is untouched; an unknown one is 422
         fresh()
         a, b = link(), link()
         (da, sa), db = (a["device"], bytes.fromhex(a["secret"])), b["device"]
@@ -7489,6 +7510,25 @@ def device_push_selftest(hub, port, req, proj, tmp):
         assert signed(b, "GET", "/api/chat")[0] == 200, "another browser's window was removed"
         c, j = signed(b, "POST", "/api/chat/revoke", {"pair": b["pair"]})
         assert c == 200, "removing a window by its id stopped working"
+        # (P246) an explicit link with the device's proof confirms the browser; one the hub opened by itself binds it and confirms nothing
+        fresh()
+        p1 = link()
+        dev, sec = p1["device"], bytes.fromhex(p1["secret"])
+        q = link(dev, sec)
+        assert hub.chat.pairs[q["pair"]]["device"] == dev and hub.chat.devices.fresh(dev), "an explicit link did not confirm"
+        fresh()
+        p1 = link()
+        dev, sec = p1["device"], bytes.fromhex(p1["secret"])
+        q = link(dev, sec, auto=True)
+        assert "device" not in q and hub.chat.pairs[q["pair"]]["device"] == dev and not hub.chat.devices.fresh(dev), "an automatic link confirmed"
+        c, p2 = login(dev, sec)
+        assert c == 200 and push(p2) == (403, {"error": "confirm"}), "a browser an automatic link met pushed"
+        link(dev, sec)
+        assert hub.chat.devices.fresh(dev), "the next, explicit link did not confirm: the automatic flag outlived its code"
+        # (P246) no proof: a new browser is made, unconfirmed
+        fresh()
+        q = link(auto=True)
+        assert q["device"] in hub.chat.devices.devs and not hub.chat.devices.fresh(q["device"]), "an automatic link with no proof"
     finally:
         hub.chat, hub.project = was, was_project
 
