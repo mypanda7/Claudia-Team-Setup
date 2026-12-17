@@ -278,6 +278,7 @@ ROOMS = {"entire": ("Entire Team", None),
 WAIT_FILE_MAX = 128 * 1024 * 1024
 # The history file holds the whole conversation; at this size nothing more is saved and the page says so
 HIST_FILE_MAX, HIST_PAGE = 16 * 1024 * 1024, 100
+ENSURE_LOG_KEEP = 200  # lines kept in the file `ensure` writes beside the state folder
 HSAVE_GAP, ASIDE_KEEP = 5.0, 7 * 86400  # history file: seconds between rewrites; age at which a set-aside copy goes
 
 
@@ -3922,6 +3923,7 @@ def serve(project, claude, state_dir):
     # a new key on every start, only after the bind succeeded
     st["key"] = hub.key = secrets.token_urlsafe(32)
     st["port"] = srv.server_address[1]
+    st["pid"] = os.getpid()  # `ensure` may stop an older hub by this pid, after reading its command line
     write_state(path, st)
     srv.timeout = 60
     # only now: a second serve that lost the port must not touch the running hub's file or empty its folder
@@ -3986,21 +3988,187 @@ def hub_env(how):
     return dict({k: v for k, v in os.environ.items() if k.upper() in HUB_ENV}, TEAM_HUB_START=how)
 
 
+def ensure_action(hl, version):
+    """"start": no hub proved itself. "restart": one did and is older than this copy. None: leave it."""
+    if not hl:
+        return "start"
+    return "restart" if version and vkey(hl.get("version", "")) < vkey(version) else None
+
+
+def ensure_log(state_dir, kind, reason):
+    """One line per start, restart or failed start, in a file beside the state folder; the last ENSURE_LOG_KEEP lines stay.
+    Reasons are fixed words, version numbers and exception type names, never a key or message text."""
+    path = os.path.abspath(state_dir) + "-ensure.log"
+    reason = " ".join(SECRET_LIKE.sub("[hidden]", str(reason)).split())[:100]
+    line = "%s %s %s\n" % (utc(), kind, reason)
+    try:
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.readlines()
+        except FileNotFoundError:
+            lines = []
+        tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines((lines + [line])[-ENSURE_LOG_KEEP:])
+        os.replace(tmp, path)
+    except OSError:
+        pass  # a log that cannot be written never stops the hub from starting
+
+
+def process_cmdline(pid):
+    """The command line of a process, or "" when it cannot be read."""
+    try:
+        cmd = (["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                "(Get-CimInstance Win32_Process -Filter 'ProcessId=%d').CommandLine" % pid] if WIN
+               else ["ps", "-o", "command=", "-p", str(int(pid))])
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=20,
+                              **({"creationflags": 0x08000000} if WIN else {})).stdout.strip()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+
+
+def is_hub_serve(cmdline, state_dir, project):
+    """True only for `hub.py serve` run with this project and this state folder; a name alone never matches."""
+    c = os.path.normcase(cmdline)
+    here = lambda p: re.search(re.escape(norm(os.path.abspath(p))) + r"(?![\w.\\/-])", c)
+    return bool(re.search(r"hub\.py\"?\s+serve\s", c) and "--project" in c and "--state-dir" in c
+                and here(project) and here(state_dir))
+
+
+def port_busy(port):
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=1).close()
+        return True
+    except OSError:
+        return False
+
+
+def stop_hub(st, state_dir, project):
+    """Stop the older hub the state file names by pid, when that process runs `hub.py serve` for this project and state
+    folder. Abrupt (no clean close), so the last few seconds of chat history may not reach its file.
+    Returns (gone, short reason for the log)."""
+    pid = st.get("pid")
+    if not (isinstance(pid, int) and pid > 1 and pid != os.getpid()):
+        return False, "no pid on record"
+    if not is_hub_serve(process_cmdline(pid), state_dir, project):
+        return False, "recorded pid is not this folder's hub"
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError as e:
+        return False, "stop failed: " + type(e).__name__
+    end = time.time() + 5
+    while time.time() < end:
+        if not health(st["port"], st["key"], project):
+            return True, "stopped"
+        time.sleep(0.25)
+    return False, "still answering after the stop"
+
+
 def ensure(project, state_dir, opening=False):
     if not has_team(project):
         return
     st = load_state(state_dir, project)
     hl = health(st["port"], st["key"], project)
-    if hl and vkey(hl.get("version", "")) >= vkey(VERSION):
+    act = ensure_action(hl, VERSION)
+    if hl and not act:
         return
+    kind, why = act, "no hub answered"
+    if act == "start" and port_busy(st["port"]):  # the new serve would give up at once (an automatic start keeps the port)
+        kind, why = "failed", "a listener holds the port but gave no valid hub answer"
+    if act == "restart":
+        old = ".".join(map(str, vkey(hl.get("version", ""))))
+        # only when a hub of this copy would stay: else it leaves within a minute (serve checks the installed version)
+        if installed(os.path.join(os.path.expanduser("~"), ".claude"), project)[0] == VERSION:
+            why = "hub %s older than %s: %s" % (old, VERSION, stop_hub(st, state_dir, project)[1])
+        else:
+            kind = None  # today's behaviour: a new serve waits for the old hub to leave
     cmd = [sys.executable, os.path.abspath(__file__), "serve", "--project", project, "--state-dir", state_dir]
     exe = os.environ.get("CLAUDE_CODE_EXECPATH")
     if exe:
         cmd += ["--claude", exe]
     kw = {"creationflags": 0x08000000 | 0x00000200} if WIN else {"start_new_session": True}
-    os.makedirs(state_dir, exist_ok=True)
-    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     cwd=state_dir, close_fds=True, env=hub_env("open" if opening else "auto"), **kw)
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         cwd=state_dir, close_fds=True, env=hub_env("open" if opening else "auto"), **kw)
+    except OSError as e:
+        ensure_log(state_dir, "failed", "%s: %s" % (why, type(e).__name__))
+        raise
+    if kind:
+        ensure_log(state_dir, kind, why)
+
+
+TASK_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def task_name(project, name=None):
+    """--name is kept but for the characters the scheduler refuses; else startup-team-hub-<project folder name>."""
+    n = TASK_BAD.sub("-", name or "").strip(" .")[:200]
+    return n or "startup-team-hub-" + (re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(os.path.abspath(project))).strip("-.")[:60] or "project")
+
+
+def pythonw_of(exe):
+    d, b = os.path.split(exe)
+    w = os.path.join(d, "pythonw.exe")
+    return w if b.lower() == "python.exe" and os.path.isfile(w) else exe
+
+
+def ensure_task_xml(project, state_dir, python, script, user):
+    """The scheduled-task definition (Task Scheduler XML): at logon of `user`, then every minute without end, only while
+    that user is signed in, no window, running `ensure` for this project and state folder. It holds no key or secret."""
+    from xml.sax.saxutils import escape
+    if any('"' in x or x.endswith("\\") for x in (project, state_dir, python, script)):
+        raise ValueError("a path with a quote or a closing backslash cannot be quoted")
+    py = python
+    args = '"%s" ensure --project "%s" --state-dir "%s"' % (script, project, state_dir)
+    u = escape(user)
+    return """<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Keeps the startup-team hub running while this user is signed in.</Description></RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>%s</UserId>
+      <Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
+    </LogonTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><UserId>%s</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+    <Hidden>true</Hidden>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>"%s"</Command><Arguments>%s</Arguments></Exec></Actions>
+</Task>
+""" % (u, u, escape(py), escape(args))
+
+
+def ensure_task(action, project, state_dir, name=None):
+    """`show` prints what `install` would register and changes nothing; `install` registers or replaces the task."""
+    if not WIN:
+        print("ensure-task is for Windows only: nothing done.")
+        return 0
+    user = "%s\\%s" % (os.environ.get("USERDOMAIN") or os.environ.get("COMPUTERNAME") or ".", os.environ.get("USERNAME") or "")
+    py = pythonw_of(sys.executable)
+    xml, tn = ensure_task_xml(os.path.abspath(project), os.path.abspath(state_dir), py, os.path.abspath(__file__), user), task_name(project, name)
+    if action == "show":
+        print("Task name: %s\n%s" % (tn, xml))
+        if os.path.basename(py).lower() != "pythonw.exe":
+            print("Warning: no pythonw.exe next to this Python, so a window would show on every run.")
+        return 0
+    fd, tmp = tempfile.mkstemp(suffix=".xml")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-16") as f:
+            f.write(xml)
+        r = subprocess.run(["schtasks", "/Create", "/TN", tn, "/XML", tmp, "/F"], capture_output=True, text=True, timeout=60)
+    finally:
+        os.remove(tmp)
+    print((r.stdout + r.stderr).strip() or "schtasks exit %d" % r.returncode)
+    return r.returncode
 
 
 def open_hub(project, state_dir, wait=10):
@@ -4169,11 +4337,123 @@ def done_selftest(tmp):
     assert broken.stamp([{"n": "1", "col": "done"}]) == {"1": "2030-01-01"} and broken.dirty  # a failed write keeps memory
 
 
+def ensure_selftest(tmp):
+    """`ensure` with the hub, the process list and the installed version faked: nothing real is started, stopped or read."""
+    pj, sd = os.path.join(tmp, "ens proj"), os.path.join(tmp, "ens", "state")
+    os.makedirs(os.path.join(pj, ".handoff"))
+    with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w") as f:
+        f.write("{}")
+    log = os.path.abspath(sd) + "-ensure.log"
+    st = load_state(sd, pj)
+    write_state(state_file(sd, pj), dict(st, pid=4242))
+    v = "9.9.9"
+    here = os.path.normcase(os.path.abspath(sd))
+    ours = '"C:\\py\\pythonw.exe" "C:\\x\\hub.py" serve --project "%s" --state-dir "%s"' % (os.path.abspath(pj), os.path.abspath(sd))
+    seen = {"hub": None, "cmd": ours, "installed": v, "pop": [], "kill": [], "popfail": False, "busy": False}
+
+    def fake_health(port, key, project):
+        return seen["hub"]
+
+    def fake_kill(pid, sig):
+        seen["kill"].append(pid)
+        seen["hub"] = None
+
+    def fake_popen(cmd, **kw):
+        if seen["popfail"]:
+            raise PermissionError("secret-text-that-must-not-be-logged")
+        seen["pop"].append(cmd)
+
+    names = ("health", "process_cmdline", "installed", "VERSION", "port_busy")
+    real = {n: globals()[n] for n in names}
+    real_kill, real_popen = os.kill, subprocess.Popen
+    globals().update(health=fake_health, process_cmdline=lambda pid: seen["cmd"], installed=lambda h, p: (seen["installed"], ""), VERSION=v,
+                      port_busy=lambda port: seen["busy"])
+    os.kill, subprocess.Popen = fake_kill, fake_popen
+
+    def run(hub, **over):
+        seen.update(dict(hub=hub, pop=[], kill=[], cmd=ours, installed=v, popfail=False, busy=False), **over)
+        write_state(state_file(sd, pj), dict(load_state(sd, pj), pid=over.get("pid", 4242)))
+        ensure(pj, sd)
+        return len(seen["pop"]), list(seen["kill"])
+
+    def lines():
+        return open(log, encoding="utf-8").read().splitlines() if os.path.exists(log) else []
+    try:
+        assert ensure_action(None, v) == "start" and ensure_action({"version": "9.9.8"}, v) == "restart"
+        assert ensure_action({"version": "9.9.9"}, v) is None and ensure_action({"version": "10.0.0"}, v) is None
+        assert ensure_action({"version": "0.1"}, "") is None, "no own version: never a restart"
+        # healthy, equal or higher: nothing started, nothing stopped, nothing logged
+        for hv in ("9.9.9", "9.10.0", "10.0.0"):
+            assert run({"version": hv}) == (0, []) and not lines(), hv
+        # lower: the recorded pid is stopped once (its command line is hub.py serve for this folder), then one new hub starts
+        assert run({"version": "9.9.8"}) == (1, [4242]), "a lower-version hub was not stopped once and replaced once"
+        assert [l.split(" ", 2)[1:] for l in lines()] == [["restart", "hub 9.9.8 older than 9.9.9: stopped"]], lines()
+        # a pid whose command line is not this folder's serve, or only has the name in it: left alone
+        for cmd in (ours.replace(os.path.abspath(sd), os.path.abspath(sd) + "-other"), ours.replace(" serve ", " selftest "),
+                    ours.replace(os.path.abspath(pj), os.path.join(tmp, "elsewhere")), "pythonw.exe " + os.path.abspath(sd), ""):
+            assert run({"version": "9.9.8"}, cmd=cmd) == (1, []), cmd
+        assert lines()[-1].endswith("older than 9.9.9: recorded pid is not this folder's hub"), lines()[-1]
+        assert run({"version": "9.9.8"}, pid=None) == (1, []) and run({"version": "9.9.8"}, pid=1) == (1, []), "no usable pid"
+        assert lines()[-1].endswith("older than 9.9.9: no pid on record"), lines()[-1]
+        n = len(lines())
+        # the installed version differs: a hub of this copy would leave within a minute, so the old one is not stopped or logged
+        assert run({"version": "9.9.8"}, installed="9.9.7") == (1, []) and len(lines()) == n
+        # none answers: start and log; a failed start is logged by its exception type and still raised
+        assert run(None) == (1, []) and lines()[-1].split(" ", 2)[1:] == ["start", "no hub answered"], lines()[-1]
+        # none answers but a listener holds the port: the new hub would give up, and the log says why
+        assert run(None, busy=True) == (1, []) and lines()[-1].split(" ", 2)[1:] == [
+            "failed", "a listener holds the port but gave no valid hub answer"], lines()[-1]
+        try:
+            run(None, popfail=True)
+            raise AssertionError("a failed start must still raise")
+        except PermissionError:
+            pass
+        assert lines()[-1].split(" ", 2)[1] == "failed" and "PermissionError" in lines()[-1] and "secret" not in lines()[-1]
+        # the log: one line each, cut at 100 characters, secret shapes hidden, only the last 200 kept
+        os.remove(log)
+        key = "sk-" + "a1B2c3D4" * 4
+        ensure_log(sd, "start", "line one\nline two " + key + " " + "x" * 300)
+        got = lines()
+        assert len(got) == 1 and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ start .{1,100}", got[0]) and key not in got[0], got
+        for i in range(250):
+            ensure_log(sd, "restart", "n%d" % i)
+        got = lines()
+        assert len(got) == ENSURE_LOG_KEEP and got[-1].endswith("n249") and got[0].endswith("n50"), (len(got), got[0])
+        assert os.path.dirname(log) == os.path.dirname(os.path.abspath(sd)) and not os.path.exists(os.path.join(sd, os.path.basename(log)))
+    finally:
+        globals().update(real)
+        os.kill, subprocess.Popen = real_kill, real_popen
+    assert process_cmdline(os.getpid()), "the command line of this process could not be read"
+    # the scheduled task: built, never registered here
+    xml = ensure_task_xml("C:\\Work Dir\\my proj", "C:\\Users\\a b\\.claude\\team-hub", "C:\\Py thon\\pythonw.exe", "C:\\x y\\hub.py", "DOM\\A & B")
+    import xml.etree.ElementTree as ET
+    ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+    root = ET.fromstring(xml.split("?>", 1)[1])
+    trig = root.find("t:Triggers/t:LogonTrigger", ns)
+    assert trig is not None and trig.findtext("t:Repetition/t:Interval", namespaces=ns) == "PT1M" and trig.find("t:Repetition/t:Duration", ns) is None
+    assert trig.findtext("t:UserId", namespaces=ns) == "DOM\\A & B" and "A &amp; B" in xml
+    assert root.findtext("t:Principals/t:Principal/t:LogonType", namespaces=ns) == "InteractiveToken" and root.findtext("t:Settings/t:Hidden", namespaces=ns) == "true"
+    assert root.findtext("t:Settings/t:DisallowStartIfOnBatteries", namespaces=ns) == "false" and root.findtext("t:Settings/t:StopIfGoingOnBatteries", namespaces=ns) == "false"
+    assert root.findtext("t:Actions/t:Exec/t:Command", namespaces=ns) == '"C:\\Py thon\\pythonw.exe"'
+    assert root.findtext("t:Actions/t:Exec/t:Arguments", namespaces=ns) == (
+        '"C:\\x y\\hub.py" ensure --project "C:\\Work Dir\\my proj" --state-dir "C:\\Users\\a b\\.claude\\team-hub"')
+    for bad in ('C:\\a"b', "C:\\a\\"):
+        try:
+            ensure_task_xml(bad, "C:\\s", "C:\\p.exe", "C:\\h.py", "u")
+            raise AssertionError("an unquotable path was accepted")
+        except ValueError:
+            pass
+    assert task_name("C:\\Work\\My Proj (2)!") == "startup-team-hub-My-Proj-2" and task_name("C:\\") == "startup-team-hub-project"
+    assert task_name("C:\\p", 'My: "Hub"/Task') == "My- -Hub--Task"
+    assert task_name("C:\\p", "Old Task Name") == "Old Task Name" and task_name("C:\\p", "  ") == "startup-team-hub-p"
+
+
 def run_selftest():
     ach ="access-" + "control"
     with tempfile.TemporaryDirectory() as tmp:
         om1_selftest(tmp)
         done_selftest(tmp)
+        ensure_selftest(tmp)
         proj = os.path.join(tmp, "proj")
         other = os.path.join(tmp, "other")
         state_dir = os.path.join(tmp, "state")
@@ -4428,6 +4708,7 @@ def run_selftest():
                 assert made and made[0][0].wait(10), "serve did not bind"
                 k1, b1 = load_state(rsd, proj)["key"], open(sf, "rb").read()
                 assert k1 != k0 and len(k1) >= 32, "key not rotated on start"
+                assert load_state(rsd, proj).get("pid") == os.getpid(), "serve did not record its pid"
                 run().join(15)  # the second serve finds the first and returns
                 assert len(made) == 1 and open(sf, "rb").read() == b1, "a lost bind changed the state"
                 made[0][1].set()
@@ -8653,6 +8934,11 @@ def main():
     p.add_argument("n")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p = sub.add_parser("ensure-task")
+    p.add_argument("action", choices=("show", "install"))
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p.add_argument("--name")
     sub.add_parser("selftest")
     try:
         a = ap.parse_args()
@@ -8660,6 +8946,8 @@ def main():
         sys.exit(1 if e.code == 2 and sys.argv[1:2] == ["wait"] else e.code)
     if a.cmd == "selftest":
         return selftest()
+    if a.cmd == "ensure-task":
+        sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name))
     if a.cmd in ("ask", "note", "preview"):
         try:
             project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
