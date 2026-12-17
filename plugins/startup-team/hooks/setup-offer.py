@@ -66,7 +66,7 @@ OFFER = """Team setup (startup-team): your first action this turn is to greet th
 introduce yourself as their startup-team in a sentence or two with a short note on what you do and that they can ask you anything (P177). Then say "startup-team installed
 successfully." and ask the owner, as the only question:
 "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the
-AI Advisory Committee session (with its Legal Team, GTM and Researcher) and install the companion plugins?"
+AI Advisory Committee session (with its Legal Team, GTM and Researcher), the AI Project Manager session and install the companion plugins?"
 - First choice: if this session has, or can load, a tool that asks the owner a question with
   clickable options (in Claude Code: AskUserQuestion), ask it there with exactly two options:
   "Set up now (Recommended)" (= 1: creates the sessions and installs the companion plugins, turned on) and "Not now" (= 0:
