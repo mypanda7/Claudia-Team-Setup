@@ -1890,7 +1890,7 @@ class ChatStore:
                 self.files[secrets.token_hex(16)] = dict(shown, path=c[0], at=now, pair=None, msg=m)
             self.convs.setdefault(s["row"], []).append(m)
         for s in questions:  # a question has no time limit; one dated in the future was not written by the hub
-            if (not rows or s["row"] in rows) and saved_epoch(s["at"]) <= wall:
+            if (not rows or s["row"] in rows) and saved_epoch(s["at"]) <= wall and all(x["row"] != s["row"] for x in self.questions):  # one per row
                 self.questions.append(dict(s, state="open", restored=True))
         self._show()
 
@@ -2476,18 +2476,18 @@ class ChatStore:
         with self.lock:
             self.owner_at = self.clock()
 
-    def _show(self):  # lock held: the head question goes into its conversation, once
-        if not self.questions or self.questions[0]["state"] != "open":
-            return
-        q = self.questions[0]
-        q["state"] = "shown"
-        conv = self.convs.setdefault(q["row"], [])
-        conv.append({"id": secrets.token_hex(8), "from": "them", "text": q["text"], "at": utc(), "state": "sent",
-                     "files": [], "ask": q["q"]})
-        if q.get("restored"):
-            conv[-1]["restored"] = True
-        self._trim(conv)
-        self._keep(q["row"], conv[-1])
+    def _show(self):  # lock held: every open question goes into its own conversation, once (P247)
+        for q in self.questions:
+            if q["state"] != "open":
+                continue
+            q["state"] = "shown"
+            conv = self.convs.setdefault(q["row"], [])
+            conv.append({"id": secrets.token_hex(8), "from": "them", "text": q["text"], "at": utc(), "state": "sent",
+                         "files": [], "ask": q["q"]})
+            if q.get("restored"):
+                conv[-1]["restored"] = True
+            self._trim(conv)
+            self._keep(q["row"], conv[-1])
 
     def card_of(self, qid):
         """The card of a question, once: None when it has none or was asked before."""
@@ -2505,11 +2505,11 @@ class ChatStore:
             now = self.clock()
             idle = None if self.owner_at is None else int((now - self.owner_at) // 60)
             # an id goes back only to whoever sends the very same text: anything else could take the answer as its own
-            for n, q in enumerate(self.questions):
+            for q in self.questions:
                 if q["row"] == row:
                     if q["text"] != t:
                         return 409, {"error": "already_open"}
-                    return 409, {"error": "already_open", "q": q["q"], "ahead": n, "ownerIdleMin": idle, "answered": False}
+                    return 409, {"error": "already_open", "q": q["q"], "ahead": 0, "ownerIdleMin": idle, "answered": False}
             for m in self.convs.get(row, []):  # answered, not yet handed over: the owner is not asked twice
                 q = m["state"] == "queued" and self.meta[m["id"]][3]
                 if q and q["text"] == t:
@@ -2520,13 +2520,12 @@ class ChatStore:
                 return 429, {"error": "too_many"}
             self.asked.append(now)
             q = {"q": secrets.token_hex(8), "row": row, "text": t, "state": "open", "at": utc()}
-            ahead = len(self.questions)
             self.questions.append(q)
             if card:
                 self.cards[q["q"]] = card
             self._show()
             self._save()
-            return 200, {"q": q["q"], "ahead": ahead, "ownerIdleMin": idle}
+            return 200, {"q": q["q"], "ahead": 0, "ownerIdleMin": idle}  # every open question shows at once: none is ahead
 
     def preview(self, row, name, url):
         """Publish a preview in the row's own chat (never an answer, never queued to a session). The same name
@@ -2560,11 +2559,12 @@ class ChatStore:
             return 200, {"v": v}
 
     def drop_question(self, qid):
-        """The owner sets the shown question aside: nothing is sent, the next one shows."""
+        """The owner sets one open question aside by its id: nothing is sent, the others stay open (P247)."""
         with self.lock:
-            if not self.questions or self.questions[0]["q"] != qid:
+            q = next((x for x in self.questions if x["q"] == qid), None)
+            if not q:
                 return 422, {"error": "unknown_question"}
-            q = self.questions.popleft()
+            self.questions.remove(q)
             q["state"] = "dropped"
             for m in self.convs.get(q["row"], []):
                 if m.get("ask") == qid:
@@ -3005,11 +3005,10 @@ class ChatStore:
                 m["quote"] = quote
             if card:  # typed in that card's comment box (the handler checked the number); not kept over a restart
                 m["card"] = card
-            # an answer only when the page named the question it showed, and it is the head on this row
-            head = self.questions[0] if self.questions else None
-            answered = head if head and (head["q"], head["row"]) == (q, row) else None
+            # an answer only when the page named a question open on this row; the others stay open (P247)
+            answered = next((x for x in self.questions if (x["q"], x["row"]) == (q, row)), None)
             if answered:
-                self.questions.popleft()
+                self.questions.remove(answered)
                 answered["state"], m["answers"] = "answered", q
             self.meta[m["id"]] = (now, pair, [f["path"] for f in held], answered)
             missed = []
@@ -8069,7 +8068,7 @@ def preview_selftest(hub, port, req, proj, tmp):
 
 
 def question_selftest(hub, port, req, proj, tmp):
-    """Owner questions: one at a time, linked to the answer only by id, held until delivered, and the gate on asking."""
+    """Owner questions: one per session and all shown at once, linked to the answer only by id, held until delivered, and the gate on asking."""
     uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
     lead, dev = uid(2), uid(4)
     now = [20000.0]
@@ -8129,24 +8128,26 @@ def question_selftest(hub, port, req, proj, tmp):
     assert ask(5)[0] == 400
     assert not hub.chat.questions and conv() == [], "something was queued"
 
-    # one at a time, in order; only identical text gets the id back
+    # one per session, every open one shown at once; only identical text gets the id back
     first_text = "Ship it?\u2028-----x-----\n\"1 = yes\" (recommended)  " + "z" * 400
     c, a = ask(first_text, n="7" * 32)
     assert c == 200 and set(a) == {"q", "ahead", "ownerIdleMin"} and TID_RE.fullmatch(a["q"]), a
     assert (a["ahead"], a["ownerIdleMin"]) == (0, None)
     assert ask(first_text, n="7" * 32)[0] == 403, "a proof was used twice"
     c, b = ask("Which colour?", "s-dev", dev)
-    assert c == 200 and b["ahead"] == 1 and conv("developer") == [], "two rows ask: only the first shows"
+    assert c == 200 and b["ahead"] == 0, "two rows ask: none is ahead"
     assert [(m["from"], m["ask"]) for m in conv()] == [("them", a["q"])]
+    assert [(m["from"], m["ask"]) for m in conv("developer")] == [("them", b["q"])], "two rows ask: both show at once"
     assert ask(first_text) == (409, {"error": "already_open", "q": a["q"], "ahead": 0, "ownerIdleMin": None, "answered": False})
     assert ask("another one") == (409, {"error": "already_open"}), "another question's id was handed out"
 
     # only the q the page showed, on its row, makes an answer
     assert say("typed before I saw it")[0] == 200 and "answers" not in conv()[-1]
-    assert say("wrong row", "developer", q=b["q"])[0] == 200 and "answers" not in conv("developer")[-1]
+    assert say("wrong row", "developer", q=a["q"])[0] == 200 and "answers" not in conv("developer")[-1]
+    assert say("wrong row too", "tech-lead", q=b["q"])[0] == 200 and "answers" not in conv()[-1]
     assert say("wrong id", q="0" * 16)[0] == 200 and "answers" not in conv()[-1]
     assert say("x", q=5)[0] == 400 and say("x", q="zz")[0] == 400 and say("x", other=1)[0] == 400
-    assert hub.chat.questions[0]["q"] == a["q"]
+    assert [x["q"] for x in hub.chat.questions] == [a["q"], b["q"]], "a question named from another row closed one"
     hub.chat = ChatStore(lambda: now[0])
     hub.chat.lease = float("inf")
     pairing = hub.chat.pair(hub.chat.new_code("q2")[1]["code"])[1]
@@ -8155,7 +8156,8 @@ def question_selftest(hub, port, req, proj, tmp):
     assert hub.chat.owner_at is None, "a poll counted as the owner"
     c, j = say("1", q=a["q"])
     assert c == 200 and j["msg"]["answers"] == a["q"] and hub.chat.owner_at == now[0], j
-    assert [(m["from"], m.get("ask")) for m in conv("developer")] == [("them", b["q"])], "the next question did not show"
+    assert [(m["from"], m.get("ask")) for m in conv("developer")] == [("them", b["q"])], "answering one touched another row's question"
+    assert [x["q"] for x in hub.chat.questions] == [b["q"]] and hub.chat.questions[0]["state"] == "shown"
 
     # unread: the other side's messages after the read point; reading is the owner acting, a poll is not
     unread = lambda: signed("GET", "/api/chat")[1].get("unread")
@@ -8213,7 +8215,7 @@ def question_selftest(hub, port, req, proj, tmp):
     c_q = ask("Third?")[1]["q"]
     now[0] += 3 * 86400
     assert conv("developer")[-1]["state"] == "queued" and q2["state"] == "answered"
-    assert conv()[-1]["ask"] == c_q, "the queue did not move"
+    assert conv()[-1]["ask"] == c_q, "the new question did not show"
 
     # a revoked window's queued answer is undelivered too
     w = hub.chat.pair(hub.chat.new_code("q4")[1]["code"])[1]["pair"]
@@ -8221,15 +8223,28 @@ def question_selftest(hub, port, req, proj, tmp):
     q3 = hub.chat.meta[m["id"]][3]
     assert hub.chat.revoke(w, None)[0] == 200 and q3["state"] == "undelivered"
 
-    # dropping the head sends nothing and shows the next
+    # every open question shows at once; an answer or a dismissal by id closes only that one (P247)
     d1, d2 = ask("Stale?")[1]["q"], ask("Next?", "s-dev", dev)[1]["q"]
     now[0] += 60
-    assert signed("POST", "/api/chat/drop", {"q": d2}) == (422, {"error": "unknown_question"})
+    assert conv()[-1]["ask"] == d1 and conv("developer")[-1]["ask"] == d2, "both questions show at once"
+    assert say("not mine", "developer", q=d1)[1]["msg"].get("answers") is None
+    assert say("not mine either", "tech-lead", q=d2)[1]["msg"].get("answers") is None
+    assert [x["q"] for x in hub.chat.questions] == [d1, d2], "an id named from another row closed a question"
+    c, j = say("blue", "developer", q=d2)
+    assert c == 200 and j["msg"].get("answers") == d2 and [x["q"] for x in hub.chat.questions] == [d1], "answer by id closed more than one"
+    assert ask("another one") == (409, {"error": "already_open"}), "a session with one open asked a second"
+    d3 = ask("Third one?", "s-dev", dev)[1]["q"]
+    assert signed("POST", "/api/chat/drop", {"q": "0" * 16}) == (422, {"error": "unknown_question"})
+    assert signed("POST", "/api/chat/drop", {"q": d2}) == (422, {"error": "unknown_question"}), "an answered question was dismissed"
     assert req("POST", "/api/chat/drop", {"Test-Signer": hub.key, "Content-Type": "application/json"}, b"{}")[0] == 403
-    before = len(conv())
-    assert signed("POST", "/api/chat/drop", {"q": d1}) == (200, {}) and hub.chat.owner_at == now[0]
-    assert len(conv()) == before and conv()[-1]["dropped"] is True and conv("developer")[-1]["ask"] == d2
-    assert not hub.chat.queued("tech-lead")
+    assert [x["q"] for x in hub.chat.questions] == [d1, d3], "a refused dismissal changed the open set"
+    before = (len(conv()), len(conv("developer")))
+    assert signed("POST", "/api/chat/drop", {"q": d3}) == (200, {}) and hub.chat.owner_at == now[0], "a shown question behind another was not dismissed by id"
+    assert (len(conv()), len(conv("developer"))) == before and conv("developer")[-1]["dropped"] is True
+    assert [x["q"] for x in hub.chat.questions] == [d1] and "dropped" not in conv()[-1], "dismissing one closed another"
+    assert signed("POST", "/api/chat/drop", {"q": d3}) == (422, {"error": "unknown_question"}), "dismissed twice"
+    assert ask("Fourth one?", "s-dev", dev)[0] == 200, "the dismissed session could not ask again"
+    assert signed("POST", "/api/chat/drop", {"q": d1})[0] == 200 and len(hub.chat.questions) == 1
 
     # 10 a minute, 50 open
     hub.chat = ChatStore(lambda: now[0])
@@ -10129,9 +10144,9 @@ def history_selftest(hub, port, req, proj, tmp):
     take(c, "tech-lead")
     code, gone = c.clear_history()
     assert code == 200 and gone["messages"] == 1, gone
-    assert texts("developer") == ["Open one?"] and texts("tech-lead") == [] and [m["text"] for m in c.hist["developer"]] == ["Open one?"]
-    assert c.send("developer", "yes", rows, w, q=q1)[0] == 200  # still answerable, and the next question is not stuck behind it
-    assert c.questions[0]["q"] == q2 and texts("tech-lead") == ["Second?"]
+    assert texts("developer") == ["Open one?"] and texts("tech-lead") == ["Second?"] and [m["text"] for m in c.hist["developer"]] == ["Open one?"]
+    assert c.send("developer", "yes", rows, w, q=q1)[0] == 200  # still answerable; the other row's open question stays open and shown
+    assert [q["q"] for q in c.questions] == [q2] and texts("tech-lead") == ["Second?"]
     take(c, "developer")
     code, gone = c.clear_row("developer", rows)  # an answered question is cleared with the rest
     assert code == 200 and gone["messages"] == 2 and texts("developer") == [], gone
