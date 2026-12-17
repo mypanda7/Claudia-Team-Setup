@@ -189,10 +189,55 @@ PUSH_FILE_MAX = 1 << 20
 _push_seen = {}  # project -> ((mtime_ns, size), on)
 
 
-def push_enabled(project):
-    """True only when <project>/CLAUDE.md (that file, not a link, 1 MiB at most) has the line `Push to Prod button: on`,
-    after an optional `- ` marker, case aside, nothing after it, not indented 4+ spaces and not inside a ``` fence.
-    Re-read when the file's mtime or size changed, so flipping it needs no restart. Anything else, a read error too: off."""
+FENCE = re.compile(r"(`{3,}|~{3,})(.*)")
+
+
+def _comment_scan(line, comment):
+    """(the text outside HTML comments, still inside one at the line's end); `comment`: the line starts inside one."""
+    out, i = [], 0
+    while True:
+        j = line.find("-->" if comment else "<!--", i)
+        if j < 0:
+            if not comment:
+                out.append(line[i:])
+            return "".join(out), comment
+        if not comment:
+            out.append(line[i:j])
+        i, comment = j + (4 if not comment else 3), not comment
+
+
+def _push_line_on(text):
+    """Is `Push to Prod button: on` a line of this text, outside code fences, indented code and HTML comments? Lines
+    break at \\n, \\r\\n and \\r only, never at U+2028, \\x0b, \\x85 and the like. A fence closes with its own character and
+    at least its length; an unclosed fence or comment hides the rest; a line that touches an unclosed comment counts for
+    nothing. shortcut: a fence inside a list item or a quote is not seen, and an inline `<!--` in a code span opens a comment: both err to off."""
+    on, fence, comment = False, None, False
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if comment:
+            _, comment = _comment_scan(line, True)
+            continue
+        pad = line[:len(line) - len(line.lstrip(" \t"))]
+        if "\t" in pad or len(pad) > 3:
+            continue
+        t = line.strip(" \t")
+        m = FENCE.match(t)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip(" \t"):
+                fence = None
+        elif m:
+            fence = m.group(1)
+        else:
+            t, comment = _comment_scan(t, False)
+            t = t.strip(" \t")
+            if not comment:
+                on = on or (t[2:] if t.startswith("- ") else t).strip(" \t").lower() == PUSH_LINE
+    return on
+
+
+def push_enabled(project, fresh=False):
+    """True only when <project>/CLAUDE.md (that file, not a link, 1 MiB at most) has the line `Push to Prod button: on`
+    (see _push_line_on). The page view takes a cached answer while the file's mtime and size are the same, so flipping
+    it needs no restart; fresh=True (the press and its hand-out) always reads the file. Anything else, a read error too: off."""
     if not project:
         return False
     path = os.path.join(project, "CLAUDE.md")
@@ -202,21 +247,13 @@ def push_enabled(project):
             return False
         sig = (st.st_mtime_ns, st.st_size)
         seen = _push_seen.get(path)
-        if seen and seen[0] == sig:
+        if seen and seen[0] == sig and not fresh:
             return seen[1]
         with open(path, "rb") as f:
             text = f.read(PUSH_FILE_MAX + 1).decode("utf-8", "replace").lstrip("\ufeff")
     except (OSError, ValueError):
         return False
-    on, fenced = False, False
-    for line in text.splitlines():
-        if line.startswith(("    ", "\t")):
-            continue
-        t = line.strip()
-        if t.startswith(("```", "~~~")):
-            fenced = not fenced
-        elif not fenced:
-            on = on or (t[2:] if t.startswith("- ") else t).strip().lower() == PUSH_LINE
+    on = _push_line_on(text)
     _push_seen[path] = (sig, on)
     return on
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
@@ -2479,8 +2516,9 @@ class ChatStore:
             for m in self.convs.get(row, []):
                 if m["from"] == "me" and m["state"] == "queued":
                     press = m["id"] in self.presses
-                    if press and not (self.project and still_ready(self.project, self.pushed_rows)):
-                        self._lose(m)  # a card moved, is held or cannot be read: never handed out
+                    if press and not (self.project and push_enabled(self.project, True)
+                                      and still_ready(self.project, self.pushed_rows)):
+                        self._lose(m)  # the CLAUDE.md line is off now, a card moved, is held or cannot be read: never handed out
                         self._save()
                         return True, None
                     m["state"] = "sent"
@@ -2576,7 +2614,7 @@ class ChatStore:
         """The Push button's message to devops: (code, body). It is queued with no devops listening too."""
         with self.push_lock:
             with self.lock:
-                if not push_enabled(self.project):
+                if not push_enabled(self.project, True):
                     return 409, {"error": "off"}
                 self._expire()
                 if self._push_state() in ("waiting", "waking", "asked"):
@@ -4891,7 +4929,14 @@ def push_selftest(hub, pairing, signed, req, tmp):
                            ("Push to Prod button:on", False), ("* " + line, False), ("-  - " + line, False),
                            ("Push to Prod button: off\n" + line + " now", False), (fence % line, False),
                            ("~~~\n" + line + "\n~~~\n", False), ("    " + line, False), ("\t" + line, False),
-                           ("```\n" + line, False), ("", False), (b"\xff\xfe" + line.encode(), False)):
+                           ("```\n" + line, False), ("", False), (b"\xff\xfe" + line.encode(), False),
+                           # S3: comments, fence character and length, and breaks only "\n", "\r\n" and "\r" make
+                           ("<!--\n" + line + "\n-->", False), ("<!-- x\n" + line, False), ("<!-- c --> x\n" + line, True),
+                           (line + " <!-- c -->", True), ("<!-- a\n-->\n" + line, True), ("<!-- a\n--> <!-- b\n" + line, False),
+                           ("```\n" + line + "\n~~~\n" + line, False), ("~~~\n" + line + "\n```\n" + line, False),
+                           ("````\n```\n" + line, False), ("````\nx\n````\n" + line, True), ("```\nx\n````\n" + line, True),
+                           ("```\nx\n``` y\n" + line, False), ("a\r" + line, True),
+                           *((a + ch + b, False) for ch in "\u2028\u2029\x0b\x0c\x1c\x1d\x1e\x85" for a, b in (("a", line), ("", line)))):
             setmd(text)
             assert push_enabled(pj) is want, (text, want)
         # an oversized file, a folder in its place and a link are off, with or without the line
@@ -4918,6 +4963,17 @@ def push_selftest(hub, pairing, signed, req, tmp):
         assert push(["1"]) == (409, {"error": "off"}) and not sent() and state() == view(False, False), "a flipped file was not read again"
         setmd(line + "\n")
         assert state() == view(True, True)
+
+        # S4: a same-size, same-time edit that turns the line off is seen by the press (the permission reads the file fresh)
+        def flipsame(text):
+            st = os.stat(claude)
+            setmd(text)
+            os.utime(claude, ns=(st.st_atime_ns, st.st_mtime_ns))
+            assert (os.stat(claude).st_mtime_ns, os.stat(claude).st_size) == (st.st_mtime_ns, st.st_size), "the edit changed the cache key"
+        assert state() == view(True, True)
+        flipsame("Push to Prod button: of\n")
+        assert push(["1"]) == (409, {"error": "off"}) and not sent(), "a same-size edit kept the press on"
+        setmd(line + "\n")
 
         for rows in (["4"], ["6"], ["3"], ["5"], ["9"], ["1", "4"]):
             assert push(rows) == (409, {"error": "changed"}), rows
@@ -5019,6 +5075,22 @@ def push_selftest(hub, pairing, signed, req, tmp):
             assert state()["state"] == "expired", bad
             with open(board, "wb") as f:
                 f.write(good)
+        # S1, S4: the line is switched off after the press is queued: dropped at claim, as for a moved card; on again, a new press works
+        for how in ("off", "same size"):
+            wait()
+            if state()["state"] != "asked":
+                assert push(["2"])[0] == 200
+            assert state()["on"]  # the page view has the line cached as on
+            if how == "off":
+                setmd("Push to Prod button: off\n")
+            else:
+                flipsame("Push to Prod button: of\n")
+            assert cs.claim("devops", "a" * 32, True) == (True, None), ("a press was handed out with the line off", how)
+            assert state()["state"] == "expired" and not [m for m in sent() if m["state"] == "queued"], how
+            setmd(line + "\n")
+        wait()
+        assert push(["2"])[0] == 200 and cs.claim("devops", "a" * 32, True)[1].get("push") is True, "a press after the line is on again"
+        assert cs.reply("devops", "s", "pushed")
         assert still_ready(pj, ["2"]) and not still_ready(pj, []) and not still_ready(None, ["2"])
     finally:
         hub.project, hub.chat = was, chat
