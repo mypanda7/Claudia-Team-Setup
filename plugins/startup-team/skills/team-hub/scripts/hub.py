@@ -132,6 +132,8 @@ DEVICE_MAX, DEVICE_DAYS, DEVICE_TOUCH, DEVICE_SKEW = 3, 30, 3600, 60
 SEEN, OPEN_GAP, AUTO_OPENS, OPENS_HOUR = 180, 60, 3, 3
 AGENTS_KEEP = 300  # how long the last good agents list stands in for a failed `claude agents`
 AGENTS_TIMEOUT = 15  # seconds one `claude agents --json` may take
+HOUSEKEEP_EVERY, HOUSEKEEP_POLL = 60, 1  # (P245) the minute work runs off the accept thread; it looks at the clock every POLL seconds
+LISTEN_BACKLOG = 128  # (P245) the listen queue: the default 5 drops clients (CloseWait) when a burst arrives
 NONCE_CAP = 100000
 ATTACH_MAX, ATTACH_PER_MSG, ATTACH_PER_MIN, ATTACH_FOLDER_MAX, ATTACH_HOLD = 10 * 1024 * 1024, 10, 20, 200 * 1024 * 1024, 1800
 STORED_RE = re.compile(r"[0-9a-f]{32}\.[a-z0-9]{1,10}")
@@ -429,23 +431,28 @@ class Fetcher:
     def __init__(self, claude, clock=time.monotonic):
         self.claude, self.at, self.val, self.lock = claude, -99.0, None, threading.Lock()
         self.clock, self.good_at, self.old, self.forced = clock, -99.0, False, -99.0
+        self.first = False  # the very first run is going on (P245)
 
     def __call__(self):
-        with self.lock:
-            return self._get()
+        return self._read()
 
     def refresh(self):
-        """The list, read again now, but at most once a second: a session that was just cleared is not in the cached one (C4d B1)."""
+        """The list, read again now, but at most once a second: a session that was just cleared is not in the cached one (C4d B1).
+        `claude` runs outside the lock (P245): a reader meanwhile gets the cached list at once."""
         with self.lock:
-            if self.clock() - self.forced >= 1:  # read here, never in the background: the caller needs this very list
+            go = self.clock() - self.forced >= 1
+            if go:  # read here, never in the background: the caller needs this very list
                 self.forced = self.clock()
-                self._store(self._run())
-            return self._get()
+        if go:
+            got = self._run()
+            with self.lock:
+                self._store(got)
+        return self._read()
 
     def current(self):
         """The list only when the last run gave it: a status (idle or busy) is never taken from an older one."""
+        val = self._read()
         with self.lock:
-            val = self._get()
             return None if self.old else val
 
     def settle(self):
@@ -468,14 +475,28 @@ class Fetcher:
         if got is not None:
             self.val, self.good_at = got, self.at
 
-    def _get(self):  # lock held; only the very first call waits for `claude`, later ones refresh in one background thread
+    def _read(self):
+        """The cached list. Only the very first call waits for `claude`, and outside the lock (P245): a reader that comes
+        meanwhile gets none (unknown) at once, and later calls refresh in one background thread."""
+        with self.lock:
+            if self.at >= 0 or self.first:
+                return self._get()
+            self.first = True
+        got = None
+        try:
+            got = self._run()
+        finally:
+            with self.lock:
+                self.first = False
+                self._store(got)
+        with self.lock:
+            return self._get()
+
+    def _get(self):  # lock held
         t = getattr(self, "t", None)
-        if self.clock() - self.at >= 3 and not (t and t.is_alive()):
-            if self.at < 0:
-                self._store(self._run())
-            else:
-                self.t = threading.Thread(target=self._bg, daemon=True)
-                self.t.start()
+        if self.clock() - self.at >= 3 and not self.first and not (t and t.is_alive()):
+            self.t = threading.Thread(target=self._bg, daemon=True)
+            self.t.start()
         if self.old and self.clock() - self.good_at > AGENTS_KEEP:
             self.val = None
         return self.val
@@ -4040,6 +4061,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = LISTEN_BACKLOG
     allow_reuse_address = not WIN  # on Windows the default would let a second process share the port
 
     def server_bind(self):
@@ -4112,6 +4134,49 @@ def serve(project, claude, state_dir):
     exit_log(state_dir, why)
 
 
+def housekeeping(hub, project, home, state_dir, stop, out):
+    """The minute work (P245), on its own thread so a slow `claude agents` never stops the accept loop. It ends by setting
+    stop; out["why"] is why serving ends (a fixed word, P235) and out["exc"] a crash of the version check, which serve_run
+    raises again as before. A failed sweep or fetch is logged once by its type name and never ends serving."""
+    def failed(e):
+        try:
+            ensure_log(state_dir, "housekeeping", "failed: " + type(e).__name__, once=True)
+        except Exception:
+            pass
+
+    last, idle_since = time.monotonic(), None
+    try:
+        while not stop.is_set():
+            time.sleep(HOUSEKEEP_POLL)
+            now = time.monotonic()
+            if now - last < HOUSEKEEP_EVERY:
+                continue
+            last = now
+            try:
+                hub.chat.sweep()
+            except Exception as e:
+                failed(e)
+            v = installed(home, project)[0]
+            if VERSION and v and v != VERSION:
+                out["why"] = "version changed"
+                break
+            try:
+                agents = hub.fetch()
+            except Exception as e:
+                failed(e)
+                agents = None
+            if agents is None or any(isinstance(a, dict) and a.get("kind") == "interactive" and session_inside(a.get("cwd"), project) for a in agents):
+                idle_since = None
+            else:
+                idle_since = idle_since or now
+                if now - idle_since >= 1800:
+                    break
+    except BaseException as e:
+        out["exc"] = e
+    finally:
+        stop.set()
+
+
 def serve_run(project, claude, state_dir):
     """Returns why it ended: a fixed word (P235). "lost the lock": another serve holds the lock, as a healthy hub already
     serving does; "port busy": this serve holds the lock and something else holds the port (P237)."""
@@ -4151,7 +4216,7 @@ def serve_run(project, claude, state_dir):
     st["port"] = srv.server_address[1]
     st["pid"] = os.getpid()  # `ensure` may stop an older hub by this pid, after reading its command line
     write_state(path, st)
-    srv.timeout = 60
+    srv.timeout = 1  # (P245) the loop sees the housekeeping's stop within a second
     # only now: a second serve that lost the port must not touch the running hub's file or empty its folder
     hub.chat.restore(waiting_file(state_dir, project),
                      {r["key"] for r in team_rows(load_registry(project), None, project)}, history_file(state_dir, project))
@@ -4161,32 +4226,24 @@ def serve_run(project, claude, state_dir):
     if how != "open" and norm(os.path.abspath(state_dir)) == norm(DEFAULT_STATE_DIR):
         threading.Thread(target=start_window, args=(hub, st["port"]), daemon=True).start()
     home = os.path.join(os.path.expanduser("~"), ".claude")
-    last, idle_since, why = time.monotonic(), None, "stopped"
+    stop, out = threading.Event(), {"why": "stopped"}
+    hk = threading.Thread(target=housekeeping, args=(hub, project, home, state_dir, stop, out), daemon=True)
+    hk.start()
     try:
         while True:
             srv.handle_request()
-            now = time.monotonic()
-            if now - last < 60:
-                continue
-            last = now
-            hub.chat.sweep()
-            v = installed(home, project)[0]
-            if VERSION and v and v != VERSION:
-                why = "version changed"
+            if stop.is_set():
                 break
-            agents = hub.fetch()
-            if agents is None or any(isinstance(a, dict) and a.get("kind") == "interactive" and session_inside(a.get("cwd"), project) for a in agents):
-                idle_since = None
-            else:
-                idle_since = idle_since or now
-                if now - idle_since >= 1800:
-                    break
+        if "exc" in out:
+            raise out["exc"]
     finally:
+        stop.set()
+        hk.join(3)  # a slow `claude` may still run: the thread is a daemon and ends with the process
         hub.chat.close()
         srv.server_close()
         hub.chat.wipe()
         lock.close()
-    return why
+    return out["why"]
 
 
 def project_of(arg):
@@ -5012,6 +5069,117 @@ def ensure_selftest(tmp):
         subprocess.run, globals()["WIN"] = real_run, real_win
 
 
+def housekeeping_selftest(tmp):
+    """The minute work runs off the accept thread, and `claude` never runs under the Fetcher's lock (P245): a slow
+    `claude agents` and a failing sweep leave the hub answering."""
+    assert Server.request_queue_size >= 64, "the listen queue is the small default"
+    # a reader gets an answer at once while `claude` runs: the very first run, and a forced refresh
+    gate, seen = threading.Event(), []
+
+    def slow():
+        seen.append(1)
+        gate.wait(10)
+        return [1]
+
+    def quick(call):  # (answer, finished within 2 s) of a call made from another thread
+        r = []
+        t = threading.Thread(target=lambda: r.append(call()), daemon=True)
+        t.start()
+        t.join(2)
+        return (r[0] if r else "blocked"), not t.is_alive()
+
+    f = Fetcher("x")
+    f._run = slow
+    threading.Thread(target=f, daemon=True).start()
+    for _ in range(100):
+        if seen:
+            break
+        time.sleep(0.02)
+    assert seen and quick(f) == (None, True), "a reader waited for the very first run of `claude`"
+    gate.set()
+    f.settle()
+    for _ in range(100):  # the first run ends and stores
+        if f.current() == [1]:
+            break
+        time.sleep(0.02)
+    assert f() == [1], "the first run did not store its list"
+    gate.clear()
+    seen.clear()
+    f.forced = -99.0
+    threading.Thread(target=f.refresh, daemon=True).start()
+    for _ in range(100):
+        if seen:
+            break
+        time.sleep(0.02)
+    assert seen and quick(f) == ([1], True), "a reader waited for the lock while `claude` ran"
+    gate.set()
+    # the served hub, with a `claude` that sleeps longer than the fetch timeout and a sweep that raises
+    pj, sd, d = (os.path.join(tmp, "hk proj"), os.path.join(tmp, "hk", "state"), os.path.join(tmp, "hk", "bin"))
+    os.makedirs(os.path.join(pj, ".handoff"))
+    os.makedirs(d)
+    with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w") as fh:
+        fh.write("{}")
+    marker = os.path.join(d, "started")
+    pathlib.Path(d, "slow.py").write_text("import time\nopen(%r, 'w').close()\ntime.sleep(60)\n" % marker)
+    if WIN:
+        wrapper = os.path.join(d, "claude.cmd")
+        pathlib.Path(wrapper).write_text('@"%s" "%s" %%*\r\n' % (sys.executable, os.path.join(d, "slow.py")))
+    else:
+        wrapper = os.path.join(d, "claude")
+        pathlib.Path(wrapper).write_text('#!/bin/sh\n"%s" "%s" "$@"\n' % (sys.executable, os.path.join(d, "slow.py")))
+        os.chmod(wrapper, 0o700)
+    swept, ver, res = [], ["9.9.9"], {}
+
+    def boom(self):
+        swept.append(1)
+        raise RuntimeError("sweep failed")
+
+    names = ("AGENTS_TIMEOUT", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed")
+    real, real_sweep = {n: globals()[n] for n in names}, ChatStore.sweep
+    globals().update(AGENTS_TIMEOUT=3, HOUSEKEEP_EVERY=0.2, HOUSEKEEP_POLL=0.05, VERSION="9.9.9",
+                     find_claude=lambda given: given, installed=lambda home, project: (ver[0], ""))
+    ChatStore.sweep = boom
+    os.environ["TEAM_HUB_START"] = "auto"
+
+    def serve_it():
+        try:
+            res["why"] = serve_run(pj, wrapper, sd)
+        except BaseException as e:
+            res["why"] = type(e).__name__
+
+    t = threading.Thread(target=serve_it, daemon=True)
+    try:
+        t.start()
+        for _ in range(250):  # the housekeeping has run its sweep, and `claude` is running
+            if swept and os.path.exists(marker):
+                break
+            time.sleep(0.02)
+        assert swept and os.path.exists(marker), "the housekeeping did not reach `claude`: %s" % res
+        st = load_state(sd, pj)
+        t0 = time.monotonic()
+        assert health(st["port"], st["key"], pj), "the hub did not answer while `claude` ran, or after its sweep raised"
+        assert time.monotonic() - t0 < 2, "the health answer was late during the slow `claude`"
+        n = secrets.token_hex(16)
+        hd = {"X-Hub-Nonce": n, "X-Hub-Hash": hashlib.sha256(b"").hexdigest()}
+        hd["X-Hub-Proof"] = page_proof(st["key"], st["port"], "GET", "/api/team", n, hd["X-Hub-Hash"])
+        c = http.client.HTTPConnection("127.0.0.1", st["port"], timeout=2)
+        c.request("GET", "/api/team", headers=hd)
+        r = c.getresponse()
+        assert r.status == 200 and json.loads(r.read())["readable"] is False, "a second request was not served during the slow `claude`"
+        c.close()
+        ver[0] = "9.9.8"  # the version check ends the run once the slow fetch has been given up
+        t.join(30)
+        assert not t.is_alive() and res.get("why") == "version changed", "the hub did not end as asked: %s" % res
+    finally:
+        ver[0] = "9.9.8"
+        t.join(10)
+        ChatStore.sweep = real_sweep
+        globals().update(real)
+        os.environ.pop("TEAM_HUB_START", None)
+    log = open(os.path.abspath(sd) + "-ensure.log", encoding="utf-8").read()
+    assert log.count("housekeeping failed: RuntimeError") == 1, "a failed sweep was not logged once by its type name: " + log
+
+
 def exit_selftest(tmp):
     """`serve`'s one exit line, with the lock, the bind, the hub's answer, the installed version and the clock faked (P235)."""
     pj, sd = os.path.join(tmp, "exit proj"), os.path.join(tmp, "exit", "state")
@@ -5222,6 +5390,7 @@ def run_selftest():
         done_selftest(tmp)
         ensure_selftest(tmp)
         exit_selftest(tmp)
+        housekeeping_selftest(tmp)
         task_selftest(tmp)
         proj = os.path.join(tmp, "proj")
         other = os.path.join(tmp, "other")
