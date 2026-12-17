@@ -10,7 +10,7 @@ the session asks with its `wrap_up` question instead (owner, 2026-11-25). No que
 question for it to ask, or a dialog that asks one on another session's behalf, is denied.
 A Team Hub question (`hub.py ask`) gets the same checks (P202): only the session itself runs it, never a sub-agent
 (the hook input carries `agent_id`), only from Bash, and only as one command of its own with the text in one quoted
-heredoc the gate can read (P202); a sub-agent's `hub.py note` is denied too (P202). A hub call is a Python program
+heredoc the gate can read (P202); a sub-agent's `hub.py note` or `hub.py preview` is denied too (P202); `ask --card <digits>` is allowed (QA B1-rest, B2). A hub call is a Python program
 running a hub.py path, read with line continuations joined, quotes removed and any case (P202). A command with no
 Python program running hub.py (grep, git log) passes (P202). Not seen: a path held in a variable, another file name,
 hub.py run directly, eval or a glob; a command that only quotes "python hub.py ask" is denied (P202).
@@ -52,7 +52,7 @@ CAPTURE = "\0"  # put where `$(` or a backtick pair opens: a command of its own 
 WORD = r"""(?:"(?:[^"\\$`\n]|\\[^"\\$`\n])*"|'[^'\n]*'|[^\s"'\\<>|&;(){}`$#*?\[\]]+)"""
 # The one ask the gate allows: the whole first line is Python, hub.py, ask, its options and a quoted heredoc (P202).
 ASK = re.compile(r"\s*(" + WORD + r")(?:[ \t]+-[A-Za-z0-9]+)*[ \t]+(" + WORD + r")[ \t]+ask"
-                 r"(?:[ \t]+--(?:project|state-dir)[ \t]+" + WORD + r")*"
+                 r"(?:[ \t]+--(?:(?:project|state-dir)[ \t]+" + WORD + r"|card[ \t]+[0-9]+))*"
                  r"[ \t]+<<(-?)[ \t]*(['\"])([A-Za-z_][\w.-]*)\4[ \t]*\r?\n")
 RELAY_DENY = ("Answered gate (owner, 2026-11-25): no question passes between sessions. This asks a question "
               "for another session; that session asks it in its own session. Send it back there.")
@@ -142,7 +142,7 @@ def hub_gate(payload: dict, tool: str):
     args = payload.get("tool_input") or {}
     cmd = (str(args.get("command", "")) if tool == "Bash"
            else " ".join(v for v in args.values() if isinstance(v, str)))  # other tools' input keys unchecked (P202)
-    subs = {s for s in hub_calls(cmd) if s in ("ask", "note")}
+    subs = {s for s in hub_calls(cmd) if s in ("ask", "note", "preview")}
     if not subs:
         return None
     if payload.get("agent_id"):
@@ -241,6 +241,14 @@ def selftest() -> None:
     assert sh(q, agent_id="a1", agent_type="executor") == HUB_AGENT_DENY, "sub-agent ask denied"
     assert sh(hub + "note 3 <<'EOF'\nmoved\nEOF", agent_id="a1") == HUB_AGENT_DENY, "sub-agent note denied"
     assert sh(hub + "note 3 <<'EOF'\nmoved\nEOF") is None, "session note passes"
+    cq = hub + "ask --card 3 --project X <<'EOF'\nWhich?\nEOF"
+    assert sh(cq) is None and sh(hub + "ask --project X --card 3 <<'EOF'\nWhich?\nEOF") is None, "ask --card <n> passes for the session"
+    assert sh(cq, agent_id="a1") == HUB_AGENT_DENY, "sub-agent ask --card denied"
+    assert sh(hub + "ask --card x <<'EOF'\nWhich?\nEOF") == HUB_INLINE_DENY, "a non-digit card is not the one shape"
+    assert sh(hub + "ask --card 3;id <<'EOF'\nWhich?\nEOF") == HUB_INLINE_DENY, "no second command after --card"
+    assert sh(hub + "preview Demo http://localhost:5173/", agent_id="a1") == HUB_AGENT_DENY, "sub-agent preview denied"
+    assert sh(hub + "preview Demo http://localhost:5173/") is None, "session preview passes"
+    assert sh(hub + "preview Demo http://localhost:5173/", tool="PowerShell") == HUB_SHELL_DENY, "PowerShell preview denied"
     assert sh(q, tool="PowerShell") == HUB_SHELL_DENY, "PowerShell ask denied"
     assert sh(q, tool="Monitor") == HUB_SHELL_DENY, "Monitor ask denied"
     assert sh(hub + "note 3 <<'EOF'\nx\nEOF", tool="PowerShell") == HUB_SHELL_DENY, "PowerShell note denied"
