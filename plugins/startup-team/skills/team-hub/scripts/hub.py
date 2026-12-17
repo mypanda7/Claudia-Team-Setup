@@ -1668,13 +1668,20 @@ class Devices:
         try:
             with open(path, encoding="utf-8") as f:
                 raw = json.load(f)["devices"]
-        except (OSError, ValueError, KeyError, TypeError):
+        except Exception:  # a file that cannot be read or parsed (deep nesting too) counts as empty and stays on disk until the next save (P244)
             raw = {}
         now = clock()
-        ok = lambda i, d: (HEX16.fullmatch(i) and isinstance(d, dict) and HEX64.fullmatch(str(d.get("secret"))) and isinstance(d.get("made"), str)
-                           and type(d.get("fresh")) is bool and type(d.get("last")) in (int, float) and abs(now - d["last"]) <= DEVICE_DAYS * 86400)
+
+        def ok(i, d):
+            try:  # a huge number or any odd entry is dropped, never raised (P244)
+                return bool(HEX16.fullmatch(i) and isinstance(d, dict) and HEX64.fullmatch(str(d.get("secret"))) and isinstance(d.get("made"), str)
+                            and type(d.get("fresh")) is bool and type(d.get("last")) in (int, float) and abs(now - d["last"]) <= DEVICE_DAYS * 86400)
+            except Exception:
+                return False
+
         raw = raw if isinstance(raw, dict) else {}
-        self.devs = {i: d for i, d in raw.items() if ok(i, d)}
+        good = sorted(((i, d) for i, d in raw.items() if ok(i, d)), key=lambda e: e[1]["last"], reverse=True)
+        self.devs = dict(good[:DEVICE_MAX])  # at most DEVICE_MAX, the most recently used (P244)
         if len(self.devs) != len(raw):
             self._save()
 
@@ -1689,13 +1696,15 @@ class Devices:
     def add(self):
         """(id, secret bytes) of a new browser, the least recently used one making room; None when it could not be written (P241)."""
         with self.lock:
-            while len(self.devs) >= DEVICE_MAX:
-                del self.devs[min(self.devs, key=lambda i: self.devs[i]["last"])]
+            old, new = self.devs, dict(self.devs)
+            while len(new) >= DEVICE_MAX:
+                del new[min(new, key=lambda i: new[i]["last"])]
             i, secret = secrets.token_hex(8), secrets.token_bytes(32)
-            self.devs[i] = {"secret": secret.hex(), "made": utc(), "last": self.clock(), "fresh": False}
+            new[i] = {"secret": secret.hex(), "made": utc(), "last": self.clock(), "fresh": False}
+            self.devs = new  # the oldest leaves memory only once the write has worked (P244)
             if self._save():
                 return i, secret
-            del self.devs[i]
+            self.devs = old
             return None
 
     def check(self, dev, text, sig):
@@ -3464,9 +3473,16 @@ def _read_state(path):
 def write_state(path, st):
     tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(json.dumps(st).encode("utf-8"))
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(json.dumps(st).encode("utf-8"))
+        os.replace(tmp, path)
+    except BaseException:  # a failed write leaves no temporary file holding what it was writing (P244)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def load_state(state_dir, project):
@@ -5532,6 +5548,7 @@ def run_selftest():
             lease_selftest(tmp)
             window_selftest(hub, port, req, proj, tmp)
             device_selftest(hub, port, req, proj, tmp)
+            device_store_selftest(tmp)
             device_push_selftest(hub, port, req, proj, tmp)
             media_selftest(hub, port, req, proj, tmp)
             fetch_selftest(proj)
@@ -7029,8 +7046,8 @@ def device_selftest(hub, port, req, proj, tmp):
         n = secrets.token_hex(16)
         return req("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}, **(extra or {})), b"{}")
 
-    def link(dev=None, secret=None, sig=None):  # the link `open` makes, spent in a browser: with a device's proof, or with none
-        now[0] += LEASE + 1  # the earlier pairings lapse, so no slot is short
+    def link(dev=None, secret=None, sig=None):  # the link `open` makes, spent in a browser: with a device's proof, or with none (P244)
+        now[0] += LEASE + 1  # the earlier pairings lapse, so no slot is short (P244)
         c, d, _ = code()
         assert c == 200, "pair code: %d" % c
         cd = json.loads(d)["code"]
@@ -7062,7 +7079,7 @@ def device_selftest(hub, port, req, proj, tmp):
         return q["device"], bytes.fromhex(q["secret"])
 
     try:
-        # a link with no remembered browser remembers one: its id and secret come once, and the file sits with the state file
+        # a link with no remembered browser remembers one: its id and secret come once, and the file sits with the state file (P244)
         p1 = link()
         dev, sec = made(p1)
         assert len(sec) == 32 and HEX16.fullmatch(dev) and signs(p1) == 200, "a link pairing"
@@ -7070,13 +7087,13 @@ def device_selftest(hub, port, req, proj, tmp):
         if not WIN:
             assert os.stat(dfile).st_mode & 0o777 == 0o600, "the devices file is not 0600"
         assert hub.chat.pairs[p1["pair"]]["via"] == "link" and not hub.chat.devices.fresh(dev), "the first link confirms nothing"
-        # a restart: a fresh load of the file still signs in; the answer is proved with the device secret and the pairing signs
+        # a restart: a fresh load of the file still signs in; the answer is proved with the device secret and the pairing signs (P244)
         hub.chat.devices = load(dfile)
         c, d, h, n = login(dev, sec)
         j = json.loads(d)
         assert c == 200 and j["key"] == hub.key and h["x-hub-body-proof"] == body_proof(sec, port, n, d), "sign-in after a restart: %d" % c
         assert signs(j) == 200 and hub.chat.pairs[j["pair"]]["via"] == "device", "the sign-in's pairing"
-        # refusals: one bare answer for a wrong proof, an unknown browser, a time out of the window; no key in it
+        # refusals: one bare answer for a wrong proof, an unknown browser, a time out of the window; no key in it (P244)
         far = DEVICE_SKEW + 5
         for what, res in (("wrong proof", login(dev, b"0" * 32)), ("unknown browser", login("ab" * 8, sec)),
                           ("an old proof", login(dev, sec, int(time.time()) - far)), ("a future proof", login(dev, sec, int(time.time()) + far))):
@@ -7085,39 +7102,39 @@ def device_selftest(hub, port, req, proj, tmp):
         assert login(dev, sec, s, n)[0] == 200 and login(dev, sec, s, n)[0] == 403, "a replayed nonce"
         n = secrets.token_hex(16)
         assert login(dev, b"0" * 32, n=n)[0] == 403 and login(dev, sec, n=n)[0] == 200, "an unproven request spent the nonce"
-        # browser only: the page's own Origin and Sec-Fetch-Site, both
+        # browser only: the page's own Origin and Sec-Fetch-Site, both (P244)
         for what, heads in (("a foreign origin", dict(page, Origin="http://evil.test")), ("no headers", {}),
                             ("no Origin", {"Sec-Fetch-Site": "same-origin"}), ("no Sec-Fetch-Site", own),
                             ("cross-site", dict(own, **{"Sec-Fetch-Site": "cross-site"}))):
             assert login(dev, sec, heads=heads)[0] == 403, what
-        # five live pairings fill the slots: the sixth is a proved 409, with no key
+        # five live pairings fill the slots: the sixth is a proved 409, with no key (P244)
         for _ in range(MAXPAIR):
             assert login(dev, sec, lap=False)[0] == 200
         c, d, h, n = login(dev, sec, lap=False)
         assert c == 409 and b"key" not in d and h["x-hub-body-proof"] == body_proof(sec, port, n, d), "no slot left: %d" % c
         now[0] += LEASE + 1
-        # the door's Origin rule: a POST with Sec-Fetch-Site and no Origin is no browser of ours; the CLI sends neither
-        hk, op = dict(J, **{"Test-Signer": hub.key}), b'{"op":"rename"}'  # past the door: 400; refused at it: 403
+        # the door's Origin rule: a POST with Sec-Fetch-Site and no Origin is no browser of ours; the CLI sends neither (P244)
+        hk, op = dict(J, **{"Test-Signer": hub.key}), b'{"op":"rename"}'  # past the door: 400; refused at it: 403 (P244)
         assert req("POST", "/api/tasks", hk, op)[0] == 400, "a request with neither header"
         assert req("POST", "/api/tasks", dict(hk, **{"Sec-Fetch-Site": "same-origin"}), op)[0] == 403, "Sec-Fetch-Site without Origin"
         assert req("POST", "/api/tasks", dict(hk, **page), op)[0] == 400, "the page's own POST"
-        # the link door: no Sec-Fetch-Site and no Origin, or a page that signed in could make a link of its own
+        # the link door: no Sec-Fetch-Site and no Origin, or a page that signed in could make a link of its own (P244)
         for extra in ({"Sec-Fetch-Site": "same-origin"}, own, page):
             assert code(extra)[0] == 403, "a link asked for by a browser: %s" % sorted(extra)
         assert code()[0] == 200 and HEX32.fullmatch(pair_code(port, hub.key) or ""), "the CLI's link"
-        # the fourth link makes room: the browser used least recently goes, the other three sign in
+        # the fourth link makes room: the browser used least recently goes, the other three sign in (P244)
         hub.chat.devices = load(os.path.join(sd, "evict-devices.json"))
         three = []
         for _ in range(DEVICE_MAX):
             wall[0] += 10
             three.append(made(link()))
         wall[0] += 10
-        assert login(*three[0])[0] == 200  # used again: the second one is now the oldest
+        assert login(*three[0])[0] == 200  # used again: the second one is now the oldest (P244)
         wall[0] += 10
         three.append(made(link()))
         assert login(*three[1])[0] == 403, "the least recently used browser stayed"
         assert [login(*three[i])[0] for i in (0, 2, 3)] == [200] * 3 and len(hub.chat.devices.devs) == DEVICE_MAX, "a browser was lost"
-        # 30 days since the last use, not since it was made; then it lapses and the file forgets it
+        # 30 days since the last use, not since it was made; then it lapses and the file forgets it (P244)
         wall[0] += (DEVICE_DAYS - 1) * 86400
         assert login(*three[0])[0] == 200
         wall[0] += (DEVICE_DAYS - 1) * 86400
@@ -7127,7 +7144,7 @@ def device_selftest(hub, port, req, proj, tmp):
         with open(os.path.join(sd, "evict-devices.json"), encoding="utf-8") as f:
             assert three[0][0] not in json.load(f)["devices"], "a lapsed browser stays in the file"
         assert not load(os.path.join(sd, "evict-devices.json")).devs, "lapsed browsers survived a load"
-        # a link spent in a remembered browser, with its proof, confirms it (and survives a restart); a wrong proof makes a new one
+        # a link spent in a remembered browser, with its proof, confirms it (and survives a restart); a wrong proof makes a new one (P244)
         cf = os.path.join(sd, "confirm-devices.json")
         hub.chat.devices = load(cf)
         a, b = made(link()), made(link())
@@ -7140,12 +7157,61 @@ def device_selftest(hub, port, req, proj, tmp):
         assert len(rows) == 3 and all(set(r) == {"device", "made", "last"} for r in rows), rows
         hub.chat.devices.remove(b[0])
         assert login(*b)[0] == 403 and login(*a)[0] == 200, "remove"
-        # sign-ins use up no part of the run's MAXMADE
+        # sign-ins use up no part of the run's MAXMADE (P244)
         for _ in range(MAXMADE + 5):
             assert login(*a)[0] == 200
         assert code()[0] == 200 and link(*a)["pair"], "sign-ins used up the run's pairings"
     finally:
         hub.chat = was
+
+
+def device_store_selftest(tmp):
+    """The devices file (P244): a failed write at the cap keeps all three browsers and no temporary file, a tampered file loads
+    without raising and keeps at most DEVICE_MAX of the most recently used."""
+    sd = os.path.join(tmp, "store-state")
+    os.makedirs(sd)
+    wall, path = [time.time()], os.path.join(sd, "a-devices.json")
+    devs = Devices(path, lambda: wall[0])
+    ids = []
+    for _ in range(DEVICE_MAX):
+        wall[0] += 10
+        ids.append(devs.add()[0])
+    real, was_replace = write_state, os.replace
+
+    def refuse(*_):
+        raise OSError("disk full")
+    globals()["write_state"] = refuse
+    try:
+        wall[0] += 10
+        assert devs.add() is None, "a failed write remembered a browser"
+    finally:
+        globals()["write_state"] = real
+    assert set(devs.devs) == set(ids), "a failed write at the cap lost a browser"
+    wall[0] += DEVICE_TOUCH + 1
+    devs.touch(ids[1])
+    with open(path, encoding="utf-8") as f:
+        assert set(json.load(f)["devices"]) == set(ids), "the file lost a browser after a failed write"
+    os.replace = refuse
+    try:
+        write_state(os.path.join(sd, "b.json"), {"devices": {}})
+        raise AssertionError("a failed write did not raise")
+    except OSError:
+        pass
+    finally:
+        os.replace = was_replace
+    assert not [n for n in os.listdir(sd) if n.endswith(".tmp")], "a failed write left a temporary file"
+    now, good = time.time(), {"secret": "a" * 64, "made": "m", "last": time.time(), "fresh": False}
+    shapes = {"deep": "[" * 200000, "huge": json.dumps({"devices": {"ab" * 8: dict(good, last=0)}}).replace('"last": 0', '"last": ' + "9" * 400),
+              "five": json.dumps({"devices": {("%02x" % n) * 8: dict(good, last=now - n) for n in range(5)}})}
+    for name, text in shapes.items():
+        tp = os.path.join(sd, name + ".json")
+        with open(tp, "w", encoding="utf-8") as f:
+            f.write(text)
+        loaded = Devices(tp)  # must not raise
+        assert len(loaded.devs) == (DEVICE_MAX if name == "five" else 0), "%s: %d loaded" % (name, len(loaded.devs))
+    with open(os.path.join(sd, "deep.json"), encoding="utf-8") as f:
+        assert f.read() == shapes["deep"], "an unreadable file was overwritten at load"
+    assert sorted(Devices(os.path.join(sd, "five.json")).devs) == ["00" * 8, "01" * 8, "02" * 8], "the most recently used were not kept"
 
 
 def device_push_selftest(hub, port, req, proj, tmp):
