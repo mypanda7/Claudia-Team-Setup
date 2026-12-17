@@ -710,6 +710,20 @@ def rec_selftest(_a) -> None:
     assert got == ["a/b.cjs", "c.mjs", "d/e.cts", "f.mts"], got
     got = FILE_NAME_RE.findall("app/icon.png, a.jpg, b.jpeg, f/x.woff2, y.woff, z.pdf and v.webm")  # P72: binary files
     assert got == ["app/icon.png", "a.jpg", "b.jpeg", "f/x.woff2", "y.woff", "z.pdf", "v.webm"], got
+    got = FILE_NAME_RE.findall("mobile/android/app/build.gradle, src/Foo.java, a.kt, b.kts, c.xml, d.swift, e.plist, f.pbxproj, g.xcconfig, h.entitlements, i.properties, j.pro")  # P231: native mobile files
+    assert got == ["mobile/android/app/build.gradle", "src/Foo.java", "a.kt", "b.kts", "c.xml", "d.swift", "e.plist", "f.pbxproj", "g.xcconfig", "h.entitlements", "i.properties", "j.pro"], got
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:  # P231: a commit of native files is matched by FILES, and a missing name still fails
+        g = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(g + ["init", "-q"], check=True)
+        for f in ("app/build.gradle", "src/Foo.java"):
+            (Path(tmp) / f).parent.mkdir(parents=True, exist_ok=True)
+            (Path(tmp) / f).write_text("x\n", encoding="utf-8")
+        subprocess.run(g + ["add", "-A"], check=True)
+        subprocess.run(g + ["commit", "-qm", "native"], check=True)
+        sha = subprocess.run(g + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+        assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle, src/Foo.java.\n", "n") == []
+        assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle.\n", "n") == [f"FILES misses src/Foo.java (in {sha}) in n"]
     global UNNAMED_NOW
     UNNAMED_NOW = 1893456000 + 25 * 3600  # P203: the selftest commits, dated 2030-01-01 or earlier, are a day old or more
     parts = ("rec_git_selftest", "slips_selftest", "pieces_selftest", "unnamed_commit_selftest", "screenshot_selftest",
@@ -1356,7 +1370,7 @@ def commit_repo(r: Path, sha: str):
     return None
 
 
-FILE_NAME_RE = re.compile(r"[\w.*/-]*[\w*]\.(?:py|md|json|jsonl|sh|ps1|txt|ya?ml|toml|js|cjs|mjs|ts|cts|mts|tsx|css|html|sql|svg|png|jpe?g|gif|webp|ico|avif|pdf|woff2?|ttf|otf|mp4|webm|zip)\b")  # cjs/mjs/cts/mts: P68; binary files: P72
+FILE_NAME_RE = re.compile(r"[\w.*/-]*[\w*]\.(?:py|md|json|jsonl|sh|ps1|txt|ya?ml|toml|js|cjs|mjs|ts|cts|mts|tsx|css|html|sql|svg|png|jpe?g|gif|webp|ico|avif|pdf|woff2?|ttf|otf|mp4|webm|zip|java|kts?|gradle|xml|swift|plist|pbxproj|xcconfig|entitlements|properties|pro)\b")  # cjs/mjs/cts/mts: P68; binary files: P72; native mobile files: P231
 
 
 def unparen(s: str) -> str:
