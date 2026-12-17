@@ -4133,7 +4133,7 @@ def ensure(project, state_dir, opening=False):
         subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          cwd=state_dir, close_fds=True, env=hub_env("open" if opening else "auto"), **kw)
     except OSError as e:
-        ensure_log(state_dir, "failed", "%s: %s" % (why, type(e).__name__))
+        ensure_log(state_dir, "failed", "%s: %s" % (why, type(e).__name__), once=True)  # P235: the same failure logs once
         raise
     if kind:
         ensure_log(state_dir, kind, why, once=kind == "failed")  # P234
@@ -4531,6 +4531,17 @@ def ensure_selftest(tmp):
         except PermissionError:
             pass
         assert lines()[-1].split(" ", 2)[1] == "failed" and "PermissionError" in lines()[-1] and "secret" not in lines()[-1]
+        # the same failed start on the next minutes: still raised each time, logged once (P235)
+        n = len(lines())
+        for _ in range(2):
+            try:
+                run(None, popfail=True)
+                raise AssertionError("a failed start must still raise")
+            except PermissionError:
+                pass
+        assert len(lines()) == n, "a Popen failing again with the same text must not log again: %d lines" % (len(lines()) - n)
+        seen["popfail"] = False
+        assert run(None) == (1, []) and len(lines()) == n + 1 and lines()[-1].split(" ", 2)[1] == "start"
         # the log: one line each, cut at 100 characters, secret shapes hidden, only the last 200 kept
         os.remove(log)
         key = "sk-" + "a1B2c3D4" * 4
