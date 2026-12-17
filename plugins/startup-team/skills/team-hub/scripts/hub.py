@@ -4193,12 +4193,50 @@ def ensure_task_xml(project, state_dir, python, script, user):
 """ % (u, u, escape(py), escape(args))
 
 
+def iso_seconds(d):
+    """Seconds of an ISO 8601 duration such as PT1M or PT30S, or None."""
+    m = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", d or "")
+    return None if not m or not any(m.groups()) else sum(int(x or 0) * k for x, k in zip(m.groups(), (86400, 3600, 60, 1)))
+
+
+def task_state(tn, script):
+    """Read only (P235): `missing`, `ok`, `different: <fixed words>` or `unknown`, from `schtasks /Query /XML`.
+    ok: the task runs `<script> ensure` and repeats every minute or faster. Returns only that word, never text of the task."""
+    import xml.etree.ElementTree as ET
+    try:
+        q = subprocess.run(["schtasks", "/Query", "/TN", tn, "/XML"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if q.returncode != 0:
+        return "missing"  # as `install` reads it: any failed query is "no task there"
+    try:
+        x = q.stdout.lstrip("\ufeff \r\n")
+        root = ET.fromstring(x.split("?>", 1)[1] if x.startswith("<?xml") else x)
+    except (ET.ParseError, IndexError):
+        return "unknown"
+    got = lambda tag: [(e.text or "").strip() for e in root.iter() if e.tag.rsplit("}", 1)[-1] == tag]
+    cmd = " ".join(got("Command") + got("Arguments"))
+    if not re.search(re.escape(os.path.normcase(script)) + r'"?\s+ensure(\s|$)', os.path.normcase(cmd)):
+        return "different: points elsewhere"
+    secs = [iso_seconds(i) for i in got("Interval")]
+    if None in secs:
+        return "unknown"
+    if not secs or min(secs) > 60:
+        return "different: repeat longer"
+    return "different: disabled" if "false" in [e.lower() for e in got("Enabled")] else "ok"
+
+
 def ensure_task(action, project, state_dir, name=None, replace=False, script=None):
     """`show` prints what `install` would register and changes nothing; `install` registers the task, and replaces a task
-    of the same name only with replace (P234). script: the hub.py the task runs (default: the marketplace copy)."""
+    of the same name only with replace (P234). `status` only reads (P235): exit 0 ok, 1 missing or different, 2 unknown.
+    script: the hub.py the task runs (default: the marketplace copy)."""
     if not WIN:
         print("ensure-task is for Windows only: nothing done.")
         return 0
+    if action == "status":
+        got = task_state(task_name(name), script or marketplace_hub())
+        print(got)
+        return 0 if got == "ok" else 2 if got == "unknown" else 1
     user = "%s\\%s" % (os.environ.get("USERDOMAIN") or os.environ.get("COMPUTERNAME") or ".", os.environ.get("USERNAME") or "")
     py, script, tn = pythonw_of(sys.executable), script or marketplace_hub(), task_name(name)
     xml = ensure_task_xml(os.path.abspath(project), os.path.abspath(state_dir), py, script, user)
@@ -4650,6 +4688,75 @@ def exit_selftest(tmp):
         os.environ.pop("TEAM_HUB_START", None)
 
 
+def task_selftest(tmp):
+    """`ensure-task status` with schtasks faked: it reads, prints one fixed word and exits 0, 1 or 2 (P235)."""
+    import contextlib
+    pj, sd, script = os.path.join(tmp, "st proj"), os.path.join(tmp, "st", "state"), "C:\\x y\\hub.py"
+    good = ensure_task_xml(pj, sd, "C:\\Py\\pythonw.exe", script, "DOM\\a")
+    calls, seen = [], {}
+
+    def fake_run(cmd, **kw):
+        calls.append((cmd, kw))
+        if seen.get("raise"):
+            raise seen["raise"]
+        return subprocess.CompletedProcess(cmd, *seen["q"][:1], seen["q"][1], "")
+
+    def status(xml=None, rc=0, **over):
+        del calls[:]
+        seen.update({"q": (rc, xml), "raise": None}, **over)
+        out, code = io.StringIO(), None
+        with contextlib.redirect_stdout(out):
+            code = ensure_task("status", pj, sd, script=script)
+        return out.getvalue().strip(), code
+
+    def edit(old, new):
+        assert old in good, old
+        return good.replace(old, new)
+    real_run, real_win = subprocess.run, WIN
+    subprocess.run = fake_run
+    try:
+        globals()["WIN"] = True
+        assert status(good) == ("ok", 0), status(good)
+        assert len(calls) == 1 and calls[0][0] == ["schtasks", "/Query", "/TN", "startup-team-hub-ensure", "/XML"], calls
+        assert calls[0][1].get("timeout") == 30 and not calls[0][1].get("shell"), calls[0][1]
+        assert status(edit("PT1M", "PT30S")) == ("ok", 0) and status(edit("PT1M", "PT60S")) == ("ok", 0)
+        assert status(good.split("?>", 1)[1]) == ("ok", 0), "the XML without its declaration"
+        for xml, want in ((edit(script, "C:\\other\\hub.py"), "different: points elsewhere"),
+                          (edit(script, script + ".bak"), "different: points elsewhere"),
+                          (edit(" ensure ", " show "), "different: points elsewhere"),
+                          (edit("PT1M", "PT5M"), "different: repeat longer"),
+                          (edit("PT1M", "PT1H"), "different: repeat longer"),
+                          (re.sub(r"<Repetition>.*?</Repetition>", "", good), "different: repeat longer"),
+                          (edit("    <Enabled>true</Enabled>\n  </Settings>", "    <Enabled>false</Enabled>\n  </Settings>"),
+                           "different: disabled")):
+            assert status(xml) == (want, 1), (status(xml), want)
+        assert status("ERROR: The system cannot find the file specified.", rc=1) == ("missing", 1)
+        for bad in ("", "no xml at all", "<Task><Actions>", edit("PT1M", "every minute")):
+            assert status(bad) == ("unknown", 2), (bad, status(bad))
+        for e in (subprocess.TimeoutExpired("schtasks", 30), FileNotFoundError("schtasks")):
+            assert status(good, **{"raise": e}) == ("unknown", 2), e
+        # through the command line: the new choice is accepted
+        seen.update({"q": (1, "ERROR: no task"), "raise": None})
+        old_argv = sys.argv
+        sys.argv = ["hub.py", "ensure-task", "status", "--project", pj, "--state-dir", sd, "--name", "Other Name"]
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                main()
+            raise AssertionError("main must exit")
+        except SystemExit as e:
+            assert (e.code, out.getvalue().strip()) == (1, "missing"), (e.code, out.getvalue())
+        finally:
+            sys.argv = old_argv
+        assert calls[-1][0][3] == "Other Name", calls[-1]
+        # not Windows: nothing is asked
+        globals()["WIN"] = False
+        del calls[:]
+        assert status(good) == ("ensure-task is for Windows only: nothing done.", 0) and calls == []
+    finally:
+        subprocess.run, globals()["WIN"] = real_run, real_win
+
+
 def run_selftest():
     ach ="access-" + "control"
     with tempfile.TemporaryDirectory() as tmp:
@@ -4657,6 +4764,7 @@ def run_selftest():
         done_selftest(tmp)
         ensure_selftest(tmp)
         exit_selftest(tmp)
+        task_selftest(tmp)
         proj = os.path.join(tmp, "proj")
         other = os.path.join(tmp, "other")
         state_dir = os.path.join(tmp, "state")
@@ -9138,7 +9246,7 @@ def main():
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p = sub.add_parser("ensure-task")
-    p.add_argument("action", choices=("show", "install"))
+    p.add_argument("action", choices=("show", "install", "status"))
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p.add_argument("--name")
