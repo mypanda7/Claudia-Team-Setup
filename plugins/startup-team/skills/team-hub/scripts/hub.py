@@ -3732,6 +3732,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def refuse(self, code):
         self.out(code, REFUSE[code].encode())
 
+    def from_browser(self):
+        """True when the request carries Origin or Sec-Fetch-Site: only a browser sends them, and the routes that only
+        sessions and `open` use never come from one, since a page that signed in holds the hub key (P250)."""
+        return self.headers.get("Sec-Fetch-Site") is not None or self.headers.get("Origin") is not None
+
     def js(self, code, obj):
         self.out(code, json.dumps(obj, ensure_ascii=True, separators=(",", ":")).encode("ascii"), "application/json")
 
@@ -3779,7 +3784,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if path == "/api/chat/pair-code":  # asked by `open`, which proves the key instead of sending it
                 # only a client that is no browser: a page that signed in as a remembered browser must not make a link (P241)
-                if self.headers.get("Sec-Fetch-Site") is not None or self.headers.get("Origin") is not None:
+                if self.from_browser():
                     return self.refuse(403)
                 if not (HEX32.fullmatch(nonce) and hmac.compare_digest(given, proof(hub.key, "o", port, nonce).encode("utf-8"))):
                     return self.refuse(403)
@@ -3872,9 +3877,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.js(code, dict(body, key=hub.key) if code == 200 else body)
 
     def session(self, hub, path, nonce, given):
-        """/api/chat/wait, /api/chat/reply, /api/chat/ask, /api/board/note and /api/window/claim."""
+        """/api/chat/wait, /api/chat/reply, /api/chat/ask, /api/board/note, /api/window/claim and /api/chat/preview.
+        Sessions only: a request with browser headers is refused before its body is read (P250)."""
         port, raw = self.server.server_address[1], b""
-        if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none") or not HEX32.fullmatch(nonce):
+        if self.from_browser() or not HEX32.fullmatch(nonce):
             return self.refuse(403)
         if path != "/api/chat/wait":
             raw = self.read_body(REPLY_MAXBODY if path == "/api/chat/reply" else CHAT_MAXBODY)
@@ -5833,6 +5839,7 @@ def run_selftest():
             preview_selftest(hub, port, req, proj, tmp)
             rooms_selftest(hub, port, req, proj, tmp)
             hub.ui = os.path.join(tmp, "q-ui")  # question_selftest's built page: `ask` needs one (P202)
+            browser_selftest(hub, port, req, tmp)
             note_selftest(hub, port, req, proj, tmp)
             kc2_selftest(hub, port, req, proj, tmp)
             secret_selftest(proj, tmp)
@@ -8979,6 +8986,67 @@ def secret_selftest(proj, tmp):
         globals()["CHECK_MAX"] = was
     assert hide_secrets("x") == "x" and not os.path.exists(nowhere)
     assert hide_secrets(REPLY_NOTE) == REPLY_NOTE == reply_text(REPLY_NOTE), "the fixed note would not be shown as written"
+
+
+def browser_selftest(hub, port, req, tmp):
+    """The routes only sessions call refuse a request that carries Origin or Sec-Fetch-Site, before its body is read and
+    before any change; the same request without them is served (P250)."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    lead = uid(2)
+    pj = os.path.join(tmp, "bs")
+    folder = os.path.join(pj, ".handoff", "20260101-000000-tl")
+    log = os.path.join(folder, "card-updates.md")
+    for path, data in ((os.path.join(folder, "tasks.md"), "| # | Piece | Stage |\n|---|---|---|\n| 1 | one | queued |\n"),
+                       (os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"), "Turn folder: .handoff/20260101-000000-tl/\n"),
+                       (os.path.join(pj, ".handoff", "team-sessions.json"), json.dumps({"tech-lead": {"id": lead, "title": "Lead"}}))):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data.encode("utf-8"))
+    was = hub.project, hub.fetch, hub.chat, hub.hold, hub.tick
+    hub.project, hub.chat, hub.notes = pj, ChatStore(), collections.deque()
+    hub.fetch, hub.hold, hub.tick = (lambda: [{"kind": "interactive", "cwd": pj, "sessionId": "s-lead", "status": "idle"}]), 0.05, 0.01
+    ident = {"sid": "s-lead", "host": lead}
+    labels = {"/api/chat/ask": "a", "/api/board/note": "n", "/api/window/claim": "i", "/api/chat/preview": "v"}
+    # route -> (what the session sends, the answer it gets)
+    routes = {"/api/chat/wait": (None, (200, {"run": hub.run, "message": None})),
+              "/api/chat/reply": (dict(ident, text="unasked"), (409, {"error": "not_awaited"})),
+              "/api/chat/ask": (dict(ident, text="Ship it?"), None),
+              "/api/board/note": (dict(ident, n="1", text="built"), (200, {})),
+              "/api/window/claim": ({}, (200, {"open": True})),
+              "/api/chat/preview": (dict(ident, name="Demo", url="http://localhost:5173/a"), None)}
+
+    def call(path, op, extra=None):
+        n = secrets.token_hex(16)
+        if op is None:  # wait
+            w = secrets.token_hex(16)
+            hd = {"X-Hub-Session": "s-lead", "X-Hub-Host": lead, "X-Hub-Waiter": w, "X-Hub-Nonce": n,
+                  "X-Hub-Proof": proof(hub.key, "w", port, "|".join((n, lead, "s-lead", w)))}
+            c, d, _ = req("GET", path, dict(hd, **(extra or {})))
+            return c, json.loads(d) if d[:1] == b"{" else d
+        body = json.dumps(op).encode("ascii")
+        signed = n + "|" + hashlib.sha256(body).hexdigest()
+        want = proof(hub.key, "y", port, signed) if path == "/api/chat/reply" else proof(hub.key, labels[path], port, "POST|%s|%s" % (path, signed))
+        c, d, _ = req("POST", path, dict({"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": want}, **(extra or {})), body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def state():  # everything a session route could change
+        log_text = open(log, "rb").read() if os.path.exists(log) else b""
+        return repr((hub.chat.view(None)[1], log_text, list(hub.notes), hub.chat.opened_at, hub.chat.auto_opens, hub.chat.previews, hub.chat.waiters))
+
+    try:
+        for path, (op, answer) in routes.items():
+            before = state()
+            # a page that signed in: its own Origin, or Sec-Fetch-Site alone (the CLI and the hooks send neither)
+            for extra in ({"Origin": "http://127.0.0.1:%d" % port}, {"Origin": "http://evil.test"},
+                          {"Sec-Fetch-Site": "same-origin"}, {"Sec-Fetch-Site": "cross-site"},
+                          {"Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"}):
+                assert call(path, op, extra) == (403, b"forbidden"), (path, extra)
+                assert state() == before, ("a refused session request changed something", path, extra)
+            c, d = call(path, op)  # the same request with neither header is served as before, and (for the four that write) it does change state
+            assert (c, d) == answer if answer else c == 200, (path, c, d)
+            assert state() != before or path in ("/api/chat/wait", "/api/chat/reply"), ("the served request changed nothing", path)
+    finally:
+        hub.project, hub.fetch, hub.chat, hub.hold, hub.tick = was
 
 
 def note_selftest(hub, port, req, proj, tmp):
