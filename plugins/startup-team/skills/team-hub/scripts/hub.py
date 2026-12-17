@@ -2946,9 +2946,11 @@ class ChatStore:
             if device is not None and not (self.devices and self.devices.remove(device)):
                 return 422, {"error": "unknown_device"}
             self.owner_at = self.clock()
-            for i in [pid] if device is None else [i for i, p in self.pairs.items() if p.get("device") == device]:
+            gone = [pid] if device is None else [i for i, p in self.pairs.items() if p.get("device") == device]
+            for i in gone:
                 self.pairs[i]["revoked"] = True
-                self.pairs[i]["freed"] = device is not None  # a removed browser's windows give their slots back at once (P251)
+                if device is not None:
+                    self.pairs[i]["freed"] = True  # a removed browser's windows give their slots back at once; a window revoked again never takes its slot back (P251, P254)
                 for conv in self.convs.values():  # what a revoked window queued is never delivered
                     for m in conv:
                         if m["state"] == "queued" and self.meta[m["id"]][1] == i:
@@ -2958,6 +2960,9 @@ class ChatStore:
                     if self.meta[owed[1]][1] == i:
                         del self.awaiting[row]
             self._sweep()
+            for i in gone:
+                if self.pairs[i].get("via") == "device":
+                    del self.pairs[i]  # a revoked sign-in leaves no row: the sweep above has used it, and the next request is an unknown window's (P254)
             return 200, {"pairings": self._pairings(me)}
 
     def send(self, row, text, valid_keys, pair=None, files=None, q=None, cid=None, press=False, quote=None, card=None):
@@ -7526,9 +7531,9 @@ def device_selftest(hub, port, req, proj, tmp):
         now[0] += LEASE + 1
         held = [login(*a, lap=False) for _ in range(5)]
         assert [x[0] for x in held] == [200] * 5 and sum(v.get("via") == "device" for v in hub.chat.pairs.values()) == 5
-        c3 = made(link(lap=False))  # the CLI's link
+        c3 = made(link(lap=False))  # the CLI's link (P254)
         assert not hub.chat.devices.fresh(a[0]) and link(*a, lap=False)["pair"] and hub.chat.devices.fresh(a[0]), "the confirming link"
-        # negative: b holds two windows, a fills the rest of the pool; one more is a 409, takes nothing and leaves the link slots alone
+        # negative: b holds two windows, a fills the rest of the pool; one more is a 409, takes nothing and leaves the link slots alone (P254)
         mine = [login(*b, lap=False) for _ in range(2)]
         for _ in range(DEVWIN - 7):
             assert login(*a, lap=False)[0] == 200
@@ -7536,7 +7541,7 @@ def device_selftest(hub, port, req, proj, tmp):
         c, d, h, n = login(*b, lap=False)
         assert c == 409 and b"key" not in d and len(hub.chat.pairs) == before and hub.chat._slots() == slots, "the sign-in past its pool"
         assert code()[0] == 200 and link(*c3, lap=False)["pair"], "a full sign-in pool refused a link"
-        # negative: links fill the five slots, then removing browser a gives back its windows' slots and leaves b's alone
+        # negative: links fill the five slots, then removing browser a gives back its windows' slots and leaves b's alone (P254)
         while hub.chat._slots() < MAXPAIR:
             assert link(*a, lap=False)["pair"]
         assert code()[0] == 409 and login(*b, lap=False)[0] == 409, "full pools answered"
@@ -7544,7 +7549,7 @@ def device_selftest(hub, port, req, proj, tmp):
         assert hub.chat._slots() == 2 and code()[0] == 200 and link(*b, lap=False)["pair"], "a removed browser kept its slots"
         assert [signs(json.loads(x[1])) for x in mine] == [200] * 2 and login(*b, lap=False)[0] == 200, "another browser's windows lost theirs"
         assert login(*a, lap=False)[0] == 403, "the removed browser signed in"
-        # negative: five revokes in a run use no slot
+        # negative: five revokes in a run use no slot (P254)
         hub.chat = ChatStore(lambda: now[0])
         hub.chat.devices = load(os.path.join(sd, "revoke-devices.json"))
         a = made(link())
@@ -7556,6 +7561,29 @@ def device_selftest(hub, port, req, proj, tmp):
         for _ in range(MAXPAIR):
             assert link(*a, lap=False)["pair"], "a revoke blocked a link"
         assert code()[0] == 409
+        # (P254) a revoked sign-in leaves no row. Positive: 200 rounds of sign-in then revoke keep the rows to the live windows
+        hub.chat = ChatStore(lambda: now[0])
+        hub.chat.devices = load(os.path.join(sd, "rows-devices.json"))
+        a = made(link())
+        now[0] += LEASE + 1
+        live, dead = json.loads(login(*a, lap=False)[1]), None
+        for _ in range(200):
+            dead = json.loads(login(*a, lap=False)[1])
+            assert hub.chat.revoke(dead["pair"], live["pair"])[0] == 200
+        rows = hub.chat.windows(live["pair"])[1]["pairings"]["list"]
+        assert len(hub.chat.pairs) == 2 and [x["revoked"] for x in rows] == [False, False], "revoked sign-ins piled up: %d rows" % len(hub.chat.pairs)
+        assert signs(dead) == 403 and hub.chat.revoke(dead["pair"], live["pair"]) == (422, {"error": "unknown_pair"}), "a deleted window"
+        assert signs(live) == 200 and login(*a, lap=False)[0] == 200, "a live window was touched"
+        # negative: a window revoked a second time changes no slot count (a freed one does not take its slot back) (P254)
+        hub.chat = ChatStore(lambda: now[0])
+        hub.chat.devices = load(os.path.join(sd, "twice-devices.json"))
+        a, b = made(link()), made(link())
+        w = [link(*a, lap=False)["pair"] for _ in range(2)] + [link(*b, lap=False)["pair"]]
+        assert hub.chat.revoke(w[2], None)[0] == 200 and hub.chat.revoke(w[0], None, a[0])[0] == 200
+        slots = hub.chat._slots()
+        for i in (0, 2):
+            assert hub.chat.revoke(w[i], None)[0] == 200 and hub.chat._slots() == slots, "a second revoke changed the slots"
+        assert hub.chat.pairs[w[0]]["freed"] is True, "a second revoke took a freed window's slot back"
     finally:
         hub.chat = was
 
@@ -7748,7 +7776,7 @@ def device_push_selftest(hub, port, req, proj, tmp):
             p1 = link()
             dev, sec = p1["device"], bytes.fromhex(p1["secret"])
             link(dev, sec, cd=opened(auto))
-            assert bool(hub.chat.devices.fresh(dev)) == (not auto), "`open%s` and a remembered browser: confirmed=%s (P253)" % (" --auto" if auto else "", not auto)
+            assert bool(hub.chat.devices.fresh(dev)) == (not auto), "`open%s` and a remembered browser: confirmed=%s (P253)" % (" --auto" if auto else "", bool(hub.chat.devices.fresh(dev)))
         # (P246) no proof: a new browser is made, unconfirmed
         fresh()
         q = link(auto=True)

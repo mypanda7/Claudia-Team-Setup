@@ -63,6 +63,6 @@ The hub also writes a devices file (remembered browsers: secret, made, last used
 When `hub.py open` prints "Claudia does not restart itself after a crash yet. To fix that, ask the owner, then run:
 hub.py ensure-task install", no logon task keeps the hub running (P235). The session then asks the owner ONE question
 through Team Hub, with numbered options and 1 = yes, before it runs `ensure-task install` (P235). `install` needs the
-owner's yes each time, and `open` never installs or asks by itself (P235). A hand-made task that already exists is left
+owner's yes each time, and `open` never installs or asks by itself (P235). A session's own reopen uses `hub.py open --auto`: it never confirms a remembered browser, only a link the owner opens himself does (P254). A hand-made task that already exists is left
 alone, and `--replace` is used only on the owner's word (P235). `ensure-task status` only reads: it prints `missing`,
 `ok`, `different: <reason>` or `unknown`, and `open` prints its line at most once a day when the marker file can be written (P235, P237).
