@@ -3906,13 +3906,14 @@ def serve(project, claude, state_dir):
         exit_log(state_dir, "stopped")
         raise
     except Exception as e:
-        exit_log(state_dir, "crashed: " + type(e).__name__)  # the type name only, never the message
+        exit_log(state_dir, "crashed: " + type(e).__name__)  # the type name only, never the message (P237)
         raise
     exit_log(state_dir, why)
 
 
 def serve_run(project, claude, state_dir):
-    """Returns why it ended: a fixed word (P235)."""
+    """Returns why it ended: a fixed word (P235). "lost the lock": another serve holds the lock, as a healthy hub already
+    serving does; "port busy": this serve holds the lock and something else holds the port (P237)."""
     how = os.environ.pop("TEAM_HUB_START", "")  # "auto": by `ensure`; "open": by `open`, which opens the window itself
     project = os.path.abspath(project)
     st = load_state(state_dir, project)
@@ -4030,13 +4031,19 @@ def ensure_last(state_dir):
         return ""
 
 
+# one condition, two texts (`ensure` sees the busy port, a declined `serve` says so): the log keeps one line for both (P237)
+PORT_HELD = ("exit port busy", "failed a listener holds the port but gave no valid hub answer")
+
+
 def ensure_log(state_dir, kind, reason, once=False):
     """One line per start, restart or failed start, in a file beside the state folder; the last ENSURE_LOG_KEEP lines stay.
     Reasons are fixed words, version numbers and exception type names, never a key or message text.
-    once: nothing is written when the last line already says the same (a refused stop logs once, not every minute, P234)."""
+    once: nothing is written when the last line already says the same, or says the same condition in the other PORT_HELD
+    text (a refused stop logs once, not every minute, P234)."""
     path = os.path.abspath(state_dir) + "-ensure.log"
     reason = " ".join(SECRET_LIKE.sub("[hidden]", str(reason)).split())[:100]
-    if once and ensure_last(state_dir) == "%s %s" % (kind, reason):
+    last, new = ensure_last(state_dir), "%s %s" % (kind, reason)
+    if once and (last == new or (last in PORT_HELD and new in PORT_HELD)):
         return
     line = "%s %s %s\n" % (utc(), kind, reason)
     try:
@@ -4256,7 +4263,7 @@ def ensure_task_xml(project, state_dir, python, script, user):
 
 
 def iso_seconds(d):
-    """Seconds of an ISO 8601 duration such as PT1M or PT30S, or None."""
+    """Seconds of an ISO 8601 duration such as PT1M or PT30S, or None (P237)."""
     m = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", d or "")
     return None if not m or not any(m.groups()) else sum(int(x or 0) * k for x, k in zip(m.groups(), (86400, 3600, 60, 1)))
 
@@ -4270,7 +4277,7 @@ def task_state(tn, script):
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     if q.returncode != 0:
-        return "missing"  # as `install` reads it: any failed query is "no task there"
+        return "missing"  # as `install` reads it: any failed query is "no task there" (P237)
     try:
         x = q.stdout.lstrip("\ufeff \r\n")
         root = ET.fromstring(x.split("?>", 1)[1] if x.startswith("<?xml") else x)
@@ -4526,7 +4533,7 @@ def ensure_selftest(tmp):
     v = "9.9.9"
     here = os.path.normcase(os.path.abspath(sd))
     ours = '"C:\\py\\pythonw.exe" "C:\\x\\hub.py" serve --project "%s" --state-dir "%s"' % (os.path.abspath(pj), os.path.abspath(sd))
-    seen = {"hub": None, "cmd": ours, "installed": v, "pop": [], "kill": [], "popfail": False, "busy": False}
+    seen = {"hub": None, "cmd": ours, "installed": v, "pop": [], "kill": [], "popfail": False, "busy": False, "serve": False}
 
     def fake_health(port, key, project):
         return seen["hub"]
@@ -4539,6 +4546,8 @@ def ensure_selftest(tmp):
         if seen["popfail"]:
             raise PermissionError("secret-text-that-must-not-be-logged")
         seen["pop"].append(cmd)
+        if seen["serve"]:
+            exit_log(sd, "port busy")  # the new serve declines at once and writes its line
 
     names = ("health", "process_cmdline", "installed", "VERSION", "port_busy")
     real = {n: globals()[n] for n in names}
@@ -4548,7 +4557,7 @@ def ensure_selftest(tmp):
     os.kill, subprocess.Popen = fake_kill, fake_popen
 
     def run(hub, **over):
-        seen.update(dict(hub=hub, pop=[], kill=[], cmd=ours, installed=v, popfail=False, busy=False), **over)
+        seen.update(dict(hub=hub, pop=[], kill=[], cmd=ours, installed=v, popfail=False, busy=False, serve=False), **over)
         write_state(state_file(sd, pj), dict(load_state(sd, pj), pid=over.get("pid", 4242)))
         ensure(pj, sd)
         return len(seen["pop"]), list(seen["kill"])
@@ -4653,6 +4662,17 @@ def ensure_selftest(tmp):
         assert open(hung, encoding="utf-8").read().split() == ["4242", "1"] and not [
             n for n in os.listdir(os.path.dirname(hung)) if n.endswith(".tmp")], os.listdir(os.path.dirname(hung))
         hung_clear(sd)
+        # a listener holds the port and no hub answers: `ensure` and the declined `serve` say it once between them, in either order (P237)
+        for late in (False, True):
+            if os.path.exists(log):
+                os.remove(log)
+            for _ in range(4):
+                run(None, busy=True, pid=None, serve=not late)
+                if late:
+                    exit_log(sd, "port busy")  # the serve's line after ensure's
+            assert len(lines()) == 1, (late, lines())
+        exit_log(sd, "stopped")
+        assert len(lines()) == 2, "a different exit text still logs"
         # the log: one line each, cut at 100 characters, secret shapes hidden, only the last 200 kept
         os.remove(log)
         key = "sk-" + "a1B2c3D4" * 4
@@ -4797,23 +4817,23 @@ def exit_selftest(tmp):
                      installed=fake_installed, VERSION=v, Hub=FakeHub)
     time.monotonic, time.sleep = tick, lambda s: None
     try:
-        # each way out writes its own line, and serve itself ends or raises as before
+        # each way out writes its own line, and serve itself ends or raises as before (P237)
         assert go(lock=False, hub={"version": v}) is None and lines() == ["exit lost the lock"], lines()
         assert go(lock=False, hub={"version": v}) is None and lines() == ["exit lost the lock"], "the same exit twice must log once"
         assert go(bind=True, hub={"version": v}, how="") is None and lines()[-1] == "exit port busy", lines()
-        assert go(bind=True) is None and lines()[-1] == "exit port busy" and len(lines()) == 2, lines()  # automatic start, no hub
+        assert go(bind=True) is None and lines()[-1] == "exit port busy" and len(lines()) == 2, lines()  # automatic start, no hub (P237)
         assert go(installed="9.9.8") is None and lines()[-1] == "exit version changed", lines()
-        assert go() is None and lines()[-1] == "exit stopped", lines()  # the idle end, after serving
+        assert go() is None and lines()[-1] == "exit stopped", lines()  # the idle end, after serving (P237)
         assert go(serving=KeyboardInterrupt()) is KeyboardInterrupt and lines()[-1] == "exit stopped" and len(lines()) == 4, lines()
         assert go(serving=SystemExit(0)) is SystemExit and len(lines()) == 4, "the same exit twice must log once"
-        # a crash logs the exception type only, then raises it again
+        # a crash logs the exception type only, then raises it again (P237)
         assert go(installed=None) is RuntimeError and lines()[-1] == "exit crashed: RuntimeError", lines()
         assert go(serving=ValueError("secret-text-that-must-not-be-logged")) is ValueError and lines()[-1] == "exit crashed: ValueError", lines()
         assert not any("secret" in l for l in lines()), lines()
-        # a key shape in a reason is hidden
+        # a key shape in a reason is hidden (P237)
         exit_log(sd, "crashed: sk-" + "a1B2c3D4" * 4)
         assert lines()[-1] == "exit crashed: [hidden]", lines()[-1]
-        # a log that cannot be written never raises, nor does a failing helper
+        # a log that cannot be written never raises, nor does a failing helper (P237)
         os.remove(log)
         os.makedirs(log)
         assert go(lock=False, hub={"version": v}) is None and os.path.isdir(log)
@@ -4877,7 +4897,7 @@ def task_selftest(tmp):
             assert status(bad) == ("unknown", 2), (bad, status(bad))
         for e in (subprocess.TimeoutExpired("schtasks", 30), FileNotFoundError("schtasks")):
             assert status(good, **{"raise": e}) == ("unknown", 2), e
-        # through the command line: the new choice is accepted
+        # through the command line: the new choice is accepted (P237)
         seen.update({"q": (1, "ERROR: no task"), "raise": None})
         old_argv = sys.argv
         sys.argv = ["hub.py", "ensure-task", "status", "--project", pj, "--state-dir", sd, "--name", "Other Name"]
@@ -4891,7 +4911,7 @@ def task_selftest(tmp):
         finally:
             sys.argv = old_argv
         assert calls[-1][0][3] == "Other Name", calls[-1]
-        # not Windows: nothing is asked
+        # not Windows: nothing is asked (P237)
         globals()["WIN"] = False
         del calls[:]
         assert status(good) == ("ensure-task is for Windows only: nothing done.", 0) and calls == []
@@ -4922,7 +4942,7 @@ def task_selftest(tmp):
             os.utime(marker, (time.time() - 90000, time.time() - 90000))
             assert opened("ERROR", 1) == ([hint], 1), "the hint did not come back after a day"
             os.remove(marker)
-            os.makedirs(marker)  # a marker that cannot be written: the line still prints and nothing raises
+            os.makedirs(marker)  # a marker that cannot be written: the line still prints and nothing raises (P237)
             os.utime(marker, (time.time() - 90000, time.time() - 90000))
             assert opened("ERROR", 1) == ([hint], 1)
             os.rmdir(marker)

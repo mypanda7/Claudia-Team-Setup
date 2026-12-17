@@ -57,4 +57,4 @@ hub.py ensure-task install", no logon task keeps the hub running (P235). The ses
 through Team Hub, with numbered options and 1 = yes, before it runs `ensure-task install` (P235). `install` needs the
 owner's yes each time, and `open` never installs or asks by itself (P235). A hand-made task that already exists is left
 alone, and `--replace` is used only on the owner's word (P235). `ensure-task status` only reads: it prints `missing`,
-`ok`, `different: <reason>` or `unknown`, and `open` prints its line at most once a day (P235).
+`ok`, `different: <reason>` or `unknown`, and `open` prints its line at most once a day when the marker file can be written (P235, P237).
