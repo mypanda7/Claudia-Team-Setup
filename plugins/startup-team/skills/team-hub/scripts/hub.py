@@ -4657,7 +4657,8 @@ def task_hint(state_dir):
         pass
 
 
-def open_hub(project, state_dir, wait=10):
+def open_hub(project, state_dir, wait=10, auto=False):
+    """auto: an agent's reopen; its link never confirms a remembered browser, only one the owner opens does (P253)."""
     if not has_team(project):
         print("No team here yet: run /startup-team:start-team first.")
         return
@@ -4671,7 +4672,7 @@ def open_hub(project, state_dir, wait=10):
             print("Claudia did not start in time. Try again in a moment.")
             return
         time.sleep(0.25)
-    show(st["port"], st["key"])
+    show(st["port"], st["key"], auto)
     print("Claudia is open in your browser: http://127.0.0.1:%d/" % st["port"])
     task_hint(state_dir)
 
@@ -6899,6 +6900,30 @@ def chat_selftest(hub, port, req, proj, tmp):
     code = urls[0].split("&p=")[1]
     assert not hub.chat.autos, "`open` asked for an automatic link (P246)"
     assert code not in said and hub.key not in said and pair(code)[0] == 200
+    # (P253) `open --auto` asks for an automatic code and the page link is made from it; the flag is read by the command line, a plain `open` and an unknown flag as before
+    globals()["ensure"], webbrowser.open, sys.stdout = (lambda *a: None), urls.append, io.StringIO()
+    try:
+        open_hub(proj, osd, wait=2, auto=True)
+    finally:
+        globals()["ensure"], webbrowser.open, sys.stdout = real_ensure, real_open, real_out
+    code = urls.pop().split("&p=")[1]
+    assert hub.chat.autos == {code}, "`open --auto` asked for a confirming link (P253)"
+    asked, real_hub, real_argv, real_err = [], globals()["open_hub"], sys.argv, sys.stderr
+    globals()["open_hub"] = lambda *a, **kw: asked.append(kw.get("auto"))
+    try:
+        for argv in (["open", "--auto"], ["open"]):
+            sys.argv = ["hub.py"] + argv + ["--project", proj, "--state-dir", osd]
+            main()
+        sys.argv, sys.stderr = ["hub.py", "open", "--bogus", "--project", proj, "--state-dir", osd], io.StringIO()
+        try:
+            main()
+            refused = False
+        except SystemExit as e:
+            refused = e.code == 2
+    finally:
+        globals()["open_hub"], sys.argv, sys.stderr = real_hub, real_argv, real_err
+    assert asked == [True, False], "the command line did not pass --auto on, or passed it to a plain `open` (P253): %r" % asked
+    assert refused, "`open --bogus` was not refused (P253)"
 
     # every slot used: `open` says so in the address, so that window warns too (PW1)
     hub.chat.pairs = {str(i): {"revoked": False, "closed": False, "seen": hub.chat.clock()} for i in range(MAXPAIR)}
@@ -7611,12 +7636,14 @@ def device_push_selftest(hub, port, req, proj, tmp):
         hub.chat.devices = Devices(os.path.join(sd, "devices%d.json" % runs[0]), lambda: wall[0])
         return hub.chat.devices
 
-    def link(dev=None, dkey=None, auto=False):  # (P243) the link `open` makes, or one the hub opens itself (P246), spent in a browser: with its device's proof, or with none
-        n = secrets.token_hex(16)
-        c, d, _ = req("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}),
-                      b'{"auto":true}' if auto else b"{}")
-        assert c == 200, "pair code: %d" % c
-        cd, hd = json.loads(d)["code"], dict(J, **{"Test-Signer": hub.key})
+    def link(dev=None, dkey=None, auto=False, cd=None):  # (P243) the link `open` makes, or one the hub opens itself (P246), spent in a browser: with its device's proof, or with none
+        if cd is None:
+            n = secrets.token_hex(16)
+            c, d, _ = req("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}),
+                          b'{"auto":true}' if auto else b"{}")
+            assert c == 200, "pair code: %d" % c
+            cd = json.loads(d)["code"]
+        hd = dict(J, **{"Test-Signer": hub.key})
         if dev:
             hd.update({"X-Hub-Device": dev, "X-Hub-Device-Proof": mac(dkey, "team-hub|d|%d|pair|%s|%s" % (port, cd, dev))})
         c, d, _ = req("POST", "/api/chat/pair", hd, json.dumps({"code": cd}).encode())
@@ -7706,6 +7733,22 @@ def device_push_selftest(hub, port, req, proj, tmp):
         assert c == 200 and push(p2) == (403, {"error": "confirm"}), "a browser an automatic link met pushed"
         link(dev, sec)
         assert hub.chat.devices.fresh(dev), "the next, explicit link did not confirm: the automatic flag outlived its code"
+        # (P253) the code `open --auto` made binds a remembered browser and confirms nothing; the one a plain `open` made confirms
+        def opened(auto):
+            seen, real = [], (globals()["ensure"], webbrowser.open, sys.stdout)
+            write_state(state_file(sd, pj), {"project": norm(pj), "port": port, "key": hub.key})
+            globals()["ensure"], webbrowser.open, sys.stdout = (lambda *a: None), seen.append, io.StringIO()
+            try:
+                open_hub(pj, sd, wait=2, auto=auto)
+            finally:
+                globals()["ensure"], webbrowser.open, sys.stdout = real
+            return seen[0].split("&p=")[1]
+        for auto in (True, False):
+            fresh()
+            p1 = link()
+            dev, sec = p1["device"], bytes.fromhex(p1["secret"])
+            link(dev, sec, cd=opened(auto))
+            assert bool(hub.chat.devices.fresh(dev)) == (not auto), "`open%s` and a remembered browser: confirmed=%s (P253)" % (" --auto" if auto else "", not auto)
         # (P246) no proof: a new browser is made, unconfirmed
         fresh()
         q = link(auto=True)
@@ -10475,6 +10518,7 @@ def main():
         p = sub.add_parser(name)
         if name == "open":
             p.add_argument("--if-closed", action="store_true")
+            p.add_argument("--auto", action="store_true")  # (P253) a session's own reopen: no confirming link
         p.add_argument("--project")
         p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
         if name == "serve":
@@ -10560,7 +10604,7 @@ def main():
         elif a.if_closed:
             open_if_closed(project_of(a.project) or os.getcwd(), a.state_dir)
         else:
-            open_hub(project_of(a.project) or os.getcwd(), a.state_dir)
+            open_hub(project_of(a.project) or os.getcwd(), a.state_dir, auto=a.auto)
     except Exception:
         pass  # the hook and the server never fail loudly
 
