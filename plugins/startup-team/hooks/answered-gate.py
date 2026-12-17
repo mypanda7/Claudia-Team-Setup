@@ -10,7 +10,7 @@ the session asks with its `wrap_up` question instead (owner, 2026-11-25). No que
 question for it to ask, or a dialog that asks one on another session's behalf, is denied.
 A Team Hub question (`hub.py ask`) gets the same checks (P202): only the session itself runs it, never a sub-agent
 (the hook input carries `agent_id`), only from Bash, and only as one command of its own with the text in one quoted
-heredoc the gate can read (P202); a sub-agent's `hub.py note` or `hub.py preview` is denied too (P202); `ask --card <digits>` is allowed (QA B1-rest, B2). A hub call is a Python program
+heredoc the gate can read (P202); a sub-agent's `hub.py note` or `hub.py preview` is denied too (P202); `ask --card <digits>` is allowed (P231). A hub call is a Python program
 running a hub.py path, read with line continuations joined, quotes removed and any case (P202). A command with no
 Python program running hub.py (grep, git log) passes (P202). Not seen: a path held in a variable, another file name,
 hub.py run directly, eval or a glob; a command that only quotes "python hub.py ask" is denied (P202).
@@ -64,7 +64,7 @@ BUILD_DENY = ("Answered gate: \"do not ask me questions that have already been a
               "answer with `Verify:` / `Clarify:`.")
 HUB_AGENT_DENY = ("Answered gate: Only the session itself asks the owner through Team Hub; return the question to "
                   "the session that ran you.")
-HUB_SHELL_DENY = "Answered gate: run Team Hub's ask and note with the Bash tool, so this gate can read them."
+HUB_SHELL_DENY = "Answered gate: run Team Hub's ask, note and preview with the Bash tool, so this gate can read them."
 HUB_INLINE_DENY = ("Answered gate: Put the question inline, as a command of its own: python hub.py ask <<'EOF' ... EOF "
                    "(a quoted delimiter; no file, pipe, group, exec, other redirect or second command).")
 

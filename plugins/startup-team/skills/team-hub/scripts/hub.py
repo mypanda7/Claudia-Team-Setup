@@ -55,6 +55,9 @@ Subcommands:
                                            ask and note: exit 4, nothing sent, when the text holds an email or a (P202)
                                            secret shape the check knows; it is a safety net, other shapes pass (P202)
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
+  preview --name N <url> [--project P] [--state-dir D]
+                                           run by a session: publish a preview in its own chat (exit 0 published, exit 1 not;
+                                           a name or address that looks like a secret is refused with exit 1, nothing published)
   selftest                                 prints "hub selftest ok"
 """
 import argparse
@@ -2944,9 +2947,9 @@ def preview_name(s, secrets_ok=False):
     if not isinstance(s, str) or BADCTL.search(s) or "\n" in s or "\r" in s:
         return None
     t = flat(HIDDEN.sub("", s)).strip()
-    if not secrets_ok and SECRET_LIKE.search(t):  # refused, never rewritten
+    if not 1 <= len(t) <= PREVIEW_NAME or any("\ud800" <= c <= "\udfff" for c in s):  # length first: a long text never reaches the pattern
         return None
-    return t if 1 <= len(t) <= PREVIEW_NAME and not any("\ud800" <= c <= "\udfff" for c in s) else None
+    return None if not secrets_ok and SECRET_LIKE.search(t) else t  # refused, never rewritten
 
 
 def clean_quote(q):
@@ -3183,6 +3186,8 @@ def preview_hub(name, url, sid, host, project, state_dir):
         why = {403: "Team Hub does not know this session", 422: "the name must be 1 to %d characters on one line, and the address "
                "http://localhost:<port>/<path> or http://127.0.0.1:<port>/<path> (not the hub's own port)" % PREVIEW_NAME,
                429: "too many previews, try again in a minute"}.get(code, "no proven answer from Team Hub")
+        if d.get("error") == "bad_preview_secret":
+            why = "a name or address that looks like a secret is refused, nothing was published"
         return 1, "NOT published: %s" % why
     return 0, "preview published (version %d)" % d["v"]
 
@@ -6198,6 +6203,12 @@ def preview_selftest(hub, port, req, proj, tmp):
         assert (c, d) == (422, {"error": "bad_preview"}), (url, c, d)
     for name in ("", "   ", "a" * 61, "a\nb", "a\x00b", "a\rb", "\u202e\u2066", "\U000e0041"):
         assert pub(name, good) == (422, {"error": "bad_preview"}), repr(name)
+    real, seen = SECRET_LIKE, []  # an over-long name is refused for its length before the secret pattern sees it
+    globals()["SECRET_LIKE"] = type("Spy", (), {"search": staticmethod(lambda t: seen.append(t))})
+    try:
+        assert preview_name("a" * 61) is None and not seen, "the secret pattern ran on an over-long name"
+    finally:
+        globals()["SECRET_LIKE"] = real
     bare = good.split("?")[0]  # good already holds a query
     for name, url in (("Demo", bare + "?tok" + "en=abc123def"), ("Demo", bare + "?k=abc123def"), ("Demo", bare + "?pass" + "word:hunter22"),
                       ("pass" + "word: hunter22", good), ("tok" + "en=abc123def", good)):  # refused, never rewritten
@@ -8481,7 +8492,7 @@ def main():
         if name == "wait":
             p.add_argument("--no-retry", action="store_true")  # the Stop hook's: no hub, no proof -> exit 0 at once (P202)
     p = sub.add_parser("ask")
-    p.add_argument("--card")  # optional until the plugin's answered-gate hook allows it; none when left out
+    p.add_argument("--card")  # the answered-gate hook allows it; none when left out
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p = sub.add_parser("preview")
