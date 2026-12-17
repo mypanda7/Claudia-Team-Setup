@@ -79,6 +79,7 @@ import signal
 import socket
 import socketserver
 import subprocess
+import stat
 import sys
 import tempfile
 import threading
@@ -182,8 +183,42 @@ POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send"
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview")
 PUSH_MAX = 100  # rows in one press
-# Security: the Push button stays off until the owner of the project decides to turn it on. (P202)
-PUSH_ON = False
+# Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
+PUSH_LINE = "push to prod button: on"
+PUSH_FILE_MAX = 1 << 20
+_push_seen = {}  # project -> ((mtime_ns, size), on)
+
+
+def push_enabled(project):
+    """True only when <project>/CLAUDE.md (that file, not a link, 1 MiB at most) has the line `Push to Prod button: on`,
+    after an optional `- ` marker, case aside, nothing after it, not indented 4+ spaces and not inside a ``` fence.
+    Re-read when the file's mtime or size changed, so flipping it needs no restart. Anything else, a read error too: off."""
+    if not project:
+        return False
+    path = os.path.join(project, "CLAUDE.md")
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > PUSH_FILE_MAX:
+            return False
+        sig = (st.st_mtime_ns, st.st_size)
+        seen = _push_seen.get(path)
+        if seen and seen[0] == sig:
+            return seen[1]
+        with open(path, "rb") as f:
+            text = f.read(PUSH_FILE_MAX + 1).decode("utf-8", "replace").lstrip("\ufeff")
+    except (OSError, ValueError):
+        return False
+    on, fenced = False, False
+    for line in text.splitlines():
+        if line.startswith(("    ", "\t")):
+            continue
+        t = line.strip()
+        if t.startswith(("```", "~~~")):
+            fenced = not fenced
+        elif not fenced:
+            on = on or (t[2:] if t.startswith("- ") else t).strip().lower() == PUSH_LINE
+    _push_seen[path] = (sig, on)
+    return on
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
 SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/board/note", "/api/window/claim",
                   "/api/chat/preview")
@@ -2535,13 +2570,13 @@ class ChatStore:
 
     def _listening(self):  # lock held. A devops session, bound when it began to wait, is waiting now
         w = self.waiters.get("devops")
-        return PUSH_ON and bool(w) and self.clock() - w["seen"] <= WAITER_TTL
+        return push_enabled(self.project) and bool(w) and self.clock() - w["seen"] <= WAITER_TTL
 
     def push(self, text, rows, valid_keys, pair):
         """The Push button's message to devops: (code, body). It is queued with no devops listening too."""
         with self.push_lock:
             with self.lock:
-                if not PUSH_ON:
+                if not push_enabled(self.project):
                     return 409, {"error": "off"}
                 self._expire()
                 if self._push_state() in ("waiting", "waking", "asked"):
@@ -2643,7 +2678,7 @@ class ChatStore:
             convs = {k: [dict(m, other=True) if m.get("pair") not in (None, me) else m for m in v if "via" not in m]
                      for k, v in self.convs.items()}
             doc = {"convs": convs, "pairings": self._pairings(me),
-                   "push": {"on": PUSH_ON, "listening": self._listening(), "state": self._push_state()},
+                   "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state()},
                    "unread": {k: n for k, n in unread.items() if n}}
             if self.restore_failed:
                 doc["restoreFailed"] = True
@@ -4794,8 +4829,7 @@ def move_selftest(hub, pairing, signed, req, tmp):
 
 
 def push_selftest(hub, pairing, signed, req, tmp):
-    """The Push button's route: off by default; switched on, every refusal, the fixed words and how "asked" ends."""
-    global PUSH_ON
+    """The Push button's route: off without the line in the project's CLAUDE.md; switched on, every refusal, the fixed words and how "asked" ends."""
     pj = os.path.join(tmp, "push")
     folder = os.path.join(pj, ".handoff", "20260101-000000-tl")
     board = os.path.join(folder, "tasks.md")
@@ -4814,8 +4848,16 @@ def push_selftest(hub, pairing, signed, req, tmp):
     cs = hub.chat = ChatStore(lambda: now[0], project=pj)
     cs.pairs = chat.pairs
     cs.lease = float("inf")  # the pairing was made on another clock; lease_selftest covers the lease
-    was_on = PUSH_ON
-    assert was_on is False, "the Push button must ship switched off (P202)"
+    claude = os.path.join(pj, "CLAUDE.md")
+
+    def setmd(text):
+        if os.path.isdir(claude):
+            os.rmdir(claude)
+        elif os.path.lexists(claude):
+            os.remove(claude)
+        if text is not None:
+            with open(claude, "wb") as f:
+                f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
     try:
         rev = json.loads(req("GET", "/api/board", {"Test-Signer": hub.key})[1])["rev"]
         push = lambda rows, **kw: signed(pairing, "POST", "/api/board/push", dict({"rows": rows, "rev": rev}, **kw))
@@ -4831,15 +4873,50 @@ def push_selftest(hub, pairing, signed, req, tmp):
         assert not sent()
 
         view = lambda on, listening, st=None: {"on": on, "listening": listening, "state": st}
-        PUSH_ON = False
+        setmd(None)  # no CLAUDE.md, or no such line: off
         for listener in (False, True):  # switched off: with and without a devops session, nothing and no notice
             cs.waiters.clear()
             if listener:
                 wait()
             assert push(["1"]) == (409, {"error": "off"}) and not sent() and not cs.notices, "the switched-off route queued a message"
             assert state() == view(False, False), "the switched-off button showed as available"
-        PUSH_ON = True
+        setmd("# Notes\n- Push to Prod button: on\n")
+        assert state() == view(True, True), "the line in CLAUDE.md did not switch the button on"
+        assert push_enabled(pj) and not push_enabled(None) and not push_enabled(os.path.join(pj, "nowhere"))
+        # one line, matched exactly; other texts stay off
+        line, fence = "Push to Prod button: on", "```\n%s\n```\n"
+        for text, want in ((line, True), ("- " + line, True), ("  - " + line + "  ", True), ("- PUSH TO PROD BUTTON: ON\n", True),
+                           ("\ufeff" + line, True), ("a\r\n" + line + "\r\nb", True), ("%s\n" % (fence % "x") + line, True),
+                           ("Push to Prod button: off", False), ("Push to Prod button: on please", False),
+                           ("Push to Prod button:on", False), ("* " + line, False), ("-  - " + line, False),
+                           ("Push to Prod button: off\n" + line + " now", False), (fence % line, False),
+                           ("~~~\n" + line + "\n~~~\n", False), ("    " + line, False), ("\t" + line, False),
+                           ("```\n" + line, False), ("", False), (b"\xff\xfe" + line.encode(), False)):
+            setmd(text)
+            assert push_enabled(pj) is want, (text, want)
+        # an oversized file, a folder in its place and a link are off, with or without the line
+        setmd(line + "\n" + "x" * PUSH_FILE_MAX)
+        assert not push_enabled(pj) and state() == view(False, False), "an oversized CLAUDE.md switched the button on"
+        setmd(None)
+        os.mkdir(claude)
+        assert not push_enabled(pj), "a folder read as the file"
+        os.rmdir(claude)
+        other = os.path.join(tmp, "push-elsewhere.md")
+        with open(other, "w") as f:
+            f.write(line)
+        try:
+            os.symlink(other, claude)
+            assert not push_enabled(pj), "a link out of the project switched the button on"
+        except (OSError, NotImplementedError):
+            pass  # no link right on this machine
+        setmd(None)
+        # flipped by the owner between two presses, no restart: the second press is refused 409 off, then taken again
+        setmd(line + "\n")
         wait()
+        assert state() == view(True, True)
+        setmd("Push to Prod button: off\n")
+        assert push(["1"]) == (409, {"error": "off"}) and not sent() and state() == view(False, False), "a flipped file was not read again"
+        setmd(line + "\n")
         assert state() == view(True, True)
 
         for rows in (["4"], ["6"], ["3"], ["5"], ["9"], ["1", "4"]):
@@ -4944,7 +5021,7 @@ def push_selftest(hub, pairing, signed, req, tmp):
                 f.write(good)
         assert still_ready(pj, ["2"]) and not still_ready(pj, []) and not still_ready(None, ["2"])
     finally:
-        hub.project, hub.chat, PUSH_ON = was, chat, was_on
+        hub.project, hub.chat = was, chat
 
 
 def clear_selftest(hub, pairing, signed, req, tmp):

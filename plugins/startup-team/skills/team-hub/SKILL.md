@@ -11,7 +11,8 @@ The hub's name is Claudia, Claude Interactive App (owner, 2026-12-15, P210). Its
 
 `scripts/hub.py` (Python 3.9+, standard library only) serves a local page on 127.0.0.1, guarded by a random key that
 changes on every start, with the team's sessions and their status and a task board; a chat shows only when the project
-has built its own chat page for the hub (P202). `ask` queues one question for the owner from stdin, one open question
+has built its own chat page for the hub (P202). The Push to Prod button is on only for a project whose own CLAUDE.md has the
+line `Push to Prod button: on` (read again on each page load and press, no restart); everywhere else it is off. `ask` queues one question for the owner from stdin, one open question
 per session (exit 0 queued, 1 not queued, 3 another of yours is still open, 4 the text holds an email address or one
 of the secret shapes the check knows) (P202). Those known shapes include an email address, a sign-in link or hub link
 carrying a key, a value given to a name that holds secret, password, token or key, a long random key (24 characters or
