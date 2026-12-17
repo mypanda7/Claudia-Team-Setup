@@ -1727,16 +1727,17 @@ class Devices:
         return True
 
     def add(self):
-        """(id, secret bytes) of a new browser, the least recently used one making room; None when it could not be written (P241)."""
+        """(id, secret bytes, replaced) of a new browser, the least recently used one making room (replaced: one was dropped); None when it could not be written (P241)."""
         with self.lock:
             old, new = self.devs, dict(self.devs)
+            replaced = len(new) >= DEVICE_MAX
             while len(new) >= DEVICE_MAX:
                 del new[min(new, key=lambda i: new[i]["last"])]
             i, secret = secrets.token_hex(8), secrets.token_bytes(32)
             new[i] = {"secret": secret.hex(), "made": utc(), "last": self.clock(), "fresh": False}
             self.devs = new  # the oldest leaves memory only once the write has worked (P244)
             if self._save():
-                return i, secret
+                return i, secret, replaced
             self.devs = old
             return None
 
@@ -2831,6 +2832,8 @@ class ChatStore:
                 device = made and made[0]
                 if made:
                     out["device"], out["secret"] = made[0], made[1].hex()
+                    if made[2]:
+                        out["replaced"] = True  # the least recently used browser was forgotten to make room
             self.pairs[pid] = {"secret": secret, "seq": 0, "at": utc(), "revoked": False,
                                "seen": self.clock(), "closed": False, "via": "link", "device": device if self.devices else None}
             return 200, out
@@ -7413,13 +7416,28 @@ def device_selftest(hub, port, req, proj, tmp):
         three = []
         for _ in range(DEVICE_MAX):
             wall[0] += 10
-            three.append(made(link()))
+            q = link()
+            assert "replaced" not in q, "a link below the cap said a browser was replaced"
+            three.append(made(q))
         wall[0] += 10
         assert login(*three[0])[0] == 200  # used again: the second one is now the oldest (P244)
         wall[0] += 10
-        three.append(made(link()))
+        q4 = link()
+        three.append(made(q4))
+        assert q4.get("replaced") is True, "the fourth link did not say a browser was replaced"
         assert login(*three[1])[0] == 403, "the least recently used browser stayed"
         assert [login(*three[i])[0] for i in (0, 2, 3)] == [200] * 3 and len(hub.chat.devices.devs) == DEVICE_MAX, "a browser was lost"
+        # a link that pairs with no browser made (the devices file unwritable, at the cap) says nothing was replaced
+        real_write = write_state
+
+        def refuse(*_):
+            raise OSError("disk full")
+        globals()["write_state"] = refuse
+        try:
+            q = link()
+        finally:
+            globals()["write_state"] = real_write
+        assert "device" not in q and "replaced" not in q and len(hub.chat.devices.devs) == DEVICE_MAX, "an unwritable devices file: %s" % sorted(q)
         # 30 days since the last use, not since it was made; then it lapses and the file forgets it (P244)
         wall[0] += (DEVICE_DAYS - 1) * 86400
         assert login(*three[0])[0] == 200
