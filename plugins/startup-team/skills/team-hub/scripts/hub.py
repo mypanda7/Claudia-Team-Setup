@@ -3995,11 +3995,23 @@ def ensure_action(hl, version):
     return "restart" if version and vkey(hl.get("version", "")) < vkey(version) else None
 
 
-def ensure_log(state_dir, kind, reason):
+def ensure_last(state_dir):
+    """The text after the timestamp of the last ensure log line, or "" (P234)."""
+    try:
+        with open(os.path.abspath(state_dir) + "-ensure.log", encoding="utf-8") as f:
+            return f.read().splitlines()[-1].split(" ", 1)[1]
+    except (OSError, IndexError, ValueError):
+        return ""
+
+
+def ensure_log(state_dir, kind, reason, once=False):
     """One line per start, restart or failed start, in a file beside the state folder; the last ENSURE_LOG_KEEP lines stay.
-    Reasons are fixed words, version numbers and exception type names, never a key or message text."""
+    Reasons are fixed words, version numbers and exception type names, never a key or message text.
+    once: nothing is written when the last line already says the same (a refused stop logs once, not every minute, P234)."""
     path = os.path.abspath(state_dir) + "-ensure.log"
     reason = " ".join(SECRET_LIKE.sub("[hidden]", str(reason)).split())[:100]
+    if once and ensure_last(state_dir) == "%s %s" % (kind, reason):
+        return
     line = "%s %s %s\n" % (utc(), kind, reason)
     try:
         try:
@@ -4079,7 +4091,11 @@ def ensure(project, state_dir, opening=False):
         old = ".".join(map(str, vkey(hl.get("version", ""))))
         # only when a hub of this copy would stay: else it leaves within a minute (serve checks the installed version)
         if installed(os.path.join(os.path.expanduser("~"), ".claude"), project)[0] == VERSION:
-            why = "hub %s older than %s: %s" % (old, VERSION, stop_hub(st, state_dir, project)[1])
+            gone, r = stop_hub(st, state_dir, project)
+            why = "hub %s older than %s: %s" % (old, VERSION, r)
+            if not gone:  # P234: a serve now would only wait up to 90 s for the old hub and leave; say why, once
+                ensure_log(state_dir, "restart", why, once=True)
+                return
         else:
             kind = None  # today's behaviour: a new serve waits for the old hub to leave
     cmd = [sys.executable, os.path.abspath(__file__), "serve", "--project", project, "--state-dir", state_dir]
@@ -4095,16 +4111,21 @@ def ensure(project, state_dir, opening=False):
         ensure_log(state_dir, "failed", "%s: %s" % (why, type(e).__name__))
         raise
     if kind:
-        ensure_log(state_dir, kind, why)
+        ensure_log(state_dir, kind, why, once=kind == "failed")  # P234
 
 
 TASK_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 
-def task_name(project, name=None):
-    """--name is kept but for the characters the scheduler refuses; else startup-team-hub-<project folder name>."""
-    n = TASK_BAD.sub("-", name or "").strip(" .")[:200]
-    return n or "startup-team-hub-" + (re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(os.path.abspath(project))).strip("-.")[:60] or "project")
+def task_name(name=None):
+    """--name is kept but for the characters the scheduler refuses; else the fixed startup-team-hub-ensure (P234)."""
+    return TASK_BAD.sub("-", name or "").strip(" .")[:200] or "startup-team-hub-ensure"
+
+
+def marketplace_hub():
+    """The hub.py the task runs: the marketplace copy, which an update rewrites in place, not a cache version folder (P234)."""
+    return os.path.join(os.path.expanduser("~"), ".claude", "plugins", "marketplaces", "startup-team", "plugins", "startup-team",
+                        "skills", "team-hub", "scripts", "hub.py")
 
 
 def pythonw_of(exe):
@@ -4147,24 +4168,35 @@ def ensure_task_xml(project, state_dir, python, script, user):
 """ % (u, u, escape(py), escape(args))
 
 
-def ensure_task(action, project, state_dir, name=None):
-    """`show` prints what `install` would register and changes nothing; `install` registers or replaces the task."""
+def ensure_task(action, project, state_dir, name=None, replace=False, script=None):
+    """`show` prints what `install` would register and changes nothing; `install` registers the task, and replaces a task
+    of the same name only with replace (P234). script: the hub.py the task runs (default: the marketplace copy)."""
     if not WIN:
         print("ensure-task is for Windows only: nothing done.")
         return 0
     user = "%s\\%s" % (os.environ.get("USERDOMAIN") or os.environ.get("COMPUTERNAME") or ".", os.environ.get("USERNAME") or "")
-    py = pythonw_of(sys.executable)
-    xml, tn = ensure_task_xml(os.path.abspath(project), os.path.abspath(state_dir), py, os.path.abspath(__file__), user), task_name(project, name)
+    py, script, tn = pythonw_of(sys.executable), script or marketplace_hub(), task_name(name)
+    xml = ensure_task_xml(os.path.abspath(project), os.path.abspath(state_dir), py, script, user)
+    there = os.path.isfile(script)
     if action == "show":
-        print("Task name: %s\n%s" % (tn, xml))
+        print("Task name: %s\nScript: %s\n%s" % (tn, script, xml))
+        if not there:
+            print("Warning: that script does not exist, so `install` would refuse.")
         if os.path.basename(py).lower() != "pythonw.exe":
             print("Warning: no pythonw.exe next to this Python, so a window would show on every run.")
         return 0
+    if not there:
+        print("Nothing registered: the script the task would run does not exist: %s" % script)
+        return 1
+    if subprocess.run(["schtasks", "/Query", "/TN", tn], capture_output=True, text=True, timeout=60).returncode == 0 and not replace:
+        print("A task named %s exists: nothing was changed. Add --replace to replace it." % tn)
+        return 1
     fd, tmp = tempfile.mkstemp(suffix=".xml")
     try:
         with os.fdopen(fd, "w", encoding="utf-16") as f:
             f.write(xml)
-        r = subprocess.run(["schtasks", "/Create", "/TN", tn, "/XML", tmp, "/F"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["schtasks", "/Create", "/TN", tn, "/XML", tmp] + (["/F"] if replace else []),
+                           capture_output=True, text=True, timeout=60)
     finally:
         os.remove(tmp)
     print((r.stdout + r.stderr).strip() or "schtasks exit %d" % r.returncode)
@@ -4391,10 +4423,15 @@ def ensure_selftest(tmp):
         # a pid whose command line is not this folder's serve, or only has the name in it: left alone
         for cmd in (ours.replace(os.path.abspath(sd), os.path.abspath(sd) + "-other"), ours.replace(" serve ", " selftest "),
                     ours.replace(os.path.abspath(pj), os.path.join(tmp, "elsewhere")), "pythonw.exe " + os.path.abspath(sd), ""):
-            assert run({"version": "9.9.8"}, cmd=cmd) == (1, []), cmd
+            assert run({"version": "9.9.8"}, cmd=cmd) == (0, []), cmd  # P234: a refused stop starts no serve
         assert lines()[-1].endswith("older than 9.9.9: recorded pid is not this folder's hub"), lines()[-1]
-        assert run({"version": "9.9.8"}, pid=None) == (1, []) and run({"version": "9.9.8"}, pid=1) == (1, []), "no usable pid"
+        assert run({"version": "9.9.8"}, pid=None) == (0, []) and run({"version": "9.9.8"}, pid=1) == (0, []), "no usable pid"
         assert lines()[-1].endswith("older than 9.9.9: no pid on record"), lines()[-1]
+        # the same refusal on three minutes in a row: no serve, one log line
+        os.remove(log)
+        assert [run({"version": "9.9.8"}, cmd="") for _ in range(3)] == [(0, [])] * 3 and len(lines()) == 1, lines()
+        # a stop that works after a refusal: one kill, one serve, one more line
+        assert run({"version": "9.9.8"}) == (1, [4242]) and len(lines()) == 2 and lines()[-1].endswith("older than 9.9.9: stopped"), lines()
         n = len(lines())
         # the installed version differs: a hub of this copy would leave within a minute, so the old one is not stopped or logged
         assert run({"version": "9.9.8"}, installed="9.9.7") == (1, []) and len(lines()) == n
@@ -4403,6 +4440,8 @@ def ensure_selftest(tmp):
         # none answers but a listener holds the port: the new hub would give up, and the log says why
         assert run(None, busy=True) == (1, []) and lines()[-1].split(" ", 2)[1:] == [
             "failed", "a listener holds the port but gave no valid hub answer"], lines()[-1]
+        n = len(lines())
+        assert run(None, busy=True) == (1, []) and len(lines()) == n, "the same failed line twice in a row"
         try:
             run(None, popfail=True)
             raise AssertionError("a failed start must still raise")
@@ -4443,9 +4482,52 @@ def ensure_selftest(tmp):
             raise AssertionError("an unquotable path was accepted")
         except ValueError:
             pass
-    assert task_name("C:\\Work\\My Proj (2)!") == "startup-team-hub-My-Proj-2" and task_name("C:\\") == "startup-team-hub-project"
-    assert task_name("C:\\p", 'My: "Hub"/Task') == "My- -Hub--Task"
-    assert task_name("C:\\p", "Old Task Name") == "Old Task Name" and task_name("C:\\p", "  ") == "startup-team-hub-p"
+    assert task_name() == "startup-team-hub-ensure" and task_name("  ") == "startup-team-hub-ensure"
+    assert task_name('My: "Hub"/Task') == "My- -Hub--Task" and task_name("Old Task Name") == "Old Task Name"
+    # install and show with schtasks faked: P234, the marketplace script, no silent replace
+    mh = marketplace_hub().replace("\\", "/")
+    assert mh.endswith("/.claude/plugins/marketplaces/startup-team/plugins/startup-team/skills/team-hub/scripts/hub.py"), mh
+    real_run, real_win = subprocess.run, WIN
+    calls, made = [], []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[1] == "/Create":
+            with open(cmd[cmd.index("/XML") + 1], encoding="utf-16") as f:
+                made.append(f.read())
+        return subprocess.CompletedProcess(cmd, 0 if cmd[1] == "/Create" or seen["task"] else 1, "", "")
+
+    def task(action, **kw):
+        del calls[:], made[:]
+        out = io.StringIO()
+        old, sys.stdout = sys.stdout, out
+        try:
+            return ensure_task(action, pj, sd, **kw), out.getvalue()
+        finally:
+            sys.stdout = old
+    script = os.path.join(tmp, "ens", "hub.py")
+    open(script, "w").close()
+    seen["task"] = False
+    subprocess.run = fake_run
+    globals()["WIN"] = True
+    try:
+        rc, out = task("show")
+        assert rc == 0 and "startup-team-hub-ensure" in out and marketplace_hub() in out and calls == [], out
+        rc, out = task("show", script=os.path.join(tmp, "ens", "none.py"))
+        assert rc == 0 and "Warning: that script does not exist" in out and calls == []
+        rc, out = task("install", script=os.path.join(tmp, "ens", "none.py"))
+        assert rc == 1 and "does not exist" in out and calls == [], (rc, out, calls)
+        seen["task"] = True  # a task of that name exists
+        rc, out = task("install", script=script)
+        assert rc == 1 and "nothing was changed" in out and len(calls) == 1 and calls[0] == ["schtasks", "/Query", "/TN", "startup-team-hub-ensure"], (out, calls)
+        rc, out = task("install", script=script, replace=True)
+        assert rc == 0 and calls[-1][:4] == ["schtasks", "/Create", "/TN", "startup-team-hub-ensure"] and calls[-1][-1] == "/F", calls
+        assert '<Arguments>"%s" ensure ' % script in made[0], made[0]
+        seen["task"] = False
+        rc, out = task("install", script=script)
+        assert rc == 0 and "/F" not in calls[-1] and calls[-1][1] == "/Create", calls
+    finally:
+        subprocess.run, globals()["WIN"] = real_run, real_win
 
 
 def run_selftest():
@@ -8939,6 +9021,7 @@ def main():
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p.add_argument("--name")
+    p.add_argument("--replace", action="store_true")  # install only: replace a task of the same name
     sub.add_parser("selftest")
     try:
         a = ap.parse_args()
@@ -8947,7 +9030,7 @@ def main():
     if a.cmd == "selftest":
         return selftest()
     if a.cmd == "ensure-task":
-        sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name))
+        sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name, a.replace))
     if a.cmd in ("ask", "note", "preview"):
         try:
             project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
