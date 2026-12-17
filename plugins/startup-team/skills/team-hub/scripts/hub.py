@@ -4708,8 +4708,19 @@ def open_if_closed(project, state_dir):
 
 # ---------- selftest ----------
 
+def missing_sibling(paths=None):
+    """The first sibling file the selftest reads that is missing, as one plain line, or "" when all are there (P252)."""
+    for p in paths or (GATEWAY_PY, os.path.join(HERE, "..", "..", "..", ".claude-plugin", "plugin.json")):
+        if not os.path.isfile(p):
+            return "selftest: %s is missing; the selftest must run from a whole plugin folder, not from the team-hub folder alone." % os.path.normpath(p)
+    return ""
+
+
 def selftest():
     """No window opens: the browser is a recorder for the whole run, and no start-open reaches it unasked."""
+    gone = missing_sibling()
+    if gone:
+        sys.exit(gone)
     real_open, env = webbrowser.open, {k: os.environ.pop(k) for k in REMOTE_ENV + ("TEAM_HUB_START",) if k in os.environ}
     unasked = []
     webbrowser.open = unasked.append
@@ -5506,6 +5517,9 @@ def task_selftest(tmp):
 def run_selftest():
     ach ="access-" + "control"
     with tempfile.TemporaryDirectory() as tmp:
+        # a missing sibling gives one plain line, never a bare assert (P252)
+        assert missing_sibling() == "" and missing_sibling((os.path.join(tmp, "none.py"),)).startswith("selftest: ")
+        assert "whole plugin folder" in missing_sibling((os.path.join(tmp, "none.py"),))
         om1_selftest(tmp)
         done_selftest(tmp)
         ensure_selftest(tmp)
@@ -9051,7 +9065,7 @@ def browser_selftest(hub, port, req, tmp):
     hub.fetch, hub.hold, hub.tick = (lambda: [{"kind": "interactive", "cwd": pj, "sessionId": "s-lead", "status": "idle"}]), 0.05, 0.01
     ident = {"sid": "s-lead", "host": lead}
     labels = {"/api/chat/ask": "a", "/api/board/note": "n", "/api/window/claim": "i", "/api/chat/preview": "v"}
-    # route -> (what the session sends, the answer it gets)
+    # route -> (what the session sends, the answer it gets) (P250)
     routes = {"/api/chat/wait": (None, (200, {"run": hub.run, "message": None})),
               "/api/chat/reply": (dict(ident, text="unasked"), (409, {"error": "not_awaited"})),
               "/api/chat/ask": (dict(ident, text="Ship it?"), None),
@@ -9061,7 +9075,7 @@ def browser_selftest(hub, port, req, tmp):
 
     def call(path, op, extra=None):
         n = secrets.token_hex(16)
-        if op is None:  # wait
+        if op is None:  # wait (P250)
             w = secrets.token_hex(16)
             hd = {"X-Hub-Session": "s-lead", "X-Hub-Host": lead, "X-Hub-Waiter": w, "X-Hub-Nonce": n,
                   "X-Hub-Proof": proof(hub.key, "w", port, "|".join((n, lead, "s-lead", w)))}
@@ -9073,20 +9087,20 @@ def browser_selftest(hub, port, req, tmp):
         c, d, _ = req("POST", path, dict({"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": want}, **(extra or {})), body)
         return c, json.loads(d) if d[:1] == b"{" else d
 
-    def state():  # everything a session route could change
+    def state():  # everything a session route could change (P250)
         log_text = open(log, "rb").read() if os.path.exists(log) else b""
         return repr((hub.chat.view(None)[1], log_text, list(hub.notes), hub.chat.opened_at, hub.chat.auto_opens, hub.chat.previews, hub.chat.waiters))
 
     try:
         for path, (op, answer) in routes.items():
             before = state()
-            # a page that signed in: its own Origin, or Sec-Fetch-Site alone (the CLI and the hooks send neither)
+            # a page that signed in: its own Origin, or Sec-Fetch-Site alone (the CLI and the hooks send neither) (P250)
             for extra in ({"Origin": "http://127.0.0.1:%d" % port}, {"Origin": "http://evil.test"},
                           {"Sec-Fetch-Site": "same-origin"}, {"Sec-Fetch-Site": "cross-site"},
                           {"Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"}):
                 assert call(path, op, extra) == (403, b"forbidden"), (path, extra)
                 assert state() == before, ("a refused session request changed something", path, extra)
-            c, d = call(path, op)  # the same request with neither header is served as before, and (for the four that write) it does change state
+            c, d = call(path, op)  # the same request with neither header is served as before, and (for the four that write) it does change state (P250)
             assert (c, d) == answer if answer else c == 200, (path, c, d)
             assert state() != before or path in ("/api/chat/wait", "/api/chat/reply"), ("the served request changed nothing", path)
     finally:
