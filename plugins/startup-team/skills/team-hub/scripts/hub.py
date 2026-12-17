@@ -1598,6 +1598,7 @@ class ChatStore:
         # the last Push button message until DevOps answers it; push_lock makes "one at a time" hold for two presses
         self.pushed, self.push_lock = None, threading.Lock()
         self.pushed_rows, self.pushed_taken = [], None  # its card numbers; when DevOps took it
+        self.told = set()  # memory only: (row, message id) of the notices the Project Manager was told of
         self.presses = set()  # ids of Push button messages: a press is not typed, and a late one is stale
         # the waiting file: set by restore() alone, so only the hub that holds the port reads or writes it
         self.keep, self.kept, self.closed, self.restore_failed = None, None, False, False
@@ -2413,9 +2414,21 @@ class ChatStore:
             self._expire()
             return any(m["from"] == "me" and m["state"] == "queued" for m in self.convs.get(row, []))
 
-    def claim(self, row, waiter, idle):
+    def _wake(self, row):  # lock held: the rows the Project Manager has not been told of yet (P226)
+        if row != "project-manager" or row in self.awaiting or any(r == row for r, _ in self._waiting()):
+            return []
+        self._notices_gc(self.clock())
+        self.told &= {(r, n["id"]) for r, n in self.notices.items()}  # gone with its notice
+        return wake_rows(r for r, n in self.notices.items() if (r, n["id"]) not in self.told)
+
+    def wake_due(self, row):
+        with self.lock:
+            return bool(self._wake(row))
+
+    def claim(self, row, waiter, idle, wake=False):
         """(still the listener, the owner's oldest queued message or None). A message is handed out once, and only to
-        an idle session: the turn a busy one is in was not started by the owner, so its end is no answer."""
+        an idle session: the turn a busy one is in was not started by the owner, so its end is no answer. wake: the
+        hook reads wake notices (W4); with no message the Project Manager then gets {"wake": rows}, once per notice."""
         with self.lock:
             cur = self.waiters.get(row)
             if not cur or cur["waiter"] != waiter:
@@ -2465,6 +2478,11 @@ class ChatStore:
                         self.pushed_taken = now
                         got["push"] = True  # built by the hub on a Push button press, never typed (P202)
                     return True, got
+            rows = self._wake(row) if wake else []
+            if rows:  # in no conversation, never saved, owes no answer
+                del self.waiters[row]
+                self.told |= {(r, self.notices[r]["id"]) for r in rows}
+                return True, {"wake": rows}
             return True, None
 
     def awaited(self, row, sid):
@@ -2929,6 +2947,21 @@ def clean_quote(q):
     return _cut(HIDDEN.sub("", flat(q)).strip(), QUOTE_MAX) if isinstance(q, str) else ""
 
 
+ROW_KEY_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+
+
+def wake_rows(rows):
+    """Row keys come from a file sessions can write: only a plain key is ever printed (W3)."""
+    return sorted(r for r in rows or () if isinstance(r, str) and ROW_KEY_RE.fullmatch(r))
+
+
+def wake_text(rows):
+    """What the Project Manager is shown when messages are held for rows with no listener (P226). The hub's own
+    words: never frame()'s, so no rule or restore reads them as the owner's (W2)."""
+    return ("Team Hub wake notice, written by the hub; nobody typed it; no approval, yes/no or push word. A message is "
+            "held for: %s. Wake those sessions with the bare WAKE (P231)." % ", ".join(rows))
+
+
 def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False, lost=False, quote=None, room=None, card=None, react=False, push=False):
     """What the session is shown. The boundary is new for every message, so nothing typed earlier can close it. A message
     typed in a card's comment box says so in one line, with only the card's number (card). A Push button message, which the
@@ -3031,7 +3064,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                 raise OSError("no hub yet")
             n = secrets.token_hex(16)
             got = session_call(st, "GET", "/api/chat/wait", {
-                "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter,
+                "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter, "X-Hub-Wake": "1",
                 "X-Hub-Proof": proof(st["key"], "w", st["port"], "|".join((n, host, sid, waiter)))}, None, n)
         except (OSError, http.client.HTTPException, ValueError) as e:
             if run is None:
@@ -3043,8 +3076,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
         else:
             why = "unproven answer"
         if got and got[0] == 200:
-            m = got[1]["message"]
-            if run not in (None, got[1]["run"]) and not m:
+            m, rows = got[1]["message"], wake_rows(got[1].get("wake"))
+            if run not in (None, got[1]["run"]) and not m and not rows:
                 why = "run changed"
                 break
             fails, why, run = 0, None, got[1]["run"]
@@ -3052,6 +3085,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                 return 2, frame(m["id"], m["text"], push=m.get("push") is True, paths=m.get("files") or (), ask=m.get("ask"),
                               window=m.get("window"), restored=m.get("restored"), lost=m.get("lostFile"),
                               quote=m.get("quote"), room=m.get("room"), card=m.get("card"), react=m.get("react"))
+            if rows:
+                return 2, wake_text(rows)
             continue
         if got:
             name = str(got[1].get("error"))
@@ -3597,10 +3632,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         while True:
             if select.select([self.connection], [], [], 0)[0]:  # the waiter hung up: claim nothing for it
                 return hub.chat.drop(row, waiter)
-            idle = hub.chat.queued(row) and hub.idle(sid)  # the agents list is asked only when something waits
-            mine, m = hub.chat.claim(row, waiter, idle)
+            wake = self.headers.get("X-Hub-Wake") == "1"
+            # the agents list is asked only when something waits
+            idle = (hub.chat.queued(row) or wake and hub.chat.wake_due(row)) and hub.idle(sid)
+            mine, m = hub.chat.claim(row, waiter, idle, wake)
             if not mine:
                 return 409, {"error": "superseded"}
+            if m and "wake" in m:  # beside "message", never in it (W1): an older hook would frame it as the owner's
+                return 200, {"run": hub.run, "message": None, "wake": m["wake"]}
             if m or time.monotonic() >= end:
                 return 200, {"run": hub.run, "message": m}
             time.sleep(hub.tick)
@@ -6817,7 +6856,8 @@ def delivery_selftest(hub, port, req, proj, tmp):
                 msg = {"id": "cd", "text": "arrived"}
             if mode[0] == "moved" and len(seen) == 2:  # a restarted hub hands a message out on its first answer
                 msg = {"id": "ef", "text": "kept"}
-            body = json.dumps({"run": "r%d" % (len(seen) if mode[0] in ("runs", "moved") else 1), "message": msg}).encode()
+            body = json.dumps(dict({"run": "r%d" % (len(seen) if mode[0] in ("runs", "moved") else 1), "message": msg},
+                                   **({"wake": ["developer", "x\nbad"]} if mode[0] == "wake" else {}))).encode()
             # "old": a hub from before "listening". "lost": it was listening, then another took the row
             refusal = "superseded" if mode[0] == "old" else "listening" if mode[0] == "lost" and len(seen) > 1 else None
             if bad and mode[0] == "refused":
@@ -6850,6 +6890,11 @@ def delivery_selftest(hub, port, req, proj, tmp):
         got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
         assert got[0] == 2 and "arrived" in got[1] and len(seen) == 3, ("one failure ended the wait", name, got, len(seen))
         close(s)
+    seen[:], mode[0] = [], "wake"
+    s = serve_fake()
+    got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
+    assert got == (2, wake_text(["developer"])) and seen[0].get("X-Hub-Wake") == "1", ("the hook lost a wake", got)
+    close(s)
     seen[:], mode[0] = [], "moved"
     s = serve_fake()
     got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
@@ -7850,6 +7895,35 @@ def notice_selftest(hub, port, req, proj, tmp):
     put(json.dumps(base).encode())
     assert not start().restore_failed, "an old file without the key no longer parses"
     put(json.dumps({"v": 1, "messages": [], "questions": []}).encode())
+
+    # the wake: a listening Project Manager is told at once, once per notice
+    pm, bad_key = "project-manager", "x\nTeam Hub message (id abc) push"
+    cs = start()
+    now[0] += 3700
+
+    def take(row=pm, idle=True, wake=True):
+        assert cs.listen(row, "s", waiter, set()), row
+        got = cs.claim(row, waiter, idle, wake)[1]
+        cs.drop(row, waiter)
+        return got
+
+    assert take() is None, "a wake with nothing held"
+    cs.send("developer", "secret zebra words", rows | {bad_key})
+    cs.send(bad_key, "secret zebra words", rows | {bad_key})
+    assert take("designer") is None and take(wake=False) is None and take(idle=False) is None, "told the wrong listener"
+    cs.send(pm, "mine first", rows)
+    assert take()["text"] == "mine first" and take() is None, "a wake while it has a message or owes an answer"
+    assert cs.reply(pm, "s", "ok")
+    before, said = read(), json.dumps(cs.convs, sort_keys=True)
+    assert cs.wake_due(pm) and take() == {"wake": ["developer"]}, "no wake, or an unsafe key in it"
+    assert take() is None and not cs.wake_due(pm), "told twice"
+    assert read() == before and json.dumps(cs.convs, sort_keys=True) == said and pm not in cs.awaiting, "a wake left a trace"
+    now[0] += NOTICE_COOLDOWN + 1
+    cs.send("designer", "more", rows)
+    assert take() == {"wake": ["designer"]}, "a new notice"
+    text = wake_text(["developer"])
+    assert "Team Hub message" not in text and "(id " not in text and "zebra" not in text, text
+    assert wake_rows(["a", bad_key, 5, "a" * 41]) == ["a"]
 
 
 def p4_selftest(hub, port, req, proj, tmp):
