@@ -279,6 +279,7 @@ WAIT_FILE_MAX = 128 * 1024 * 1024
 # The history file holds the whole conversation; at this size nothing more is saved and the page says so
 HIST_FILE_MAX, HIST_PAGE = 16 * 1024 * 1024, 100
 ENSURE_LOG_KEEP = 200  # lines kept in the file `ensure` writes beside the state folder
+HUNG_GAP = 50  # P238: seconds since the last counted run before the next one counts (the task runs every 60 s)
 HUNG_RUNS = 3  # P236: consecutive `ensure` runs a port-holding hub gives no valid answer before it is stopped
 HSAVE_GAP, ASIDE_KEEP = 5.0, 7 * 86400  # history file: seconds between rewrites; age at which a set-aside copy goes
 
@@ -4118,22 +4119,27 @@ def hung_clear(state_dir):
 
 
 def hung_runs(state_dir, pid):
-    """P236: this run counted. A file beside the state folder holds `<pid> <count>` only (no key, no port); a different
-    pid, or a file that cannot be read, starts at 1. Written best effort through a temp file: when it cannot be written
-    the count never gets ahead of what was really seen."""
+    """P238: count this run, by time and not by runs. The file beside the state folder holds `<pid> <count> <epoch seconds
+    of the last counted run>` only (no key, no port). A run counts (count + 1, time now) only when HUNG_GAP seconds have
+    passed since the stored time; a sooner run changes nothing and returns 0, so it never stops anything. A different pid,
+    an old two-field file, a time in the future, a negative or huge number, or garbage starts at 1 with time now. Written
+    best effort through a temp file: when it cannot be written the count never gets ahead of what was really seen."""
     path = os.path.abspath(state_dir) + "-hung"
-    n = 0
+    now, n = int(time.time()), 0
     try:
         with open(path, encoding="utf-8") as f:
-            p, c = map(int, f.read().split())
-        n = c if p == pid and c > 0 else 0
+            p, c, t = map(int, f.read(200).split())  # P238: anything but three whole numbers is a ValueError
+        if p == pid and 0 < c <= HUNG_RUNS and 0 <= t <= now:
+            if now - t < HUNG_GAP:
+                return 0
+            n = c
     except (OSError, ValueError):
         pass
-    n += 1
+    n = min(n + 1, HUNG_RUNS)
     tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            f.write("%d %d\n" % (pid, n))
+            f.write("%d %d %d\n" % (pid, n, now))
         os.replace(tmp, path)
     except OSError:
         try:
@@ -4170,7 +4176,7 @@ def ensure(project, state_dir, opening=False):
     if act == "start" and port_busy(st["port"]):  # the new serve would give up at once (an automatic start keeps the port)
         kind, why = "failed", "a listener holds the port but gave no valid hub answer"
         if isinstance(pid, int) and pid > 1 and pid != os.getpid():
-            # P236: the same recorded hub gave no valid answer on HUNG_RUNS runs in a row; a hub with no pid is never stopped
+            # P236: the same recorded hub gave no valid answer on HUNG_RUNS counted runs (HUNG_GAP seconds apart, P238); a hub with no pid is never stopped
             if hung_runs(state_dir, pid) >= HUNG_RUNS and installed(os.path.join(os.path.expanduser("~"), ".claude"), project)[0] == VERSION:
                 gone, r = stop_hung(st, state_dir, project)
                 ensure_log(state_dir, "restart", "hub unresponsive for %d runs: %s" % (HUNG_RUNS, r), once=True)
@@ -4264,8 +4270,9 @@ def ensure_task_xml(project, state_dir, python, script, user):
 
 
 def iso_seconds(d):
-    """Seconds of an ISO 8601 duration such as PT1M or PT30S, or None (P237)."""
-    m = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", d or "")
+    """Seconds of an ISO 8601 duration such as PT1M or PT30S, or None (P237); a number over 6 digits is None, so int() never
+    sees a huge one (P238)."""
+    m = re.fullmatch(r"P(?:(\d{1,6})D)?(?:T(?:(\d{1,6})H)?(?:(\d{1,6})M)?(?:(\d{1,6})S)?)?", d or "")
     return None if not m or not any(m.groups()) else sum(int(x or 0) * k for x, k in zip(m.groups(), (86400, 3600, 60, 1)))
 
 
@@ -4535,6 +4542,7 @@ def ensure_selftest(tmp):
     here = os.path.normcase(os.path.abspath(sd))
     ours = '"C:\\py\\pythonw.exe" "C:\\x\\hub.py" serve --project "%s" --state-dir "%s"' % (os.path.abspath(pj), os.path.abspath(sd))
     seen = {"hub": None, "cmd": ours, "installed": v, "pop": [], "kill": [], "popfail": False, "busy": False, "serve": False}
+    clock = [1000000.0]  # P238: the fake clock; `run` moves it by `gap` seconds first (60 = the task's minute)
 
     def fake_health(port, key, project):
         return seen["hub"]
@@ -4552,12 +4560,13 @@ def ensure_selftest(tmp):
 
     names = ("health", "process_cmdline", "installed", "VERSION", "port_busy")
     real = {n: globals()[n] for n in names}
-    real_kill, real_popen = os.kill, subprocess.Popen
+    real_kill, real_popen, real_time = os.kill, subprocess.Popen, time.time
     globals().update(health=fake_health, process_cmdline=lambda pid: seen["cmd"], installed=lambda h, p: (seen["installed"], ""), VERSION=v,
                       port_busy=lambda port: seen["busy"])
-    os.kill, subprocess.Popen = fake_kill, fake_popen
+    os.kill, subprocess.Popen, time.time = fake_kill, fake_popen, lambda: clock[0]
 
-    def run(hub, **over):
+    def run(hub, gap=60, **over):
+        clock[0] += gap
         seen.update(dict(hub=hub, pop=[], kill=[], cmd=ours, installed=v, popfail=False, busy=False, serve=False), **over)
         write_state(state_file(sd, pj), dict(load_state(sd, pj), pid=over.get("pid", 4242)))
         ensure(pj, sd)
@@ -4618,13 +4627,39 @@ def ensure_selftest(tmp):
         hung, why3 = os.path.abspath(sd) + "-hung", "restart hub unresponsive for 3 runs: "
         os.remove(log)
         hung_clear(sd)
-        count = lambda: open(hung, encoding="utf-8").read().split() if os.path.exists(hung) else []
+        count = lambda: open(hung, encoding="utf-8").read().split()[:2] if os.path.exists(hung) else []  # pid and count; the 3rd field is the time (P238)
         assert [run(None, busy=True) for _ in range(2)] == [(1, [])] * 2 and count() == ["4242", "2"], count()
         assert not [l for l in lines() if "unresponsive" in l], lines()
         assert run(None, busy=True) == (1, [4242]) and not os.path.exists(hung), "the 3rd run must stop the pid once and start one hub"
         assert [l.split(" ", 2)[1:] for l in lines() if "unresponsive" in l] == [["restart", why3[8:] + "stopped"]], lines()
         assert run(None) == (1, []) and not count(), "one stop only"
+        # P238: the count is by time: runs close together change nothing and never stop anything, one every 60 s counts
+        hung_clear(sd)
+        assert [run(None, busy=True, gap=1) for _ in range(3)] == [(1, [])] * 3 and count() == ["4242", "1"], count()
+        assert [run(None, busy=True, gap=1) for _ in range(8)] == [(1, [])] * 8 and count() == ["4242", "1"], "quick runs counted"
+        hung_clear(sd)
+        os.remove(log)
+        assert [run(None, busy=True) for _ in range(2)] == [(1, [])] * 2 and count() == ["4242", "2"], count()
+        assert run(None, busy=True) == (1, [4242]) and not os.path.exists(hung) and len([l for l in lines() if "unresponsive" in l]) == 1
+        # P238: 49 s after the last counted run does not count and does not move the stored time; 50 s after it does; 3 runs kill
+        hung_clear(sd)
+        run(None, busy=True)
+        assert run(None, busy=True, gap=49) == (1, []) and count() == ["4242", "1"]
+        assert run(None, busy=True, gap=1) == (1, []) and count() == ["4242", "2"], "50 s after the last counted run must count"
+        assert run(None, busy=True, gap=49) == (1, []) and count() == ["4242", "2"]
+        assert run(None, busy=True, gap=1) == (1, [4242]) and not os.path.exists(hung), "the third counted run kills once"
+        hung_clear(sd)
+        run(None, busy=True)
+        assert run(None, busy=True, gap=50) == (1, []) and count() == ["4242", "2"]
+        # P238: an old two-field file, a time in the future, a time or count that is negative, huge or garbage: count 1, time now, no kill, no raise
+        for bad in (b"4242 2\n", b"4242 2 +100000\n", b"4242 2 +61\n", b"4242 2 -5\n", b"4242 -1 5\n",
+                    b"4242 0 5\n", b"4242 99999999 5\n", b"4242 2 99999999999999999999\n", b"4242 2 " + b"9" * 5000 + b"\n",
+                    b"4242 " + b"9" * 5000 + b" 5\n", b"4242 2 abc\n", b"4242 2 5 6\n", b"garbage", b"", b"\x00\xff\xfe", b"4242 2 1.5\n"):
+            with open(hung, "wb") as f:  # "+n" is n seconds after the run's own clock
+                f.write(re.sub(rb"\+(\d+)", lambda m: b"%d" % (clock[0] + 60 + int(m.group(1))), bad))
+            assert run(None, busy=True) == (1, []) and open(hung, encoding="utf-8").read().split() == ["4242", "1", str(int(clock[0]))], bad
         # a good answer between runs resets the count (P237)
+        hung_clear(sd)
         run(None, busy=True), run(None, busy=True)
         assert count() == ["4242", "2"]
         assert run({"version": v}) == (0, []) and not count()
@@ -4658,9 +4693,9 @@ def ensure_selftest(tmp):
             assert [run(None, busy=True) for _ in range(5)] == [(1, [])] * 5, "the count must not get ahead without a file"
         finally:
             os.rmdir(hung)
-        # the count file holds nothing but the pid and the count, and no temp file stays beside it (P237)
+        # the count file holds nothing but the pid, the count and the time, and no temp file stays beside it (P237, P238)
         run(None, busy=True)
-        assert open(hung, encoding="utf-8").read().split() == ["4242", "1"] and not [
+        assert open(hung, encoding="utf-8").read().split() == ["4242", "1", str(int(clock[0]))] and not [
             n for n in os.listdir(os.path.dirname(hung)) if n.endswith(".tmp")], os.listdir(os.path.dirname(hung))
         hung_clear(sd)
         # a listener holds the port and no hub answers: `ensure` and the declined `serve` say it once between them, in either order (P237)
@@ -4687,7 +4722,7 @@ def ensure_selftest(tmp):
         assert os.path.dirname(log) == os.path.dirname(os.path.abspath(sd)) and not os.path.exists(os.path.join(sd, os.path.basename(log)))
     finally:
         globals().update(real)
-        os.kill, subprocess.Popen = real_kill, real_popen
+        os.kill, subprocess.Popen, time.time = real_kill, real_popen, real_time
     assert process_cmdline(os.getpid()), "the command line of this process could not be read"
     # the scheduled task: built, never registered here
     xml = ensure_task_xml("C:\\Work Dir\\my proj", "C:\\Users\\a b\\.claude\\team-hub", "C:\\Py thon\\pythonw.exe", "C:\\x y\\hub.py", "DOM\\A & B")
@@ -4896,6 +4931,10 @@ def task_selftest(tmp):
         assert status("ERROR: The system cannot find the file specified.", rc=1) == ("missing", 1)
         for bad in ("", "no xml at all", "<Task><Actions>", edit("PT1M", "every minute")):
             assert status(bad) == ("unknown", 2), (bad, status(bad))
+        # P238: an odd Interval never raises: 5000 digits or 9 digits read as unknown, 6 digits as an interval that is too long
+        for big in ("PT" + "9" * 5000 + "M", "PT999999999M", "P" + "1" * 5000 + "D"):
+            assert status(edit("PT1M", big)) == ("unknown", 2), big[:20]
+        assert status(edit("PT1M", "PT999999M")) == ("different: repeat longer", 1)
         for e in (subprocess.TimeoutExpired("schtasks", 30), FileNotFoundError("schtasks")):
             assert status(good, **{"raise": e}) == ("unknown", 2), e
         # through the command line: the new choice is accepted (P237)
