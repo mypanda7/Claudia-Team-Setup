@@ -2114,6 +2114,9 @@ class ChatStore:
             if m["from"] != "them":
                 return 422, {"error": "not_reactable"}
             target = row if row not in ROOMS else m.get("key")  # a room answer is told to the session that wrote it
+            # (P256) a reaction told to DevOps is "sent to DevOps": held from an unconfirmed remembered browser; taking one back tells nothing and stays open
+            if emoji and target == "devops" and self._confirm(pair):  # (P256) before anything is stored or queued; the DevOps row or a DevOps answer in a room
+                return 403, {"error": "confirm"}
             old = m.get("reaction", "")
             if emoji == old:
                 return 200, {"msg": m}
@@ -7811,9 +7814,21 @@ def device_push_selftest(hub, port, req, proj, tmp):
             [a[:300] for a, b in zip(changed(), before) if a != b] + [x["state"] for x in hub.chat.questions])
         assert say(p2, "designer")[0] == 200, "(P255) an unconfirmed sign-in could not type to another row"
         assert say(p1, "devops")[0] == 200, "(P255) a link window could not type to DevOps"
+        # (P256) a reaction is told to DevOps too: refused for an unconfirmed sign-in (DevOps row and a DevOps answer in a room), nothing stored or queued; others stay open
+        for row, mid, who in (("devops", "d1", "devops"), ("devops", "d2", "devops"), ("tech", "t1", "devops"), ("entire", "e1", "devops"), ("designer", "g1", "designer")):
+            hub.chat.convs.setdefault(row, []).append({"id": mid, "from": "them", "text": "ready?", "at": utc(), "state": "sent", "files": [], "key": who})
+        react = lambda p, row, mid, emoji="👍": signed(p, "POST", "/api/chat/react", {"row": row, "id": mid, "emoji": emoji})
+        before = changed()
+        for row, mid in (("devops", "d1"), ("tech", "t1"), ("entire", "e1")):
+            assert react(p2, row, mid) == (403, {"error": "confirm"}), "(P256) an unconfirmed sign-in reacted to DevOps in %s" % row
+        assert changed() == before and not any(m.get("react") or "reaction" in m for c in hub.chat.convs.values() for m in c), "(P256) a refused reaction stored or queued something"
+        assert react(p1, "devops", "d1")[0] == 200 and react(p1, "tech", "t1")[0] == 200, "(P256) a link window could not react to DevOps"
+        assert react(p2, "designer", "g1")[0] == 200 and react(p2, "designer", "g1", "")[0] == 200, "(P256) an unconfirmed sign-in could not react to another row, or take it back"
+        assert react(p2, "devops", "d1", "")[0] == 200 and "reaction" not in hub.chat._find("devops", "d1"), "(P256) an unconfirmed sign-in could not take a reaction back from DevOps"
         p3 = link(dev, sec)
         assert confirm(p2) is False and say(p2, "devops", q=qid)[1]["msg"]["answers"] == qid, "(P255) a confirmed browser's sign-in could not answer DevOps"
         assert talk(p2)[0] == 200 and say(p3, "devops")[0] == 200 and say(p2, "tech")[0] == 200, "(P255) a confirmed browser could not send to DevOps"
+        assert react(p2, "devops", "d2")[0] == 200 and react(p2, "entire", "e1")[0] == 200, "(P256) a confirmed browser could not react to DevOps"
         # (P255) a window whose row is gone (revoked while its request was in flight) is asked to confirm, and its unsent file is swept
         fresh()
         p1 = link()
