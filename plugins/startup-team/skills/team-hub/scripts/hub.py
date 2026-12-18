@@ -33,6 +33,8 @@ Subcommands:
   ensure   [--project P] [--state-dir D]   start the hub hidden when a team exists and none runs (prints nothing)
   open     [--project P] [--state-dir D]   ensure, then open the page in the browser
                   --if-closed              open it only when the running hub has seen no window lately; starts nothing
+                  --auto                   a session's own reopen: its link confirms no remembered browser (P253)
+                                           the link opens at http://claudia.localhost/ when port 80 proves it is this hub's, else at 127.0.0.1 (P259)
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
                                            session hook: wait for a message; exit 2 with it on stderr. Any other end in a (P202)
@@ -53,12 +55,12 @@ Subcommands:
   ask [--card <n|none>] [--project P] [--state-dir D]
                                            run by a session: queue the question on stdin for the owner, about card n
                                            (none when left out: no card line)
-                                           (exit 0 queued, 1 not queued, 3 another question of yours is open: withdraw closes it)
+                                           (exit 0 queued, 1 not queued, 3 another question of yours is open: withdraw closes it) (P258)
                                            ask and note: exit 4, nothing sent, when the text holds an email or a (P202)
                                            secret shape the check knows; it is a safety net, other shapes pass (P202)
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
   withdraw [--project P] [--state-dir D]   run by a session: close its own open question, if any (stdin not read) (P258)
-                                           (exit 0 withdrawn or none open, 1 not done: the hub is not running or not proven)
+                                           (exit 0 withdrawn or none open, 1 not done: the hub is not running or not proven) (P258)
   preview --name N <url> [--project P] [--state-dir D]
                                            run by a session: publish a preview in its own chat (exit 0 published, exit 1 not;
                                            a name or address that looks like a secret is refused with exit 1, nothing published)
@@ -160,6 +162,8 @@ UNDELIVERED, MAXREPLY, REPLY_MAXBODY = 600, 20000, 20000 * 6 + 512
 ASK_PER_MIN, ASK_MAX, QUOTED = 10, 50, 300
 PREVIEW_PER_MIN, PREVIEW_MAX, PREVIEW_NAME, PREVIEW_URL = 10, 20, 60, 300  # published previews
 PREVIEW_HOST = re.compile(r"(localhost|127\.0\.0\.1):([0-9]{1,5})")
+HOST_NAMES = ("127.0.0.1", "localhost", "claudia.localhost")  # (P259) the Host names Claudia answers, each exactly as name:its own port
+WEB_PORT = 80  # (P259) the second, loopback-only listener, so http://claudia.localhost/ needs no port; a selftest sets another, never 80
 SENT_IDS = 500  # sends remembered by the page's clientId, so a retry is not a second message
 NOTE_MAXT, NOTE_PER_MIN, NOTE_SHOWN = 300, 30, 100  # a card update; shortcut: older ones stay in the file only
 # WAITER_TTL outlives one 25 s poll; REPLY_GRACE is the reply hook's own 10 s limit
@@ -1536,9 +1540,20 @@ def mac(key, msg):
     return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+def pport(port):
+    """The port as the page signs it: location.port, which a browser leaves empty on port 80 (P259)."""
+    return "" if port == 80 else str(port)
+
+
+def host_ok(host, port, web=False):
+    """(P259) True for exactly name:port of a HOST_NAMES name; the web listener on port 80 also takes the bare name, which is
+    all a browser sends there. No case folding, no suffix, no other port."""
+    return host in ["%s:%d" % (n, port) for n in HOST_NAMES] + (list(HOST_NAMES) if web and port == 80 else [])
+
+
 def sign_request(secret, method, target, port, pair, seq, nonce, body, extra=""):
     """X-Hub-Sig of a paired request. The prefix differs from the answer proof's, so neither can stand in for the other."""
-    msg = "team-hub-chat|%s|%s|%d|%s|%s|%s|%s" % (method, target, port, pair, seq, nonce, hashlib.sha256(body).hexdigest())
+    msg = "team-hub-chat|%s|%s|%s|%s|%s|%s|%s" % (method, target, pport(port), pair, seq, nonce, hashlib.sha256(body).hexdigest())
     return mac(secret, msg + "|" + extra if extra else msg)  # extra: the upload's "kind|name"
 
 
@@ -1549,7 +1564,7 @@ def page_proof(shared, port, method, target, nonce, digest):
 
 def body_proof(key, port, nonce, body):
     """X-Hub-Body-Proof of an answer. key: the pairing's secret, or the hub key before there is one."""
-    return mac(key, "team-hub|r|%d|%s|%s" % (port, nonce, hashlib.sha256(body).hexdigest()))
+    return mac(key, "team-hub|r|%s|%s|%s" % (pport(port), nonce, hashlib.sha256(body).hexdigest()))
 
 
 def shown_name(raw):
@@ -3644,7 +3659,7 @@ def files_dir(state_dir, project):
 
 def proof(key, side, port, nonce):
     """Mutual proof on /api/health: side is "c" (client) or "s" (server); the key never goes on the wire."""
-    return hmac.new(key.encode("utf-8"), ("team-hub|%s|%d|%s" % (side, port, nonce)).encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.new(key.encode("utf-8"), ("team-hub|%s|%s|%s" % (side, pport(port), nonce)).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def health(port, key, project):
@@ -3807,7 +3822,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def route(self, method):
         hub, port = self.server.hub, self.server.server_address[1]
-        if self.headers.get("Host") not in ("127.0.0.1:%d" % port, "localhost:%d" % port):
+        if not host_ok(self.headers.get("Host"), port, self.server.web):
             return self.refuse(403)
         path = urlsplit(self.path).path
         is_page, asset = path == "/" or DM_RE.fullmatch(path), ASSET_RE.fullmatch(path)
@@ -3920,7 +3935,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             op = None
         dev = op.get("device") if isinstance(op, dict) and len(op) == 1 else None
         dkey = (hub.chat.devices and isinstance(dev, str) and HEX16.fullmatch(dev) and hub.chat.devices.check(
-            dev, "team-hub|d|%d|POST|/api/device/login|%s|%s|%s" % (port, stamp, nonce, dev), self.headers.get("X-Hub-Device-Proof") or ""))
+            dev, "team-hub|d|%s|POST|/api/device/login|%s|%s|%s" % (pport(port), stamp, nonce, dev), self.headers.get("X-Hub-Device-Proof") or ""))
         if not dkey or not hub.chat.fresh(nonce):
             return self.refuse(403)
         self.signer = (dkey, nonce)
@@ -4086,7 +4101,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/chat/pair" and strings("code"):
             dev, sig = self.headers.get("X-Hub-Device") or "", self.headers.get("X-Hub-Device-Proof") or ""
             proved = bool(hub.chat.devices and HEX16.fullmatch(dev) and HEX32.fullmatch(op["code"]) and hub.chat.devices.check(
-                dev, "team-hub|d|%d|pair|%s|%s" % (self.server.server_address[1], op["code"], dev), sig))
+                dev, "team-hub|d|%s|pair|%s|%s" % (pport(self.server.server_address[1]), op["code"], dev), sig))
             return self.js(*hub.chat.pair(op["code"], dev, proved))
         if (path == "/api/chat/send" and set(op) - {"files", "q", "clientId", "quote"} == {"row", "text"}
                 and isinstance(op["row"], str) and isinstance(op["text"], str)):
@@ -4142,6 +4157,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class Server(http.server.ThreadingHTTPServer):
+    web = False  # (P259) the web listener takes the bare Host a browser sends on port 80
     daemon_threads = True
     request_queue_size = LISTEN_BACKLOG
     allow_reuse_address = not WIN  # on Windows the default would let a second process share the port
@@ -4157,6 +4173,24 @@ def make_server(hub, port):
     srv = Server(("127.0.0.1", port), Handler)
     srv.hub = hub
     return srv
+
+
+class WebServer(Server):
+    """(P259) The second listener, 127.0.0.1 only: no address reuse, so a port that anything else holds just fails the bind."""
+    web = True
+    allow_reuse_address = False
+
+
+def start_web(hub):
+    """(P259) The web listener on WEB_PORT, served by its own thread, or None when the bind fails (anything holds the port, or the
+    system does not allow it): quiet, no retry, the hub stays on its own port. `open` learns the rest from the port's own proof."""
+    try:
+        web = WebServer(("127.0.0.1", WEB_PORT), Handler)
+    except OSError:
+        return None
+    web.hub = hub
+    threading.Thread(target=web.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
+    return web
 
 
 # ---------- commands ----------
@@ -4311,6 +4345,7 @@ def serve_run(project, claude, state_dir):
     stop, out = threading.Event(), {"why": "stopped"}
     hk = threading.Thread(target=housekeeping, args=(hub, project, home, state_dir, stop, out), daemon=True)
     hk.start()
+    web = start_web(hub)
     try:
         while True:
             srv.handle_request()
@@ -4322,6 +4357,9 @@ def serve_run(project, claude, state_dir):
         stop.set()
         hk.join(3)  # (P245) a slow `claude` may still run: the thread is a daemon and ends with the process
         hub.chat.close()
+        if web:  # (P259) before the main port frees, so an upgrade's new hub finds port 80 free too
+            web.shutdown()
+            web.server_close()
         srv.server_close()
         hub.chat.wipe()
         lock.close()
@@ -4706,7 +4744,8 @@ def task_hint(state_dir):
 
 
 def open_hub(project, state_dir, wait=10, auto=False):
-    """auto: an agent's reopen; its link never confirms a remembered browser, only one the owner opens does (P253)."""
+    """auto: an agent's reopen; its link never confirms a remembered browser, only one the owner opens does (P253).
+    The link opens on http://claudia.localhost/ when WEB_PORT answers with this hub's own proof, else on 127.0.0.1 (P259)."""
     if not has_team(project):
         print("No team here yet: run /startup-team:start-team first.")
         return
@@ -4720,15 +4759,22 @@ def open_hub(project, state_dir, wait=10, auto=False):
             print("Claudia did not start in time. Try again in a moment.")
             return
         time.sleep(0.25)
-    show(st["port"], st["key"], auto)
-    print("Claudia is open in your browser: http://127.0.0.1:%d/" % st["port"])
+    numeric = "http://127.0.0.1:%d/" % st["port"]
+    if health(WEB_PORT, st["key"], project):  # (P259) one proof request, never the key; a stranger on the port fails it
+        web = "http://claudia.localhost%s/" % ("" if WEB_PORT == 80 else ":%d" % WEB_PORT)
+        show(st["port"], st["key"], auto, web[:-1])
+        print("Claudia is open in your browser: " + web)
+        print("Also at " + numeric)
+    else:
+        show(st["port"], st["key"], auto)
+        print("Claudia is open in your browser: %s (port %d is not available)" % (numeric, WEB_PORT))
     task_hint(state_dir)
 
 
-def show(port, key, auto=False):
+def show(port, key, auto=False, base=None):
     code = pair_code(port, key, auto)  # "" (cap reached) or None (older hub): the page opens without chat
     # in the fragment: the browser keeps it to itself, so a later visit from history puts no key on the wire
-    webbrowser.open("http://127.0.0.1:%d/#k=%s" % (port, key) + ("&p=" + code if code else "&full=1" if code == "" else ""))
+    webbrowser.open("%s/#k=%s" % (base or "http://127.0.0.1:%d" % port, key) + ("&p=" + code if code else "&full=1" if code == "" else ""))
 
 
 def remote():
@@ -4771,13 +4817,17 @@ def selftest():
     if gone:
         sys.exit(gone)
     real_open, env = webbrowser.open, {k: os.environ.pop(k) for k in REMOTE_ENV + ("TEAM_HUB_START",) if k in os.environ}
-    unasked = []
+    unasked, real_web = [], WEB_PORT
     webbrowser.open = unasked.append
+    with socket.socket() as s:  # (P259) the web listener of every serve and test in this run binds this port, never 80
+        s.bind(("127.0.0.1", 0))
+        globals()["WEB_PORT"] = s.getsockname()[1]
     try:
         run_selftest()
         assert not unasked, "a window would have opened"
     finally:
         webbrowser.open = real_open
+        globals()["WEB_PORT"] = real_web
         os.environ.update(env)
     print("hub selftest ok")
 
@@ -5339,6 +5389,7 @@ def housekeeping_selftest(tmp):
         t0 = time.monotonic()
         assert health(st["port"], st["key"], pj), "the hub did not answer while `claude` ran, or after its sweep raised"
         assert time.monotonic() - t0 < 2, "the health answer was late during the slow `claude`"
+        assert health(WEB_PORT, st["key"], pj), "(P259) the serving hub's web listener did not prove itself"
         n = secrets.token_hex(16)
         hd = {"X-Hub-Nonce": n, "X-Hub-Hash": hashlib.sha256(b"").hexdigest()}
         hd["X-Hub-Proof"] = page_proof(st["key"], st["port"], "GET", "/api/team", n, hd["X-Hub-Hash"])
@@ -5350,6 +5401,8 @@ def housekeeping_selftest(tmp):
         ver[0] = "9.9.8"  # (P245) the version check ends the run once the slow fetch has been given up
         t.join(30)
         assert not t.is_alive() and res.get("why") == "version changed", "the hub did not end as asked: %s" % res
+        with socket.socket() as s:  # (P259) the stop closed the web listener with the main one
+            s.bind(("127.0.0.1", WEB_PORT))
     finally:
         ver[0] = "9.9.8"
         t.join(10)
@@ -5416,9 +5469,9 @@ def exit_selftest(tmp):
     def lines():
         return [l.split(" ", 1)[1] for l in open(log, encoding="utf-8").read().splitlines()] if os.path.isfile(log) else []
 
-    names = ("start_lock", "make_server", "health", "installed", "VERSION", "Hub")
+    names = ("start_lock", "make_server", "start_web", "health", "installed", "VERSION", "Hub")
     real, real_time = {n: globals()[n] for n in names}, (time.monotonic, time.sleep)
-    globals().update(start_lock=fake_lock, make_server=fake_server, health=lambda port, key, project: seen["hub"],
+    globals().update(start_lock=fake_lock, make_server=fake_server, start_web=lambda hub: None, health=lambda port, key, project: seen["hub"],
                      installed=fake_installed, VERSION=v, Hub=FakeHub)
     time.monotonic, time.sleep = tick, lambda s: None
     try:
@@ -5902,6 +5955,7 @@ def run_selftest():
             device_selftest(hub, port, req, proj, tmp)
             device_store_selftest(tmp)
             device_push_selftest(hub, port, req, proj, tmp)
+            web_selftest(hub, port, req, proj, tmp)
             media_selftest(hub, port, req, proj, tmp)
             fetch_selftest(proj)
             question_selftest(hub, port, req, proj, tmp)
@@ -6972,7 +7026,6 @@ def chat_selftest(hub, port, req, proj, tmp):
         globals()["open_hub"], sys.argv, sys.stderr = real_hub, real_argv, real_err
     assert asked == [True, False], "the command line did not pass --auto on, or passed it to a plain `open` (P253): %r" % asked
     assert refused, "`open --bogus` was not refused (P253)"
-
     # every slot used: `open` says so in the address, so that window warns too (PW1)
     hub.chat.pairs = {str(i): {"revoked": False, "closed": False, "seen": hub.chat.clock()} for i in range(MAXPAIR)}
     globals()["ensure"], webbrowser.open, sys.stdout = (lambda *a: None), urls.append, io.StringIO()
@@ -7678,6 +7731,200 @@ def device_store_selftest(tmp):
     with open(os.path.join(sd, "deep.json"), encoding="utf-8") as f:
         assert f.read() == shapes["deep"], "an unreadable file was overwritten at load"
     assert sorted(Devices(os.path.join(sd, "five.json")).devs) == ["00" * 8, "01" * 8, "02" * 8], "the most recently used were not kept"
+
+
+def web_selftest(hub, port, req, proj, tmp):
+    """(P259) Claudia answers claudia.localhost, localhost and 127.0.0.1 as exact Host names on its own port and on the web listener
+    (the selftest's own free port, never 80): the page, the proved health call, a signed route, a one-time link that remembers and
+    confirms a browser, a sign-in. Every other spelling and an Origin of another name is a bare 403 that stores nothing. The
+    listener takes no shared port; `open` uses claudia.localhost only when that port proves itself as this hub."""
+    was, now, wall, wp = hub.chat, [1000.0], [time.time()], WEB_PORT
+    assert wp not in (0, 80, port), "the selftest must never bind port 80: %d" % wp
+    hub.chat = ChatStore(lambda: now[0])
+    hub.chat.devices = Devices(os.path.join(tmp, "web-devices.json"), lambda: wall[0])
+    N, J, S = "claudia.localhost:%d" % port, {"Content-Type": "application/json"}, {"Test-Signer": hub.key}
+    W = "claudia.localhost:%d" % wp
+    origin = lambda host: {"Origin": "http://" + host, "Sec-Fetch-Site": "same-origin"}
+    web = start_web(hub)
+    assert web, "the web listener did not bind"
+
+    def wreq(method, path, hdrs=None, body=None, host=None):  # the same call as req, to the web listener
+        hdrs = dict(hdrs or {})
+        if "Test-Signer" in hdrs:
+            n = hdrs.setdefault("X-Hub-Nonce", secrets.token_hex(16))
+            hdrs["X-Hub-Hash"] = hashlib.sha256(body or b"").hexdigest()
+            hdrs["X-Hub-Proof"] = page_proof(hdrs.pop("Test-Signer"), wp, method, path, n, hdrs["X-Hub-Hash"])
+        c = http.client.HTTPConnection("127.0.0.1", wp, timeout=5)
+        c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+        c.putheader("Host", host or W)
+        for k, v in hdrs.items():
+            c.putheader(k, v)
+        if body is not None:
+            c.putheader("Content-Length", str(len(body)))
+        c.endheaders(body)
+        r = c.getresponse()
+        d = r.read()
+        c.close()
+        return r.status, d, {}
+
+    def code(host=None, rq=req):
+        n = secrets.token_hex(16)
+        return rq("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}), b"{}", host=host)
+
+    def link(host, rport, rq, dev=None, sec=None, cd=None):  # the one-time link, spent in a browser at this Host: with its device's proof, or with none
+        if cd is None:
+            now[0] += LEASE + 1  # the earlier pairings lapse, so no slot is short; never between a code and its use
+            cd = json.loads(code()[1])["code"]
+        hd = dict(J, **S, **origin(host))
+        if dev:
+            hd.update({"X-Hub-Device": dev, "X-Hub-Device-Proof": mac(sec, "team-hub|d|%s|pair|%s|%s" % (pport(rport), cd, dev))})
+        c, d, _ = rq("POST", "/api/chat/pair", hd, json.dumps({"code": cd}).encode(), host=host)
+        return c, (json.loads(d) if c == 200 else d)
+
+    def signed(p, host, rport, rq):
+        n = secrets.token_hex(16)
+        sig = sign_request(bytes.fromhex(p["seal"]), "GET", "/api/chat", rport, p["pair"], "1", n, b"")
+        return rq("GET", "/api/chat", {"Test-Signer": hub.key, "X-Hub-Pair": p["pair"], "X-Hub-Seq": "1", "X-Hub-Nonce": n, "X-Hub-Sig": sig}, host=host)[0]
+
+    def login(dev, sec, host, rport, rq, heads):
+        n, stamp = secrets.token_hex(16), str(int(time.time()))
+        hd = dict(J, **heads, **{"X-Hub-Nonce": n, "X-Hub-Time": stamp,
+                                 "X-Hub-Device-Proof": mac(sec, "team-hub|d|%s|POST|/api/device/login|%s|%s|%s" % (pport(rport), stamp, n, dev))})
+        return rq("POST", "/api/device/login", hd, json.dumps({"device": dev}).encode(), host=host)[0]
+
+    try:
+        # the Host check itself, with the web port passed in so port 80 is tested without binding it
+        for host, p, w, want in (("claudia.localhost", 80, True, True), ("localhost", 80, True, True), ("127.0.0.1", 80, True, True),
+                                 ("claudia.localhost:80", 80, True, True), ("claudia.localhost:80", 80, False, True),
+                                 ("claudia.localhost", 80, False, False), ("claudia.localhost", 4242, True, False),
+                                 ("claudia.localhost:4242", 4242, False, True), ("claudia.localhost:4242", 80, True, False),
+                                 ("claudia.localhost:8080", 80, True, False), ("Claudia.localhost", 80, True, False), ("CLAUDIA.localhost:80", 80, True, False),
+                                 ("claudia.localhost.", 80, True, False), ("evil.claudia.localhost", 80, True, False), ("claudia.localhost.evil.test", 80, True, False),
+                                 ("claudia.localhost:80.evil.test", 80, True, False), ("claudia.localhost:", 80, True, False), (" claudia.localhost", 80, True, False),
+                                 ("", 80, True, False), (None, 80, True, False), ("localhost:4242", 4242, False, True), ("127.0.0.1:4242", 4242, False, True)):
+            assert host_ok(host, p, w) is want, "(P259) host_ok(%r, %d, %s) is not %s" % (host, p, w, want)
+        # a browser leaves the port out on 80, so the proofs hold it empty there, and the same text everywhere else as before
+        assert pport(80) == "" and pport(4242) == "4242"
+        assert proof("k", "c", 80, "n") == mac(b"k", "team-hub|c||n") and proof("k", "c", 4242, "n") == mac(b"k", "team-hub|c|4242|n"), "(P259) the proof's port text"
+        assert body_proof(b"k", 80, "n", b"") == mac(b"k", "team-hub|r||n|" + hashlib.sha256(b"").hexdigest()), "(P259) the answer proof's port text"
+        assert sign_request(b"k", "GET", "/x", 80, "p", "1", "n", b"") == mac(b"k", "team-hub-chat|GET|/x||p|1|n|" + hashlib.sha256(b"").hexdigest()), "(P259) the sign's port text"
+        # claudia.localhost:<hub port> on the hub's own port: the page, a signed read, the proved health call, the browser POST door
+        c, d, _ = req("GET", "/", host=N)
+        assert c == 200 and d == req("GET", "/")[1], "(P259) the page at %s: %d" % (N, c)
+        assert req("GET", "/api/team", S, host=N)[0] == 200 and req("GET", "/api/team", {"Test-Signer": "wrong"}, host=N)[0] == 403, "(P259) a signed read"
+        n = secrets.token_hex(16)
+        c, d, _ = req("GET", "/api/health", {"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "c", port, n)}, host=N)
+        assert c == 200 and json.loads(d)["app"] == "team-hub", "(P259) health at %s: %d" % (N, c)
+        hk, op = dict(J, **S), b'{"op":"rename"}'  # past the door: 400; refused at it: 403
+        assert req("POST", "/api/tasks", dict(hk, **origin(N)), op, host=N)[0] == 400, "(P259) the page's own POST at %s" % N
+        assert req("POST", "/api/tasks", dict(hk, **origin("127.0.0.1:%d" % port)), op, host=N)[0] == 403, "(P259) an Origin of the other name was taken"
+        assert req("POST", "/api/tasks", dict(hk, **origin(N)), op)[0] == 403, "(P259) an Origin of the claudia name at the numeric Host was taken"
+        # a link spent at the name: a remembered browser, signed requests, a sign-in, then a confirming link
+        c, p1 = link(N, port, req)
+        dev, sec = p1["device"], bytes.fromhex(p1["secret"])
+        assert c == 200 and signed(p1, N, port, req) == 200 and not hub.chat.devices.fresh(dev), "(P259) a link at %s: %d" % (N, c)
+        assert login(dev, sec, N, port, req, origin("127.0.0.1:%d" % port)) == 403 and login(dev, sec, N, port, req, {}) == 403, "(P259) a sign-in without the name's own Origin"
+        assert login(dev, sec, N, port, req, origin(N)) == 200, "(P259) a sign-in at %s" % N
+        c, p3 = link(N, port, req, dev, sec)
+        assert c == 200 and "device" not in p3 and hub.chat.devices.fresh(dev), "(P259) a confirming link at %s did not confirm" % N
+        # the web listener: the three names, with and without the claudia name, the page, the proved health call
+        page = req("GET", "/")[1]
+        for name in HOST_NAMES:
+            c, d, _ = wreq("GET", "/", host="%s:%d" % (name, wp))
+            assert c == 200 and d == page, "(P259) the page at %s:%d on the web listener: %d" % (name, wp, c)
+        assert health(wp, hub.key, proj) and health(wp, "wrong", proj) is None and health(wp, hub.key, os.path.join(tmp, "other-project")) is None, "(P259) the web listener's proof"
+        assert wreq("GET", "/api/team", S)[0] == 200 and wreq("GET", "/api/team", {"Test-Signer": "wrong"})[0] == 403, "(P259) a signed read on the web listener"
+        # a link claimed on the web listener pairs a browser as on the numeric one: remembered, signed, signs in, confirmed by a link with its proof
+        c, w1 = link(W, wp, wreq)
+        wdev, wsec = w1["device"], bytes.fromhex(w1["secret"])
+        assert c == 200 and signed(w1, W, wp, wreq) == 200 and not hub.chat.devices.fresh(wdev), "(P259) a link on the web listener: %d" % c
+        assert login(wdev, wsec, W, wp, wreq, origin("127.0.0.1:%d" % wp)) == 403 and login(wdev, wsec, W, wp, wreq, origin(W)) == 200, "(P259) a sign-in on the web listener"
+        c, w3 = link(W, wp, wreq, wdev, wsec)
+        assert c == 200 and hub.chat.devices.fresh(wdev), "(P259) a confirming link on the web listener did not confirm"
+        assert wdev != dev and signed(w1, N, port, req) != 200, "(P259) a pairing of one listener signed on the other"
+        # refused Hosts, on both listeners: a bare 403, a valid code stays unspent and nothing is stored
+        now[0] += LEASE + 1
+        cd = json.loads(code()[1])["code"]
+        before = (len(hub.chat.pairs), dict(hub.chat.devices.devs), dict(hub.chat.codes))
+        for rq, bads in ((req, ("claudia.localhost", "claudia.localhost:%d" % (port + 1), "Claudia.localhost:%d" % port, "evil.claudia.localhost:%d" % port,
+                                "claudia.localhost.evil.test:%d" % port, "claudia.localhost:%d.evil.test" % port, "claudia.localhost:%d " % port, W, "localhost:%d" % wp)),
+                         (wreq, ("claudia.localhost", "claudia.localhost:%d" % (wp + 1), "Claudia.localhost:%d" % wp, "evil.claudia.localhost:%d" % wp,
+                                 "claudia.localhost.evil.test:%d" % wp, "claudia.localhost:%d.evil.test" % wp, "claudia.localhost:%d " % wp, N, "localhost:%d" % port))):
+            for bad in bads:
+                for what, res in (("page", rq("GET", "/", host=bad)[0]), ("signed read", rq("GET", "/api/team", S, host=bad)[0]), ("pair code", code(bad, rq)[0]),
+                                  ("pair", rq("POST", "/api/chat/pair", dict(J, **S, **origin(bad)), json.dumps({"code": cd}).encode(), host=bad)[0])):
+                    assert res == 403, "(P259) Host %r, %s: %d" % (bad, what, res)
+        assert (len(hub.chat.pairs), dict(hub.chat.devices.devs), dict(hub.chat.codes)) == before, "(P259) a refused Host stored something"
+        # a link spent on one listener pairs no browser of the other: it is single use, and a link on each makes a browser of its own
+        assert link(N, port, req, cd=cd)[0] == 200 and link(W, wp, wreq, cd=cd)[0] != 200, "(P259) a spent link paired again on the other listener"
+        c, other = link(W, wp, wreq)
+        assert c == 200 and other["device"] not in (dev, wdev) and not hub.chat.devices.fresh(other["device"]), "(P259) a link on the web listener made no browser of its own"
+        # `open`: the link on claudia.localhost when the web port proves itself as this hub, else on 127.0.0.1 and one line saying so
+        osd, urls = os.path.join(tmp, "web-open-state"), []
+        os.makedirs(osd)
+        numeric = "http://127.0.0.1:%d/" % port
+
+        def opened(project=proj, **kw):
+            write_state(state_file(osd, project), {"project": norm(project), "port": port, "key": hub.key})
+            real = globals()["ensure"], webbrowser.open, sys.stdout
+            globals()["ensure"], webbrowser.open, sys.stdout = (lambda *a: None), urls.append, io.StringIO()
+            try:
+                open_hub(project, osd, wait=2, **kw)
+                said = sys.stdout.getvalue()
+            finally:
+                globals()["ensure"], webbrowser.open, sys.stdout = real
+            assert hub.key not in said
+            return urls.pop(), said.splitlines()
+        for kw in ({}, {"auto": True}):
+            u, lines = opened(**kw)
+            assert u.startswith("http://claudia.localhost:%d/#k=%s&p=" % (wp, hub.key)), "(P259) the link's address: %r" % u
+            assert lines[:2] == ["Claudia is open in your browser: http://claudia.localhost:%d/" % wp, "Also at " + numeric], "(P259) %r" % lines
+        # port busy with a stranger answering any health JSON: no proof, so the numeric link and a line that says which address works
+        web.shutdown()
+        web.server_close()
+        body = b'{"app":"team-hub","version":"9","proof":"00"}'
+
+        class Fake(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        stranger = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=stranger.serve_forever, daemon=True).start()
+        globals()["WEB_PORT"] = stranger.server_address[1]
+        try:
+            assert health(WEB_PORT, hub.key, proj) is None
+            assert start_web(hub) is None, "(P259) the web listener shared a port a stranger holds"
+            u, lines = opened()
+            assert u.startswith(numeric + "#k=%s&p=" % hub.key), "(P259) a stranger on the web port was taken for the hub: %r" % u
+            assert lines == ["Claudia is open in your browser: %s (port %d is not available)" % (numeric, WEB_PORT)], "(P259) %r" % lines
+        finally:
+            globals()["WEB_PORT"] = wp
+            stranger.shutdown()
+            stranger.server_close()
+        # nothing on the web port: the same fallback; no address reuse: a second bind of a held web port fails; the stop frees the port
+        u, lines = opened()
+        assert u.startswith(numeric) and "not available" in lines[0], "(P259) no web listener: %r" % lines
+        web = start_web(hub)
+        assert web and start_web(hub) is None, "(P259) a second listener shared the web port"
+        assert opened()[0].startswith("http://claudia.localhost:%d/" % wp)
+        web.shutdown()
+        web.server_close()
+        web = None
+        again = socket.socket()
+        try:
+            again.bind(("127.0.0.1", wp))
+        finally:
+            again.close()
+    finally:
+        hub.chat = was
+        if web:
+            web.shutdown()
+            web.server_close()
 
 
 def device_push_selftest(hub, port, req, proj, tmp):

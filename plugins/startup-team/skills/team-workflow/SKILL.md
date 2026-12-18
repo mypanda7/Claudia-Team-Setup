@@ -805,7 +805,7 @@ These apply once Team Hub's session hooks are installed (P205).
 - Questions: while Team Hub is running with its chat page, every session puts each question to the owner with `hub.py ask`
   (see the `team-hub` skill: the text goes in a quoted heredoc, one question open at a time), not in its own window, the question dialog or
   the `wrap_up` box (owner, 2026-12-14 and again 2026-12-15, P214). Exit 1 (the hub is not running, has no chat page or did not take the text)
-  sends the question to its own session as before; exit 3 means another of yours is still open, so hold this one until that one is answered; exit 4
+  sends the question to its own session as before; exit 3 means another of yours is still open, so hold this one until that one is answered (`hub.py withdraw` closes the session's own open question, such as a stale card) (P258); exit 4
   means a secret shape was found in the text: take it out of the text and ask again (P214). Each session still asks only its own questions and
   never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
   first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
