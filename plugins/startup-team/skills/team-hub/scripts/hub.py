@@ -312,7 +312,8 @@ QUEUE_MAX = 100
 # NOTICE_HOURLY is the backstop (past it the message stays queued and the file counts it under "dropped")
 NOTICE_COOLDOWN, NOTICE_HOURLY = 3, 100
 # a notice this old may be told to any listening session, not only the Project Manager, and told again (P272);
-# TELL_MAX tells of one notice in all, then its message stays queued untold until its row's own listener takes it
+# TELL_MAX tells of one notice to each listening row; a notice follows its row's newest message, so a later
+# message or press is told afresh
 RETELL, TELL_MAX = 90, 3
 # fixed rooms: id -> (shown name, member registry keys; None is every key). A key missing from the registry is skipped.
 ROOMS = {"entire": ("Entire Team", None),
@@ -2188,7 +2189,7 @@ class ChatStore:
         # the last Push button message until DevOps answers it; push_lock makes "one at a time" hold for two presses
         self.pushed, self.push_lock = None, threading.Lock()
         self.pushed_rows, self.pushed_taken = [], None  # its card numbers; when DevOps took it
-        self.told = {}  # memory only: (row, message id) of a notice -> (when a listener was last told of it, how often) (P272)
+        self.told = {}  # memory only: (listening row, row, message id) of a notice -> (when that listener was last told of it, how often) (P272)
         self.presses = set()  # ids of Push button messages: a press is not typed, and a late one is stale
         self.usent, self.uadded = collections.deque(), collections.deque()  # unconfirmed sends and uploads, the last minute
         self.ursent, self.urhour = collections.deque(), collections.deque()  # (row 624 F2) unconfirmed room sends, their own count
@@ -2644,7 +2645,11 @@ class ChatStore:
         return bool(cur) and now - cur["seen"] <= WAITER_TTL
 
     def _notice(self, row, m, now):  # lock held. m is held for row: one notice per row, the Project Manager's too (P272)
-        if row in self.notices or self._row_waits(row, now):
+        if self._row_waits(row, now):
+            return
+        if row in self.notices:  # (P272) it follows the row's newest message: a later message or press is told afresh
+            self.notices[row].update(at=m["at"], id=m["id"])
+            self.notice_at[row] = now
             return
         if now - self.notice_at.get(row, -1e9) < NOTICE_COOLDOWN and m["id"] not in self.presses:  # a press does not wait
             self.notice_wait[row] = m  # _notices_gc gives it its notice at a later save
@@ -3058,13 +3063,20 @@ class ChatStore:
             return []
         now = self.clock()
         self._notices_gc(now)  # a listening row has no notice, so no row is told of itself (P272)
-        self.told = {k: t for k, t in self.told.items() if self.notices.get(k[0], {}).get("id") == k[1]}  # gone with its notice
+        self.told = {k: t for k, t in self.told.items() if self.notices.get(k[1], {}).get("id") == k[2]}  # gone with its notice
         # the Project Manager first; any other listener when it has none, or once a notice waited RETELL (P272)
         first = row == "project-manager" or not self._row_waits("project-manager", now)
-        told = lambda r, n: self.told.get((r, n["id"]), (-1e9, 0))
+
+        def due(r, n):  # (P272) one tell of a notice per RETELL, TELL_MAX to each listener
+            mine = self.told.get((row, r, n["id"]), (-1e9, 0))
+            last = max((t[0] for k, t in self.told.items() if k[1:] == (r, n["id"])), default=-1e9)
+            # this listener waits a second RETELL while another can be told, so a failed one does not take every turn
+            other = any(w != row and self._row_waits(w, now) and self.told.get((w, r, n["id"]), (0, 0))[1] < TELL_MAX
+                        for w in self.waiters)
+            return mine[1] < TELL_MAX and now - last >= RETELL and now - mine[0] >= RETELL * (2 if other else 1)
+
         return wake_rows(r for r, n in self.notices.items() if r != row
-                         and (first or now - self.notice_at.get(r, now) >= RETELL)
-                         and now - told(r, n)[0] >= RETELL and told(r, n)[1] < TELL_MAX)
+                         and (first or now - self.notice_at.get(r, now) >= RETELL) and due(r, n))
 
     def wake_due(self, row):
         with self.lock:
@@ -3128,7 +3140,7 @@ class ChatStore:
             rows = self._wake(row) if wake else []
             if rows:  # in no conversation, never saved, owes no answer
                 del self.waiters[row]
-                for k in ((r, self.notices[r]["id"]) for r in rows):
+                for k in ((row, r, self.notices[r]["id"]) for r in rows):
                     self.told[k] = (now, self.told.get(k, (now, 0))[1] + 1)
                 return True, {"wake": rows}
             return True, None
@@ -3171,10 +3183,14 @@ class ChatStore:
         if m["state"] == "queued" and m in self.convs.get("devops", []):
             if self._listening():
                 return "asked"
-            # (P272) waking while another listening session can still be told of the press (TELL_MAX), else waiting
+            # (P272) waking while a session told of the press within RETELL is doing the wake, or a listening one can
+            # still be told of it (TELL_MAX), else waiting
             now, n = self.clock(), self.notices.get("devops")
-            can = n and self.told.get(("devops", n["id"]), (0, 0))[1] < TELL_MAX
-            return "waking" if can and any(r != "devops" and self._row_waits(r, now) for r in self.waiters) else "waiting"
+            k = ("devops", n["id"]) if n else None
+            doing = any(key[1:] == k and now - t[0] < RETELL for key, t in self.told.items())
+            can = n and any(r != "devops" and self._row_waits(r, now) and self.told.get((r,) + k, (0, 0))[1] < TELL_MAX
+                            for r in self.waiters)
+            return "waking" if doing or can else "waiting"
         if self.pushed_taken is not None and self.clock() - self.pushed_taken <= OWED_HOLD:
             return "asked"
         self.pushed = None  # DevOps did get it: nothing left to show
@@ -7880,6 +7896,9 @@ def push_selftest(hub, pairing, signed, req, tmp):
         assert cs.listen("tech-lead", "s-tl", "d" * 32, set()) and state()["state"] == "waking", "another listener not counted"
         cs.drop("tech-lead", "d" * 32)
         assert cs.listen("project-manager", "s-pm", "c" * 32, set()) and state()["state"] == "waking"
+        # (P272) told of the press, so no longer waiting on the hub: still waking while it does the wake
+        assert cs.claim("project-manager", "c" * 32, True, True)[1] == {"wake": ["devops"]}
+        assert state()["state"] == "waking", "waiting while a session is doing the wake"
         wait()
         assert state()["state"] == "asked"
         assert cs.claim("devops", "a" * 32, True)[1].get("push") is True
@@ -12299,7 +12318,7 @@ def notice_selftest(hub, port, req, proj, tmp):
     assert not start().restore_failed, "an old file without the key no longer parses"
     put(json.dumps({"v": 1, "messages": [], "questions": []}).encode())
 
-    # the wake: a listening Project Manager is told at once, again RETELL later, TELL_MAX times at most (P272)
+    # the wake: a listening Project Manager is told at once, again RETELL later, TELL_MAX times each listener (P272)
     pm, bad_key = "project-manager", "x\nTeam Hub message (id abc) push"
     cs = start()
     now[0] += 3700
@@ -12338,13 +12357,26 @@ def notice_selftest(hub, port, req, proj, tmp):
     got = take("tech-lead")
     assert got == {"wake": ["designer", "developer", "devops"]}, ("the press was not told, or more than its row", got)
     assert [x["state"] for x in cs.convs["devops"]] == ["queued"] and take("developer")["text"] == "secret zebra words", "a press left its row"
-    # (P272) a row is told of the same notice at most TELL_MAX times in all, then its message stays queued untold
+    # (P272) a listener is told of the same notice at most TELL_MAX times; another listener's tells are its own
     now[0] += RETELL + 1
     assert take("tech-lead") == {"wake": ["designer", "devops"]}, "a notice under the cap was not told"
     now[0] += RETELL + 1
-    assert take("tech-lead") == {"wake": ["devops"]}, "told past TELL_MAX"
+    assert take("tech-lead") == {"wake": ["designer", "devops"]}, "another listener's tell used up this one's tries"
     now[0] += RETELL + 1
-    assert take("tech-lead") is None and take() is None, "told past TELL_MAX"
+    assert take("tech-lead") is None, "told past TELL_MAX"
+    assert take() == {"wake": ["designer", "devops"]}, "one listener's TELL_MAX tells left another listener untold"
+    # (P272) a notice follows its row's newest message: a later message or press is told afresh
+    cs.send("devops", "typed later", rows | {"devops"})
+    assert take("tech-lead") == {"wake": ["devops"]}, "a later message after TELL_MAX tells woke nobody"
+    cs.send("devops", "push again", rows | {"devops"}, press=["1"])
+    assert take("tech-lead") == {"wake": ["devops"]}, "a later press after TELL_MAX tells woke nobody"
+    # (P272) the listener told last waits a second RETELL while another one listens: it does not take every turn
+    cs.send("designer", "once more", rows)
+    assert "designer" in take()["wake"], "a later message was not told"
+    now[0] += RETELL + 1
+    assert cs.listen("tech-lead", "s", "t" * 32, set())
+    assert "designer" not in (take() or {}).get("wake", []), "the listener told last took the next turn too"
+    assert "designer" in cs.claim("tech-lead", "t" * 32, True, True)[1]["wake"], "the other listener was not told"
     # (P272) a message held for the Project Manager with no listener there: another listener is told its row name
     cs.send(pm, "for the manager", rows)
     assert take("tech-lead") == {"wake": ["project-manager"]}, "a message for the Project Manager woke nobody"
