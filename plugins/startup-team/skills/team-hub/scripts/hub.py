@@ -35,7 +35,7 @@ Subcommands:
                   --if-closed              open it only when the running hub has seen no window lately; starts nothing
                   --auto                   a session's own reopen: its link confirms no remembered browser (P253)
                                            the link opens at http://claudia.localhost/ when port 80 proves it is this hub's on 127.0.0.1 and, where the PC has it, on ::1 (P260),
-                                           else at 127.0.0.1 (P259)
+                                           and the name resolves to this PC only (P264), else at 127.0.0.1 (P259)
   address  [--project P] [--state-dir D] [--restart]   (P261)
                                            check http://claudia.localhost/ for this project's hub: one line per check, then a verdict
                                            (exit 0 works, 1 does not, 4 no hub running); --restart first restarts this project's own hub
@@ -3670,7 +3670,8 @@ def proof(key, side, port, nonce):
 def get_capped(host, port, path, headers, timeout):
     """(P264) One GET: (response, body), the body read only on a 200 and only up to 64 KB, the whole request (connect, headers and
     body) given 5 s in all, not per read; a listener that trickles bytes raises TimeoutError (an OSError), so the check ends not ok.
-    shortcut: a stalled request leaves its daemon thread to end on its own socket timeouts; upgrade if checks ever run in a loop on a trickler."""
+    shortcut: a stalled request leaves its daemon thread to end on its own socket timeouts and to close its own connection (the caller never
+    closes it: on a keep-alive answer close() waits for the reader's lock); upgrade if checks ever run in a loop on a trickler."""
     c, out = http.client.HTTPConnection(host, port, timeout=timeout), []
 
     def work():
@@ -3680,10 +3681,11 @@ def get_capped(host, port, path, headers, timeout):
             out.append((r, r.read(65536) if r.status == 200 else b""))
         except (OSError, http.client.HTTPException) as e:
             out.append(e)
+        finally:
+            c.close()  # (P264) closed here, by the worker: the caller's close() would wait for a trickling body's read lock
     t = threading.Thread(target=work, daemon=True)
     t.start()
     t.join(5)
-    c.close()
     if not out:
         raise TimeoutError("deadline")
     if isinstance(out[0], Exception):
@@ -4822,7 +4824,7 @@ def task_hint(state_dir):
 def open_hub(project, state_dir, wait=10, auto=False):
     """auto: an agent's reopen; its link never confirms a remembered browser, only one the owner opens does (P253).
     The link opens on http://claudia.localhost/ when WEB_PORT answers with this hub's own proof on 127.0.0.1 and, where the PC
-    has an IPv6 loopback, on ::1 too (P260), else on 127.0.0.1 (P259)."""
+    has an IPv6 loopback, on ::1 too (P260), and the name resolves to this PC only (P264), else on 127.0.0.1 (P259)."""
     if not has_team(project):
         print("No team here yet: run /startup-team:start-team first.")
         return
@@ -4975,7 +4977,7 @@ def address(project, state_dir, restart=False):
     st, hl = running()
     if restart:
         if hl:
-            print("Restarting this project's hub only. Waiting messages and open questions come back after the restart; a waiting Push button "
+            print("Restarting this project's hub only. Waiting messages and open questions come back after the restart (one whose row is no longer on the board, or that has nothing left to show, is dropped); a waiting Push button "
                   "message and a message relayed through another session do not, and up to about 5 seconds of chat history may be lost.")
             gone, why = stop_hung(st, state_dir, project)
             if not gone:
@@ -5021,10 +5023,14 @@ def address(project, state_dir, restart=False):
         why = why or ("the page over the name: " + bad if bad else "")
     else:
         print("skipped: the page check, %s does not prove itself" % first)
+    ports_bad = why
     why = why or ("the name resolves outside this PC" if odd else "")  # (P264) after the port hints above: they are about the port
     if why:
         print("claudia.localhost does not work yet: %s; Claudia still answers at %s" % (why, base))
-        print("next: free the port (or fix the line marked not ok), then run hub.py address --restart")
+        if odd and not ports_bad:  # (P261) only the name is wrong: freeing a port or restarting does not help
+            print("next: the name resolves outside this PC, so a browser works on its own pinning but other programs need claudia.localhost set to 127.0.0.1 in their hosts file")
+        else:
+            print("next: free the port (or fix the line marked not ok), then run hub.py address --restart")
     else:
         print("claudia.localhost works: open it with hub.py open")
     v = hl.get("version", "")
@@ -8364,6 +8370,7 @@ def address_selftest(hub, port, req, proj, tmp):
         code, lines = run(["127.0.0.1", "203.0.113.5"])
         assert [l for l in lines if l.startswith("not ok: claudia.localhost resolves to 203.0.113.5")], lines
         assert code == 1 and lines[-2].startswith("claudia.localhost does not work yet: the name resolves outside this PC") and not [l for l in lines if "HTTP.sys" in l], lines
+        assert lines[-1].startswith("next: the name resolves outside this PC") and "hosts file" in lines[-1] and "address --restart" not in lines[-1], lines  # (P261)
 
         def opened(found):
             real_o = globals()["ensure"], webbrowser.open, sys.stdout, globals()["resolve_name"], globals()["task_hint"]
@@ -8405,7 +8412,7 @@ def address_selftest(hub, port, req, proj, tmp):
         # (P261) --restart: this project's recorded hub is stopped once, one is started, the waiting-messages line comes first
         code, lines = run(restart=True)
         assert code == 0 and seen["kill"] == [4242] and len(seen["pop"]) == 1, (code, seen, lines)
-        assert lines[0].startswith("Restarting this project's hub only. Waiting messages and open questions come back after the restart; "
+        assert lines[0].startswith("Restarting this project's hub only. Waiting messages and open questions come back after the restart (one whose row is no longer on the board, or that has nothing left to show, is dropped); "
                                    "a waiting Push button message and a message relayed through another session do not, and up to about 5 seconds"), lines
         assert seen["pop"][0][2:7] == ["serve", "--project", proj, "--state-dir", osd], seen["pop"]
         assert lines[-1] == "claudia.localhost works: open it with hub.py open", lines
@@ -8451,9 +8458,10 @@ def address_selftest(hub, port, req, proj, tmp):
             globals()["WEB_PORT"] = wp
         held = [l for l in lines if l.startswith("not ok: port %d on 127.0.0.1" % sp)]
         assert code == 1 and len(held) == 1 and held[0].endswith("held by stranger.exe (pid 4321)"), lines
-        assert not [l for l in held if "777" in l] and [l for l in lines if "HTTP.sys" in l], lines
+        assert not [l for l in held if "(pid 777)" in l] and [l for l in lines if "HTTP.sys" in l], lines
         assert [l for l in lines if l.startswith("skipped:")] and [l for l in lines if l.startswith("claudia.localhost does not work yet: ")
                                                                     and l.endswith("Claudia still answers at http://127.0.0.1:%d/" % port)], lines
+        assert lines[-1].startswith("next: free the port") and lines[-1].endswith("hub.py address --restart"), lines  # (P261)
         assert not seen["kill"] and set(listed) <= {"netstat", "tasklist"}, (seen["kill"], listed)
         socket.create_connection(("127.0.0.1", sp), timeout=2).close()  # (P261) the stranger still listens
         assert real["health"](sp, hub.key, proj) is None
@@ -8496,8 +8504,16 @@ def address_selftest(hub, port, req, proj, tmp):
     mode, key = ["trickle"], hub.key
 
     class Slow(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"  # (P264) keep-alive, as the hub and ordinary servers speak: close() from the caller waited on a trickling body
+
+        def handle(self):  # (P264) a client that closes a keep-alive connection resets it: not worth a traceback in the output
+            try:
+                super().handle()
+            except OSError:
+                pass
+
         def do_GET(self):
-            if self.path == "/api/health":
+            if self.path == "/api/health" and mode[0] != "htrickle":
                 raw = b" " * 70000 + json.dumps({"app": "team-hub", "version": "9", "proof": proof(
                     key, "s", self.server.server_address[1], self.headers["X-Hub-Nonce"] + "|" + norm(proj) + "|9")}).encode()
                 self.send_response(200)
@@ -8505,16 +8521,17 @@ def address_selftest(hub, port, req, proj, tmp):
                 self.end_headers()
                 self.wfile.write(raw)
                 return
-            size = 20 if mode[0] == "trickle" else 200000
+            slowly = mode[0] in ("trickle", "htrickle")
+            size = 20 if slowly else 200000
             self.send_response(200)
             for k, v in COMMON + (("Content-Security-Policy", "default-src 'none'"),):
                 self.send_header(k, v)
             self.send_header("Content-Length", str(size))
             self.end_headers()
             try:
-                for _ in range(size if mode[0] == "trickle" else 1):
-                    self.wfile.write(b"x" if mode[0] == "trickle" else b"x" * size)
-                    time.sleep(0.5 if mode[0] == "trickle" else 0)
+                for _ in range(size if slowly else 1):
+                    self.wfile.write(b"x" if slowly else b"x" * size)
+                    time.sleep(0.5 if slowly else 0)
             except OSError:
                 pass
 
@@ -8527,6 +8544,9 @@ def address_selftest(hub, port, req, proj, tmp):
         t0 = time.time()
         bad = page_problem("127.0.0.1")
         assert bad.startswith("no answer") and time.time() - t0 < 8, "(P264) a trickling page was not cut at the deadline: %r after %.1f s" % (bad, time.time() - t0)
+        mode[0] = "htrickle"  # (P264) the health body trickles too, on a keep-alive answer, before any proof is judged
+        t0 = time.time()
+        assert health(slow.server_address[1], key, proj) is None and time.time() - t0 < 8, "(P264) a trickling health body was not cut at the deadline: %.1f s" % (time.time() - t0)
         mode[0] = "big"
         t0 = time.time()
         assert page_problem("127.0.0.1") == "" and time.time() - t0 < 4
