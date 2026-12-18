@@ -309,7 +309,8 @@ SIGNED = ("/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke"
 # answers and questions still fit beside them
 QUEUE_MAX = 100
 # a notice in the waiting file for a row with no listener; a row's next one waits NOTICE_COOLDOWN seconds, and
-# NOTICE_HOURLY is the backstop (past it the message stays queued and the file counts it under "dropped")
+# NOTICE_HOURLY is the backstop: past it the message stays queued, the file counts its row under "dropped" and the
+# notice is made once the hour has room; a Push press waits for neither (P272)
 NOTICE_COOLDOWN, NOTICE_HOURLY = 3, 100
 # a notice this old may be told to any listening session, not only the Project Manager, and told again (P272);
 # TELL_MAX tells of one notice to each listening row; a notice follows its row's newest message, so a later
@@ -2216,8 +2217,8 @@ class ChatStore:
         # row -> (session, message, handed out at) owed an answer; polling: waiter ids with a long-poll open
         self.meta, self.waiters, self.awaiting, self.polling = {}, {}, {}, set()
         # memory only: row -> notice shown in the waiting file; send times (hourly cap); a row's last notice;
-        # rows whose notice waits for the cooldown; messages left without a notice by the cap
-        self.notices, self.notice_log, self.notice_at, self.notice_wait, self.dropped = {}, collections.deque(), {}, {}, 0
+        # the rows the cap leaves without a notice right now (P272)
+        self.notices, self.notice_log, self.notice_at, self.dropped = {}, collections.deque(), {}, 0
         # the last Push button message until DevOps answers it; push_lock makes "one at a time" hold for two presses
         self.pushed, self.push_lock = None, threading.Lock()
         self.pushed_rows, self.pushed_taken = [], None  # its card numbers; when DevOps took it
@@ -2678,38 +2679,42 @@ class ChatStore:
 
     def _notice(self, row, m, now):  # lock held. m is held for row: one notice per row, the Project Manager's too (P272)
         if self._row_waits(row, now):
-            return
+            return  # (P272) _notices_gc makes it once that listener is gone
         if row in self.notices:  # (P272) it follows the row's newest message: a later message or press is told afresh
             self.notices[row].update(at=m["at"], id=m["id"])
             self.notice_at[row] = now
             return
-        if now - self.notice_at.get(row, -1e9) < NOTICE_COOLDOWN and m["id"] not in self.presses:  # a press does not wait
-            self.notice_wait[row] = m  # _notices_gc gives it its notice at a later save
-            return
-        self.notice_wait.pop(row, None)
+        press = m["id"] in self.presses  # (P272) a press waits for neither the cooldown nor the hourly cap
+        if now - self.notice_at.get(row, -1e9) < NOTICE_COOLDOWN and not press:
+            return  # _notices_gc gives it its notice at a later save or poll
         while self.notice_log and now - self.notice_log[0] >= 3600:
             self.notice_log.popleft()
-        if len(self.notice_log) >= NOTICE_HOURLY:
+        if len(self.notice_log) >= NOTICE_HOURLY and not press:
             self.dropped += 1
             return
         self.notice_log.append(now)
         self.notice_at[row] = now
         self.notices[row] = {"row": row, "count": 1, "at": m["at"], "id": m["id"]}
 
-    def _notices_gc(self, now):  # lock held: a notice goes once its row has a listener or nothing queued
+    # (P272) a notice is worked out from what is held at every save and poll, not only made at send time: a message
+    # held over a restart, or sent while its row's listener still counted, gets one too
+    def _notices_gc(self, now):  # lock held: a row has a notice while a confirmed message waits for it and it has no listener
         first = {}
         for row, m in self._waiting():
             if not m.get("unconfirmed"):  # (row 624) it wakes nobody
-                first.setdefault(row, [m, 0])[1] += 1
-        for row in list(self.notice_wait):
-            m = self.notice_wait.pop(row)
-            if row in first:
-                self._notice(row, first[row][0], now)
+                f = first.setdefault(row, [m, 0])
+                if f[0]["id"] not in self.presses:  # the row's newest message, or its press
+                    f[0] = m
+                f[1] += 1
+        self.dropped = 0
         for row in list(self.notices):
             if row not in first or self._row_waits(row, now):
                 del self.notices[row]
-            else:
-                self.notices[row]["count"] = min(first[row][1], QUEUE_MAX)
+        for row, (m, count) in first.items():
+            if row not in self.notices:
+                self._notice(row, m, now)
+            if row in self.notices:
+                self.notices[row]["count"] = min(count, QUEUE_MAX)
 
     def _save(self):  # lock held. False: the file may still hold what memory no longer does
         if not self.keep:
@@ -3101,14 +3106,16 @@ class ChatStore:
             return []
         now = self.clock()
         self._notices_gc(now)  # a listening row has no notice, so no row is told of itself (P272)
-        self.told = {k: t for k, t in self.told.items() if self.notices.get(k[1], {}).get("id") == k[2]}  # gone with its notice
+        # (P272) gone with its notice, but kept while its message is held: a notice made again for it starts no fresh TELL_MAX
+        held = {m["id"] for _, m in self._waiting()}
+        self.told = {k: t for k, t in self.told.items() if k[2] in held or self.notices.get(k[1], {}).get("id") == k[2]}
         # the Project Manager first; any other listener when it has none, or once a notice waited RETELL (P272)
         first = row == "project-manager" or not self._row_waits("project-manager", now)
 
         def due(r, n):  # (P272) one tell of a notice per RETELL, TELL_MAX to each listener
             mine = self.told.get((row, r, n["id"]), (-1e9, 0))
             last = max((t[0] for k, t in self.told.items() if k[1:] == (r, n["id"])), default=-1e9)
-            # this listener waits a second RETELL while another can be told, so a failed one does not take every turn
+            # (P272) this listener waits a second RETELL while another can be told, so a failed one does not take every turn
             other = any(w != row and self._row_waits(w, now) and self.told.get((w, r, n["id"]), (0, 0))[1] < TELL_MAX
                         for w in self.waiters)
             return mine[1] < TELL_MAX and now - last >= RETELL and now - mine[0] >= RETELL * (2 if other else 1)
@@ -12363,7 +12370,8 @@ def notice_selftest(hub, port, req, proj, tmp):
         put(json.dumps(dict(base, notices=bad, dropped=bad)).encode())
         cs = start()
         assert not cs.restore_failed and [x["text"] for x in cs.convs["tech-lead"]] == ["kept"], bad
-        assert cs.notices == {}, "a notice came back from the file"
+        # (P272) the held message's own notice is worked out again; nothing of the file's is believed
+        assert list(cs.notices.values()) == [{"row": "tech-lead", "count": 1, "at": base["messages"][0]["at"], "id": "%016x" % 1}], ("a restored message has no notice of its own, or one came back from the file", bad)
     put(json.dumps(dict(base, extra=1)).encode())
     assert start().restore_failed, "an unknown top-level key was accepted"
     put(json.dumps(base).encode())
@@ -12433,6 +12441,47 @@ def notice_selftest(hub, port, req, proj, tmp):
     cs.send(pm, "for the manager", rows)
     assert take("tech-lead") == {"wake": ["project-manager"]}, "a message for the Project Manager woke nobody"
     assert take()["text"] == "for the manager", "the Project Manager was told of itself"
+    # (P272) a notice is worked out from what is held, not only made at send time. A message held over a hub restart:
+    empty = json.dumps({"v": 1, "messages": [], "questions": []}).encode()
+    put(empty)
+    cs = start()
+    now[0] += 3700
+    cs.send("developer", "held over a restart", rows)
+    cs = start()
+    assert list(notes()) == ["developer"] and take("tech-lead") == {"wake": ["developer"]}, "a message held over a restart woke nobody"
+    # (P272) a message, then a press, sent while the row's listener still counted as listening, which then went away
+    assert cs.listen("designer", "s", "d" * 32, set())
+    cs.send("designer", "its session just ended", rows)
+    assert take("tech-lead") is None, "told of a row that still counts as listening"
+    now[0] += WAITER_TTL + 1
+    assert take("tech-lead") == {"wake": ["designer"]}, "a message sent while its row's listener still counted woke nobody"
+    assert cs.listen("devops", "s", "e" * 32, set())
+    cs.send("devops", "push the cards", rows | {"devops"}, press=["1"])
+    now[0] += WAITER_TTL + 1
+    assert take() == {"wake": ["devops"]}, "a press sent while DevOps' listener still counted woke nobody"
+    # (P272) the row's own listener comes back and goes without taking it: the notice made again keeps its tells
+    told = lambda got: (got or {}).get("wake", [])
+    for _ in range(TELL_MAX - 1):
+        now[0] += RETELL + 1
+        assert "designer" in told(take("tech-lead")), "a notice with tells left was not told"
+    assert cs.listen("designer", "s", "d" * 32, set()) and "designer" not in told(take("tech-lead")), "told of a row that listens again"
+    now[0] += WAITER_TTL + RETELL + 1
+    assert "designer" not in told(take("tech-lead")), "a notice made again for the same message started a fresh TELL_MAX"
+    assert "designer" in told(take()), "a notice made again was not told to a listener with tells left"
+    # (P272) a Push press is not lost to the hourly cap; a capped row gets its notice once the hour has room
+    globals()["NOTICE_HOURLY"] = 0
+    try:
+        put(empty)
+        cs = start()
+        now[0] += 3700
+        cs.send("developer", "capped", rows)
+        assert not notes() and read().get("dropped") == 1, read()
+        cs.send("devops", "push the cards", rows | {"devops"}, press=["1"])
+        assert take() == {"wake": ["devops"]} and read().get("dropped") == 1, "a press was lost to the hourly cap"
+    finally:
+        globals()["NOTICE_HOURLY"] = real_cap
+    assert take("tech-lead") == {"wake": ["developer"]}, "a capped row got no notice once the hour had room"
+    put(empty)
     text = wake_text(["developer"])
     assert "Team Hub message" not in text and "(id " not in text and "zebra" not in text, text
     assert wake_rows(["a", bad_key, 5, "a" * 41]) == ["a"]
