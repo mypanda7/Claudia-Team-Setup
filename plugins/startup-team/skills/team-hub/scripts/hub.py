@@ -32,6 +32,12 @@ A message or question that is handed out leaves the file before it is handed out
 Attached files are in <state-dir>-files/<first 16 hex of sha(project)>/, beside the state folder and never in it. They are
 wiped when the hub starts and stops, but for those of a waiting message; a copy also goes with its message. Only a
 picture or video of a conversation's message is returned, and only to a paired window (POST /api/chat/media).
+sha(project) is of the folder's real path (junctions, links and substituted drives resolved, then lower-cased on Windows), so every spelling
+of one folder names the same state file, start lock, port and proof (P267). A client command whose canonical state file is missing uses
+the one other state file whose `project` is the same folder, else none (P267). A client's check of the hub is asked again once after a
+second, with a 5 s limit (P267). When ask, note, preview or withdraw find no hub, the line they print is followed by a line saying which of
+three it is: no state file, a hub that does not answer, or one that refuses the proof (P267). The hub writes one `bound refused: <reason>` line
+to the ensure log, at most one a minute per reason, when it turns a session away; the reason and counts only, never an id or a path (P267).
 
 Subcommands:
   ensure   [--project P] [--state-dir D]   start the hub hidden when a team exists and none runs (prints nothing)
@@ -315,6 +321,16 @@ HSAVE_GAP, ASIDE_KEEP = 5.0, 7 * 86400  # history file: seconds between rewrites
 
 def norm(p):
     return os.path.normcase(os.path.normpath(p))
+
+
+def canon(p):
+    """(P267) The one spelling of a project folder: its real path (junctions, links, substituted drives), then norm. The state file
+    name, the start lock, the port and the health proof go through it, so every spelling of one folder reaches one hub. A path
+    that does not exist stays as given."""
+    try:
+        return norm(os.path.realpath(p))
+    except (OSError, ValueError):
+        return norm(p)
 
 
 def own_version():
@@ -3605,7 +3621,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
     fails, why = 0, None  # why: a fixed word for the last failure, never the key or a message (P202)
     held = None  # when a row held by this session's other waiter counts as a live listener (P202)
     while time.monotonic() < end:
-        st = _read_state(state_file(state_dir, project))  # never load_state: a hook creates nothing
+        st = _read_state(client_state(state_dir, project))  # never load_state: a hook creates nothing
         try:
             if st is None:
                 raise OSError("no hub yet")
@@ -3660,7 +3676,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
 def reply_hook(data, host, project, state_dir):
     """Send the turn's last message, but only after the proven hub said this session owes an answer."""
     sid, text = hook_session(data, host, project), data.get("last_assistant_message")
-    st = sid and isinstance(text, str) and _read_state(state_file(state_dir, project))
+    st = sid and isinstance(text, str) and _read_state(client_state(state_dir, project))
     if not st or secret_shapes() is None:  # no shapes: nothing is sent (P202)
         return
 
@@ -3684,9 +3700,9 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
         return 1, "NOT queued: the question could not be checked. Ask it here."
     if clean != text:  # never echo the match (P202)
         return 4, "NOT queued: remove the secret or personal data"
-    st = _read_state(state_file(state_dir, project))
-    if not (st and health(st["port"], st["key"], project)):
-        return 1, "NOT queued: Team Hub is not running. Ask the question here."
+    st, why = client_hub(state_dir, project)
+    if not st:
+        return 1, "NOT queued: Team Hub is not running. Ask the question here.\n" + HUB_WHY[why]
     about = {} if card == "none" else {"n": card}
     body, n = json.dumps(dict(about, sid=sid, host=host, text=text)).encode("ascii"), secrets.token_hex(16)
     got = session_call(st, "POST", "/api/chat/ask", {
@@ -3712,9 +3728,9 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
 
 def withdraw_hub(sid, host, project, state_dir):
     """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent (P258)."""
-    st = _read_state(state_file(state_dir, project))
-    if not (st and health(st["port"], st["key"], project)):
-        return 1, "NOT withdrawn: Team Hub is not running"
+    st, why = client_hub(state_dir, project)
+    if not st:
+        return 1, "NOT withdrawn: Team Hub is not running\n" + HUB_WHY[why]
     body, n = json.dumps({"sid": sid, "host": host}).encode("ascii"), secrets.token_hex(16)
     got = session_call(st, "POST", "/api/chat/withdraw", {
         "Content-Type": "application/json", "X-Hub-Proof": proof(
@@ -3727,9 +3743,9 @@ def withdraw_hub(sid, host, project, state_dir):
 
 def preview_hub(name, url, sid, host, project, state_dir):
     """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent."""
-    st = _read_state(state_file(state_dir, project))
-    if not (st and health(st["port"], st["key"], project)):
-        return 1, "NOT published: Team Hub is not running"
+    st, why = client_hub(state_dir, project)
+    if not st:
+        return 1, "NOT published: Team Hub is not running\n" + HUB_WHY[why]
     body, n = json.dumps({"sid": sid, "host": host, "name": name, "url": url}).encode("ascii"), secrets.token_hex(16)
     got = session_call(st, "POST", "/api/chat/preview", {
         "Content-Type": "application/json", "X-Hub-Proof": proof(
@@ -3752,9 +3768,9 @@ def note_hub(n, text, sid, host, project, state_dir):
         return 1, "NOT posted: the update could not be checked"
     if clean != text:
         return 4, "NOT queued: remove the secret or personal data"
-    st = _read_state(state_file(state_dir, project))
-    if not (st and health(st["port"], st["key"], project)):
-        return 1, "Team Hub not running: update not posted"
+    st, why = client_hub(state_dir, project)
+    if not st:
+        return 1, "Team Hub not running: update not posted\n" + HUB_WHY[why]
     body, nonce = json.dumps({"sid": sid, "host": host, "n": n, "text": text}).encode("ascii"), secrets.token_hex(16)
     got = session_call(st, "POST", "/api/board/note", {
         "Content-Type": "application/json", "X-Hub-Proof": proof(
@@ -3772,7 +3788,7 @@ def note_hub(n, text, sid, host, project, state_dir):
 # ---------- state file ----------
 
 def sha(project):
-    return hashlib.sha256(norm(project).encode("utf-8")).hexdigest()
+    return hashlib.sha256(canon(project).encode("utf-8")).hexdigest()
 
 
 def state_file(state_dir, project):
@@ -3815,7 +3831,7 @@ def load_state(state_dir, project):
     path = state_file(state_dir, project)
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
     h = sha(project)
-    new = {"project": norm(project), "port": 41000 + int(h[:8], 16) % 8000, "key": secrets.token_urlsafe(32)}
+    new = {"project": canon(project), "port": 41000 + int(h[:8], 16) % 8000, "key": secrets.token_urlsafe(32)}
     for _ in range(40):
         d = _read_state(path)
         if d:
@@ -3879,7 +3895,7 @@ def proof(key, side, port, nonce):
     return hmac.new(key.encode("utf-8"), ("team-hub|%s|%s|%s" % (side, pport(port), nonce)).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def get_capped(host, port, path, headers, timeout):
+def get_capped(host, port, path, headers, timeout, total=5):
     """(P264) One GET: (response, body), the body read only on a 200 and only up to 64 KB, the whole request (connect, headers and
     body) given 5 s in all, not per read; a listener that trickles bytes raises TimeoutError (an OSError), so the check ends not ok.
     shortcut: a stalled request leaves its daemon thread to end on its own socket timeouts and to close its own connection (the caller never
@@ -3897,7 +3913,7 @@ def get_capped(host, port, path, headers, timeout):
             c.close()  # (P264) closed here, by the worker: the caller's close() would wait for a trickling body's read lock
     t = threading.Thread(target=work, daemon=True)
     t.start()
-    t.join(5)
+    t.join(total)  # (P267) total: the client's second check gives it a shorter or longer whole
     if not out:
         raise TimeoutError("deadline")
     if isinstance(out[0], Exception):
@@ -3905,23 +3921,73 @@ def get_capped(host, port, path, headers, timeout):
     return out[0]
 
 
-def health(port, key, project, host="127.0.0.1"):
-    """The hub's answer if the listener proves it holds the key for this project, else None. host: the loopback address asked; on
-    "::1" the Host is the claudia name a browser sends there (P260)."""
+def health_probe(port, key, project, host="127.0.0.1", timeout=2, total=5):
+    """(P267) (the hub's answer, "") if the listener proves it holds the key for this project, else (None, why): "down" when nothing
+    answered in time, "refused" when something answered but not with this hub's proof. host: the loopback address asked; on "::1" the Host
+    is the claudia name a browser sends there (P260)."""
     n = secrets.token_hex(16)
     try:
         hd = {"X-Hub-Nonce": n, "X-Hub-Proof": proof(key, "c", port, n)}
         if host != "127.0.0.1":
             hd["Host"] = "claudia.localhost" + ("" if port == 80 else ":%d" % port)
-        r, raw = get_capped(host, port, "/api/health", hd, 2)
+        r, raw = get_capped(host, port, "/api/health", hd, timeout, total)
+    except (OSError, http.client.HTTPException):
+        return None, "down"
+    try:
         d = json.loads(raw.decode("utf-8")) if r.status == 200 else None
         if isinstance(d, dict) and d.get("app") == "team-hub" and hmac.compare_digest(
                 str(d.get("proof", "")).encode("utf-8"),
-                proof(key, "s", port, n + "|" + norm(project) + "|" + str(d.get("version", ""))).encode("utf-8")):
-            return d
-        return None
-    except (OSError, ValueError, http.client.HTTPException):
-        return None
+                proof(key, "s", port, n + "|" + canon(project) + "|" + str(d.get("version", ""))).encode("utf-8")):
+            return d, ""
+    except ValueError:
+        pass
+    return None, "refused"
+
+
+def health(port, key, project, host="127.0.0.1"):
+    """The hub's answer if the listener proves it holds the key for this project, else None."""
+    return health_probe(port, key, project, host)[0]
+
+
+# (P267) what a client command says besides its usual line, so a session can tell the three failures apart; no path, no port
+HUB_WHY = {"nostate": "no state file found for this folder",
+           "down": "a state file was found but the hub does not answer on its port (a sandboxed shell may not reach this PC's loopback ports)",
+           "refused": "the hub answers but refuses the proof"}
+CLIENT_PAUSE = 1.0  # (P267) seconds before the client's second health check; with the 2 s and 5 s checks, at most about 8 s in all
+
+
+def client_state(state_dir, project):
+    """(P267) The state file path of this project's hub: the canonical name, or, when that file is missing (never for `serve`), the
+    one other state file whose `project` is the same folder (os.path.samefile, both existing). None or several: the canonical name,
+    so the command says no hub is there. This only chooses a file: the hub key and the proofs come from it as always."""
+    path = state_file(state_dir, project)
+    if os.path.exists(path):
+        return path
+    try:
+        hits = []
+        for n in os.listdir(state_dir):
+            if re.fullmatch(r"[0-9a-f]{16}\.json", n):
+                there = (_read_state(os.path.join(state_dir, n)) or {}).get("project")
+                if isinstance(there, str) and os.path.exists(there) and os.path.exists(project) and os.path.samefile(there, project):
+                    hits.append(os.path.join(state_dir, n))
+        return hits[0] if len(hits) == 1 else path
+    except (OSError, ValueError):
+        return path
+
+
+def client_hub(state_dir, project):
+    """(P267) (state, "") when this project's hub proves itself, else (None, "nostate" | "down" | "refused"). A hub that does not
+    prove itself is asked once more after CLIENT_PAUSE seconds with a 5 s limit (it may be busy for a moment), and the state file is
+    read again (a hub that just restarted has a new key). At most about 8 s."""
+    st = _read_state(client_state(state_dir, project))
+    if not st:
+        return None, "nostate"
+    if health_probe(st["port"], st["key"], project)[0]:
+        return st, ""
+    time.sleep(CLIENT_PAUSE)
+    st = _read_state(client_state(state_dir, project)) or st
+    d, why = health_probe(st["port"], st["key"], project, timeout=5, total=5)
+    return (st, "") if d else (None, why)
 
 
 def pair_code(port, key, auto=False):
@@ -3964,6 +4030,19 @@ class Hub:
         self.done = DoneDates()  # serve() gives it a file
         self.notes = collections.deque()  # times of the card updates of the last minute
         self.run, self.hold, self.tick = secrets.token_hex(8), WAIT_HOLD, 0.5  # run: new for every serve
+        self.log_dir, self.refused_at = None, {}  # (P267) serve gives the state folder; a refusal is logged once a minute per reason
+
+    def refused(self, why):
+        """(P267) One line in the ensure log for a session the hub turned away: the reason category and counts, never an id, path,
+        title or text. At most one a minute per category (the digits are the counts)."""
+        cat, now = re.sub(r"\d+", "#", why), time.monotonic()
+        if not self.log_dir or now - self.refused_at.get(cat, -1e9) < 60:
+            return
+        self.refused_at[cat] = now
+        try:
+            ensure_log(self.log_dir, "bound", "refused: " + why)
+        except Exception:
+            pass
 
     def bound(self, sid, host):
         """(row, live session ids) when host is one row's registry id and sid one live session of this project, else
@@ -3973,15 +4052,21 @@ class Hub:
         rows = [k for k, v in (load_registry(self.project) or {}).items()
                 if isinstance(v, dict) and isinstance(v.get("title"), str) and v.get("id") == host and k not in ROOMS]
         def listed(get):
-            return [a for a in get() or [] if isinstance(a, dict) and a.get("kind") == "interactive"
-                    and isinstance(a.get("sessionId"), str)]
+            seen = [a for a in get() or [] if isinstance(a, dict) and isinstance(a.get("sessionId"), str)]
+            live = [a for a in seen if a.get("kind") == "interactive"]
+            return seen, live, [a for a in live if a["sessionId"] == sid]
 
-        live = listed(self.fetch)
-        mine = [a for a in live if a["sessionId"] == sid]
+        seen, live, mine = listed(self.fetch)
         if not mine and len(rows) == 1 and hasattr(self.fetch, "refresh"):  # after a /clear the new id is not in the cached list (C4d B1)
-            live = listed(self.fetch.refresh)
-            mine = [a for a in live if a["sessionId"] == sid]
-        if len(rows) != 1 or len(mine) != 1 or not session_inside(mine[0].get("cwd"), self.project):
+            seen, live, mine = listed(self.fetch.refresh)
+        # (P267) the reason, for the hub's own log only; the caller still gets the one refusal
+        why = ("no row for this host" if not rows else "host matches %d rows" % len(rows) if len(rows) > 1
+               else ("listed but kind is not interactive" if any(a["sessionId"] == sid for a in seen)
+                     else "session not in the live list (%d live)" % len(live)) if not mine
+               else "listed twice" if len(mine) > 1
+               else "" if session_inside(mine[0].get("cwd"), self.project) else "folder outside the project")
+        if why:
+            self.refused(why)
             return None
         return rows[0], {a["sessionId"] for a in live}
 
@@ -4085,7 +4170,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not ok:
                 return self.refuse(403)
             v = VERSION or "0"
-            return self.js(200, {"app": "team-hub", "version": v, "proof": proof(hub.key, "s", port, nonce + "|" + norm(hub.project) + "|" + v)})
+            return self.js(200, {"app": "team-hub", "version": v, "proof": proof(hub.key, "s", port, nonce + "|" + canon(hub.project) + "|" + v)})
         if path == "/api/device/login":
             return self.device_login(hub, port, nonce)
         if path in SESSION_ROUTES:
@@ -4599,6 +4684,7 @@ def serve_run(project, claude, state_dir):
     hub = Hub(project, st["key"], TaskStore(state_dir, sha(project)[:16]), Fetcher(find_claude(claude)),
               ui_dir(state_dir, project), files_dir(state_dir, project))
     hub.done = DoneDates(os.path.join(state_dir, sha(project)[:16] + "-done.json"))
+    hub.log_dir = state_dir  # (P267)
     srv, lock, deadline = None, None, time.time() + 90
     while srv is None:
         lock = lock or start_lock(path[:-len(".json")] + ".lock")
@@ -5091,7 +5177,7 @@ def start_window(hub, port):
 
 def open_if_closed(project, state_dir):
     """Silent, never waits for a hub and never starts one (not from a file being edited)."""
-    st = None if remote() or not has_team(project) else _read_state(state_file(state_dir, project))
+    st = None if remote() or not has_team(project) else _read_state(client_state(state_dir, project))
     if not (st and health(st["port"], st["key"], project)):
         return
     body, n = b"{}", secrets.token_hex(16)
@@ -5396,6 +5482,205 @@ def done_selftest(tmp):
     assert len(cap.dates) == DONE_KEEP and "0" not in cap.dates and str(DONE_KEEP + 2) in cap.dates
     broken = DoneDates(os.path.join(tmp, "no-such-folder", "x-done.json"), lambda: "2030-01-01")
     assert broken.stamp([{"n": "1", "col": "done"}]) == {"1": "2030-01-01"} and broken.dirty  # a failed write keeps memory
+
+
+def make_link(real, link):
+    """(P267) A directory link `link` to `real` (a symlink, or a junction on Windows), True when made."""
+    try:
+        os.symlink(real, link, target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError, AttributeError):
+        pass
+    if WIN:
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", link, real], capture_output=True, timeout=30, creationflags=0x08000000)
+        return r.returncode == 0 and os.path.isdir(link)
+    return False
+
+
+def canon_selftest(tmp):
+    """(P267) Every spelling of one folder reaches one hub: the state file name, the start lock and the proof; the fallback; the three
+    reasons a client says; the one retry; the hub's own log line for a session it turns away. No real hub, no port 80."""
+    base = os.path.join(tmp, "canon")
+    real, link, elsewhere = (os.path.join(base, n) for n in ("real", "link", "elsewhere"))
+    os.makedirs(os.path.join(real, ".handoff"))
+    os.makedirs(elsewhere)
+    linked = make_link(real, link)
+    keep_real = os.path.realpath
+    if not linked:  # no link can be made here: realpath is told what a link would give
+        print("canon selftest: no directory link on this platform, realpath is monkeypatched")
+        link = os.path.join(base, "nolink")
+        os.path.realpath = lambda p, *a, **k: keep_real(real if norm(p) == norm(link) else p, *a, **k)
+    try:
+        # (a) two spellings of one folder: one canonical path, one state file, one port; another folder never shares them
+        assert canon(real) == canon(link) and sha(real) == sha(link) and canon(link) == norm(keep_real(real)), (real, link)
+        assert state_file("s", real) == state_file("s", link) and sha(real) != sha(elsewhere) and canon(os.path.join(base, "none")) == norm(os.path.join(base, "none"))
+        assert load_state(os.path.join(base, "sa"), real) == load_state(os.path.join(base, "sa"), link) and len(os.listdir(os.path.join(base, "sa"))) == 1
+        # (b) a client finds a hub that was started under the other spelling, and the hub's proof matches
+        sd = os.path.join(base, "state")
+        os.makedirs(sd)
+        hub = Hub(real, secrets.token_urlsafe(16), TaskStore(os.path.join(base, "tasks"), "ab" * 8), lambda: [])
+        srv = make_server(hub, 0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+        try:
+            write_state(state_file(sd, real), {"project": canon(real), "port": port, "key": hub.key})
+            st, why = client_hub(sd, link)
+            assert why == "" and st["port"] == port and health(port, hub.key, link) and health(port, hub.key, real), (st, why)
+            assert health(port, hub.key, elsewhere) is None and client_hub(sd, elsewhere) == (None, "nostate")  # (d) another folder
+            # (c) fallback: a state file named for another spelling is found when exactly one matches the folder
+            sd2 = os.path.join(base, "state2")
+            odd, odd2 = os.path.join(sd2, "1" * 16 + ".json"), os.path.join(sd2, "2" * 16 + ".json")
+            os.makedirs(sd2)
+            write_state(odd, {"project": os.path.join(real, "..", "real"), "port": port, "key": hub.key})
+            write_state(os.path.join(sd2, "3" * 16 + ".json"), {"project": elsewhere, "port": port, "key": "x"})
+            write_state(os.path.join(sd2, "4" * 16 + ".json"), {"project": os.path.join(base, "gone"), "port": port, "key": "x"})
+            assert client_state(sd2, real) == odd and client_state(sd2, link) == odd and client_hub(sd2, link)[0]["key"] == hub.key
+            write_state(odd2, {"project": link, "port": port, "key": hub.key})  # two match: none is taken
+            assert client_state(sd2, real) == state_file(sd2, real) and client_hub(sd2, real) == (None, "nostate")
+            os.remove(odd)
+            os.remove(odd2)
+            assert client_state(sd2, real) == state_file(sd2, real) and client_state(os.path.join(base, "no-folder"), real) == state_file(os.path.join(base, "no-folder"), real)
+            assert not os.path.exists(os.path.join(base, "no-folder"))
+            write_state(odd, {"project": real, "port": port, "key": hub.key})  # a project that does not exist is never matched
+            assert client_state(sd2, os.path.join(base, "gone")) == state_file(sd2, os.path.join(base, "gone"))
+            write_state(state_file(sd2, real), {"project": canon(real), "port": 1, "key": "own"})  # the canonical file wins when it exists
+            assert client_state(sd2, link) == state_file(sd2, real) and client_state(sd2, link) != odd
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        # (e) serve under the second spelling finds the lock held and starts no second hub
+        sd3 = os.path.join(base, "state3")
+        os.makedirs(sd3)
+        held = start_lock(state_file(sd3, real)[:-len(".json")] + ".lock")
+        assert held
+        names = ("health", "find_claude", "make_server")
+        was = {n: globals()[n] for n in names}
+        globals().update(health=lambda port, key, project: None, find_claude=lambda given: given,
+                         make_server=lambda h, p: (_ for _ in ()).throw(AssertionError("a second hub was made")))
+        os.environ["TEAM_HUB_START"] = "auto"
+        try:
+            assert serve_run(link, "x", sd3) == "lost the lock"
+        finally:
+            globals().update(was)
+            os.environ.pop("TEAM_HUB_START", None)
+            held.close()
+        assert sorted(n for n in os.listdir(sd3) if n.endswith(".json")) == [os.path.basename(state_file(sd3, real))], os.listdir(sd3)
+        # the three reasons, and what each client command prints
+        sd4 = os.path.join(base, "state4")
+        os.makedirs(sd4)
+        assert client_hub(sd4, real) == (None, "nostate")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            dead = s.getsockname()[1]
+        write_state(state_file(sd4, real), {"project": canon(real), "port": dead, "key": "k"})
+        t0 = time.monotonic()
+        assert client_hub(sd4, real) == (None, "down") and time.monotonic() - t0 < 8, "a hub that is not there"
+        ls = socket.socket()
+        ls.bind(("127.0.0.1", 0))
+        ls.listen(5)
+        body = b'{"app":"team-hub","version":"9","proof":"00"}'
+
+        def fake():
+            while True:
+                try:
+                    cn, _ = ls.accept()
+                except OSError:
+                    return
+                cn.settimeout(1)
+                try:
+                    cn.recv(65536)
+                    cn.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+                except OSError:
+                    pass
+                cn.close()
+        threading.Thread(target=fake, daemon=True).start()
+        write_state(state_file(sd4, real), {"project": canon(real), "port": ls.getsockname()[1], "key": "k"})
+        assert client_hub(sd4, real) == (None, "refused")
+        assert len(set(HUB_WHY.values())) == 3 and "sandboxed" in HUB_WHY["down"] and not re.search(r"\d|[\\/]", HUB_WHY["nostate"] + HUB_WHY["refused"])
+        sd5 = os.path.join(base, "state5")
+        for why, st4 in (("nostate", sd5), ("refused", sd4)):  # "down" waits out the OS's own refusal delay: checked above through client_hub
+            line = HUB_WHY[why]
+            assert withdraw_hub("s", "h", real, st4) == (1, "NOT withdrawn: Team Hub is not running\n" + line), why
+            assert preview_hub("n", "http://localhost:1/", "s", "h", real, st4) == (1, "NOT published: Team Hub is not running\n" + line), why
+            assert ask_hub("hello", "s", "h", real, st4) == (1, "NOT queued: Team Hub is not running. Ask the question here.\n" + line), why
+            assert note_hub("1", "hello", "s", "h", real, st4) == (1, "Team Hub not running: update not posted\n" + line), why
+        ls.close()
+        # (5b) a hub busy for 3 s is found by the second check; one that never answers ends down within the bound
+        seen = []
+
+        class Slow(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                seen.append(1)
+                if len(seen) == 1:
+                    time.sleep(3)
+                key, n = "slowkey", self.headers["X-Hub-Nonce"]
+                raw = json.dumps({"app": "team-hub", "version": "9", "proof": proof(
+                    key, "s", self.server.server_address[1], n + "|" + canon(real) + "|9")}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+        slow = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+        slow.handle_error = lambda *a: None
+        threading.Thread(target=slow.serve_forever, daemon=True).start()
+        sd6 = os.path.join(base, "state6")
+        os.makedirs(sd6)
+        write_state(state_file(sd6, real), {"project": canon(real), "port": slow.server_address[1], "key": "slowkey"})
+        t0 = time.monotonic()
+        got = client_hub(sd6, real)
+        assert got[1] == "" and got[0]["port"] == slow.server_address[1] and len(seen) == 2 and time.monotonic() - t0 < 8, (got, seen)
+        slow.shutdown()
+        slow.server_close()
+        mute = socket.socket()
+        mute.bind(("127.0.0.1", 0))
+        mute.listen(5)
+        write_state(state_file(sd6, real), {"project": canon(real), "port": mute.getsockname()[1], "key": "slowkey"})
+        t0 = time.monotonic()
+        assert client_hub(sd6, real) == (None, "down") and time.monotonic() - t0 < 9.5, "a hub that never answers is bounded"
+        mute.close()
+        # (5c) the hub's own log line for a session it turns away: the reason category and counts only, once a minute per reason
+        pj = os.path.join(base, "bproj")
+        os.makedirs(os.path.join(pj, ".handoff"))
+        h1, h2, h3 = ("local_%08x-0000-0000-0000-%012x" % (n, n) for n in (1, 2, 3))
+        json.dump({"a": {"id": h1, "title": "A"}, "b": {"id": h2, "title": "B"}, "c": {"id": h2, "title": "C"}},
+                  open(os.path.join(pj, ".handoff", "team-sessions.json"), "w"))
+        sid, live = "sess-private-1", []
+        bh = Hub(pj, "k", TaskStore(os.path.join(base, "btasks"), "cd" * 8), lambda: live)
+        bsd = os.path.join(base, "bstate")
+        os.makedirs(bsd)
+        bh.log_dir = bsd
+        entry = lambda **k: dict({"kind": "interactive", "sessionId": sid, "cwd": pj}, **k)
+        logf, text = os.path.abspath(bsd) + "-ensure.log", lambda: open(logf, encoding="utf-8").read() if os.path.exists(logf) else ""
+        cases = [(h3, [entry()], "no row for this host"), (h2, [entry()], "host matches 2 rows"),
+                 (h1, [entry(sessionId="other")], "session not in the live list (1 live)"),
+                 (h1, [entry(kind="background")], "listed but kind is not interactive"),
+                 (h1, [entry(), entry()], "listed twice"), (h1, [entry(cwd=elsewhere)], "folder outside the project")]
+        for host, lst, said in cases:
+            live[:] = lst
+            before = text()
+            assert bh.bound(sid, host) is None, said
+            assert text()[len(before):].strip().endswith("bound refused: " + said), (said, text()[len(before):])
+            live[:] = lst
+            before = text()
+            assert bh.bound(sid, host) is None and text() == before, "the same reason twice in a minute is logged once: " + said
+        assert sid not in text() and h1 not in text() and pj not in text(), "ids and paths stay out of the log"
+        for k in bh.refused_at:  # a minute later the same reason is logged again
+            bh.refused_at[k] -= 61
+        live[:] = [entry(), entry()]
+        before = text()
+        assert bh.bound(sid, h1) is None and text() != before
+        live[:] = [entry()]
+        before = text()
+        got = bh.bound(sid, h1)
+        assert got and got[0] == "a" and got[1] == {sid} and text() == before, "a session that is let in logs nothing"
+        bh.log_dir = None  # a Hub that was not given the state folder logs nothing
+        live[:] = []
+        assert bh.bound(sid, h1) is None
+    finally:
+        os.path.realpath = keep_real
 
 
 def ensure_selftest(tmp):
@@ -6213,6 +6498,7 @@ def run_selftest():
         om1_selftest(tmp)
         done_selftest(tmp)
         ensure_selftest(tmp)
+        canon_selftest(tmp)
         exit_selftest(tmp)
         housekeeping_selftest(tmp)
         db_selftest(tmp)
@@ -8864,7 +9150,7 @@ def address_selftest(hub, port, req, proj, tmp):
         def do_GET(self):
             if self.path == "/api/health" and mode[0] != "htrickle":
                 raw = b" " * 70000 + json.dumps({"app": "team-hub", "version": "9", "proof": proof(
-                    key, "s", self.server.server_address[1], self.headers["X-Hub-Nonce"] + "|" + norm(proj) + "|9")}).encode()
+                    key, "s", self.server.server_address[1], self.headers["X-Hub-Nonce"] + "|" + canon(proj) + "|9")}).encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
@@ -9767,7 +10053,7 @@ def question_selftest(hub, port, req, proj, tmp):
         said = [] if card is None else ["--card", card]
         r = subprocess.run([sys.executable, os.path.abspath(__file__), "ask", "--project", proj, "--state-dir", state] + said,
                            env=env, timeout=30, input=text.encode("utf-8"), capture_output=True)
-        return r.returncode, r.stdout.decode("utf-8").strip()
+        return r.returncode, r.stdout.decode("utf-8").replace("\r\n", "\n").strip()
 
     cards = updates_path(proj) or ""
     had = os.path.exists(cards) and open(cards, "rb").read()
@@ -9785,7 +10071,7 @@ def question_selftest(hub, port, req, proj, tmp):
         env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead, CLAUDE_CODE_SESSION_ID=sid)
         r = subprocess.run([sys.executable, os.path.abspath(__file__), "withdraw", "--project", proj, "--state-dir", state],
                            env=env, timeout=30, capture_output=True)
-        return r.returncode, r.stdout.decode("utf-8").strip()
+        return r.returncode, r.stdout.decode("utf-8").replace("\r\n", "\n").strip()
 
     assert run_w(sid="s-gone")[0] == 1 and hub.chat.questions, "an unknown session withdrew"
     assert run_w() == (0, "question %s withdrawn" % q) and not hub.chat.questions, "withdraw did not close the question"
@@ -9796,9 +10082,9 @@ def question_selftest(hub, port, req, proj, tmp):
     hub.chat.questions.clear()
     assert run("again")[1].endswith("; owner last active 3 min ago")
     nowhere = os.path.join(tmp, "ask-none")
-    assert run("x", state=nowhere) == (1, "NOT queued: Team Hub is not running. Ask the question here.")
+    assert run("x", state=nowhere) == (1, "NOT queued: Team Hub is not running. Ask the question here.\n" + HUB_WHY["nostate"])
     assert not os.path.exists(nowhere), "ask created a state folder"
-    assert run_w(state=nowhere) == (1, "NOT withdrawn: Team Hub is not running") and not os.path.exists(nowhere)
+    assert run_w(state=nowhere) == (1, "NOT withdrawn: Team Hub is not running\n" + HUB_WHY["nostate"]) and not os.path.exists(nowhere)
 
     # a retry after a lost answer: the same clientId gets the first message back, and uses nothing again
     now[0] += 61
@@ -10363,7 +10649,7 @@ def secret_selftest(proj, tmp):
         assert note_hub("1", "done " + t, "s-lead", uid(2), proj, nowhere)[0] == 4, shown
         assert hide_secrets("a %s b" % t) == "a %s b" % shown, shown
     for t in fine:  # past the check: only the missing hub stops it (P202)
-        assert ask_hub("Go? " + t, "s-lead", uid(2), proj, nowhere) == (1, "NOT queued: Team Hub is not running. Ask the question here."), t
+        assert ask_hub("Go? " + t, "s-lead", uid(2), proj, nowhere) == (1, "NOT queued: Team Hub is not running. Ask the question here.\n" + HUB_WHY["nostate"]), t
         assert note_hub("1", "done " + t, "s-lead", uid(2), proj, nowhere)[0] == 1 and hide_secrets(t) == t, t
     missed = [0, 0, 0]  # counts only: a value is never printed (P202)
     for t, v in generated_secrets(1000):
@@ -10670,13 +10956,13 @@ def note_selftest(hub, port, req, proj, tmp):
             env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead, CLAUDE_CODE_SESSION_ID=sid, PYTHONIOENCODING="cp1252")
             r = subprocess.run([sys.executable, os.path.abspath(__file__), "note", n, "--project", pj, "--state-dir", state],
                                env=env, timeout=30, input=text.encode("utf-8"), capture_output=True)
-            return r.returncode, r.stdout.decode("utf-8").strip()
+            return r.returncode, r.stdout.decode("utf-8").replace("\r\n", "\n").strip()
 
         assert run("\ufeffCaf\u00e9 done\n") == (0, "update posted on card #1") and trail()[-1]["text"] == "Caf\u00e9 done"
         assert run("x", "2") == (1, "NOT posted: no card with that number on the board")
         assert run("x", sid="s-gone") == (1, "NOT posted: Team Hub does not know this session")
         nowhere = os.path.join(tmp, "note-none")
-        assert run("x", state=nowhere) == (1, "Team Hub not running: update not posted")
+        assert run("x", state=nowhere) == (1, "Team Hub not running: update not posted\n" + HUB_WHY["nostate"])
         assert not os.path.exists(nowhere), "note created a state folder"
 
         # KC1: the three line forms, and what is hidden in a saved copy
@@ -10803,7 +11089,7 @@ def note_selftest(hub, port, req, proj, tmp):
             env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead, CLAUDE_CODE_SESSION_ID="s-lead")
             r = subprocess.run([sys.executable, os.path.abspath(__file__), "ask", "--card", card, "--project", pj,
                                 "--state-dir", sd], env=env, timeout=30, input=b"From the command?", capture_output=True)
-            return r.returncode, r.stdout.decode("utf-8").strip()
+            return r.returncode, r.stdout.decode("utf-8").replace("\r\n", "\n").strip()
 
         assert cli("999") == (1, "NOT queued: no card with that number on the board")
         assert cli("9b")[0] == 0 and trail("9b")[-1]["text"] == "From the command?"
