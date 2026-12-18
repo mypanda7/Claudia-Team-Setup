@@ -852,7 +852,12 @@ def parse_kanban(text):
         tags = [t for t in tags if t == "held"] + words + [t for t in tags if t != "held"]
         named = [m for c in cells for m in re.findall(r"Assigned:[ \t]*(.*)", c)]
         names = [_cut(x, 60) for x in (flat(x).strip(" .") for m in named for x in m.split(",")) if x][:5]
-        out.append({"line": i, "n": n if n and re.fullmatch(r"[0-9]{1,6}[a-z]?", n) else None,
+        # "Waiting for: <names> - <what>", written before "Assigned:" in the Next cell (row 627)
+        wm = re.search(r"Waiting for:(.*?)(?=Assigned:|$)", cell("next") or "")
+        who, _, what = flat(wm[1] if wm else "").partition(" - ")
+        who = who.strip(" .")
+        waiting = {"waiting": {"who": _cut(who, 120), "what": _cut(what.strip(" ."), 300)}} if who else {}
+        out.append({**waiting, "line": i, "n": n if n and re.fullmatch(r"[0-9]{1,6}[a-z]?", n) else None,
                     "piece": show(piece, 2000), "stage": show(stage, 6000), "next": show(cell("next"), 2000),
                     "col": col, "tags": tags, "assigned": names, "group": group,
                     "move": bool(stage) and "\\|" not in line and len(cells) <= len(head)})
@@ -993,6 +998,37 @@ def card_comments(project, reg=None):
         return {}
 
 
+def _mark_name(s):
+    return _cut(flat(s.replace("|", "")), NOTE_MAXT)
+
+
+def newest_cards(project):
+    """{session title: card number} of the card of its newest `-` or `=` line; a title whose newest is in Done or Ready to
+    push has none."""
+    newest = {}
+    for n, cs in card_comments(project).items():
+        for c in cs:
+            if not c["me"] and c["i"] > newest.get(c["who"], (0, ""))[0]:
+                newest[c["who"]] = (c["i"], n)
+    over = {r["n"] for r in board_doc(project)["rows"] if r.get("col") in ("done", "ready")}  # a finished card is never marked
+    return {who: n for who, (_, n) in newest.items() if n not in over}
+
+
+def asking_marks(project, rows, asks):
+    """{card number: {name, chat, line}}: an open question sits on the card its session marks (P215), else on none; of two
+    on one card, the older. rows: team_rows, whose order numbers the page's /dm chats. asks: [(row key, text)], oldest first."""
+    if not asks:
+        return {}
+    names = collections.Counter(_mark_name(r["name"]) for r in rows)
+    newest, out = newest_cards(project), {}
+    for key, text in asks:
+        for chat, r in enumerate(rows, 1):
+            who = _mark_name(r["name"])
+            if r["key"] == key and names[who] == 1 and who in newest:
+                out.setdefault(newest[who], {"name": who, "chat": chat, "line": _cut(flat(text), 200)})
+    return out
+
+
 def working_marks(project, agents):
     """{card number: [session titles]}: a busy session marks the card of its newest `-` or `=` line, and only that one,
     and never a card in Done or Ready to push (then it marks nothing).
@@ -1000,18 +1036,11 @@ def working_marks(project, agents):
     if agents is None:
         return {}
     rows = team_rows(load_registry(project), agents, project)
-    t = lambda s: _cut(flat(s.replace("|", "")), NOTE_MAXT)
-    names = collections.Counter(t(r["name"]) for r in rows)
-    busy = {t(r["name"]) for r in rows if r["status"] == "busy"}
-    newest = {}
-    for n, cs in card_comments(project).items():
-        for c in cs:
-            if not c["me"] and c["i"] > newest.get(c["who"], (0, ""))[0]:
-                newest[c["who"]] = (c["i"], n)
-    over = {r["n"] for r in board_doc(project)["rows"] if r.get("col") in ("done", "ready")}  # a finished card is never marked
+    names = collections.Counter(_mark_name(r["name"]) for r in rows)
+    busy = {_mark_name(r["name"]) for r in rows if r["status"] == "busy"}
     out = {}
-    for who, (_, n) in newest.items():
-        if who in busy and names[who] == 1 and n not in over:
+    for who, n in newest_cards(project).items():
+        if who in busy and names[who] == 1:
             out.setdefault(n, []).append(who)
     return out
 
@@ -1076,7 +1105,7 @@ def fresh_agents(hub):
 
 
 def board_view(hub, doc):
-    """doc with `working` on every row and `doneAt` on every Done row. Built per answer, outside the cached board and
+    """doc with `asking` on a row an open question ties to, `working` on every row and `doneAt` on every Done row. Built per answer, outside the cached board and
     outside `rev`."""
     if doc.get("state") != "ok":
         return doc
@@ -1085,6 +1114,8 @@ def board_view(hub, doc):
     reg = load_registry(hub.project) or {}  # read once for every card
     rows = team_rows(reg, fresh_agents(hub), hub.project)
     to = lambda n: target_view(hub, n, *comment_target(hub.project, n, reg=reg)[::2], rows=rows)
+    chats = getattr(hub, "chat", None)
+    asking = asking_marks(hub.project, rows, chats.open_asks() if chats else [])
     # reply_to = what a Reply on that comment reaches (same resolver, same registry read); the owner's own too
     def reply(n, c):
         try:
@@ -1093,6 +1124,7 @@ def board_view(hub, doc):
             return None
     return dict(doc, rows=[dict(r, working=marks.get(r["n"], []), target=to(r["n"]),
                                 comments=[dict(c, reply_to=reply(r["n"], c)) for c in r.get("comments", [])],
+                                **({"asking": asking[r["n"]]} if r["n"] in asking else {}),
                                 **({"doneAt": days[r["n"]]} if r["n"] in days else {}))
                            for r in doc["rows"]])
 
@@ -2891,6 +2923,12 @@ class ChatStore:
                 conv[-1]["restored"] = True
             self._trim(conv)
             self._keep(q["row"], conv[-1])
+
+    def open_asks(self):
+        """[(row key, text)] of the open questions, oldest first, for the board's red cards."""
+        with self.lock:
+            self._expire()
+            return [(q["row"], q["text"]) for q in self.questions]
 
     def card_of(self, qid):
         """The card of a question, once: None when it has none or was asked before."""
@@ -5656,6 +5694,20 @@ def om1_selftest(tmp):
     assert working_marks(pj, agents) == {"2": ["Designer"]}, working_marks(pj, agents)
     assert working_marks(pj, None) == {}
     assert working_marks(pj, [ag("Designer", "waiting")]) == {}
+    # row 627: an open question marks the asker's newest card whatever its status; none on a finished one
+    rows = team_rows(load_registry(pj), agents, pj)
+    chat = next(i for i, r in enumerate(rows, 1) if r["key"] == "designer")
+    asks = [("designer", "May I?\nSecond line"), ("fin", "done card"), ("dev-a", "shared title")]
+    assert asking_marks(pj, rows, asks) == {"2": {"name": "Designer", "chat": chat, "line": "May I? Second line"}}, asking_marks(pj, rows, asks)
+    fake = type("H", (), {"project": pj, "fetch": lambda self: agents, "done": DoneDates(),
+                          "chat": type("C", (), {"open_asks": lambda self: asks})()})()
+    got = {r["n"]: r.get("asking") for r in board_view(fake, board_doc(pj))["rows"]}
+    assert got["2"]["name"] == "Designer" and got["1"] is None and got["5"] is None, got
+    with open(os.path.join(folder, "tasks.md"), "a", encoding="utf-8") as f:
+        f.write("| 7 | g | queued | build. Waiting for: QA Engineer, Owner - a yes. Assigned: Designer |\n")
+    seven = next(r for r in board_doc(pj)["rows"] if r["n"] == "7")
+    assert seven["waiting"] == {"who": "QA Engineer, Owner", "what": "a yes"} and seven["assigned"] == ["Designer"], seven
+    assert not any("waiting" in r for r in board_doc(pj)["rows"] if r["n"] != "7")
     rows = {r["n"]: r.get("assigned") for r in board_doc(pj)["rows"]}
     assert rows["1"] == ["Designer"], rows
     assert rows["2"] == ["Designer", "QA Engineer", "Developer", "DevOps"], rows
