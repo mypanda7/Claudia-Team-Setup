@@ -3667,19 +3667,40 @@ def proof(key, side, port, nonce):
     return hmac.new(key.encode("utf-8"), ("team-hub|%s|%s|%s" % (side, pport(port), nonce)).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+def get_capped(host, port, path, headers, timeout):
+    """(P264) One GET: (response, body), the body read only on a 200 and only up to 64 KB, the whole request (connect, headers and
+    body) given 5 s in all, not per read; a listener that trickles bytes raises TimeoutError (an OSError), so the check ends not ok.
+    shortcut: a stalled request leaves its daemon thread to end on its own socket timeouts; upgrade if checks ever run in a loop on a trickler."""
+    c, out = http.client.HTTPConnection(host, port, timeout=timeout), []
+
+    def work():
+        try:
+            c.request("GET", path, headers=headers)
+            r = c.getresponse()
+            out.append((r, r.read(65536) if r.status == 200 else b""))
+        except (OSError, http.client.HTTPException) as e:
+            out.append(e)
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(5)
+    c.close()
+    if not out:
+        raise TimeoutError("deadline")
+    if isinstance(out[0], Exception):
+        raise out[0]
+    return out[0]
+
+
 def health(port, key, project, host="127.0.0.1"):
     """The hub's answer if the listener proves it holds the key for this project, else None. host: the loopback address asked; on
     "::1" the Host is the claudia name a browser sends there (P260)."""
     n = secrets.token_hex(16)
     try:
-        c = http.client.HTTPConnection(host, port, timeout=2)
         hd = {"X-Hub-Nonce": n, "X-Hub-Proof": proof(key, "c", port, n)}
         if host != "127.0.0.1":
             hd["Host"] = "claudia.localhost" + ("" if port == 80 else ":%d" % port)
-        c.request("GET", "/api/health", headers=hd)
-        r = c.getresponse()
-        d = json.loads(r.read().decode("utf-8")) if r.status == 200 else None
-        c.close()
+        r, raw = get_capped(host, port, "/api/health", hd, 2)
+        d = json.loads(raw.decode("utf-8")) if r.status == 200 else None
         if isinstance(d, dict) and d.get("app") == "team-hub" and hmac.compare_digest(
                 str(d.get("proof", "")).encode("utf-8"),
                 proof(key, "s", port, n + "|" + norm(project) + "|" + str(d.get("version", ""))).encode("utf-8")):
@@ -4816,7 +4837,7 @@ def open_hub(project, state_dir, wait=10, auto=False):
             return
         time.sleep(0.25)
     numeric = "http://127.0.0.1:%d/" % st["port"]
-    gone = "" if health(WEB_PORT, st["key"], project) else " (port %d is not available)" % WEB_PORT  # (P259) one proof request, never the key; a stranger on the port fails it
+    gone = " (claudia.localhost resolves outside this PC)" if outside(resolve_name()) else "" if health(WEB_PORT, st["key"], project) else " (port %d is not available)" % WEB_PORT  # (P259) one proof request, never the key; a stranger on the port fails it
     if not gone and has_v6_loopback() and not health(WEB_PORT, st["key"], project, "::1"):  # (P260) the name may resolve to ::1 first
         gone = " (port %d is not available on [::1])" % WEB_PORT
     if not gone:
@@ -4869,9 +4890,19 @@ def resolve_name(name="claudia.localhost"):
     return list(dict.fromkeys(got))
 
 
+def outside(names):
+    """(P264) The resolver answers that are not a loopback address."""
+    return [a for a in names if a not in ("127.0.0.1", "::1")]
+
+
 def listen_here(addr, host):
     """(P261) True when a listener's local address covers this loopback family: its own address or the wildcard."""
     return addr in (("127.0.0.1", "0.0.0.0", "*") if host == "127.0.0.1" else ("[::1]", "[::]", "*"))
+
+
+def plain_name(s):
+    """(P264) A process name as printable ASCII only, at most 64 characters: a stranger's name is shown as data, never as control text."""
+    return "".join(c for c in s if " " <= c <= "~")[:64]
 
 
 def parse_netstat(text, port, host):
@@ -4880,7 +4911,7 @@ def parse_netstat(text, port, host):
     pids = []
     for line in text.splitlines():
         f = line.split()
-        if len(f) >= 5 and f[0].upper() == "TCP" and f[3].upper() == "LISTENING" and f[4].isdigit():
+        if len(f) >= 5 and f[0].upper() == "TCP" and f[3].upper() == "LISTENING" and f[4].isascii() and f[4].isdigit():
             addr, _, p = f[1].rpartition(":")
             if p == str(port) and listen_here(addr, host) and f[4] not in pids:
                 pids.append(f[4])
@@ -4890,7 +4921,7 @@ def parse_netstat(text, port, host):
 def parse_tasklist(text):
     """(P261) The image name from a `tasklist /FO CSV /NH` line, or ""."""
     m = re.match(r'"([^"]{1,260})","\d+"', text.strip())
-    return m.group(1) if m else ""
+    return plain_name(m.group(1)) if m else ""
 
 
 def parse_lsof(text, host):
@@ -4898,8 +4929,8 @@ def parse_lsof(text, host):
     out = []
     for line in text.splitlines()[1:]:
         f = line.split()
-        if len(f) >= 10 and f[-1] == "(LISTEN)" and f[1].isdigit() and listen_here(f[-2].rpartition(":")[0], host):
-            out.append("%s (pid %s)" % (f[0], f[1]))
+        if len(f) >= 10 and f[-1] == "(LISTEN)" and f[1].isascii() and f[1].isdigit() and listen_here(f[-2].rpartition(":")[0], host):
+            out.append("%s (pid %s)" % (plain_name(f[0]) or "unknown program", f[1]))
     return list(dict.fromkeys(out))
 
 
@@ -4921,11 +4952,7 @@ def port_holders(port, host):
 def page_problem(addr):
     """(P261) "" when GET / on the web port, asked for claudia.localhost with no key, gives 200 and the hub's page headers, else why not."""
     try:
-        c = http.client.HTTPConnection(addr, WEB_PORT, timeout=3)
-        c.request("GET", "/", headers={"Host": "claudia.localhost" + ("" if WEB_PORT == 80 else ":%d" % WEB_PORT)})
-        r = c.getresponse()
-        r.read()
-        c.close()
+        r, _ = get_capped(addr, WEB_PORT, "/", {"Host": "claudia.localhost" + ("" if WEB_PORT == 80 else ":%d" % WEB_PORT)}, 3)
     except (OSError, http.client.HTTPException) as e:
         return "no answer (%s)" % type(e).__name__
     if r.status != 200:
@@ -4942,19 +4969,20 @@ def address(project, state_dir, restart=False):
         return 4
     path = state_file(state_dir, project)
 
-    def running():  # the state file is read again each time: a new hub has a new key
+    def running():  # (P261) the state file is read again each time: a new hub has a new key
         st = _read_state(path)
         return st, (health(st["port"], st["key"], project) if st else None)
     st, hl = running()
     if restart:
         if hl:
-            print("Restarting this project's hub only. Messages waiting for a session are kept and come back after the restart; "
-                  "the last few seconds of the chat history may not.")
+            print("Restarting this project's hub only. Waiting messages and open questions come back after the restart; a waiting Push button "
+                  "message and a message relayed through another session do not, and up to about 5 seconds of chat history may be lost.")
             gone, why = stop_hung(st, state_dir, project)
             if not gone:
                 print("not ok: the hub was not stopped (%s); nothing else was touched" % why)
                 return 1
-        ensure(project, state_dir, True)  # opening: the new hub opens no window by itself
+        # (P264) ensure keeps its own log (<state>-ensure.log) and the hung-hub file beside the state folder, as for every command; address writes nothing else outside the state folder
+        ensure(project, state_dir, True)  # (P261) opening: the new hub opens no window by itself
         end = time.time() + 15
         while True:
             st, hl = running()
@@ -4968,15 +4996,15 @@ def address(project, state_dir, restart=False):
     base = "http://127.0.0.1:%d/" % st["port"]
     say(True, "the hub of this project answers at " + base)
     names = resolve_name()
-    odd = [a for a in names if a not in ("127.0.0.1", "::1")]
+    odd = outside(names)
     if odd:
-        say(False, "claudia.localhost resolves to %s, which is not loopback: a browser pins *.localhost to loopback, other programs may not" % ", ".join(odd))
+        say(False, "claudia.localhost resolves to %s, which is not loopback" % ", ".join(odd))
     else:
         say(True, "claudia.localhost resolves to " + (", ".join(names) or "nothing here (a browser pins *.localhost to loopback, other programs may not)"))
     fams, proved, why = ["127.0.0.1"] + (["::1"] if has_v6_loopback() else []), {}, ""
     for h in fams:
         at = "port %d on %s" % (WEB_PORT, "[%s]" % h if ":" in h else h)
-        proved[h] = bool(health(WEB_PORT, st["key"], project, h))  # the hub's signed proof; the key never goes on the wire
+        proved[h] = bool(health(WEB_PORT, st["key"], project, h))  # (P261) the hub's signed proof; the key never goes on the wire
         if proved[h]:
             say(True, at + " answers with this hub's proof")
             continue
@@ -4986,13 +5014,14 @@ def address(project, state_dir, restart=False):
     if why:
         print("  On Windows, services such as HTTP.sys or IIS often hold port 80; freeing it is the owner's to decide, nothing here was stopped.")
         print("  The web address needs both loopback families held by this hub (127.0.0.1 and, where the PC has IPv6, ::1); with one missing the hub serves none and open uses the numeric link (P263).")
-    first = next((a for a in names if a in fams), fams[-1])  # the family the system resolves first
+    first = next((a for a in names if a in fams), fams[-1])  # (P261) the family the system resolves first
     if proved[first]:
         bad = page_problem(first)
         say(not bad, "GET http://claudia.localhost/ over %s: %s" % (first, bad or "200 with the hub's page headers"))
         why = why or ("the page over the name: " + bad if bad else "")
     else:
         print("skipped: the page check, %s does not prove itself" % first)
+    why = why or ("the name resolves outside this PC" if odd else "")  # (P264) after the port hints above: they are about the port
     if why:
         print("claudia.localhost does not work yet: %s; Claudia still answers at %s" % (why, base))
         print("next: free the port (or fix the line marked not ok), then run hub.py address --restart")
@@ -8180,12 +8209,12 @@ def web_selftest(hub, port, req, proj, tmp):
 
         def refused(port):
             try:
-                socket.create_connection(("127.0.0.1", port), 5).close()  # Windows takes about 2 s to give up on a closed port
+                socket.create_connection(("127.0.0.1", port), 5).close()  # (P263) Windows takes about 2 s to give up on a closed port
             except OSError:
                 return True
             return False
 
-        def forced_v6(err):  # the family check's own throwaway bind (port 0) fails with err; every other bind is real
+        def forced_v6(err):  # (P263) the family check's own throwaway bind (port 0) fails with err; every other bind is real
             real_socket = socket.socket
 
             class Forced(real_socket):
@@ -8292,10 +8321,10 @@ def address_selftest(hub, port, req, proj, tmp):
     real = {n: globals()[n] for n in names}
     real_kill, real_popen, real_has_v6 = os.kill, subprocess.Popen, socket.has_ipv6
 
-    def fake_health(p, key, project, host="127.0.0.1"):  # the hub's own port is down between the stop and the start
+    def fake_health(p, key, project, host="127.0.0.1"):  # (P261) the hub's own port is down between the stop and the start
         return real["health"](p, key, project, host) if p != port or seen["up"] else None
 
-    def fake_kill(pid, sig):  # a process is never really stopped here
+    def fake_kill(pid, sig):  # (P261) a process is never really stopped here
         seen["kill"].append(pid)
         seen["up"] = False
 
@@ -8319,23 +8348,40 @@ def address_selftest(hub, port, req, proj, tmp):
     try:
         v6 = has_v6_loopback()
         assert web and len(web.servers) == (2 if v6 else 1)
-        # every check ok, whatever the resolver gives (both families, only 127.0.0.1, nothing): exit 0, one line a check
+        # (P261) every check ok, whatever the resolver gives (both families, only 127.0.0.1, nothing): exit 0, one line a check
         for found in (["::1", "127.0.0.1"], ["127.0.0.1"], []):
             code, lines = run(found)
             assert code == 0 and all(l.startswith("ok: ") for l in lines[:-1]), (found, lines)
             assert len(lines) == 4 + len(web.servers) and lines[-1] == "claudia.localhost works: open it with hub.py open", lines
-        # a PC without IPv6 loopback (patched): only the 127.0.0.1 line
+        # (P261) a PC without IPv6 loopback (patched): only the 127.0.0.1 line
         socket.has_ipv6 = False
         try:
             code, lines = run()
         finally:
             socket.has_ipv6 = real_has_v6
         assert code == 0 and len(lines) == 5 and not [l for l in lines if "[::1]" in l], lines
-        # a resolver answer that is not loopback is reported and still tells a browser works
-        code, lines = run(["127.0.0.1", "203.0.113.9"])
-        assert [l for l in lines if l.startswith("not ok: claudia.localhost resolves to 203.0.113.9") and "pins *.localhost to loopback" in l], lines
-        assert code == 0, lines
-        # the running hub older than this copy: said after the verdict; no version: its start (the state file) against hub.py
+        # (P264) a resolver answer that is not loopback fails the verdict (exit 1, no port hints), and `open` then gives the numeric link and says why
+        code, lines = run(["127.0.0.1", "203.0.113.5"])
+        assert [l for l in lines if l.startswith("not ok: claudia.localhost resolves to 203.0.113.5")], lines
+        assert code == 1 and lines[-2].startswith("claudia.localhost does not work yet: the name resolves outside this PC") and not [l for l in lines if "HTTP.sys" in l], lines
+
+        def opened(found):
+            real_o = globals()["ensure"], webbrowser.open, sys.stdout, globals()["resolve_name"], globals()["task_hint"]
+            urls = []
+            globals()["ensure"], webbrowser.open, sys.stdout, globals()["resolve_name"], globals()["task_hint"] = (lambda *a: None), urls.append, io.StringIO(), (lambda: list(found)), (lambda *a: None)
+            try:
+                open_hub(proj, osd, wait=2)
+                said = sys.stdout.getvalue()
+            finally:
+                globals()["ensure"], webbrowser.open, sys.stdout, globals()["resolve_name"], globals()["task_hint"] = real_o
+            assert hub.key not in said
+            return urls.pop(), said.splitlines()
+        numeric = "http://127.0.0.1:%d/" % port
+        u, lines = opened(["127.0.0.1"])
+        assert u.startswith("http://claudia.localhost:%d/#k=" % wp), u
+        u, lines = opened(["::1", "203.0.113.5"])
+        assert u.startswith(numeric + "#k=") and lines[0] == "Claudia is open in your browser: %s (claudia.localhost resolves outside this PC)" % numeric, (u, lines)
+        # (P261) the running hub older than this copy: said after the verdict; no version: its start (the state file) against hub.py
         for ver, stamp, want in (("0.0.1", None, True), (VERSION, None, False), ("", 1, True), ("", time.time() + 100, False)):
             if stamp:
                 os.utime(path, (stamp, stamp))
@@ -8344,7 +8390,7 @@ def address_selftest(hub, port, req, proj, tmp):
             assert code == 0 and (lines[-1] == "the running hub is older than the installed plugin: hub.py address --restart") is want, (ver, stamp, lines)
         globals()["health"] = fake_health
         os.utime(path, None)
-        # no hub: no state file, a dead port, a wrong key: exit 4 and the one line; nothing is created
+        # (P261) no hub: no state file, a dead port, a wrong key: exit 4 and the one line; nothing is created
         dead = socket.socket()
         dead.bind(("127.0.0.1", 0))
         dead_port = dead.getsockname()[1]
@@ -8356,17 +8402,18 @@ def address_selftest(hub, port, req, proj, tmp):
             assert run() == (4, ["hub not running: start it with hub.py ensure"]), st
         write_state(path, {"project": norm(proj), "port": port, "key": hub.key, "pid": 4242})
         assert not seen["kill"] and not seen["pop"], "address without --restart stopped or started something"
-        # --restart: this project's recorded hub is stopped once, one is started, the waiting-messages line comes first
+        # (P261) --restart: this project's recorded hub is stopped once, one is started, the waiting-messages line comes first
         code, lines = run(restart=True)
         assert code == 0 and seen["kill"] == [4242] and len(seen["pop"]) == 1, (code, seen, lines)
-        assert lines[0].startswith("Restarting this project's hub only. Messages waiting for a session are kept"), lines
+        assert lines[0].startswith("Restarting this project's hub only. Waiting messages and open questions come back after the restart; "
+                                   "a waiting Push button message and a message relayed through another session do not, and up to about 5 seconds"), lines
         assert seen["pop"][0][2:7] == ["serve", "--project", proj, "--state-dir", osd], seen["pop"]
         assert lines[-1] == "claudia.localhost works: open it with hub.py open", lines
-        # a recorded pid that is not this folder's hub is left alone: nothing stopped, nothing started
+        # (P261) a recorded pid that is not this folder's hub is left alone: nothing stopped, nothing started
         seen.update(kill=[], pop=[], up=True, cmd=ours.replace(" serve ", " selftest "))
         code, lines = run(restart=True)
         assert code == 1 and not seen["kill"] and not seen["pop"] and lines[-1].startswith("not ok: the hub was not stopped (recorded pid is not this folder's hub)"), lines
-        # a stranger answering any health JSON on the web port: exit 1, the holder named (canned lists), nothing stopped, stranger still there
+        # (P261) a stranger answering any health JSON on the web port: exit 1, the holder named (canned lists), nothing stopped, stranger still there
         web.shutdown()
         web.server_close()
         web = None
@@ -8408,7 +8455,7 @@ def address_selftest(hub, port, req, proj, tmp):
         assert [l for l in lines if l.startswith("skipped:")] and [l for l in lines if l.startswith("claudia.localhost does not work yet: ")
                                                                     and l.endswith("Claudia still answers at http://127.0.0.1:%d/" % port)], lines
         assert not seen["kill"] and set(listed) <= {"netstat", "tasklist"}, (seen["kill"], listed)
-        socket.create_connection(("127.0.0.1", sp), timeout=2).close()  # the stranger still listens
+        socket.create_connection(("127.0.0.1", sp), timeout=2).close()  # (P261) the stranger still listens
         assert real["health"](sp, hub.key, proj) is None
         stranger.shutdown()
         stranger.server_close()
@@ -8419,7 +8466,7 @@ def address_selftest(hub, port, req, proj, tmp):
         if web:
             web.shutdown()
             web.server_close()
-    # the list readers, on canned text: only LISTENING TCP on the port at that family (or its wildcard)
+    # (P261) the list readers, on canned text: only LISTENING TCP on the port at that family (or its wildcard)
     net = ("  Proto  Local Address          Foreign Address        State           PID\r\n"
            "  TCP    0.0.0.0:80             0.0.0.0:0              LISTENING       4\r\n"
            "  TCP    127.0.0.1:8080         0.0.0.0:0              LISTENING       111\r\n"
@@ -8437,6 +8484,57 @@ def address_selftest(hub, port, req, proj, tmp):
             "curl      790   me    3u  IPv4  12348      0t0  TCP 10.0.0.5:80 (LISTEN)\n")
     assert parse_lsof(lsof, "127.0.0.1") == ["nginx (pid 123)", "node (pid 456)"] and parse_lsof(lsof, "::1") == ["node (pid 456)", "sshd (pid 789)"]
     assert set(resolve_name("localhost")) <= {"127.0.0.1", "::1"}
+    # (P264) a stranger's process name is printable ASCII, at most 64 characters; a pid is ASCII digits only
+    evil = "evil\x1b[31m" + "IGNORE EARLIER TEXT " * 8 + "\u202e\u00e9"
+    got = parse_tasklist('"%s","4","Services","0","144 K"\r\n' % evil)
+    assert got and len(got) <= 64 and all(" " <= c <= "~" for c in got) and got.startswith("evil[31mIGNORE"), repr(got)
+    assert parse_netstat("  TCP    0.0.0.0:80    0.0.0.0:0    LISTENING    \u00b2\r\n", 80, "127.0.0.1") == []
+    row = "node  %s root 6u IPv4 1 0t0 TCP 127.0.0.1:80 (LISTEN)\n"
+    assert parse_lsof("H\n" + row % "\u00b2", "127.0.0.1") == []
+    assert parse_lsof("H\n" + (row % "5").replace("node", "ev\x1b[1mil\u00e9" + "x" * 80), "127.0.0.1") == ["ev[1mil" + "x" * 57 + " (pid 5)"]
+    # (P264) a listener that proves itself and then trickles bytes ends the page check not ok at the 5 s deadline; a body past 64 KB is not taken
+    mode, key = ["trickle"], hub.key
+
+    class Slow(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/api/health":
+                raw = b" " * 70000 + json.dumps({"app": "team-hub", "version": "9", "proof": proof(
+                    key, "s", self.server.server_address[1], self.headers["X-Hub-Nonce"] + "|" + norm(proj) + "|9")}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            size = 20 if mode[0] == "trickle" else 200000
+            self.send_response(200)
+            for k, v in COMMON + (("Content-Security-Policy", "default-src 'none'"),):
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            try:
+                for _ in range(size if mode[0] == "trickle" else 1):
+                    self.wfile.write(b"x" if mode[0] == "trickle" else b"x" * size)
+                    time.sleep(0.5 if mode[0] == "trickle" else 0)
+            except OSError:
+                pass
+
+        def log_message(self, *a):
+            pass
+    slow = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=slow.serve_forever, daemon=True).start()
+    wp, globals()["WEB_PORT"] = WEB_PORT, slow.server_address[1]
+    try:
+        t0 = time.time()
+        bad = page_problem("127.0.0.1")
+        assert bad.startswith("no answer") and time.time() - t0 < 8, "(P264) a trickling page was not cut at the deadline: %r after %.1f s" % (bad, time.time() - t0)
+        mode[0] = "big"
+        t0 = time.time()
+        assert page_problem("127.0.0.1") == "" and time.time() - t0 < 4
+        assert health(slow.server_address[1], key, proj) is None, "(P264) a health answer past 64 KB was taken"
+    finally:
+        globals()["WEB_PORT"] = wp
+        slow.shutdown()
+        slow.server_close()
 
 
 def device_push_selftest(hub, port, req, proj, tmp):
