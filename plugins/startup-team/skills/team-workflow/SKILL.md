@@ -120,6 +120,15 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    hook that refuses a send and states the next step (`clear-gate.py`, `answered-gate.py`) is not such a refusal: take
    that step, except that a question for the owner waits as above (P160). Waiting for another session is a hold too
    (P160).
+   No waiting for nothing. The owner (2026-12-18, P271): "There should be no stuck ups, whenever a session or agent
+   is waiting for something make sure hat they are really waiting for something and not being stuck waiting for
+   nothing." Plain rule text, not their words: each wait names what it waits on, and at every idle check that thing is
+   checked to be real: a Claudia answer, by the question's id (printed by `hub.py ask`) still being in the hub's
+   waiting file, under `questions` or as the `q` of an answer under `messages`, ids only printed (the file, "Team Hub
+   answers"); gone with no answer received, it was set aside: it is not sent again unasked, note that on its row and
+   take the next; another session,
+   by `list_sessions` or `get_session` showing it working or holding that piece; a sub-agent or background command,
+   still running. Not real: ask again, send again, chase it, or take the next row (P271).
    No idle time (owner, 2026-12-15, P216: "always make sure that we don't have idle time"). Each session makes sure all
    workable tasks are complete, and follows up and checks on every task waiting for another session and on any update
    not coming from the owner (owner, 2026-12-13, P162). A session that would end its turn with one of its own rows still
@@ -810,13 +819,23 @@ These apply once Team Hub's session hooks are installed (P205).
 - Questions: while Team Hub is running with its chat page, every session puts each question to the owner with `hub.py ask`
   (see the `team-hub` skill: the text goes in a quoted heredoc, one question open at a time), not in its own window, the question dialog or
   the `wrap_up` box (owner, 2026-12-14 and again 2026-12-15, P214). Exit 1 (the hub is not running, has no chat page or did not take the text)
-  sends the question to its own session as before; exit 3 means another of yours is still open, so hold this one until that one is answered (`hub.py withdraw` closes the session's own open question, such as a stale card) (P258); exit 4
+  sends the question to its own session as before, except "too many questions" (below, P271); exit 3 means another of yours is still open, so hold this one until that one is answered (`hub.py withdraw` closes the session's own open question, such as a stale card) (P258); exit 4
   means a secret shape was found in the text: take it out of the text and ask again (P214). Each session still asks only its own questions and
   never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
   first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
   A question whose answer would count for permission mode, settings, CLAUDE.md, installing or updating a plugin, hook or
   program, turning off a security protection, a `RULE:` or `RESET:` or a permission prompt stays in its own session, since a Team Hub
   answer never counts for those (P205, P214).
+- All questions through Claudia. The owner (2026-12-18, P271): "All sessions now should send their questions via
+  claudia. One question at a time per session and multiple sessions can send at the same time. Whenever a session
+  has an open question that session should check the chatbox if there is an open question in the chatbox, and send
+  the oldest question to the chatbox." Plain rule text, not their words: a session keeps each held question word for
+  word in its checkpoint, oldest first, and a question waiting in its own window or box while the hub is up is held
+  too and moves to Claudia; a new question joins the end while an older one is held, and a sent one leaves the list
+  (P271). At each idle check, and when an answer arrives, it runs `hub.py ask` with the oldest
+  held question's text: exit 0, that question is in Claudia (sent now, or already there) or answered; exit 3, another
+  of its own is still open, so keep holding; exit 1 "too many questions", try again at the next check, never the
+  window (P271). The questions that stay in their own session are the ones named above (P205, P214).
 - Working mark: Team Hub marks a busy session on the card of its newest card note, so a session that starts a card, or
   switches to another, posts a card note on it before it begins the work, with `hub.py note <row>` (the card's board row
   number) and one line saying what it starts or switches to (P215). Without a note its mark stays on the last card it
@@ -998,6 +1017,8 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   `cycle --job <job> --brief <one file per piece>` -> your one check of the combined output ->
   `review pass|fail` (P96). The anonymizer and the activator never delegate;
   the messenger follows the gateway section in its own file.
+- Before you wait on something (a command, a file, another process), check that it is really coming; if it is not,
+  act on that or report it, never sit waiting for nothing (P271).
 - A question for the owner goes back to the session that ran you; that session asks it in its own
   session, one at a time. Never through another session, never a batch. Your questions are yours
   to ask: never hand them to another session to ask. A main session never asks the owner a sub session's question: one that reaches it in a sub
