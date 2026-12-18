@@ -309,7 +309,7 @@ SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/sen
 # answers and questions still fit beside them
 QUEUE_MAX = 100
 # a notice in the waiting file for a row with no listener; a row's next one waits NOTICE_COOLDOWN seconds, and
-# NOTICE_HOURLY is the backstop: past it the message stays queued, the file counts its row under "dropped" and the
+# NOTICE_HOURLY is the backstop (P272): past it the message stays queued, the file counts its row under "dropped" and the
 # notice is made once the hour has room; a Push press waits for neither (P272)
 NOTICE_COOLDOWN, NOTICE_HOURLY = 3, 100
 # a notice this old may be told to any listening session, not only the Project Manager, and told again (P272);
@@ -2317,7 +2317,7 @@ class ChatStore:
         # the last Push button message until DevOps answers it; push_lock makes "one at a time" hold for two presses
         self.pushed, self.push_lock = None, threading.Lock()
         self.pushed_rows, self.pushed_taken = [], None  # its card numbers; when DevOps took it
-        self.told = {}  # memory only: (listening row, row, message id) of a notice -> (when that listener was last told of it, how often) (P272)
+        self.told = {}  # memory only: (listening row, row, id of a message or press that row held at a tell) -> (when that listener was last told of the row, how often) (P272)
         self.presses = set()  # ids of Push button messages: a press is not typed, and a late one is stale
         # (row 625) memory only: sessions Claudia started (sid -> when), and question id -> the session that asked it
         self.claudia, self.asked_by = {}, {}
@@ -2792,9 +2792,10 @@ class ChatStore:
             self.notices[row].update(at=m["at"], id=m["id"])
             self.notice_at[row] = now
             return
-        press = m["id"] in self.presses  # (P272) a press waits for neither the cooldown nor the hourly cap
+        # (P272) a row holding a live press waits for neither the cooldown nor the hourly cap, also when a typed message came after it
+        press = any(x["state"] == "queued" and x["id"] in self.presses for x in self.convs.get(row, ()))
         if now - self.notice_at.get(row, -1e9) < NOTICE_COOLDOWN and not press:
-            return  # _notices_gc gives it its notice at a later save or poll
+            return  # (P272) _notices_gc gives it its notice at a later save or poll
         while self.notice_log and now - self.notice_log[0] >= 3600:
             self.notice_log.popleft()
         if len(self.notice_log) >= NOTICE_HOURLY and not press:
@@ -2805,14 +2806,13 @@ class ChatStore:
         self.notices[row] = {"row": row, "count": 1, "at": m["at"], "id": m["id"]}
 
     # (P272) a notice is worked out from what is held at every save and poll, not only made at send time: a message
-    # held over a restart, or sent while its row's listener still counted, gets one too
-    def _notices_gc(self, now):  # lock held: a row has a notice while a confirmed message waits for it and it has no listener
+    # held over a restart, or sent while its row's listener still counted, gets one too (P272)
+    def _notices_gc(self, now):  # lock held: a row has a notice while a confirmed message waits for it and it has no listener (P272)
         first = {}
         for row, m in self._waiting():
-            if not m.get("unconfirmed"):  # (row 624) it wakes nobody
+            if not (m.get("unconfirmed") or m.get("react")):  # (row 624) it wakes nobody; nor does a reaction (P272)
                 f = first.setdefault(row, [m, 0])
-                if f[0]["id"] not in self.presses:  # the row's newest message, or its press
-                    f[0] = m
+                f[0] = m  # (P272) the newest message or press the row still holds: an expired press is not held
                 f[1] += 1
         self.dropped = 0
         for row in list(self.notices):
@@ -2821,8 +2821,8 @@ class ChatStore:
         for row, (m, count) in first.items():
             if row not in self.notices:
                 self._notice(row, m, now)
-            if row in self.notices:
-                self.notices[row]["count"] = min(count, QUEUE_MAX)
+            if row in self.notices:  # (P272) a notice whose own message or press is gone moves to the newest one still held
+                self.notices[row].update(count=min(count, QUEUE_MAX), at=m["at"], id=m["id"])
 
     def _save(self):  # lock held. False: the file may still hold what memory no longer does
         if not self.keep:
@@ -3309,7 +3309,8 @@ class ChatStore:
             rows = self._wake(row) if wake else []
             if rows:  # in no conversation, never saved, owes no answer
                 del self.waiters[row]
-                for k in ((row, r, self.notices[r]["id"]) for r in rows):
+                # (P272) a tell counts for every message and press its row holds, so an older one starts no fresh count when a newer press expires
+                for k in ((row, r, m["id"]) for r, m in self._waiting() if r in rows):
                     self.told[k] = (now, self.told.get(k, (now, 0))[1] + 1)
                 return True, {"wake": rows}
             return True, None
@@ -13007,6 +13008,95 @@ def notice_selftest(hub, port, req, proj, tmp):
     finally:
         globals()["NOTICE_HOURLY"] = real_cap
     assert take("tech-lead") == {"wake": ["developer"]}, "a capped row got no notice once the hour had room"
+    ops = rows | {"devops"}
+
+    def tells(row, secs=2000):  # (P272) how often tech-lead, polling every 30 s for that long, is told of row
+        n = 0
+        for _ in range(secs // 30):
+            n += row in told(take("tech-lead"))
+            now[0] += 30
+        return n
+
+    def used_up():  # (P272) a new store: DevOps holds one Push press that tech-lead was told of TELL_MAX times
+        nonlocal cs
+        put(empty)
+        cs = start()
+        now[0] += 3700
+        with cs.lock:
+            cs._say("devops", "an answer to react to")
+        cs.send("devops", "push the cards", ops, press=["1"])
+        assert tells("devops", RETELL * TELL_MAX) == TELL_MAX and not tells("devops", RETELL), "a press was not told TELL_MAX times"
+
+    # (P272) a typed message after a used-up press keeps its tells when DevOps' own listener comes and goes
+    used_up()
+    cs.send("devops", "typed after the press", ops)
+    assert tells("devops", 30) == 1, "a typed message after a used-up press was not told"
+    assert cs.listen("devops", "s", "e" * 32, set())
+    cs.drop("devops", "e" * 32)
+    assert tells("devops") == TELL_MAX - 1, "a typed message after a used-up press was told once and never again"
+    # (P272) a typed message sent while DevOps' own listener still counted, after a used-up press, is told
+    used_up()
+    assert cs.listen("devops", "s", "e" * 32, set())
+    cs.send("devops", "typed while its listener was up", ops)
+    cs.drop("devops", "e" * 32)
+    assert tells("devops") == TELL_MAX, "a typed message sent while DevOps' listener was up, after a used-up press, woke nobody"
+    # (P272) an emoji reaction wakes nobody: only a sent message and a Push press do
+    put(empty)
+    cs = start()
+    now[0] += 3700
+    with cs.lock:
+        cs._say("designer", "an answer to react to")
+    assert cs.react("designer", cs.convs["designer"][-1]["id"], REACTIONS[0], rows)[0] == 200 and cs._waiting(), "no reaction held"
+    save(cs)
+    assert not notes() and not tells("designer"), "an emoji reaction woke a session"
+    # (P272) every mix: a used-up press, then a later press, typed message or reaction, sent with DevOps' own listener
+    # (P272) up, gone or busy, before and after that press expires: a message and a press are told, TELL_MAX times, a reaction never
+    for kind, own, late in [(k, o, x) for k in ("press", "typed", "react") for o in ("up", "gone", "busy") for x in (False, True)]:
+        used_up()
+        now[0] += UNDELIVERED * late
+        if own != "gone":  # (P272) up: it polled just before; busy: it polls in a turn, so it is handed nothing
+            assert cs.listen("devops", "s", "e" * 32, set()) and (own == "up" or cs.claim("devops", "e" * 32, False, True) == (True, None))
+        if kind == "react":
+            assert cs.react("devops", cs.convs["devops"][0]["id"], REACTIONS[0], ops)[0] == 200, (kind, own, late)
+        else:
+            assert cs.send("devops", "sent later", ops, press=["2"] if kind == "press" else False)[0] == 200, (kind, own, late)
+        now[0] += (WAITER_TTL + 1) * (own != "gone")
+        assert take("tech-lead", idle=False) is None, "a busy session was told"
+        n = tells("devops", 30)
+        assert cs.listen("devops", "s", "e" * 32, set())  # (P272) DevOps' own listener comes back and goes, taking nothing
+        cs.drop("devops", "e" * 32)
+        n += tells("devops")
+        assert n == (0 if kind == "react" else TELL_MAX), ("told too often, or not at all", kind, own, late, n)
+    # (P272) a tell counts for every message and press the row holds: an older message starts no fresh count when a newer press expires
+    put(empty)
+    cs = start()
+    now[0] += 3700
+    cs.send("devops", "typed first", ops)
+    cs.send("devops", "push the cards", ops, press=["1"])
+    assert tells("devops", UNDELIVERED + 2000) == TELL_MAX, "an older message was told afresh once the press after it expired"
+    # (P272) a notice whose press expired moves to the newest message still held: nothing is told for an expired press
+    put(empty)
+    cs = start()
+    now[0] += 3700
+    older = cs.send("devops", "typed first", ops)[1]["msg"]
+    assert tells("devops", RETELL * TELL_MAX) == TELL_MAX, "a typed message was not told TELL_MAX times"
+    cs.send("devops", "push the cards", ops, press=["1"])
+    assert tells("devops", 30) == 1, "a press after a used-up message was not told"
+    now[0] += UNDELIVERED
+    assert not tells("devops") and notes()["devops"]["id"] == older["id"], "told for an expired press, or its notice kept the press's id"
+    # (P272) a press under a used-up hourly cap is told all the same with a typed message sent after it
+    globals()["NOTICE_HOURLY"] = 0
+    try:
+        put(empty)
+        cs = start()
+        now[0] += 3700
+        assert cs.listen("devops", "s", "e" * 32, set())
+        cs.send("devops", "push the cards", ops, press=["1"])
+        cs.send("devops", "typed after the press", ops)
+        now[0] += WAITER_TTL + 1
+        assert take("tech-lead") == {"wake": ["devops"]}, "a press with a later typed message was lost to the hourly cap"
+    finally:
+        globals()["NOTICE_HOURLY"] = real_cap
     put(empty)
     text = wake_text(["developer"])
     assert "Team Hub message" not in text and "(id " not in text and "zebra" not in text, text
