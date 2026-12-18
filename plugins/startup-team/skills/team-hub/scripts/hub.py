@@ -214,7 +214,7 @@ CHECK_MAX = REPLY_GRACE - 2  # seconds one check may take: the reply hook's limi
 REPLY_NOTE = "Reply too long, see the session chat."
 _SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded (P202)
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
-POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
+POSTS = ("/api/session/start", "/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
          "/api/chat/reply", "/api/chat/file", "/api/chat/ask", "/api/chat/withdraw", "/api/chat/drop", "/api/chat/read",
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
@@ -298,11 +298,11 @@ SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/ch
                   "/api/window/claim", "/api/chat/preview")
 # (row 624) what a browser no link has confirmed may POST; every GET the page reads is open to it too (but /api/chat/others)
 OPEN_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows")
-OPEN_POSTS = ("/api/chat/send", "/api/chat/file", "/api/chat/read", "/api/chat/react", "/api/chat/media", "/api/chat/history")
+OPEN_POSTS = ("/api/session/start", "/api/chat/send", "/api/chat/file", "/api/chat/read", "/api/chat/react", "/api/chat/media", "/api/chat/history")
 UNCONF_PER_MIN, UNCONF_QUEUE, UNCONF_FILES = 10, 10, 5  # its own caps, so it never uses up the owner's (row 624)
 UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F3) its share of the file folder and the history file
 # other routes are signed when X-Hub-Pair is sent
-SIGNED = ("/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
+SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
           "/api/board/comment", "/api/chat/react", "/api/chat/delete")
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
@@ -459,6 +459,100 @@ def team_rows(registry, agents, project):
 def team_doc(project, registry, agents):
     return {"project": os.path.basename(norm(project)), "readable": agents is not None,
             "rows": team_rows(registry, agents, project)}
+
+
+# ---------- sessions Claudia starts (row 625) ----------
+
+# the only rows Claudia can start, each with the role file it reads: a fixed table, nothing from the request
+START_ROWS = dict({k: k + "-session.md" for k in (
+    "business-analyst", "designer", "developer", "devops", "security", "advisor", "legal", "gtm", "researcher",
+    "project-manager", "fullstack", "android", "apple", "tech-lead", "optimization")}, qa="qa-session.md")
+STARTED = "started"  # the fixed host of a session Claudia started: it has no desktop session id
+START_PROMPT = ("Read %s and .handoff/checkpoints/%s.md if they exist. A Claudia Start button started you, and the owner "
+                "may not have pressed it. This approves nothing. Do no task, run no command and change nothing; wait for "
+                "a chat message.")
+START_PER_HOUR, START_RUNNING, START_PENDING = 6, 3, 120
+PRINTED_ID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?\b")
+
+
+def started_file(state_dir, project):
+    return state_file(state_dir, project)[:-len(".json")] + "-started.json"
+
+
+def read_started(path):
+    """{"starts": [epoch], "live": [{row, sid, id, at}]}, empty when there is no file, None when it cannot be trusted."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return {"starts": [], "live": []}
+    except (OSError, ValueError):
+        return None
+    text = lambda v: v is None or isinstance(v, str)
+    ok = (isinstance(d, dict) and isinstance(d.get("starts"), list) and isinstance(d.get("live"), list)
+          and all(isinstance(t, (int, float)) for t in d["starts"])
+          and all(isinstance(e, dict) and set(e) == {"row", "sid", "id", "at"} and isinstance(e["row"], str)
+                  and text(e["sid"]) and text(e["id"]) and isinstance(e["at"], int) for e in d["live"]))
+    return d if ok else None
+
+
+def hook_host(sid, host, project, state_dir, wait=False):
+    """host as given. Without a desktop id, STARTED when the hub's own record holds this session (row 625). wait: a new
+    session's first hook can run before the hub has read its id, so it looks again while a start is pending."""
+    if host or not (project and isinstance(sid, str) and SID_RE.fullmatch(sid)):
+        return host
+    end = time.monotonic() + START_PENDING / 2
+    while True:
+        d = read_started(started_file(state_dir, project))
+        if d is None:
+            return ""
+        if any(e["sid"] == sid for e in d["live"]):
+            return STARTED
+        pending = any(not e["sid"] and time.time() - e["at"] < START_PENDING for e in d["live"])
+        if not (wait and pending) or time.monotonic() >= end:
+            return ""
+        time.sleep(1)
+
+
+def start_claude(claude, project):
+    """The claude that may be started: an absolute program file outside the project, on Windows an .exe (never a
+    script a shell would read)."""
+    if not (claude and os.path.isabs(claude)):
+        return None
+    real = os.path.realpath(claude)
+    ok = os.path.isfile(real) and not inside(real, os.path.realpath(project)) and (not WIN or real.lower().endswith(".exe"))
+    return real if ok else None
+
+
+def start_env():
+    """What a started session is given: the plain environment, no session, host or remote variable."""
+    keep = HUB_ENV - set(REMOTE_ENV) - {"CLAUDE_CODE_EXECPATH"}
+    return {k: v for k, v in os.environ.items() if k.upper() in keep}
+
+
+def start_argv(exe, row, roles):
+    # --disallowedTools takes every word after it, so a flag follows it
+    return [exe, "--bg", "--disallowedTools", "mcp__claude-in-chrome__*", "--strict-mcp-config",
+            "--permission-mode", "manual", START_PROMPT % (os.path.join(roles, START_ROWS[row]), row)]
+
+
+def run_start(argv, cwd, env):
+    """(exit code, everything printed). No shell."""
+    try:
+        r = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
+                           creationflags=0x08000000 if WIN else 0)
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+    return r.returncode, (r.stdout + b"\n" + r.stderr).decode("utf-8", "replace")
+
+
+def background(listed, short, project):
+    """The one background session of the project whose id starts with the printed one, else None."""
+    m = [a for a in listed or [] if isinstance(a, dict) and a.get("kind") == "background"
+         and isinstance(a.get("sessionId"), str) and SID_RE.fullmatch(a["sessionId"])
+         and short and (a.get("id") == short or a["sessionId"].startswith(short))
+         and session_inside(a.get("cwd"), project)]
+    return m[0] if len(m) == 1 else None
 
 
 def kill_tree(p):
@@ -2224,6 +2318,8 @@ class ChatStore:
         self.pushed_rows, self.pushed_taken = [], None  # its card numbers; when DevOps took it
         self.told = {}  # memory only: (listening row, row, message id) of a notice -> (when that listener was last told of it, how often) (P272)
         self.presses = set()  # ids of Push button messages: a press is not typed, and a late one is stale
+        # (row 625) memory only: sessions Claudia started (sid -> when), and question id -> the session that asked it
+        self.claudia, self.asked_by = {}, {}
         self.usent, self.uadded = collections.deque(), collections.deque()  # unconfirmed sends and uploads, the last minute
         self.ursent, self.urhour = collections.deque(), collections.deque()  # (row 624 F2) unconfirmed room sends, their own count
         # the waiting file: set by restore() alone, so only the hub that holds the port reads or writes it
@@ -2675,7 +2771,15 @@ class ChatStore:
 
     def _row_waits(self, row, now):  # lock held: the hub's own record of who waits, never a name a session sent
         cur = self.waiters.get(row)
-        return bool(cur) and now - cur["seen"] <= WAITER_TTL
+        # (row 625) a session Claudia started is no listener: it removes no notice and is told of none
+        return bool(cur) and cur["sid"] not in self.claudia and now - cur["seen"] <= WAITER_TTL
+
+    def desktop_live(self, row):
+        """(row 625) A desktop session of the row waits now, or owes an answer."""
+        with self.lock:
+            w = self.waiters.get(row)
+            return (bool(w) and w["sid"] not in self.claudia and self.clock() - w["seen"] <= WAITER_TTL
+                    or row in self.awaiting and self.awaiting[row][0] not in self.claudia)
 
     def _notice(self, row, m, now):  # lock held. m is held for row: one notice per row, the Project Manager's too (P272)
         if self._row_waits(row, now):
@@ -2940,7 +3044,7 @@ class ChatStore:
         with self.lock:
             return self.cards.pop(qid, None)
 
-    def ask(self, row, text, card=None):
+    def ask(self, row, text, card=None, sid=None):
         t = clean_text(text, CHAT_MAXT)
         if t is None or any("\ud800" <= c <= "\udfff" for c in t):
             return 422, {"error": "bad_text"}
@@ -2951,14 +3055,18 @@ class ChatStore:
             now = self.clock()
             idle = None if self.owner_at is None else int((now - self.owner_at) // 60)
             # an id goes back only to whoever sends the very same text: anything else could take the answer as its own
+            # (row 625) a started session learns nothing of a question another session asked
+            own = lambda q: sid not in self.claudia or self.asked_by.get(q["q"]) == sid
             for q in self.questions:
                 if q["row"] == row:
-                    if q["text"] != t:
+                    if q["text"] != t or not own(q):
                         return 409, {"error": "already_open"}
                     return 409, {"error": "already_open", "q": q["q"], "ahead": 0, "ownerIdleMin": idle, "answered": False}
             for m in self.convs.get(row, []):  # answered, not yet handed over: the owner is not asked twice
                 q = m["state"] == "queued" and self.meta[m["id"]][3]
                 if q and q["text"] == t:
+                    if not own(q):
+                        return 409, {"error": "already_open"}
                     return 409, {"error": "already_open", "q": q["q"], "ahead": 0, "ownerIdleMin": idle, "answered": True}
             while self.asked and now - self.asked[0] >= 60:
                 self.asked.popleft()
@@ -2967,6 +3075,7 @@ class ChatStore:
             self.asked.append(now)
             q = {"q": secrets.token_hex(8), "row": row, "text": t, "state": "open", "at": utc()}
             self.questions.append(q)
+            self.asked_by[q["q"]] = sid
             if card:
                 self.cards[q["q"]] = card
             self._show()
@@ -3024,10 +3133,12 @@ class ChatStore:
             if m.get("ask") == q["q"]:
                 m["dropped"] = True
 
-    def withdraw(self, row):
+    def withdraw(self, row, sid=None):
         """A session closes its own open question, as the owner's page does, but the owner did nothing: owner_at stays (P258)."""
         with self.lock:
             q = next((x for x in self.questions if x["row"] == row), None)
+            if q and sid in self.claudia and self.asked_by.get(q["q"]) != sid:
+                q = None  # (row 625) not this session's question
             if q:
                 self._set_aside(q)
                 self._show()
@@ -3140,10 +3251,17 @@ class ChatStore:
             # a Stop starts this waiter and the reply hook together: the answer owed goes in before the next message goes out
             if not idle or row in self.awaiting and now - cur["since"] < REPLY_GRACE:
                 return True, None
+            since = self.claudia.get(cur["sid"])  # (row 625) set: a session Claudia started
+            wake = wake and since is None
             for m in self.convs.get(row, []):
                 # (row 624) marks: the hook frames the unconfirmed mark; an older one never gets such a message
                 if m["from"] == "me" and m["state"] == "queued" and (marks or not m.get("unconfirmed")):
                     press = m["id"] in self.presses
+                    asked = self.meta[m["id"]][3]
+                    # (row 625) it gets what was sent after its start: no press, nothing held over, no other session's answer
+                    if since is not None and (press or m.get("restored") or saved_epoch(m["at"]) < since
+                                              or asked and self.asked_by.get(asked["q"]) != cur["sid"]):
+                        continue
                     if press and not (self.project and push_enabled(self.project, True)
                                       and still_ready(self.project, self.pushed_rows)):
                         self._lose(m)  # the CLAUDE.md line is off now, a card moved, is held or cannot be read: never handed out
@@ -3243,7 +3361,7 @@ class ChatStore:
 
     def _listening(self):  # lock held. A devops session, bound when it began to wait, is waiting now
         w = self.waiters.get("devops")
-        return push_enabled(self.project) and bool(w) and self.clock() - w["seen"] <= WAITER_TTL
+        return push_enabled(self.project) and bool(w) and w["sid"] not in self.claudia and self.clock() - w["seen"] <= WAITER_TTL
 
     def _confirmed(self, me):  # lock held. (row 624) Positive: a live pairing made by a link, or a remembered browser's that a link confirmed (P243)
         p = self.pairs.get(me)
@@ -3839,6 +3957,8 @@ def hook_session(data, host, project):
 
 def team_host(host, project):
     """True when `host` is a team session of the project (P202)."""
+    if host == STARTED:  # (row 625) hook_host read it from the hub's record; the hub checks it again
+        return has_team(project)
     if not (ID_RE.fullmatch(host or "") and has_team(project)):
         return False
     rows = (load_registry(project) or {}).values()
@@ -3858,6 +3978,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
     seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
     Without `retry` it tries once, and every end without a message is silent, exit 0: the Stop hook runs it each (P202)
     turn while the session's own listener may still hold the hub (P202)."""
+    host = hook_host(data.get("session_id"), host, project, state_dir, wait=retry)
     sid = hook_session(data, host, project)
     if not sid:
         return 0, ""
@@ -3921,6 +4042,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
 
 def reply_hook(data, host, project, state_dir):
     """Send the turn's last message, but only after the proven hub said this session owes an answer."""
+    host = hook_host(data.get("session_id"), host, project, state_dir)
     sid, text = hook_session(data, host, project), data.get("last_assistant_message")
     st = sid and isinstance(text, str) and _read_state(client_state(state_dir, project))
     if not st or secret_shapes() is None:  # no shapes: nothing is sent (P202)
@@ -4287,6 +4409,9 @@ class Hub:
         self.done = DoneDates()  # serve() gives it a file
         self.notes = collections.deque()  # times of the card updates of the last minute
         self.run, self.hold, self.tick = secrets.token_hex(8), WAIT_HOLD, 0.5  # run: new for every serve
+        # (row 625) serve sets these: the record file, the claude it may start and the folder of the role files
+        self.started_path, self.claude, self.launch = None, None, run_start
+        self.roles, self.start_lock = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "sessions"), threading.Lock()
         self.log_dir, self.refused_at = None, {}  # (P267) serve gives the state folder; a refusal is logged once a minute per reason
 
     def refused(self, why):
@@ -4304,6 +4429,8 @@ class Hub:
     def bound(self, sid, host):
         """(row, live session ids) when host is one row's registry id and sid one live session of this project, else
         None. Titles are never matched: anything missing or unequal means not listening."""
+        if host == STARTED:
+            return self._bound_started(sid) if SID_RE.fullmatch(sid) else None
         if not (SID_RE.fullmatch(sid) and ID_RE.fullmatch(host)):
             return None
         rows = [k for k, v in (load_registry(self.project) or {}).items()
@@ -4326,6 +4453,142 @@ class Hub:
             self.refused(why)
             return None
         return rows[0], {a["sessionId"] for a in live}
+
+    def _record(self):
+        return read_started(self.started_path) if self.started_path else None
+
+    def _listed(self):
+        """A fresh list of sessions, or None when the last run failed."""
+        getattr(self.fetch, "refresh", self.fetch)()
+        return fresh_agents(self)
+
+    def _settle(self, listed):
+        """The record matched against a successful list: a pending entry gets its session id, one no longer listed goes.
+        Only the hub writes it, and a start going on keeps it to itself."""
+        d = self._record()
+        if d is None or listed is None or not self.start_lock.acquire(blocking=False):
+            return d
+        try:
+            d = self._record()
+            keep, now = [], time.time()
+            for e in d["live"]:
+                a = background(listed, e["id"], self.project)
+                if a:
+                    keep.append(dict(e, sid=a["sessionId"]))
+                elif now - e["at"] < START_PENDING:
+                    keep.append(e)
+            if keep != d["live"]:
+                d["live"] = keep
+                try:
+                    write_state(self.started_path, d)
+                except OSError:
+                    pass
+            return d
+        finally:
+            self.start_lock.release()
+
+    def _bound_started(self, sid):
+        """bound() for a session Claudia started: the hub's record names its row; it must be the one background session
+        listed with that id, inside the project. A desktop session of the row wins."""
+        d = self._record()
+        e = next((x for x in d["live"] if x["sid"] == sid), None) if d else None
+        entry = (load_registry(self.project) or {}).get(e["row"]) if e else None
+        if not (e and e["row"] in START_ROWS and isinstance(entry, dict) and isinstance(entry.get("title"), str)):
+            self.refused("started session not in the record")
+            return None
+        seen = [a for a in self.fetch() or [] if isinstance(a, dict) and isinstance(a.get("sessionId"), str)]
+        if not any(a["sessionId"] == sid for a in seen):
+            seen = [a for a in self._listed() or [] if isinstance(a, dict) and isinstance(a.get("sessionId"), str)]
+        mine = [a for a in seen if a["sessionId"] == sid]
+        if len(mine) != 1 or mine[0].get("kind") != "background" or not session_inside(mine[0].get("cwd"), self.project):
+            self.refused("started session not listed as background")
+            return None
+        with self.chat.lock:
+            self.chat.claudia[sid] = e["at"]
+        if self.chat.desktop_live(e["row"]):
+            self.refused("a desktop session of the row is live")
+            return None
+        ids = {x["sid"] for x in d["live"]}
+        return e["row"], {a["sessionId"] for a in seen if a.get("kind") == "interactive" or a["sessionId"] in ids}
+
+    def team(self):
+        """GET /api/team: team_doc, with `start` on an off row that can be started and `attach` on one Claudia started."""
+        listed = fresh_agents(self)
+        doc = team_doc(self.project, load_registry(self.project), listed)
+        d = self._settle(listed)
+        if d is None or listed is None:
+            return doc
+        mine = {e["row"]: e for e in d["live"]}
+        can = start_claude(self.claude, self.project)
+        for r in doc["rows"]:
+            e = mine.get(r["key"])
+            if e:
+                if e["id"]:
+                    r["attach"] = e["id"]
+                if r["status"] == "off":
+                    s = (background(listed, e["id"], self.project) or {}).get("status")
+                    r["status"] = s if s in ("idle", "busy", "waiting") else "unknown"
+            elif can and r["status"] == "off" and r["key"] in START_ROWS and not self.chat.desktop_live(r["key"]):
+                r["start"] = True
+        return doc
+
+    def start(self, row, me):
+        """One press of Start: (code, body). Everything that runs is fixed here; the request only names the row."""
+        entry = (load_registry(self.project) or {}).get(row) if isinstance(row, str) and row in START_ROWS else None
+        if not (isinstance(entry, dict) and isinstance(entry.get("title"), str)):
+            return 422, {"error": "unknown_row"}
+        listed = self._listed()
+        self._settle(listed)
+        if not self.start_lock.acquire(blocking=False):
+            return 409, {"error": "busy"}
+        try:
+            return self._start(row, entry["title"], listed, me)
+        finally:
+            self.start_lock.release()
+
+    def _start(self, row, title, listed, me):  # start_lock held
+        d = self._record()
+        exe = start_claude(self.claude, self.project)
+        if d is None or listed is None or exe is None:  # what is live or was started cannot be told: nothing starts
+            return 500, {"error": "failed"}
+        status = next((r["status"] for r in team_rows(load_registry(self.project), listed, self.project) if r["key"] == row), None)
+        if status != "off" or any(e["row"] == row for e in d["live"]) or self.chat.desktop_live(row):
+            return 409, {"error": "live"}
+        if len(d["live"]) >= START_RUNNING:
+            return 409, {"error": "running"}
+        now = time.time()
+        d["starts"] = [t for t in d["starts"] if now - t < 3600]
+        if len(d["starts"]) >= START_PER_HOUR:
+            return 429, {"error": "too_many"}
+        e = {"row": row, "sid": None, "id": None, "at": int(now)}
+        d["starts"].append(now)
+        d["live"].append(e)  # written before the start: the new session's first hook finds a start pending
+        try:
+            write_state(self.started_path, d)
+        except OSError:
+            return 500, {"error": "failed"}
+        code, out = self.launch(start_argv(exe, row, self.roles), self.project, start_env())
+        found = PRINTED_ID.search(out)
+        if code or not found:
+            d["live"].remove(e)
+            write_state(self.started_path, d)
+            return (409, {"error": "untrusted"}) if "not trusted" in out.lower() else (500, {"error": "failed"})
+        e["id"] = found[0]
+        for i in range(5):
+            write_state(self.started_path, d)
+            a = background(self._listed(), e["id"], self.project)
+            if a or i == 4:
+                break
+            time.sleep(1)
+        if a:
+            e["sid"] = a["sessionId"]
+            write_state(self.started_path, d)
+        said = "started from Claudia, %s, %s" % (utc(), "confirmed" if self.chat.confirmed(me) else "unconfirmed")
+        print("team-hub: %s %s" % (row, said))
+        n = newest_cards(self.project).get(title)
+        if n:
+            board_note(self.project, title, n, said, self.notes)
+        return 200, {"id": e["id"]}
 
     def idle(self, sid):
         return any(isinstance(a, dict) and a.get("sessionId") == sid and a.get("status") == "idle"
@@ -4502,7 +4765,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             page = hub.page()
             return self.out(200, page, "text/html; charset=utf-8", csp=hub.csp) if page is not None else self.out(500, b"page missing")
         if path == "/api/team":
-            return self.js(200, team_doc(hub.project, load_registry(hub.project), fresh_agents(hub)))
+            return self.js(200, hub.team())
         if path == "/api/chat":
             return self.js(*hub.chat.view(me))
         if path == "/api/chat/windows":
@@ -4585,14 +4848,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.err(422, "bad_preview_secret" if by_shape else "bad_preview")
                 return self.js(*hub.chat.preview(found[0], name, url))
             if path == "/api/chat/withdraw":  # only the bound row's own question, never another's (P258)
-                return self.js(*hub.chat.withdraw(found[0]))
+                return self.js(*hub.chat.withdraw(found[0], op["sid"]))
             if path == "/api/chat/ask":
                 if hub.ui_file("hub.html") is None:  # the built-in page shows no questions: nobody could answer (P202)
                     return self.err(503, "no_chat_page")
                 n = op.get("n")
                 if n is not None and not on_board(hub.project, n):
                     return self.err(422, "unknown_card")
-                code, body = hub.chat.ask(found[0], op["text"], n)
+                code, body = hub.chat.ask(found[0], op["text"], n, op["sid"])
                 if code == 200 and n:
                     card_copy(hub.project, "=", found[0], n, clean_text(op["text"], CHAT_MAXT))
                 return self.js(code, body)
@@ -4674,6 +4937,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.err(400, "bad_json")
         keys = lambda: {r["key"] for r in team_rows(load_registry(hub.project), None, hub.project)}
         strings = lambda *names: set(op) == set(names) and all(isinstance(op[n], str) for n in names)
+        if path == "/api/session/start":
+            return self.js(*hub.start(op.get("row"), me))
         if path == "/api/board":
             code, body = board_move(hub.project, op)
             if code == 200:
@@ -4955,6 +5220,7 @@ def serve_run(project, claude, state_dir):
               ui_dir(state_dir, project), files_dir(state_dir, project))
     hub.done = DoneDates(os.path.join(state_dir, sha(project)[:16] + "-done.json"))
     hub.log_dir = state_dir  # (P267)
+    hub.claude, hub.started_path = getattr(hub.fetch, "claude", None), started_file(state_dir, project)
     srv, lock, deadline = None, None, time.time() + 90
     while srv is None:
         lock = lock or start_lock(path[:-len(".json")] + ".lock")
@@ -7419,6 +7685,7 @@ def run_selftest():
             kc2_selftest(hub, port, req, proj, tmp)
             secret_selftest(proj, tmp)
             row624_selftest(hub, port, req, proj, tmp)
+            row625_selftest(hub, port, req, proj, tmp)
             waiting_selftest(hub, port, req, proj, tmp)
             notice_selftest(hub, port, req, proj, tmp)
             history_selftest(hub, port, req, proj, tmp)
@@ -10284,6 +10551,141 @@ def row624_selftest(hub, port, req, proj, tmp):
         ChatStore._confirmed = stand_in
 
 
+def row625_selftest(hub, port, req, proj, tmp):
+    """(row 625) Claudia's Start button: a fixed launch, never the registry, and what it started gets only its own."""
+    now, own = [95000.0], "http://127.0.0.1:%d" % port
+    reg_path = os.path.join(proj, ".handoff", "team-sessions.json")
+    before, reg = open(reg_path, "rb").read(), load_registry(proj)
+    exe = os.path.join(tmp, "row625-claude.exe")
+    open(exe, "wb").close()
+    agents, calls = [], []
+    bg = lambda sid: {"kind": "background", "cwd": proj, "sessionId": sid, "id": sid[:8], "status": "idle", "name": "x"}
+    desk = {"kind": "interactive", "cwd": proj, "sessionId": "s-desk", "status": "idle", "name": "n"}
+    sid = "abcd1234-0000-4000-8000-000000000001"
+
+    def launch(argv, cwd, env):
+        calls.append((argv, cwd, env))
+        agents.append(bg(sid))
+        return 0, "Started background session " + sid[:8]
+
+    hub.chat, hub.fetch, hub.hold, hub.tick = ChatStore(lambda: now[0]), lambda: list(agents), 0.05, 0.01
+    hub.started_path, hub.claude, hub.launch = os.path.join(tmp, "row625-started.json"), exe, launch
+    chat, rows = hub.chat, {"tech-lead", "designer", "developer", "devops"}
+    row_of = lambda: next(r for r in hub.team()["rows"] if r["key"] == "developer")
+    post = {"Sec-Fetch-Site": "same-origin", "Origin": own, "Content-Type": "application/json"}
+    press = lambda obj, hd=post: req("POST", "/api/session/start", hd, json.dumps(obj).encode())
+    held = os.environ.get("CLAUDECODE"), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")
+    try:
+        assert row_of().get("start") is True and "attach" not in row_of()
+        assert hub.bound(sid, STARTED) is None, "bound before anything was started"
+        for bad in ("nope", "entire", ["developer"], None, "developer\n"):
+            assert press({"row": bad})[0] == 422, bad
+        assert press({"row": "developer"}, dict(post, Origin="http://evil.test"))[0] == 403 and not calls
+        os.environ["CLAUDECODE"], os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "1", "local_x"
+        c, d, _ = press({"row": "developer", "prompt": "EVIL", "cmd": "EVIL"})
+        assert c == 200 and json.loads(d) == {"id": sid[:8]}, (c, d)
+        argv, cwd, env = calls[0]
+        assert cwd == proj and argv[0] == os.path.realpath(exe) and "EVIL" not in " ".join(argv)
+        assert argv[argv.index("--permission-mode") + 1] == "manual" and "--strict-mcp-config" in argv and "--bg" in argv
+        at = argv.index("--disallowedTools")
+        assert argv[at + 1] == "mcp__claude-in-chrome__*" and argv[at + 2].startswith("--"), "the prompt is taken as a tool"
+        assert "developer-session.md" in argv[-1] and "approves nothing" in argv[-1]
+        assert not {k.upper() for k in env} & {"CLAUDECODE", "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_SESSION_ID",
+                                               "CLAUDE_CODE_EXECPATH", "CLAUDE_PROJECT_DIR"}, sorted(env)
+        assert not chat.presses and not chat.convs, "something was queued for the new session"
+        assert open(reg_path, "rb").read() == before, "the registry changed"
+        r = row_of()
+        assert r["attach"] == sid[:8] and r["status"] == "idle" and "start" not in r, r
+        assert press({"row": "developer"})[0] == 409 and len(calls) == 1, "a live row started again"
+        assert all(os.path.isfile(os.path.join(hub.roles, f)) for f in START_ROWS.values()), "a role file is missing"
+
+        # who it is: its own fixed host, only while the record and the list both say so
+        state = os.path.join(tmp, "row625-state")
+        os.makedirs(state)
+        shutil.copyfile(hub.started_path, started_file(state, proj))
+        assert hook_host(sid, "", proj, state) == STARTED and hook_host("s-other", "", proj, state) == ""
+        assert hook_host(sid, "local_x", proj, state) == "local_x" and team_host(STARTED, proj)
+        found = hub.bound(sid, STARTED)
+        assert found and found[0] == "developer", found
+        assert hub.bound(sid, reg["developer"]["id"]) is None, "a started session posing as a desktop one"
+        agents.append(desk)
+        assert hub.bound("s-desk", STARTED) is None, "a desktop session posing as a started one"
+        agents.append(dict(bg(sid), sessionId=sid[:8] + "-0000-4000-8000-000000000002"))
+        assert background(agents, sid[:8], proj) is None, "two sessions match one printed id"
+        agents.pop()
+
+        # it is no listener: its notice stays, it is told of nothing, and it gets only what came after its start
+        assert chat.listen("developer", sid, "w-bg", found[1]) and not chat._row_waits("developer", now[0])
+        send = lambda text: chat.send("developer", text, rows)[1]["msg"]["id"]  # None: the stand-in's confirmed
+        old, pressed = send("before the start"), send("push")
+        for m in chat.convs["developer"]:
+            if m["id"] == old:
+                m["at"] = "2000-01-01T00:00:00Z"
+        chat.presses.add(pressed)
+        assert chat.notices["developer"], "a started listener removed the row's notice"
+        assert chat.claim("developer", "w-bg", True, True, True) == (True, None), "a press or an old message was handed out"
+        new = send("after the start")
+        assert chat.claim("developer", "w-bg", True, True, True)[1]["id"] == new
+
+        # another session's question stays its own
+        q = chat.ask("developer", "go?", sid="s-desk")[1]["q"]
+        assert chat.ask("developer", "go?", sid=sid) == (409, {"error": "already_open"})
+        assert chat.withdraw("developer", sid) == (200, {"q": None}) and chat.questions
+        assert chat.withdraw("developer", "s-desk") == (200, {"q": q})
+        mine = chat.ask("developer", "mine?", sid=sid)[1]["q"]
+        assert chat.ask("developer", "mine?", sid=sid)[1]["q"] == mine and chat.withdraw("developer", sid)[1]["q"] == mine
+
+        # a desktop session of the row wins
+        assert chat.listen("developer", "s-desk", "w-desk", {"s-desk"}), "the desktop session did not take over"
+        assert chat.desktop_live("developer") and hub.bound(sid, STARTED) is None
+        assert not chat.listen("developer", sid, "w-bg", {sid, "s-desk"})
+        chat.drop("developer", "w-desk")
+        agents.remove(desk)
+        with chat.lock:
+            chat.awaiting.clear()
+
+        # caps and the record: kept over a restart, and nothing starts while it cannot be read
+        d = read_started(hub.started_path)
+        keep = json.dumps(d)
+        write_state(hub.started_path, {"starts": [time.time()] * START_PER_HOUR, "live": []})
+        agents.clear()
+        assert hub.start("developer", None) == (429, {"error": "too_many"})
+        write_state(hub.started_path, {"starts": [], "live": [{"row": k, "sid": None, "id": None, "at": int(time.time())}
+                                                              for k in ("designer", "devops", "tech-lead")]})
+        assert hub.start("developer", None) == (409, {"error": "running"})
+        with open(hub.started_path, "wb") as f:
+            f.write(b"{}")
+        assert hub.start("developer", None)[0] == 500 and hub.bound(sid, STARTED) is None and "start" not in row_of()
+        assert len(calls) == 1
+        with open(hub.started_path, "w", encoding="utf-8") as f:
+            f.write(keep)
+        hub._settle(None)
+        assert read_started(hub.started_path)["live"], "dropped without a successful list"
+        d["live"][0]["at"] -= START_PENDING + 1
+        write_state(hub.started_path, d)
+        hub._settle([])
+        assert read_started(hub.started_path)["live"] == [], "a session no longer listed stayed"
+
+        # what may be started
+        script = os.path.join(tmp, "row625-claude.cmd")
+        open(script, "wb").close()
+        inner = os.path.join(proj, "claude.exe")
+        open(inner, "wb").close()
+        try:
+            assert start_claude(inner, proj) is None and start_claude("claude.exe", proj) is None
+            assert not WIN or start_claude(script, proj) is None
+        finally:
+            os.remove(inner)
+        hub.launch = lambda *a: (1, "Workspace not trusted. Run claude in the folder first.")
+        assert hub.start("developer", None) == (409, {"error": "untrusted"}) and not read_started(hub.started_path)["live"]
+    finally:
+        for name, value in zip(("CLAUDECODE", "CLAUDE_CODE_HOST_SESSION_ID"), held):
+            os.environ.pop(name, None)
+            if value is not None:
+                os.environ[name] = value
+        hub.started_path, hub.claude, hub.launch = None, None, run_start
+
+
 def rooms_selftest(hub, port, req, proj, tmp):
     """Group rooms: one owner send fans out to the members only; a member's reply stays in the room."""
     now = [30000.0]
@@ -13069,6 +13471,7 @@ def main():
             while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
                 project = os.path.dirname(project)
             sid, host = (os.environ.get(x) or "" for x in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID"))
+            host = hook_host(sid, host, project, a.state_dir)
             if a.cmd == "preview":
                 code, said = preview_hub(a.name, a.url, sid, host, project, a.state_dir)
             elif a.cmd == "withdraw":
