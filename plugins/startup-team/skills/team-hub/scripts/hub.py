@@ -23,9 +23,10 @@ view). Every open question shows in its own chat, one per session (P249); the ow
 message naming it is the answer, held until that session takes it. A typed message has no time limit; only a Push button
 message expires undelivered.
 Messages not yet handed to their session and open questions are also kept in <state-dir>/<first 16 hex>-waiting.json, so
-they come back after a restart, except those the hub drops when it loads the file: a Push button message, a relayed message,
-all of them when the file cannot be read, and an entry whose row is gone, that has nothing left to show, is dated in the
-future or repeats a row's question (P264); each leaves the file before it is handed out, and no delivered history is written to that file
+they come back after a restart (P264). A Push button message and a relayed message are never written to that file (P264). The hub
+drops, when it loads the file: all of them when the file cannot be read or is not what the hub writes (P264), all of them when its
+path is a link or lies in the project folder (the file is then not loaded) (P264), and an entry whose row is gone, that has nothing
+left to show, is dated in the future or repeats a row's question (P264); each leaves the file before it is handed out, and no delivered history is written to that file
 (the conversation itself is kept in <state-dir>/<first 16 hex>-history.json) (P202).
 Attached files are in <state-dir>-files/<first 16 hex of sha(project)>/, beside the state folder and never in it. They are
 wiped when the hub starts and stops, but for those of a waiting message; a copy also goes with its message. Only a
@@ -4980,8 +4981,9 @@ def address(project, state_dir, restart=False):
     if restart:
         if hl:
             # (P264) the same set of drops as _load and the module docstring
-            print("Restarting this project's hub only. Waiting messages and open questions come back after the restart, except a Push button "
-                  "message, a relayed message, a waiting file that cannot be read, and an entry whose row is gone, that has nothing left to show, "
+            print("Restarting this project's hub only. Waiting messages and open questions come back after the restart, except a Push button "  # (P264)
+                  "message, a relayed message, a waiting file that cannot be read or is not what the hub writes, a waiting file that is a link "  # (P264)
+                  "or lies in the project folder, and an entry whose row is gone, that has nothing left to show, "  # (P264)
                   "is dated in the future or repeats a row's question; up to about 5 seconds of chat history may also be lost.")
             gone, why = stop_hung(st, state_dir, project)
             if not gone:
@@ -8416,8 +8418,9 @@ def address_selftest(hub, port, req, proj, tmp):
         # (P261) --restart: this project's recorded hub is stopped once, one is started, the waiting-messages line comes first
         code, lines = run(restart=True)
         assert code == 0 and seen["kill"] == [4242] and len(seen["pop"]) == 1, (code, seen, lines)
-        assert lines[0].startswith("Restarting this project's hub only. Waiting messages and open questions come back after the restart, except a Push button "
-                                   "message, a relayed message, a waiting file that cannot be read, and an entry whose row is gone, that has nothing left to show, "
+        assert lines[0].startswith("Restarting this project's hub only. Waiting messages and open questions come back after the restart, except a Push button "  # (P264)
+                                   "message, a relayed message, a waiting file that cannot be read or is not what the hub writes, a waiting file that is a link "  # (P264)
+                                   "or lies in the project folder, and an entry whose row is gone, that has nothing left to show, "  # (P264)
                                    "is dated in the future or repeats a row's question; up to about 5 seconds"), lines  # (P264)
         assert seen["pop"][0][2:7] == ["serve", "--project", proj, "--state-dir", osd], seen["pop"]
         assert lines[-1] == "claudia.localhost works: open it with hub.py open", lines
