@@ -22,10 +22,14 @@ its own and `NAME=value` words before a command are skipped (P202), so `r=$(bash
 form, `X=1 ./hub-chat.sh note 1` and `q=$(python hub.py ask ...)` are hub calls, the last not the one shape (P202).
 May be missed: a backtick capture glued to a word when a stray backtick comes before it (P202). Not seen: the wrapper
 as a command's first word after `X="a b"` or `X=$(date)`, a value holding a space or a capture (P202).
+While Claudia is up (a proven hub with a chat page) a team session's question dialog or `wrap_up` question is denied:
+it goes through `hub.py ask` (P274). Still in the session: a permission, settings, CLAUDE.md, trust, install, plugin,
+hook or protection question (P205), and one starting `Claudia exit 1:` (the hub would not take it).
 PreToolUse on AskUserQuestion, the app's wrap_up question, the session messaging tools and the shell tools (P202).
 STARTUP_TEAM_ANSWERED_GATE_OFF=1 turns it off. Any error lets the call through.
 Python 3.9+, standard library only.
 """
+import importlib.util
 import json
 import os
 import re
@@ -67,6 +71,37 @@ HUB_AGENT_DENY = ("Answered gate: Only the session itself asks the owner through
 HUB_SHELL_DENY = "Answered gate: run Team Hub's ask, note and preview with the Bash tool, so this gate can read them."
 HUB_INLINE_DENY = ("Answered gate: Put the question inline, as a command of its own: python hub.py ask <<'EOF' ... EOF "
                    "(a quoted delimiter; no file, pipe, group, exec, other redirect or second command).")
+
+
+# Questions a Claudia answer never counts for stay in the session (P205), and so does one the hub refused (P274).
+STAYS = re.compile(r"(?i)^\s*Claudia exit 1:|permission|\bsettings?\b|claude\.md|\btrust|protection|\bturn\w* off\b"
+                   r"|\bdisabl|\bRULE:|\bRESET:"
+                   r"|\b(install\w*|updat\w+|add\w*|new|chang\w+|remov\w+|edit\w*)\b[^.?!\n]{0,40}\b(plugin|hook|program)s?\b"
+                   r"|\b(plugin|hook|program)s?\b[^.?!\n]{0,30}\b(install\w*|updat\w+|chang\w+|remov\w+)\b")
+BOX_DENY = ("Answered gate (P274): Claudia is up, so this question goes there, not in the box or dialog: ask it with "
+            "hub.py ask and a quoted heredoc. Exit 3 or 'too many questions': hold it in your checkpoint and carry on. "
+            "Only a permission, settings, CLAUDE.md, trust, install, plugin, hook or protection question stays here "
+            "(P205): name that in the question. If the ask exits 1 for another reason, start the question with "
+            "`Claudia exit 1:`.")
+
+
+def claudia_up(payload: dict, env=None) -> bool:
+    """True when this is a team session whose project's hub proves itself and has a chat page (P274)."""
+    env = os.environ if env is None else env
+    host = env.get("CLAUDE_CODE_HOST_SESSION_ID")
+    if not host:
+        return False
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "skills", "team-hub", "scripts", "hub.py")
+    spec = importlib.util.spec_from_file_location("hub", path)
+    hub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hub)
+    project = os.path.abspath(env.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd())
+    while not hub.has_team(project) and os.path.dirname(project) != project:
+        project = os.path.dirname(project)
+    if not hub.team_host(host, project) or not hub.client_hub(hub.DEFAULT_STATE_DIR, project)[0]:
+        return False
+    return os.path.isfile(os.path.join(hub.ui_dir(hub.DEFAULT_STATE_DIR, project), "hub.html"))
 
 
 def texts(tool: str, args: dict):
@@ -155,7 +190,7 @@ def hub_gate(payload: dict, tool: str):
     return HUB_INLINE_DENY if body is None else question_reason(body, [])
 
 
-def decide(payload: dict, env=None):
+def decide(payload: dict, env=None, up=claudia_up):
     tool = str(payload.get("tool_name", ""))
     if tool in SHELLS:
         return hub_gate(payload, tool)
@@ -181,6 +216,8 @@ def decide(payload: dict, env=None):
         reason = question_reason(question, opts)
         if reason:
             return reason
+        if not STAYS.search("\n".join([question] + opts)) and up(payload, env):
+            return BOX_DENY
     return None
 
 
@@ -298,6 +335,21 @@ def selftest() -> None:
                  'f=hooks/hub-chat.sh; bash -n "$f"', 'X=1 grep -rn "hub-chat.sh ask" .', 'echo $(date) hooks/hub-chat.sh note'):
         assert sh(said, agent_id="a1") is None, "B7 a mention after an assignment or capture passes: " + said
     assert BUILD_DENY.split(" (owner, 2026-11-25)")[0].endswith("do not ask for a build 1/0"), "B6 owner mark on owner words only"
+    def box(q, tool="mcp__ccd_turn__wrap_up", up=True):
+        args = {"ask": q} if tool.endswith("wrap_up") else {"questions": [{"question": q, "options": []}]}
+        return decide({"tool_name": tool, "tool_input": args}, env={}, up=lambda *_: up)
+
+    more = "Do you want more information on the open tasks?"
+    assert box(more) == BOX_DENY and box(more, "AskUserQuestion") == BOX_DENY, "a box question while Claudia is up"
+    assert box(more, up=False) is None, "Claudia down: the box stays"
+    for own in ("Allow this permission?", "Change the notification settings?", "New: add the mid-task plugin hook?",
+                "Install the companion plugin?", "Do you trust this folder?", "Turn off the push guard?",
+                "Claudia exit 1: the text is too long. Which one?"):
+        assert box(own) is None, "stays in the session: " + own
+    for hub_q in ("Push the team repo to main?", "Should the plugin page show the badge?", "Which colour for the hook icon?"):
+        assert box(hub_q) == BOX_DENY, "goes to Claudia: " + hub_q
+    assert decide({"tool_name": "mcp__ccd_turn__wrap_up", "tool_input": {"recap": "done"}}, env={}, up=lambda *_: True) is None
+    assert claudia_up({}, env={}) is False and claudia_up({}, env={"CLAUDE_CODE_HOST_SESSION_ID": "x"}) is False
     print("answered-gate selftest ok")
 
 
