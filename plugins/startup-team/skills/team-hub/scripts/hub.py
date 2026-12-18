@@ -93,6 +93,7 @@ import shutil
 import signal
 import socket
 import socketserver
+import sqlite3
 import subprocess
 import stat
 import sys
@@ -1824,6 +1825,210 @@ class Devices:
                     for i, d in self.devs.items() if now - d["last"] <= DEVICE_DAYS * 86400]
 
 
+DB_PRAGMAS = ("PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA foreign_keys=ON", "PRAGMA secure_delete=ON",
+              "PRAGMA busy_timeout=2000")  # (P266) in this order
+DB_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, row TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS history_row_seq ON history (row, seq)",
+    "CREATE TABLE IF NOT EXISTS docs (name TEXT PRIMARY KEY CHECK (name IN ('waiting','devices','done','tasks')), "
+    "body BLOB NOT NULL, at TEXT NOT NULL)",
+    "PRAGMA user_version = 1")
+DB_STORES = ("history", "waiting", "devices", "done", "tasks")  # (P266) each has a meta row `imported.<store>` once its old file is dealt with
+DB_BACKUP_DAY = 86400
+
+
+class DbConn(sqlite3.Connection):
+    """(P266) Only so the one connection takes attributes: the selftest puts its own `execute` on it, which sqlite3.Connection refuses."""
+
+
+class Db:
+    """(P266) Claudia's one SQLite file in the state folder (row 617). Nothing is stored in it yet: P1 opens, checks and backs it up.
+    One connection and one lock per hub run; every statement is parameterised. Nothing here raises after the open, and no
+    log line carries a path, a statement or a value: only `db <step> failed: <ExceptionType>`.
+    `restored` is True when the file came from its backup or is new after damage: the remembered browsers are then dropped (Security M1, P4)."""
+
+    def __init__(self, path, log=None):
+        self.path, self.bak, self.lock, self.conn, self.restored = path, path + ".bak", threading.Lock(), None, False
+        self._log = log or (lambda why: None)
+        try:
+            self._open()
+        except BaseException:
+            self.close()
+            raise
+
+    def _open(self):
+        folder, base = os.path.split(self.path)
+        for n in os.listdir(folder or "."):  # (P266) a backup cut off half way holds every message too
+            if n.startswith(base + ".bak.") and n.endswith(".tmp"):
+                remove_copy(os.path.join(folder, n))
+        if not os.path.exists(self.path):
+            self.restored = os.path.isfile(self.bak)  # (P266) a missing file with its backup beside it is a restore
+            self._create(self.bak if self.restored else None)
+        if not self._connect():
+            self._recover()
+        self._schema()
+        self.backup()
+        self._private()
+
+    def _create(self, src=None):  # (P266) 0600 before anything is written; the copy of a backup goes in through the same open
+        fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
+        with os.fdopen(fd, "wb") as out:
+            if src:
+                with open(src, "rb") as f:
+                    shutil.copyfileobj(f, out)
+
+    def _connect(self):
+        """(P266) True when the file opens and integrity_check answers exactly one row, "ok". A damaged file is False; a file that
+        is merely busy or unreachable (OperationalError) is never set aside: it raises, and the hub runs on the JSON files."""
+        try:
+            self.conn = sqlite3.connect(self.path, timeout=2, isolation_level=None, check_same_thread=False, factory=DbConn)
+            for p in DB_PRAGMAS:
+                self.conn.execute(p).fetchall()
+            return self.conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        except sqlite3.OperationalError:
+            raise
+        except sqlite3.DatabaseError:
+            return False
+
+    def _recover(self):
+        """(P266) The damaged file, its -wal and -shm go to `.bad-<UTC>-<hex4>`; the backup is copied in and checked; failing that a
+        new empty file is made with every `imported.<store>` row set, so no old JSON file is ever read into it."""
+        self._shut()
+        tag = "%s-%s" % (utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(2))
+        for suf in ("", "-wal", "-shm"):
+            if os.path.exists(self.path + suf):
+                os.replace(self.path + suf, "%s.bad-%s%s" % (self.path, tag, suf))
+        self.restored = True
+        if os.path.isfile(self.bak):
+            self._create(self.bak)
+            if self._connect():
+                return
+            self._shut()
+            for suf in ("", "-wal", "-shm"):
+                remove_copy(self.path + suf)
+        self._create()
+        if not self._connect():
+            raise sqlite3.DatabaseError("new file failed its check")
+        self._schema()
+        now = utc()
+        self._tx(lambda c: c.executemany("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", [("imported." + s, now) for s in DB_STORES]))
+
+    def _schema(self):
+        if self.conn.execute("PRAGMA user_version").fetchone()[0] == 0:
+            self._tx(lambda c: [c.execute(s) for s in DB_SCHEMA])
+
+    def _tx(self, fn):  # (P266) one transaction; raises what fn or SQLite raises, after the rollback
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            fn(self.conn)
+            self.conn.execute("COMMIT")
+        except BaseException:
+            if self.conn.in_transaction:
+                self.conn.rollback()
+            raise
+
+    def _private(self):  # (P266) POSIX only: on Windows the files take the folder's ACL, as the JSON files do
+        if not WIN:
+            for suf in ("", "-wal", "-shm", ".bak"):
+                try:
+                    os.chmod(self.path + suf, 0o600)
+                except OSError:
+                    pass
+
+    def _shut(self):
+        conn, self.conn = self.conn, None
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+
+    def write(self, fn):
+        """(P266) fn(conn) inside BEGIN IMMEDIATE ... COMMIT under the lock. True when it committed; any sqlite3.Error rolls back,
+        logs `db write failed: <type>` and gives False."""
+        with self.lock:
+            if self.conn is None:
+                return False
+            try:
+                self._tx(fn)
+                return True
+            except sqlite3.Error as e:
+                self._log("write failed: " + type(e).__name__)
+                return False
+
+    def read(self, sql, args=()):
+        """(P266) The rows of one parameterised query under the same lock, or None after a logged `db read failed: <type>`."""
+        with self.lock:
+            if self.conn is None:
+                return None
+            try:
+                return self.conn.execute(sql, args).fetchall()
+            except sqlite3.Error as e:
+                self._log("read failed: " + type(e).__name__)
+                return None
+
+    def backup(self):
+        """(P266) One consistent copy into `<file>.bak.<hex>.tmp` (opened 0600 first), then moved over `<file>.bak`. False when it
+        failed; the old backup is then left as it was."""
+        tmp = "%s.bak.%s.tmp" % (self.path, secrets.token_hex(4))
+        try:
+            os.close(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600))
+            dst = sqlite3.connect(tmp)
+            try:
+                with self.lock:
+                    self.conn.backup(dst)
+            finally:
+                dst.close()
+            os.replace(tmp, self.bak)
+        except (OSError, sqlite3.Error, AttributeError) as e:  # (P266) AttributeError: closed meanwhile
+            remove_copy(tmp)
+            self._log("backup failed: " + type(e).__name__)
+            return False
+        self._private()
+        now = utc()
+        self.write(lambda c: c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("backup.at", now)))
+        return True
+
+    def daily(self):  # (P266) the minute work calls this: a backup when none was taken for a day
+        r = self.read("SELECT v FROM meta WHERE k = ?", ("backup.at",))
+        try:
+            if r is None or r and time.time() - saved_epoch(r[0][0]) < DB_BACKUP_DAY:
+                return False
+        except ValueError:
+            pass
+        return self.backup()
+
+    def close(self):  # (P266) after the stores' last flush
+        with self.lock:
+            self._shut()
+
+
+def db_file(state_dir, project):
+    """(P266) Claudia's database, in the state folder: outside the project, so never committed."""
+    return os.path.join(state_dir, sha(project)[:16] + "-claudia.db")
+
+
+def open_db(chat, state_dir, project):
+    """(P266) The hub's one database, set on the chat store; the hub that lost the lock or the port never calls this. A failure
+    to open (disk, permission) logs `db open failed: <ExceptionType>` and leaves chat.db None: the JSON files go on as before.
+    A file restored from its backup (or new after damage) may lack the last day's messages, so this start keeps the attachment copies."""
+    def log(why):
+        try:
+            ensure_log(state_dir, "db", why, once=True)
+        except Exception:
+            pass
+
+    try:
+        chat.db = Db(db_file(state_dir, project), log)
+    except Exception as e:
+        chat.db = None
+        log("open failed: " + type(e).__name__)
+        return
+    if chat.db.restored:
+        chat.hist_note, chat.hist_hold = "aside", True
+
+
 class ChatStore:
     def __init__(self, clock=time.monotonic, folder=None, project=None):
         self.clock, self.lock = clock, threading.Lock()
@@ -1832,6 +2037,7 @@ class ChatStore:
         self.folder, self.project, self.nonce_cap = folder, project, NONCE_CAP
         self.lease = LEASE
         self.devices = None  # Devices, set by serve_run: remembered browsers (P241)
+        self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
         # when a page last asked anything, when a window was last opened, automatic opens of this run and their file
         self.window_at, self.opened_at, self.auto_opens, self.opens_file = None, None, 0, None
         self.files, self.added = {}, collections.deque()  # file id -> one held or sent copy
@@ -1881,6 +2087,8 @@ class ChatStore:
             self.closed = True
         if self.devices:
             self.devices.flush()
+        if self.db:
+            self.db.close()  # (P266) after the flushes
 
     def _load(self, path, rows):  # lock held
         for name in os.listdir(os.path.dirname(path)):  # a write cut off half way leaves message text behind
@@ -4354,6 +4562,12 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                 hub.chat.sweep()
             except Exception as e:
                 failed(e)
+            try:
+                db = getattr(hub.chat, "db", None)  # (P266) the daily backup of the database
+                if db:
+                    db.daily()
+            except Exception as e:
+                failed(e)
             v = installed(home, project)[0]
             if VERSION and v and v != VERSION:
                 out["why"] = "version changed"
@@ -4416,6 +4630,7 @@ def serve_run(project, claude, state_dir):
     write_state(path, st)
     srv.timeout = 1  # (P245) the loop sees the housekeeping's stop within a second
     # only now: a second serve that lost the port must not touch the running hub's file or empty its folder
+    open_db(hub.chat, state_dir, project)  # (P266) the database, checked and backed up before anything is restored
     hub.chat.restore(waiting_file(state_dir, project),
                      {r["key"] for r in team_rows(load_registry(project), None, project)}, history_file(state_dir, project))
     hub.chat.opens_file = path[:-len(".json")] + "-opens.json"
@@ -5865,6 +6080,130 @@ def task_selftest(tmp):
         subprocess.run, globals()["WIN"] = real_run, real_win
 
 
+def db_selftest(tmp):
+    """(P266) Row 617 P1: Claudia's database file is made private in WAL mode, checked and backed up at every open, set aside and
+    restored when damaged, written by one thread at a time, logs only a type name, and is never made by a hub that lost the lock."""
+    base = os.path.join(tmp, "db")
+    sd, pj = os.path.join(base, "state"), os.path.join(base, "proj")
+    os.makedirs(sd)
+    os.makedirs(os.path.join(pj, ".handoff"))
+    log = os.path.abspath(sd) + "-ensure.log"
+    path = db_file(sd, pj)
+    lines = lambda f=log: [l.split(" ", 1)[1] for l in open(f, encoding="utf-8").read().splitlines()] if os.path.isfile(f) else []
+    say = lambda why: ensure_log(sd, "db", why, once=True)
+    ins = "INSERT INTO meta (k, v) VALUES (?, ?)"
+    assert path == os.path.join(sd, sha(pj)[:16] + "-claudia.db")
+    # (P266) a new path: the file, WAL, the pragmas, the schema, a clean check and a backup beside it
+    db = Db(path, say)
+    assert db.read("PRAGMA journal_mode") == [("wal",)], db.read("PRAGMA journal_mode")
+    assert db.read("PRAGMA integrity_check") == [("ok",)] and os.path.isfile(path + ".bak") and db.restored is False
+    assert (db.read("PRAGMA user_version"), db.read("PRAGMA synchronous"), db.read("PRAGMA foreign_keys"),
+            db.read("PRAGMA secure_delete")) == ([(1,)], [(2,)], [(1,)], [(1,)])
+    assert [n for (n,) in db.read("SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name")] \
+        == ["docs", "history", "history_row_seq", "meta"]
+    assert db.read("SELECT v FROM meta WHERE k = ?", ("backup.at",))[0][0].endswith("Z")
+    if not WIN:
+        assert os.stat(path).st_mode & 0o777 == 0o600 and os.stat(path + ".bak").st_mode & 0o777 == 0o600
+    # (P266) a value with a quote and a semicolon is data, never part of the statement
+    odd, val = "k'; DROP TABLE meta; --", "v'; DELETE FROM meta; --"
+    assert db.write(lambda c: c.execute(ins, (odd, val))) is True
+    assert db.read("SELECT v FROM meta WHERE k = ?", (odd,)) == [(val,)] and db.read("SELECT count(*) FROM meta")[0][0] >= 2
+    # (P266) 8 threads x 50 writes: every one is there and none met a lock
+    results = []
+
+    def writer(i):
+        for j in range(50):
+            results.append(db.write(lambda c, k="t%d-%d" % (i, j): c.execute(ins, (k, "1"))))
+
+    ts = [threading.Thread(target=writer, args=(i,)) for i in range(8)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(60)
+    assert len(results) == 400 and all(r is True for r in results), results.count(False)
+    assert db.read("SELECT count(*) FROM meta WHERE k LIKE 't%-%'") == [(400,)] and not any("locked" in l for l in lines()), lines()
+    # (P266) a refused write: False, nothing raised, rolled back, and the log line is the type name alone, with no path
+    real, calls = db.conn.execute, [0]
+
+    def refuse(sql, *a):
+        calls[0] += 1
+        if calls[0] > 2:  # (P266) BEGIN and the first insert pass, the second is refused
+            raise sqlite3.OperationalError("disk I/O error " + path)
+        return real(sql, *a)
+
+    db.conn.execute = refuse
+    try:
+        try:
+            ok = db.write(lambda c: (c.execute(ins, ("half", "1")), c.execute(ins, ("two", "2"))))
+        except Exception as e:
+            ok = "raised " + type(e).__name__
+    finally:
+        del db.conn.execute
+    assert ok is False, "a refused write must give False and raise nothing: %s" % (ok,)
+    assert not db.conn.in_transaction and db.read("SELECT count(*) FROM meta WHERE k IN ('half', 'two')") == [(0,)], "the half write stayed"
+    assert lines()[-1] == "db write failed: OperationalError" and path not in open(log, encoding="utf-8").read(), lines()
+    # (P266) the daily backup: none while today's stands, one once the last is a day old
+    assert db.daily() is False
+    old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - DB_BACKUP_DAY - 60))
+    assert db.write(lambda c: c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("backup.at", old))) is True
+    assert db.daily() is True and db.read("SELECT v FROM meta WHERE k = ?", ("backup.at",))[0][0] > old
+    # (P266) damage: garbage over page 2 of a file whose backup holds the rows; the next open sets it aside and restores the backup
+    assert db.backup() is True
+    db.close()
+    assert db.write(lambda c: c.execute(ins, ("late", "1"))) is False and db.read("SELECT 1") is None  # (P266) closed: no raise
+    with open(path, "r+b") as f:
+        f.seek(4096)
+        f.write(b"\xff" * 4096)
+    db = Db(path, say)
+    assert db.restored is True, "a damaged file was used as it was"
+    assert db.read("SELECT v FROM meta WHERE k = ?", (odd,)) == [(val,)] and db.read("SELECT count(*) FROM meta WHERE k LIKE 't%-%'") == [(400,)]
+    assert db.read("PRAGMA integrity_check") == [("ok",)]
+    bad = lambda: sorted(n for n in os.listdir(sd) if ".bad-" in n)
+    assert len(bad()) == 1 and re.fullmatch(re.escape(os.path.basename(path)) + r"\.bad-\d{8}T\d{6}Z-[0-9a-f]{4}", bad()[0]), bad()
+    # (P266) damage with no backup: a new empty file, every imported.<store> row set, this start's attachment copies kept
+    db.close()
+    os.remove(path + ".bak")
+    with open(path, "r+b") as f:
+        f.seek(4096)
+        f.write(b"\xff" * 4096)
+    chat = ChatStore()
+    open_db(chat, sd, pj)
+    assert chat.db is not None and chat.db.restored is True and (chat.hist_note, chat.hist_hold) == ("aside", True), (chat.db, chat.hist_note)
+    assert [k for (k,) in chat.db.read("SELECT k FROM meta WHERE k LIKE 'imported.%' ORDER BY k")] == ["imported." + s for s in sorted(DB_STORES)]
+    assert chat.db.read("SELECT count(*) FROM meta WHERE k = ?", (odd,)) == [(0,)] and len(bad()) == 2 and os.path.isfile(path + ".bak"), bad()
+    chat.close()
+    assert chat.db.conn is None, "ChatStore.close left the database open"
+    # (P266) a cut-off backup of an earlier run is removed at start
+    stale = path + ".bak.deadbeef.tmp"
+    pathlib.Path(stale).write_bytes(b"old text")
+    Db(path, say).close()
+    assert not os.path.exists(stale), "a cut-off backup stayed"
+    # (P266) a missing file with its backup beside it is a restore
+    os.remove(path)
+    db = Db(path, say)
+    assert db.restored is True and db.read("PRAGMA integrity_check") == [("ok",)] and db.read("SELECT count(*) FROM meta")[0][0] >= 5
+    db.close()
+    # (P266) a file that cannot be opened at all never stops the hub: the type name is logged, chat.db stays None, the JSON files go on
+    sd3 = os.path.join(base, "state3")
+    os.makedirs(db_file(sd3, pj))
+    chat3 = ChatStore()
+    open_db(chat3, sd3, pj)
+    out = lines(os.path.abspath(sd3) + "-ensure.log")
+    assert chat3.db is None and chat3.hist_hold is False and len(out) == 1 and re.fullmatch(r"db open failed: \w+Error", out[0]), out
+    # (P266) a second serve that lost the start lock never creates the file
+    sd2 = os.path.join(base, "state2")
+    names = ("start_lock", "health", "find_claude")
+    keep = {n: globals()[n] for n in names}
+    globals().update(start_lock=lambda p: None, health=lambda port, key, project: {"version": VERSION}, find_claude=lambda given: given)
+    os.environ["TEAM_HUB_START"] = "auto"
+    try:
+        assert serve_run(pj, "x", sd2) == "lost the lock"
+    finally:
+        globals().update(keep)
+        os.environ.pop("TEAM_HUB_START", None)
+    assert not os.path.exists(db_file(sd2, pj)) and not [n for n in os.listdir(sd2) if "claudia" in n], os.listdir(sd2)
+
+
 def run_selftest():
     ach ="access-" + "control"
     with tempfile.TemporaryDirectory() as tmp:
@@ -5876,6 +6215,7 @@ def run_selftest():
         ensure_selftest(tmp)
         exit_selftest(tmp)
         housekeeping_selftest(tmp)
+        db_selftest(tmp)
         task_selftest(tmp)
         proj = os.path.join(tmp, "proj")
         other = os.path.join(tmp, "other")
