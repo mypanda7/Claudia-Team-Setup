@@ -13,7 +13,7 @@ beside the `team-workflow` skill. `$ARGUMENTS` may be `status`, `update`, or a l
 1. Run `claude plugin list` and say, for each companion, whether it is installed, from which
    marketplace, at which version and scope, and whether it is enabled. With `status`, stop here.
 2. With no argument, ask me which ones to install, one question, the not-yet-installed ones as
-   options. With names, use those. A companion I already have from its author's own marketplace
+   options (while Claudia is up it starts `Claudia cannot:`, P205, P274). With names, use those. A companion I already have from its author's own marketplace
    counts as installed: leave it as it is.
 3. Install each chosen one with `claude plugin install <name>@startup-team --scope local`, unless I
    name another scope, and leave it enabled (companions are on by default, owner); an already-enabled copy from any marketplace is left as it is and reported. With `update`, first run `claude plugin marketplace update startup-team`,
