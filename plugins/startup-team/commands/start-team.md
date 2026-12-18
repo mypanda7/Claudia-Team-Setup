@@ -67,7 +67,7 @@ dismissed state, so the step waits for the click (or a typed reply).
      `sessions/tech-lead-session.md` (the `sessions` and `agents` folders sit beside the
      `commands` folder), `PLUGIN FOLDER: <absolute path of this plugin's folder>`, the line
      `FIRST: the setup is not finished yet; end this turn with the wrap_up button question "Finish
-     the team setup now?" (buttons "Finish setup" first, the recommended one, then "Not now"; no AskUserQuestion dialog), then
+     the team setup now?" (buttons "Finish setup" first, the recommended one, then "Not now"; no AskUserQuestion dialog; while Claudia is up its ask starts `Claudia cannot:` (P274)), then
      run start-team from the plugin folder on the owner's click`, and `REQUEST: <my pending request, verbatim>` when there is
      one. Background: at least 80 characters on which project folder it serves and that it leads
      the team.
@@ -111,7 +111,7 @@ dismissed state, so the step waits for the click (or a typed reply).
 6. **Case B: this session is the Tech Lead.** If this turn was started by another session's
    message, not typed by me, say in one line that the app refuses session starts on such a turn and
    end the turn with the same `wrap_up` button question ("Finish setup" / "Not now"; typed reply
-   only with no `wrap_up`). Stop. Otherwise create `.handoff/team-setup-started` if it is
+   only with no `wrap_up`; while Claudia is up the ask starts `Claudia cannot:`, P274). Stop. Otherwise create `.handoff/team-setup-started` if it is
    missing, read `sessions/tech-lead-session.md` and keep it, with the `team-workflow` skill, as
    your standing method.
 7. The named sub sessions are those `$ARGUMENTS` names, and all six for `all` or with no argument

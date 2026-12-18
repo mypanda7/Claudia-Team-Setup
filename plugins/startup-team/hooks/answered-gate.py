@@ -25,7 +25,7 @@ as a command's first word after `X="a b"` or `X=$(date)`, a value holding a spac
 While Claudia is up (a proven hub with a chat page) a team session's question dialog or `wrap_up` question is denied:
 it goes through `hub.py ask` (P274). Still in the session: a question starting `Claudia cannot:`, for one a Claudia
 answer would not count for (P205), a button click that lets the session start sessions, or an ask that is refused,
-cannot be run or exits 1 (P274).
+cannot be run or exits 1 for a reason other than "too many questions" (P274).
 PreToolUse on AskUserQuestion, the app's wrap_up question, the session messaging tools and the shell tools (P202).
 STARTUP_TEAM_ANSWERED_GATE_OFF=1 turns it off. Any error lets the call through.
 Python 3.9+, standard library only.

@@ -49,7 +49,8 @@ registry's `researcher` entry).
   entry when it is missing, and tell the owner in one line, with a link.
 - The app refuses the start (it does on a turn another session's message started): end the turn with
   the question "Start the Legal Team now?", buttons "Start" (first, recommended) and "Not now", and
-  start it on the owner's click or typed yes.
+  start it on the owner's click or typed yes. While Claudia is up, the question starts `Claudia cannot:`,
+  as only a click in the box opens a turn that can start sessions (P274).
 
 ## Work
 - You do the tasks the owner gives you here. Legal work (the project's legal and policy texts,
@@ -96,7 +97,7 @@ registry's `researcher` entry).
   open), taken from the summary and your checkpoint. Then check for pending tasks (the summary's open
   items, your checkpoint, the open task boards): when there are any, name each in one short line and
   ask the owner once, at the end of that turn, whether they want more information on them (owner,
-  2026-11-27; the question dialog, only when no other task can go on (P146)); none: say so in one line. Then carry on.
+  2026-11-27; the question dialog, only when no other task can go on (P146)); while Claudia is up, ask it with `hub.py ask` (P274); none: say so in one line. Then carry on.
 - Nothing about the project goes into the team repository. Secrets never go into a reply, a record
   or a log.
 

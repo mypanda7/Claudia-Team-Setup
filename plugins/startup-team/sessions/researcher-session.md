@@ -86,7 +86,7 @@ and GTM (owner, 2026-12-13) and you are never detached. You never start other se
   open), taken from the summary and your checkpoint. Then check for pending tasks (the summary's open
   items, your checkpoint, the open task boards): when there are any, name each in one short line and
   ask the owner once, at the end of that turn, whether they want more information on them (owner,
-  2026-11-27; your `wrap_up` question); none: say so in one line. Then carry on.
+  2026-11-27; your `wrap_up` question); while Claudia is up, ask it with `hub.py ask` (P274); none: say so in one line. Then carry on.
 - Nothing about the project goes into the team repository. Secrets never go into a reply, a record
   or a log.
 

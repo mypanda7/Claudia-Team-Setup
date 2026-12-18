@@ -555,7 +555,7 @@ the summary from a template only when it is missing; it never changes it otherwi
   tasks (the summary's open items, its checkpoint, the open task boards); when there are any, it names
   each in one short line and asks the owner once, at the end of that turn, whether they want more
   information on them (a top-level session: the question dialog, only when no other task can go on (P146); a sub session: its `wrap_up`
-  question); none: one line saying so. Then it carries on with the owner's request.
+  question); while Claudia is up, ask it with `hub.py ask` (P274); none: one line saying so. Then it carries on with the owner's request.
 - At each task's close (step 12) the main session rebuilds the sub files, adds one row and updates
   "Where things stand". Keep the summary under about 60 lines.
 
@@ -817,8 +817,8 @@ These apply once Team Hub's session hooks are installed (P205).
   updating a plugin, hook or program, turning off a security protection, a `RULE:` or `RESET:`, or a permission
   prompt (P205). Each session's own safety rules still apply on top: this rule says only what the answer counts as
   and allows nothing they forbid (P205). Where the app marks a Claudia delivery as not input from the user, a push,
-  deploy or deletion waits for the owner's word typed in that session or through Remote Control: the session says so
-  plainly and never works around it (P276).
+  deploy, deletion, payment, password or key, or message outside the team waits for the owner's word typed in that
+  session or through Remote Control: the session says so plainly and never works around it (P276).
 - Before a push, deploy or deletion on a Team Hub answer, the session itself posts a card note with the message id
   and what will be done, even when a background agent does the step: the answered gate denies a sub-agent's Team Hub
   note command that it sees, run with Python on `hub.py` or through `hub-chat.sh` (P205).
@@ -866,10 +866,10 @@ These apply once Team Hub's session hooks are installed (P205).
   after they are working on it, I also want each session to add a flag if they are waiting for something or another agent
   to complete the task. I want a \"Waiting for\" entry in the task card and I want Project Manger to ensure that the agent
   in \"Waiting for\" works on the task as soon as possible. This will update the Assigned to and include all the agents
-  working on a task."). Plain rule text, not their words: the flags are the Stage and card note above. A session that
+  working on a task."). Plain rule text, not their words: the flags are the Stage and card note above (P275). A session that
   cannot go on writes `Waiting for: <names> - <what>` before `Assigned:` in the same cell, each name a session title, an
-  agent's name or Owner, and takes it out when the wait ends; `Assigned:` names every agent working on the task. The
-  Project Manager chases each name in `Waiting for` as soon as it can (P275).
+  agent's name or Owner, and takes it out when the wait ends; `Assigned:` names every agent working on the task (P275).
+  The Project Manager chases each name in `Waiting for` as soon as it can (P275).
 - Every session raises its question and updates its tasks in the kanban and raises a callout to the Project Manager if
   Claudia is down (owner, 2026-12-17, P242: "I want all session to raise their question and update tasks in kanban and
   raise a callout to project manager if claudia is down."). A session counts Claudia as down only when the line that
@@ -913,10 +913,10 @@ one piece (P217).
 
 ## Answered-check (before any question goes out)
 For each question, search `.handoff/*/record-*.md` (P197) and `.handoff/*/answers.md`, `team.py memory query <topic>`, the project's
-memory notes, CLAUDE.md, the request itself, the task board, this conversation and the plan, proposal or brief the work
-builds on (owner, 2026-12-18, P273: "make sure that agents only ask questions that have not been previously
-answered."). A request that already says what is wanted is the answer; run this check again before sending a held
-question (P273).
+memory notes, CLAUDE.md, this conversation and the plan, proposal or brief the work builds on.
+The owner (2026-12-18, P273): "make sure that agents only ask questions that have not been previously answered." Plain
+rule text, not their words: search the request itself and the task board too; a request that already says what is wanted
+is the answer; run this check again before sending a held question (P273).
 Already answered, or already settled there: drop the question and apply it. No redundant build 1/0 (owner): the owner's answers to a proposal's questions are its green light. Ask "1 = build, 0 = change" only when the proposal holds something the owner has not answered (a new question); when every part comes from their request and answers, report `APPROVED BY ANSWERS:` with the quotes and go on. Allowed (owner): a question that
 only verifies or clarifies, when two records disagree or an answer leaves something open; it
 starts "Verify:" or "Clarify:", quotes what is on record and says what is unclear. Write `ANSWERED-CHECK: <what was searched> -> <result>` above the questions you do send.
