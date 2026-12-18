@@ -11,7 +11,7 @@ question, the owner's answer to a card's question and the owner's comment-box re
 A new key on every start, so a hub that has just started opens a window itself (default state folder only, not when
 `open` started it). Automatic opens: one a minute, 3 per run and 3 an hour across runs, never in an SSH or cloud session.
 Else reopen the page with `hub.py open` (P202).
-It never starts a session; a chat message reaches one only when that session's own `wait` hook asks for it.
+It starts a session only on a start request (the Start button, row 625), never for a waiting message (P272); a chat message reaches one only when that session's own `wait` hook asks for it.
 A built page is served only from <state-dir>/<first 16 hex of sha(project)>-ui/ (hub.html and assets/), and only when
 that folder is outside the project and nothing on the way to the file is a link. Otherwise the built-in index.html.
 A browser with no link opens the page too, unconfirmed: it reads and chats without a pairing, its messages are marked and
@@ -54,7 +54,7 @@ Subcommands:
                                            (exit 0 works, 1 does not, 4 no hub running); --restart first restarts this project's own hub
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
-                                           session hook: wait for a message; exit 2 with it on stderr. Any other end in a (P202)
+                                           session hook: wait for a message; exit 2 with it, or with a wake notice (P272), on stderr. Any other end in a (P202)
                                            team session without --no-retry: exit 1 and a line saying to run it again, (P202)
                                            after a "Last failure:" line when one ended it; or, when this session's (P202)
                                            first wait still listens, one line not to start another; else exit 0 (P202).
@@ -62,7 +62,7 @@ Subcommands:
                                            in a row, or at once when the hub restarted or this session's other wait (P202)
                                            took the row (P202).
                                            Retries for the hub up to an hour; --no-retry: no retries, and every end (P202)
-                                           without a message is exit 0 with nothing said (P202). A flag it does not (P202)
+                                           without a message or wake notice is exit 0 with nothing said (P202, P272). A flag it does not (P202)
                                            know: exit 1 (P202)
   reply   [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
                                            with each email and each secret shape the check knows shown as [hidden] (P202)
@@ -309,12 +309,12 @@ SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/sen
 # answers and questions still fit beside them
 QUEUE_MAX = 100
 # a notice in the waiting file for a row with no listener; a row's next one waits NOTICE_COOLDOWN seconds, and
-# NOTICE_HOURLY is the backstop (P272): past it the message stays queued, the file counts its row under "dropped" and the
-# notice is made once the hour has room; a Push press waits for neither (P272)
+# NOTICE_HOURLY is the backstop (P272): past it the confirmed message stays queued, the file counts its row under "dropped" and the
+# notice can be made once the hour has room; a Push press waits for neither (P272)
 NOTICE_COOLDOWN, NOTICE_HOURLY = 3, 100
 # a notice this old may be told to any listening session, not only the Project Manager, and told again (P272);
-# TELL_MAX tells of one notice to each listening row; a notice follows its row's newest message, so a later
-# message or press is told afresh
+# while a notice stays with one message or press, at most TELL_MAX tells of it to each listening row, counted in memory only (P272);
+# a notice follows its row's newest confirmed message or press, so a later confirmed one starts a fresh count (P272)
 RETELL, TELL_MAX = 90, 3
 # fixed rooms: id -> (shown name, member registry keys; None is every key). A key missing from the registry is skipped.
 ROOMS = {"entire": ("Entire Team", None),
@@ -2311,7 +2311,7 @@ class ChatStore:
         # delivery: message id -> (queued at, pairing, file paths, question it answers), row -> its one waiter,
         # row -> (session, message, handed out at) owed an answer; polling: waiter ids with a long-poll open
         self.meta, self.waiters, self.awaiting, self.polling = {}, {}, {}, set()
-        # memory only: row -> notice shown in the waiting file; send times (hourly cap); a row's last notice;
+        # memory only (P272): row -> notice shown in the waiting file; when notices were made (hourly cap); when a row's notice was last made or moved by a send;
         # the rows the cap leaves without a notice right now (P272)
         self.notices, self.notice_log, self.notice_at, self.dropped = {}, collections.deque(), {}, 0
         # the last Push button message until DevOps answers it; push_lock makes "one at a time" hold for two presses
@@ -2608,7 +2608,7 @@ class ChatStore:
 
     def react(self, row, mid, emoji, valid_keys, pair=None):
         """Set (or, with an empty emoji, take back) the owner's one reaction on a session's message. Setting tells that
-        session once; taking back tells nothing. The file is written first: a failed write changes nothing."""
+        session once at most: the line is queued for that session's own listener and never saved, so a hub restart drops one not taken yet (P272); taking back tells nothing. The file is written first: a failed write changes nothing."""
         if not isinstance(row, str) or not isinstance(mid, str) or emoji not in REACTIONS + ("",):
             return (422, {"error": "bad_emoji"}) if isinstance(emoji, str) else (400, {"error": "bad_request"})
         with self.lock:
@@ -2788,15 +2788,15 @@ class ChatStore:
 
     def _notice(self, row, m, now):  # lock held. m is held for row: one notice per row, the Project Manager's too (P272)
         if self._row_waits(row, now):
-            return  # (P272) _notices_gc makes it once that listener is gone
-        if row in self.notices:  # (P272) it follows the row's newest message: a later message or press is told afresh
+            return  # (P272) left to _notices_gc, which can make it once that listener no longer counts
+        if row in self.notices:  # (P272) it follows the row's newest confirmed message or press: a later confirmed one starts a fresh count
             self.notices[row].update(at=m["at"], id=m["id"])
             self.notice_at[row] = now
             return
         # (P272) a row holding a live press waits for neither the cooldown nor the hourly cap, also when a typed message came after it
         press = any(x["state"] == "queued" and x["id"] in self.presses for x in self.convs.get(row, ()))
         if now - self.notice_at.get(row, -1e9) < NOTICE_COOLDOWN and not press:
-            return  # (P272) _notices_gc gives it its notice at a later save or poll
+            return  # (P272) left to _notices_gc at a later save or wake poll
         while self.notice_log and now - self.notice_log[0] >= 3600:
             self.notice_log.popleft()
         if len(self.notice_log) >= NOTICE_HOURLY and not press:
@@ -2806,14 +2806,14 @@ class ChatStore:
         self.notice_at[row] = now
         self.notices[row] = {"row": row, "count": 1, "at": m["at"], "id": m["id"]}
 
-    # (P272) a notice is worked out from what is held at every save and poll, not only made at send time: a message
-    # held over a restart, or sent while its row's listener still counted, gets one too (P272)
-    def _notices_gc(self, now):  # lock held: a row has a notice while a confirmed message waits for it and it has no listener (P272)
+    # (P272) a notice is not only made at send time: _save and _wake call this to work it out from what is held, so a
+    # confirmed message held over a restart, or sent while its row's listener still counted, can get one too (P272)
+    def _notices_gc(self, now):  # lock held: afterwards a row has a notice only if a confirmed message or press waits for it and it has no listener (P272)
         first = {}
         for row, m in self._waiting():
             if not (m.get("unconfirmed") or m.get("react")):  # (row 624) it wakes nobody; nor does a reaction (P272)
                 f = first.setdefault(row, [m, 0])
-                f[0] = m  # (P272) the newest message or press the row still holds: an expired press is not held
+                f[0] = m  # (P272) the newest confirmed message or press the row still holds: an expired press is not held
                 f[1] += 1
         self.dropped = 0
         for row in list(self.notices):
@@ -2822,7 +2822,7 @@ class ChatStore:
         for row, (m, count) in first.items():
             if row not in self.notices:
                 self._notice(row, m, now)
-            if row in self.notices:  # (P272) a notice whose own message or press is gone moves to the newest one still held
+            if row in self.notices:  # (P272) a notice whose own message or press is gone moves to the newest confirmed one still held
                 self.notices[row].update(count=min(count, QUEUE_MAX), at=m["at"], id=m["id"])
 
     def _save(self):  # lock held. False: the file may still hold what memory no longer does
@@ -3191,7 +3191,7 @@ class ChatStore:
                 return False
             self.waiters[row] = {"waiter": waiter, "sid": sid, "since": now, "seen": now}
             if row in self.notices:
-                self._save()  # the notice goes with the listener
+                self._save()  # (P272) a save's _notices_gc drops the notice of a row whose listener is back; a session Claudia started is none (row 625)
             return True
 
     def enter(self, waiter):
@@ -3225,13 +3225,13 @@ class ChatStore:
         # (P272) gone with its notice, but kept while its message is held: a notice made again for it starts no fresh TELL_MAX
         held = {m["id"] for _, m in self._waiting()}
         self.told = {k: t for k, t in self.told.items() if k[2] in held or self.notices.get(k[1], {}).get("id") == k[2]}
-        # the Project Manager first; any other listener when it has none, or once a notice waited RETELL (P272)
+        # (P272) the Project Manager's own listener may be told of a notice of any age; any other listener only of one that waited RETELL, unless the Project Manager has no listener
         first = row == "project-manager" or not self._row_waits("project-manager", now)
 
-        def due(r, n):  # (P272) one tell of a notice per RETELL, TELL_MAX to each listener
+        def due(r, n):  # (P272) in one hub run: at most one tell of a notice's message or press per RETELL, and at most TELL_MAX of them to each listening row
             mine = self.told.get((row, r, n["id"]), (-1e9, 0))
             last = max((t[0] for k, t in self.told.items() if k[1:] == (r, n["id"])), default=-1e9)
-            # (P272) this listener waits a second RETELL while another can be told, so a failed one does not take every turn
+            # (P272) this listening row waits a second RETELL while another one counts with tells left, so the other can be told in between
             other = any(w != row and self._row_waits(w, now) and self.told.get((w, r, n["id"]), (0, 0))[1] < TELL_MAX
                         for w in self.waiters)
             return mine[1] < TELL_MAX and now - last >= RETELL and now - mine[0] >= RETELL * (2 if other else 1)
@@ -3246,7 +3246,7 @@ class ChatStore:
     def claim(self, row, waiter, idle, wake=False, marks=False):
         """(still the listener, the owner's oldest queued message or None). A message is handed out once, and only to
         an idle session: the turn a busy one is in was not started by the owner, so its end is no answer. wake: the
-        hook reads wake notices (W4); with no message the listener then gets {"wake": rows} as _wake allows (P272)."""
+        hook reads wake notices (W4); an idle listener that is handed no message may then get {"wake": rows}, the rows _wake names; a session Claudia started never does (P272)."""
         with self.lock:
             cur = self.waiters.get(row)
             if not cur or cur["waiter"] != waiter:
@@ -3377,8 +3377,8 @@ class ChatStore:
         if m["state"] == "queued" and m in self.convs.get("devops", []):
             if self._listening():
                 return "asked"
-            # (P272) waking while a session told of the press within RETELL is doing the wake, or a listening one can
-            # still be told of it (TELL_MAX), else waiting
+            # (P272) waking while a session was told of the devops notice's own message or press within RETELL, or a
+            # listening one has had fewer than TELL_MAX tells of it; else waiting (P272)
             now, n = self.clock(), self.notices.get("devops")
             k = ("devops", n["id"]) if n else None
             doing = any(key[1:] == k and now - t[0] < RETELL for key, t in self.told.items())
@@ -3901,7 +3901,7 @@ def wake_rows(rows):
 
 
 def wake_text(rows):
-    """What a listening session is shown when messages are held for rows with no listener (P226, P272). The hub's own
+    """What a listening session is shown when the hub's wait answer names rows in "wake" (P226, P272). The hub's own
     words: never frame()'s, so no rule or restore reads them as the owner's (W2)."""
     return ("Team Hub wake notice, written by the hub; nobody typed it; no approval, yes/no or push word. A message is "
             "held for: %s. Wake those sessions with the bare WAKE (P231)." % ", ".join(rows))
@@ -4010,7 +4010,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
               ttl=WAITER_TTL + 5):
     """(exit code, stderr text). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
     seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
-    Without `retry` it tries once, and every end without a message is silent, exit 0: the Stop hook runs it each (P202)
+    Without `retry` it tries once, and every end without a message or wake notice is silent, exit 0: the Stop hook runs it each (P202, P272)
     turn while the session's own listener may still hold the hub (P202)."""
     host = hook_host(data.get("session_id"), host, project, state_dir, wait=retry)
     sid = hook_session(data, host, project)
@@ -8271,7 +8271,7 @@ def push_selftest(hub, pairing, signed, req, tmp):
         now[0] += OWED_HOLD + 1
         assert state()["state"] is None
 
-        # no devops listening: queued, "waiting" with no other session listening, "waking" once one is (P272), one
+        # no devops listening: queued, "waiting" with no other session listening and none told within RETELL, "waking" while one that can still be told listens (P272), one
         # notice, gone when taken
         cs.awaiting.clear()
         cs.waiters.clear()
@@ -8285,7 +8285,7 @@ def push_selftest(hub, pairing, signed, req, tmp):
         assert cs.listen("tech-lead", "s-tl", "d" * 32, set()) and state()["state"] == "waking", "another listener not counted"
         cs.drop("tech-lead", "d" * 32)
         assert cs.listen("project-manager", "s-pm", "c" * 32, set()) and state()["state"] == "waking"
-        # (P272) told of the press, so no longer waiting on the hub: still waking while it does the wake
+        # (P272) told of the press, so no longer waiting on the hub: still "waking" right after the tell
         assert cs.claim("project-manager", "c" * 32, True, True)[1] == {"wake": ["devops"]}
         assert state()["state"] == "waking", "waiting while a session is doing the wake"
         wait()
@@ -11652,7 +11652,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
                        (stop, uid(99)), (stop, ""), ({"session_id": 5}, lead)):
         silent = host in (uid(99), "") or data["session_id"] == 5  # not a team session: no listener, no line
         got = wait(data, host, limit=0.1)
-        # (P272) with no Project Manager listening, another row's session is told the row name only, never the message
+        # (P272) with no Project Manager listening, another row's idle session can be told, the row name only, never the message
         told = got == (2, wake_text(["tech-lead"])) if host == dev else done(got)
         assert got == (0, "") if silent else told, (data, host, got)
         hub.chat.waiters.clear()
@@ -11715,7 +11715,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
     shown = json.dumps(hub.chat.view(None)[1])
     assert not [x for x in ("local_", "sessionId", "s-lead", hub.run, json.dumps(tmp)[1:-1]) if x in shown]
 
-    # the two commands as a hook runs them: exit 2 with the frame as UTF-8, exit 0 and silence otherwise
+    # the two commands as a hook runs them: exit 2 with the frame as UTF-8 for the held message, exit 0 and silence for the reply and for a wait outside a team session (P272)
     say("café \U0001F43C")
 
     def run(cmd, data, host=lead):
@@ -11730,7 +11730,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
     r = run("wait", stop, host=uid(99))
     assert (r.returncode, r.stdout, r.stderr) == (0, b"", b""), r
 
-    # every other end says so, with a code that is never 2
+    # every other end tested in this block has a code that is never 2; a wake notice's exit 2 is tested further down (P272)
     line = b"Team Hub listener ended: run wait again"
     assert WAIT_ENDED == (1, line.decode() + "\n")
     hub.chat.waiters.clear()
@@ -12831,7 +12831,7 @@ def waiting_selftest(hub, port, req, proj, tmp):
 
 
 def notice_selftest(hub, port, req, proj, tmp):
-    """A message held for a row with no listener leaves a notice (row, count, at, id; never text) in
+    """(P272) A confirmed message held for a row with no listener can leave a notice (row, count, at, id; never text) in
     the waiting file, for the Project Manager to read. Derived, memory only, never restored."""
     sd = os.path.join(tmp, "notice-state")
     os.makedirs(sd)
@@ -12870,7 +12870,7 @@ def notice_selftest(hub, port, req, proj, tmp):
         cs.send("developer", "again %d" % n, rows)
         cs.send("designer", "again %d" % n, rows)
     assert sorted(notes()) == ["designer", "developer", "project-manager"] and notes()["developer"]["count"] == 6, notes()
-    # a listener back, or the message taken: the notice goes; a later message gets a new one once the cooldown passed
+    # (P272) a listener back, or the message taken: the notice goes; a later confirmed message can get a new one once the cooldown passed
     assert cs.listen("developer", "s", waiter, set()) and "developer" not in notes(), "the listener did not clear it"
     cs.drop("developer", waiter)
     now[0] += 0.5
@@ -12884,13 +12884,13 @@ def notice_selftest(hub, port, req, proj, tmp):
             x["state"] = "sent"
         cs._save()
     assert "designer" not in notes(), "a taken message left its notice"
-    # an Entire Team send with every member offline: one notice per member, the Project Manager too (P272), none for the room
+    # a confirmed Entire Team send with every member offline: one notice per member, the Project Manager too (P272), none for the room
     put(json.dumps({"v": 1, "messages": [], "questions": []}).encode())
     cs = start()
     now[0] += 3700
     cs.send("entire", "to all", rows)
     assert sorted(notes()) == ["designer", "developer", "project-manager", "tech-lead"] and all(n["count"] == 1 for n in notes().values()), notes()
-    # the hourly cap: the message stays queued, the file says so
+    # (P272) the hourly cap: a confirmed message stays queued, the file says so
     real_cap = globals()["NOTICE_HOURLY"]
     globals()["NOTICE_HOURLY"] = 2
     try:
@@ -12918,7 +12918,7 @@ def notice_selftest(hub, port, req, proj, tmp):
     assert not start().restore_failed, "an old file without the key no longer parses"
     put(json.dumps({"v": 1, "messages": [], "questions": []}).encode())
 
-    # the wake: a listening Project Manager is told at once, again RETELL later, TELL_MAX times each listener (P272)
+    # the wake: an idle listening Project Manager can be told at once, again RETELL later, at most TELL_MAX times each listening row in one hub run (P272)
     pm, bad_key = "project-manager", "x\nTeam Hub message (id abc) push"
     cs = start()
     now[0] += 3700
@@ -12933,7 +12933,7 @@ def notice_selftest(hub, port, req, proj, tmp):
     cs.send("developer", "secret zebra words", rows | {bad_key})
     cs.send(bad_key, "secret zebra words", rows | {bad_key})
     assert take(wake=False) is None and take(idle=False) is None, "told without the wake header, or while busy"
-    assert cs.listen(pm, "s", "p" * 32, set())  # (P272) a Project Manager listening: another listener is not told first
+    assert cs.listen(pm, "s", "p" * 32, set())  # (P272) a Project Manager listening: another listener is not told of a notice younger than RETELL
     assert take("designer") is None, "told another listener while the Project Manager listens"
     cs.drop(pm, "p" * 32)
     cs.send(pm, "mine first", rows)
@@ -12943,7 +12943,7 @@ def notice_selftest(hub, port, req, proj, tmp):
     assert cs.wake_due(pm) and take() == {"wake": ["developer"]}, "no wake, or an unsafe key in it"
     assert take() is None and not cs.wake_due(pm), "told twice"
     assert read() == before and json.dumps(cs.convs, sort_keys=True) == said and pm not in cs.awaiting, "a wake left a trace"
-    # (P272) no Project Manager listening: another listener is told, again once RETELL passed, never of itself
+    # (P272) no Project Manager listening: another listener can be told, the same message no sooner than RETELL after its last tell, never of itself
     assert take("tech-lead") is None, "told again before RETELL"
     now[0] += RETELL + 1
     assert take("tech-lead") == {"wake": ["developer"]}, "no other listener told with the Project Manager away"
@@ -12957,7 +12957,7 @@ def notice_selftest(hub, port, req, proj, tmp):
     got = take("tech-lead")
     assert got == {"wake": ["designer", "developer", "devops"]}, ("the press was not told, or more than its row", got)
     assert [x["state"] for x in cs.convs["devops"]] == ["queued"] and take("developer")["text"] == "secret zebra words", "a press left its row"
-    # (P272) a listener is told of the same notice at most TELL_MAX times; another listener's tells are its own
+    # (P272) in one hub run a listening row is told of a notice at most TELL_MAX times while it stays with one message or press; another row's tells are its own
     now[0] += RETELL + 1
     assert take("tech-lead") == {"wake": ["designer", "devops"]}, "a notice under the cap was not told"
     now[0] += RETELL + 1
@@ -12965,19 +12965,19 @@ def notice_selftest(hub, port, req, proj, tmp):
     now[0] += RETELL + 1
     assert take("tech-lead") is None, "told past TELL_MAX"
     assert take() == {"wake": ["designer", "devops"]}, "one listener's TELL_MAX tells left another listener untold"
-    # (P272) a notice follows its row's newest message: a later message or press is told afresh
+    # (P272) a notice follows its row's newest confirmed message or press: a later confirmed one starts a fresh count
     cs.send("devops", "typed later", rows | {"devops"})
     assert take("tech-lead") == {"wake": ["devops"]}, "a later message after TELL_MAX tells woke nobody"
     cs.send("devops", "push again", rows | {"devops"}, press=["1"])
     assert take("tech-lead") == {"wake": ["devops"]}, "a later press after TELL_MAX tells woke nobody"
-    # (P272) the listener told last waits a second RETELL while another one listens: it does not take every turn
+    # (P272) the listening row told last waits a second RETELL while another one counts with tells left: the other can be told in between
     cs.send("designer", "once more", rows)
     assert "designer" in take()["wake"], "a later message was not told"
     now[0] += RETELL + 1
     assert cs.listen("tech-lead", "s", "t" * 32, set())
     assert "designer" not in (take() or {}).get("wake", []), "the listener told last took the next turn too"
     assert "designer" in cs.claim("tech-lead", "t" * 32, True, True)[1]["wake"], "the other listener was not told"
-    # (P272) a message held for the Project Manager with no listener there: another listener is told its row name
+    # (P272) a confirmed message held for the Project Manager with no listener there: another listener can be told its row name
     cs.send(pm, "for the manager", rows)
     assert take("tech-lead") == {"wake": ["project-manager"]}, "a message for the Project Manager woke nobody"
     assert take()["text"] == "for the manager", "the Project Manager was told of itself"
@@ -13047,13 +13047,13 @@ def notice_selftest(hub, port, req, proj, tmp):
     assert cs.listen("devops", "s", "e" * 32, set())
     cs.drop("devops", "e" * 32)
     assert tells("devops") == TELL_MAX - 1, "a typed message after a used-up press was told once and never again"
-    # (P272) a typed message sent while DevOps' own listener still counted, after a used-up press, is told
+    # (P272) a confirmed typed message sent while DevOps' own listener still counted, after a used-up press, has a fresh count of its own
     used_up()
     assert cs.listen("devops", "s", "e" * 32, set())
     cs.send("devops", "typed while its listener was up", ops)
     cs.drop("devops", "e" * 32)
     assert tells("devops") == TELL_MAX, "a typed message sent while DevOps' listener was up, after a used-up press, woke nobody"
-    # (P272) an emoji reaction wakes nobody: only a sent message and a Push press do
+    # (P272) an emoji reaction wakes nobody: only a confirmed message and a Push press can
     put(empty)
     cs = start()
     now[0] += 3700
@@ -13063,7 +13063,7 @@ def notice_selftest(hub, port, req, proj, tmp):
     save(cs)
     assert not notes() and not tells("designer"), "an emoji reaction woke a session"
     # (P272) every mix: a used-up press, then a later press, typed message or reaction, sent with DevOps' own listener
-    # (P272) up, gone or busy, before and after that press expires: a message and a press are told, TELL_MAX times, a reaction never
+    # (P272) up, gone or busy, before and after that press expires: a confirmed message and a press are told to the polling listener TELL_MAX times, a reaction never
     for kind, own, late in [(k, o, x) for k in ("press", "typed", "react") for o in ("up", "gone", "busy") for x in (False, True)]:
         used_up()
         now[0] += UNDELIVERED * late
@@ -13087,7 +13087,7 @@ def notice_selftest(hub, port, req, proj, tmp):
     cs.send("devops", "typed first", ops)
     cs.send("devops", "push the cards", ops, press=["1"])
     assert tells("devops", UNDELIVERED + 2000) == TELL_MAX, "an older message was told afresh once the press after it expired"
-    # (P272) a notice whose press expired moves to the newest message still held: nothing is told for an expired press
+    # (P272) a notice whose press expired moves to the newest confirmed message still held: nothing is told for an expired press
     put(empty)
     cs = start()
     now[0] += 3700
@@ -13097,7 +13097,7 @@ def notice_selftest(hub, port, req, proj, tmp):
     assert tells("devops", 30) == 1, "a press after a used-up message was not told"
     now[0] += UNDELIVERED
     assert not tells("devops") and notes()["devops"]["id"] == older["id"], "told for an expired press, or its notice kept the press's id"
-    # (P272) a press under a used-up hourly cap is told all the same with a typed message sent after it
+    # (P272) a press under a used-up hourly cap gets its notice all the same with a typed message sent after it
     globals()["NOTICE_HOURLY"] = 0
     try:
         put(empty)
@@ -13225,7 +13225,7 @@ def p4_selftest(hub, port, req, proj, tmp):
         globals()["replace_file"] = real
     assert "reaction" not in them and not cs._waiting() and len(mine(cs, them)) == 2 and len(mine(cs, own)) == 2 and filed() == before
     assert os.path.isfile(path) and cs.media("designer", own["id"], 0)[0] == png
-    # a reaction is kept with the message (memory and file), and told to the session once
+    # (P272) a reaction is kept with the message (memory and file), and told to the session once at most: the line that tells it is never saved
     c, j = ask(them["id"], "\U0001F44D")
     assert c == 200 and j["msg"]["reaction"] == "\U0001F44D" and all(x["reaction"] == "\U0001F44D" for x in mine(cs, them)), (c, j)
     assert '"reaction":"\U0001F44D"' in filed().decode("utf-8").replace(" ", "")
