@@ -34,7 +34,8 @@ Subcommands:
   open     [--project P] [--state-dir D]   ensure, then open the page in the browser
                   --if-closed              open it only when the running hub has seen no window lately; starts nothing
                   --auto                   a session's own reopen: its link confirms no remembered browser (P253)
-                                           the link opens at http://claudia.localhost/ when port 80 proves it is this hub's, else at 127.0.0.1 (P259)
+                                           the link opens at http://claudia.localhost/ when port 80 proves it is this hub's on 127.0.0.1 and, where the PC has it, on ::1 (P260),
+                                           else at 127.0.0.1 (P259)
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
                                            session hook: wait for a message; exit 2 with it on stderr. Any other end in a (P202)
@@ -3662,12 +3663,16 @@ def proof(key, side, port, nonce):
     return hmac.new(key.encode("utf-8"), ("team-hub|%s|%s|%s" % (side, pport(port), nonce)).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def health(port, key, project):
-    """The hub's answer if the listener proves it holds the key for this project, else None."""
+def health(port, key, project, host="127.0.0.1"):
+    """The hub's answer if the listener proves it holds the key for this project, else None. host: the loopback address asked; on
+    "::1" the Host is the claudia name a browser sends there (P260)."""
     n = secrets.token_hex(16)
     try:
-        c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-        c.request("GET", "/api/health", headers={"X-Hub-Nonce": n, "X-Hub-Proof": proof(key, "c", port, n)})
+        c = http.client.HTTPConnection(host, port, timeout=2)
+        hd = {"X-Hub-Nonce": n, "X-Hub-Proof": proof(key, "c", port, n)}
+        if host != "127.0.0.1":
+            hd["Host"] = "claudia.localhost" + ("" if port == 80 else ":%d" % port)
+        c.request("GET", "/api/health", headers=hd)
         r = c.getresponse()
         d = json.loads(r.read().decode("utf-8")) if r.status == 200 else None
         c.close()
@@ -4181,16 +4186,62 @@ class WebServer(Server):
     allow_reuse_address = False
 
 
-def start_web(hub):
-    """(P259) The web listener on WEB_PORT, served by its own thread, or None when the bind fails (anything holds the port, or the
-    system does not allow it): quiet, no retry, the hub stays on its own port. `open` learns the rest from the port's own proof."""
+class WebServer6(WebServer):
+    """(P260) The same listener on the IPv6 loopback ::1 only: IPv6 alone, never ::, never dual-stack, the same exclusive bind."""
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        Server.server_bind(self)
+
+
+class Web:
+    """(P260) The web listeners on WEB_PORT: 127.0.0.1 and, where the PC has an IPv6 loopback, ::1. name_ok: every loopback family
+    that claudia.localhost can resolve to on this PC is this hub's, so the name may be used."""
+
+    def __init__(self, servers, name_ok):
+        self.servers, self.name_ok = servers, name_ok
+
+    def shutdown(self):
+        for s in self.servers:
+            s.shutdown()
+
+    def server_close(self):
+        for s in self.servers:
+            s.server_close()
+
+
+def has_v6_loopback():
+    """(P260) True when this PC has an IPv6 loopback to bind; claudia.localhost then resolves to ::1 first."""
+    if not socket.has_ipv6:
+        return False
     try:
-        web = WebServer(("127.0.0.1", WEB_PORT), Handler)
+        with socket.socket(socket.AF_INET6) as s:
+            s.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+
+
+def start_web(hub):
+    """(P259) The web listeners on WEB_PORT, each served by its own thread, or None when the 127.0.0.1 bind fails (anything holds
+    the port, or the system does not allow it): quiet, no retry, the hub stays on its own port. When the PC has an IPv6 loopback
+    (P260) ::1 is held too; if another program holds [::1]:WEB_PORT the 127.0.0.1 listener is kept and name_ok is False, so
+    `open` takes the numeric address. `open` learns the rest from each address's own proof."""
+    try:
+        servers = [WebServer(("127.0.0.1", WEB_PORT), Handler)]
     except OSError:
         return None
-    web.hub = hub
-    threading.Thread(target=web.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
-    return web
+    name_ok = True
+    if has_v6_loopback():
+        try:
+            servers.append(WebServer6(("::1", WEB_PORT), Handler))
+        except OSError:
+            name_ok = False
+    for web in servers:
+        web.hub = hub
+        threading.Thread(target=web.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
+    return Web(servers, name_ok)
 
 
 # ---------- commands ----------
@@ -4745,7 +4796,8 @@ def task_hint(state_dir):
 
 def open_hub(project, state_dir, wait=10, auto=False):
     """auto: an agent's reopen; its link never confirms a remembered browser, only one the owner opens does (P253).
-    The link opens on http://claudia.localhost/ when WEB_PORT answers with this hub's own proof, else on 127.0.0.1 (P259)."""
+    The link opens on http://claudia.localhost/ when WEB_PORT answers with this hub's own proof on 127.0.0.1 and, where the PC
+    has an IPv6 loopback, on ::1 too (P260), else on 127.0.0.1 (P259)."""
     if not has_team(project):
         print("No team here yet: run /startup-team:start-team first.")
         return
@@ -4760,14 +4812,17 @@ def open_hub(project, state_dir, wait=10, auto=False):
             return
         time.sleep(0.25)
     numeric = "http://127.0.0.1:%d/" % st["port"]
-    if health(WEB_PORT, st["key"], project):  # (P259) one proof request, never the key; a stranger on the port fails it
+    gone = "" if health(WEB_PORT, st["key"], project) else " (port %d is not available)" % WEB_PORT  # (P259) one proof request, never the key; a stranger on the port fails it
+    if not gone and has_v6_loopback() and not health(WEB_PORT, st["key"], project, "::1"):  # (P260) the name may resolve to ::1 first
+        gone = " (port %d is not available on [::1])" % WEB_PORT
+    if not gone:
         web = "http://claudia.localhost%s/" % ("" if WEB_PORT == 80 else ":%d" % WEB_PORT)
         show(st["port"], st["key"], auto, web[:-1])
         print("Claudia is open in your browser: " + web)
         print("Also at " + numeric)
     else:
         show(st["port"], st["key"], auto)
-        print("Claudia is open in your browser: %s (port %d is not available)" % (numeric, WEB_PORT))
+        print("Claudia is open in your browser: " + numeric + gone)
     task_hint(state_dir)
 
 
@@ -7746,15 +7801,18 @@ def web_selftest(hub, port, req, proj, tmp):
     W = "claudia.localhost:%d" % wp
     origin = lambda host: {"Origin": "http://" + host, "Sec-Fetch-Site": "same-origin"}
     web = start_web(hub)
-    assert web, "the web listener did not bind"
+    v6 = has_v6_loopback()
+    assert web and web.name_ok and len(web.servers) == (2 if v6 else 1), "(P260) the web listener did not bind on each family: %r" % (web and len(web.servers))
+    if not v6:
+        print("selftest: no IPv6 loopback on this PC, the ::1 cases are skipped")
 
-    def wreq(method, path, hdrs=None, body=None, host=None):  # the same call as req, to the web listener
+    def wreq(method, path, hdrs=None, body=None, host=None, addr="127.0.0.1"):  # (P260) the same call as req, to the web listener
         hdrs = dict(hdrs or {})
         if "Test-Signer" in hdrs:
             n = hdrs.setdefault("X-Hub-Nonce", secrets.token_hex(16))
             hdrs["X-Hub-Hash"] = hashlib.sha256(body or b"").hexdigest()
             hdrs["X-Hub-Proof"] = page_proof(hdrs.pop("Test-Signer"), wp, method, path, n, hdrs["X-Hub-Hash"])
-        c = http.client.HTTPConnection("127.0.0.1", wp, timeout=5)
+        c = http.client.HTTPConnection(addr, wp, timeout=5)
         c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
         c.putheader("Host", host or W)
         for k, v in hdrs.items():
@@ -7771,9 +7829,9 @@ def web_selftest(hub, port, req, proj, tmp):
         n = secrets.token_hex(16)
         return rq("POST", "/api/chat/pair-code", dict(J, **{"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "o", port, n)}), b"{}", host=host)
 
-    def link(host, rport, rq, dev=None, sec=None, cd=None):  # the one-time link, spent in a browser at this Host: with its device's proof, or with none
+    def link(host, rport, rq, dev=None, sec=None, cd=None):  # (P260) the one-time link, spent in a browser at this Host: with its device's proof, or with none
         if cd is None:
-            now[0] += LEASE + 1  # the earlier pairings lapse, so no slot is short; never between a code and its use
+            now[0] += LEASE + 1  # (P260) the earlier pairings lapse, so no slot is short; never between a code and its use
             cd = json.loads(code()[1])["code"]
         hd = dict(J, **S, **origin(host))
         if dev:
@@ -7793,7 +7851,7 @@ def web_selftest(hub, port, req, proj, tmp):
         return rq("POST", "/api/device/login", hd, json.dumps({"device": dev}).encode(), host=host)[0]
 
     try:
-        # the Host check itself, with the web port passed in so port 80 is tested without binding it
+        # (P260) the Host check itself, with the web port passed in so port 80 is tested without binding it
         for host, p, w, want in (("claudia.localhost", 80, True, True), ("localhost", 80, True, True), ("127.0.0.1", 80, True, True),
                                  ("claudia.localhost:80", 80, True, True), ("claudia.localhost:80", 80, False, True),
                                  ("claudia.localhost", 80, False, False), ("claudia.localhost", 4242, True, False),
@@ -7803,23 +7861,23 @@ def web_selftest(hub, port, req, proj, tmp):
                                  ("claudia.localhost:80.evil.test", 80, True, False), ("claudia.localhost:", 80, True, False), (" claudia.localhost", 80, True, False),
                                  ("", 80, True, False), (None, 80, True, False), ("localhost:4242", 4242, False, True), ("127.0.0.1:4242", 4242, False, True)):
             assert host_ok(host, p, w) is want, "(P259) host_ok(%r, %d, %s) is not %s" % (host, p, w, want)
-        # a browser leaves the port out on 80, so the proofs hold it empty there, and the same text everywhere else as before
+        # (P260) a browser leaves the port out on 80, so the proofs hold it empty there, and the same text everywhere else as before
         assert pport(80) == "" and pport(4242) == "4242"
         assert proof("k", "c", 80, "n") == mac(b"k", "team-hub|c||n") and proof("k", "c", 4242, "n") == mac(b"k", "team-hub|c|4242|n"), "(P259) the proof's port text"
         assert body_proof(b"k", 80, "n", b"") == mac(b"k", "team-hub|r||n|" + hashlib.sha256(b"").hexdigest()), "(P259) the answer proof's port text"
         assert sign_request(b"k", "GET", "/x", 80, "p", "1", "n", b"") == mac(b"k", "team-hub-chat|GET|/x||p|1|n|" + hashlib.sha256(b"").hexdigest()), "(P259) the sign's port text"
-        # claudia.localhost:<hub port> on the hub's own port: the page, a signed read, the proved health call, the browser POST door
+        # (P260) claudia.localhost:<hub port> on the hub's own port: the page, a signed read, the proved health call, the browser POST door
         c, d, _ = req("GET", "/", host=N)
         assert c == 200 and d == req("GET", "/")[1], "(P259) the page at %s: %d" % (N, c)
         assert req("GET", "/api/team", S, host=N)[0] == 200 and req("GET", "/api/team", {"Test-Signer": "wrong"}, host=N)[0] == 403, "(P259) a signed read"
         n = secrets.token_hex(16)
         c, d, _ = req("GET", "/api/health", {"X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "c", port, n)}, host=N)
         assert c == 200 and json.loads(d)["app"] == "team-hub", "(P259) health at %s: %d" % (N, c)
-        hk, op = dict(J, **S), b'{"op":"rename"}'  # past the door: 400; refused at it: 403
+        hk, op = dict(J, **S), b'{"op":"rename"}'  # (P260) past the door: 400; refused at it: 403
         assert req("POST", "/api/tasks", dict(hk, **origin(N)), op, host=N)[0] == 400, "(P259) the page's own POST at %s" % N
         assert req("POST", "/api/tasks", dict(hk, **origin("127.0.0.1:%d" % port)), op, host=N)[0] == 403, "(P259) an Origin of the other name was taken"
         assert req("POST", "/api/tasks", dict(hk, **origin(N)), op)[0] == 403, "(P259) an Origin of the claudia name at the numeric Host was taken"
-        # a link spent at the name: a remembered browser, signed requests, a sign-in, then a confirming link
+        # (P260) a link spent at the name: a remembered browser, signed requests, a sign-in, then a confirming link
         c, p1 = link(N, port, req)
         dev, sec = p1["device"], bytes.fromhex(p1["secret"])
         assert c == 200 and signed(p1, N, port, req) == 200 and not hub.chat.devices.fresh(dev), "(P259) a link at %s: %d" % (N, c)
@@ -7827,14 +7885,14 @@ def web_selftest(hub, port, req, proj, tmp):
         assert login(dev, sec, N, port, req, origin(N)) == 200, "(P259) a sign-in at %s" % N
         c, p3 = link(N, port, req, dev, sec)
         assert c == 200 and "device" not in p3 and hub.chat.devices.fresh(dev), "(P259) a confirming link at %s did not confirm" % N
-        # the web listener: the three names, with and without the claudia name, the page, the proved health call
+        # (P260) the web listener: the three names, with and without the claudia name, the page, the proved health call
         page = req("GET", "/")[1]
         for name in HOST_NAMES:
             c, d, _ = wreq("GET", "/", host="%s:%d" % (name, wp))
             assert c == 200 and d == page, "(P259) the page at %s:%d on the web listener: %d" % (name, wp, c)
         assert health(wp, hub.key, proj) and health(wp, "wrong", proj) is None and health(wp, hub.key, os.path.join(tmp, "other-project")) is None, "(P259) the web listener's proof"
         assert wreq("GET", "/api/team", S)[0] == 200 and wreq("GET", "/api/team", {"Test-Signer": "wrong"})[0] == 403, "(P259) a signed read on the web listener"
-        # a link claimed on the web listener pairs a browser as on the numeric one: remembered, signed, signs in, confirmed by a link with its proof
+        # (P260) a link claimed on the web listener pairs a browser as on the numeric one: remembered, signed, signs in, confirmed by a link with its proof
         c, w1 = link(W, wp, wreq)
         wdev, wsec = w1["device"], bytes.fromhex(w1["secret"])
         assert c == 200 and signed(w1, W, wp, wreq) == 200 and not hub.chat.devices.fresh(wdev), "(P259) a link on the web listener: %d" % c
@@ -7842,7 +7900,19 @@ def web_selftest(hub, port, req, proj, tmp):
         c, w3 = link(W, wp, wreq, wdev, wsec)
         assert c == 200 and hub.chat.devices.fresh(wdev), "(P259) a confirming link on the web listener did not confirm"
         assert wdev != dev and signed(w1, N, port, req) != 200, "(P259) a pairing of one listener signed on the other"
-        # refused Hosts, on both listeners: a bare 403, a valid code stays unspent and nothing is stored
+        if v6:  # (P260) the same on the IPv6 loopback: the three names, the proved health call, a link that pairs a browser, a confirming link
+            wreq6 = lambda *a, **k: wreq(*a, addr="::1", **k)
+            for name in HOST_NAMES:
+                c, d, _ = wreq6("GET", "/", host="%s:%d" % (name, wp))
+                assert c == 200 and d == page, "(P260) the page at %s:%d on [::1]: %d" % (name, wp, c)
+            assert health(wp, hub.key, proj, "::1") and health(wp, "wrong", proj, "::1") is None, "(P260) the [::1] listener's proof"
+            assert wreq6("GET", "/", host="claudia.localhost:%d" % (wp + 1))[0] == 403 and wreq6("GET", "/", host="Claudia.localhost:%d" % wp)[0] == 403, "(P260) a refused Host on [::1]"
+            c, v1 = link(W, wp, wreq6)
+            vdev, vsec = v1["device"], bytes.fromhex(v1["secret"])
+            assert c == 200 and signed(v1, W, wp, wreq6) == 200 and not hub.chat.devices.fresh(vdev), "(P260) a link on [::1]: %d" % c
+            c, v3 = link(W, wp, wreq6, vdev, vsec)
+            assert c == 200 and hub.chat.devices.fresh(vdev), "(P260) a confirming link on [::1] did not confirm"
+        # (P260) refused Hosts, on both listeners: a bare 403, a valid code stays unspent and nothing is stored
         now[0] += LEASE + 1
         cd = json.loads(code()[1])["code"]
         before = (len(hub.chat.pairs), dict(hub.chat.devices.devs), dict(hub.chat.codes))
@@ -7855,11 +7925,11 @@ def web_selftest(hub, port, req, proj, tmp):
                                   ("pair", rq("POST", "/api/chat/pair", dict(J, **S, **origin(bad)), json.dumps({"code": cd}).encode(), host=bad)[0])):
                     assert res == 403, "(P259) Host %r, %s: %d" % (bad, what, res)
         assert (len(hub.chat.pairs), dict(hub.chat.devices.devs), dict(hub.chat.codes)) == before, "(P259) a refused Host stored something"
-        # a link spent on one listener pairs no browser of the other: it is single use, and a link on each makes a browser of its own
+        # (P260) a link spent on one listener pairs no browser of the other: it is single use, and a link on each makes a browser of its own
         assert link(N, port, req, cd=cd)[0] == 200 and link(W, wp, wreq, cd=cd)[0] != 200, "(P259) a spent link paired again on the other listener"
         c, other = link(W, wp, wreq)
         assert c == 200 and other["device"] not in (dev, wdev) and not hub.chat.devices.fresh(other["device"]), "(P259) a link on the web listener made no browser of its own"
-        # `open`: the link on claudia.localhost when the web port proves itself as this hub, else on 127.0.0.1 and one line saying so
+        # (P260) `open`: the link on claudia.localhost when the web port proves itself as this hub, else on 127.0.0.1 and one line saying so
         osd, urls = os.path.join(tmp, "web-open-state"), []
         os.makedirs(osd)
         numeric = "http://127.0.0.1:%d/" % port
@@ -7879,7 +7949,7 @@ def web_selftest(hub, port, req, proj, tmp):
             u, lines = opened(**kw)
             assert u.startswith("http://claudia.localhost:%d/#k=%s&p=" % (wp, hub.key)), "(P259) the link's address: %r" % u
             assert lines[:2] == ["Claudia is open in your browser: http://claudia.localhost:%d/" % wp, "Also at " + numeric], "(P259) %r" % lines
-        # port busy with a stranger answering any health JSON: no proof, so the numeric link and a line that says which address works
+        # (P260) port busy with a stranger answering any health JSON: no proof, so the numeric link and a line that says which address works
         web.shutdown()
         web.server_close()
         body = b'{"app":"team-hub","version":"9","proof":"00"}'
@@ -7906,7 +7976,41 @@ def web_selftest(hub, port, req, proj, tmp):
             globals()["WEB_PORT"] = wp
             stranger.shutdown()
             stranger.server_close()
-        # nothing on the web port: the same fallback; no address reuse: a second bind of a held web port fails; the stop frees the port
+        # (P260) a stranger already on [::1]:<web port> answering any health JSON: no proof there, the web address is not used
+        if v6:
+            class Fake6(http.server.ThreadingHTTPServer):
+                address_family = socket.AF_INET6
+            stranger = Fake6(("::1", wp), Fake)
+            threading.Thread(target=stranger.serve_forever, daemon=True).start()
+            web = None
+            try:
+                assert health(wp, hub.key, proj, "::1") is None, "(P260) a stranger on [::1] was taken for the hub"
+                web = start_web(hub)
+                assert web and not web.name_ok and len(web.servers) == 1, "(P260) the web address stayed usable with a stranger on [::1]"
+                assert req("GET", "/")[0] == 200 and wreq("GET", "/")[0] == 200, "(P260) the hub stopped serving beside a stranger on [::1]"
+                u, lines = opened()
+                assert u.startswith(numeric + "#k=%s&p=" % hub.key), "(P260) a stranger on [::1] was taken for the hub: %r" % u
+                assert lines == ["Claudia is open in your browser: %s (port %d is not available on [::1])" % (numeric, wp)], "(P260) %r" % lines
+            finally:
+                if web:
+                    web.shutdown()
+                    web.server_close()
+                    web = None
+                stranger.shutdown()
+                stranger.server_close()
+        # (P260) a PC without an IPv6 loopback (the family check patched): one listener, the name stays usable
+        real_v6, socket.has_ipv6 = socket.has_ipv6, False
+        try:
+            web = start_web(hub)
+            assert web and web.name_ok and len(web.servers) == 1, "(P260) a PC without IPv6 did not keep the web address"
+            assert opened()[0].startswith("http://claudia.localhost:%d/" % wp), "(P260) a PC without IPv6 did not open the name"
+        finally:
+            socket.has_ipv6 = real_v6
+            if web:
+                web.shutdown()
+                web.server_close()
+                web = None
+        # (P260) nothing on the web port: the same fallback; no address reuse: a second bind of a held web port fails; the stop frees the port
         u, lines = opened()
         assert u.startswith(numeric) and "not available" in lines[0], "(P259) no web listener: %r" % lines
         web = start_web(hub)
@@ -7920,6 +8024,9 @@ def web_selftest(hub, port, req, proj, tmp):
             again.bind(("127.0.0.1", wp))
         finally:
             again.close()
+        if v6:  # (P260) the stop freed [::1] too
+            with socket.socket(socket.AF_INET6) as again6:
+                again6.bind(("::1", wp))
     finally:
         hub.chat = was
         if web:
