@@ -712,6 +712,10 @@ def rec_selftest(_a) -> None:
     assert got == ["app/icon.png", "a.jpg", "b.jpeg", "f/x.woff2", "y.woff", "z.pdf", "v.webm"], got
     got = FILE_NAME_RE.findall("mobile/android/app/build.gradle, src/Foo.java, a.kt, b.kts, c.xml, d.swift, e.plist, f.pbxproj, g.xcconfig, h.entitlements, i.properties, j.pro")  # P231: native mobile files
     assert got == ["mobile/android/app/build.gradle", "src/Foo.java", "a.kt", "b.kts", "c.xml", "d.swift", "e.plist", "f.pbxproj", "g.xcconfig", "h.entitlements", "i.properties", "j.pro"], got
+    got = FILE_NAME_RE.findall("mobile/ios/App/App/notify.caf, a.wav, b.mp3, c.m4a, d.aac, e.ogg, f.aiff and g.flac")  # P269: audio files
+    assert got == ["mobile/ios/App/App/notify.caf", "a.wav", "b.mp3", "c.m4a", "d.aac", "e.ogg", "f.aiff", "g.flac"], got
+    got = FILE_NAME_RE.findall("app/public/manifest.webmanifest")  # P269: webmanifest
+    assert got == ["app/public/manifest.webmanifest"], got
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:  # P231: a commit of native files is matched by FILES, and a missing name still fails
         g = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -1370,7 +1374,7 @@ def commit_repo(r: Path, sha: str):
     return None
 
 
-FILE_NAME_RE = re.compile(r"[\w.*/-]*[\w*]\.(?:py|md|json|jsonl|sh|ps1|txt|ya?ml|toml|js|cjs|mjs|ts|cts|mts|tsx|css|html|sql|svg|png|jpe?g|gif|webp|ico|avif|pdf|woff2?|ttf|otf|mp4|webm|zip|java|kts?|gradle|xml|swift|plist|pbxproj|xcconfig|entitlements|properties|pro)\b")  # cjs/mjs/cts/mts: P68; binary files: P72; native mobile files: P231
+FILE_NAME_RE = re.compile(r"[\w.*/-]*[\w*]\.(?:py|md|json|jsonl|sh|ps1|txt|ya?ml|toml|js|cjs|mjs|ts|cts|mts|tsx|css|html|sql|svg|png|jpe?g|gif|webp|ico|avif|pdf|woff2?|ttf|otf|mp4|webm|caf|wav|mp3|m4a|aac|ogg|aiff|flac|webmanifest|zip|java|kts?|gradle|xml|swift|plist|pbxproj|xcconfig|entitlements|properties|pro)\b")  # cjs/mjs/cts/mts: P68; binary files: P72; native mobile files: P231; media files and webmanifest: P269
 
 
 def unparen(s: str) -> str:
