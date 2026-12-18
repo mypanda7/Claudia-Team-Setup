@@ -34,10 +34,10 @@ wiped when the hub starts and stops, but for those of a waiting message; a copy 
 picture or video of a conversation's message is returned, and only to a paired window (POST /api/chat/media).
 sha(project) is of the folder's real path (junctions, links and substituted drives resolved, then lower-cased on Windows), so every spelling
 of one folder names the same state file, start lock, port and proof (P267). A client command whose canonical state file is missing uses
-the one other state file whose `project` is the same folder, else none (P267). A client's check of the hub is asked again once after a
-second, with a 5 s limit (P267). When ask, note, preview or withdraw find no hub, the line they print is followed by a line saying which of
+the one other state file whose `project` is the same folder, else none (P267). A client's check of the hub has 2 s, then is asked again once after a
+second with 5 s (P267). When ask, note, preview or withdraw find no hub, the line they print is followed by a line saying which of
 three it is: no state file, a hub that does not answer, or one that refuses the proof (P267). The hub writes one `bound refused: <reason>` line
-to the ensure log, at most one a minute per reason, when it turns a session away; the reason and counts only, never an id or a path (P267).
+to its own <state-dir>-bound.log (the last 200 lines), at most one a minute per reason, when it turns a session away; the reason and counts only, never an id or a path (P267).
 
 Subcommands:
   ensure   [--project P] [--state-dir D]   start the hub hidden when a team exists and none runs (prints nothing)
@@ -3678,7 +3678,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
     fails, why = 0, None  # why: a fixed word for the last failure, never the key or a message (P202)
     held = None  # when a row held by this session's other waiter counts as a live listener (P202)
     while time.monotonic() < end:
-        st = _read_state(client_state(state_dir, project))  # never load_state: a hook creates nothing
+        st = _read_state(client_state(state_dir, project))  # never load_state: a hook creates nothing (P267)
         try:
             if st is None:
                 raise OSError("no hub yet")
@@ -4002,7 +4002,7 @@ def health_probe(port, key, project, host="127.0.0.1", timeout=2, total=5):
 
 
 def health(port, key, project, host="127.0.0.1"):
-    """The hub's answer if the listener proves it holds the key for this project, else None."""
+    """(P267) The hub's answer if the listener proves it holds the key for this project, else None."""
     return health_probe(port, key, project, host)[0]
 
 
@@ -4032,18 +4032,29 @@ def client_state(state_dir, project):
         return path
 
 
+def client_read(state_dir, project):
+    """(P267) (state, the project its hub signs) of the file client_state chooses, or (None, project). The canonical file's hub signs
+    this project; for a file the fallback chose it is the folder that file names (the same one, found with os.path.samefile): the
+    proof is still checked against one project, never against whatever the listener claims."""
+    path = client_state(state_dir, project)
+    st = _read_state(path)
+    there = st and st.get("project")
+    return st, (there if path != state_file(state_dir, project) and isinstance(there, str) else project)
+
+
 def client_hub(state_dir, project):
-    """(P267) (state, "") when this project's hub proves itself, else (None, "nostate" | "down" | "refused"). A hub that does not
-    prove itself is asked once more after CLIENT_PAUSE seconds with a 5 s limit (it may be busy for a moment), and the state file is
-    read again (a hub that just restarted has a new key). At most about 8 s."""
-    st = _read_state(client_state(state_dir, project))
+    """(P267) (state, "") when this project's hub proves itself, else (None, "nostate" | "down" | "refused"). The first check has 2 s
+    in all; a hub that does not prove itself is asked once more after CLIENT_PAUSE seconds with 5 s (it may be busy for a moment), and
+    the state file is read again (a hub that just restarted has a new key). At most about 8 s, however slowly the listener answers."""
+    st, proj = client_read(state_dir, project)
     if not st:
         return None, "nostate"
-    if health_probe(st["port"], st["key"], project)[0]:
+    if health_probe(st["port"], st["key"], proj, total=2)[0]:
         return st, ""
     time.sleep(CLIENT_PAUSE)
-    st = _read_state(client_state(state_dir, project)) or st
-    d, why = health_probe(st["port"], st["key"], project, timeout=5, total=5)
+    again = client_read(state_dir, project)
+    st, proj = again if again[0] else (st, proj)
+    d, why = health_probe(st["port"], st["key"], proj, timeout=5, total=5)
     return (st, "") if d else (None, why)
 
 
@@ -4090,14 +4101,14 @@ class Hub:
         self.log_dir, self.refused_at = None, {}  # (P267) serve gives the state folder; a refusal is logged once a minute per reason
 
     def refused(self, why):
-        """(P267) One line in the ensure log for a session the hub turned away: the reason category and counts, never an id, path,
+        """(P267) One line in the bound log (<state>-bound.log, the last 200 lines) for a session the hub turned away: the reason category and counts, never an id, path,
         title or text. At most one a minute per category (the digits are the counts)."""
         cat, now = re.sub(r"\d+", "#", why), time.monotonic()
         if not self.log_dir or now - self.refused_at.get(cat, -1e9) < 60:
             return
         self.refused_at[cat] = now
         try:
-            ensure_log(self.log_dir, "bound", "refused: " + why)
+            ensure_log(self.log_dir, "bound", "refused: " + why, name="-bound.log")
         except Exception:
             pass
 
@@ -4841,10 +4852,10 @@ def ensure_action(hl, version):
     return "restart" if version and vkey(hl.get("version", "")) < vkey(version) else None
 
 
-def ensure_last(state_dir):
+def ensure_last(state_dir, name="-ensure.log"):
     """The text after the timestamp of the last ensure log line, or "" (P234)."""
     try:
-        with open(os.path.abspath(state_dir) + "-ensure.log", encoding="utf-8") as f:
+        with open(os.path.abspath(state_dir) + name, encoding="utf-8") as f:
             return f.read().splitlines()[-1].split(" ", 1)[1]
     except (OSError, IndexError, ValueError):
         return ""
@@ -4854,14 +4865,15 @@ def ensure_last(state_dir):
 PORT_HELD = ("exit port busy", "failed a listener holds the port but gave no valid hub answer")
 
 
-def ensure_log(state_dir, kind, reason, once=False):
+def ensure_log(state_dir, kind, reason, once=False, name="-ensure.log"):
     """One line per start, restart or failed start, in a file beside the state folder; the last ENSURE_LOG_KEEP lines stay.
     Reasons are fixed words, version numbers and exception type names, never a key or message text.
     once: nothing is written when the last line already says the same, or says the same condition in the other PORT_HELD
-    text (a refused stop logs once, not every minute, P234)."""
-    path = os.path.abspath(state_dir) + "-ensure.log"
+    text (a refused stop logs once, not every minute, P234). name (P267): the file beside the state folder; the hub's `bound refused`
+    lines go to their own, so they never push the ensure lines out of the kept ones."""
+    path = os.path.abspath(state_dir) + name
     reason = " ".join(SECRET_LIKE.sub("[hidden]", str(reason)).split())[:100]
-    last, new = ensure_last(state_dir), "%s %s" % (kind, reason)
+    last, new = ensure_last(state_dir, name), "%s %s" % (kind, reason)
     if once and (last == new or (last in PORT_HELD and new in PORT_HELD)):
         return
     line = "%s %s %s\n" % (utc(), kind, reason)
@@ -4892,11 +4904,14 @@ def process_cmdline(pid):
 
 
 def is_hub_serve(cmdline, state_dir, project):
-    """True only for `hub.py serve` run with this project and this state folder; a name alone never matches."""
+    """True only for `hub.py serve` run with this project and this state folder; a name alone never matches. (P267) The project is
+    the parsed `--project` value, compared through canon(), so another spelling of the same folder matches and another folder never."""
     c = os.path.normcase(cmdline)
     here = lambda p: re.search(re.escape(norm(os.path.abspath(p))) + r"(?![\w.\\/-])", c)
-    return bool(re.search(r"hub\.py\"?\s+serve\s", c) and "--project" in c and "--state-dir" in c
-                and here(project) and here(state_dir))
+    m = re.search(r'(?<!\S)--project\s+(?:"([^"]+)"|(.+?))(?=\s+--[a-z-]+(?:\s|$)|\s*$)', cmdline)
+    there = m and (m.group(1) or m.group(2)).strip()
+    return bool(re.search(r"hub\.py\"?\s+serve\s", c) and "--state-dir" in c and there and canon(there) == canon(project)
+                and here(state_dir))
 
 
 def port_busy(port):
@@ -5234,8 +5249,8 @@ def start_window(hub, port):
 
 def open_if_closed(project, state_dir):
     """Silent, never waits for a hub and never starts one (not from a file being edited)."""
-    st = None if remote() or not has_team(project) else _read_state(client_state(state_dir, project))
-    if not (st and health(st["port"], st["key"], project)):
+    st, proj = (None, project) if remote() or not has_team(project) else client_read(state_dir, project)  # (P267)
+    if not (st and health(st["port"], st["key"], proj)):
         return
     body, n = b"{}", secrets.token_hex(16)
     got = session_call(st, "POST", "/api/window/claim", {
@@ -5358,6 +5373,7 @@ def address(project, state_dir, restart=False):
             time.sleep(0.25)
     if not hl:
         print("hub not running: start it with hub.py ensure")
+        print(HUB_WHY[(health_probe(st["port"], st["key"], project)[1] if st else "nostate") or "down"])  # (P267) which of the three; "down" if it answered since
         return 4
     say = lambda ok, text: print(("ok: " if ok else "not ok: ") + text)
     base = "http://127.0.0.1:%d/" % st["port"]
@@ -5563,16 +5579,31 @@ def canon_selftest(tmp):
     os.makedirs(elsewhere)
     linked = make_link(real, link)
     keep_real = os.path.realpath
-    if not linked:  # no link can be made here: realpath is told what a link would give
+    if not linked:  # no link can be made here: realpath is told what a link would give (P267)
         print("canon selftest: no directory link on this platform, realpath is monkeypatched")
         link = os.path.join(base, "nolink")
         os.path.realpath = lambda p, *a, **k: keep_real(real if norm(p) == norm(link) else p, *a, **k)
     try:
-        # (a) two spellings of one folder: one canonical path, one state file, one port; another folder never shares them
+        # (a) two spellings of one folder: one canonical path, one state file, one port; another folder never shares them (P267)
         assert canon(real) == canon(link) and sha(real) == sha(link) and canon(link) == norm(keep_real(real)), (real, link)
         assert state_file("s", real) == state_file("s", link) and sha(real) != sha(elsewhere) and canon(os.path.join(base, "none")) == norm(os.path.join(base, "none"))
         assert load_state(os.path.join(base, "sa"), real) == load_state(os.path.join(base, "sa"), link) and len(os.listdir(os.path.join(base, "sa"))) == 1
-        # (b) a client finds a hub that was started under the other spelling, and the hub's proof matches
+        # (B3) ensure under one spelling stops a hub started under another spelling of the folder, and never one of another folder (P267)
+        sdk = os.path.join(base, "statek")
+        cmd = lambda p: '"C:\\py\\pythonw.exe" "C:\\x\\hub.py" serve --project "%s" --state-dir "%s"' % (os.path.abspath(p), os.path.abspath(sdk))
+        assert is_hub_serve(cmd(link), sdk, real) and is_hub_serve(cmd(real), sdk, link) and not is_hub_serve(cmd(elsewhere), sdk, real), "the other spelling"
+        assert is_hub_serve(cmd(link).replace('"' + os.path.abspath(link) + '"', os.path.abspath(link)), sdk, real), "an unquoted --project value"
+        killed, was_kill, was_g = [], os.kill, {n: globals()[n] for n in ("health", "process_cmdline")}
+        os.kill = lambda pid, sig: killed.append(pid)
+        try:
+            globals().update(health=lambda *a: None, process_cmdline=lambda pid: cmd(link))
+            assert stop_hub({"pid": 4242, "port": 1, "key": "k"}, sdk, real) == (True, "stopped") and killed == [4242], killed
+            globals().update(process_cmdline=lambda pid: cmd(elsewhere))
+            assert stop_hub({"pid": 4242, "port": 1, "key": "k"}, sdk, real) == (False, "recorded pid is not this folder's hub") and killed == [4242], killed
+        finally:
+            os.kill = was_kill
+            globals().update(was_g)
+        # (b) a client finds a hub that was started under the other spelling, and the hub's proof matches (P267)
         sd = os.path.join(base, "state")
         os.makedirs(sd)
         hub = Hub(real, secrets.token_urlsafe(16), TaskStore(os.path.join(base, "tasks"), "ab" * 8), lambda: [])
@@ -5583,8 +5614,54 @@ def canon_selftest(tmp):
             write_state(state_file(sd, real), {"project": canon(real), "port": port, "key": hub.key})
             st, why = client_hub(sd, link)
             assert why == "" and st["port"] == port and health(port, hub.key, link) and health(port, hub.key, real), (st, why)
-            assert health(port, hub.key, elsewhere) is None and client_hub(sd, elsewhere) == (None, "nostate")  # (d) another folder
-            # (c) fallback: a state file named for another spelling is found when exactly one matches the folder
+            assert health(port, hub.key, elsewhere) is None and client_hub(sd, elsewhere) == (None, "nostate")  # (d) another folder (P267)
+            # (B1) the fallback ends in a working connection: realpath sees through nothing (a mapping it cannot resolve), a real directory
+            # link spelling of the folder, and the only state file has another name and names the folder; every client path then connects (P267)
+            if linked:
+                lead = "local_%08x-0000-0000-0000-%012x" % (9, 9)
+                with open(os.path.join(real, ".handoff", "team-sessions.json"), "w") as f:
+                    json.dump({"lead": {"id": lead, "title": "L"}}, f)
+                hub.fetch, hub.hold = (lambda: [{"kind": "interactive", "sessionId": "s-lead", "cwd": real}]), 0.05
+                sdb, urls, calls = os.path.join(base, "stateb"), [], []
+                os.makedirs(sdb)
+                odd_b = os.path.join(sdb, "1" * 16 + ".json")
+                write_state(odd_b, {"project": canon(real), "port": port, "key": hub.key})
+                was_g = {n: globals()[n] for n in ("session_call",)}
+                was_rp, was_open = os.path.realpath, webbrowser.open
+
+                def spy(*a):  # the status of every proven call a hook or command makes (P267)
+                    got = was_g["session_call"](*a)
+                    calls.append("%s:%s" % (a[2], got and got[0]))
+                    return got
+                os.path.realpath, webbrowser.open = (lambda p, *a, **k: p), urls.append
+                globals().update(session_call=spy)
+                try:
+                    assert canon(link) != canon(real) and state_file(sdb, link) != odd_b and client_state(sdb, link) == odd_b
+                    st, why = client_hub(sdb, link)
+                    assert why == "" and st["port"] == port, ("the fallback file's hub was not proven against its own project", st, why)
+                    assert "not running" not in withdraw_hub("s-lead", lead, link, sdb)[1], "a client command did not connect through the fallback"
+                    code, said = wait_hook({"session_id": "s-lead"}, lead, link, sdb, pause=0.02, limit=0.3)
+                    assert "/api/chat/wait:200" in calls, ("wait_hook got no proven answer through the fallback", calls)
+                    reply_hook({"session_id": "s-lead", "last_assistant_message": "x"}, lead, link, sdb)
+                    assert "/api/chat/reply:200" in calls, ("reply_hook got no proven answer through the fallback", calls)
+                    open_if_closed(link, sdb)
+                    assert len(urls) == 1 and "/api/window/claim:200" in calls, ("open_if_closed did not connect through the fallback", urls, calls)
+                    # a hub of another project, planted as the only fallback file: still refused (P267)
+                    other = Hub(elsewhere, secrets.token_urlsafe(16), TaskStore(os.path.join(base, "tasks2"), "ef" * 8), lambda: [])
+                    srv2 = make_server(other, 0)
+                    threading.Thread(target=srv2.serve_forever, daemon=True).start()
+                    try:
+                        sdc = os.path.join(base, "statec")
+                        os.makedirs(sdc)
+                        write_state(os.path.join(sdc, "2" * 16 + ".json"), {"project": real, "port": srv2.server_address[1], "key": other.key})
+                        assert client_hub(sdc, link) == (None, "refused"), "a hub of another project was trusted through the fallback"
+                    finally:
+                        srv2.shutdown()
+                        srv2.server_close()
+                finally:
+                    os.path.realpath, webbrowser.open = was_rp, was_open
+                    globals().update(was_g)
+            # (c) fallback: a state file named for another spelling is found when exactly one matches the folder (P267)
             sd2 = os.path.join(base, "state2")
             odd, odd2 = os.path.join(sd2, "1" * 16 + ".json"), os.path.join(sd2, "2" * 16 + ".json")
             os.makedirs(sd2)
@@ -5592,20 +5669,20 @@ def canon_selftest(tmp):
             write_state(os.path.join(sd2, "3" * 16 + ".json"), {"project": elsewhere, "port": port, "key": "x"})
             write_state(os.path.join(sd2, "4" * 16 + ".json"), {"project": os.path.join(base, "gone"), "port": port, "key": "x"})
             assert client_state(sd2, real) == odd and client_state(sd2, link) == odd and client_hub(sd2, link)[0]["key"] == hub.key
-            write_state(odd2, {"project": link, "port": port, "key": hub.key})  # two match: none is taken
+            write_state(odd2, {"project": link, "port": port, "key": hub.key})  # two match: none is taken (P267)
             assert client_state(sd2, real) == state_file(sd2, real) and client_hub(sd2, real) == (None, "nostate")
             os.remove(odd)
             os.remove(odd2)
             assert client_state(sd2, real) == state_file(sd2, real) and client_state(os.path.join(base, "no-folder"), real) == state_file(os.path.join(base, "no-folder"), real)
             assert not os.path.exists(os.path.join(base, "no-folder"))
-            write_state(odd, {"project": real, "port": port, "key": hub.key})  # a project that does not exist is never matched
+            write_state(odd, {"project": real, "port": port, "key": hub.key})  # a project that does not exist is never matched (P267)
             assert client_state(sd2, os.path.join(base, "gone")) == state_file(sd2, os.path.join(base, "gone"))
-            write_state(state_file(sd2, real), {"project": canon(real), "port": 1, "key": "own"})  # the canonical file wins when it exists
+            write_state(state_file(sd2, real), {"project": canon(real), "port": 1, "key": "own"})  # the canonical file wins when it exists (P267)
             assert client_state(sd2, link) == state_file(sd2, real) and client_state(sd2, link) != odd
         finally:
             srv.shutdown()
             srv.server_close()
-        # (e) serve under the second spelling finds the lock held and starts no second hub
+        # (e) serve under the second spelling finds the lock held and starts no second hub (P267)
         sd3 = os.path.join(base, "state3")
         os.makedirs(sd3)
         held = start_lock(state_file(sd3, real)[:-len(".json")] + ".lock")
@@ -5622,7 +5699,7 @@ def canon_selftest(tmp):
             os.environ.pop("TEAM_HUB_START", None)
             held.close()
         assert sorted(n for n in os.listdir(sd3) if n.endswith(".json")) == [os.path.basename(state_file(sd3, real))], os.listdir(sd3)
-        # the three reasons, and what each client command prints
+        # the three reasons, and what each client command prints (P267)
         sd4 = os.path.join(base, "state4")
         os.makedirs(sd4)
         assert client_hub(sd4, real) == (None, "nostate")
@@ -5655,14 +5732,14 @@ def canon_selftest(tmp):
         assert client_hub(sd4, real) == (None, "refused")
         assert len(set(HUB_WHY.values())) == 3 and "sandboxed" in HUB_WHY["down"] and not re.search(r"\d|[\\/]", HUB_WHY["nostate"] + HUB_WHY["refused"])
         sd5 = os.path.join(base, "state5")
-        for why, st4 in (("nostate", sd5), ("refused", sd4)):  # "down" waits out the OS's own refusal delay: checked above through client_hub
+        for why, st4 in (("nostate", sd5), ("refused", sd4)):  # "down" waits out the OS's own refusal delay: checked above through client_hub (P267)
             line = HUB_WHY[why]
             assert withdraw_hub("s", "h", real, st4) == (1, "NOT withdrawn: Team Hub is not running\n" + line), why
             assert preview_hub("n", "http://localhost:1/", "s", "h", real, st4) == (1, "NOT published: Team Hub is not running\n" + line), why
             assert ask_hub("hello", "s", "h", real, st4) == (1, "NOT queued: Team Hub is not running. Ask the question here.\n" + line), why
             assert note_hub("1", "hello", "s", "h", real, st4) == (1, "Team Hub not running: update not posted\n" + line), why
         ls.close()
-        # (5b) a hub busy for 3 s is found by the second check; one that never answers ends down within the bound
+        # (5b) a hub busy for 3 s is found by the second check; one that never answers ends down within the bound (P267)
         seen = []
 
         class Slow(http.server.BaseHTTPRequestHandler):
@@ -5698,7 +5775,37 @@ def canon_selftest(tmp):
         t0 = time.monotonic()
         assert client_hub(sd6, real) == (None, "down") and time.monotonic() - t0 < 9.5, "a hub that never answers is bounded"
         mute.close()
-        # (5c) the hub's own log line for a session it turns away: the reason category and counts only, once a minute per reason
+        # (B2) a listener that sends one byte a second, for ever: the first check has 2 s in all, so the whole client check ends in about 8 s (P267)
+        trick, stop = socket.socket(), threading.Event()
+        trick.bind(("127.0.0.1", 0))
+        trick.listen(8)
+
+        def drip(c):
+            try:
+                c.recv(4096)
+                c.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 100000\r\n\r\n")
+                while not stop.is_set():
+                    c.sendall(b" ")
+                    time.sleep(1)
+            except OSError:
+                pass
+            c.close()
+
+        def accept():
+            while not stop.is_set():
+                try:
+                    threading.Thread(target=drip, args=(trick.accept()[0],), daemon=True).start()
+                except OSError:
+                    return
+        threading.Thread(target=accept, daemon=True).start()
+        write_state(state_file(sd6, real), {"project": canon(real), "port": trick.getsockname()[1], "key": "slowkey"})
+        t0 = time.monotonic()
+        got = client_hub(sd6, real)
+        took = time.monotonic() - t0
+        stop.set()
+        trick.close()
+        assert got == (None, "down") and took < 9, ("a trickling listener held the client check for %.1f s" % took, got)
+        # (5c) the hub's own log line for a session it turns away: the reason category and counts only, once a minute per reason (P267)
         pj = os.path.join(base, "bproj")
         os.makedirs(os.path.join(pj, ".handoff"))
         h1, h2, h3 = ("local_%08x-0000-0000-0000-%012x" % (n, n) for n in (1, 2, 3))
@@ -5710,7 +5817,7 @@ def canon_selftest(tmp):
         os.makedirs(bsd)
         bh.log_dir = bsd
         entry = lambda **k: dict({"kind": "interactive", "sessionId": sid, "cwd": pj}, **k)
-        logf, text = os.path.abspath(bsd) + "-ensure.log", lambda: open(logf, encoding="utf-8").read() if os.path.exists(logf) else ""
+        logf, text = os.path.abspath(bsd) + "-bound.log", lambda: open(logf, encoding="utf-8").read() if os.path.exists(logf) else ""
         cases = [(h3, [entry()], "no row for this host"), (h2, [entry()], "host matches 2 rows"),
                  (h1, [entry(sessionId="other")], "session not in the live list (1 live)"),
                  (h1, [entry(kind="background")], "listed but kind is not interactive"),
@@ -5724,7 +5831,8 @@ def canon_selftest(tmp):
             before = text()
             assert bh.bound(sid, host) is None and text() == before, "the same reason twice in a minute is logged once: " + said
         assert sid not in text() and h1 not in text() and pj not in text(), "ids and paths stay out of the log"
-        for k in bh.refused_at:  # a minute later the same reason is logged again
+        assert not os.path.exists(os.path.abspath(bsd) + "-ensure.log"), "a refusal line went into the ensure log"  # (P267)
+        for k in bh.refused_at:  # a minute later the same reason is logged again (P267)
             bh.refused_at[k] -= 61
         live[:] = [entry(), entry()]
         before = text()
@@ -5733,7 +5841,7 @@ def canon_selftest(tmp):
         before = text()
         got = bh.bound(sid, h1)
         assert got and got[0] == "a" and got[1] == {sid} and text() == before, "a session that is let in logs nothing"
-        bh.log_dir = None  # a Hub that was not given the state folder logs nothing
+        bh.log_dir = None  # a Hub that was not given the state folder logs nothing (P267)
         live[:] = []
         assert bh.bound(sid, h1) is None
     finally:
@@ -9173,10 +9281,10 @@ def address_selftest(hub, port, req, proj, tmp):
         dead_port = dead.getsockname()[1]
         dead.close()
         none = os.path.join(tmp, "address-none")
-        assert run(sd=none) == (4, ["hub not running: start it with hub.py ensure"]) and not os.path.exists(none)
-        for st in ({"port": dead_port, "key": hub.key}, {"port": port, "key": "wrong"}):
+        assert run(sd=none) == (4, ["hub not running: start it with hub.py ensure", HUB_WHY["nostate"]]) and not os.path.exists(none)  # (P267)
+        for st, why in (({"port": dead_port, "key": hub.key}, "down"), ({"port": port, "key": "wrong"}, "refused")):
             write_state(path, dict(st, project=norm(proj)))
-            assert run() == (4, ["hub not running: start it with hub.py ensure"]), st
+            assert run() == (4, ["hub not running: start it with hub.py ensure", HUB_WHY[why]]), st  # (P267)
         write_state(path, {"project": norm(proj), "port": port, "key": hub.key, "pid": 4242})
         assert not seen["kill"] and not seen["pop"], "address without --restart stopped or started something"
         # (P261) --restart: this project's recorded hub is stopped once, one is started, the waiting-messages line comes first
