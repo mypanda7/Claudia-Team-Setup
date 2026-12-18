@@ -1624,7 +1624,9 @@ def stored_ext(kind, name, data):
 
 
 def chmod_nolink(path, mode=0o600):
-    """(P266) chmod that never follows a link: where the platform cannot, a link is skipped."""
+    """(P266) chmod that skips a link it can see, and where os.chmod takes follow_symlinks=False never follows one. Where it
+    does not (Python 3.12 on Windows) the link check and the chmod are two steps, so a link planted between them is followed:
+    a best effort; the lstat guard before the open is the protection."""
     if os.chmod in os.supports_follow_symlinks:
         os.chmod(path, mode, follow_symlinks=False)
     elif not os.path.islink(path):
@@ -1870,14 +1872,19 @@ class DbConn(sqlite3.Connection):
 
 
 class DbLink(Exception):
-    """(P266) A link where the database, its -wal, -shm or backup, or a leftover backup copy, should be a plain file: never followed."""
+    """(P266) A link, socket, FIFO or device where the database, its -wal, -shm or backup, or a leftover backup copy, should be a
+    plain file: never followed or opened. Its one argument is the word logged at the open: `link` or `special`."""
 
 
-def is_link(path):
+def no_odd_file(path):
     try:
-        return stat.S_ISLNK(os.lstat(path).st_mode)
+        mode = os.lstat(path).st_mode
     except OSError:
-        return False
+        return
+    if stat.S_ISLNK(mode):
+        raise DbLink("link")
+    if stat.S_ISSOCK(mode) or stat.S_ISFIFO(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode):  # (P266) opening one could hang the hub
+        raise DbLink("special")
 
 
 class Db:
@@ -1885,9 +1892,12 @@ class Db:
     written so far (`backup.at` at every backup, `imported.<store>` after damage), no chat data yet.
     One connection and one lock per hub run; every statement is parameterised. After the open no sqlite3 error escapes `write`,
     `read` or `backup`; `write` re-raises what `fn` itself raises (after the rollback) and `read` raises OverflowError for an
-    integer argument above 64 bits. No log line carries a path, a statement or a value: only `db <step> failed: <ExceptionType>`.
+    integer argument above 64 bits. No log line carries a path, a statement or a value: only `db <step> failed: <ExceptionType>`, or at the open
+    (`db open failed: <word>`) one of the words `link`, `special` or `project` in place of the type.
     A db of None must never become an empty chat plus wipe() once the JSON files are deleted (P266, for P2).
-    `restored` is True when the file came from its backup or is new after damage: the remembered browsers are then dropped (Security M1, P4)."""
+    `restored` is True when the file came from its backup or is new after damage: the remembered browsers are then dropped (Security M1, P4).
+    A restore also writes the meta row `restored.pending` in the same open, and `restored` is True at every open while it exists;
+    `restored_done()` deletes it, once the hold has been applied."""
 
     def __init__(self, path, log=None):
         self.path, self.bak, self.lock, self.conn, self.restored = path, path + ".bak", threading.Lock(), None, False
@@ -1900,16 +1910,14 @@ class Db:
 
     def _nolink(self):
         for suf in ("", "-wal", "-shm", ".bak"):
-            if is_link(self.path + suf):
-                raise DbLink(suf)
+            no_odd_file(self.path + suf)
 
     def _open(self):
         folder, base = os.path.split(self.path)
         self._nolink()
         for n in os.listdir(folder or "."):  # (P266) a backup cut off half way holds every message too
             if n.startswith(base + ".bak.") and n.endswith(".tmp"):
-                if is_link(os.path.join(folder, n)):
-                    raise DbLink(n)
+                no_odd_file(os.path.join(folder, n))
                 remove_copy(os.path.join(folder, n))
         # (P266) a 0-byte file beside a backup is damage, not a new database (a crash can leave one): set aside, restored
         zero = os.path.isfile(self.bak) and os.path.isfile(self.path) and os.path.getsize(self.path) == 0
@@ -1920,6 +1928,10 @@ class Db:
         if zero or not self._connect():
             self._recover()
         self._schema()
+        if self.restored:  # (P266) marked in the file before the backup, so a crash from here on still holds at the next start
+            self._tx(lambda c: c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("restored.pending", "1")))
+        else:
+            self.restored = bool(self.conn.execute("SELECT 1 FROM meta WHERE k = ?", ("restored.pending",)).fetchall())
         self.backup()
         self._private()
 
@@ -2068,6 +2080,11 @@ class Db:
             pass
         return self.backup()
 
+    def restored_done(self):
+        """(P266) Deletes the `restored.pending` row: True when it committed. The hold step of a later piece (P4) calls it after it
+        applied the hold; nothing calls it yet."""
+        return self.write(lambda c: c.execute("DELETE FROM meta WHERE k = ?", ("restored.pending",)))
+
     def close(self):  # (P266) after the stores' last flush
         with self.lock:
             self._shut()
@@ -2080,7 +2097,8 @@ def db_file(state_dir, project):
 
 def open_db(chat, state_dir, project):
     """(P266) The hub's one database, set on the chat store; the hub that lost the lock or the port never calls this. A failure
-    to open (disk, permission) logs `db open failed: <ExceptionType>` and leaves chat.db None: the JSON files go on as before.
+    to open (disk, permission) logs `db open failed: <ExceptionType>` (or, for a
+    link, a socket, FIFO or device, or a state folder inside the project, the word `link`, `special` or `project`) and leaves chat.db None: the JSON files go on as before.
     A file restored from its backup (or new after damage) may lack the last day's messages, so this start keeps the attachment copies."""
     def log(why):
         try:
@@ -2096,7 +2114,7 @@ def open_db(chat, state_dir, project):
         chat.db = Db(db_file(state_dir, project), log)
     except Exception as e:
         chat.db = None
-        log("open failed: " + ("link" if isinstance(e, DbLink) else type(e).__name__))  # (P266)
+        log("open failed: " + (e.args[0] if isinstance(e, DbLink) else type(e).__name__))  # (P266)
         return
     if chat.db.restored:
         chat.hist_note, chat.hist_hold = "aside", True
@@ -6726,12 +6744,53 @@ def db_selftest(tmp):
     finally:
         os.lstat = real_lstat
     assert chat5.db is None and lines(os.path.abspath(sd5) + "-ensure.log") == ["db open failed: link"] and not os.path.exists(want), "open_db did not refuse a link"
+    # (P266) a socket, FIFO or device at those names is refused the same way, before any open (faked: this PC has no FIFO)
+    for mode in (stat.S_IFIFO, stat.S_IFSOCK, stat.S_IFCHR, stat.S_IFBLK):
+        for hit in ("", "-wal", "-shm", ".bak", ".bak.cafe.tmp"):
+            os.lstat = lambda p, *a, hit=hit, mode=mode, **k: os.stat_result((mode | 0o600,) + (0,) * 9) if str(p) == lk + hit else real_lstat(p, *a, **k)
+            try:
+                try:
+                    Db(lk, say).close()
+                    got = "opened"
+                except DbLink as e:
+                    got = e.args[0]
+            finally:
+                os.lstat = real_lstat
+            assert got == "special", "a special file (%o) at '%s' was not refused: %s" % (mode, hit, got)
+    assert os.path.isfile(lk + ".bak.cafe.tmp") and not [n for n in os.listdir(os.path.dirname(lk)) if ".bad-" in n]
+    sd7 = os.path.join(base, "state7")
+    os.makedirs(sd7)
+    want = db_file(sd7, pj)
+    os.lstat = lambda p, *a, **k: os.stat_result((stat.S_IFIFO | 0o600,) + (0,) * 9) if str(p) == want else real_lstat(p, *a, **k)
+    try:
+        chat7 = ChatStore()
+        open_db(chat7, sd7, pj)
+    finally:
+        os.lstat = real_lstat
+    assert chat7.db is None and lines(os.path.abspath(sd7) + "-ensure.log") == ["db open failed: special"] and not os.path.exists(want), "open_db did not refuse a FIFO"
     # (P266) a state folder inside the project never holds the database
     sd6 = os.path.join(pj, "state6")
     os.makedirs(sd6)
     chat6 = ChatStore()
     open_db(chat6, sd6, pj)
     assert chat6.db is None and lines(os.path.abspath(sd6) + "-ensure.log") == ["db open failed: project"] and not os.listdir(sd6), "a database was made inside the project"
+    # (P266) a restore stays marked in the file until restored_done: a crash before the hold was applied still holds at the next start
+    rp = os.path.join(base, "pend", "p.db")
+    os.makedirs(os.path.dirname(rp))
+    Db(rp, say).close()
+    for suf in ("-wal", "-shm", ""):
+        if os.path.exists(rp + suf):
+            os.remove(rp + suf)
+    db = Db(rp, say)
+    assert db.restored is True
+    db.close()
+    db = Db(rp, say)
+    assert db.restored is True and db.read("SELECT count(*) FROM meta WHERE k = 'restored.pending'") == [(1,)], "a restore was forgotten before its hold was applied"
+    assert db.restored_done() is True
+    db.close()
+    db = Db(rp, say)
+    assert db.restored is False and db.read("SELECT count(*) FROM meta WHERE k = 'restored.pending'") == [(0,)], "the restore mark stayed after restored_done"
+    db.close()
 
 
 def run_selftest():
