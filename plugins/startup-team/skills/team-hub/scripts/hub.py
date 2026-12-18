@@ -300,6 +300,7 @@ SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/ch
 OPEN_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows")
 OPEN_POSTS = ("/api/chat/send", "/api/chat/file", "/api/chat/read", "/api/chat/react", "/api/chat/media", "/api/chat/history")
 UNCONF_PER_MIN, UNCONF_QUEUE, UNCONF_FILES = 10, 10, 5  # its own caps, so it never uses up the owner's (row 624)
+UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F3) its share of the file folder and the history file
 # other routes are signed when X-Hub-Pair is sent
 SIGNED = ("/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
@@ -1737,7 +1738,7 @@ def parse_history(raw):
             if not (text(row, 64) and row and isinstance(conv, list)):
                 return None
             for e in conv:
-                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview")) and tid(e["id"])
+                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed")) and tid(e["id"])
                         and e["id"] not in ids and e["from"] in ("me", "them") and text(e["text"], MAXREPLY)
                         and isinstance(e["at"], str) and TIME_RE.fullmatch(e["at"]) and saved_epoch(e["at"]) is not None
                         and isinstance(e["files"], list) and len(e["files"]) <= ATTACH_PER_MSG
@@ -1747,6 +1748,7 @@ def parse_history(raw):
                 if not (("quote" not in e or e["from"] == "me" and text(e["quote"], QUOTE_MAX) and "\n" not in e["quote"])
                         and ("ask" not in e or e["from"] == "them" and tid(e["ask"]))
                         and ("reaction" not in e or e["from"] == "them" and e["reaction"] in REACTIONS)
+                        and ("unconfirmed" not in e or e["from"] == "me" and e["unconfirmed"] is True)
                         and ("who" not in e or e["from"] == "them" and text(e["who"], 60))
                         and ("key" not in e or e["from"] == "them" and text(e["key"], 64))
                         and ("preview" not in e or e["from"] == "them" and shape(e["preview"], ("name", "url", "v"))
@@ -2189,6 +2191,7 @@ class ChatStore:
         self.told = {}  # memory only: (row, message id) of a notice -> (when a listener was last told of it, how often) (P272)
         self.presses = set()  # ids of Push button messages: a press is not typed, and a late one is stale
         self.usent, self.uadded = collections.deque(), collections.deque()  # unconfirmed sends and uploads, the last minute
+        self.ursent, self.urhour = collections.deque(), collections.deque()  # (row 624 F2) unconfirmed room sends, their own count
         # the waiting file: set by restore() alone, so only the hub that holds the port reads or writes it
         self.keep, self.kept, self.closed, self.restore_failed = None, None, False, False
         # the history file: set by restore() alone. hist: row -> every message of it, oldest first, whole;
@@ -2309,7 +2312,7 @@ class ChatStore:
 
     def _kept_message(self, e):  # lock held. A finished message: its state is forced, whatever the file says
         m = {"id": e["id"], "from": e["from"], "text": e["text"], "at": e["at"], "state": "sent", "files": [], "kept": True}
-        for k in ("quote", "who", "key", "reaction", "preview"):
+        for k in ("quote", "who", "key", "reaction", "preview", "unconfirmed"):
             if k in e:
                 m[k] = e[k]
         if "ask" in e:
@@ -2321,7 +2324,7 @@ class ChatStore:
             m["lostFile"] = True
         self.hpaths[m["id"]] = [c[0] for _, c in good]
         for shown, (_, c) in zip(m["files"], good):
-            self.files[secrets.token_hex(16)] = dict(shown, path=c[0], at=self.clock(), pair=None, msg=m)
+            self.files[secrets.token_hex(16)] = dict(shown, path=c[0], at=self.clock(), pair=None, msg=m, unconfirmed="unconfirmed" in m)
         return m
 
     def _paths(self, mid):  # lock held
@@ -2350,7 +2353,13 @@ class ChatStore:
                 rows[row] = [dict({"id": m["id"], "from": m["from"], "text": m["text"], "at": m["at"],
                                    "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], self._paths(m["id"]))
                                              if os.path.isfile(p)]},
-                                  **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview") if m.get(k)}) for m in conv if "via" not in m]
+                                  **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed") if m.get(k)}) for m in conv if "via" not in m]
+            # (row 624 F3) past its share the oldest unconfirmed ones stay out of the file, so they never fill it for the owner
+            left = UNCONF_HIST_MAX
+            for e in reversed(sorted((e for c in rows.values() for e in c if "unconfirmed" in e), key=lambda e: e["at"])):
+                left -= len(json.dumps(e, ensure_ascii=False).encode("utf-8"))
+                if left < 0:
+                    rows = {r: [x for x in c if x is not e] for r, c in rows.items()}
             data = json.dumps({"v": 1, "rows": rows}, ensure_ascii=False).encode("utf-8")
             if len(data) > HIST_FILE_MAX:
                 self.hist_note = "full"  # nothing old is dropped: the page asks for a cleanup
@@ -2374,7 +2383,7 @@ class ChatStore:
                 if end is None:
                     return 422, {"error": "unknown_message"}
             part = conv[max(0, end - HIST_PAGE):end]
-            return 200, {"msgs": [dict(m, other=True) if m.get("pair") not in (None, me) else m for m in part if "via" not in m],
+            return 200, {"msgs": [dict(m, other=True) if m.get("unconfirmed") or m.get("pair") not in (None, me) else m for m in part if "via" not in m],
                          "more": end > HIST_PAGE}
 
     def clear_history(self):
@@ -2484,6 +2493,10 @@ class ChatStore:
             un = not self._confirmed(pair)
             if emoji == old:
                 return 200, {"msg": m}
+            # (row 624 F1) a window with no pairing never replaces or takes back a confirmed one's; after a restart every one counts as that
+            stranger, by = un and pair is None, m.get("rxun")
+            if stranger and old and not by:
+                return 403, {"error": "confirm"}
             if emoji:
                 if target not in valid_keys:
                     return 422, {"error": "unknown_row"}
@@ -2497,12 +2510,18 @@ class ChatStore:
                 m["reaction"] = emoji
             else:
                 del m["reaction"]
+            m.pop("rxun", None)
+            if emoji and un:
+                m["rxun"] = True
             self._hsave(True)
             if self.hist_note == "write_failed":
                 if old:
                     m["reaction"] = old
                 else:
                     m.pop("reaction", None)
+                m.pop("rxun", None)
+                if by:
+                    m["rxun"] = by
                 return 500, {"error": "save_failed"}
             (self.usent if un else self.sent).append(now)
             if emoji:
@@ -2519,7 +2538,8 @@ class ChatStore:
                 self.convs.setdefault(target, []).append(c)
                 self._trim(self.convs[target])
             else:  # a reaction the session has not taken yet is retracted, never told
-                for r, c in [(r, c) for r, cv in self.convs.items() for c in cv if c.get("of") is m and c.get("react") and c["state"] == "queued"]:
+                for r, c in [(r, c) for r, cv in self.convs.items() for c in cv if c.get("of") is m and c.get("react") and c["state"] == "queued"
+                             and (not stranger or c.get("unconfirmed"))]:
                     self._lose(c)
                     self.convs[r] = [x for x in self.convs[r] if x is not c]
                     self.via.pop(c["id"], None)
@@ -2755,6 +2775,8 @@ class ChatStore:
             added = self.uadded if un else self.added
             if self._busy(added, UNCONF_FILES if un else ATTACH_PER_MIN, now):
                 return 429, {"error": "too_many"}
+            if un and sum(f["size"] for f in self.files.values() if f.get("unconfirmed")) + len(data) > UNCONF_FOLDER_MAX:
+                return 507, {"error": "full"}  # (row 624 F3)
             if not self._room(len(data)):
                 return 507, {"error": "full"}
             folder = self._folder()  # checked first: nothing is created behind a link or in the project
@@ -2772,7 +2794,7 @@ class ChatStore:
                 raise
             added.append(now)
             fid = secrets.token_hex(16)
-            self.files[fid] = {"path": path, "name": shown, "kind": kind, "size": len(data), "at": now, "pair": pair, "msg": None}
+            self.files[fid] = {"path": path, "name": shown, "kind": kind, "size": len(data), "at": now, "pair": pair, "msg": None, "unconfirmed": un}
             return 200, {"file": fid}
 
     def _room(self, size):  # lock held. True when the folder takes size more bytes
@@ -3321,7 +3343,7 @@ class ChatStore:
         with self.lock:
             self._expire()
             unread = {row: self._unread(row, conv) for row, conv in self.convs.items()}
-            convs = {k: [dict(m, other=True) if m.get("pair") not in (None, me) else m for m in v if "via" not in m]
+            convs = {k: [dict(m, other=True) if m.get("unconfirmed") or m.get("pair") not in (None, me) else m for m in v if "via" not in m]
                      for k, v in self.convs.items()}
             doc = {"convs": convs, "pairings": self._pairings(me),
                    "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state(),
@@ -3418,16 +3440,17 @@ class ChatStore:
             now = self.clock()
             sent = self.usent if un else self.sent
             over = self._busy(sent, UNCONF_PER_MIN if un else CHAT_PER_MIN, now)
-            while self.rsent and now - self.rsent[0] >= 60:
-                self.rsent.popleft()
-            while self.rhour and now - self.rhour[0] >= 3600:
-                self.rhour.popleft()
-            if over or members and not un and (len(self.rsent) >= ROOM_PER_MIN or len(self.rhour) >= ROOM_PER_HOUR):
+            rsent, rhour = (self.ursent, self.urhour) if un else (self.rsent, self.rhour)
+            while rsent and now - rsent[0] >= 60:
+                rsent.popleft()
+            while rhour and now - rhour[0] >= 3600:
+                rhour.popleft()
+            if over or members and (len(rsent) >= ROOM_PER_MIN or len(rhour) >= ROOM_PER_HOUR):
                 return 429, {"error": "too_many"}  # a room send counts once in the 30 a minute too
             sent.append(now)
-            if members and not un:
-                self.rsent.append(now)
-                self.rhour.append(now)
+            if members:
+                rsent.append(now)
+                rhour.append(now)
             m = {"id": secrets.token_hex(8), "from": "me", "text": t, "at": utc(), "state": "sent" if members else "queued",
                  "files": [{k: f[k] for k in ("name", "kind", "size")} for f in held]}
             if un:
@@ -10131,6 +10154,54 @@ def row624_selftest(hub, port, req, proj, tmp):
         room = chat.send("entire", "all", rows)[1]["msg"]
         copies = [c for conv in chat.convs.values() for c in conv if c.get("of") is room]
         assert copies and all(c["unconfirmed"] for c in copies)
+
+        # F1: the owner's reaction is not a stranger's to take back or change, and its copy still waits
+        chat.usent.clear()
+        chat.convs["designer"].append({"id": "f1f1", "from": "them", "text": "ok?", "at": utc(), "state": "sent", "files": []})
+        assert chat.react("designer", "f1f1", "👍", rows, owner)[0] == 200
+        for emoji in ("", "❤️"):
+            assert chat.react("designer", "f1f1", emoji, rows) == (403, {"error": "confirm"}), emoji
+        said = chat._find("designer", "f1f1")
+        assert said["reaction"] == "👍" and [c for c in chat.convs["designer"] if c.get("of") is said and c["state"] == "queued"]
+        assert chat.react("designer", "f1f1", "", rows, owner)[0] == 200 and chat.react("designer", "f1f1", "❤️", rows)[0] == 200
+        assert chat.react("designer", "f1f1", "", rows)[0] == 200  # its own it may take back
+
+        # F2: unconfirmed room sends have the owner's room caps, counted apart
+        codes = []
+        for n in range(ROOM_PER_HOUR + 1):
+            now[0] += 16  # four a minute, so the hour's cap is the one met
+            codes.append(chat.send("entire", "r%d" % n, rows)[0])
+            for conv in chat.convs.values():
+                conv[:] = [m for m in conv if m["state"] != "queued"]  # keeps the queue cap out of it
+        assert codes[-1] == 429 and codes.count(200) >= ROOM_PER_HOUR - 1, codes
+        assert chat.send("entire", "the owner's", rows, owner)[0] == 200
+
+        # F3 and F4: its own share of the folder and the history file; the mark survives a reload
+        hpath = os.path.join(tmp, "row624-history.json")
+        with chat.lock:
+            chat.hist_path, chat.hist = hpath, {}
+        chat.folder = os.path.join(sd, "files")
+        chat.files["f3"] = {"path": "", "name": "x", "kind": "file", "size": UNCONF_FOLDER_MAX, "at": now[0], "pair": None, "msg": None, "unconfirmed": True}
+        assert chat.add_file("file", "a.txt", b"hi", None) == (507, {"error": "full"})
+        got = chat.add_file("file", "a.txt", b"hi", owner)
+        assert got[0] == 200, got
+        del chat.files["f3"]
+        big = lambda n, un: dict({"id": "%016x" % n, "from": "me", "text": "x" * 7000, "at": "2026-01-01T00:%02d:%02dZ" % divmod(n, 60),
+                                  "state": "sent", "files": []}, **({"unconfirmed": True} if un else {}))
+        with chat.lock:
+            chat.hist = {"developer": [big(0, False)] + [big(n, True) for n in range(1, 200)]}
+            chat._hsave(True)
+        kept = parse_history(open(hpath, "rb").read())["developer"]
+        assert kept[0]["id"] == big(0, False)["id"] and kept[-1]["unconfirmed"] is True and len(kept) < 200
+        assert os.path.getsize(hpath) < UNCONF_HIST_MAX + 20000 and kept[-1]["id"] == big(199, True)["id"]
+        with chat.lock:
+            back = chat._kept_message(kept[-1])
+            chat.convs["developer"], chat.hist = [back], {"developer": [back]}
+        assert chat.view(owner)[1]["convs"]["developer"][0]["other"] is True
+        assert chat.history("developer", None, owner)[1]["msgs"][0]["other"] is True
+        assert parse_history(json.dumps({"v": 1, "rows": {"developer": [dict(kept[-1], unconfirmed=1)]}}).encode()) is None
+        with chat.lock:
+            chat.hist_path = None
     finally:
         ChatStore._confirmed = stand_in
 
