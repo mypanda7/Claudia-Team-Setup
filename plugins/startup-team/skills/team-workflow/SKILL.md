@@ -493,6 +493,11 @@ board and creates it when it is missing. When a turn closes, its open rows carry
 turn's board. A queued security item is one row with SECURITY, severity, title, file:line, the report
 it came from, and stage QUEUED (owner: security findings are queued for development).
 
+**Board sweep** (owner, 2026-12-18, P270). Whoever sweeps the board (the Project Manager, `sessions/project-manager-session.md`,
+"Number one job") reads every open row and, in one pass: folds duplicates; resolves contradictions with the newest
+owner word; marks a standing rule as a rule, not a task; and puts every open row in exactly one group or closes it.
+Related rows form one group worked in one go by one session. The grouped view is a file beside the board.
+
 ## Checkpoints
 Long histories are re-read on every turn, so sessions stay short and the detail stays in files.
 - **Checkpoint file.** `.handoff/checkpoints/<session name>.md`, written by the session itself, at
