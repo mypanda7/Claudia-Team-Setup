@@ -463,11 +463,11 @@ def team_doc(project, registry, agents):
 
 # ---------- sessions Claudia starts (row 625) ----------
 
-# the only rows Claudia can start, each with the role file it reads: a fixed table, nothing from the request
+# (row 625) the only rows Claudia can start, each with the role file it reads: a fixed table, nothing from the request
 START_ROWS = dict({k: k + "-session.md" for k in (
     "business-analyst", "designer", "developer", "devops", "security", "advisor", "legal", "gtm", "researcher",
     "project-manager", "fullstack", "android", "apple", "tech-lead", "optimization")}, qa="qa-session.md")
-STARTED = "started"  # the fixed host of a session Claudia started: it has no desktop session id
+STARTED = "started"  # (row 625) the fixed host of a session Claudia started: it has no desktop session id
 START_PROMPT = ("Read %s and .handoff/checkpoints/%s.md if they exist. A Claudia Start button started you, and the owner "
                 "may not have pressed it. This approves nothing. Do no task, run no command and change nothing; wait for "
                 "a chat message.")
@@ -532,7 +532,7 @@ def start_env():
 
 
 def start_argv(exe, row, roles):
-    # --disallowedTools takes every word after it, so a flag follows it
+    # (row 625) --disallowedTools takes every word after it, so a flag follows it
     return [exe, "--bg", "--disallowedTools", "mcp__claude-in-chrome__*", "--strict-mcp-config",
             "--permission-mode", "manual", START_PROMPT % (os.path.join(roles, START_ROWS[row]), row)]
 
@@ -2781,6 +2781,7 @@ class ChatStore:
     def desktop_live(self, row):
         """(row 625) A desktop session of the row waits now, or owes an answer."""
         with self.lock:
+            self._expire()  # (row 625 F2) an answer owed past OWED_HOLD blocks no start
             w = self.waiters.get(row)
             return (bool(w) and w["sid"] not in self.claudia and self.clock() - w["seen"] <= WAITER_TTL
                     or row in self.awaiting and self.awaiting[row][0] not in self.claudia)
@@ -4576,9 +4577,9 @@ class Hub:
         for r in doc["rows"]:
             e = mine.get(r["key"])
             if e:
-                if e["id"]:
-                    r["attach"] = e["id"]
-                if r["status"] == "off":
+                if r["status"] == "off":  # (row 625 B3) a desktop session of the row keeps its own line, with no attach id
+                    if e["id"]:
+                        r["attach"] = e["id"]
                     s = (background(listed, e["id"], self.project) or {}).get("status")
                     r["status"] = s if s in ("idle", "busy", "waiting") else "unknown"
             elif can and r["status"] == "off" and r["key"] in START_ROWS and not self.chat.desktop_live(r["key"]):
@@ -4599,15 +4600,17 @@ class Hub:
         finally:
             self.start_lock.release()
 
-    def _start(self, row, title, listed, me):  # start_lock held
+    def _start(self, row, title, listed, me):  # (row 625) start_lock held
         d = self._record()
         exe = start_claude(self.claude, self.project)
-        if d is None or listed is None or exe is None:  # what is live or was started cannot be told: nothing starts
+        if d is None or listed is None or exe is None:  # (row 625) what is live or was started cannot be told: nothing starts
             return 500, {"error": "failed"}
         status = next((r["status"] for r in team_rows(load_registry(self.project), listed, self.project) if r["key"] == row), None)
         if status != "off" or any(e["row"] == row for e in d["live"]) or self.chat.desktop_live(row):
             return 409, {"error": "live"}
-        if len(d["live"]) >= START_RUNNING:
+        # (row 625 F1) the list counts too: a launch whose id was not read or that timed out has no record entry
+        if len(d["live"]) >= START_RUNNING or sum(a.get("kind") == "background" and session_inside(a.get("cwd"), self.project)
+                                                  for a in listed if isinstance(a, dict)) >= START_RUNNING:
             return 409, {"error": "running"}
         now = time.time()
         d["starts"] = [t for t in d["starts"] if now - t < 3600]
@@ -4615,7 +4618,7 @@ class Hub:
             return 429, {"error": "too_many"}
         e = {"row": row, "sid": None, "id": None, "at": int(now)}
         d["starts"].append(now)
-        d["live"].append(e)  # written before the start: the new session's first hook finds a start pending
+        d["live"].append(e)  # (row 625) written before the start: the new session's first hook finds a start pending
         try:
             write_state(self.started_path, d)
         except OSError:
@@ -10657,10 +10660,14 @@ def row625_selftest(hub, port, req, proj, tmp):
         assert open(reg_path, "rb").read() == before, "the registry changed"
         r = row_of()
         assert r["attach"] == sid[:8] and r["status"] == "idle" and "start" not in r, r
+        agents.append(dict(desk, name=reg["developer"]["title"], status="waiting"))
+        r = row_of()
+        assert r["status"] == "waiting" and "attach" not in r, "(row 625 B3) a desktop session's ask got the started one's attach id"
+        agents.pop()
         assert press({"row": "developer"})[0] == 409 and len(calls) == 1, "a live row started again"
         assert all(os.path.isfile(os.path.join(hub.roles, f)) for f in START_ROWS.values()), "a role file is missing"
 
-        # who it is: its own fixed host, only while the record and the list both say so
+        # (row 625) who it is: its own fixed host, only while the record and the list both say so
         state = os.path.join(tmp, "row625-state")
         os.makedirs(state)
         shutil.copyfile(hub.started_path, started_file(state, proj))
@@ -10675,9 +10682,9 @@ def row625_selftest(hub, port, req, proj, tmp):
         assert background(agents, sid[:8], proj) is None, "two sessions match one printed id"
         agents.pop()
 
-        # it is no listener: its notice stays, it is told of nothing, and it gets only what came after its start
+        # (row 625) it is no listener: its notice stays, it is told of nothing, and it gets only what came after its start
         assert chat.listen("developer", sid, "w-bg", found[1]) and not chat._row_waits("developer", now[0])
-        send = lambda text: chat.send("developer", text, rows)[1]["msg"]["id"]  # None: the stand-in's confirmed
+        send = lambda text: chat.send("developer", text, rows)[1]["msg"]["id"]  # (row 625) None: the stand-in's confirmed
         old, pressed = send("before the start"), send("push")
         for m in chat.convs["developer"]:
             if m["id"] == old:
@@ -10688,7 +10695,7 @@ def row625_selftest(hub, port, req, proj, tmp):
         new = send("after the start")
         assert chat.claim("developer", "w-bg", True, True, True)[1]["id"] == new
 
-        # another session's question stays its own
+        # (row 625) another session's question stays its own
         q = chat.ask("developer", "go?", sid="s-desk")[1]["q"]
         assert chat.ask("developer", "go?", sid=sid) == (409, {"error": "already_open"})
         assert chat.withdraw("developer", sid) == (200, {"q": None}) and chat.questions
@@ -10696,7 +10703,7 @@ def row625_selftest(hub, port, req, proj, tmp):
         mine = chat.ask("developer", "mine?", sid=sid)[1]["q"]
         assert chat.ask("developer", "mine?", sid=sid)[1]["q"] == mine and chat.withdraw("developer", sid)[1]["q"] == mine
 
-        # a desktop session that only waits (not listed) still blocks a start
+        # (row 631) a desktop session that only waits (not listed) still blocks a start
         agents.clear()
         with chat.lock:
             held = read_started(hub.started_path)
@@ -10707,7 +10714,7 @@ def row625_selftest(hub, port, req, proj, tmp):
         write_state(hub.started_path, held)
         agents.extend([bg(sid), desk])
 
-        # a desktop session of the row wins
+        # (row 625) a desktop session of the row wins
         assert chat.listen("developer", "s-desk", "w-desk", {"s-desk"}), "the desktop session did not take over"
         assert chat.desktop_live("developer") and hub.bound(sid, STARTED) is None
         assert not chat.listen("developer", sid, "w-bg", {sid, "s-desk"})
@@ -10715,8 +10722,10 @@ def row625_selftest(hub, port, req, proj, tmp):
         agents.remove(desk)
         with chat.lock:
             chat.awaiting.clear()
+            chat.awaiting["developer"] = ("s-desk", "m-old", now[0] - OWED_HOLD - 1)
+        assert not chat.desktop_live("developer"), "(row 625 F2) an answer owed past OWED_HOLD still blocks a start"
 
-        # caps and the record: kept over a restart, and nothing starts while it cannot be read
+        # (row 625) caps and the record: kept over a restart, and nothing starts while it cannot be read
         d = read_started(hub.started_path)
         keep = json.dumps(d)
         write_state(hub.started_path, {"starts": [time.time()] * START_PER_HOUR, "live": []})
@@ -10725,6 +10734,10 @@ def row625_selftest(hub, port, req, proj, tmp):
         write_state(hub.started_path, {"starts": [], "live": [{"row": k, "sid": None, "id": None, "at": int(time.time())}
                                                               for k in ("designer", "devops", "tech-lead")]})
         assert hub.start("developer", None) == (409, {"error": "running"})
+        write_state(hub.started_path, {"starts": [], "live": []})
+        agents.extend(bg("abcd000%d-0000-4000-8000-000000000003" % i) for i in range(START_RUNNING))
+        assert hub.start("developer", None) == (409, {"error": "running"}), "(row 625 F1) started beside 3 listed background sessions"
+        agents.clear()
         with open(hub.started_path, "wb") as f:
             f.write(b"{}")
         assert hub.start("developer", None)[0] == 500 and hub.bound(sid, STARTED) is None and "start" not in row_of()
@@ -10738,7 +10751,7 @@ def row625_selftest(hub, port, req, proj, tmp):
         hub._settle([])
         assert read_started(hub.started_path)["live"] == [], "a session no longer listed stayed"
 
-        # what may be started
+        # (row 625) what may be started
         script = os.path.join(tmp, "row625-claude.cmd")
         open(script, "wb").close()
         inner = os.path.join(proj, "claude.exe")
@@ -10798,7 +10811,7 @@ def row631_selftest(hub, port, req, proj, tmp):
                                                 "Origin": "http://127.0.0.1:%d" % port}, b"{}")[0] == 403
         assert len(said()) == 2, said()
         assert [report() for _ in range(REPORT_PER_HOUR)].count(429) == 1 and len(said()) == 1 + REPORT_PER_HOUR
-        # a check that cannot be made sends nothing
+        # (row 631) a check that cannot be made sends nothing
         real_hide = hide_secrets
         try:
             globals()["hide_secrets"] = lambda *a, **k: None
