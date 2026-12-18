@@ -57,6 +57,7 @@ For each one:
 3. Write the `## Result` section of the record (P197) in the turn folder where the brief says, and reply to the sender with its
    path, the commit hash and the VERIFY results in at most 10 lines, or with `STATUS: BLOCKED` and
    the one question.
+   A record for a piece that changes a platform carries one `Parity:` line (P265): the other platforms the project ships and, for each, `same change in <commit or row>`, `sibling piece <row>` or `reason: <...>`; a piece with no platform change says `Parity: not applicable: <reason>` (P265).
 
 ## Your sub sessions
 | Title | Name | Platform (P153) |

@@ -148,6 +148,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   is a FAIL item.
 - A result line marked `TOUCHES OWNER ANSWER` with no owner answer to it on record is a FAIL item:
   name the line.
+- A piece that changes a platform whose `## Result` has no `Parity:` line, or an empty one, is a FAIL item; a stated reason is accepted, never judged (P265).
 - A result that warns shipping has a consequence (it bills someone, changes what users see,
   rewrites live data): list it under PENDING until the owner's 1/0 on it is on record.
 - A QA `UNCLEAR` that the builder closed is listed under PENDING (owner, 2026-12-09, P130) until the

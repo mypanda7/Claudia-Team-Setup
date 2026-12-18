@@ -129,6 +129,7 @@ style or the plan.
    QA also checks owner marks and tags in every setup test (owner, 2026-12-09, P129). In rule text and in
    code comments it lists each sentence or comment the change adds that has neither an owner mark nor a
    `(P<n>)` tag, and any builder wording inside an owner mark, and files each as a BUG (P129).
+   For a piece that changes a platform, QA checks the `Parity:` line of its `## Result`: a missing or empty one is a BUG, and a stated reason is accepted, never judged (P265).
 4. A case you could not run is NOT RUN with the reason. Never mark it passed from reading the code.
    Another role's test run, such as the Developer's, never counts for a case the brief names:
    run it yourself, or mark it NOT RUN and say why (owner, 2026-12-13, P186).

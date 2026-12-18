@@ -174,6 +174,7 @@ tool calls; the memory digest, trimmed to the lines the task's words touch.
   predicate per surface, says why they admit the same people, and its REVIEW runs a test whose
   caller is not an administrator.
 - A brief that touches an exemption, trial or free period lists what happens when it ENDS.
+- A piece that changes one platform (web, Android, iOS or any other platform the project ships) asks whether it exists on the other platforms the project ships; if not, the brief names a sibling piece for each missing platform or records the reason (a hold, store rules, no tool for it) (owner, 2026-12-18, P265: "make sure that all the platform that we have are aligned whenever we have an update in one platform.").
 - A claim you plan on ("cannot send", "is disabled", "already deleted", "this function decides")
   needs the query, registration line or deletion record that proves it. Without it, ask for it.
 - An answer that widens a recorded security or permission rule is the owner's call, never yours.
