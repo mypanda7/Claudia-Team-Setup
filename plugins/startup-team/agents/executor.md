@@ -132,6 +132,7 @@ DEVIATIONS: <anything done differently from the brief, plan or design brief, or 
             "TOUCHES OWNER ANSWER: "<the owner's words>" — <what was built instead and why>" if it
             changes something the owner said>
 NEIGHBOURING FINDINGS: <problems seen that the brief did not ask about, not fixed>
+Parity: <the other platforms the project ships and, for each, `same change in <commit or row>`, `sibling piece <row>` or `reason: <...>` | `not applicable: <reason>` for a piece with no platform change> (P265)
 AFTER MERGE: <what this needs when it ships: a migration, a restart, a config value, or "nothing">
 NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
 ```
