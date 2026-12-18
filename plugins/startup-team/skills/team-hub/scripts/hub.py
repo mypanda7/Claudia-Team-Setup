@@ -998,7 +998,7 @@ def board_doc(project):
             rows.append(dict(r, comments=[{k: v for k, v in c.items() if k not in ("note", "key")} for c in all_],
                              # shortcut: the page still reads `updates` (the notes alone); drop it when it reads `comments`
                              updates=[{k: c[k] for k in ("at", "who", "text", "i")} for c in all_ if c["note"]]))
-        drop_pushed(project, rows)  # on the copies, after the cache: a push changes no board file
+        drop_pushed(project, rows)  # on the copies, after the cache: a push changes no board file (P277)
         return dict(doc, rows=rows)
     except (OSError, UnicodeDecodeError):
         return bad
@@ -1495,11 +1495,12 @@ def git_saved(git, project, rel):
 
 
 PUSHED_ID = re.compile(r"\b[0-9a-f]{7,40}\b", re.I)
-_pushed_cache = {}  # (repo, origin/main tip, id) -> the id is in that tip; only git's own answer is kept
+OPEN_ITEM = re.compile(r"\b(?:waiting for|open|left):", re.I)
+_pushed_cache = {}  # (repo, origin/main tip, id) -> the id is in that tip, as git itself answered (P277)
 
 
 def team_repo(project):
-    """The `TEAM REPO CLONE:` the project's CLAUDE.md names, as team.py repos() finds it, or None."""
+    """The `TEAM REPO CLONE:` the project's CLAUDE.md names, as team.py repos() finds it, or None (P277)."""
     path = os.path.join(project, "CLAUDE.md")
     try:
         st = os.lstat(path)
@@ -1514,17 +1515,18 @@ def team_repo(project):
 
 
 def drop_pushed(project, rows):
-    """A "ready" row becomes "done" when its Stage (before " Was: ") names commits and every one is in origin/main of
-    the project or the team clone (row 638). Never fetches; any doubt, git failures too, and the row stays."""
+    """A "ready" row that is not held and has no open item becomes "done" when its Stage (before " Was: ") names commits
+    all in origin/main of the project or the team clone, and on any doubt, git failures too, it stays; never fetches (P277)."""
     git = tips = None
     for r in rows:
-        if r["col"] != "ready":
+        if r["col"] != "ready" or "held" in r["tags"]:
             continue
         parts = re.split(r" was: ", r["stage"], 1, re.I)
         ids = PUSHED_ID.findall(parts[0])
-        if not ids or (len(parts) == 1 and r["stage"].endswith("\u2026")):  # a cut cell may hide an unpushed id
+        cut = len(parts) == 1 and r["stage"].endswith("\u2026")  # a cut cell may hide an unpushed id or an open item (P277)
+        if not ids or cut or OPEN_ITEM.search(parts[0]):
             continue
-        if tips is None:  # no git call until a Ready row names a commit
+        if tips is None:  # no git call until a Ready row needs one (P277)
             git, tips = git_exe(project), []
             for repo in filter(None, (project, team_repo(project)) if git else ()):
                 code, tip = run_git(git, repo, ["rev-parse", "--verify", "-q", "refs/remotes/origin/main"], True)
@@ -1538,7 +1540,7 @@ def in_tip(git, repo, tip, sha):
     key = (repo, tip, sha)
     if key not in _pushed_cache:
         code = run_git(git, repo, ["merge-base", "--is-ancestor", sha, tip])[0]
-        if code is None:  # git did not run or ran too long: ask again next time
+        if code is None:  # git did not run or ran too long, so ask again next time (P277)
             return False
         _pushed_cache[key] = code == 0
     return _pushed_cache[key]
@@ -1578,7 +1580,7 @@ def board_clear(project, op, clock=time.monotonic):
         if len(raw) > MAXFILE or hashlib.sha256(raw).hexdigest() != op["rev"]:
             return changed
         rows = parse_kanban(text)[1]
-        drop_pushed(project, rows)  # the page counted these as Done
+        drop_pushed(project, rows)  # the page counted these as Done (P277)
         rows = [r for r in rows if r["col"] == "done" and r["move"]]
         if len(rows) != op["count"]:
             return changed
@@ -8531,7 +8533,7 @@ def clear_selftest(hub, pairing, signed, req, tmp):
         pre, n0 = get(), commits()
         assert clear() == (200, {"removed": 2}) and get() == expect(pre, KILL) and commits() == n0
 
-        # (row 638) a Ready card whose named commits are all in origin/main is Live / Done; the board file is not touched
+        # a Ready card with every named commit in origin/main and nothing open is Live / Done, the board file untouched (P277)
         team, claude = os.path.join(tmp, "clr-team"), os.path.join(pj, "CLAUDE.md")
         rid = lambda at=pj: git("rev-parse", "HEAD", at=at).decode().strip()
         later = lambda at=pj: git("-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false",
@@ -8547,29 +8549,32 @@ def clear_selftest(hub, pairing, signed, req, tmp):
             f.write("# t\n- TEAM REPO CLONE: %s\n" % team)
         stages = ("audit PASS; %s" % pushed[:9], "audit PASS", "audit PASS; %s + %s" % (pushed, unpushed),
                   "audit PASS; deadbeef1", "built (%s)" % pushed, "audit PASS; team %s" % rid(team)[:7],
-                  "audit PASS; %s; Was: built %s" % (pushed, unpushed))
+                  "audit PASS; %s; Was: built %s" % (pushed, unpushed), "audit PASS; %s; Open: next phone build" % pushed,
+                  "audit PASS; %s; left: one string" % pushed, "audit PASS; %s; Waiting for: owner" % pushed,
+                  "audit PASS; %s; held until Monday" % pushed, "audit PASS; %s; Was: Open: one string" % pushed)
         put(("# Board\n| # | Piece | Stage |\n|---|---|---|\n" + "".join("| %d | p | %s |\n" % (n, s)
              for n, s in enumerate(stages, 1))).encode("utf-8"))
         cols = lambda: "".join(r["col"][0] for r in board_doc(pj)["rows"])
         pre = get()
-        assert cols() == "rrrrqrr", ("nothing pushed yet", cols())
+        assert cols() == "rrrrqrrrrrrr", ("nothing pushed yet", cols())
         git("update-ref", "refs/remotes/origin/main", pushed)
-        assert cols() == "drrrqrd", ("pushed cards leave Ready, the rest stay", cols())
+        assert cols() == "drrrqrdrrrrd", ("pushed cards leave Ready, open, held and unpushed ones stay", cols())
         git("update-ref", "refs/remotes/origin/main", rid(team), at=team)
-        assert cols() == "drrrqdd", ("a commit pushed in the team clone counts", cols())
+        assert cols() == "drrrqddrrrrd", ("a commit pushed in the team clone counts", cols())
         assert get() == pre and board_doc(pj)["rev"] == sha(), "the board file or its rev changed"
         real_run, asked = run_git, []
         globals()["run_git"] = lambda g, p, args, out=False: asked.append(args[0]) or real_run(g, p, args, out)
         try:
-            assert cols() == "drrrqdd" and set(asked) == {"rev-parse"}, ("a second poll asked git again", asked)
+            assert cols() == "drrrqddrrrrd" and set(asked) == {"rev-parse"}, ("a second poll asked git again", asked)
             globals()["run_git"] = lambda *a, **k: (None, None)
-            assert cols() == "rrrrqrr", ("git failed: every card stays", cols())
+            assert cols() == "rrrrqrrrrrrr", ("git failed: every card stays", cols())
         finally:
             globals()["run_git"] = real_run
-        cut = [{"col": "ready", "stage": "audit PASS %s \u2026" % pushed}]
+        cut = [{"col": "ready", "tags": [], "stage": "audit PASS %s \u2026" % pushed}]
         drop_pushed(pj, cut)
         assert cut[0]["col"] == "ready", "a cut Stage cell may hide an unpushed id"
-        assert clear(3) == (200, {"removed": 3}), "Clear did not count the pushed cards"
+        assert clear(4) == (200, {"removed": 4}), "Clear did not count the pushed cards"
+        assert cols() == "rrrqrrrr", ("Clear removed an open, held or unpushed card", cols())
         os.unlink(claude)
 
         # git says "nothing to commit" while HEAD differs from the file: refused
