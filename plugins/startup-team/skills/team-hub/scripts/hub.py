@@ -2487,11 +2487,13 @@ class ChatStore:
                                              if os.path.isfile(p)]},
                                   **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed") if m.get(k)}) for m in conv if "via" not in m]
             # (row 624 F3) past its share the oldest unconfirmed ones stay out of the file, so they never fill it for the owner
-            left = UNCONF_HIST_MAX
+            left, out = UNCONF_HIST_MAX, set()
             for e in reversed(sorted((e for c in rows.values() for e in c if "unconfirmed" in e), key=lambda e: e["at"])):
                 left -= len(json.dumps(e, ensure_ascii=False).encode("utf-8"))
                 if left < 0:
-                    rows = {r: [x for x in c if x is not e] for r, c in rows.items()}
+                    out.add(id(e))
+            if out:  # (row 624 F6) rebuilt once, not once per dropped entry
+                rows = {r: [x for x in c if id(x) not in out] for r, c in rows.items()}
             data = json.dumps({"v": 1, "rows": rows}, ensure_ascii=False).encode("utf-8")
             if len(data) > HIST_FILE_MAX:
                 self.hist_note = "full"  # nothing old is dropped: the page asks for a cleanup
@@ -3561,14 +3563,15 @@ class ChatStore:
                 doc["history"] = self.hist_note
             return 200, doc
 
-    def read(self, row, up_to):
-        """The owner has seen the row's conversation up to this message. It never moves back."""
+    def read(self, row, up_to, mark=True):
+        """The owner has seen the row's conversation up to this message. It never moves back. mark False (row 624 F5):
+        a window nobody confirmed is answered the same and moves nothing."""
         with self.lock:
             ids = [m["id"] for m in self.convs.get(row, [])]
             if up_to not in ids:
                 return 422, {"error": "unknown_message"}
             last = self.seen.get(row)
-            if last not in ids or ids.index(up_to) > ids.index(last):
+            if mark and (last not in ids or ids.index(up_to) > ids.index(last)):
                 self.seen[row] = up_to
             return 200, {}
 
@@ -5034,8 +5037,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 card_copy(hub.project, "+", op["row"], n, msg["text"])
             return self.js(code, body)
         if path == "/api/chat/read" and strings("row", "upTo"):
-            code, body = hub.chat.read(op["row"], op["upTo"])
-            if code == 200 and hub.chat.confirmed(me):
+            mine = hub.chat.confirmed(me)
+            code, body = hub.chat.read(op["row"], op["upTo"], mine)
+            if code == 200 and mine:
                 hub.chat.touch()
             return self.js(code, body)
         if path == "/api/chat/drop" and strings("q"):
@@ -10502,6 +10506,7 @@ def row624_selftest(hub, port, req, proj, tmp):
         assert anon("/api/chat/send", {"row": "designer", "text": "1", "q": qid})[0] == 403, "an option button answered"
         assert [q["q"] for q in chat.questions] == [qid] and m in chat.convs["tech-lead"]
         assert anon("/api/chat/read", {"row": "designer", "upTo": said["id"]})[0] == 200 and chat.owner_at is None
+        assert "designer" not in chat.seen, "an unconfirmed read cleared the owner's unread badge (F5)"
         assert anon("/api/chat/react", {"row": "designer", "id": said["id"], "emoji": "👍"})[0] == 200 and chat.owner_at is None
         assert anon("/api/chat/history", {"row": "tech-lead"})[0] in (200, 422)
         # a window that signs but sends no key proof is no open window; a remembered browser no link confirmed is one
