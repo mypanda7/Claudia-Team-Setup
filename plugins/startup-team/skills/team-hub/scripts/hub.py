@@ -61,7 +61,7 @@ Subcommands:
                                            Once listening, without --no-retry it ends after WAIT_FAILS failures (P202)
                                            in a row, or at once when the hub restarted or this session's other wait (P202)
                                            took the row (P202).
-                                           Retries for the hub up to an hour; --no-retry: no retries, and every end (P202)
+                                           Retries for the hub up to an hour; --no-retry: no failure is retried (P272), and every end (P202)
                                            without a message or wake notice is exit 0 with nothing said (P202, P272). A flag it does not (P202)
                                            know: exit 1 (P202)
   reply   [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
@@ -308,8 +308,8 @@ SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/sen
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
 # answers and questions still fit beside them
 QUEUE_MAX = 100
-# a notice in the waiting file for a row with no listener; a row's next one waits NOTICE_COOLDOWN seconds, and
-# NOTICE_HOURLY is the backstop (P272): past it the confirmed message stays queued, the file counts its row under "dropped" and the
+# a notice for a row with no listener, held in memory; only a save that runs _notices_gc writes it to the waiting file (P272); a row's next one waits NOTICE_COOLDOWN seconds, and
+# NOTICE_HOURLY is the backstop (P272): past it the confirmed message stays queued, and the
 # notice can be made once the hour has room; a Push press waits for neither (P272)
 NOTICE_COOLDOWN, NOTICE_HOURLY = 3, 100
 # a notice this old may be told to any listening session, not only the Project Manager, and told again (P272);
@@ -2311,8 +2311,8 @@ class ChatStore:
         # delivery: message id -> (queued at, pairing, file paths, question it answers), row -> its one waiter,
         # row -> (session, message, handed out at) owed an answer; polling: waiter ids with a long-poll open
         self.meta, self.waiters, self.awaiting, self.polling = {}, {}, {}, set()
-        # memory only (P272): row -> notice shown in the waiting file; when notices were made (hourly cap); when a row's notice was last made or moved by a send;
-        # the rows the cap leaves without a notice right now (P272)
+        # memory only (P272): row -> notice, which only a save that runs _notices_gc writes to the waiting file; when notices were made (hourly cap); when a row's notice was last made or moved by a send;
+        # how often _notice has returned at the hourly cap; _notices_gc sets it back to 0 before its own _notice calls (P272)
         self.notices, self.notice_log, self.notice_at, self.dropped = {}, collections.deque(), {}, 0
         # the last Push button message until DevOps answers it; push_lock makes "one at a time" hold for two presses
         self.pushed, self.push_lock = None, threading.Lock()
@@ -2796,7 +2796,7 @@ class ChatStore:
         # (P272) a row holding a live press waits for neither the cooldown nor the hourly cap, also when a typed message came after it
         press = any(x["state"] == "queued" and x["id"] in self.presses for x in self.convs.get(row, ()))
         if now - self.notice_at.get(row, -1e9) < NOTICE_COOLDOWN and not press:
-            return  # (P272) left to _notices_gc at a later save or wake poll
+            return  # (P272) inside the row's NOTICE_COOLDOWN: not made by this call; a later _notice call can make it
         while self.notice_log and now - self.notice_log[0] >= 3600:
             self.notice_log.popleft()
         if len(self.notice_log) >= NOTICE_HOURLY and not press:
@@ -2806,7 +2806,7 @@ class ChatStore:
         self.notice_at[row] = now
         self.notices[row] = {"row": row, "count": 1, "at": m["at"], "id": m["id"]}
 
-    # (P272) a notice is not only made at send time: _save and _wake call this to work it out from what is held, so a
+    # (P272) a notice is not only made at send time: _wake (once past its first return) and _save (only in a store that keeps a waiting file and is not closed) call this to work it out from what is held, so a
     # confirmed message held over a restart, or sent while its row's listener still counted, can get one too (P272)
     def _notices_gc(self, now):  # lock held: afterwards a row has a notice only if a confirmed message or press waits for it and it has no listener (P272)
         first = {}
@@ -3191,7 +3191,7 @@ class ChatStore:
                 return False
             self.waiters[row] = {"waiter": waiter, "sid": sid, "since": now, "seen": now}
             if row in self.notices:
-                self._save()  # (P272) a save's _notices_gc drops the notice of a row whose listener is back; a session Claudia started is none (row 625)
+                self._save()  # (P272) where this save runs _notices_gc (a waiting file kept, the store not closed) it drops the notice of a row whose listener is back; else that is left to a wake poll's _notices_gc; a session Claudia started is no listener (row 625)
             return True
 
     def enter(self, waiter):
@@ -4010,7 +4010,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
               ttl=WAITER_TTL + 5):
     """(exit code, stderr text). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
     seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
-    Without `retry` it tries once, and every end without a message or wake notice is silent, exit 0: the Stop hook runs it each (P202, P272)
+    Without `retry` no failure is retried; after a good answer with no message or wake notice it still polls again, unless `limit` has passed or the run changed; every end without a message or wake notice is silent, exit 0: the Stop hook runs it each (P202, P272)
     turn while the session's own listener may still hold the hub (P202)."""
     host = hook_host(data.get("session_id"), host, project, state_dir, wait=retry)
     sid = hook_session(data, host, project)
@@ -8272,7 +8272,7 @@ def push_selftest(hub, pairing, signed, req, tmp):
         assert state()["state"] is None
 
         # no devops listening: queued, "waiting" with no other session listening and none told within RETELL, "waking" while one that can still be told listens (P272), one
-        # notice, gone when taken
+        # notice, gone at the next _notices_gc once the press is taken (P272)
         cs.awaiting.clear()
         cs.waiters.clear()
         now[0] += NOTICE_COOLDOWN + 1
@@ -8291,11 +8291,11 @@ def push_selftest(hub, pairing, signed, req, tmp):
         wait()
         assert state()["state"] == "asked"
         assert cs.claim("devops", "a" * 32, True)[1].get("push") is True
-        cs._notices_gc(now[0])  # as every save does; this store keeps no file
+        cs._notices_gc(now[0])  # (P272) as a save does in a store that keeps a waiting file and is not closed; this store keeps none
         assert not cs.notices
         assert cs.reply("devops", "s", "pushed") and state()["state"] is None
 
-        # never handed out: expired, its notice goes, and the next press is taken
+        # never handed out: expired, its notice goes at the next _notices_gc (P272), and the next press is taken
         cs.waiters.clear()
         now[0] += NOTICE_COOLDOWN + 1
         assert push(["2"])[0] == 200 and cs.notices and state()["state"] == "waiting"
@@ -12870,7 +12870,7 @@ def notice_selftest(hub, port, req, proj, tmp):
         cs.send("developer", "again %d" % n, rows)
         cs.send("designer", "again %d" % n, rows)
     assert sorted(notes()) == ["designer", "developer", "project-manager"] and notes()["developer"]["count"] == 6, notes()
-    # (P272) a listener back, or the message taken: the notice goes; a later confirmed message can get a new one once the cooldown passed
+    # (P272) a listener back, or the message taken: the notice goes at the save that follows, as this store keeps a waiting file; a later confirmed message can get a new one once the cooldown passed
     assert cs.listen("developer", "s", waiter, set()) and "developer" not in notes(), "the listener did not clear it"
     cs.drop("developer", waiter)
     now[0] += 0.5
@@ -12890,7 +12890,7 @@ def notice_selftest(hub, port, req, proj, tmp):
     now[0] += 3700
     cs.send("entire", "to all", rows)
     assert sorted(notes()) == ["designer", "developer", "project-manager", "tech-lead"] and all(n["count"] == 1 for n in notes().values()), notes()
-    # (P272) the hourly cap: a confirmed message stays queued, the file says so
+    # (P272) the hourly cap: a confirmed message stays queued, and here the file counts its row under "dropped"
     real_cap = globals()["NOTICE_HOURLY"]
     globals()["NOTICE_HOURLY"] = 2
     try:
@@ -13008,7 +13008,7 @@ def notice_selftest(hub, port, req, proj, tmp):
     now[0] += WAITER_TTL + RETELL + 1
     assert "designer" not in told(take("tech-lead")), "a notice made again for the same message started a fresh TELL_MAX"
     assert "designer" in told(take()), "a notice made again was not told to a listener with tells left"
-    # (P272) a Push press is not lost to the hourly cap; a capped row gets its notice once the hour has room
+    # (P272) a Push press is not lost to the hourly cap; a capped row can get its notice once the hour has room
     globals()["NOTICE_HOURLY"] = 0
     try:
         put(empty)
