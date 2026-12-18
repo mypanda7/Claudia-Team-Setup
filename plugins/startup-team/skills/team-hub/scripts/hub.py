@@ -36,6 +36,9 @@ Subcommands:
                   --auto                   a session's own reopen: its link confirms no remembered browser (P253)
                                            the link opens at http://claudia.localhost/ when port 80 proves it is this hub's on 127.0.0.1 and, where the PC has it, on ::1 (P260),
                                            else at 127.0.0.1 (P259)
+  address  [--project P] [--state-dir D] [--restart]   (P261)
+                                           check http://claudia.localhost/ for this project's hub: one line per check, then a verdict
+                                           (exit 0 works, 1 does not, 4 no hub running); --restart first restarts this project's own hub
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
                                            session hook: wait for a message; exit 2 with it on stderr. Any other end in a (P202)
@@ -4856,6 +4859,153 @@ def open_if_closed(project, state_dir):
         show(st["port"], st["key"], True)
 
 
+def resolve_name(name="claudia.localhost"):
+    """(P261) The addresses the system resolver gives the name, in its order; [] when it gives none."""
+    try:
+        got = [i[4][0].split("%")[0] for i in socket.getaddrinfo(name, None, proto=socket.IPPROTO_TCP)]
+    except OSError:
+        return []
+    return list(dict.fromkeys(got))
+
+
+def listen_here(addr, host):
+    """(P261) True when a listener's local address covers this loopback family: its own address or the wildcard."""
+    return addr in (("127.0.0.1", "0.0.0.0", "*") if host == "127.0.0.1" else ("[::1]", "[::]", "*"))
+
+
+def parse_netstat(text, port, host):
+    """(P261) The pids LISTENING on the port at this loopback family, from `netstat -ano` text.
+    shortcut: the English column text only, on a PC whose netstat speaks another language no holder is named."""
+    pids = []
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) >= 5 and f[0].upper() == "TCP" and f[3].upper() == "LISTENING" and f[4].isdigit():
+            addr, _, p = f[1].rpartition(":")
+            if p == str(port) and listen_here(addr, host) and f[4] not in pids:
+                pids.append(f[4])
+    return pids
+
+
+def parse_tasklist(text):
+    """(P261) The image name from a `tasklist /FO CSV /NH` line, or ""."""
+    m = re.match(r'"([^"]{1,260})","\d+"', text.strip())
+    return m.group(1) if m else ""
+
+
+def parse_lsof(text, host):
+    """(P261) ["name (pid N)"] for this loopback family, from `lsof -nP -iTCP:<port> -sTCP:LISTEN` text."""
+    out = []
+    for line in text.splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 10 and f[-1] == "(LISTEN)" and f[1].isdigit() and listen_here(f[-2].rpartition(":")[0], host):
+            out.append("%s (pid %s)" % (f[0], f[1]))
+    return list(dict.fromkeys(out))
+
+
+def port_holders(port, host):
+    """(P261) The programs that LISTEN on the port at this loopback family, as "name (pid N)": the lists are only read, nothing
+    is stopped or touched. [] when none is found or a list cannot be read."""
+    def read(cmd):
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=10,
+                                  **({"creationflags": 0x08000000} if WIN else {})).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    if not WIN:
+        return parse_lsof(read(["lsof", "-nP", "-iTCP:%d" % port, "-sTCP:LISTEN"]), host)
+    return ["%s (pid %s)" % (parse_tasklist(read(["tasklist", "/FI", "PID eq %s" % pid, "/FO", "CSV", "/NH"])) or "unknown program", pid)
+            for pid in parse_netstat(read(["netstat", "-ano"]), port, host)]
+
+
+def page_problem(addr):
+    """(P261) "" when GET / on the web port, asked for claudia.localhost with no key, gives 200 and the hub's page headers, else why not."""
+    try:
+        c = http.client.HTTPConnection(addr, WEB_PORT, timeout=3)
+        c.request("GET", "/", headers={"Host": "claudia.localhost" + ("" if WEB_PORT == 80 else ":%d" % WEB_PORT)})
+        r = c.getresponse()
+        r.read()
+        c.close()
+    except (OSError, http.client.HTTPException) as e:
+        return "no answer (%s)" % type(e).__name__
+    if r.status != 200:
+        return "answered %d" % r.status
+    return "" if r.getheader("Content-Security-Policy") and all(r.getheader(k) == v for k, v in COMMON) else "the answer lacks the hub's page headers"
+
+
+def address(project, state_dir, restart=False):
+    """(P261) Checks http://claudia.localhost/ for this project's hub: one line per check, then the verdict and one next step.
+    Exit 0 when the name works, 1 when it does not (the numeric address then still does), 4 when no hub runs. Only restart stops
+    anything: this project's own hub, by its state file and its own proof. No hosts file, firewall, service or other program is touched."""
+    if not has_team(project):
+        print("No team here yet: run /startup-team:start-team first.")
+        return 4
+    path = state_file(state_dir, project)
+
+    def running():  # the state file is read again each time: a new hub has a new key
+        st = _read_state(path)
+        return st, (health(st["port"], st["key"], project) if st else None)
+    st, hl = running()
+    if restart:
+        if hl:
+            print("Restarting this project's hub only. Messages waiting for a session are kept and come back after the restart; "
+                  "the last few seconds of the chat history may not.")
+            gone, why = stop_hung(st, state_dir, project)
+            if not gone:
+                print("not ok: the hub was not stopped (%s); nothing else was touched" % why)
+                return 1
+        ensure(project, state_dir, True)  # opening: the new hub opens no window by itself
+        end = time.time() + 15
+        while True:
+            st, hl = running()
+            if hl or time.time() > end:
+                break
+            time.sleep(0.25)
+    if not hl:
+        print("hub not running: start it with hub.py ensure")
+        return 4
+    say = lambda ok, text: print(("ok: " if ok else "not ok: ") + text)
+    base = "http://127.0.0.1:%d/" % st["port"]
+    say(True, "the hub of this project answers at " + base)
+    names = resolve_name()
+    odd = [a for a in names if a not in ("127.0.0.1", "::1")]
+    if odd:
+        say(False, "claudia.localhost resolves to %s, which is not loopback: a browser pins *.localhost to loopback, other programs may not" % ", ".join(odd))
+    else:
+        say(True, "claudia.localhost resolves to " + (", ".join(names) or "nothing here (a browser pins *.localhost to loopback, other programs may not)"))
+    fams, proved, why = ["127.0.0.1"] + (["::1"] if has_v6_loopback() else []), {}, ""
+    for h in fams:
+        at = "port %d on %s" % (WEB_PORT, "[%s]" % h if ":" in h else h)
+        proved[h] = bool(health(WEB_PORT, st["key"], project, h))  # the hub's signed proof; the key never goes on the wire
+        if proved[h]:
+            say(True, at + " answers with this hub's proof")
+            continue
+        who = port_holders(WEB_PORT, h)
+        say(False, "%s does not answer with this hub's proof: %s" % (at, "held by " + ", ".join(who) if who else "no program holding it was found"))
+        why = why or at + " is not this hub's"
+    if why:
+        print("  On Windows, services such as HTTP.sys or IIS often hold port 80; freeing it is the owner's to decide, nothing here was stopped.")
+    first = next((a for a in names if a in fams), fams[-1])  # the family the system resolves first
+    if proved[first]:
+        bad = page_problem(first)
+        say(not bad, "GET http://claudia.localhost/ over %s: %s" % (first, bad or "200 with the hub's page headers"))
+        why = why or ("the page over the name: " + bad if bad else "")
+    else:
+        print("skipped: the page check, %s does not prove itself" % first)
+    if why:
+        print("claudia.localhost does not work yet: %s; Claudia still answers at %s" % (why, base))
+        print("next: free the port (or fix the line marked not ok), then run hub.py address --restart")
+    else:
+        print("claudia.localhost works: open it with hub.py open")
+    v = hl.get("version", "")
+    try:
+        older = vkey(v) < vkey(VERSION) if v and VERSION else os.path.getmtime(path) < os.path.getmtime(__file__)
+    except OSError:
+        older = False
+    if older:
+        print("the running hub is older than the installed plugin: hub.py address --restart")
+    return 1 if why else 0
+
+
 # ---------- selftest ----------
 
 def missing_sibling(paths=None):
@@ -6011,6 +6161,7 @@ def run_selftest():
             device_store_selftest(tmp)
             device_push_selftest(hub, port, req, proj, tmp)
             web_selftest(hub, port, req, proj, tmp)
+            address_selftest(hub, port, req, proj, tmp)
             media_selftest(hub, port, req, proj, tmp)
             fetch_selftest(proj)
             question_selftest(hub, port, req, proj, tmp)
@@ -8032,6 +8183,169 @@ def web_selftest(hub, port, req, proj, tmp):
         if web:
             web.shutdown()
             web.server_close()
+
+
+def address_selftest(hub, port, req, proj, tmp):
+    """(P261) `address` against the selftest's own hub on its own free web port (never 80), the system's lists and the process
+    stop faked: every check, the exit codes, a stranger on the web port named and left alone, and a restart that stops only the
+    process its own state file records."""
+    wp = WEB_PORT
+    assert wp not in (0, 80, port), "the selftest must never bind port 80: %d" % wp
+    osd = os.path.join(tmp, "address-state")
+    os.makedirs(osd)
+    path = state_file(osd, proj)
+    write_state(path, {"project": norm(proj), "port": port, "key": hub.key, "pid": 4242})
+    ours = '"C:\\py\\pythonw.exe" "C:\\x\\hub.py" serve --project "%s" --state-dir "%s"' % (os.path.abspath(proj), os.path.abspath(osd))
+    seen = {"up": True, "kill": [], "pop": [], "cmd": ours}
+    names = ("health", "process_cmdline", "port_busy")
+    real = {n: globals()[n] for n in names}
+    real_kill, real_popen, real_has_v6 = os.kill, subprocess.Popen, socket.has_ipv6
+
+    def fake_health(p, key, project, host="127.0.0.1"):  # the hub's own port is down between the stop and the start
+        return real["health"](p, key, project, host) if p != port or seen["up"] else None
+
+    def fake_kill(pid, sig):  # a process is never really stopped here
+        seen["kill"].append(pid)
+        seen["up"] = False
+
+    def fake_popen(cmd, **kw):
+        seen["pop"].append(cmd)
+        seen["up"] = True
+    os.kill, subprocess.Popen = fake_kill, fake_popen
+    globals().update(health=fake_health, process_cmdline=lambda pid: seen["cmd"], port_busy=lambda p: False)
+
+    def run(found=("127.0.0.1",), restart=False, sd=osd):
+        was = globals()["resolve_name"], sys.stdout
+        globals()["resolve_name"], sys.stdout = (lambda: list(found)), io.StringIO()
+        try:
+            code = address(proj, sd, restart)
+            said = sys.stdout.getvalue()
+        finally:
+            globals()["resolve_name"], sys.stdout = was
+        assert hub.key not in said
+        return code, said.splitlines()
+    web = start_web(hub)
+    try:
+        v6 = has_v6_loopback()
+        assert web and len(web.servers) == (2 if v6 else 1)
+        # every check ok, whatever the resolver gives (both families, only 127.0.0.1, nothing): exit 0, one line a check
+        for found in (["::1", "127.0.0.1"], ["127.0.0.1"], []):
+            code, lines = run(found)
+            assert code == 0 and all(l.startswith("ok: ") for l in lines[:-1]), (found, lines)
+            assert len(lines) == 4 + len(web.servers) and lines[-1] == "claudia.localhost works: open it with hub.py open", lines
+        # a PC without IPv6 loopback (patched): only the 127.0.0.1 line
+        socket.has_ipv6 = False
+        try:
+            code, lines = run()
+        finally:
+            socket.has_ipv6 = real_has_v6
+        assert code == 0 and len(lines) == 5 and not [l for l in lines if "[::1]" in l], lines
+        # a resolver answer that is not loopback is reported and still tells a browser works
+        code, lines = run(["127.0.0.1", "203.0.113.9"])
+        assert [l for l in lines if l.startswith("not ok: claudia.localhost resolves to 203.0.113.9") and "pins *.localhost to loopback" in l], lines
+        assert code == 0, lines
+        # the running hub older than this copy: said after the verdict; no version: its start (the state file) against hub.py
+        for ver, stamp, want in (("0.0.1", None, True), (VERSION, None, False), ("", 1, True), ("", time.time() + 100, False)):
+            if stamp:
+                os.utime(path, (stamp, stamp))
+            globals()["health"] = lambda p, key, project, host="127.0.0.1", ver=ver: dict(fake_health(p, key, project, host) or {}, version=ver) if p == port else fake_health(p, key, project, host)
+            code, lines = run()
+            assert code == 0 and (lines[-1] == "the running hub is older than the installed plugin: hub.py address --restart") is want, (ver, stamp, lines)
+        globals()["health"] = fake_health
+        os.utime(path, None)
+        # no hub: no state file, a dead port, a wrong key: exit 4 and the one line; nothing is created
+        dead = socket.socket()
+        dead.bind(("127.0.0.1", 0))
+        dead_port = dead.getsockname()[1]
+        dead.close()
+        none = os.path.join(tmp, "address-none")
+        assert run(sd=none) == (4, ["hub not running: start it with hub.py ensure"]) and not os.path.exists(none)
+        for st in ({"port": dead_port, "key": hub.key}, {"port": port, "key": "wrong"}):
+            write_state(path, dict(st, project=norm(proj)))
+            assert run() == (4, ["hub not running: start it with hub.py ensure"]), st
+        write_state(path, {"project": norm(proj), "port": port, "key": hub.key, "pid": 4242})
+        assert not seen["kill"] and not seen["pop"], "address without --restart stopped or started something"
+        # --restart: this project's recorded hub is stopped once, one is started, the waiting-messages line comes first
+        code, lines = run(restart=True)
+        assert code == 0 and seen["kill"] == [4242] and len(seen["pop"]) == 1, (code, seen, lines)
+        assert lines[0].startswith("Restarting this project's hub only. Messages waiting for a session are kept"), lines
+        assert seen["pop"][0][2:7] == ["serve", "--project", proj, "--state-dir", osd], seen["pop"]
+        assert lines[-1] == "claudia.localhost works: open it with hub.py open", lines
+        # a recorded pid that is not this folder's hub is left alone: nothing stopped, nothing started
+        seen.update(kill=[], pop=[], up=True, cmd=ours.replace(" serve ", " selftest "))
+        code, lines = run(restart=True)
+        assert code == 1 and not seen["kill"] and not seen["pop"] and lines[-1].startswith("not ok: the hub was not stopped (recorded pid is not this folder's hub)"), lines
+        # a stranger answering any health JSON on the web port: exit 1, the holder named (canned lists), nothing stopped, stranger still there
+        web.shutdown()
+        web.server_close()
+        web = None
+        body = b'{"app":"team-hub","version":"9","proof":"00"}'
+
+        class Fake(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        stranger = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=stranger.serve_forever, daemon=True).start()
+        sp = stranger.server_address[1]
+        globals()["WEB_PORT"] = sp
+        listed, real_run, real_win = [], subprocess.run, WIN
+
+        def fake_run(cmd, **kw):
+            listed.append(cmd[0])
+            out = {"netstat": "  Proto  Local Address  Foreign Address  State  PID\r\n  TCP    127.0.0.1:%d  0.0.0.0:0  LISTENING  4321\r\n"
+                              "  TCP    [::1]:%d  [::]:0  LISTENING  777\r\n" % (sp, sp),
+                   "tasklist": '"stranger.exe","4321","Console","1","9,000 K"\r\n' if cmd[-4:-3] == ["PID eq 4321"] else "INFO: none\r\n"}.get(cmd[0], "")
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+        subprocess.run = fake_run
+        globals()["WIN"] = True
+        seen.update(kill=[], pop=[], up=True, cmd=ours)
+        try:
+            code, lines = run()
+        finally:
+            subprocess.run = real_run
+            globals()["WIN"] = real_win
+            globals()["WEB_PORT"] = wp
+        held = [l for l in lines if l.startswith("not ok: port %d on 127.0.0.1" % sp)]
+        assert code == 1 and len(held) == 1 and held[0].endswith("held by stranger.exe (pid 4321)"), lines
+        assert not [l for l in held if "777" in l] and [l for l in lines if "HTTP.sys" in l], lines
+        assert [l for l in lines if l.startswith("skipped:")] and [l for l in lines if l.startswith("claudia.localhost does not work yet: ")
+                                                                    and l.endswith("Claudia still answers at http://127.0.0.1:%d/" % port)], lines
+        assert not seen["kill"] and set(listed) <= {"netstat", "tasklist"}, (seen["kill"], listed)
+        socket.create_connection(("127.0.0.1", sp), timeout=2).close()  # the stranger still listens
+        assert real["health"](sp, hub.key, proj) is None
+        stranger.shutdown()
+        stranger.server_close()
+    finally:
+        os.kill, subprocess.Popen, socket.has_ipv6 = real_kill, real_popen, real_has_v6
+        globals().update(real)
+        globals()["WEB_PORT"] = wp
+        if web:
+            web.shutdown()
+            web.server_close()
+    # the list readers, on canned text: only LISTENING TCP on the port at that family (or its wildcard)
+    net = ("  Proto  Local Address          Foreign Address        State           PID\r\n"
+           "  TCP    0.0.0.0:80             0.0.0.0:0              LISTENING       4\r\n"
+           "  TCP    127.0.0.1:8080         0.0.0.0:0              LISTENING       111\r\n"
+           "  TCP    127.0.0.1:80           127.0.0.1:50000        ESTABLISHED     222\r\n"
+           "  TCP    [::]:80                [::]:0                 LISTENING       4\r\n"
+           "  TCP    [::1]:80               [::]:0                 LISTENING       777\r\n"
+           "  TCP    10.0.0.5:80            0.0.0.0:0              LISTENING       888\r\n"
+           "  UDP    0.0.0.0:80             *:*                                    999\r\n")
+    assert parse_netstat(net, 80, "127.0.0.1") == ["4"] and parse_netstat(net, 80, "::1") == ["4", "777"] and parse_netstat("junk", 80, "::1") == []
+    assert parse_tasklist('"httpd.exe","4","Services","0","144 K"\r\n') == "httpd.exe" and parse_tasklist("INFO: No tasks are running.") == "" and parse_tasklist("") == ""
+    lsof = ("COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\n"
+            "nginx     123 root    6u  IPv4  12345      0t0  TCP 127.0.0.1:80 (LISTEN)\n"
+            "node      456   me    7u  IPv6  12346      0t0  TCP *:80 (LISTEN)\n"
+            "sshd      789   me    3u  IPv6  12347      0t0  TCP [::1]:80 (LISTEN)\n"
+            "curl      790   me    3u  IPv4  12348      0t0  TCP 10.0.0.5:80 (LISTEN)\n")
+    assert parse_lsof(lsof, "127.0.0.1") == ["nginx (pid 123)", "node (pid 456)"] and parse_lsof(lsof, "::1") == ["node (pid 456)", "sshd (pid 789)"]
+    assert set(resolve_name("localhost")) <= {"127.0.0.1", "::1"}
 
 
 def device_push_selftest(hub, port, req, proj, tmp):
@@ -11066,6 +11380,10 @@ def main():
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p.add_argument("--name")
     p.add_argument("--replace", action="store_true")  # install only: replace a task of the same name
+    p = sub.add_parser("address")
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p.add_argument("--restart", action="store_true")  # (P261) stops and starts this project's own hub first
     sub.add_parser("selftest")
     try:
         a = ap.parse_args()
@@ -11075,6 +11393,8 @@ def main():
         return selftest()
     if a.cmd == "ensure-task":
         sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name, a.replace))
+    if a.cmd == "address":
+        sys.exit(address(project_of(a.project) or os.getcwd(), a.state_dir, a.restart))
     if a.cmd in ("ask", "note", "preview", "withdraw"):
         try:
             project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
