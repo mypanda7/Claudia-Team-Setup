@@ -1623,9 +1623,20 @@ def stored_ext(kind, name, data):
     return ext if re.fullmatch(r"[a-z0-9]{1,10}", ext) else "bin"
 
 
+def chmod_nolink(path, mode=0o600):
+    """(P266) chmod that never follows a link: where the platform cannot, a link is skipped."""
+    if os.chmod in os.supports_follow_symlinks:
+        os.chmod(path, mode, follow_symlinks=False)
+    elif not os.path.islink(path):
+        os.chmod(path, mode)
+
+
 def remove_copy(path):
     try:
-        os.chmod(path, 0o600)  # Windows refuses to delete a read-only file
+        try:
+            chmod_nolink(path)  # Windows refuses to delete a read-only file
+        except NotImplementedError:
+            pass  # (P266) a link on a platform that cannot chmod one: it is removed itself, never its target
         os.remove(path)
     except OSError:
         pass  # held open by a reader: the next wipe takes it
@@ -1858,10 +1869,24 @@ class DbConn(sqlite3.Connection):
     """(P266) Only so the one connection takes attributes: the selftest puts its own `execute` on it, which sqlite3.Connection refuses."""
 
 
+class DbLink(Exception):
+    """(P266) A link where the database, its -wal, -shm or backup, or a leftover backup copy, should be a plain file: never followed."""
+
+
+def is_link(path):
+    try:
+        return stat.S_ISLNK(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
 class Db:
-    """(P266) Claudia's one SQLite file in the state folder (row 617). Nothing is stored in it yet: P1 opens, checks and backs it up.
-    One connection and one lock per hub run; every statement is parameterised. Nothing here raises after the open, and no
-    log line carries a path, a statement or a value: only `db <step> failed: <ExceptionType>`.
+    """(P266) Claudia's one SQLite file in the state folder (row 617). P1 opens, checks and backs it up: only `meta` rows are
+    written so far (`backup.at` at every backup, `imported.<store>` after damage), no chat data yet.
+    One connection and one lock per hub run; every statement is parameterised. After the open no sqlite3 error escapes `write`,
+    `read` or `backup`; `write` re-raises what `fn` itself raises (after the rollback) and `read` raises OverflowError for an
+    integer argument above 64 bits. No log line carries a path, a statement or a value: only `db <step> failed: <ExceptionType>`.
+    A db of None must never become an empty chat plus wipe() once the JSON files are deleted (P266, for P2).
     `restored` is True when the file came from its backup or is new after damage: the remembered browsers are then dropped (Security M1, P4)."""
 
     def __init__(self, path, log=None):
@@ -1873,30 +1898,60 @@ class Db:
             self.close()
             raise
 
+    def _nolink(self):
+        for suf in ("", "-wal", "-shm", ".bak"):
+            if is_link(self.path + suf):
+                raise DbLink(suf)
+
     def _open(self):
         folder, base = os.path.split(self.path)
+        self._nolink()
         for n in os.listdir(folder or "."):  # (P266) a backup cut off half way holds every message too
             if n.startswith(base + ".bak.") and n.endswith(".tmp"):
+                if is_link(os.path.join(folder, n)):
+                    raise DbLink(n)
                 remove_copy(os.path.join(folder, n))
+        # (P266) a 0-byte file beside a backup is damage, not a new database (a crash can leave one): set aside, restored
+        zero = os.path.isfile(self.bak) and os.path.isfile(self.path) and os.path.getsize(self.path) == 0
         if not os.path.exists(self.path):
             self.restored = os.path.isfile(self.bak)  # (P266) a missing file with its backup beside it is a restore
+            self._aside(("-wal", "-shm"))  # (P266) a stray write-ahead file is never replayed onto it
             self._create(self.bak if self.restored else None)
-        if not self._connect():
+        if zero or not self._connect():
             self._recover()
         self._schema()
         self.backup()
         self._private()
 
-    def _create(self, src=None):  # (P266) 0600 before anything is written; the copy of a backup goes in through the same open
-        fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
-        with os.fdopen(fd, "wb") as out:
+    def _create(self, src=None):
+        """(P266) 0600 before anything is written. A copy of a backup goes into a 0600 tmp beside the file and is moved over it,
+        so the file is never there half empty (a crash between an empty create and the copy left a 0-byte file)."""
+        to = self.path if src is None else "%s.bak.%s.tmp" % (self.path, secrets.token_hex(4))  # (P266) swept at start
+        fd = os.open(to, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                if src:
+                    with open(src, "rb") as f:
+                        shutil.copyfileobj(f, out)
+                    out.flush()
+                    os.fsync(out.fileno())
             if src:
-                with open(src, "rb") as f:
-                    shutil.copyfileobj(f, out)
+                os.replace(to, self.path)
+        except BaseException:
+            if src:
+                remove_copy(to)
+            raise
+
+    def _aside(self, sufs):  # (P266) each existing file goes to `.bad-<UTC>-<hex4>` with its suffix; -wal and -shm before the main file
+        tag = "%s-%s" % (utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(2))
+        for suf in sufs:
+            if os.path.exists(self.path + suf):
+                os.replace(self.path + suf, "%s.bad-%s%s" % (self.path, tag, suf))
 
     def _connect(self):
         """(P266) True when the file opens and integrity_check answers exactly one row, "ok". A damaged file is False; a file that
         is merely busy or unreachable (OperationalError) is never set aside: it raises, and the hub runs on the JSON files."""
+        self._nolink()
         try:
             self.conn = sqlite3.connect(self.path, timeout=2, isolation_level=None, check_same_thread=False, factory=DbConn)
             for p in DB_PRAGMAS:
@@ -1911,17 +1966,14 @@ class Db:
         """(P266) The damaged file, its -wal and -shm go to `.bad-<UTC>-<hex4>`; the backup is copied in and checked; failing that a
         new empty file is made with every `imported.<store>` row set, so no old JSON file is ever read into it."""
         self._shut()
-        tag = "%s-%s" % (utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(2))
-        for suf in ("", "-wal", "-shm"):
-            if os.path.exists(self.path + suf):
-                os.replace(self.path + suf, "%s.bad-%s%s" % (self.path, tag, suf))
+        self._aside(("-wal", "-shm", ""))  # (P266) a crash between the renames leaves no stray WAL
         self.restored = True
         if os.path.isfile(self.bak):
             self._create(self.bak)
             if self._connect():
                 return
             self._shut()
-            for suf in ("", "-wal", "-shm"):
+            for suf in ("-wal", "-shm", ""):
                 remove_copy(self.path + suf)
         self._create()
         if not self._connect():
@@ -1948,8 +2000,8 @@ class Db:
         if not WIN:
             for suf in ("", "-wal", "-shm", ".bak"):
                 try:
-                    os.chmod(self.path + suf, 0o600)
-                except OSError:
+                    chmod_nolink(self.path + suf)
+                except (OSError, NotImplementedError):
                     pass
 
     def _shut(self):
@@ -1970,18 +2022,19 @@ class Db:
                 self._tx(fn)
                 return True
             except sqlite3.Error as e:
-                self._log("write failed: " + type(e).__name__)
+                self._log("write failed: " + type(e).__name__)  # (P266)
                 return False
 
     def read(self, sql, args=()):
-        """(P266) The rows of one parameterised query under the same lock, or None after a logged `db read failed: <type>`."""
+        """(P266) The rows of one parameterised query under the same lock, or None after a logged `db read failed: <type>`
+        (a closed Db gives None with no log line)."""
         with self.lock:
             if self.conn is None:
                 return None
             try:
                 return self.conn.execute(sql, args).fetchall()
             except sqlite3.Error as e:
-                self._log("read failed: " + type(e).__name__)
+                self._log("read failed: " + type(e).__name__)  # (P266)
                 return None
 
     def backup(self):
@@ -1999,7 +2052,7 @@ class Db:
             os.replace(tmp, self.bak)
         except (OSError, sqlite3.Error, AttributeError) as e:  # (P266) AttributeError: closed meanwhile
             remove_copy(tmp)
-            self._log("backup failed: " + type(e).__name__)
+            self._log("backup failed: " + type(e).__name__)  # (P266)
             return False
         self._private()
         now = utc()
@@ -2035,11 +2088,15 @@ def open_db(chat, state_dir, project):
         except Exception:
             pass
 
+    if inside(os.path.realpath(state_dir), os.path.realpath(project)):  # (P266) a database in the project could be committed
+        chat.db = None
+        log("open failed: project")  # (P266)
+        return
     try:
         chat.db = Db(db_file(state_dir, project), log)
     except Exception as e:
         chat.db = None
-        log("open failed: " + type(e).__name__)
+        log("open failed: " + ("link" if isinstance(e, DbLink) else type(e).__name__))  # (P266)
         return
     if chat.db.restored:
         chat.hist_note, chat.hist_hold = "aside", True
@@ -6487,6 +6544,86 @@ def db_selftest(tmp):
         globals().update(keep)
         os.environ.pop("TEAM_HUB_START", None)
     assert not os.path.exists(db_file(sd2, pj)) and not [n for n in os.listdir(sd2) if "claudia" in n], os.listdir(sd2)
+    # (P266) a 0-byte file beside a backup that holds rows is damage: set aside, restored, the backup keeps its rows
+    z = os.path.join(base, "zero", "z.db")
+    os.makedirs(os.path.dirname(z))
+    db = Db(z, say)
+    assert db.write(lambda c: c.execute(ins, ("keep", "1"))) is True and db.backup() is True
+    db.close()
+    for suf in ("-wal", "-shm", ""):
+        if os.path.exists(z + suf):
+            os.remove(z + suf)
+    open(z, "wb").close()
+    db = Db(z, say)
+    assert db.restored is True and db.read("SELECT v FROM meta WHERE k = ?", ("keep",)) == [("1",)], "a 0-byte file stood for the backup"
+    db.close()
+    chk = sqlite3.connect(z + ".bak")
+    try:
+        assert chk.execute("SELECT count(*) FROM meta WHERE k = 'keep'").fetchone() == (1,), "the backup lost its rows"
+    finally:
+        chk.close()
+    assert len([n for n in os.listdir(os.path.dirname(z)) if ".bad-" in n]) == 1
+    # (P266) a 0-byte file with no backup is a new empty database
+    for suf in ("-wal", "-shm", ".bak", ""):
+        if os.path.exists(z + suf):
+            os.remove(z + suf)
+    open(z, "wb").close()
+    db = Db(z, say)
+    assert db.restored is False and db.read("PRAGMA integrity_check") == [("ok",)]
+    db.close()
+    # (P266) a row that lives only in an old -wal beside a missing file is not replayed onto the restored backup
+    w = os.path.join(base, "wal", "w.db")
+    os.makedirs(os.path.dirname(w))
+    Db(w, say).close()
+    raw = sqlite3.connect(w, isolation_level=None)
+    raw.execute("PRAGMA wal_autocheckpoint=0")
+    raw.execute(ins, ("stale", "1"))
+    shutil.copyfile(w + "-wal", w + "-keep")
+    raw.close()
+    for suf in ("-wal", "-shm", ""):
+        if os.path.exists(w + suf):
+            os.remove(w + suf)
+    os.replace(w + "-keep", w + "-wal")
+    db = Db(w, say)
+    assert db.restored is True and db.read("SELECT count(*) FROM meta WHERE k = 'stale'") == [(0,)], "a stray -wal was replayed"
+    db.close()
+    assert [n for n in os.listdir(os.path.dirname(w)) if n.endswith("-wal") and ".bad-" in n], "the stray -wal was not set aside"
+    # (P266) a link at the file, its -wal, -shm or backup, or at a leftover backup copy, is refused and never followed (a link is faked: no privilege here)
+    real_lstat = os.lstat
+    lk = os.path.join(base, "link", "l.db")
+    os.makedirs(os.path.dirname(lk))
+    Db(lk, say).close()
+    pathlib.Path(lk + ".bak.cafe.tmp").write_bytes(b"x")
+    for hit in ("", "-wal", "-shm", ".bak", ".bak.cafe.tmp"):
+        def lstat(p, *a, hit=hit, **k):
+            return os.stat_result((stat.S_IFLNK | 0o777,) + (0,) * 9) if str(p) == lk + hit else real_lstat(p, *a, **k)
+        os.lstat = lstat
+        try:
+            try:
+                Db(lk, say).close()
+                got = "opened"
+            except DbLink:
+                got = "refused"
+        finally:
+            os.lstat = real_lstat
+        assert got == "refused", "a link at '%s' was followed" % hit
+    assert os.path.isfile(lk + ".bak.cafe.tmp") and not [n for n in os.listdir(os.path.dirname(lk)) if ".bad-" in n]
+    sd5 = os.path.join(base, "state5")
+    os.makedirs(sd5)
+    want = db_file(sd5, pj)
+    os.lstat = lambda p, *a, **k: os.stat_result((stat.S_IFLNK | 0o777,) + (0,) * 9) if str(p) == want else real_lstat(p, *a, **k)
+    try:
+        chat5 = ChatStore()
+        open_db(chat5, sd5, pj)
+    finally:
+        os.lstat = real_lstat
+    assert chat5.db is None and lines(os.path.abspath(sd5) + "-ensure.log") == ["db open failed: link"] and not os.path.exists(want), "open_db did not refuse a link"
+    # (P266) a state folder inside the project never holds the database
+    sd6 = os.path.join(pj, "state6")
+    os.makedirs(sd6)
+    chat6 = ChatStore()
+    open_db(chat6, sd6, pj)
+    assert chat6.db is None and lines(os.path.abspath(sd6) + "-ensure.log") == ["db open failed: project"] and not os.listdir(sd6), "a database was made inside the project"
 
 
 def run_selftest():
