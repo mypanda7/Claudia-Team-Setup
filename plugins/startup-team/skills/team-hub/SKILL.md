@@ -49,7 +49,8 @@ the reply is too long and to see the session chat (owner, 2026-12-14, P206). Thi
 nothing from the reply, and `reply` still sends nothing if it cannot load the secret shapes to check with (P206).
 On exit 1, for example when the hub is not running or has no chat page, ask the
 question in your own session
-instead (P202), except on "too many questions": hold it and try again later (P271). On exit 4 nothing was sent: remove it and ask again (P202). `note <n>` adds one line from stdin to
+instead (P202), starting it `Claudia cannot:` if the hub is up (P274), except on "too many questions": hold it and try
+again later (P271). On exit 4 nothing was sent: remove it and ask again (P202). `note <n>` adds one line from stdin to
 card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are the session's hooks: wait for a
 message, send the turn's answer back, with each of those known shapes shown as [hidden] in it (P202).
 `wait` exits 2 and writes the message to stderr when it delivers one, and never uses exit 2 for anything else; a flag

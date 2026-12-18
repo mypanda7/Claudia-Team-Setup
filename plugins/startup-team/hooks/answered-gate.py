@@ -24,7 +24,8 @@ May be missed: a backtick capture glued to a word when a stray backtick comes be
 as a command's first word after `X="a b"` or `X=$(date)`, a value holding a space or a capture (P202).
 While Claudia is up (a proven hub with a chat page) a team session's question dialog or `wrap_up` question is denied:
 it goes through `hub.py ask` (P274). Still in the session: a question starting `Claudia cannot:`, for one a Claudia
-answer would not count for (P205) or the hub would not take (P274).
+answer would not count for (P205), a button click that lets the session start sessions, or an ask that is refused,
+cannot be run or exits 1 (P274).
 PreToolUse on AskUserQuestion, the app's wrap_up question, the session messaging tools and the shell tools (P202).
 STARTUP_TEAM_ANSWERED_GATE_OFF=1 turns it off. Any error lets the call through.
 Python 3.9+, standard library only.
@@ -75,12 +76,13 @@ HUB_INLINE_DENY = ("Answered gate: Put the question inline, as a command of its 
 
 # The one mark that keeps a question in the session while Claudia is up: the session says so itself, no word is guessed
 # from the question (P274).
-STAYS = re.compile(r"(?i)^\s*(\*\*)?claudia cannot:\s*")
+STAYS = re.compile(r"(?i)^\s*(\*\*)?claudia cannot:(\*\*)?\s*")
 BOX_DENY = ("Answered gate (P274): Claudia is up, so this question goes there, not in the box or dialog: ask it with "
             "hub.py ask and a quoted heredoc (P274). On exit 3 or 'too many questions' hold it in your checkpoint and "
             "carry on (P274). Start the question with `Claudia cannot:` only when a Claudia answer would not count (a "
-            "permission, settings, CLAUDE.md, trust, install, plugin, hook or protection question, P205) or hub.py ask "
-            "exits 1 for another reason (P274).")
+            "permission, settings, CLAUDE.md, trust, install, plugin, hook or protection question, P205), a click on a box "
+            "button is what lets the session start sessions, or hub.py ask is refused, cannot be run or exits 1 for "
+            "another reason (P274).")
 
 
 def claudia_up(payload: dict, env=None) -> bool:
@@ -347,7 +349,7 @@ def selftest() -> None:
     assert box(more) == BOX_DENY and box(more, "AskUserQuestion") == BOX_DENY, "a box question while Claudia is up"
     assert box(more, up=False) is None, "Claudia down: the box stays"
     for own in ("Claudia cannot: install ImageMagick?", "**Claudia cannot:** switch this session to auto mode?",
-                "Claudia cannot: New: add the mid-task hook?"):
+                "Claudia cannot: New: add the mid-task hook?", "**Claudia cannot:** New: build it with a hook?"):
         assert box(own) is None, "marked, stays in the session: " + own
     for hub_q in ("Push the team repo to main?", "Should the Send button be disabled while offline?",
                   "Who has permission to delete a room?", "Install ImageMagick?", "Which way, as Claudia cannot: say?"):

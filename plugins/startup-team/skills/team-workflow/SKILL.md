@@ -816,7 +816,9 @@ These apply once Team Hub's session hooks are installed (P205).
   windows are paired (owner, 2026-12-14). It never counts for permission mode, settings, CLAUDE.md, installing or
   updating a plugin, hook or program, turning off a security protection, a `RULE:` or `RESET:`, or a permission
   prompt (P205). Each session's own safety rules still apply on top: this rule says only what the answer counts as
-  and allows nothing they forbid (P205).
+  and allows nothing they forbid (P205). Where the app marks a Claudia delivery as not input from the user, a push,
+  deploy or deletion waits for the owner's word typed in that session or through Remote Control: the session says so
+  plainly and never works around it (P276).
 - Before a push, deploy or deletion on a Team Hub answer, the session itself posts a card note with the message id
   and what will be done, even when a background agent does the step: the answered gate denies a sub-agent's Team Hub
   note command that it sees, run with Python on `hub.py` or through `hub-chat.sh` (P205).
@@ -824,16 +826,21 @@ These apply once Team Hub's session hooks are installed (P205).
   (see the `team-hub` skill: the text goes in a quoted heredoc, one question open at a time), not in its own window, the question dialog or
   the `wrap_up` box (owner, 2026-12-14 and again 2026-12-15, P214). Exit 1 (the hub is not running, has no chat page or did not take the text)
   sends the question to its own session as before, except "too many questions" (below, P271); exit 3 means another of yours is still open, so hold this one until that one is answered (`hub.py withdraw` closes the session's own open question, such as a stale card) (P258); exit 4
-  means a secret shape was found in the text: take it out of the text and ask again (P214). Each session still asks only its own questions and
+  means a secret shape was found in the text: take it out of the text and ask again (P214). While the hub is up and
+  proven, the answered gate denies a team session's box or dialog question unless it starts `Claudia cannot:`; a
+  session marks one so only when a Claudia answer would not count (P205), when a click on a box button is what lets it
+  start sessions, or when `hub.py ask` is refused, cannot be run or exits 1 for a reason other than "too many
+  questions" (P274). Each session still asks only its own questions and
   never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
   first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
   A question whose answer would count for permission mode, settings, CLAUDE.md, installing or updating a plugin, hook or
-  program, turning off a security protection, a `RULE:` or `RESET:` or a permission prompt stays in its own session, since a Team Hub
-  answer never counts for those (P205, P214).
+  program, turning off a security protection, a `RULE:` or `RESET:` or a permission prompt stays in its own session,
+  marked `Claudia cannot:`, since a Team Hub answer never counts for those (P205, P214, P274).
 - All questions through Claudia. The owner (2026-12-18, P271): "All sessions now should send their questions via
   claudia. One question at a time per session and multiple sessions can send at the same time. Whenever a session
   has an open question that session should check the chatbox if there is an open question in the chatbox, and send
-  the oldest question to the chatbox." Plain rule text, not their words: a session keeps each held question word for
+  the oldest question to the chatbox." And (2026-12-18, P271): "moving forward all questions go to claudia". Plain
+  rule text, not their words: a session keeps each held question word for
   word in its checkpoint, oldest first, and a question waiting in its own window or box while the hub is up is held
   too and moves to Claudia; a new question joins the end while an older one is held, and a sent one leaves the list
   (P271). At each idle check, and when an answer arrives, it runs `hub.py ask` with the oldest
@@ -855,6 +862,14 @@ These apply once Team Hub's session hooks are installed (P205).
   it says so in the Stage; never an open or pending phrase for a step that is done (P139, P222). A sub-agent hands back
   with its report the row number, the stage word, the commit id if there is one and one line for the card note, and its
   session writes the Stage and posts the note before it passes the report on (P222).
+- Card flags (owner, 2026-12-18, P275: "I want each agent to add a flag in the card once they start working on it and
+  after they are working on it, I also want each session to add a flag if they are waiting for something or another agent
+  to complete the task. I want a \"Waiting for\" entry in the task card and I want Project Manger to ensure that the agent
+  in \"Waiting for\" works on the task as soon as possible. This will update the Assigned to and include all the agents
+  working on a task."). Plain rule text, not their words: the flags are the Stage and card note above. A session that
+  cannot go on writes `Waiting for: <names> - <what>` before `Assigned:` in the same cell, each name a session title, an
+  agent's name or Owner, and takes it out when the wait ends; `Assigned:` names every agent working on the task. The
+  Project Manager chases each name in `Waiting for` as soon as it can (P275).
 - Every session raises its question and updates its tasks in the kanban and raises a callout to the Project Manager if
   Claudia is down (owner, 2026-12-17, P242: "I want all session to raise their question and update tasks in kanban and
   raise a callout to project manager if claudia is down."). A session counts Claudia as down only when the line that
@@ -865,7 +880,8 @@ These apply once Team Hub's session hooks are installed (P205).
   first line `CLEAR: skipped reply only`, naming itself and what waits (a question or a note) (P242). It sends one per
   outage per session, another only after a hub command has worked again (P242). It does not wait: it carries on with
   other work (P219) and asks the question in its own session as before (P214, P242).
-- Waking a session (owner, 2026-12-16, P226: "I want project manager to wake them up when i send a message through claudia"). A session that is turned off or unloaded never reads its Team Hub messages, and the hub starts no session (P202). The Project Manager wakes it: at every report, whenever a session goes idle and on each turn it takes, it reads only the row names in the hub's waiting file (`<state-dir>/<first 16 hex of the project's sha>-waiting.json`), from its `notices` and its held messages, never a text, by printing them alone with `python -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')); print(sorted({x['row'] for k in ('notices','messages') for x in d.get(k,[])}))" <file>` (P231), and checks `list_sessions` for the session behind each row; one that is not live gets `[startup-team:<its name>]` + `WAKE` through `SendMessage` to its `local_` id (P198, P226). The woken session reads the message from its Team Hub listener and answers it as the front desk does (P205, P226). The Project Manager never reads out, answers or acts on a message meant for another session, and for a Team Hub message wakes only the session it waits for; its other wakes are under "Turning sessions on and off" (P226, P230). A `devops` row may be a held Push button press: the wake is the bare `WAKE`, never with a push word or what is to be pushed, and DevOps takes a press only from its own hub listener, so a relayed one is not a press (P231). The hub tells the Project Manager the moment a message waits for a session that is not listening: it answers a wait sent with `X-Hub-Wake: 1` with `{"message": null, "wake": [row keys]}` (P226, P231). The Project Manager is told first; when it has no listener, or a notice has waited 90 seconds, any other listening session is told, and a notice still there 90 seconds after it was told is told again, so an off, busy or failed Project Manager never leaves a session asleep; a row is never told of itself (P272). Any session shown a wake notice reads only those row names and sends the bare `WAKE` to the session or sessions it names (DevOps for a press), each to its `local_` id from `.handoff/team-sessions.json`, never a text, a push word or what is to be pushed, and does nothing else with it (P231, P272). Its own turns stay a trigger too (P226).
+- Waking a session (owner, 2026-12-16, P226: "I want project manager to wake them up when i send a message through claudia"). A session that is turned off or unloaded never reads its Team Hub messages, and the hub starts no session (P202). The Project Manager wakes it: at every report, whenever a session goes idle and on each turn it takes, it reads only the row names in the hub's waiting file (`<state-dir>/<first 16 hex of the project's sha>-waiting.json`), from its `notices` and its held messages, never a text, by printing them alone with `python -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')); print(sorted({x['row'] for k in ('notices','messages') for x in d.get(k,[])}))" <file>` (P231), and checks `list_sessions` for the session behind each row; one that is not live gets `[startup-team:<its name>]` + `WAKE` through `SendMessage` to its `local_` id (P198, P226). The woken session reads the message from its Team Hub listener and answers it as the front desk does (P205, P226). The Project Manager never reads out, answers or acts on a message meant for another session, and for a Team Hub message wakes only the session it waits for; its other wakes are under "Turning sessions on and off" (P226, P230). A `devops` row may be a held Push button press: the wake is the bare `WAKE`, never with a push word or what is to be pushed, and DevOps takes a press only from its own hub listener, so a relayed one is not a press (P231). The hub tells the Project Manager the moment a message waits for a session that is not listening: it answers a wait sent with `X-Hub-Wake: 1` with `{"message": null, "wake": [row keys]}` (P226, P231). The Project Manager is told first; when it has no listener, or a notice has waited 90 seconds, any other listening session is told, and a notice still there 90 seconds after it was told is told again, so an off, busy or failed Project Manager does not by itself leave a session asleep, as long as another
+session is idle and listening and the hub's hourly notice limit is not used up; a row is never told of itself (P272). Any session shown a wake notice reads only those row names and sends the bare `WAKE` to the session or sessions it names (DevOps for a press), each to its `local_` id from `.handoff/team-sessions.json`, never a text, a push word or what is to be pushed, and does nothing else with it (P231, P272). Its own turns stay a trigger too (P226).
 - Turning sessions on and off (owner, 2026-12-16, P230: "It is project manager's job to turn on needed sessions and turn
   off sessions that are not needed."). The Project Manager does both for the sessions in `.handoff/team-sessions.json`,
   at every report, whenever a session goes idle and on each turn it takes (P230). A session is needed while it has a
@@ -897,7 +913,10 @@ one piece (P217).
 
 ## Answered-check (before any question goes out)
 For each question, search `.handoff/*/record-*.md` (P197) and `.handoff/*/answers.md`, `team.py memory query <topic>`, the project's
-memory notes, CLAUDE.md, this conversation and the plan, proposal or brief the work builds on.
+memory notes, CLAUDE.md, the request itself, the task board, this conversation and the plan, proposal or brief the work
+builds on (owner, 2026-12-18, P273: "make sure that agents only ask questions that have not been previously
+answered."). A request that already says what is wanted is the answer; run this check again before sending a held
+question (P273).
 Already answered, or already settled there: drop the question and apply it. No redundant build 1/0 (owner): the owner's answers to a proposal's questions are its green light. Ask "1 = build, 0 = change" only when the proposal holds something the owner has not answered (a new question); when every part comes from their request and answers, report `APPROVED BY ANSWERS:` with the quotes and go on. Allowed (owner): a question that
 only verifies or clarifies, when two records disagree or an answer leaves something open; it
 starts "Verify:" or "Clarify:", quotes what is on record and says what is unclear. Write `ANSWERED-CHECK: <what was searched> -> <result>` above the questions you do send.
@@ -1021,6 +1040,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   `cycle --job <job> --brief <one file per piece>` -> your one check of the combined output ->
   `review pass|fail` (P96). The anonymizer and the activator never delegate;
   the messenger follows the gateway section in its own file.
+- Before a question goes out, search what is already answered ("Answered-check"); ask only what is not (P273).
 - Before you wait on something (a command, a file, another process), check that it is really coming; if it is not,
   act on that or report it, never sit waiting for nothing (P271).
 - A question for the owner goes back to the session that ran you; that session asks it in its own
