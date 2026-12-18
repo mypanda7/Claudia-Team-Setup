@@ -23,10 +23,11 @@ view). Every open question shows in its own chat, one per session (P249); the ow
 message naming it is the answer, held until that session takes it. A typed message has no time limit; only a Push button
 message expires undelivered.
 Messages not yet handed to their session and open questions are also kept in <state-dir>/<first 16 hex>-waiting.json, so
-they come back after a restart (P264). A Push button message and a relayed message are never written to that file (P264). The hub
-drops, when it loads the file: all of them when the file cannot be read or is not what the hub writes (P264), all of them when its
-path is a link or lies in the project folder (the file is then not loaded) (P264), and an entry whose row is gone, that has nothing
-left to show, is dated in the future or repeats a row's question (P264); each leaves the file before it is handed out, and no delivered history is written to that file
+they come back after a restart (P264). A Push button message and a relayed message are never written to that file (P264).
+When the hub loads the file it drops one by one an entry whose row is gone, that has nothing left to show, is dated in the future or repeats a row's question (P264); the file is then saved without it (P264).
+A file that is a link or lies in the project folder is not loaded and is left as it is, and so is a file that cannot be read (P264).
+A file that is not what the hub writes is not loaded either, but it is then rewritten with what the hub holds, which is nothing at first (P264).
+A message or question that is handed out leaves the file before it is handed out, and no delivered history is written to that file (P264)
 (the conversation itself is kept in <state-dir>/<first 16 hex>-history.json) (P202).
 Attached files are in <state-dir>-files/<first 16 hex of sha(project)>/, beside the state folder and never in it. They are
 wiped when the hub starts and stops, but for those of a waiting message; a copy also goes with its message. Only a
