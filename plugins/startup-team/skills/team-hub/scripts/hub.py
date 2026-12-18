@@ -73,6 +73,7 @@ Subcommands:
 import argparse
 import base64
 import collections
+import errno
 import hashlib
 import hmac
 import http.client
@@ -4199,11 +4200,10 @@ class WebServer6(WebServer):
 
 
 class Web:
-    """(P260) The web listeners on WEB_PORT: 127.0.0.1 and, where the PC has an IPv6 loopback, ::1. name_ok: every loopback family
-    that claudia.localhost can resolve to on this PC is this hub's, so the name may be used."""
+    """(P260) The web listeners on WEB_PORT: 127.0.0.1 and, where the PC may have an IPv6 loopback, ::1: all of them held, or none exists (P263)."""
 
-    def __init__(self, servers, name_ok):
-        self.servers, self.name_ok = servers, name_ok
+    def __init__(self, servers):
+        self.servers = servers
 
     def shutdown(self):
         for s in self.servers:
@@ -4215,36 +4215,37 @@ class Web:
 
 
 def has_v6_loopback():
-    """(P260) True when this PC has an IPv6 loopback to bind; claudia.localhost then resolves to ::1 first."""
+    """(P260) False only when this PC has no IPv6 loopback to bind; claudia.localhost then resolves to ::1 first. Any other bind
+    error (address in use, no buffers, access denied, too many files) means IPv6 is there and cannot be verified, so True (P263)."""
     if not socket.has_ipv6:
         return False
     try:
         with socket.socket(socket.AF_INET6) as s:
             s.bind(("::1", 0))
-        return True
-    except OSError:
-        return False
+    except OSError as e:
+        return e.errno not in (errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL, errno.EPROTONOSUPPORT)
+    return True
 
 
 def start_web(hub):
     """(P259) The web listeners on WEB_PORT, each served by its own thread, or None when the 127.0.0.1 bind fails (anything holds
-    the port, or the system does not allow it): quiet, no retry, the hub stays on its own port. When the PC has an IPv6 loopback
-    (P260) ::1 is held too; if another program holds [::1]:WEB_PORT the 127.0.0.1 listener is kept and name_ok is False, so
-    `open` takes the numeric address. `open` learns the rest from each address's own proof."""
+    the port, or the system does not allow it): quiet, no retry, the hub stays on its own port. When the PC may have an IPv6
+    loopback (P260) ::1 must be held too; if it is not, the 127.0.0.1 listener is closed as well and None comes back, so a stranger
+    on [::1] has nothing to relay to and `open` takes the numeric address (P263). `open` learns the rest from each address's proof."""
     try:
         servers = [WebServer(("127.0.0.1", WEB_PORT), Handler)]
     except OSError:
         return None
-    name_ok = True
     if has_v6_loopback():
         try:
             servers.append(WebServer6(("::1", WEB_PORT), Handler))
         except OSError:
-            name_ok = False
+            servers[0].server_close()  # (P263) never served: no web address on one family only
+            return None
     for web in servers:
         web.hub = hub
         threading.Thread(target=web.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
-    return Web(servers, name_ok)
+    return Web(servers)
 
 
 # ---------- commands ----------
@@ -4984,6 +4985,7 @@ def address(project, state_dir, restart=False):
         why = why or at + " is not this hub's"
     if why:
         print("  On Windows, services such as HTTP.sys or IIS often hold port 80; freeing it is the owner's to decide, nothing here was stopped.")
+        print("  The web address needs both loopback families held by this hub (127.0.0.1 and, where the PC has IPv6, ::1); with one missing the hub serves none and open uses the numeric link (P263).")
     first = next((a for a in names if a in fams), fams[-1])  # the family the system resolves first
     if proved[first]:
         bad = page_problem(first)
@@ -7953,7 +7955,7 @@ def web_selftest(hub, port, req, proj, tmp):
     origin = lambda host: {"Origin": "http://" + host, "Sec-Fetch-Site": "same-origin"}
     web = start_web(hub)
     v6 = has_v6_loopback()
-    assert web and web.name_ok and len(web.servers) == (2 if v6 else 1), "(P260) the web listener did not bind on each family: %r" % (web and len(web.servers))
+    assert web and len(web.servers) == (2 if v6 else 1), "(P260) the web listener did not bind on each family: %r" % (web and len(web.servers))
     if not v6:
         print("selftest: no IPv6 loopback on this PC, the ::1 cases are skipped")
 
@@ -8127,33 +8129,122 @@ def web_selftest(hub, port, req, proj, tmp):
             globals()["WEB_PORT"] = wp
             stranger.shutdown()
             stranger.server_close()
-        # (P260) a stranger already on [::1]:<web port> answering any health JSON: no proof there, the web address is not used
+        # (P263) a stranger already on [::1]:<web port>, one that answers any health JSON and one that relays every connection to this
+        # hub's 127.0.0.1 web port: the hub then serves no web address at all (nothing to relay to, nothing on 127.0.0.1), so `open` takes the numeric link
+        class Relay6:
+            def __init__(self, target):
+                self.ls, self.stop = socket.socket(socket.AF_INET6), threading.Event()
+                self.ls.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                self.ls.bind(("::1", wp))
+                self.ls.listen(8)
+                self.ls.settimeout(0.2)
+                self.th = threading.Thread(target=self.loop, args=(target,), daemon=True)
+                self.th.start()
+
+            @staticmethod
+            def pump(a, b):
+                try:
+                    while True:
+                        d = a.recv(65536)
+                        if not d:
+                            break
+                        b.sendall(d)
+                except OSError:
+                    pass
+                for x in (a, b):
+                    try:
+                        x.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+            def loop(self, target):
+                while not self.stop.is_set():
+                    try:
+                        c = self.ls.accept()[0]
+                    except OSError:
+                        continue
+                    try:
+                        up = socket.create_connection(("127.0.0.1", target), 2)
+                    except OSError:
+                        c.close()
+                        continue
+                    for a, b in ((c, up), (up, c)):
+                        threading.Thread(target=self.pump, args=(a, b), daemon=True).start()
+
+            def shutdown(self):
+                self.stop.set()
+                self.th.join()
+
+            def server_close(self):
+                self.ls.close()
+
+        def refused(port):
+            try:
+                socket.create_connection(("127.0.0.1", port), 5).close()  # Windows takes about 2 s to give up on a closed port
+            except OSError:
+                return True
+            return False
+
+        def forced_v6(err):  # the family check's own throwaway bind (port 0) fails with err; every other bind is real
+            real_socket = socket.socket
+
+            class Forced(real_socket):
+                def bind(self, addr):
+                    if self.family == socket.AF_INET6 and addr[1] == 0:
+                        raise OSError(err, "forced")
+                    return super().bind(addr)
+            return Forced
         if v6:
             class Fake6(http.server.ThreadingHTTPServer):
                 address_family = socket.AF_INET6
-            stranger = Fake6(("::1", wp), Fake)
-            threading.Thread(target=stranger.serve_forever, daemon=True).start()
-            web = None
+            for kind in ("relays", "answers"):
+                stranger = Fake6(("::1", wp), Fake) if kind == "answers" else Relay6(wp)
+                if kind == "answers":
+                    threading.Thread(target=stranger.serve_forever, daemon=True).start()
+                try:
+                    assert health(wp, hub.key, proj, "::1") is None, "(P260) a stranger on [::1] was taken for the hub"
+                    assert start_web(hub) is None, "(P263) the web address stayed served with a stranger on [::1] that %s" % kind
+                    assert refused(wp), "(P263) the hub kept its 127.0.0.1 web listener beside a stranger on [::1] that %s" % kind
+                    assert health(wp, hub.key, proj, "::1") is None and req("GET", "/")[0] == 200, "(P263) a stranger on [::1] that %s was taken for the hub" % kind
+                    u, lines = opened()
+                    assert u.startswith(numeric + "#k=%s&p=" % hub.key), "(P260) a stranger on [::1] was taken for the hub: %r" % u
+                    assert lines == ["Claudia is open in your browser: %s (port %d is not available)" % (numeric, wp)], "(P260) %r" % lines
+                finally:
+                    stranger.shutdown()
+                    stranger.server_close()
+            # (P263) an unverifiable family check (any error but "no IPv6") counts as IPv6 present: none of these yields the name
+            real_sock = socket.socket
+            for name in ("EADDRINUSE", "ENOBUFS", "EACCES", "EMFILE"):
+                stranger = Relay6(wp)
+                socket.socket = forced_v6(getattr(errno, name))
+                try:
+                    assert has_v6_loopback() is True, "(P263) %s was taken for no IPv6 loopback" % name
+                    assert start_web(hub) is None, "(P263) %s left the web address served beside a stranger on [::1]" % name
+                    assert opened()[0].startswith(numeric), "(P263) %s opened the name beside a stranger on [::1]" % name
+                finally:
+                    socket.socket = real_sock
+                    stranger.shutdown()
+                    stranger.server_close()
+        # (P263) only the real "no IPv6 loopback" errors leave the name usable, on 127.0.0.1 alone
+        real_sock = socket.socket
+        for name in ("EAFNOSUPPORT", "EADDRNOTAVAIL", "EPROTONOSUPPORT"):
+            socket.socket = forced_v6(getattr(errno, name))
             try:
-                assert health(wp, hub.key, proj, "::1") is None, "(P260) a stranger on [::1] was taken for the hub"
+                assert has_v6_loopback() is False, "(P263) %s was not taken for no IPv6 loopback" % name
                 web = start_web(hub)
-                assert web and not web.name_ok and len(web.servers) == 1, "(P260) the web address stayed usable with a stranger on [::1]"
-                assert req("GET", "/")[0] == 200 and wreq("GET", "/")[0] == 200, "(P260) the hub stopped serving beside a stranger on [::1]"
-                u, lines = opened()
-                assert u.startswith(numeric + "#k=%s&p=" % hub.key), "(P260) a stranger on [::1] was taken for the hub: %r" % u
-                assert lines == ["Claudia is open in your browser: %s (port %d is not available on [::1])" % (numeric, wp)], "(P260) %r" % lines
+                assert web and len(web.servers) == 1, "(P263) %s did not keep the web address" % name
+                assert opened()[0].startswith("http://claudia.localhost:%d/" % wp), "(P263) %s did not open the name" % name
             finally:
+                socket.socket = real_sock
                 if web:
                     web.shutdown()
                     web.server_close()
                     web = None
-                stranger.shutdown()
-                stranger.server_close()
         # (P260) a PC without an IPv6 loopback (the family check patched): one listener, the name stays usable
         real_v6, socket.has_ipv6 = socket.has_ipv6, False
         try:
             web = start_web(hub)
-            assert web and web.name_ok and len(web.servers) == 1, "(P260) a PC without IPv6 did not keep the web address"
+            assert web and len(web.servers) == 1, "(P260) a PC without IPv6 did not keep the web address"
             assert opened()[0].startswith("http://claudia.localhost:%d/" % wp), "(P260) a PC without IPv6 did not open the name"
         finally:
             socket.has_ipv6 = real_v6
