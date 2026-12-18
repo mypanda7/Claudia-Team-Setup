@@ -102,7 +102,7 @@ For each one:
   next turn's look finds it or tries again (P155).
 - Only you start them. Give each piece to the developer of its platform (shared code goes to Full
   Stack, or to the piece's own platform when the line has no `fullstack`), with the brief as it reached you, after the check-and-clear
-  of `team-workflow` "Step 12, clears". A piece out with one of them is ongoing work of yours. They
+  of `team-workflow` "Step 12, clears". When the line has `fullstack`, every new website, web-app or server piece goes to the Full Stack Developer (owner, 2026-12-18, P268: "moving forward full stack developer will take care of all website development."); you coordinate the platforms, finish only the web and server work already in flight when this rule started, and start no new web, web-app or server piece yourself (P268). With no `fullstack` on the line, the rule above stands (P268). A piece out with one of them is ongoing work of yours. They
   reply to you; you reply to the sender (P153).
 
 ## One piece at a time
