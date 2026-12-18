@@ -193,7 +193,7 @@ dismissed state, so the step waits for the click (or a typed reply).
     the `health` command of 12.1 against its base URL and report the result in one line. When
     `.handoff/gateway-setup-pending` exists, do not ask again: resume at 12.1.
     Otherwise ask me once, as the only question: "Set up FreeLLMAPI so the team can hand text work
-    to free models?" If this session has, or can load, a question dialog, ask it there with two
+    to free models?" (while Claudia is up it starts `Claudia cannot:`, P205, P274) If this session has, or can load, a question dialog, ask it there with two
     options, "Set it up (Recommended)" (= 1) and "Not now" (= 0); a dialog I dismiss counts as the recommended yes (everything is on by default). Only if
     the dialog can't be shown, ask it as text ending "1 = yes (recommended), 0 = no." Dialog or text, your message lists the numbered choices. On "Not now", write
     `.handoff/gateway-setup-declined` (one line, today's date) and go on: this project is not asked
@@ -249,7 +249,7 @@ dismissed state, so the step waits for the click (or a typed reply).
     `bypassPermissions` with `set_session_permission_mode` and go on. Otherwise, skip this step when
     no sub session is in the registry. Read the app settings with `get_settings` (read-only; never
     change `bypass_permissions_mode`). Not opted in: tell me in one line to opt in under the app's
-    Settings, and go on. Opted in: ask me once "Switch the sub sessions to bypass permissions?" (the
+    Settings, and go on. Opted in: ask me once "Switch the sub sessions to bypass permissions?" (while Claudia is up it starts `Claudia cannot:`, P205, P274) (the
     question dialog, options "Switch (Recommended)" = 1 and "Not now" = 0, a dismissed dialog = Switch; as text ending "1 = yes (recommended), 0 = no." only
     if no dialog can be shown). Dialog or text, your message lists the numbered choices. On my yes, typed in this session: add the line `Sub sessions:
     bypass` to the project's CLAUDE.md, then switch every sub session in the registry to
@@ -258,7 +258,7 @@ dismissed state, so the step waits for the click (or a typed reply).
 Standing permissions (owner, 2026-12-13: all our rules are implemented upon installation). Same step,
     skipped when the project's CLAUDE.md already has the line `Setup repair: allowed` (P168). Ask
     me once (P168): "May the team recreate a missing piece of the team setup from its last approved
-    version without asking each time?" (the question dialog, options "Allow (Recommended)" = 1 and
+    version without asking each time?" (while Claudia is up it starts `Claudia cannot:`, P205, P274) (the question dialog, options "Allow (Recommended)" = 1 and
     "Not now" = 0; as text ending "1 = yes (recommended), 0 = no." only if no dialog can be shown).
     Only a yes I give adds the line `Setup repair: allowed` to the project's CLAUDE.md; a dismissed
     dialog adds nothing, an exception to "dismissed counts as yes" because this is a permission
