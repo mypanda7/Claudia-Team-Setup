@@ -53,10 +53,12 @@ Subcommands:
   ask [--card <n|none>] [--project P] [--state-dir D]
                                            run by a session: queue the question on stdin for the owner, about card n
                                            (none when left out: no card line)
-                                           (exit 0 queued, 1 not queued, 3 another question of yours is open)
+                                           (exit 0 queued, 1 not queued, 3 another question of yours is open: withdraw closes it)
                                            ask and note: exit 4, nothing sent, when the text holds an email or a (P202)
                                            secret shape the check knows; it is a safety net, other shapes pass (P202)
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
+  withdraw [--project P] [--state-dir D]   run by a session: close its own open question, if any (stdin not read) (P258)
+                                           (exit 0 withdrawn or none open, 1 not done: the hub is not running or not proven)
   preview --name N <url> [--project P] [--state-dir D]
                                            run by a session: publish a preview in its own chat (exit 0 published, exit 1 not;
                                            a name or address that looks like a secret is refused with exit 1, nothing published)
@@ -190,7 +192,7 @@ REPLY_NOTE = "Reply too long, see the session chat."
 _SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded (P202)
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
 POSTS = ("/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
-         "/api/chat/reply", "/api/chat/file", "/api/chat/ask", "/api/chat/drop", "/api/chat/read",
+         "/api/chat/reply", "/api/chat/file", "/api/chat/ask", "/api/chat/withdraw", "/api/chat/drop", "/api/chat/read",
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login")
@@ -269,8 +271,8 @@ def push_enabled(project, fresh=False):
     _push_seen[path] = (sig, on)
     return on
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
-SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/board/note", "/api/window/claim",
-                  "/api/chat/preview")
+SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/chat/withdraw", "/api/board/note",
+                  "/api/window/claim", "/api/chat/preview")
 # other routes are signed when X-Hub-Pair is sent
 SIGNED = ("/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
@@ -2572,15 +2574,29 @@ class ChatStore:
             q = next((x for x in self.questions if x["q"] == qid), None)
             if not q:
                 return 422, {"error": "unknown_question"}
-            self.questions.remove(q)
-            q["state"] = "dropped"
-            for m in self.convs.get(q["row"], []):
-                if m.get("ask") == qid:
-                    m["dropped"] = True
+            self._set_aside(q)
             self.owner_at = self.clock()
             self._show()
             self._save()
             return 200, {}
+
+    def _set_aside(self, q):
+        """Close one open question as set aside (P258); the caller holds the lock and then shows and saves."""
+        self.questions.remove(q)
+        q["state"] = "dropped"
+        for m in self.convs.get(q["row"], []):
+            if m.get("ask") == q["q"]:
+                m["dropped"] = True
+
+    def withdraw(self, row):
+        """A session closes its own open question, as the owner's page does, but the owner did nothing: owner_at stays (P258)."""
+        with self.lock:
+            q = next((x for x in self.questions if x["row"] == row), None)
+            if q:
+                self._set_aside(q)
+                self._show()
+                self._save()
+            return 200, {"q": q and q["q"]}
 
     def discard(self, mid):
         """The owner removes a restored message that is still waiting: it is never delivered."""
@@ -3446,7 +3462,7 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
             st["key"], "a", st["port"], "POST|/api/chat/ask|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
     code, d = got or (0, {})
     if code == 409 and "q" not in d:
-        return 3, "NOT queued: another question from you is open"
+        return 3, "NOT queued: another question from you is open (hub.py withdraw closes it)"
     if code == 503 and d.get("error") == "no_chat_page":
         return 1, "NOT queued: Team Hub has no chat page here. Ask the question here."
     if code not in (200, 409):
@@ -3460,6 +3476,21 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
     idle = d["ownerIdleMin"]
     seen = "owner not active since Team Hub started" if idle is None else "owner last active %d min ago" % idle
     return 0, "question %s queued, %d ahead; %s" % (d["q"], d["ahead"], seen)
+
+
+def withdraw_hub(sid, host, project, state_dir):
+    """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent (P258)."""
+    st = _read_state(state_file(state_dir, project))
+    if not (st and health(st["port"], st["key"], project)):
+        return 1, "NOT withdrawn: Team Hub is not running"
+    body, n = json.dumps({"sid": sid, "host": host}).encode("ascii"), secrets.token_hex(16)
+    got = session_call(st, "POST", "/api/chat/withdraw", {
+        "Content-Type": "application/json", "X-Hub-Proof": proof(
+            st["key"], "x", st["port"], "POST|/api/chat/withdraw|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+    code, d = got or (0, {})
+    if code != 200:
+        return 1, "NOT withdrawn: %s" % ({403: "Team Hub does not know this session"}.get(code, "no proven answer from Team Hub"))
+    return 0, "question %s withdrawn" % d["q"] if d.get("q") else "no open question"
 
 
 def preview_hub(name, url, sid, host, project, state_dir):
@@ -3897,7 +3928,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.js(code, dict(body, key=hub.key) if code == 200 else body)
 
     def session(self, hub, path, nonce, given):
-        """/api/chat/wait, /api/chat/reply, /api/chat/ask, /api/board/note, /api/window/claim and /api/chat/preview.
+        """/api/chat/wait, /api/chat/reply, /api/chat/ask, /api/chat/withdraw, /api/board/note, /api/window/claim and /api/chat/preview.
         Sessions only: a request with browser headers is refused before its body is read (P250)."""
         port, raw = self.server.server_address[1], b""
         if self.from_browser() or not HEX32.fullmatch(nonce):
@@ -3908,7 +3939,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             signed = nonce + "|" + hashlib.sha256(raw).hexdigest()
             want = (proof(hub.key, "y", port, signed) if path == "/api/chat/reply"
-                    else proof(hub.key, {"/api/chat/ask": "a", "/api/board/note": "n", "/api/window/claim": "i",
+                    else proof(hub.key, {"/api/chat/ask": "a", "/api/chat/withdraw": "x", "/api/board/note": "n", "/api/window/claim": "i",
                                 "/api/chat/preview": "v"}[path],
                                port, "POST|%s|%s" % (path, signed)))
         else:
@@ -3924,6 +3955,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 op = None
             shapes = {"/api/chat/reply": ({"sid", "host"}, {"sid", "host", "text"}),
                       "/api/chat/ask": ({"sid", "host", "text"}, {"sid", "host", "text", "n"}),
+                      "/api/chat/withdraw": ({"sid", "host"},),
                       "/api/board/note": ({"sid", "host", "n", "text"},), "/api/window/claim": (set(),),
                       "/api/chat/preview": ({"sid", "host", "name", "url"},)}[path]
             if not (isinstance(op, dict) and set(op) in shapes and all(isinstance(x, str) for x in op.values())):
@@ -3939,6 +3971,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     by_shape = preview_name(op["name"], True) and preview_url(op["url"], port, True)
                     return self.err(422, "bad_preview_secret" if by_shape else "bad_preview")
                 return self.js(*hub.chat.preview(found[0], name, url))
+            if path == "/api/chat/withdraw":  # only the bound row's own question, never another's (P258)
+                return self.js(*hub.chat.withdraw(found[0]))
             if path == "/api/chat/ask":
                 if hub.ui_file("hub.html") is None:  # the built-in page shows no questions: nobody could answer (P202)
                     return self.err(503, "no_chat_page")
@@ -8463,6 +8497,31 @@ def question_selftest(hub, port, req, proj, tmp):
     assert ask("Fourth one?", "s-dev", dev)[0] == 200, "the dismissed session could not ask again"
     assert signed("POST", "/api/chat/drop", {"q": d1})[0] == 200 and len(hub.chat.questions) == 1
 
+    # a session closes its own open question, and nobody else's (P258)
+    def withdraw(sid="s-dev", host=dev, side="x", swap=None, extra=None):
+        n = secrets.token_hex(16)
+        body = json.dumps({"sid": sid, "host": host}).encode("ascii")
+        hd = {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
+            hub.key, side, port, "POST|/api/chat/withdraw|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}
+        c, d, _ = req("POST", "/api/chat/withdraw", dict(hd, **(extra or {})), swap or body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    w4 = hub.chat.questions[0]["q"]
+    owner = hub.chat.owner_at
+    assert req("POST", "/api/chat/withdraw", {"Test-Signer": hub.key, "Content-Type": "application/json"}, b"{}")[0] == 403, "no proof"
+    assert withdraw(side="a")[0] == 403 and withdraw(swap=b'{"sid":"s-dev","host":""}')[0] == 403, "wrong proof"
+    assert withdraw(extra={"Origin": "http://evil.test"})[0] == 403 and withdraw(sid="s-gone")[0] == 403, "browser or unbound"
+    assert [x["q"] for x in hub.chat.questions] == [w4] and "dropped" not in conv("developer")[-1], "a refused withdraw closed something"
+    assert withdraw("s-lead", lead) == (200, {"q": None}), "another row's withdraw answered with a question"
+    assert [x["q"] for x in hub.chat.questions] == [w4] and "dropped" not in conv("developer")[-1], "a withdraw closed another row's question"
+    assert withdraw() == (200, {"q": w4}) and hub.chat.owner_at == owner, "the row's own question was not withdrawn, or the owner moved"
+    assert not hub.chat.questions and conv("developer")[-1]["dropped"] is True, "a withdrawn question stayed open"
+    saved = []
+    hub.chat._save = lambda *a: saved.append(a)
+    assert withdraw() == (200, {"q": None}) and not saved and hub.chat.owner_at == owner, "a withdraw with none open changed something"
+    del hub.chat._save
+    assert ask("Fifth one?", "s-dev", dev)[0] == 200, "the withdrawn session could not ask again"
+
     # 10 a minute, 50 open
     hub.chat = ChatStore(lambda: now[0])
     for i in range(ASK_PER_MIN):
@@ -8494,7 +8553,17 @@ def question_selftest(hub, port, req, proj, tmp):
     q = hub.chat.questions[0]["q"]
     assert (code, out) == (0, "question %s queued, 0 ahead; owner not active since Team Hub started" % q), (code, out)
     assert conv()[-1]["text"] == "Café?\n1 = yes" and run("Café?\n1 = yes") == (code, out)
-    assert run("other") == (3, "NOT queued: another question from you is open")
+    assert run("other") == (3, "NOT queued: another question from you is open (hub.py withdraw closes it)")
+
+    def run_w(state=sd, sid="s-lead"):
+        env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead, CLAUDE_CODE_SESSION_ID=sid)
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "withdraw", "--project", proj, "--state-dir", state],
+                           env=env, timeout=30, capture_output=True)
+        return r.returncode, r.stdout.decode("utf-8").strip()
+
+    assert run_w(sid="s-gone")[0] == 1 and hub.chat.questions, "an unknown session withdrew"
+    assert run_w() == (0, "question %s withdrawn" % q) and not hub.chat.questions, "withdraw did not close the question"
+    assert run_w() == (0, "no open question") and run("other")[0] == 0, "no new question after the withdraw"
     assert run("x", sid="s-gone")[0] == 1
     hub.chat.touch()
     now[0] += 180
@@ -8503,6 +8572,7 @@ def question_selftest(hub, port, req, proj, tmp):
     nowhere = os.path.join(tmp, "ask-none")
     assert run("x", state=nowhere) == (1, "NOT queued: Team Hub is not running. Ask the question here.")
     assert not os.path.exists(nowhere), "ask created a state folder"
+    assert run_w(state=nowhere) == (1, "NOT withdrawn: Team Hub is not running") and not os.path.exists(nowhere)
 
     # a retry after a lost answer: the same clientId gets the first message back, and uses nothing again
     now[0] += 61
@@ -9197,11 +9267,12 @@ def browser_selftest(hub, port, req, tmp):
     hub.project, hub.chat, hub.notes = pj, ChatStore(), collections.deque()
     hub.fetch, hub.hold, hub.tick = (lambda: [{"kind": "interactive", "cwd": pj, "sessionId": "s-lead", "status": "idle"}]), 0.05, 0.01
     ident = {"sid": "s-lead", "host": lead}
-    labels = {"/api/chat/ask": "a", "/api/board/note": "n", "/api/window/claim": "i", "/api/chat/preview": "v"}
+    labels = {"/api/chat/ask": "a", "/api/chat/withdraw": "x", "/api/board/note": "n", "/api/window/claim": "i", "/api/chat/preview": "v"}
     # route -> (what the session sends, the answer it gets) (P250)
     routes = {"/api/chat/wait": (None, (200, {"run": hub.run, "message": None})),
               "/api/chat/reply": (dict(ident, text="unasked"), (409, {"error": "not_awaited"})),
               "/api/chat/ask": (dict(ident, text="Ship it?"), None),
+              "/api/chat/withdraw": (ident, None),
               "/api/board/note": (dict(ident, n="1", text="built"), (200, {})),
               "/api/window/claim": ({}, (200, {"open": True})),
               "/api/chat/preview": (dict(ident, name="Demo", url="http://localhost:5173/a"), None)}
@@ -10623,6 +10694,9 @@ def main():
     p.add_argument("--card")  # the answered-gate hook allows it; none when left out
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p = sub.add_parser("withdraw")
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p = sub.add_parser("preview")
     p.add_argument("--name", required=True)
     p.add_argument("url")
@@ -10647,7 +10721,7 @@ def main():
         return selftest()
     if a.cmd == "ensure-task":
         sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name, a.replace))
-    if a.cmd in ("ask", "note", "preview"):
+    if a.cmd in ("ask", "note", "preview", "withdraw"):
         try:
             project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
             while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
@@ -10655,6 +10729,8 @@ def main():
             sid, host = (os.environ.get(x) or "" for x in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID"))
             if a.cmd == "preview":
                 code, said = preview_hub(a.name, a.url, sid, host, project, a.state_dir)
+            elif a.cmd == "withdraw":
+                code, said = withdraw_hub(sid, host, project, a.state_dir)
             else:
                 text = sys.stdin.buffer.read().decode("utf-8-sig")
                 code, said = (ask_hub(text, sid, host, project, a.state_dir, "none" if a.card is None else a.card)
@@ -10663,6 +10739,7 @@ def main():
         except Exception:
             code, said = 1, ("NOT queued: the question could not be sent. Ask it here." if a.cmd == "ask"
                              else "NOT published: the preview could not be sent" if a.cmd == "preview"
+                             else "NOT withdrawn: the question could not be withdrawn" if a.cmd == "withdraw"
                              else "NOT posted: the update could not be sent")
         print(said)
         sys.exit(code)
