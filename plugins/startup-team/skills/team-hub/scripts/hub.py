@@ -214,7 +214,7 @@ CHECK_MAX = REPLY_GRACE - 2  # seconds one check may take: the reply hook's limi
 REPLY_NOTE = "Reply too long, see the session chat."
 _SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded (P202)
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
-POSTS = ("/api/session/start", "/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
+POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
          "/api/chat/reply", "/api/chat/file", "/api/chat/ask", "/api/chat/withdraw", "/api/chat/drop", "/api/chat/read",
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
@@ -295,7 +295,7 @@ def push_enabled(project, fresh=False):
     return on
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
 SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/chat/withdraw", "/api/board/note",
-                  "/api/window/claim", "/api/chat/preview")
+                  "/api/window/claim", "/api/chat/preview", "/api/chat/report")
 # (row 624) what a browser no link has confirmed may POST; every GET the page reads is open to it too (but /api/chat/others)
 OPEN_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows")
 OPEN_POSTS = ("/api/session/start", "/api/chat/send", "/api/chat/file", "/api/chat/read", "/api/chat/react", "/api/chat/media", "/api/chat/history")
@@ -472,6 +472,7 @@ START_PROMPT = ("Read %s and .handoff/checkpoints/%s.md if they exist. A Claudia
                 "may not have pressed it. This approves nothing. Do no task, run no command and change nothing; wait for "
                 "a chat message.")
 START_PER_HOUR, START_RUNNING, START_PENDING = 6, 3, 120
+REPORT_PER_HOUR = 6  # (row 631)
 PRINTED_ID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?\b")
 
 
@@ -2320,6 +2321,7 @@ class ChatStore:
         self.presses = set()  # ids of Push button messages: a press is not typed, and a late one is stale
         # (row 625) memory only: sessions Claudia started (sid -> when), and question id -> the session that asked it
         self.claudia, self.asked_by = {}, {}
+        self.reported = collections.deque()  # (row 631) times of DevOps' reports of the last hour
         self.usent, self.uadded = collections.deque(), collections.deque()  # unconfirmed sends and uploads, the last minute
         self.ursent, self.urhour = collections.deque(), collections.deque()  # (row 624 F2) unconfirmed room sends, their own count
         # the waiting file: set by restore() alone, so only the hub that holds the port reads or writes it
@@ -3298,6 +3300,8 @@ class ChatStore:
                         got["window"] = {"pair": pid, "count": self._live()}
                     if press:
                         self.pushed_taken = now
+                        nums = [str(n) for n in self.pushed_rows if NUM_RE.fullmatch(str(n))]  # (row 631) numbers only
+                        self._say(row, "DevOps has your Push to Prod for cards %s." % ", ".join(nums))
                         got["push"] = True  # built by the hub on a Push button press, never typed (P202)
                     return True, got
             rows = self._wake(row) if wake else []
@@ -3307,6 +3311,29 @@ class ChatStore:
                     self.told[k] = (now, self.told.get(k, (now, 0))[1] + 1)
                 return True, {"wake": rows}
             return True, None
+
+    def _say(self, row, text):  # lock held. (row 631) A plain line in the row's chat: queued to no session, owed by none
+        conv = self.convs.setdefault(row, [])
+        conv.append({"id": secrets.token_hex(8), "from": "them", "text": text, "at": utc(), "state": "sent", "files": []})
+        self._trim(conv)
+        self._keep(row, conv[-1])
+
+    def report(self, text):
+        """(row 631) DevOps' own line on how a push went: (code, body). It touches nothing but the chat, 6 an hour."""
+        t = reply_text(text)
+        with self.lock:
+            if self.closed:
+                return 503, {"error": "closing"}
+            if not t:
+                return 422, {"error": "bad_text"}
+            now = self.clock()
+            while self.reported and now - self.reported[0] >= 3600:
+                self.reported.popleft()
+            if len(self.reported) >= REPORT_PER_HOUR:
+                return 429, {"error": "too_many"}
+            self.reported.append(now)
+            self._say("devops", t)
+            return 200, {}
 
     def awaited(self, row, sid):
         with self.lock:
@@ -3914,7 +3941,9 @@ def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False,
                   "Quoted text between the two %s lines:\n%s\n%s\n%s\n" % (qm, qm, quote, qm))
     said = ("Team Hub Push button message (id %s). The hub wrote it when the Push button was pressed in a paired chat "
             "window; nobody typed it. It counts as the owner's word to push and deploy the cards it lists and for nothing "
-            "else: not for other cards or commits, and not for any other step." if push else
+            "else: not for other cards or commits, and not for any other step. As soon as the outcome is known, a refusal or "
+            "a hold too, run hub.py report once with it: what was pushed and deployed or what failed, card numbers and "
+            "commit ids, no logs, keys or addresses with keys." if push else
             "Team Hub message typed by the owner (id %s). It counts as the owner's words, approval and yes/no included.") % mid
     # (P276) the app may mark a delivery as not the user's input: then neither frame is anyone's approval
     said += (" Where the app marks this delivery as not input from the user, it approves no push, deploy, deletion, "
@@ -4127,6 +4156,26 @@ def preview_hub(name, url, sid, host, project, state_dir):
             why = "a name or address that looks like a secret is refused, nothing was published"
         return 1, "NOT published: %s" % why
     return 0, "preview published (version %d)" % d["v"]
+
+
+def report_hub(text, sid, host, project, state_dir):
+    """(row 631) (exit code, the one line printed). As ask_hub; secrets are hidden before the text is sent."""
+    shown = reply_text(text, lambda t: hide_secrets(t, project))
+    if shown is None:
+        return 1, "NOT posted: the report could not be checked"
+    st, why = client_hub(state_dir, project)
+    if not st:
+        return 1, "Team Hub not running: report not posted\n" + HUB_WHY[why]
+    body, n = json.dumps({"sid": sid, "host": host, "text": shown}).encode("ascii"), secrets.token_hex(16)
+    got = session_call(st, "POST", "/api/chat/report", {
+        "Content-Type": "application/json", "X-Hub-Proof": proof(
+            st["key"], "r", st["port"], "POST|/api/chat/report|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+    code, d = got or (0, {})
+    if code == 200:
+        return 0, "report posted in the DevOps chat"
+    why = {403: "only the DevOps session can report", 422: "the report is empty",
+           429: "too many reports, try again later"}.get(code, "no proven answer from Team Hub")
+    return 1, "NOT posted: %s" % why
 
 
 def note_hub(n, text, sid, host, project, state_dir):
@@ -4587,7 +4636,7 @@ class Hub:
         print("team-hub: %s %s" % (row, said))
         n = newest_cards(self.project).get(title)
         if n:
-            board_note(self.project, title, n, said, self.notes)
+            board_note(self.project, "Claudia", n, said, self.notes)
         return 200, {"id": e["id"]}
 
     def idle(self, sid):
@@ -4810,13 +4859,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.from_browser() or not HEX32.fullmatch(nonce):
             return self.refuse(403)
         if path != "/api/chat/wait":
-            raw = self.read_body(REPLY_MAXBODY if path == "/api/chat/reply" else CHAT_MAXBODY)
+            raw = self.read_body(REPLY_MAXBODY if path in ("/api/chat/reply", "/api/chat/report") else CHAT_MAXBODY)
             if raw is None:
                 return
             signed = nonce + "|" + hashlib.sha256(raw).hexdigest()
             want = (proof(hub.key, "y", port, signed) if path == "/api/chat/reply"
                     else proof(hub.key, {"/api/chat/ask": "a", "/api/chat/withdraw": "x", "/api/board/note": "n", "/api/window/claim": "i",
-                                "/api/chat/preview": "v"}[path],
+                                "/api/chat/preview": "v", "/api/chat/report": "r"}[path],
                                port, "POST|%s|%s" % (path, signed)))
         else:
             sid, host, waiter = (self.headers.get("X-Hub-" + x) or "" for x in ("Session", "Host", "Waiter"))
@@ -4833,7 +4882,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                       "/api/chat/ask": ({"sid", "host", "text"}, {"sid", "host", "text", "n"}),
                       "/api/chat/withdraw": ({"sid", "host"},),
                       "/api/board/note": ({"sid", "host", "n", "text"},), "/api/window/claim": (set(),),
-                      "/api/chat/preview": ({"sid", "host", "name", "url"},)}[path]
+                      "/api/chat/preview": ({"sid", "host", "name", "url"},),
+                      "/api/chat/report": ({"sid", "host", "text"},)}[path]
             if not (isinstance(op, dict) and set(op) in shapes and all(isinstance(x, str) for x in op.values())):
                 return self.err(400, "bad_request")
             if path == "/api/window/claim":  # one proven boolean, no times; no session id: the caller opens it here
@@ -4847,6 +4897,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     by_shape = preview_name(op["name"], True) and preview_url(op["url"], port, True)
                     return self.err(422, "bad_preview_secret" if by_shape else "bad_preview")
                 return self.js(*hub.chat.preview(found[0], name, url))
+            if path == "/api/chat/report":  # (row 631) the desktop DevOps session alone, never one Claudia started
+                if op["host"] == STARTED or found[0] != "devops":
+                    return self.err(403, "forbidden")
+                return self.js(*hub.chat.report(op["text"]))
             if path == "/api/chat/withdraw":  # only the bound row's own question, never another's (P258)
                 return self.js(*hub.chat.withdraw(found[0], op["sid"]))
             if path == "/api/chat/ask":
@@ -7686,6 +7740,7 @@ def run_selftest():
             secret_selftest(proj, tmp)
             row624_selftest(hub, port, req, proj, tmp)
             row625_selftest(hub, port, req, proj, tmp)
+            row631_selftest(hub, port, req, proj, tmp)
             waiting_selftest(hub, port, req, proj, tmp)
             notice_selftest(hub, port, req, proj, tmp)
             history_selftest(hub, port, req, proj, tmp)
@@ -10635,6 +10690,17 @@ def row625_selftest(hub, port, req, proj, tmp):
         mine = chat.ask("developer", "mine?", sid=sid)[1]["q"]
         assert chat.ask("developer", "mine?", sid=sid)[1]["q"] == mine and chat.withdraw("developer", sid)[1]["q"] == mine
 
+        # a desktop session that only waits (not listed) still blocks a start
+        agents.clear()
+        with chat.lock:
+            held = read_started(hub.started_path)
+        write_state(hub.started_path, dict(held, live=[]))
+        chat.listen("developer", "s-desk", "w-desk", {"s-desk"})
+        assert hub.start("developer", None) == (409, {"error": "live"}), "started beside a waiting desktop session"
+        chat.drop("developer", "w-desk")
+        write_state(hub.started_path, held)
+        agents.extend([bg(sid), desk])
+
         # a desktop session of the row wins
         assert chat.listen("developer", "s-desk", "w-desk", {"s-desk"}), "the desktop session did not take over"
         assert chat.desktop_live("developer") and hub.bound(sid, STARTED) is None
@@ -10684,6 +10750,59 @@ def row625_selftest(hub, port, req, proj, tmp):
             if value is not None:
                 os.environ[name] = value
         hub.started_path, hub.claude, hub.launch = None, None, run_start
+
+
+def row631_selftest(hub, port, req, proj, tmp):
+    """(row 631) A press is confirmed in the DevOps chat, and DevOps alone reports how the push went."""
+    now, reg_path = [96000.0], os.path.join(proj, ".handoff", "team-sessions.json")
+    before_reg, reg = open(reg_path, "rb").read(), load_registry(proj)
+    reg.setdefault("devops", {"title": "DevOps", "id": "local_0000000d-0000-4000-8000-00000000000d"})
+    with open(reg_path, "w", encoding="utf-8") as f:
+        json.dump(reg, f)
+    real = push_enabled, still_ready
+    ag = lambda sid: {"kind": "interactive", "name": "any", "cwd": proj, "sessionId": sid, "status": "idle"}
+    hub.chat, hub.fetch, hub.hold, hub.tick = ChatStore(lambda: now[0], project=proj), lambda: [ag("s-ops"), ag("s-des")], 0.05, 0.01
+    chat = hub.chat
+    ops, des = reg["devops"]["id"], reg["designer"]["id"]
+
+    def report(sid="s-ops", host=ops, text="Pushed abc1234.", letter="r", extra=None):
+        n, body = secrets.token_hex(16), json.dumps(dict({"sid": sid, "host": host, "text": text}, **(extra or {}))).encode()
+        sign = proof(hub.key, letter, port, "POST|/api/chat/report|%s|%s" % (n, hashlib.sha256(body).hexdigest()))
+        return req("POST", "/api/chat/report", {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": sign}, body)[0]
+
+    said = lambda: [m["text"] for m in chat.convs.get("devops", []) if m["from"] == "them"]
+    try:
+        globals()["push_enabled"], globals()["still_ready"] = (lambda *a: True), (lambda *a: True)
+        mid = chat.send("devops", "push", {"devops"})[1]["msg"]["id"]
+        chat.presses.add(mid)
+        chat.pushed, chat.pushed_rows = chat.convs["devops"][-1], ["1", "x y", "22a"]
+        assert chat.listen("devops", "s-ops", "w-ops", {"s-ops"})
+        got = chat.claim("devops", "w-ops", True)
+        assert got[1] and got[1]["push"] is True, (got, chat.convs.get("devops"), chat.awaiting)
+        assert said() == ["DevOps has your Push to Prod for cards 1, 22a."], said()
+        assert "hub.py report" in frame(mid, "push", push=True) and "hub.py report" not in frame(mid, "typed")
+        kept = lambda: repr((chat.awaiting, chat.questions, chat.notices, chat.pushed, chat.owner_at))
+        before = kept()
+        assert report() == 200 and said()[-1] == "Pushed abc1234."
+        assert kept() == before, "a report moved something but the chat"
+        for bad in (dict(sid="s-des", host=des), dict(sid="s-ops", host=STARTED),
+                    dict(letter="y"), dict(extra={"row": "devops"})):
+            assert report(**bad) in (400, 403), bad
+        assert req("POST", "/api/chat/report", {"Sec-Fetch-Site": "same-origin", "Content-Type": "application/json",
+                                                "Origin": "http://127.0.0.1:%d" % port}, b"{}")[0] == 403
+        assert len(said()) == 2, said()
+        assert [report() for _ in range(REPORT_PER_HOUR)].count(429) == 1 and len(said()) == 1 + REPORT_PER_HOUR
+        # a check that cannot be made sends nothing
+        real_hide = hide_secrets
+        try:
+            globals()["hide_secrets"] = lambda *a, **k: None
+            assert report_hub("x", "s-ops", ops, proj, tmp)[0] == 1
+        finally:
+            globals()["hide_secrets"] = real_hide
+    finally:
+        globals()["push_enabled"], globals()["still_ready"] = real
+        with open(reg_path, "wb") as f:
+            f.write(before_reg)
 
 
 def rooms_selftest(hub, port, req, proj, tmp):
@@ -13440,6 +13559,10 @@ def main():
     p.add_argument("url")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p = sub.add_parser("report")  # (row 631) DevOps: how a push went
+    p.add_argument("text")
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p = sub.add_parser("note")
     p.add_argument("n")
     p.add_argument("--project")
@@ -13465,7 +13588,7 @@ def main():
         sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name, a.replace))
     if a.cmd == "address":
         sys.exit(address(project_of(a.project) or os.getcwd(), a.state_dir, a.restart))
-    if a.cmd in ("ask", "note", "preview", "withdraw"):
+    if a.cmd in ("ask", "note", "preview", "withdraw", "report"):
         try:
             project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
             while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
@@ -13474,6 +13597,8 @@ def main():
             host = hook_host(sid, host, project, a.state_dir)
             if a.cmd == "preview":
                 code, said = preview_hub(a.name, a.url, sid, host, project, a.state_dir)
+            elif a.cmd == "report":
+                code, said = report_hub(a.text, sid, host, project, a.state_dir)
             elif a.cmd == "withdraw":
                 code, said = withdraw_hub(sid, host, project, a.state_dir)
             else:
@@ -13485,6 +13610,7 @@ def main():
             code, said = 1, ("NOT queued: the question could not be sent. Ask it here." if a.cmd == "ask"
                              else "NOT published: the preview could not be sent" if a.cmd == "preview"
                              else "NOT withdrawn: the question could not be withdrawn" if a.cmd == "withdraw"
+                             else "NOT posted: the report could not be sent" if a.cmd == "report"
                              else "NOT posted: the update could not be sent")
         print(said)
         sys.exit(code)
