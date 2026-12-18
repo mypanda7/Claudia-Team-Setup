@@ -23,8 +23,8 @@ form, `X=1 ./hub-chat.sh note 1` and `q=$(python hub.py ask ...)` are hub calls,
 May be missed: a backtick capture glued to a word when a stray backtick comes before it (P202). Not seen: the wrapper
 as a command's first word after `X="a b"` or `X=$(date)`, a value holding a space or a capture (P202).
 While Claudia is up (a proven hub with a chat page) a team session's question dialog or `wrap_up` question is denied:
-it goes through `hub.py ask` (P274). Still in the session: a permission, settings, CLAUDE.md, trust, install, plugin,
-hook or protection question (P205), and one starting `Claudia exit 1:` (the hub would not take it).
+it goes through `hub.py ask` (P274). Still in the session: a question starting `Claudia cannot:`, for one a Claudia
+answer would not count for (P205) or the hub would not take (P274).
 PreToolUse on AskUserQuestion, the app's wrap_up question, the session messaging tools and the shell tools (P202).
 STARTUP_TEAM_ANSWERED_GATE_OFF=1 turns it off. Any error lets the call through.
 Python 3.9+, standard library only.
@@ -73,16 +73,14 @@ HUB_INLINE_DENY = ("Answered gate: Put the question inline, as a command of its 
                    "(a quoted delimiter; no file, pipe, group, exec, other redirect or second command).")
 
 
-# Questions a Claudia answer never counts for stay in the session (P205), and so does one the hub refused (P274).
-STAYS = re.compile(r"(?i)^\s*Claudia exit 1:|permission|\bsettings?\b|claude\.md|\btrust|protection|\bturn\w* off\b"
-                   r"|\bdisabl|\bRULE:|\bRESET:"
-                   r"|\b(install\w*|updat\w+|add\w*|new|chang\w+|remov\w+|edit\w*)\b[^.?!\n]{0,40}\b(plugin|hook|program)s?\b"
-                   r"|\b(plugin|hook|program)s?\b[^.?!\n]{0,30}\b(install\w*|updat\w+|chang\w+|remov\w+)\b")
+# The one mark that keeps a question in the session while Claudia is up: the session says so itself, no word is guessed
+# from the question (P274).
+STAYS = re.compile(r"(?i)^\s*(\*\*)?claudia cannot:\s*")
 BOX_DENY = ("Answered gate (P274): Claudia is up, so this question goes there, not in the box or dialog: ask it with "
-            "hub.py ask and a quoted heredoc. Exit 3 or 'too many questions': hold it in your checkpoint and carry on. "
-            "Only a permission, settings, CLAUDE.md, trust, install, plugin, hook or protection question stays here "
-            "(P205): name that in the question. If the ask exits 1 for another reason, start the question with "
-            "`Claudia exit 1:`.")
+            "hub.py ask and a quoted heredoc (P274). On exit 3 or 'too many questions' hold it in your checkpoint and "
+            "carry on (P274). Start the question with `Claudia cannot:` only when a Claudia answer would not count (a "
+            "permission, settings, CLAUDE.md, trust, install, plugin, hook or protection question, P205) or hub.py ask "
+            "exits 1 for another reason (P274).")
 
 
 def claudia_up(payload: dict, env=None) -> bool:
@@ -99,7 +97,11 @@ def claudia_up(payload: dict, env=None) -> bool:
     project = os.path.abspath(env.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd())
     while not hub.has_team(project) and os.path.dirname(project) != project:
         project = os.path.dirname(project)
-    if not hub.team_host(host, project) or not hub.client_hub(hub.DEFAULT_STATE_DIR, project)[0]:
+    if not hub.team_host(host, project):
+        return False
+    st, proj = hub.client_read(hub.DEFAULT_STATE_DIR, project)
+    # one quick check, never client_hub's retry: the hook has 10 seconds, and a hub too busy to answer leaves the box (P274)
+    if not st or not hub.health_probe(st["port"], st["key"], proj, total=2)[0]:
         return False
     return os.path.isfile(os.path.join(hub.ui_dir(hub.DEFAULT_STATE_DIR, project), "hub.html"))
 
@@ -212,12 +214,14 @@ def decide(payload: dict, env=None, up=claudia_up):
                 "shows its question dialog in the parent as \"Request from ...\". Ask the owner here with "
                 "`mcp__ccd_turn__wrap_up` instead: `ask` (one question), 1-2 `actions` buttons, `blocked: true`; "
                 "without wrap_up, type the question with numbered options.")
-    for question, opts in texts(tool, payload.get("tool_input") or {}):
-        reason = question_reason(question, opts)
+    asked = list(texts(tool, payload.get("tool_input") or {}))
+    for question, opts in asked:
+        reason = question_reason(STAYS.sub("", question), opts)
         if reason:
             return reason
-        if not STAYS.search("\n".join([question] + opts)) and up(payload, env):
-            return BOX_DENY
+    # once, after every question's own check: the hub check costs seconds when the hub is stopped (P274)
+    if not all(STAYS.match(q) for q, _ in asked) and up(payload, env):
+        return BOX_DENY
     return None
 
 
@@ -342,12 +346,17 @@ def selftest() -> None:
     more = "Do you want more information on the open tasks?"
     assert box(more) == BOX_DENY and box(more, "AskUserQuestion") == BOX_DENY, "a box question while Claudia is up"
     assert box(more, up=False) is None, "Claudia down: the box stays"
-    for own in ("Allow this permission?", "Change the notification settings?", "New: add the mid-task plugin hook?",
-                "Install the companion plugin?", "Do you trust this folder?", "Turn off the push guard?",
-                "Claudia exit 1: the text is too long. Which one?"):
-        assert box(own) is None, "stays in the session: " + own
-    for hub_q in ("Push the team repo to main?", "Should the plugin page show the badge?", "Which colour for the hook icon?"):
-        assert box(hub_q) == BOX_DENY, "goes to Claudia: " + hub_q
+    for own in ("Claudia cannot: install ImageMagick?", "**Claudia cannot:** switch this session to auto mode?",
+                "Claudia cannot: New: add the mid-task hook?"):
+        assert box(own) is None, "marked, stays in the session: " + own
+    for hub_q in ("Push the team repo to main?", "Should the Send button be disabled while offline?",
+                  "Who has permission to delete a room?", "Install ImageMagick?", "Which way, as Claudia cannot: say?"):
+        assert box(hub_q) == BOX_DENY, "unmarked, goes to Claudia: " + hub_q
+    assert box("Claudia cannot: Build it?") == BUILD_DENY, "the mark does not lift the build check"
+    seen = []
+    four = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Q%d?" % i, "options": []}
+                                                                         for i in range(4)]}}
+    assert decide(four, env={}, up=lambda *_: seen.append(1)) is None and len(seen) == 1, "the hub is checked once"
     assert decide({"tool_name": "mcp__ccd_turn__wrap_up", "tool_input": {"recap": "done"}}, env={}, up=lambda *_: True) is None
     assert claudia_up({}, env={}) is False and claudia_up({}, env={"CLAUDE_CODE_HOST_SESSION_ID": "x"}) is False
     print("answered-gate selftest ok")
