@@ -15,8 +15,9 @@ that you may work on them in one go" (P270). In practice:
    sub-sub sessions too), never only the registry or a remembered list, and every session's message count is checked;
    none is skipped on your own reading. A side effect of a clear (it stops that session's background command) is
    handled by having the session write down how to restart it, not by skipping the session (P270).
-3. The board has no duplicate and no contradicting row. Each sweep reads the open rows, folds duplicates, resolves
-   contradictions with the newest owner word, and marks a standing rule as a rule, not a task (P270).
+3. The board has no duplicate and no contradicting row. Each sweep reads the open rows, folds duplicates and marks a
+   standing rule as a rule, not a task (P270). The same review runs on every new card, and every contradiction is asked,
+   never settled (`team-workflow` skill, "Board sweep", P278).
 4. The queue is lean and grouped: related rows form one group that one session works in one go, every open row is in
    exactly one group or is closed, and the grouped view is a file beside the board (P270).
 5. A bare `RESET` typed by the owner only makes you save your checkpoint. The clear needs a second, explicit message;

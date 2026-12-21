@@ -503,9 +503,19 @@ turn's board. A queued security item is one row with SECURITY, severity, title, 
 it came from, and stage QUEUED (owner: security findings are queued for development).
 
 **Board sweep** (owner, 2026-12-18, P270). Whoever sweeps the board (the Project Manager, `sessions/project-manager-session.md`,
-"Number one job") reads every open row and, in one pass: folds duplicates; resolves contradictions with the newest
-owner word; marks a standing rule as a rule, not a task; and puts every open row in exactly one group or closes it.
-Related rows form one group worked in one go by one session. The grouped view is a file beside the board.
+"Number one job") reads every open row and, in one pass: folds duplicates; marks a standing rule as a rule, not a task;
+and puts every open row in exactly one group or closes it (P270). Related rows form one group worked in one go by one
+session. The grouped view is a file beside the board (P270).
+- Very lean (owner, 2026-12-21: "Always remember, I want the kanban to be very lean, no redundant and contradicting
+  tasks. Similar tasks are group together whenever possible."). The rest of this item is plain rule text, not their
+  words: similar small items become one card with a `- [ ] #<card> <what> (was #n)` line each under `## Subtasks`, so no
+  number is lost, and built work is grouped by what ships together (P278).
+- Every new card is reviewed (owner, 2026-12-21: "the review and merge should be part of your process whenever a new
+  task is created."). The rest of this item is plain rule text, not their words: before a card is written, the open cards
+  are read and it is merged or grouped where it fits (P278).
+- A contradiction is asked, never settled (owner, 2026-12-21: "Never assume on how to handle contradictions, always ask
+  me to confirm."). The rest of this item is plain rule text, not their words: a newer owner word settles none either,
+  and the cards stay as they are until the answer (P278).
 
 ## Checkpoints
 Long histories are re-read on every turn, so sessions stay short and the detail stays in files.
