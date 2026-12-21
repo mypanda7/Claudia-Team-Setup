@@ -904,6 +904,9 @@ def onefile_selftest() -> None:
         assert attempts_due(run1 + run2 + run2) == 3, "P204: a re-test line is no run, a QA: FAIL line is"
         assert attempts_due(f"QA: FAIL\n\n### Re-test\n\nQA: FAIL\n\nRE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: FAIL\n" + run3) == 3
         assert attempts_due(f"QA: FAIL\nRE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: PASS\n", True) == 3, "P204: qa-<piece>.md by line"
+        rejudged = f"QA: FAIL\n\nQA: FAIL\nRE-TEST {ids[0]}: FAIL\n\nQA: PASS\nRE-TEST {ids[0]}: PASS\n"
+        assert attempts_due(rejudged) == 2, ("PS7: a re-judged build adds no attempt", attempts_due(rejudged))
+        assert attempts_due(rejudged.replace(f"{ids[0]}: PASS", f"{ids[1]}: PASS")) == 3, "PS7: a pass on a new build counts"
         # qa-P204 B1, B4: a later run that writes only a failed RE-TEST line, whatever its shape and whatever the run
         # above it holds (list items, re-test lines, prose only), is stopped: it adds no QA: FAIL line
         top = run_git(r, "rev-parse", "HEAD").strip()
@@ -1792,12 +1795,20 @@ def rank(s: str):
 def attempts_due(qa: str, lines: bool = False) -> int:
     """How many attempts QA has judged (P200): one failed round per QA run (owner, 2026-12-14). A failed run is a
     `QA: FAIL` line; `RE-TEST` lines add nothing, but a text with no `QA:` line and a failed `RE-TEST` line is one
-    failed run. A last verdict line that is a PASS, of either kind, adds the attempt it judged. `lines`, for the
-    old two-file `qa-<piece>.md`, counts every FAIL line as it always did, never lower (P204)."""
-    found = [("RE-TEST" in m[0], m[1]) for m in QA_ROUND.finditer(qa)]
-    every, own = [v for _, v in found], [v for retest, v in found if not retest]
+    failed run. A last verdict line that is a PASS, of either kind, adds the attempt it judged, unless it re-judged
+    a failed build: the last `QA:` line is a PASS and every passing `RE-TEST` line below it names a commit that a
+    `RE-TEST` line above it failed. `lines`, for the old two-file `qa-<piece>.md`, counts every FAIL line as it
+    always did, never lower (P204)."""
+    found = [("RE-TEST" in m[0], m[1], (re.findall(r"\b[0-9a-f]{7}", m[0]) + [""])[0]) for m in QA_ROUND.finditer(qa)]
+    every, own = [v for _, v, _ in found], [v for retest, v, _ in found if not retest]
     fails = every.count("FAIL") if lines else own.count("FAIL") if own else int("FAIL" in every)
-    return fails + (every[-1:] == ["PASS"])
+    passed = every[-1:] == ["PASS"]
+    if passed and own[-1:] == ["PASS"] and not lines:
+        k = max(i for i, (retest, _, _) in enumerate(found) if not retest)
+        failed = {s for retest, v, s in found[:k] if retest and v == "FAIL" and s}
+        again = [s for _, v, s in found[k + 1:] if v == "PASS"]
+        passed = not (again and set(again) <= failed)
+    return fails + passed
 
 
 def retest_problems(qa: str, old_qa: str, n: str) -> list:
