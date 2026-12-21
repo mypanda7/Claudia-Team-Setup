@@ -121,7 +121,7 @@ def decide(payload: dict):
     if any((PARENT.get(n) or ("developer" if n.startswith("dev-") else "")) == name and isinstance(e, dict) and e.get("id") == host for n, e in registry.items()):
         return None
     path = state_path(base, payload.get("session_id", ""))
-    # a state file written before the rename is read until the new one exists
+    # a state file written before the rename is read until the new one exists (P281)
     before = os.path.join(tempfile.gettempdir(), "startup-team-hooks", os.path.basename(path))  # old name
     state = load(path if os.path.exists(path) else before)
     if tool == CLEAR_TOOL:

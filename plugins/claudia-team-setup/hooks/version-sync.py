@@ -86,7 +86,7 @@ def main() -> None:
     sid = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("session_id", "")))[:64] or "nosession"
     record = os.path.join(tempfile.gettempdir(), f"claudia-team-setup-loaded-{sid}")
     before = os.path.join(tempfile.gettempdir(), f"startup-team-loaded-{sid}")  # old name
-    if not os.path.exists(record) and os.path.exists(before):  # a session started before the rename
+    if not os.path.exists(record) and os.path.exists(before):  # a session started before the rename (P281)
         record = before
     if data.get("hook_event_name") == "SessionStart":
         # a compacted or resumed conversation still holds what it loaded, so keep that version (P154)

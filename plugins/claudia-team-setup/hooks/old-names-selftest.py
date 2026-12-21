@@ -1,4 +1,5 @@
-"""A setup made before the rename keeps working: message prefix, environment variables, plugin id, temp files.
+"""What a setup made before the rename keeps: the message prefix, the environment variables, the plugin id, and the
+clear-gate state and loaded-version temp files (P281).
 
 Usage: python old-names-selftest.py
 """
@@ -116,7 +117,7 @@ def main():
         for find in finders:
             assert find(home, proj) == ("0.11.2", "/c"), ("the new plugin id does not win", find.__module__)
 
-        # a session started before the rename, then resumed, still hears of the update
+        # a session started before the rename, then resumed, still hears of the update (P281)
         install([(NEW, "local", "0.11.55")])
         root = {"CLAUDE_PLUGIN_ROOT": f"/c/{NEW}/0.11.55"}
         for sid, resume in (("v", False), ("w", True)):
