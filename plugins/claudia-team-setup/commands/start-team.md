@@ -39,7 +39,8 @@ dismissed state, so the step waits for the click (or a typed reply).
    suggest updating the app), and that the team keeps using its sub-agents. Stop.
 2. Call `get_session` with `self` for this session's id and title, then `list_sessions` once (all
    sessions, not only linked ones). Read `<project folder>/.handoff/team-sessions.json` if it
-   exists (the registry, below).
+   exists (the registry, below). The project folder is always its real path: one reached through a
+   junction or link is refused as a session cwd.
 3. A role has a session when:
    - Registry first: the registry names a session id for the role, and `list_sessions` shows a
      non-archived session with that id whose `cwd` is the project's folder (compared ignoring case,

@@ -31,7 +31,7 @@ sessions.
 - A possible lead in a post or reply goes to Lead Gen Specialist (P282).
 
 ## Rules
-- Read `sales-manager-session.md` beside this file (the plugin's `sessions/` folder). Its "Sales limits",
+- Read `sessions/sales-manager-session.md` under the plugin folder (your `PLUGIN FOLDER:` line). Its "Sales limits",
   "Standing rules" and "Legal questions" are yours too. Its title, role paragraph, "Your sub sessions" and
   "Work" are the manager's only.
 - Where those rules differ for a sub session: no question dialog (owner, 2026-11-25); ask with your own

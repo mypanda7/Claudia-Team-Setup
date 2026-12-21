@@ -42,7 +42,8 @@ other session.
   ask the owner which one to keep; start none of that name meanwhile.
 - Each one missing: ONE `start_session` call for it: initiation `user_asked` (the owner's setup rule), its
   title and name, model sonnet, context `fresh`, `use_worktree: false`, never a worktree. Prompt: the line
-  `[claudia-team-setup:<name>]`, then the full text of `sessions/<name>-session.md` from the plugin folder.
+  `[claudia-team-setup:<name>]`, then the full text of `sessions/<name>-session.md` from the plugin folder,
+  then the line `PLUGIN FOLDER: <absolute path of this plugin's folder>`.
   Background: at least 80 characters on which project folder it serves and that it is one of the AI Sales
   Manager's five sub sessions. Never detach it. Then write its registry entry
   (`{"id": "<session id>", "title": "<title>"}`, keeping every other entry) and your own `sales-manager`
@@ -108,8 +109,6 @@ These hold for you and all five sub sessions:
   2026-11-27; the question dialog, only when no other task can go on (P146)); while Claudia is up, ask it with `hub.py ask` (P274); none: say so in one line. Then carry on.
 - Nothing about the project goes into the team repository. Secrets never go into a reply, a record
   or a log.
-
-The project's CLAUDE.md wins over this brief. Read it before the first request.
 
 The project's CLAUDE.md wins over this brief. Read it before the first request.
 
