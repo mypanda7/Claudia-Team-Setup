@@ -165,7 +165,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
-   When the designer finalizes a build brief for an approved design, the main session immediately forwards that brief to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece, without consulting the owner (owner, 2026-12-02, P76); a piece that also needs a plan waits for the plan.
+   When the designer finalizes a build brief for an approved design, the main session asks the owner whether to proceed, and forwards that brief to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece on their yes (owner, 2026-12-21); the question starts `Proceed:` and is not a build 1/0 (card 663); a piece that also needs a plan waits for the plan.
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
    project has one, see Sessions). Its questions go to the owner; its plan is the executor's brief.
 6. **Build.** One piece per `executor` run, with the model the decision block names. Every brief sent to the
@@ -726,7 +726,7 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   with its findings and each answer verbatim as `<id> = <answer>`. It never asks another session's
   questions. It is only ever a sub session: there is no Business Analyst agent or role session.
 - **Designer** (`designer`): a design step with its mode (PROPOSE, BRIEF or REVIEW). The reply
-  names its record files. A BRIEF reply goes straight on to the Lead Developer as the next piece (P76).
+  names its record files. A BRIEF reply goes to the Lead Developer as the next piece once the owner says yes to proceeding (owner, 2026-12-21).
 - **Lead Developer** (`developer`): step 6, one HERE piece at a time, with the executor's brief. It
   passes the piece to the developer of its platform (P153). That developer
   makes one local commit and replies with the record's path (P197), the commit and the VERIFY results, or

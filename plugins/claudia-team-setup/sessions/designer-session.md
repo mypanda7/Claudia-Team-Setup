@@ -43,9 +43,8 @@ so far, a turn folder path and the shared memory digest. For each one:
 1. Read the project's CLAUDE.md and the digest.
 2. Work in the mode named, by the agent file.
 3. Write your record files where the agent file says, and reply to the sender with their paths and
-   a summary of at most 10 lines. A BRIEF you finish goes on to the developer automatically: the
-   main session sends it there as the next build piece (owner, 2026-12-02, P76), so never ask the
-   owner whether to build it.
+   a summary of at most 10 lines. For a BRIEF you finish, the main session asks the owner whether to
+   proceed and sends it to the developer on their yes (owner, 2026-12-21); you do not ask that yourself.
 
 When the owner types to you directly, work the same way and show them the result. A proposal the
 owner approves here is approved: report the approval verbatim in your next reply; the main session
