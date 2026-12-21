@@ -1215,24 +1215,34 @@ STAGE_MAP = tuple((re.compile(rx, re.I), col) for rx, col in (  # first match wi
     (r"\b(?:found by|from audit)\b", "triage"),
     (r"\bqueued\b", "backlog")))
 HELD = re.compile(r"\bheld until\b|\bwaiting\b|\bowner's call\b", re.I)
-PARTIAL = re.compile(r"\b(?:half|halves|part(?:ial|ly)?|S[0-9]+|not yet built|not built|not run|pending|todo)\b", re.I)
+# unfinished work: a card naming it is not Ready to push (row 638)
+PARTIAL = re.compile(r"\b(?:half|halves|part(?:ial|ly)?|S[0-9]+|not yet built|not built|not run|pending|todo|building|not (?:yet )?started)\b"
+                     r"|\b(?:waiting for|open|left):", re.I)
+# a wait for the owner's push word and nothing else is what Ready to push means, so it is neither held nor open (row 638)
+PUSH_WAIT = re.compile(r"\bwaiting(?: only)? for:? (?:the )?(?:owner(?:'s)? )?(?:\(push(?: word)?(?: typed in [^()]*)?\)|push(?: word)?\b)"
+                       r"(?=\s*(?:[.;:\u2026]|$))", re.I)
 
 
 def stage_col(stage):
-    """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides alone."""
-    tags = ["held"] if HELD.search(stage) else []
+    """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides the column, but a held or
+    unfinished card is never Ready to push (row 638)."""
+    now = PUSH_WAIT.sub(" ", re.split(r" was: ", stage, 1, re.I)[0])  # the history after "Was:" is ignored (row 638)
+    tags = ["held"] if HELD.search(now) else []
     m = MARK.fullmatch(stage.split(";")[-1].strip())
     if m:
-        return next(c for c, n in COLS if n.casefold() == m.group(1).casefold()), tags
-    text = NEG.sub(" ", MARK.sub(" ", stage))
-    for rx, col in STAGE_MAP:
-        if rx.search(text):
-            if col == "audit" and re.search(r"\baudit fail", text, re.I):
-                tags.append("fixes")
-            if col == "ready" and PARTIAL.search(re.split(r" was: ", text, 1, re.I)[0]):  # only a really finished row is Ready to push; the history after "Was:" is ignored
-                return "qa", tags + ["partial"]
-            return col, tags
-    return "backlog", tags + ["unsorted"]
+        col = next(c for c, n in COLS if n.casefold() == m.group(1).casefold())
+    else:
+        text = NEG.sub(" ", MARK.sub(" ", stage))
+        col = next((c for rx, c in STAGE_MAP if rx.search(text)), None)
+        if col is None:
+            return "backlog", tags + ["unsorted"]
+        if col == "audit" and re.search(r"\baudit fail", text, re.I):
+            tags.append("fixes")
+    if col == "ready":  # pushed or not: this runs before drop_pushed, so unfinished work never reaches Live / Done by it (row 638)
+        unfinished = PARTIAL.search(now)
+        if unfinished or tags:
+            return "qa", tags + (["partial"] if unfinished else [])
+    return col, tags
 
 
 def parse_kanban(text):
@@ -1811,7 +1821,6 @@ def git_saved(git, project, rel):
 
 
 PUSHED_ID = re.compile(r"\b[0-9a-f]{7,40}\b", re.I)
-OPEN_ITEM = re.compile(r"\b(?:waiting for|open|left):", re.I)
 _pushed_cache = {}  # (repo, origin/main tip, id) -> the id is in that tip, as git itself answered (P277)
 
 
@@ -1831,16 +1840,16 @@ def team_repo(project):
 
 
 def drop_pushed(project, rows):
-    """A "ready" row that is not held and has no open item becomes "done" when its Stage (before " Was: ") names commits
-    all in origin/main of the project or the team clone, and on any doubt, git failures too, it stays; never fetches (P277)."""
+    """A "ready" row (stage_col lets no held or unfinished one be "ready") becomes "done" when its Stage (before " Was: ")
+    names commits all in origin/main of the project or the team clone; on any doubt, git failures too, it stays; never fetches (P277, row 638)."""
     git = tips = None
     for r in rows:
-        if r["col"] != "ready" or "held" in r["tags"]:
+        if r["col"] != "ready":
             continue
         parts = re.split(r" was: ", r["stage"], 1, re.I)
         ids = PUSHED_ID.findall(parts[0])
-        cut = len(parts) == 1 and r["stage"].endswith("\u2026")  # a cut cell may hide an unpushed id or an open item (P277)
-        if not ids or cut or OPEN_ITEM.search(parts[0]):
+        cut = len(parts) == 1 and r["stage"].endswith("\u2026")  # a cut cell may hide an unpushed id (P277)
+        if not ids or cut:
             continue
         if tips is None:  # no git call until a Ready row needs one (P277)
             git, tips = git_exe(project), []
@@ -8730,7 +8739,23 @@ def kanban_selftest(hub, port, req, proj, tmp):
                         ("audit PASS; page half not yet built", ("qa", ["partial"])),
                         ("audit PASS; local. Was: S1 built", ("ready", [])),
                         ("hub half audit PASS. Was: audit PASS", ("qa", ["partial"])),
-                        ("audit PASS; " + moved("Ready to push"), ("ready", []))):
+                        ("audit PASS; " + moved("Ready to push"), ("ready", [])),
+                        # (row 638) only a really ready card is Ready to push
+                        ("audit PASS; page still building", ("qa", ["partial"])),
+                        ("audit PASS; page not started", ("qa", ["partial"])),
+                        ("audit PASS; page not yet started", ("qa", ["partial"])),
+                        ("audit PASS; Open: next phone build", ("qa", ["partial"])),
+                        ("audit PASS; left: one string", ("qa", ["partial"])),
+                        ("audit PASS; held until Monday", ("qa", ["held"])),
+                        ("audit PASS; Waiting for: owner", ("qa", ["held", "partial"])),
+                        ("audit PASS. Waiting for: owner (push word), then the fix", ("qa", ["held", "partial"])),
+                        ("audit PASS; waiting for the push of another card", ("qa", ["held"])),
+                        ("held until Monday; " + moved("Ready to push"), ("qa", ["held"])),
+                        ("audit PASS; Open: one string; " + moved("Ready to push"), ("qa", ["partial"])),
+                        ("audit PASS. Waiting for: owner (push word)", ("ready", [])),
+                        ("audit PASS. Waiting for: owner (push word typed in a session; team repo). Was: waiting", ("ready", [])),
+                        ("audit PASS, waiting only for the push: team repo", ("ready", [])),
+                        ("audit PASS; local. Was: held until x, Open: y", ("ready", []))):
         assert stage_col(stage) == want, (stage, stage_col(stage))
     assert stage_col("mystery") == ("backlog", ["unsorted"]) and stage_col("") == ("backlog", ["unsorted"])
     for stage in ("held until Friday", "waiting", "owner's call"):
@@ -9356,30 +9381,31 @@ def clear_selftest(hub, pairing, signed, req, tmp):
                   "audit PASS; deadbeef1", "built (%s)" % pushed, "audit PASS; team %s" % rid(team)[:7],
                   "audit PASS; %s; Was: built %s" % (pushed, unpushed), "audit PASS; %s; Open: next phone build" % pushed,
                   "audit PASS; %s; left: one string" % pushed, "audit PASS; %s; Waiting for: owner" % pushed,
-                  "audit PASS; %s; held until Monday" % pushed, "audit PASS; %s; Was: Open: one string" % pushed)
+                  "audit PASS; %s; held until Monday" % pushed, "audit PASS; %s; Was: Open: one string" % pushed,
+                  "audit PASS; %s. Waiting for: owner (push word)" % pushed, "audit PASS; %s; page not started" % pushed)
         put(("# Board\n| # | Piece | Stage |\n|---|---|---|\n" + "".join("| %d | p | %s |\n" % (n, s)
              for n, s in enumerate(stages, 1))).encode("utf-8"))
         cols = lambda: "".join(r["col"][0] for r in board_doc(pj)["rows"])
         pre = get()
-        assert cols() == "rrrrqrrrrrrr", ("nothing pushed yet", cols())
+        assert cols() == "rrrrqrrqqqqrrq", ("open and held cards are never Ready, the push-word wait is", cols())  # (row 638)
         git("update-ref", "refs/remotes/origin/main", pushed)
-        assert cols() == "drrrqrdrrrrd", ("pushed cards leave Ready, open, held and unpushed ones stay", cols())
+        assert cols() == "drrrqrdqqqqddq", ("pushed cards go to Done, open and held ones never do", cols())  # (row 638)
         git("update-ref", "refs/remotes/origin/main", rid(team), at=team)
-        assert cols() == "drrrqddrrrrd", ("a commit pushed in the team clone counts", cols())
+        assert cols() == "drrrqddqqqqddq", ("a commit pushed in the team clone counts", cols())
         assert get() == pre and board_doc(pj)["rev"] == sha(), "the board file or its rev changed"
         real_run, asked = run_git, []
         globals()["run_git"] = lambda g, p, args, out=False: asked.append(args[0]) or real_run(g, p, args, out)
         try:
-            assert cols() == "drrrqddrrrrd" and set(asked) == {"rev-parse"}, ("a second poll asked git again", asked)
+            assert cols() == "drrrqddqqqqddq" and set(asked) == {"rev-parse"}, ("a second poll asked git again", asked)
             globals()["run_git"] = lambda *a, **k: (None, None)
-            assert cols() == "rrrrqrrrrrrr", ("git failed: every card stays", cols())
+            assert cols() == "rrrrqrrqqqqrrq", ("git failed: no card moves to Done", cols())
         finally:
             globals()["run_git"] = real_run
         cut = [{"col": "ready", "tags": [], "stage": "audit PASS %s \u2026" % pushed}]
         drop_pushed(pj, cut)
         assert cut[0]["col"] == "ready", "a cut Stage cell may hide an unpushed id"
-        assert clear(4) == (200, {"removed": 4}), "Clear did not count the pushed cards"
-        assert cols() == "rrrqrrrr", ("Clear removed an open, held or unpushed card", cols())
+        assert clear(5) == (200, {"removed": 5}), "Clear did not count the pushed cards"
+        assert cols() == "rrrqqqqqq", ("Clear removed an open, held or unpushed card", cols())
         os.unlink(claude)
 
         # git says "nothing to commit" while HEAD differs from the file: refused
