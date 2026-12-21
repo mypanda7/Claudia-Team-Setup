@@ -10,9 +10,9 @@ disable-model-invocation: true
 window was paired by a link, or it is a remembered browser a later link or the owner's password confirmed (row 650). The
 password (10 characters or more) is set or changed in the page, in a window a link opened and in no other; if it is forgotten,
 open a new link and set another. A change removes every other remembered browser, cuts every other window and changes the hub
-key; deleting its file does that to all of them. Any program on the PC that knows the password can do what a browser does with
+key; deleting the password file does the same to every browser and window. Any program on the PC that knows the password can do what a browser does with
 it, gets the hub key and with it can make a link window and change the password, so use one used nowhere else; a link from
-`hub.py open` and a new password puts it out. An unconfirmed one reads the team, the
+`hub.py open` and a new password shuts it out. An unconfirmed one reads the team, the
 board and the chats and sends, attaches and reacts, with its own smaller limits; it cannot answer a question, send to
 DevOps, move, comment, clear or push a card, delete or clear chat, remove a window or add a task. Its message is marked,
 is not kept over a hub restart, wakes no sleeping session, and reaches only a listener of this version or later. It does
