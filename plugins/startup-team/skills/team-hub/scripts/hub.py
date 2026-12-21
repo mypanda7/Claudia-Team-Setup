@@ -4077,6 +4077,9 @@ class ChatStore:
                    "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state(),
                             "confirm": not self._confirmed(me)},
                    "unread": {k: n for k, n in unread.items() if n}}
+            # (row 650) told to a window a link opened alone: the page offers Set or Change there, and opens Set while none is set
+            if self.devices and self.pairs.get(me, {}).get("via") == "link":
+                doc["password"] = self.devices.gen is not None
             if self.restore_failed:
                 doc["restoreFailed"] = True
             if self.hist_note:
@@ -10228,14 +10231,17 @@ def password_selftest(hub, port, req, proj, tmp):
                                                            "X-Hub-Sig": sig}, body)
         return c, d
 
-    def asks(p):  # push.confirm of this pairing: True while the page still asks the owner to confirm
+    def seen(p):  # this pairing's view of the chat
         seq[0] += 1
         n = secrets.token_hex(16)
         sig = sign_request(bytes.fromhex(p["seal"]), "GET", "/api/chat", port, p["pair"], str(seq[0]), n, b"")
         c, d, _ = req("GET", "/api/chat", {"Test-Signer": hub.key, "X-Hub-Pair": p["pair"], "X-Hub-Seq": str(seq[0]),
                                            "X-Hub-Nonce": n, "X-Hub-Sig": sig})
         assert c == 200, "chat: %d" % c
-        return json.loads(d)["push"]["confirm"]
+        return json.loads(d)
+
+    def asks(p):  # push.confirm: True while the page still asks the owner to confirm
+        return seen(p)["push"]["confirm"]
 
     globals()["pw_hash"] = counted
     try:
@@ -10250,6 +10256,7 @@ def password_selftest(hub, port, req, proj, tmp):
         w = link(hub.key)
         linked = hub.chat.pairs[w["pair"]]["device"]
         hub.chat.devices.confirm(linked)
+        assert seen(w)["password"] is False, "a link window is told that none is set"
         assert choose(w, "a" * (PW_MIN - 1)) == (422, b'{"error":"length"}') and not os.path.exists(pfile), "a short one"
         assert choose(w, first[:PW_MIN]) == (200, b"{}") and hub.key == was_key, "the first password"
         assert read_password(pfile)["iter"] == PW_ITER and hub.chat.devices.fresh(linked), "the first password cut a browser"
@@ -10260,6 +10267,7 @@ def password_selftest(hub, port, req, proj, tmp):
         dev, sec = new_browser(unlock(first))
         p = login(dev, sec)
         assert asks(p) is False, "the password did not confirm the browser"
+        assert seen(w)["password"] is True and "password" not in seen(p), "told to a link window alone"
         held = open(pfile, "rb").read()
         assert choose(p, second) == (403, b'{"error":"link"}') and open(pfile, "rb").read() == held, "the password's browser changed it"
         n = len(hub.chat.devices.devs)
