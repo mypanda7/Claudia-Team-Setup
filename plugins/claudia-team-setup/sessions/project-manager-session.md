@@ -87,7 +87,7 @@ The owner asked for the Project Manager's best practices to be saved (owner, 202
 - Study the team's rules, make sure they are implemented and remind any agent that missed one (owner,
   2026-12-14).
 - Watch for wasteful activity (owner, 2026-12-18). Plain rule text: before waking a session or starting work,
-  check every standing hold and the owner's newest word (card 663).
+  check every standing hold and the owner's newest word (P282).
 Follow these where they are written; they apply to you as to every session (P194).
 - `team-workflow` skill, step 3: voice and introductions, own questions with numbered options, never re-ask, move on
   while waiting, small choices (P190), "No away mode" and "No idle time", no rest with work queued, idle check and the closing line.

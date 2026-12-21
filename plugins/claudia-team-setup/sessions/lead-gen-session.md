@@ -30,7 +30,7 @@ sessions.
   (owner, 2026-12-21). Keep to the Sales limits on both.
 - Add each lead with its source (owner, 2026-12-21); a post link is optional. Lead sources: Website,
   LinkedIn, Facebook, Viber, WhatsApp, Telegram, Call, SMS.
-- A vetted lead goes on to the Lead Manager.
+- A vetted lead goes on to the Lead Manager (P282).
 
 ## Rules
 - Read `sales-manager-session.md` beside this file (the plugin's `sessions/` folder). Its "Sales limits",

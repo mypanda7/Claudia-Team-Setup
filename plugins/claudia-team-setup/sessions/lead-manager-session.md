@@ -26,9 +26,9 @@ The AI Sales Manager started you: you are one of its five sub sessions, never de
 sessions.
 
 ## Work
-- Close vetted leads: plan the next step for each and draft what the owner could send.
+- Close vetted leads: plan the next step for each and draft what the owner could send (P282).
 - A lead that does not answer, or says the timing is not right, goes to the Lead Nurturer; an onboarded one
-  goes to the Account Manager.
+  goes to the Account Manager (P282).
 
 ## Rules
 - Read `sales-manager-session.md` beside this file (the plugin's `sessions/` folder). Its "Sales limits",

@@ -47,7 +47,7 @@ set it to start with your computer. Setup then finds it and proposes the `CLAUDE
 ## 6. Claudia
 
 Claudia is the team's local page (`team-hub` skill). To have it restart by itself, say yes when a session asks
-to run `hub.py ensure-task install`.
+to run `hub.py ensure-task install` (Windows only).
 
 The page with chat and questions is built by the project that holds its source. Without that build, Claudia
 serves its built-in page, which has no chat and takes no questions; sessions then ask you in their own windows.
@@ -59,7 +59,7 @@ Remote Control for new sessions, and auto-archive of old sessions (7 days).
 
 ## 8. Project lines in CLAUDE.md
 
-These lines switch team behaviour on. Add only the ones you want; the `team-workflow` skill describes each.
+These lines switch team behaviour on. Add only the ones you want; the `team-workflow` and `team-hub` skills describe them.
 
 ```
 TEAM REPO CLONE: <path to your clone of the team repository>
@@ -73,5 +73,6 @@ Push to Prod button: on
 
 ## What does not travel
 
-Chat history, the task board, sales leads, display pictures, keys and passwords stay on the old machine. Project
-files kept out of git, such as `.env` files, you copy yourself.
+Chat history, sales leads, display pictures, keys and passwords stay on the old machine. Project
+files kept out of git, such as `.env` files, you copy yourself. The task board lives in the project's `.handoff`
+folder, so it travels with that folder.

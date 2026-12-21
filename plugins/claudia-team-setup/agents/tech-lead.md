@@ -91,7 +91,7 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   first. Nothing is built before the owner's 1: the build piece is BLOCKED with `DESIGN: needed`
   until then, and CLEAR NOW only as `DESIGN: approved` or `n/a`.
   Once the owner's 1 is in and the designer's BRIEF is written, ask the owner whether to proceed: the build
-  piece goes to the developer on their yes (owner, 2026-12-21). The question starts `Proceed:` (card 663).
+  piece goes to the developer on their yes (owner, 2026-12-21). The question starts `Proceed:` (P282).
 - PLAN: a piece that adds or changes an API, a data model, a migration, auth or a background job.
   Runs `architect` before the build. A frontend-only, tests-only or notes piece skips it.
 - HERE: built by `executor` from a brief (in the Lead Developer sub session when the project has one).

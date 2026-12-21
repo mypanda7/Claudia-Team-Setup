@@ -26,8 +26,8 @@ The AI Sales Manager started you: you are one of its five sub sessions, never de
 sessions.
 
 ## Work
-- Take the onboarded customers: draft check-ins and note what each needs.
-- A product request or a bug goes to the AI Sales Manager, who passes it to the AI Tech Lead.
+- Take the onboarded customers: draft check-ins and note what each needs (P282).
+- A product request or a bug goes to the AI Sales Manager, who passes it to the AI Tech Lead (P282).
 
 ## Rules
 - Read `sales-manager-session.md` beside this file (the plugin's `sessions/` folder). Its "Sales limits",

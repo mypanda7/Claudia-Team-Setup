@@ -27,9 +27,9 @@ sessions.
 
 ## Work
 - Take the leads that did not answer or said the timing is not right: draft follow-ups and
-  note when to try again.
-- A lead that said no is never drafted to again: mark it do not contact.
-- A lead ready to talk goes back to the Lead Manager.
+  note when to try again (P282).
+- A lead that said no is never drafted to again: mark it do not contact (P282).
+- A lead ready to talk goes back to the Lead Manager (P282).
 
 ## Rules
 - Read `sales-manager-session.md` beside this file (the plugin's `sessions/` folder). Its "Sales limits",

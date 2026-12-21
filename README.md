@@ -66,7 +66,7 @@ the session that installed the plugin, with no restart:
 1. First greet the owner and introduce yourself as their claudia-team-setup with a short note on what you do and that they can ask you anything (P177), then say "claudia-team-setup
    installed successfully." (owner, 2026-12-13, P167)
 2. Ask the owner only this, and wait for the answer:
-   "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the AI Advisory Committee session (with its Legal Team, GTM and Researcher), the AI Project Manager session and install the companion plugins?"
+   "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the AI Advisory Committee session (with its Legal Team, GTM and Researcher), the AI Sales Manager session (with its five Sales sub sessions), the AI Project Manager session and install the companion plugins?"
    - First choice: if the session has, or can load, a tool that asks a question with clickable
      options (in Claude Code: AskUserQuestion), ask it there with exactly two options: "Set up
      now (Recommended)" (= 1: creates the sessions and installs the companion plugins, turned on) and "Not now" (= 0: asks
@@ -81,7 +81,7 @@ the session that installed the plugin, with no restart:
    owner opens it and replies there once, and the AI Tech Lead then finishes the setup and
    installs the companion plugins (turned on) and starts all six sub sessions under itself (the Lead Developer starts its own developers by itself (where the app refuses a direct start, as cards you click); where the project's `Developer platforms:` line is missing, open it and it first asks which platforms you'll build for); only
    the AI Tech Lead ever starts one of those six. The same run also starts the "AI Advisory Committee", a top-level
-   session whose sub sessions, Legal Team, GTM and Researcher, it starts under itself. It also starts the top-level "AI Project Manager" (P232). If `start_session` is not loaded, first run ToolSearch query
+   session whose sub sessions, Legal Team, GTM and Researcher, it starts under itself. It also starts the top-level "AI Sales Manager", which starts its five Sales sub sessions under itself (P282), and the top-level "AI Project Manager" (P232). If `start_session` is not loaded, first run ToolSearch query
    `select:mcp__ccd_session__start_session`, alone in its message. Only if that finds no match, say
    in one line that this session offers no session-start tool (the terminal CLI, or a desktop app
    that is older or has session tools off; suggest updating the app) and that the team keeps using

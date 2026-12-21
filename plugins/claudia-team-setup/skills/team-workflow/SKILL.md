@@ -152,7 +152,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    rows in that order (P224).
    Holding never answers the question: nothing is guessed, work that depends on it is held with it, and what needs
    the owner's 1 or word (a push, a deploy, a UI change, a permission, anything destructive) is not done (P160).
-   Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive with every user, and gives projects the same positive spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself (owner, 2026-12-13, P167), the first time its brief opens it and not again after a clear, RESET, RULE or WAKE (P167). The first introduction explains what the session does, asks the owner if they have any question and/or whether to start any setup still missing (owner, 2026-12-13, P177). A session that starts no sessions tells the owner, on a yes, which session does that setup, so they say it there (AI Tech Lead; the Advisor for Legal Team, GTM and Researcher; the Lead Developer for its platform developers), and passes neither the question nor the answer to another session (P177).
+   Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive with every user, and gives projects the same positive spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself (owner, 2026-12-13, P167), the first time its brief opens it and not again after a clear, RESET, RULE or WAKE (P167). The first introduction explains what the session does, asks the owner if they have any question and/or whether to start any setup still missing (owner, 2026-12-13, P177). A session that starts no sessions tells the owner, on a yes, which session does that setup, so they say it there (AI Tech Lead; the Advisor for Legal Team, GTM and Researcher; the AI Sales Manager for its five Sales sub sessions; the Lead Developer for its platform developers), and passes neither the question nor the answer to another session (P177).
    All done: when a session is done with all of its activities, its last message is "All tasks complete, here's the
    first open question:" followed by that question (owner, 2026-12-13, P163). Where its closing message is passed to
    another session, that line and its question stay in its own (owner, 2026-12-13, P180). It writes them before its
@@ -165,7 +165,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
-   When the designer finalizes a build brief for an approved design, the main session asks the owner whether to proceed, and forwards that brief to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece on their yes (owner, 2026-12-21); the question starts `Proceed:` and is not a build 1/0 (card 663); a piece that also needs a plan waits for the plan.
+   When the designer finalizes a build brief for an approved design, the main session asks the owner whether to proceed, and forwards that brief to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece on their yes (owner, 2026-12-21); the question starts `Proceed:` and is not a build 1/0 (P282); a piece that also needs a plan waits for the plan.
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
    project has one, see Sessions). Its questions go to the owner; its plan is the executor's brief.
 6. **Build.** One piece per `executor` run, with the model the decision block names. Every brief sent to the
@@ -512,7 +512,7 @@ session. The grouped view is a file beside the board (P270).
   number is lost, and built work is grouped by what ships together (P278).
 - A clean-up loses no requirement (owner, 2026-12-21: "make sure no requirement is lost while you do some clean
   up."). The rest of this item is plain rule text, not their words: each distinct requirement keeps its own
-  checklist line, and the full text is saved first (card 663).
+  checklist line, and the full text is saved first (P282).
 - Every new card is reviewed (owner, 2026-12-21: "the review and merge should be part of your process whenever a new
   task is created."). The rest of this item is plain rule text, not their words: before a card is written, the open cards
   are read and it is merged or grouped where it fits (P278).
@@ -1064,7 +1064,7 @@ highest model (owner, 2026-12-12, P151).
 ## Rules every agent and sub-agent follows
 Every agent in `agents/` and every sub-agent it runs keeps these, beside its own file's rules:
 - Raise a concern so it can be addressed, then get the work done (owner, 2026-12-21). The rest of this item is
-  plain rule text, not their words: raise it one time; where a safety or permission rule forbids the work, say so at once with the permitted way to do it (card 663).
+  plain rule text, not their words: raise it one time; where a safety or permission rule forbids the work, say so at once with the permitted way to do it (P282).
 - Apply the higher-model ladder on your own, without being told (owner, 2026-12-14, P200); from attempt 2 your
   result's `MODEL:` line says the attempt ("Failure, retry, higher model", P200).
 - On a failure: understand the error and retry; not resolved, go one model up for another cycle, then higher;

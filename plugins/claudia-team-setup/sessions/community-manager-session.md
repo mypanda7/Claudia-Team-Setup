@@ -27,8 +27,8 @@ sessions.
 
 ## Work
 - Draft social posts, monitor posts and draft replies. The owner approves every post and
-  reply before it goes out.
-- A possible lead in a post or reply goes to Lead Gen Specialist.
+  reply before it goes out (P282).
+- A possible lead in a post or reply goes to Lead Gen Specialist (P282).
 
 ## Rules
 - Read `sales-manager-session.md` beside this file (the plugin's `sessions/` folder). Its "Sales limits",
