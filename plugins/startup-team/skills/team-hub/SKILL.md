@@ -68,6 +68,9 @@ through the hub; a sub-agent returns its question to the session that ran it (P2
 The hub also writes a devices file (remembered browsers: secret, made, last used; 0600), and a link remembers the browser for
 30 days since its last use (P241).
 
+A session sets or changes its own picture in Claudia with `hub.py picture`, one emoji or an SVG (square viewBox, 50 KB
+at most, no script or outside reference) on stdin, and `hub.py picture --none` removes it (row 647).
+
 ## Keeping Claudia up
 
 When `hub.py open` prints "Claudia does not restart itself after a crash yet. To fix that, ask the owner, then run:

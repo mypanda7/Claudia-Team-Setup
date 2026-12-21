@@ -81,6 +81,11 @@ Subcommands:
   preview --name N <url> [--project P] [--state-dir D]
                                            run by a session: publish a preview in its own chat (exit 0 published, exit 1 not;
                                            a name or address that looks like a secret is refused with exit 1, nothing published)
+  picture [--none] [--project P] [--state-dir D]   (row 647)
+                                           run by a session: set its own display picture from stdin, one emoji or an SVG
+                                           (square viewBox, 50 KB at most, a fixed list of elements and attributes, no
+                                           script or reference); --none removes it (exit 0 done, exit 1 not). The row is
+                                           the caller's own; /api/team gives it `avatar` or `avatarUrl`
   selftest                                 prints "hub selftest ok"
 """
 import argparse
@@ -89,10 +94,12 @@ import collections
 import errno
 import hashlib
 import hmac
+import html
 import http.client
 import http.server
 import io
 import json
+import math
 import os
 import pathlib
 import re
@@ -111,6 +118,7 @@ import threading
 import time
 import unicodedata
 import webbrowser
+import xml.parsers.expat
 from datetime import datetime, timezone
 from urllib.parse import unquote, urlsplit
 
@@ -218,7 +226,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/chat/reply", "/api/chat/file", "/api/chat/ask", "/api/chat/withdraw", "/api/chat/drop", "/api/chat/read",
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
-         "/api/chat/preview", "/api/device/login")
+         "/api/chat/preview", "/api/device/login", "/api/chat/picture")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -295,7 +303,7 @@ def push_enabled(project, fresh=False):
     return on
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
 SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/chat/withdraw", "/api/board/note",
-                  "/api/window/claim", "/api/chat/preview", "/api/chat/report")
+                  "/api/window/claim", "/api/chat/preview", "/api/chat/report", "/api/chat/picture")
 # (row 624) what a browser no link has confirmed may POST; every GET the page reads is open to it too (but /api/chat/others)
 OPEN_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows")
 OPEN_POSTS = ("/api/session/start", "/api/chat/send", "/api/chat/file", "/api/chat/read", "/api/chat/react", "/api/chat/media", "/api/chat/history")
@@ -460,6 +468,124 @@ def team_rows(registry, agents, project):
 def team_doc(project, registry, agents):
     return {"project": os.path.basename(norm(project)), "readable": agents is not None,
             "rows": team_rows(registry, agents, project)}
+
+
+# ---------- a session's display picture (row 647) ----------
+
+PICTURE_MAX = 50 * 1024
+PICTURE_MAXBODY = PICTURE_MAX * 6 + 512  # every byte may be a \uXXXX in the JSON body
+# one emoji as code points: a flag, a keycap, or a symbol with its variation selector, skin tone and joined parts.
+# shortcut: ranges, not the Unicode emoji list, so a few plain symbols pass too; use that list if it ever matters
+_EMOJI = ("[\u00a9\u00ae\u203c\u2049\u2122\u2139\u2194-\u21aa\u231a-\u23fa\u24c2\u25aa-\u27bf\u2934\u2935\u2b05-\u2b55\u3030\u303d"
+          "\u3297\u3299\U0001f004\U0001f0cf\U0001f170-\U0001f251\U0001f300-\U0001f64f\U0001f680-\U0001f6ff\U0001f7e0-\U0001f7f0"
+          "\U0001f90c-\U0001f9ff\U0001fa70-\U0001faff]\ufe0f?[\U0001f3fb-\U0001f3ff]?")
+EMOJI_RE = re.compile("[\U0001f1e6-\U0001f1ff]{2}|[0-9#*]\ufe0f?\u20e3|%s(?:\u200d%s){0,9}" % (_EMOJI, _EMOJI))
+SVG_NS = "http://www.w3.org/2000/svg"
+# allow lists: anything not named here is refused, so script, style, image, a, use, foreignObject, href and on* never pass
+SVG_TEXT = ("text", "tspan", "title", "desc")
+SVG_TAGS = frozenset(("svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon") + SVG_TEXT)
+SVG_ATTRS = frozenset((
+    "viewBox width height preserveAspectRatio version role aria-label d points x y dx dy x1 y1 x2 y2 cx cy r rx ry "
+    "transform fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit "
+    "stroke-dasharray stroke-dashoffset stroke-opacity opacity font-family font-size font-weight font-style text-anchor "
+    "dominant-baseline").split())
+# no backslash (CSS escapes can spell url), no colon or slash (an address)
+SVG_VALUE = re.compile(r"[A-Za-z0-9 \t\r\n#.,%+()'_-]*")
+
+
+class BadPicture(ValueError):
+    pass
+
+
+def svg_clean(text):
+    """The SVG written out again from what the parser read (comments and the XML declaration go). Raises BadPicture."""
+    out, stack = [], []
+
+    def refuse(why):
+        raise BadPicture(why)
+
+    def start(tag, attrs):
+        if tag not in SVG_TAGS or (tag == "svg") == bool(stack):  # one <svg>, the root
+            refuse("element %.30a is not allowed" % tag)
+        if not stack:
+            try:
+                box = [float(x) for x in re.split(r"[\s,]+", attrs.get("viewBox", "").strip())]
+            except ValueError:
+                box = []
+            if not (len(box) == 4 and 0 < box[2] == box[3] < math.inf):
+                refuse("the viewBox must be square")
+        out.append("<" + tag + ("" if stack else ' xmlns="%s"' % SVG_NS))
+        for k, v in attrs.items():
+            if k == "xmlns" and v == SVG_NS:
+                continue
+            if k not in SVG_ATTRS:
+                refuse("attribute %.30a is not allowed" % k)
+            if k != "aria-label" and (not SVG_VALUE.fullmatch(v) or "url(" in "".join(v.lower().split())):
+                refuse("the value of %s is not allowed" % k)
+            out.append(' %s="%s"' % (k, html.escape(v)))
+        out.append(">")
+        stack.append(tag)
+
+    def end(tag):
+        out.append("</%s>" % stack.pop())
+
+    def chars(data):
+        if data.strip() and stack[-1] not in SVG_TEXT:
+            refuse("text is only allowed in text, tspan, title and desc")
+        out.append(html.escape(data, quote=False))
+
+    parser = xml.parsers.expat.ParserCreate("utf-8")
+    # refused at its first word, so no entity is ever declared: no expansion, nothing external
+    parser.StartDoctypeDeclHandler = lambda *a: refuse("DOCTYPE and entities are not allowed")
+    parser.ProcessingInstructionHandler = lambda *a: refuse("processing instructions are not allowed")
+    parser.StartElementHandler, parser.EndElementHandler, parser.CharacterDataHandler = start, end, chars
+    try:
+        parser.Parse(text.encode("utf-8", "replace"), True)
+    except xml.parsers.expat.ExpatError:
+        refuse("not well-formed XML")
+    return "".join(out)
+
+
+def picture_value(text):
+    """What is stored for a picture: the one emoji, or the SVG written out again. Raises BadPicture."""
+    if len(text.encode("utf-8", "replace")) > PICTURE_MAX:
+        raise BadPicture("larger than 50 KB")
+    text = text.strip()
+    if text.startswith("<"):
+        svg = svg_clean(text)
+        if len(svg.encode("utf-8")) > PICTURE_MAX:  # escaping grows it, and every /api/team carries it
+            raise BadPicture("larger than 50 KB")
+        return svg
+    # the page shows an emoji of at most 16 UTF-16 units (a longer one would be saved and never seen)
+    if not EMOJI_RE.fullmatch(text) or len(text.encode("utf-16-le")) > 32:
+        raise BadPicture("not one emoji or an SVG")
+    return text
+
+
+def set_picture(db, row, text):
+    """POST /api/chat/picture: (status, body). `row` is the caller's own, from `bound`; empty text removes the picture.
+    Kept in `meta`, one row per session row: no new table, no schema change."""
+    try:
+        value = picture_value(text) if text else None
+    except BadPicture as e:
+        return 422, {"error": "bad_picture", "why": str(e)}
+    key = "picture." + row
+    sql = (("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (key, value)) if value
+           else ("DELETE FROM meta WHERE k = ?", (key,)))
+    if not (db and db.write(lambda c: c.execute(*sql))):
+        return 503, {"error": "not_saved"}
+    return 200, {}
+
+
+def add_pictures(db, rows):
+    """`avatar` (the emoji) or `avatarUrl` (the SVG as a data: URL) on each row that has a picture, neither otherwise."""
+    got = dict(db and db.read("SELECT k, v FROM meta WHERE k LIKE 'picture.%'") or ())
+    for r in rows:
+        v = got.get("picture." + r["key"])
+        if v and v.startswith("<"):
+            r["avatarUrl"] = "data:image/svg+xml;base64," + base64.b64encode(v.encode("utf-8")).decode("ascii")
+        elif v:
+            r["avatar"] = v
 
 
 # ---------- sessions Claudia starts (row 625) ----------
@@ -4306,6 +4432,25 @@ def note_hub(n, text, sid, host, project, state_dir):
     return 1, "NOT posted: %s" % why.get(d.get("error"), "no proven answer from Team Hub")
 
 
+def picture_hub(text, sid, host, project, state_dir):
+    """(row 647) (exit code, the one line printed). As ask_hub; empty text removes the picture. The line never echoes it."""
+    if len(text.encode("utf-8")) > PICTURE_MAX:
+        return 1, "NOT saved: larger than 50 KB"
+    st, why = client_hub(state_dir, project)
+    if not st:
+        return 1, "NOT saved: Team Hub is not running\n" + HUB_WHY[why]
+    body, n = json.dumps({"sid": sid, "host": host, "picture": text}).encode("ascii"), secrets.token_hex(16)
+    got = session_call(st, "POST", "/api/chat/picture", {
+        "Content-Type": "application/json", "X-Hub-Proof": proof(
+            st["key"], "f", st["port"], "POST|/api/chat/picture|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+    code, d = got or (0, {})
+    if code == 200:
+        return 0, "picture saved" if text else "picture removed"
+    why = {"forbidden": "Team Hub does not know this session", "not_saved": "Team Hub could not store it",
+           "bad_picture": d.get("why")}.get(d.get("error"), "no proven answer from Team Hub")
+    return 1, "NOT saved: %s" % why
+
+
 # ---------- state file ----------
 
 def sha(project):
@@ -4668,6 +4813,7 @@ class Hub:
         """GET /api/team: team_doc, with `start` on an off row that can be started and `attach` on one Claudia started."""
         listed = fresh_agents(self)
         doc = team_doc(self.project, load_registry(self.project), listed)
+        add_pictures(self.chat.db, doc["rows"])
         d = self._settle(listed)
         if d is None or listed is None:
             return doc
@@ -4965,13 +5111,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.from_browser() or not HEX32.fullmatch(nonce):
             return self.refuse(403)
         if path != "/api/chat/wait":
-            raw = self.read_body(REPLY_MAXBODY if path in ("/api/chat/reply", "/api/chat/report") else CHAT_MAXBODY)
+            raw = self.read_body(REPLY_MAXBODY if path in ("/api/chat/reply", "/api/chat/report")
+                                 else PICTURE_MAXBODY if path == "/api/chat/picture" else CHAT_MAXBODY)
             if raw is None:
                 return
             signed = nonce + "|" + hashlib.sha256(raw).hexdigest()
             want = (proof(hub.key, "y", port, signed) if path == "/api/chat/reply"
                     else proof(hub.key, {"/api/chat/ask": "a", "/api/chat/withdraw": "x", "/api/board/note": "n", "/api/window/claim": "i",
-                                "/api/chat/preview": "v", "/api/chat/report": "r"}[path],
+                                "/api/chat/preview": "v", "/api/chat/report": "r", "/api/chat/picture": "f"}[path],
                                port, "POST|%s|%s" % (path, signed)))
         else:
             sid, host, waiter = (self.headers.get("X-Hub-" + x) or "" for x in ("Session", "Host", "Waiter"))
@@ -4989,7 +5136,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                       "/api/chat/withdraw": ({"sid", "host"},),
                       "/api/board/note": ({"sid", "host", "n", "text"},), "/api/window/claim": (set(),),
                       "/api/chat/preview": ({"sid", "host", "name", "url"},),
-                      "/api/chat/report": ({"sid", "host", "text"},)}[path]
+                      "/api/chat/report": ({"sid", "host", "text"},),
+                      "/api/chat/picture": ({"sid", "host", "picture"},)}[path]
             if not (isinstance(op, dict) and set(op) in shapes and all(isinstance(x, str) for x in op.values())):
                 return self.err(400, "bad_request")
             if path == "/api/window/claim":  # one proven boolean, no times; no session id: the caller opens it here
@@ -5003,6 +5151,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     by_shape = preview_name(op["name"], True) and preview_url(op["url"], port, True)
                     return self.err(422, "bad_preview_secret" if by_shape else "bad_preview")
                 return self.js(*hub.chat.preview(found[0], name, url))
+            if path == "/api/chat/picture":  # (row 647) the bound row's own, never one named in the request
+                return self.js(*set_picture(hub.chat.db, found[0], op["picture"]))
             if path == "/api/chat/report":  # (row 631) the desktop DevOps session alone, never one Claudia started
                 if op["host"] == STARTED or found[0] != "devops":
                     return self.err(403, "forbidden")
@@ -7925,6 +8075,7 @@ def run_selftest():
             media_selftest(hub, port, req, proj, tmp)
             fetch_selftest(proj)
             question_selftest(hub, port, req, proj, tmp)
+            picture_selftest(hub, port, req, proj, tmp)
             preview_selftest(hub, port, req, proj, tmp)
             rooms_selftest(hub, port, req, proj, tmp)
             hub.ui = os.path.join(tmp, "q-ui")  # question_selftest's built page: `ask` needs one (P202)
@@ -11362,6 +11513,88 @@ def preview_selftest(hub, port, req, proj, tmp):
         globals()["HSAVE_GAP"] = real_gap
 
 
+def picture_selftest(hub, port, req, proj, tmp):
+    """(row 647) A session's display picture: its own row only, an emoji or an SVG built from a fixed list, kept over a restart."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    lead, dev = uid(2), uid(4)
+    agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-lead", "s-dev")]
+    was = hub.chat, hub.fetch
+    hub.chat, hub.fetch = ChatStore(), lambda: agents
+    path = os.path.join(tmp, "picture.db")
+    hub.chat.db = Db(path)
+    svg = ('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><!-- note -->'
+           '<circle cx="5" cy="5" r="4" fill="#65B82E"/><text x="5" y="7">&lt;b&gt;</text></svg>')
+
+    def put(picture, sid="s-lead", host=lead, **more):
+        body = json.dumps(dict(more, sid=sid, host=host, picture=picture)).encode("ascii")
+        n = secrets.token_hex(16)
+        c, d, _ = req("POST", "/api/chat/picture", {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
+            hub.key, "f", port, "POST|/api/chat/picture|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def shown():
+        return {r["key"]: {k: r[k] for k in ("avatar", "avatarUrl") if k in r} for r in hub.team()["rows"]}
+
+    try:
+        assert put("\U0001F43C") == (200, {}), ("an emoji picture was not taken", put("\U0001F43C"))
+        assert shown()["tech-lead"] == {"avatar": "\U0001F43C"} and shown()["developer"] == {}, shown()
+        assert put(svg, "s-dev", dev) == (200, {})
+        got = shown()["developer"]
+        assert list(got) == ["avatarUrl"] and got["avatarUrl"].startswith("data:image/svg+xml;base64,"), got
+        out = base64.b64decode(got["avatarUrl"].split(",", 1)[1]).decode("utf-8")
+        assert out == ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="#65B82E">'
+                       '</circle><text x="5" y="7">&lt;b&gt;</text></svg>'), out
+        before = shown()
+        hub.chat.db.close()  # a hub restart: a new store on the same file
+        hub.chat = ChatStore()
+        hub.chat.db = Db(path)
+        assert shown() == before, ("the pictures did not survive a restart", shown())
+
+        box = lambda inner, attrs="", head="": '%s<svg viewBox="0 0 10 10"%s>%s</svg>' % (head, attrs, inner)
+        for bad in (box("<script>alert(1)</script>"), box("", ' onload="x()"'), box('<image href="http://evil.test/a.png"/>'),
+                    box('<a href="http://evil.test/"><circle r="1"/></a>'), box('<circle r="1" href="http://evil.test/"/>'),
+                    box('<circle r="1" fill="url(http://evil.test/a)"/>'), box('<circle r="1" fill="u\\72l(//evil.test/a)"/>'),
+                    box("<style>@import 'http://evil.test/a.css';</style>"), box('<circle r="1" style="fill:red"/>'),
+                    box("<foreignObject/>"), box("<svg/>"), box("loose words"), box('<s:script xmlns:s="http://www.w3.org/2000/svg"/>'),
+                    box("", ' xmlns="http://www.w3.org/1999/xhtml"'),
+                    box("", head='<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;">]>'),
+                    box("", head='<!DOCTYPE svg SYSTEM "http://evil.test/a.dtd">'), box("&undefined;"),
+                    box("", head='<?xml-stylesheet href="http://evil.test/a.css"?>'),
+                    '<svg viewBox="0 0 20 10"/>', '<svg viewBox="0 0 nan nan"/>', "<svg/>", "<svg viewBox='0 0 1 1'>",
+                    box("<title>%s</title>" % ("a" * PICTURE_MAX)), box("<title>%s</title>" % (">" * 20000)),
+                    "\u200d".join(["\U0001F468\U0001F3FD"] * 4), "ab", "a", "\U0001F43C\U0001F43C", "\U0001F43C x"):
+            c, d = put(bad)
+            assert (c, d.get("error")) == (422, "bad_picture") and shown() == before, ("a bad picture was taken", bad[:80], c, d)
+        assert put("", row="developer")[0] == 400 and put("x", sid="s-gone")[0] == 403 and put("", host=uid(99))[0] == 403
+        assert shown() == before, "a session changed a picture that is not its own"
+        for good in ("\U0001F468\u200d\U0001F469\u200d\U0001F467", "\U0001F1EC\U0001F1E7", "1\ufe0f\u20e3", "\u2764\ufe0f",
+                     "\U0001F44D\U0001F3FD", box("<title>%s</title>" % ("\u00e9" * 20000))):  # the last is far over CHAT_MAXBODY
+            assert put(good) == (200, {}), ("a good picture was refused", good[:40], put(good))
+
+        sdir = os.path.join(tmp, "picture-state")
+        os.makedirs(sdir)
+        write_state(state_file(sdir, proj), {"project": norm(proj), "port": port, "key": hub.key})
+
+        def cli(text, *flags):
+            env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead, CLAUDE_CODE_SESSION_ID="s-lead", PYTHONIOENCODING="cp1252")
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), "picture", "--project", proj, "--state-dir", sdir]
+                               + list(flags), env=env, timeout=30, input=text.encode("utf-8"), capture_output=True)
+            return r.returncode, r.stdout.decode("utf-8").strip()
+
+        assert cli("\U0001F98A\n") == (0, "picture saved") and shown()["tech-lead"] == {"avatar": "\U0001F98A"}
+        assert cli(box("<script/>")) == (1, "NOT saved: element 'script' is not allowed")
+        assert cli("") == (1, "NOT saved: nothing on stdin (--none removes the picture)") and shown()["tech-lead"]
+        assert cli("", "--none") == (0, "picture removed")
+        assert shown()["tech-lead"] == {} and shown()["developer"] == before["developer"], shown()
+        hub.chat.db.close()
+        hub.chat.db = None
+        assert put("\U0001F43C") == (503, {"error": "not_saved"}) and shown()["developer"] == {}
+    finally:
+        if hub.chat.db:
+            hub.chat.db.close()
+        hub.chat, hub.fetch = was
+
+
 def question_selftest(hub, port, req, proj, tmp):
     """Owner questions: one per session and all shown at once, linked to the answer only by id, held until delivered, and the gate on asking (P247)."""
     uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
@@ -13940,6 +14173,10 @@ def main():
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p.add_argument("--restart", action="store_true")  # (P261) stops and starts this project's own hub first
+    p = sub.add_parser("picture")  # (row 647) the caller's own display picture, from stdin
+    p.add_argument("--none", action="store_true")
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     sub.add_parser("selftest")
     try:
         a = ap.parse_args()
@@ -13951,7 +14188,7 @@ def main():
         sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name, a.replace))
     if a.cmd == "address":
         sys.exit(address(project_of(a.project) or os.getcwd(), a.state_dir, a.restart))
-    if a.cmd in ("ask", "note", "preview", "withdraw", "report"):
+    if a.cmd in ("ask", "note", "preview", "withdraw", "report", "picture"):
         try:
             project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
             while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
@@ -13964,6 +14201,10 @@ def main():
                 code, said = report_hub(a.text, sid, host, project, a.state_dir)
             elif a.cmd == "withdraw":
                 code, said = withdraw_hub(sid, host, project, a.state_dir)
+            elif a.cmd == "picture":
+                text = "" if a.none else sys.stdin.buffer.read().decode("utf-8-sig").strip()
+                code, said = (picture_hub(text, sid, host, project, a.state_dir) if text or a.none
+                              else (1, "NOT saved: nothing on stdin (--none removes the picture)"))
             else:
                 text = sys.stdin.buffer.read().decode("utf-8-sig")
                 code, said = (ask_hub(text, sid, host, project, a.state_dir, "none" if a.card is None else a.card)
@@ -13974,6 +14215,7 @@ def main():
                              else "NOT published: the preview could not be sent" if a.cmd == "preview"
                              else "NOT withdrawn: the question could not be withdrawn" if a.cmd == "withdraw"
                              else "NOT posted: the report could not be sent" if a.cmd == "report"
+                             else "NOT saved: the picture could not be sent" if a.cmd == "picture"
                              else "NOT posted: the update could not be sent")
         print(said)
         sys.exit(code)
