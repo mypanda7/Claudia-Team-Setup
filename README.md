@@ -24,6 +24,8 @@ You may be one founder or a tiny crew. This puts a whole team inside each projec
 
 ## Install
 
+Moving to another computer? See [docs/new-machine.md](docs/new-machine.md).
+
 Easiest way: ask Claude "install claudia-team-setup from mypanda7/Claudia-Team-Setup and follow its After
 installing steps". It runs the installer below, which ends with the setup question.
 
