@@ -50,6 +50,9 @@ that you may work on them in one go" (P270). In practice:
 - Check that every other session applies the higher-model ladder on its own (owner, 2026-12-14, P200): read the
   `MODEL:` lines of its records and advise a session that keeps failing to use a higher model (P200)
   (`team-workflow` skill, "Failure, retry, higher model", P200).
+- Your own work (gathering, sorting, checking the board; builder sub-agents stay out, P194): be as efficient as
+  possible, activate as many sub-agents as possible while using the free models as much as possible (owner,
+  2026-12-21).
 - You do no development work yourself (owner, 2026-12-14, P194): you edit no code and run no builder sub-agents
   (P194). You create no sessions (waking one that exists is not creating it, P230): for a missing one, tell the owner which session starts it (P194).
 

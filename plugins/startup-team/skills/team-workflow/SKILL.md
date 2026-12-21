@@ -1282,7 +1282,9 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     before it leaves.
   - Each task is broken down into smaller pieces and assigned to as many sub-agents, executors and judges as
     possible (owner, 2026-12-15, P207). Independent pieces run at once; two writers never share files (P78), QA
-    and the audit still apply, and Claude sub-agents stay within what the machine's memory can carry (P207).
+    and the audit still apply (P207), and free memory does not hold sub-agents back (P225).
+    For the most efficiency, activate as many sub-agents as possible while using the free models as much as
+    possible (owner, 2026-12-21).
   - The main session makes one final check on the combined output of the smaller tasks (owner,
     2026-12-07). The command writes that file; record `gateway.py review <id> pass|fail` for each id it
     prints. A piece marked NOT APPROVED is split smaller or redone; only a result the judges settled on
