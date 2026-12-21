@@ -299,6 +299,7 @@ SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/ch
 # (row 624) what a browser no link has confirmed may POST; every GET the page reads is open to it too (but /api/chat/others)
 OPEN_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows")
 OPEN_POSTS = ("/api/session/start", "/api/chat/send", "/api/chat/file", "/api/chat/read", "/api/chat/react", "/api/chat/media", "/api/chat/history")
+UNCONF_PER_HOUR = 60  # (row 624) every unconfirmed send and reaction together, an hour
 UNCONF_PER_MIN, UNCONF_QUEUE, UNCONF_FILES = 10, 10, 5  # its own caps, so it never uses up the owner's (row 624)
 UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F3) its share of the file folder and the history file
 # other routes are signed when X-Hub-Pair is sent
@@ -2377,6 +2378,7 @@ class ChatStore:
         # (row 625) memory only: sessions Claudia started (sid -> when), and question id -> the session that asked it
         self.claudia, self.asked_by = {}, {}
         self.reported = collections.deque()  # (row 631) times of DevOps' reports of the last hour
+        self.uhour = collections.deque()  # (row 624) unconfirmed sends and reactions, the last hour
         self.usent, self.uadded = collections.deque(), collections.deque()  # unconfirmed sends and uploads, the last minute
         self.ursent, self.urhour = collections.deque(), collections.deque()  # (row 624 F2) unconfirmed room sends, their own count
         # the waiting file: set by restore() alone, so only the hub that holds the port reads or writes it
@@ -2680,11 +2682,11 @@ class ChatStore:
                 return 403, {"error": "confirm"}
             old = m.get("reaction", "")
             un = not self._confirmed(pair)
-            if emoji == old:
+            by = m.get("rxun")
+            if emoji == old and (un or not by):  # (row 624 B) the same one from a confirmed window makes an unconfirmed one the owner's
                 return 200, {"msg": m}
-            # (row 624 F1) a window with no pairing never replaces or takes back a confirmed one's; after a restart every one counts as that
-            stranger, by = un and pair is None, m.get("rxun")
-            if stranger and old and not by:
+            # (row 624 F1, A) an unconfirmed window never replaces or takes back a confirmed one's, in any row; after a restart every one counts as that
+            if un and old and not by:
                 return 403, {"error": "confirm"}
             if emoji:
                 if target not in valid_keys:
@@ -2693,7 +2695,7 @@ class ChatStore:
                 if self._full_rows(un)[target] >= (UNCONF_QUEUE if un else QUEUE_MAX):
                     return 409, {"error": "queue_full"}
             now = self.clock()  # a take-back is written too: it counts in the same minute as a send
-            if self._busy(self.usent if un else self.sent, UNCONF_PER_MIN if un else CHAT_PER_MIN, now):
+            if self._busy(self.usent if un else self.sent, UNCONF_PER_MIN if un else CHAT_PER_MIN, now) or un and self._uhour(now):
                 return 429, {"error": "too_many"}
             if emoji:
                 m["reaction"] = emoji
@@ -2713,6 +2715,15 @@ class ChatStore:
                     m["rxun"] = by
                 return 500, {"error": "save_failed"}
             (self.usent if un else self.sent).append(now)
+            if un:
+                self.uhour.append(now)
+            # a reaction the session has not taken yet is retracted, never told; (row 624 B) so is the unconfirmed one the owner's replaces
+            for r, c in [(r, c) for r, cv in self.convs.items() for c in cv if c.get("of") is m and c.get("react") and c["state"] == "queued"
+                         and (not emoji or c.get("unconfirmed") and not un)]:
+                self._lose(c)
+                self.convs[r] = [x for x in self.convs[r] if x is not c]
+                self.via.pop(c["id"], None)
+                self.meta.pop(c["id"], None)
             if emoji:
                 c = {"id": secrets.token_hex(8), "from": "me",
                      "text": ("a reaction %s was set on the quoted message" if un else "the owner reacted %s to the quoted message") % emoji,
@@ -2726,13 +2737,6 @@ class ChatStore:
                 self.via[c["id"]] = target
                 self.convs.setdefault(target, []).append(c)
                 self._trim(self.convs[target])
-            else:  # a reaction the session has not taken yet is retracted, never told
-                for r, c in [(r, c) for r, cv in self.convs.items() for c in cv if c.get("of") is m and c.get("react") and c["state"] == "queued"
-                             and (not stranger or c.get("unconfirmed"))]:
-                    self._lose(c)
-                    self.convs[r] = [x for x in self.convs[r] if x is not c]
-                    self.via.pop(c["id"], None)
-                    self.meta.pop(c["id"], None)
             if not un:
                 self.owner_at = self.clock()
             return 200, {"msg": m}
@@ -3462,6 +3466,11 @@ class ChatStore:
     def _full_rows(self, un):  # lock held: waiting messages per row, the owner's and the unconfirmed ones counted apart
         return collections.Counter(r for r, m in self._waiting() if bool(m.get("unconfirmed")) == un)
 
+    def _uhour(self, now):  # lock held. (row 624) True when the unconfirmed windows used up their hour
+        while self.uhour and now - self.uhour[0] >= 3600:
+            self.uhour.popleft()
+        return len(self.uhour) >= UNCONF_PER_HOUR
+
     def _busy(self, sent, limit, now):  # lock held: True when `limit` were counted in the last minute
         while sent and now - sent[0] >= 60:
             sent.popleft()
@@ -3705,7 +3714,7 @@ class ChatStore:
                 return 409, {"error": "queue_full"}
             now = self.clock()
             sent = self.usent if un else self.sent
-            over = self._busy(sent, UNCONF_PER_MIN if un else CHAT_PER_MIN, now)
+            over = self._busy(sent, UNCONF_PER_MIN if un else CHAT_PER_MIN, now) or un and self._uhour(now)
             rsent, rhour = (self.ursent, self.urhour) if un else (self.rsent, self.rhour)
             while rsent and now - rsent[0] >= 60:
                 rsent.popleft()
@@ -3714,6 +3723,8 @@ class ChatStore:
             if over or members and (len(rsent) >= ROOM_PER_MIN or len(rhour) >= ROOM_PER_HOUR):
                 return 429, {"error": "too_many"}  # a room send counts once in the 30 a minute too
             sent.append(now)
+            if un:
+                self.uhour.append(now)
             if members:
                 rsent.append(now)
                 rhour.append(now)
@@ -10382,7 +10393,12 @@ def device_push_selftest(hub, port, req, proj, tmp):
         assert react(p2, "tech", "t1")[0] == 200 and react(p2, "entire", "e1")[0] == 200, "(P257) an unconfirmed sign-in could not react to a DevOps answer in a room"
         assert react(p1, "devops", "d1")[0] == 200 and react(p1, "tech", "t1")[0] == 200, "(P256) a link window could not react to DevOps"
         assert react(p2, "designer", "g1")[0] == 200 and react(p2, "designer", "g1", "")[0] == 200, "(P256) an unconfirmed sign-in could not react to another row, or take it back"
-        assert react(p2, "devops", "d1", "")[0] == 200 and "reaction" not in hub.chat._find("devops", "d1"), "(P256) an unconfirmed sign-in could not take a reaction back from DevOps"
+        # (row 624 A) the link window's reaction is not an unconfirmed sign-in's to take back, in DevOps or any other row
+        assert react(p1, "designer", "g1")[0] == 200
+        for row, mid in (("devops", "d1"), ("designer", "g1")):
+            assert react(p2, row, mid, "") == (403, {"error": "confirm"}), "(row 624 A) an unconfirmed sign-in took back the owner's reaction in " + row
+            assert "reaction" in hub.chat._find(row, mid) and [c for c in hub.chat.convs[row] if c.get("react") and c["state"] == "queued"], row
+        assert react(p1, "devops", "d1", "")[0] == 200 and react(p1, "designer", "g1", "")[0] == 200, "(P256) a link window could not take its reaction back"
         p3 = link(dev, sec)
         assert confirm(p2) is False and say(p2, "devops", q=qid)[1]["msg"]["answers"] == qid, "(P255) a confirmed browser's sign-in could not answer DevOps"
         assert talk(p2)[0] == 200 and say(p3, "devops")[0] == 200 and say(p2, "tech")[0] == 200, "(P255) a confirmed browser could not send to DevOps"
@@ -10673,6 +10689,26 @@ def row624_selftest(hub, port, req, proj, tmp):
         assert said["reaction"] == "👍" and [c for c in chat.convs["designer"] if c.get("of") is said and c["state"] == "queued"]
         assert chat.react("designer", "f1f1", "", rows, owner)[0] == 200 and chat.react("designer", "f1f1", "❤️", rows)[0] == 200
         assert chat.react("designer", "f1f1", "", rows)[0] == 200  # its own it may take back
+        # B: the owner pressing the same one makes it the owner's: one copy waits, in the owner's wording
+        assert chat.react("designer", "f1f1", "👍", rows)[0] == 200 and said.get("rxun")
+        assert chat.react("designer", "f1f1", "👍", rows, owner)[0] == 200
+        told = [c for c in chat.convs["designer"] if c.get("of") is said and c["state"] == "queued"]
+        assert "rxun" not in said and len(told) == 1 and not told[0].get("unconfirmed") and "owner" in told[0]["text"], "(row 624 B) the owner's same reaction left the unconfirmed one standing"
+        assert chat.react("designer", "f1f1", "", rows, owner)[0] == 200
+
+        # every unconfirmed send and reaction together has an hour's cap; the owner's are not counted
+        chat.uhour.clear()
+        now[0] += 61
+        chat.convs["developer"][:] = [m for m in chat.convs["developer"] if m["state"] != "queued"]  # keeps the queue cap out of it
+        codes = []
+        for n in range(UNCONF_PER_HOUR + 1):
+            now[0] += 7
+            codes.append(chat.send("developer", "h%d" % n, rows)[0])
+            chat.convs["developer"][:] = [m for m in chat.convs["developer"] if m["state"] != "queued"]
+        assert codes == [200] * UNCONF_PER_HOUR + [429], "(row 624) no hourly cap on unconfirmed sends: %r" % codes
+        assert chat.react("designer", "f1f1", "👍", rows) == (429, {"error": "too_many"}) and chat.send("developer", "the owner's", rows, owner)[0] == 200
+        chat.convs["developer"][:] = [m for m in chat.convs["developer"] if m["state"] != "queued"]
+        now[0] += 3600
 
         # F2: unconfirmed room sends have the owner's room caps, counted apart
         codes = []
