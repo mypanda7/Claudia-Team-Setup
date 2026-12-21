@@ -163,9 +163,9 @@ LEASE, MAXMADE = 240, 20
 # its own has spoken to the hub; every open one does each half minute); its last use is written at most once in DEVICE_TOUCH
 # seconds, well inside that; a device login's time may be DEVICE_SKEW seconds off the hub's clock
 DEVICE_IDLE, DEVICE_TOUCH, DEVICE_SKEW = 900, 60, 60
-# (row 650) the owner's password, its PBKDF2-HMAC-SHA256 iterations, its shortest (the app's own) and longest length, and PW_TRIES
-# wrong tries in PW_WINDOW seconds for the whole hub
-PW_ITER, PW_MIN, PW_MAX, PW_TRIES, PW_WINDOW = 600_000, 10, 256, 5, 900
+# (row 650) the owner's password, its PBKDF2-HMAC-SHA256 iterations, its shortest (the app's own) and longest length; wrong tries
+# are not counted and never lock it (row 650)
+PW_ITER, PW_MIN, PW_MAX = 600_000, 10, 256
 # remembered browsers' sign-ins have a pool of their own, DEVWIN live windows a browser (a sign-in makes one on each tab open); the MAXPAIR
 # slots are the links' alone, so neither can starve the other (P251)
 DEVWIN = 10
@@ -2083,12 +2083,17 @@ def board_rows(project):
 # never sign again and its slot is free, but what it queued stays, until the owner removes it.
 # A revoked pairing can still read that list (GET /api/chat/windows), so a window cut off by another one sees it.
 # (row 650) The password route asks for a browser's headers, which any local program can forge: the password is the whole
-# boundary. Whoever has it gets a remembered browser, by its sign-in the hub key, and with the key a link window of his own,
+# boundary. Wrong tries are not counted and nothing locks or waits after them: what protects the password is its own strength
+# (PW_MIN characters at least), the salted hash of PW_ITER rounds that each checked try costs, one try checked at a time (one
+# that comes meanwhile is answered `wait`, unchecked) and listeners on the loopback addresses only; a local program can go on
+# trying, one hash after another, without end (row 650).
+# Whoever has it gets a remembered browser, by its sign-in the hub key, and with the key a link window of his own,
 # which can change the password; the owner takes it back the same way, with a link from `open`
 # (if the link windows are used up: delete the password file first, restart the hub if still no code). A holder who keeps
 # changing the password undoes each of those (his change cuts the owner's window, his set before the next look puts a deleted
-# file back, a restart alone keeps his password): then the file is deleted while the hub is stopped, and the next start forgets
-# every browser (row 650). PW_TRIES wrong tries in PW_WINDOW.
+# file back, a restart alone keeps his password): then the file is deleted while no hub runs, and the next start forgets
+# every browser (row 650). No command stops the hub: its process is ended (the pid in the state file), and first the keep-up
+# task is turned off, whose `ensure` would start it again within about a minute; `open` and `address --restart` start it too (row 650).
 # With the hub key and a bound session's two ids it can also wait in that session's place (taking a message), answer or
 # ask (a sub-agent has its session's ids) or post a card update, which is only shown: the answer names the question id, which only the asker was told.
 # A window that could not pair learns one thing more, with the hub key: whether any window is paired (GET /api/chat/others) (P202).
@@ -2765,9 +2770,9 @@ class ChatStore:
         self.folder, self.project, self.nonce_cap = folder, project, NONCE_CAP
         self.lease = LEASE
         self.devices = None  # Devices, set by serve_run: remembered browsers (P241)
-        # (row 650) the password file and the hub key's change (both set by serve_run), when wrong tries were made, held while one
-        # try is checked, and held while the file is read or written and acted on
-        self.pw_path, self.rekey, self.pw_wrong = None, None, collections.deque()
+        # (row 650) the password file and the hub key's change (both set by serve_run), held while one try is checked, and held
+        # while the file is read or written and acted on
+        self.pw_path, self.rekey = None, None
         self.pw_busy, self.pw_lock = threading.Lock(), threading.Lock()
         self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
         # when a page last asked anything, when a window was last opened, automatic opens of this run and their file
@@ -3921,22 +3926,16 @@ class ChatStore:
             return "ok", self._reset(gen, pid)
 
     def check_password(self, text):
-        """(row 650) ("ok", the password generation it matched), or "wrong", "wait" (too many wrong tries, or one is being checked)
-        or "none" (no password to check) with None. The hash is made with no lock of the chat held."""
+        """(row 650) ("ok", the password generation it matched), or "wrong", "wait" (another try is being checked: one hash at a
+        time) or "none" (no password to check) with None. Wrong tries are not counted and nothing waits after them (row 650). The
+        hash is made with no lock of the chat held."""
         if not self.pw_busy.acquire(blocking=False):
             return "wait", None
         try:
-            with self.lock:
-                while self.pw_wrong and self.clock() - self.pw_wrong[0] >= PW_WINDOW:
-                    self.pw_wrong.popleft()
-                if len(self.pw_wrong) >= PW_TRIES:
-                    return "wait", None
             p = self.pw_watch()
             if not p:
                 return "none", None
             if not hmac.compare_digest(pw_hash(text, p["salt"], p["iter"]), p["hash"]):
-                with self.lock:
-                    self.pw_wrong.append(self.clock())  # counted before the next try can start (row 650)
                 return "wrong", None
             # changed while this one was being hashed: the old password confirms nothing (row 650)
             if (self.pw_watch() or {}).get("gen") != p["gen"]:
@@ -6024,7 +6023,9 @@ def housekeeping(hub, project, home, state_dir, stop, out):
             time.sleep(HOUSEKEEP_POLL)
             now = time.monotonic()
             try:
-                watch = getattr(hub.chat, "pw_watch", None)  # (row 650) a password file changed or deleted takes hold within a poll
+                # (row 650) a password file changed or deleted takes hold at this look: HOUSEKEEP_POLL seconds after the last one,
+                # and later by as long as the minute work below took when it ran in between (row 650)
+                watch = getattr(hub.chat, "pw_watch", None)
                 if watch:
                     watch()
             except Exception as e:
@@ -10282,8 +10283,8 @@ def window_selftest(hub, port, req, proj, tmp):
 def password_selftest(hub, port, req, proj, tmp):
     """(row 650) The owner's password, set in a window a link opened and in no other, confirms a browser: a new remembered one, or
     its own with its proof. A change removes every other remembered browser, cuts every other window and changes the hub key (a
-    deleted file cuts them all); a failed read changes nothing; a wrong one, no page's headers and too many tries are refused, and
-    the hub holds its port on ::1 too."""
+    deleted file cuts them all); a failed read changes nothing; a wrong one and no page's headers are refused, wrong tries have no
+    limit, one try is checked at a time, and the hub holds its port on ::1 too."""
     was, was_key, now, real_hash, real_read = hub.chat, hub.key, [1000.0], pw_hash, Handler.read_body
     sd = os.path.join(tmp, "password-state")
     os.makedirs(sd)
@@ -10469,16 +10470,20 @@ def password_selftest(hub, port, req, proj, tmp):
         once = secrets.token_hex(16)
         assert unlock(first, n=once)[0] == 403 and unlock(second, n=once) == (403, b"forbidden"), "a replayed nonce"
         assert not hub.chat.devices.devs, "a wrong password added a browser"
-        # PW_TRIES wrong tries: then nothing is hashed, the right one included, until PW_WINDOW has passed (row 650)
-        for _ in range(PW_TRIES - 1):
-            assert unlock(first) == (403, b'{"error":"wrong"}')
+        # no limit on wrong tries: each one is hashed and answered wrong, nothing waits after them, and the right one is taken (row 650)
         del calls[:]
-        assert unlock(second) == (429, b'{"error":"wait"}') and not calls and not hub.chat.devices.devs, "no limit"
-        now[0] += PW_WINDOW + 1
+        for i in range(50):
+            got = unlock(first)
+            assert got == (403, b'{"error":"wrong"}'), "wrong try %d of 50 answered %d: a limit on wrong tries (row 650)" % (i + 1, got[0])
+        assert len(calls) == 50 and not hub.chat.devices.devs, "a wrong try was not hashed, or added a browser (row 650)"
+        assert unlock(second)[0] == 200, "the right password after 50 wrong tries (row 650)"
+        # one hash at a time: a try that comes while another is being checked is refused unhashed and adds no browser (row 650)
+        del calls[:]
         hub.chat.pw_busy.acquire()
-        assert unlock(second)[0] == 429 and not calls, "two hashes at once"
+        known = len(hub.chat.devices.devs)
+        assert unlock(second) == (429, b'{"error":"wait"}') and not calls and len(hub.chat.devices.devs) == known, "two hashes at once"
         hub.chat.pw_busy.release()
-        assert unlock(second)[0] == 200, "the limit did not end"
+        assert unlock(second)[0] == 200, "the hold did not end"
         # the hub's own port on ::1, so no other program answers localhost:<port> with a password box of its own (row 650)
         if has_v6_loopback():
             six = start_v6(hub, port)

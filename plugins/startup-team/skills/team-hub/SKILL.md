@@ -9,16 +9,34 @@ disable-model-invocation: true
 **Confirmed and unconfirmed browsers (row 624).** The page opens with no link. A browser is confirmed only when its
 window was paired by a link, or it is a remembered browser a later link or the owner's password confirmed (row 650). The
 password (10 characters or more) is set or changed in the page, in a window a link opened and in no other; if it is forgotten,
-open a new link and set another (row 650). A change removes every other remembered browser, cuts every other window and changes the hub
+open a new link and set another (row 650). Wrong tries at the password box are not counted: nothing locks it or makes it wait
+after them, however many there are (row 650). The hub slows a guesser only this much: each checked try costs one slow salted
+hash, one try is checked at a time, and the hub listens on this PC only (row 650). Any program on the PC can still guess
+without end, a few tries a second, some hundreds of thousands a day, so the password's own strength is what protects it: a
+common password, a word or a name is found sooner or later, so use a long random one (row 650). A try that arrives while
+another is being checked is answered `wait` (429) and is not checked; a program that guesses without pause keeps the check
+busy, so the owner's own right password is mostly answered `wait` meanwhile (row 650). A link from `hub.py open` needs no
+password, so it still gets in then (row 650).
+A change removes every other remembered browser, cuts every other window and changes the hub
 key; deleting the password file does the same to every browser and window (row 650). Any program on the PC that knows the password can do what a browser does with
 it (row 650). It also gets the hub key, and with that it can make a link window and change the password, so use one used nowhere else (row 650). A
 link from `hub.py open` and a new password shuts it out (row 650). If it has used up the link windows, so that `open` gets no code, delete
 the password file (it ends `-password.json`, in the hub's state folder), then open a link and set a new password; if `open`
 still gets no code, restart the hub (row 650). A program that keeps changing the password from its link window can undo each
 of these steps: its change cuts the owner's new window, a password it sets after the file is deleted and before the hub has
-noticed (it looks about once a second) puts the file back, and a restart alone keeps the password it set (row 650). What ends
-that: stop the hub, delete the password file, then start it again; that start forgets every remembered browser, and no
-password is set until a link window sets one (row 650). An unconfirmed one reads the team, the
+noticed puts the file back (the hub looks about once a second, and later than that while its once-a-minute work runs, which
+the same thread does), and a restart alone keeps the password it set (row 650). What ends that is deleting the password file
+while no hub runs, with nothing starting one before the file is gone (row 650). The hub has no stop command, and the logon
+task (see "Keeping Claudia up") starts a stopped hub again within about a minute, as `hub.py open` and `hub.py address
+--restart` do when they are run (row 650). So the steps are, in this order (row 650): turn the logon task off where it is
+installed (in Windows' Task Scheduler, Disable the task, by default `startup-team-hub-ensure`; `hub.py ensure-task status`
+then prints `different: disabled`), and run no `open` or `address --restart` until the last step; end the hub's process, the
+one running `hub.py serve`, whose process id is the `pid` in the hub's state file (beside the password file, the same name
+without `-password`; it holds the hub key too, so read the number and never paste the file), on Windows with `taskkill /PID
+<pid> /F`, after which `hub.py address` prints a line starting "hub not running"; delete the password file; start the hub
+with `hub.py open` and turn the task on again. That start forgets every remembered browser, and no password is set until a
+link window sets one (row 650). Ending the process is abrupt: the last few seconds of chat history may not reach its file
+(row 650). An unconfirmed one reads the team, the
 board and the chats and sends, attaches and reacts, with its own smaller limits; it cannot answer a question, send to
 DevOps, move, comment, clear or push a card, delete or clear chat, remove a window or add a task. Its message is marked,
 is not kept over a hub restart, wakes no sleeping session, and reaches only a listener of this version or later. It does
