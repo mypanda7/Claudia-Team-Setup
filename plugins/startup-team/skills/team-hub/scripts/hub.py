@@ -2052,7 +2052,8 @@ def board_rows(project):
 # A revoked pairing can still read that list (GET /api/chat/windows), so a window cut off by another one sees it.
 # (row 650) The password route asks for a browser's headers, which any local program can forge: the password is the whole
 # boundary. Whoever has it gets a remembered browser, by its sign-in the hub key, and with the key a link window of his own,
-# which can change the password; the owner takes it back the same way, with a link from `open`. PW_TRIES wrong tries in PW_WINDOW.
+# which can change the password; the owner takes it back the same way, with a link from `open`
+# (after deleting the password file, if the link windows are used up). PW_TRIES wrong tries in PW_WINDOW.
 # With the hub key and a bound session's two ids it can also wait in that session's place (taking a message), answer or
 # ask (a sub-agent has its session's ids) or post a card update, which is only shown: the answer names the question id, which only the asker was told.
 # A window that could not pair learns one thing more, with the hub key: whether any window is paired (GET /api/chat/others) (P202).
@@ -3837,7 +3838,7 @@ class ChatStore:
     def pw_watch(self):
         """(row 650) Reads the password file and acts on a new generation: the first password keeps today's trust, any other change
         (changed, deleted) is a _reset, a failed read changes nothing. The password's record, or None."""
-        with self.pw_lock:  # a read and what it does are one step: an older read never undoes a newer one
+        with self.pw_lock:  # a read and what it does are one step: an older read never undoes a newer one (row 650)
             p = read_password(self.pw_path) if self.pw_path else "skip"
             if p == "skip":
                 return None
@@ -3854,7 +3855,7 @@ class ChatStore:
         """(row 650) Puts out whoever had the old password: every remembered browser is removed, every code dropped and window
         revoked, then the hub key is changed and returned. The window `keep`, which made the change, stays with its browser."""
         with self.lock:
-            # before the new key, so a sign-in that takes the new one finds no browser
+            # before the new key, so a sign-in that takes the new one finds no browser (row 650)
             self.devices.forget(gen, self.pairs[keep].get("device") if keep else None)
             self.codes.clear()
             self.autos.clear()
@@ -3900,9 +3901,9 @@ class ChatStore:
                 return "none", None
             if not hmac.compare_digest(pw_hash(text, p["salt"], p["iter"]), p["hash"]):
                 with self.lock:
-                    self.pw_wrong.append(self.clock())  # counted before the next try can start
+                    self.pw_wrong.append(self.clock())  # counted before the next try can start (row 650)
                 return "wrong", None
-            # changed while this one was being hashed: the old password confirms nothing
+            # changed while this one was being hashed: the old password confirms nothing (row 650)
             if (self.pw_watch() or {}).get("gen") != p["gen"]:
                 return "none", None
             return "ok", p["gen"]
@@ -4114,17 +4115,17 @@ class ChatStore:
             self._cut(gone, device is not None)
             return 200, {"pairings": self._pairings(me)}
 
-    def _cut(self, gone, free):  # lock held: these windows are revoked; free: their link slots come back at once
+    def _cut(self, gone, free):  # lock held: these windows are revoked; free: their link slots come back at once (row 650)
         for i in gone:
             self.pairs[i]["revoked"] = True
             if free:
                 self.pairs[i]["freed"] = True  # a removed browser's windows give their slots back at once; a window revoked again never takes its slot back (P251, P254)
-            for conv in self.convs.values():  # what a revoked window queued is never delivered
+            for conv in self.convs.values():  # what a revoked window queued is never delivered (row 650)
                 for m in conv:
                     if m["state"] == "queued" and self.meta[m["id"]][1] == i:
                         self._lose(m)
             self._save()
-            for row, owed in list(self.awaiting.items()):  # nor is an answer to what it sent still taken
+            for row, owed in list(self.awaiting.items()):  # nor is an answer to what it sent still taken (row 650)
                 if self.meta[owed[1]][1] == i:
                     del self.awaiting[row]
         self._sweep()
@@ -6077,7 +6078,7 @@ def serve_run(project, claude, state_dir):
             try:
                 write_state(path, st)
                 return hub.key
-            except OSError:  # Windows refuses the replace while a command is reading the file
+            except OSError:  # Windows refuses the replace while a command is reading the file (row 650)
                 if last:
                     raise
                 time.sleep(0.1)
@@ -6496,7 +6497,8 @@ def task_hint(state_dir):
 
 
 def open_hub(project, state_dir, wait=10, auto=False):
-    """auto: an agent's reopen; its link never confirms a remembered browser, only one the owner opens does (P253).
+    """auto: an agent's reopen; its link never confirms a remembered browser. One the owner opens does, and so does the
+    password (P253, row 650).
     The link opens on http://claudia.localhost/ when WEB_PORT answers with this hub's own proof on 127.0.0.1 and, where the PC
     has an IPv6 loopback, on ::1 too (P260), and the name resolves to this PC only (P264), else on 127.0.0.1 (P259)."""
     if not has_team(project):
@@ -10167,14 +10169,14 @@ def password_selftest(hub, port, req, proj, tmp):
     os.makedirs(sd)
     dfile, pfile = devices_file(sd, proj), password_file(sd, proj)
     page = {"Content-Type": "application/json", "Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"}
-    first, second = secrets.token_hex(6), secrets.token_hex(6)  # made up here, each run
+    first, second = secrets.token_hex(6), secrets.token_hex(6)  # made up here, each run (row 650)
     calls, seq = [], [0]
 
     def counted(*a):
         calls.append(1)
         return real_hash(*a)
 
-    def store():  # a hub's chat at its start
+    def store():  # a hub's chat at its start (row 650)
         hub.chat = ChatStore(lambda: now[0])
         hub.chat.devices, hub.chat.pw_path = Devices(dfile), pfile
 
@@ -10183,7 +10185,7 @@ def password_selftest(hub, port, req, proj, tmp):
             return hub.key
         hub.chat.rekey = rekey
 
-    def put(text):  # a password file as the hub writes it, with a cheap iteration count the hub honours
+    def put(text):  # a password file as the hub writes it, with a cheap iteration count the hub honours (row 650)
         salt = secrets.token_bytes(16)
         write_state(pfile, {"salt": salt.hex(), "iter": 1000, "hash": real_hash(text, salt, 1000).hex(),
                             "gen": secrets.token_hex(8), "set": utc()})
@@ -10214,7 +10216,7 @@ def password_selftest(hub, port, req, proj, tmp):
         c, d, _ = req("POST", "/api/device/login", hd, json.dumps({"device": dev}).encode())
         return json.loads(d) if c == 200 else c
 
-    def link(key):  # what a holder of the hub key does with no browser: a code, then a window confirmed as a link's
+    def link(key):  # what a holder of the hub key does with no browser: a code, then a window confirmed as a link's (row 650)
         code = pair_code(port, key)
         if not code:
             return None
@@ -10222,7 +10224,7 @@ def password_selftest(hub, port, req, proj, tmp):
                       json.dumps({"code": code}).encode())
         return json.loads(d) if c == 200 else None
 
-    def choose(p, text):  # the set or change route, signed by window p
+    def choose(p, text):  # the set or change route, signed by window p (row 650)
         seq[0] += 1
         n, body = secrets.token_hex(16), json.dumps({"password": text}).encode()
         sig = sign_request(bytes.fromhex(p["seal"]), "POST", "/api/device/password/set", port, p["pair"], str(seq[0]), n, body)
@@ -10231,7 +10233,7 @@ def password_selftest(hub, port, req, proj, tmp):
                                                            "X-Hub-Sig": sig}, body)
         return c, d
 
-    def seen(p):  # this pairing's view of the chat
+    def seen(p):  # this pairing's view of the chat (row 650)
         seq[0] += 1
         n = secrets.token_hex(16)
         sig = sign_request(bytes.fromhex(p["seal"]), "GET", "/api/chat", port, p["pair"], str(seq[0]), n, b"")
@@ -10240,18 +10242,18 @@ def password_selftest(hub, port, req, proj, tmp):
         assert c == 200, "chat: %d" % c
         return json.loads(d)
 
-    def asks(p):  # push.confirm: True while the page still asks the owner to confirm
+    def asks(p):  # push.confirm: True while the page still asks the owner to confirm (row 650)
         return seen(p)["push"]["confirm"]
 
     globals()["pw_hash"] = counted
     try:
         store()
         assert unlock(first) == (409, b'{"error":"no_password"}'), "no password is set"
-        # no browser without a link sets the first one
+        # no browser without a link sets the first one (row 650)
         nobody = dict(page, **{"X-Hub-Nonce": secrets.token_hex(16)})
         c, d, _ = req("POST", "/api/device/password/set", nobody, json.dumps({"password": first}).encode())
         assert (c, d) == (403, b'{"error":"confirm"}') and not os.path.exists(pfile), "a browser with no link set it"
-        # a link window does, and the first one keeps the trust a link gave
+        # a link window does, and the first one keeps the trust a link gave (row 650)
         assert PW_MIN == 10, "the app's own shortest password"
         w = link(hub.key)
         linked = hub.chat.pairs[w["pair"]]["device"]
@@ -10263,7 +10265,7 @@ def password_selftest(hub, port, req, proj, tmp):
         hub.chat.pw_watch()
         assert asks(w) is False and hub.chat.devices.fresh(linked)
         first = first[:PW_MIN]
-        # it makes a confirmed remembered browser that signs in, and that window can't change it
+        # it makes a confirmed remembered browser that signs in, and that window can't change it (row 650)
         dev, sec = new_browser(unlock(first))
         p = login(dev, sec)
         assert asks(p) is False, "the password did not confirm the browser"
@@ -10273,7 +10275,7 @@ def password_selftest(hub, port, req, proj, tmp):
         n = len(hub.chat.devices.devs)
         assert unlock(first, dev, sec) == (200, b"{}") and len(hub.chat.devices.devs) == n, "a proved browser is not made again"
         assert new_browser(unlock(first, dev, b"0" * 32))[0] != dev, "a wrong device proof must make a new browser"
-        # a read that fails changes nothing
+        # a read that fails changes nothing (row 650)
         os.rename(pfile, pfile + ".aside")
         os.mkdir(pfile)
         assert read_password(pfile) == "skip"
@@ -10282,7 +10284,7 @@ def password_selftest(hub, port, req, proj, tmp):
         os.rmdir(pfile)
         os.rename(pfile + ".aside", pfile)
         # a change puts out whoever had the old password: its browser, its windows, a window it linked itself and the hub key. The
-        # window that made the change stays, with its browser, and is told the new key
+        # window that made the change stays, with its browser, and is told the new key (row 650)
         old = hub.key
         q = link(old)
         assert q and asks(q) is False, "the old key makes a link window before the change"
@@ -10296,7 +10298,7 @@ def password_selftest(hub, port, req, proj, tmp):
         assert unlock(first) == (403, b'{"error":"wrong"}'), "the old password"
         dev, sec = new_browser(unlock(second, dev, sec))
         assert asks(login(dev, sec)) is False, "the new password"
-        put(first)  # changed while no hub ran: the next hub's first look removes them all
+        put(first)  # changed while no hub ran: the next hub's first look removes them all (row 650)
         store()
         hub.chat.pw_watch()
         assert not hub.chat.devices.devs, "a change while stopped left a browser"
@@ -10305,24 +10307,24 @@ def password_selftest(hub, port, req, proj, tmp):
         os.remove(pfile)
         hub.chat.pw_watch()
         assert not hub.chat.devices.devs and hub.key != old and unlock(first)[0] == 409, "a deleted password file"
-        # a password reset while the old one is being hashed confirms nothing
+        # a password reset while the old one is being hashed confirms nothing (row 650)
         reset(first)
         globals()["pw_hash"] = lambda *a: put(second) or real_hash(*a)
         assert unlock(first)[0] == 409 and not hub.chat.devices.devs, "the old password confirmed after a reset"
         globals()["pw_hash"] = counted
 
-        # nor does a request made with the old key whose body arrives after the reset
+        # nor does a request made with the old key whose body arrives after the reset (row 650)
         def late(self, *a):
             reset(secrets.token_hex(6))
             return real_read(self, *a)
         Handler.read_body = late
         assert pair_code(port, hub.key) is None, "a code for a request begun before the reset"
         Handler.read_body = real_read
-        # the same characters typed composed or not are one password
+        # the same characters typed composed or not are one password (row 650)
         mark = secrets.token_hex(6)
         reset(mark + "\u00e9")
         new_browser(unlock(mark + "e\u0301"))
-        # refused before any hash: not a page's headers, a bad body; a wrong password adds nothing
+        # refused before any hash: not a page's headers, a bad body; a wrong password adds nothing (row 650)
         reset(second)
         del calls[:]
         for what, heads in (("no Origin", {k: v for k, v in page.items() if k != "Origin"}),
@@ -10340,7 +10342,7 @@ def password_selftest(hub, port, req, proj, tmp):
         once = secrets.token_hex(16)
         assert unlock(first, n=once)[0] == 403 and unlock(second, n=once) == (403, b"forbidden"), "a replayed nonce"
         assert not hub.chat.devices.devs, "a wrong password added a browser"
-        # PW_TRIES wrong tries: then nothing is hashed, the right one included, until PW_WINDOW has passed
+        # PW_TRIES wrong tries: then nothing is hashed, the right one included, until PW_WINDOW has passed (row 650)
         for _ in range(PW_TRIES - 1):
             assert unlock(first) == (403, b'{"error":"wrong"}')
         del calls[:]
@@ -10350,7 +10352,7 @@ def password_selftest(hub, port, req, proj, tmp):
         assert unlock(second)[0] == 429 and not calls, "two hashes at once"
         hub.chat.pw_busy.release()
         assert unlock(second)[0] == 200, "the limit did not end"
-        # the hub's own port on ::1, so no other program answers localhost:<port> with a password box of its own
+        # the hub's own port on ::1, so no other program answers localhost:<port> with a password box of its own (row 650)
         if has_v6_loopback():
             six = start_v6(hub, port)
             try:
@@ -10503,7 +10505,7 @@ def device_selftest(hub, port, req, proj, tmp):
             assert one[0] not in json.load(f)["devices"], "an idle browser stays in the file"
         assert not load(os.path.join(sd, "many-devices.json")).devs, "idle browsers survived a load"
         # a window that keeps speaking keeps its browser past 16 minutes while a quiet one is removed; a restart with no flush
-        # keeps the one just active, its last use written at most DEVICE_TOUCH behind
+        # keeps the one just active, its last use written at most DEVICE_TOUCH behind (row 650)
         hub.chat = ChatStore(lambda: now[0])
         hub.chat.devices = load(os.path.join(sd, "idle-devices.json"))
         a, b = made(link()), made(link())
@@ -10520,7 +10522,7 @@ def device_selftest(hub, port, req, proj, tmp):
             assert poll(seq) == 200
         assert [r["device"] for r in hub.chat.devices.rows()] == [a[0]] and login(*b, lap=False)[0] == 403, "quiet for 16 minutes"
         wall[0] += DEVICE_TOUCH - 1
-        assert poll(5) == 200  # not written yet
+        assert poll(5) == 200  # not written yet (row 650)
         hub.chat.devices = load(os.path.join(sd, "idle-devices.json"))
         wall[0] += DEVICE_IDLE - DEVICE_TOUCH
         assert login(*a)[0] == 200, "a restart dropped a browser that was just active"

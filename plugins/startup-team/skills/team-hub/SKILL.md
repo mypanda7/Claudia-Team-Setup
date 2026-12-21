@@ -9,10 +9,12 @@ disable-model-invocation: true
 **Confirmed and unconfirmed browsers (row 624).** The page opens with no link. A browser is confirmed only when its
 window was paired by a link, or it is a remembered browser a later link or the owner's password confirmed (row 650). The
 password (10 characters or more) is set or changed in the page, in a window a link opened and in no other; if it is forgotten,
-open a new link and set another. A change removes every other remembered browser, cuts every other window and changes the hub
-key; deleting the password file does the same to every browser and window. Any program on the PC that knows the password can do what a browser does with
-it, gets the hub key and with it can make a link window and change the password, so use one used nowhere else; a link from
-`hub.py open` and a new password shuts it out. An unconfirmed one reads the team, the
+open a new link and set another (row 650). A change removes every other remembered browser, cuts every other window and changes the hub
+key; deleting the password file does the same to every browser and window (row 650). Any program on the PC that knows the password can do what a browser does with
+it. It also gets the hub key, and with that it can make a link window and change the password, so use one used nowhere else. A
+link from `hub.py open` and a new password shuts it out. If it has used up the link windows, so that `open` gets no code, delete
+the password file (it ends `-password.json`, in the hub's state folder), then open a link and set a new password; if `open`
+still gets no code, restart the hub (row 650). An unconfirmed one reads the team, the
 board and the chats and sends, attaches and reacts, with its own smaller limits; it cannot answer a question, send to
 DevOps, move, comment, clear or push a card, delete or clear chat, remove a window or add a task. Its message is marked,
 is not kept over a hub restart, wakes no sleeping session, and reaches only a listener of this version or later. It does
@@ -98,7 +100,7 @@ itself as a window and read, move, note and delete leads. Lead values are person
 When `hub.py open` prints "Claudia does not restart itself after a crash yet. To fix that, ask the owner, then run:
 hub.py ensure-task install", no logon task keeps the hub running (P235). The session then asks the owner ONE question
 through Team Hub, with numbered options and 1 = yes, before it runs `ensure-task install` (P235). `install` needs the
-owner's yes each time, and `open` never installs or asks by itself (P235). A session's own reopen uses `hub.py open --auto`: it never confirms a remembered browser, only a link the owner opens himself does (P254). A hand-made task that already exists is left
+owner's yes each time, and `open` never installs or asks by itself (P235). A session's own reopen uses `hub.py open --auto`: it never confirms a remembered browser; a link the owner opens himself does, and so does the owner's password (row 650) (P254). A hand-made task that already exists is left
 alone, and `--replace` is used only on the owner's word (P235). `ensure-task status` only reads: it prints `missing`,
 `ok`, `different: <reason>` or `unknown`, and `open` prints its line at most once a day when the marker file can be written (P235, P237).
 `hub.py address [--restart]` checks that http://claudia.localhost/ works for this project's hub and says what holds port 80 when it does not; only `--restart` stops anything, and only this project's own hub (P261).
