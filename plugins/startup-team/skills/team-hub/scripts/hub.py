@@ -2167,16 +2167,18 @@ class Db:
 
     def _mark(self, to, fresh):
         """(P266) The `restored.pending` row goes into the tmp file before it is moved over the database; a new file gets its schema and
-        `imported.<store>` rows in the same transaction. True when the row committed; on a copy of a backup it is read back after the
-        COMMIT, and True only when it is there (P266). False for a copy of a backup that cannot take the row because it is not a usable
-        database (no `meta` table with `k` and `v`, a `meta` that stores nothing, as a trigger or a view can make it (P266), or a
-        DatabaseError other than OperationalError at the write, as damage gives): that copy never lands, a new file is built instead.
+        `imported.<store>` rows in the same transaction. True when the row committed; on a copy of a backup the row is read back after
+        the COMMIT, and True only when it reads back (P266). False for a copy of a backup that cannot take the row because it is not a
+        usable database (a `meta` that is not a table, as a view is (P266), no `meta` table with `k` and `v`, a `meta` table from which
+        the row does not read back, as a trigger can make it (P266), or a DatabaseError other than OperationalError at the write, as
+        damage gives): that copy never lands, a new file is built instead.
         An OperationalError (a full disk, I/O, a lock) raises on a copy too, as every error does on a new file: nothing lands and the
         open fails. A damaged copy that does take the row lands with it and fails its check (`_recover`)."""
         c = sqlite3.connect(to, isolation_level=None)
         try:
             c.execute("PRAGMA journal_mode=DELETE").fetchall()  # (P266) no -wal file beside a tmp that is moved
-            if not fresh and not {"k", "v"} <= {r[1] for r in c.execute("PRAGMA table_info(meta)")}:
+            if not fresh and (c.execute("SELECT type FROM sqlite_master WHERE name = 'meta' COLLATE NOCASE AND type <> 'trigger'").fetchall() != [("table",)]
+                              or not {"k", "v"} <= {r[1] for r in c.execute("PRAGMA table_info(meta)")}):  # (P266) a view never lands
                 return False
             c.execute("BEGIN IMMEDIATE")
             if fresh:
@@ -7557,6 +7559,13 @@ def db_selftest(tmp):
         c.executescript(sql)
         c.close()
         assert killed(sw, "landed") and pend(sw) == (1, len(DB_STORES)), "a backup copy that stored no mark landed (%s)" % shape
+    # (P266) nor a view that answers the mark's read-back while it stores nothing
+    sw = os.path.join(base, "swallow-answer", "s.db")
+    os.makedirs(os.path.dirname(sw))
+    c = sqlite3.connect(sw + ".bak", isolation_level=None)
+    c.executescript("CREATE VIEW meta AS SELECT 'restored.pending' AS k, '1' AS v; CREATE TRIGGER t INSTEAD OF INSERT ON meta BEGIN SELECT 1; END")
+    c.close()
+    assert killed(sw, "landed") and pend(sw) == (1, len(DB_STORES)), "a backup copy whose meta view answers the mark landed"
 
 
 def run_selftest():
