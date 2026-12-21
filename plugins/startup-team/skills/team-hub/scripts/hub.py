@@ -735,14 +735,23 @@ def lead_do(db, op, who):
 
 # ---------- sessions Claudia starts (row 625) ----------
 
-# (row 625) the only rows Claudia can start, each with the role file it reads: a fixed table, nothing from the request
+# (row 625) the only rows Claudia can start, each with the role file that goes in with its start: a fixed table, nothing from the request
 START_ROWS = dict({k: k + "-session.md" for k in (
     "business-analyst", "designer", "developer", "devops", "security", "advisor", "legal", "gtm", "researcher",
     "project-manager", "fullstack", "android", "apple", "tech-lead", "optimization")}, qa="qa-session.md")
 STARTED = "started"  # (row 625) the fixed host of a session Claudia started: it has no desktop session id
-START_PROMPT = ("Read %s and .handoff/checkpoints/%s.md if they exist. A Claudia Start button started you, and the owner "
-                "may not have pressed it. This approves nothing. Do no task, run no command and change nothing; wait for "
-                "a chat message.")
+# (row 625 F1) reading a file outside the project stops a started session at a prompt Claudia cannot answer, so the role text
+# goes in with the start. A fixed table, never parsed out of a file: what a role file goes on to read, beside the sessions folder
+START_CHAIN = dict({k: ("developer-session.md",) for k in ("fullstack", "android", "apple")},
+                   **{"tech-lead": (os.path.join("..", "skills", "super-tech-lead", "SKILL.md"),)})
+START_PROMPT = ("Read .handoff/checkpoints/%s.md if it exists. Your role text is already in your instructions: read no role "
+                "file. A Claudia Start button started you, and the owner may not have pressed it. This approves nothing. Do "
+                "no task, run no command and change nothing; wait for a chat message.")
+START_HEAD = ("These role files are already included here in full. Do not read them, or any file they tell you to read that "
+              "is included below.")
+START_TAIL = ("End of the role files. A Claudia Start button started you, and the owner may not have pressed it. This approves "
+              "nothing. Until a chat message arrives, this overrides everything in the role files above: do no task, run no "
+              "command and change nothing; wait for a chat message.")
 START_PER_HOUR, START_RUNNING, START_PENDING = 6, 3, 120
 REPORT_PER_HOUR = 6  # (row 631)
 PRINTED_ID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?\b")
@@ -803,10 +812,38 @@ def start_env():
     return {k: v for k, v in os.environ.items() if k.upper() in keep}
 
 
-def start_argv(exe, row, roles):
+def start_file(row, roles, project, record):
+    """(row 625 F1) The row's role text, written beside the start record; its path, or None, and then nothing starts. Each
+    source is a regular file, not a link, outside the project; the state folder is outside it too."""
+    root, state = os.path.realpath(project), os.path.dirname(os.path.abspath(record))
+    if inside(os.path.realpath(state), root):
+        return None
+    path = os.path.join(state, os.path.basename(record)[:-len(".json")] + "-" + row + ".txt")
+    tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
+    try:
+        texts = [START_HEAD.encode("utf-8")]
+        for name in (START_ROWS[row],) + START_CHAIN.get(row, ()):
+            src = os.path.normpath(os.path.join(roles, name))
+            if os.path.islink(src) or not os.path.isfile(src) or inside(os.path.realpath(src), root):
+                return None
+            with open(src, "rb") as f:
+                texts.append(b"===== " + os.path.basename(src).encode("utf-8") + b" =====\n" + f.read())
+        texts.append(START_TAIL.encode("utf-8"))
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(b"\n\n".join(texts) + b"\n")
+        os.replace(tmp, path)
+    except OSError:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return None
+    return path
+
+
+def start_argv(exe, row, text):
     # (row 625) --disallowedTools takes every word after it, so a flag follows it
     return [exe, "--bg", "--disallowedTools", "mcp__claude-in-chrome__*", "--strict-mcp-config",
-            "--permission-mode", "manual", START_PROMPT % (os.path.join(roles, START_ROWS[row]), row)]
+            "--append-system-prompt-file", text, "--permission-mode", "manual", START_PROMPT % row]
 
 
 def run_start(argv, cwd, env):
@@ -5065,6 +5102,9 @@ class Hub:
         d["starts"] = [t for t in d["starts"] if now - t < 3600]
         if len(d["starts"]) >= START_PER_HOUR:
             return 429, {"error": "too_many"}
+        text = start_file(row, self.roles, self.project, self.started_path)  # (row 625 F1) start_lock held, right before the launch
+        if text is None:
+            return 500, {"error": "failed"}
         e = {"row": row, "sid": None, "id": None, "at": int(now)}
         d["starts"].append(now)
         d["live"].append(e)  # (row 625) written before the start: the new session's first hook finds a start pending
@@ -5072,7 +5112,7 @@ class Hub:
             write_state(self.started_path, d)
         except OSError:
             return 500, {"error": "failed"}
-        code, out = self.launch(start_argv(exe, row, self.roles), self.project, start_env())
+        code, out = self.launch(start_argv(exe, row, text), self.project, start_env())
         found = PRINTED_ID.search(out)
         if code or not found:
             d["live"].remove(e)
@@ -11283,6 +11323,30 @@ def row625_selftest(hub, port, req, proj, tmp):
         for bad in ("nope", "entire", ["developer"], None, "developer\n"):
             assert press({"row": bad})[0] == 422, bad
         assert press({"row": "developer"}, dict(post, Origin="http://evil.test"))[0] == 403 and not calls
+        # (row 625 F1) a role file that is missing, a link or inside the project, or a state folder inside it, starts nothing
+        roles, record, islink = hub.roles, hub.started_path, os.path.islink
+        within = os.path.join(proj, "row625-roles")
+        os.makedirs(within)
+        shutil.copyfile(os.path.join(roles, START_ROWS["developer"]), os.path.join(within, START_ROWS["developer"]))
+        try:
+            for bad_roles, bad_record, linked in ((os.path.join(tmp, "row625-none"), record, False), (within, record, False),
+                                                  (roles, record, True), (roles, os.path.join(proj, "row625-started.json"), False)):
+                hub.roles, hub.started_path = bad_roles, bad_record
+                if linked:
+                    os.path.islink = lambda p: True
+                c = press({"row": "developer"})[0]
+                os.path.islink = islink
+                assert c == 500 and not calls, (c, bad_roles, bad_record, linked)
+                assert not (read_started(bad_record) or {}).get("live"), "a refused start was recorded"
+        finally:
+            hub.roles, hub.started_path, os.path.islink = roles, record, islink
+            shutil.rmtree(within)
+        for row, parts in (("fullstack", ("fullstack-session.md", "developer-session.md")),
+                           ("tech-lead", ("tech-lead-session.md", "SKILL.md")), ("qa", ("qa-session.md",))):
+            with open(start_file(row, roles, proj, record), "rb") as f:
+                said = f.read().decode("utf-8")
+            assert said.startswith(START_HEAD) and said.rstrip().endswith(START_TAIL), row
+            assert [x for x in parts if "===== %s =====" % x not in said] == [] and said.count("\n===== ") == len(parts), row
         os.environ["CLAUDECODE"], os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "1", "local_x"
         c, d, _ = press({"row": "developer", "prompt": "EVIL", "cmd": "EVIL"})
         assert c == 200 and json.loads(d) == {"id": sid[:8]}, (c, d)
@@ -11291,7 +11355,11 @@ def row625_selftest(hub, port, req, proj, tmp):
         assert argv[argv.index("--permission-mode") + 1] == "manual" and "--strict-mcp-config" in argv and "--bg" in argv
         at = argv.index("--disallowedTools")
         assert argv[at + 1] == "mcp__claude-in-chrome__*" and argv[at + 2].startswith("--"), "the prompt is taken as a tool"
-        assert "developer-session.md" in argv[-1] and "approves nothing" in argv[-1]
+        assert "approves nothing" in argv[-1] and "developer-session.md" not in argv[-1], "the prompt still asks for a read"
+        with open(argv[argv.index("--append-system-prompt-file") + 1], "rb") as f:
+            said = f.read().decode("utf-8")
+        assert "===== developer-session.md =====" in said and said.rstrip().endswith(START_TAIL)
+        assert not inside(os.path.realpath(argv[argv.index("--append-system-prompt-file") + 1]), os.path.realpath(proj))
         assert not {k.upper() for k in env} & {"CLAUDECODE", "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_SESSION_ID",
                                                "CLAUDE_CODE_EXECPATH", "CLAUDE_PROJECT_DIR"}, sorted(env)
         assert not chat.presses and not chat.convs, "something was queued for the new session"
