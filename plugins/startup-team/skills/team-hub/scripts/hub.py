@@ -4101,6 +4101,9 @@ class ChatStore:
             # (row 650) told to a window a link opened alone: the page offers Set or Change there, and opens Set while none is set
             if self.devices and self.pairs.get(me, {}).get("via") == "link":
                 doc["password"] = self.devices.gen is not None
+            # (row 650) told to every window while none is set: its "Confirm it's you" box says so instead of asking for one
+            if self.devices and self.devices.gen is None:
+                doc["noPassword"] = True
             if self.restore_failed:
                 doc["restoreFailed"] = True
             if self.hist_note:
@@ -10301,6 +10304,11 @@ def password_selftest(hub, port, req, proj, tmp):
     def asks(p):  # push.confirm: True while the page still asks the owner to confirm (row 650)
         return seen(p)["push"]["confirm"]
 
+    def bare():  # a browser with no link: no proof, no pairing (row 650)
+        c, d, _ = req("GET", "/api/chat", {"Sec-Fetch-Site": "same-origin"})
+        assert c == 200, "chat with no pairing: %d" % c
+        return json.loads(d)
+
     globals()["pw_hash"] = counted
     try:
         store()
@@ -10315,6 +10323,7 @@ def password_selftest(hub, port, req, proj, tmp):
         linked = hub.chat.pairs[w["pair"]]["device"]
         hub.chat.devices.confirm(linked)
         assert seen(w)["password"] is False, "a link window is told that none is set"
+        assert seen(w).get("noPassword") is True and bare().get("noPassword") is True, "a window is told that none is set (row 650)"
         assert choose(w, "a" * (PW_MIN - 1)) == (422, b'{"error":"length"}') and not os.path.exists(pfile), "a short one"
         assert choose(w, first[:PW_MIN]) == (200, b"{}") and hub.key == was_key, "the first password"
         assert read_password(pfile)["iter"] == PW_ITER and hub.chat.devices.fresh(linked), "the first password cut a browser"
@@ -10326,6 +10335,7 @@ def password_selftest(hub, port, req, proj, tmp):
         p = login(dev, sec)
         assert asks(p) is False, "the password did not confirm the browser"
         assert seen(w)["password"] is True and "password" not in seen(p), "told to a link window alone"
+        assert "noPassword" not in seen(w) and "noPassword" not in seen(p) and "noPassword" not in bare(), "no password told once one is (row 650)"
         held = open(pfile, "rb").read()
         assert choose(p, second) == (403, b'{"error":"link"}') and open(pfile, "rb").read() == held, "the password's browser changed it"
         n = len(hub.chat.devices.devs)
