@@ -2167,11 +2167,12 @@ class Db:
 
     def _mark(self, to, fresh):
         """(P266) The `restored.pending` row goes into the tmp file before it is moved over the database; a new file gets its schema and
-        `imported.<store>` rows in the same transaction. True when the row committed. False for a copy of a backup that cannot take the
-        row because it is not a usable database (no `meta` table with `k` and `v`, or a DatabaseError other than OperationalError at the
-        write, as damage gives): that copy never lands, a new file is built instead. An OperationalError (a full disk, I/O, a lock) raises
-        on a copy too, as every error does on a new file: nothing lands and the open fails. A damaged copy that does take the row lands
-        with it and fails its check (`_recover`)."""
+        `imported.<store>` rows in the same transaction. True when the row committed; on a copy of a backup it is read back after the
+        COMMIT, and True only when it is there (P266). False for a copy of a backup that cannot take the row because it is not a usable
+        database (no `meta` table with `k` and `v`, a `meta` that stores nothing, as a trigger or a view can make it (P266), or a
+        DatabaseError other than OperationalError at the write, as damage gives): that copy never lands, a new file is built instead.
+        An OperationalError (a full disk, I/O, a lock) raises on a copy too, as every error does on a new file: nothing lands and the
+        open fails. A damaged copy that does take the row lands with it and fails its check (`_recover`)."""
         c = sqlite3.connect(to, isolation_level=None)
         try:
             c.execute("PRAGMA journal_mode=DELETE").fetchall()  # (P266) no -wal file beside a tmp that is moved
@@ -2185,7 +2186,7 @@ class Db:
                 c.executemany("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", [("imported." + s, now) for s in DB_STORES])
             c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("restored.pending", "1"))
             c.execute("COMMIT")
-            return True
+            return fresh or bool(c.execute("SELECT 1 FROM meta WHERE k = ?", ("restored.pending",)).fetchall())  # (P266)
         except sqlite3.OperationalError:
             raise
         except sqlite3.DatabaseError:
@@ -7547,6 +7548,15 @@ def db_selftest(tmp):
     db = Db(ns, say)
     assert db.restored is True and db.read("SELECT count(*) FROM sqlite_master WHERE name = 'z'") == [(0,)], "a backup with no meta table was used"
     db.close()
+    # (P266) a backup whose meta takes the mark's insert and stores nothing (a trigger, or a view) is not used either
+    for shape, sql in (("trigger", "CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT); CREATE TRIGGER t BEFORE INSERT ON meta BEGIN SELECT RAISE(IGNORE); END"),
+                       ("view", "CREATE TABLE z (k, v); CREATE VIEW meta AS SELECT k, v FROM z; CREATE TRIGGER t INSTEAD OF INSERT ON meta BEGIN SELECT 1; END")):
+        sw = os.path.join(base, "swallow-" + shape, "s.db")
+        os.makedirs(os.path.dirname(sw))
+        c = sqlite3.connect(sw + ".bak", isolation_level=None)
+        c.executescript(sql)
+        c.close()
+        assert killed(sw, "landed") and pend(sw) == (1, len(DB_STORES)), "a backup copy that stored no mark landed (%s)" % shape
 
 
 def run_selftest():
