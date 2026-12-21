@@ -341,6 +341,13 @@ ROOMS = {"entire": ("Entire Team", None),
          "sales": ("Sales Team", ("sales-manager", "lead-gen", "lead-manager", "lead-nurturer", "account-manager",
                                   "community-manager")),
          "advisors": ("Advisors", ("advisor", "legal", "gtm", "researcher"))}
+
+
+def room_members(room, keys):
+    """The keys among `keys` in the room now; a room send and /api/team share it (build brief, 2026-12-21)."""
+    return sorted(k for k in keys if ROOMS[room][1] is None or k in ROOMS[room][1])
+
+
 # a load guard only: the rate limits, QUEUE_MAX and CHAT_KEEP keep what is saved below it
 WAIT_FILE_MAX = 128 * 1024 * 1024
 # The history file holds the whole conversation; at this size nothing more is saved and the page says so
@@ -477,8 +484,9 @@ def team_rows(registry, agents, project):
 
 
 def team_doc(project, registry, agents):
-    return {"project": os.path.basename(norm(project)), "readable": agents is not None,
-            "rows": team_rows(registry, agents, project)}
+    rows = team_rows(registry, agents, project)
+    return {"project": os.path.basename(norm(project)), "readable": agents is not None, "rows": rows,
+            "rooms": {room: room_members(room, [r["key"] for r in rows]) for room in ROOMS}}
 
 
 # ---------- a session's display picture (row 647) ----------
@@ -4172,7 +4180,7 @@ class ChatStore:
                 t = None
         if t is None or any("\ud800" <= c <= "\udfff" for c in t):
             return 422, {"error": "bad_text"}
-        members = sorted(k for k in valid_keys if ROOMS[row][1] is None or k in ROOMS[row][1]) if row in ROOMS else None
+        members = room_members(row, valid_keys) if row in ROOMS else None
         if row not in ROOMS and row not in valid_keys or row in ROOMS and not members:
             return 422, {"error": "unknown_row"}
         if members and files is not None:  # a room takes text only
@@ -8317,6 +8325,11 @@ def run_selftest():
         assert doc["readable"] is False and {r["status"] for r in doc["rows"]} == {"unknown"} and len(doc["rows"]) == 8
         assert team_rows(None, agents, proj) == [] and team_rows([], agents, proj) == []
         assert team_doc(proj, reg, agents)["project"] == "proj" and team_doc(proj, reg, agents)["readable"] is True
+        # (build brief, 2026-12-21) room members: keys only, every room, a fixed room leaves the others out
+        rooms = team_doc(proj, reg, agents).get("rooms")
+        assert rooms == {"entire": sorted(k for k, _ in want), "tech": ["designer", "developer", "tech-lead"],
+                         "sales": [], "advisors": ["advisor", "legal"]}, "/api/team room members: %r" % (rooms,)
+        assert team_doc(proj, None, agents)["rooms"] == {r: [] for r in ROOMS}, "rooms with no registry"
 
         # task store
         th = "abcd" * 4
@@ -8461,6 +8474,7 @@ def run_selftest():
             j = json.loads(d)
             assert c == 200 and j["readable"] is True and j["project"] == "proj" and len(j["rows"]) == 8
             assert all("key" in r and not {"pid", "sessionId", "cwd"} & set(r) for r in j["rows"])
+            assert set(j.get("rooms", ())) == set(ROOMS) and j["rooms"]["advisors"] == ["advisor", "legal"], "no rooms over HTTP"
             assert req("GET", "/api/team", dict(S, **{"Sec-Fetch-Site": "cross-site"}))[0] == 403
             assert req("GET", "/api/team", dict(S, **{"Sec-Fetch-Site": "same-origin"}))[0] == 200
             nn = "ab" * 16
