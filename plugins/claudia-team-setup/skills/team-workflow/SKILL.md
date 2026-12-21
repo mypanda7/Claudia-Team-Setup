@@ -641,6 +641,11 @@ starts them under itself on the first turn the owner types there (or on the owne
 app refuses), never detached, and no other session ever starts them. The Advisor sends them their
 tasks and clears them like any sub session; the team chain (triage, build, QA, audit) stays with the
 AI Tech Lead.
+**Sales** (owner, 2026-12-21). Setup also starts "AI Sales Manager" (`sales-manager`,
+`sessions/sales-manager-session.md`), a main session of its own (owner, 2026-12-21), which starts five sub
+sessions under itself: Lead Gen, Lead Manager, Lead Nurturer, Account Manager and Community Manager
+(`sessions/<name>-session.md`). Sales drafts only, and lead data stays in Claudia's database; the limits are in
+the Sales Manager's brief, "Sales limits". The team chain (triage, build, QA, audit) stays with the AI Tech Lead.
 **Research**: the Researcher does research for the team (owner, 2026-12-13, P175). Any session may send it a task by its registry id
 (`researcher`): first line `[claudia-team-setup:researcher]`, second line `RESEARCH: <question, with its context>`,
 with no clear and no `RESET` (the clear gate lets it through; only the Advisor sends it a `RESET`). It

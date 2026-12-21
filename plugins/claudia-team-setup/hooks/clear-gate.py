@@ -53,9 +53,10 @@ def vague_skip(text: str) -> bool:
         return not AWAY.fullmatch(m.group(1))
     return bool(m and VAGUE.search(m.group(1)) and not CONCRETE.search(m.group(1)))
 # Reports go up to these; they clear themselves at close, or each other past the written Threshold (P198).
-MAIN = ("tech-lead", "project-manager", "optimization", "advisor")
+MAIN = ("tech-lead", "project-manager", "optimization", "advisor", "sales-manager")
 # A sub session's reports to its parent pass (P153); `dev-<platform>` is a developer too (P154).
-PARENT = {"fullstack": "developer", "android": "developer", "apple": "developer"}
+PARENT = {"fullstack": "developer", "android": "developer", "apple": "developer",
+          **dict.fromkeys(("lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager"), "sales-manager")}
 
 
 def registry_base(payload: dict):

@@ -204,6 +204,13 @@ AI Advisory Committee          advice; leads its three sub sessions
     ├── GTM              Go To Market strategy
     └── Researcher       research for the whole team
 
+AI Sales Manager               runs sales; leads its five sub sessions
+    ├── Lead Gen         finds potential leads and monitors messages
+    ├── Lead Manager     closes vetted leads
+    ├── Lead Nurturer    follows up with leads that are quiet or not ready
+    ├── Account Manager  takes onboarded customers
+    └── Community Manager social posts, monitoring and replies
+
 AI Team Optimization           improves the team itself (only with TEAM REPO CLONE)
 AI Project Manager             turns the owner's instructions into tasks (started at setup, P232)
 ```
@@ -227,6 +234,7 @@ open question", in one line. A project whose CLAUDE.md says
 | Legal Team (the Advisory Committee's sub session) | Starts empty, studies the project and researches the laws for it and its regions; notes every legal point and replies "Noted." unless something is illegal, which it calls out. Every other session and agent may consult it and leaves legal thinking to it. Drafts legal texts when asked; drafts, not legal sign-off. Asks its own questions with its `wrap_up` box. | All legal work. |
 | GTM (the Advisory Committee's sub session) | Works on the Go To Market strategy and keeps its notes in `.handoff/gtm/`. Nothing is posted or sent outside without the owner's approval. | Go To Market work. |
 | Researcher (the Advisory Committee's sub session) | Does research for the team and keeps findings with their sources in `.handoff/research/`. Any session may send it a task. Research only. | Facts, options and comparisons. |
+| AI Sales Manager (top-level session) | Started at setup. Runs sales and leads five sub sessions, Lead Gen, Lead Manager, Lead Nurturer, Account Manager and Community Manager, which it starts under itself. Drafts only: nothing is sent or posted without the owner's OK, and lead data stays in Claudia's database. | Sales work. |
 | Business Analyst | Analyses requirements, acceptance points and business rules; asks the owner its own questions one at a time and sends each answer back verbatim. Never answers or decides, never asks for another session. | Requirements analysis. |
 | Designer | Proposes, briefs and reviews UI by the `designer` agent's method. Never builds. | Every design step. |
 | Lead Developer | Hands each build piece to the developer of its platform and checks it. Starts and leads the developers below. | Every build piece. |
@@ -238,7 +246,7 @@ open question", in one line. A project whose CLAUDE.md says
 A session exists for a role when there is a session whose id `.handoff/team-sessions.json` names for the role and that `list_sessions` shows non-archived in the project's folder, whatever its title is now; failing that, a non-archived session whose `cwd` is the project's folder (compared ignoring case, slash direction and a trailing slash; a worktree or subfolder does not count) and whose title is the role's title, ignoring case and spaces (for the Tech Lead, a title that ends with "Tech Lead", so "AI Tech Lead" matches; a title that only contains the word does not), found with `list_sessions` and messaged by its session id. A session whose title starts with `[run]` is a role session and never counts as a standing session.
 An existing session is used, whoever started it, and a second one is never started. If more than
 one session matches a role, they are listed and the owner says which one to use. The command keeps
-the title of the session it runs in: run elsewhere it starts only the AI Tech Lead, the AI Advisory Committee and the AI Project Manager (and AI Team
+the title of the session it runs in: run elsewhere it starts only the AI Tech Lead, the AI Advisory Committee, the AI Sales Manager and the AI Project Manager (and AI Team
 Optimization, where the project names `TEAM REPO CLONE:`), each at the top level; run in the AI
 Tech Lead it starts the sub sessions you name (all six with no argument). Only the
 Lead Developer and its developers write source.
