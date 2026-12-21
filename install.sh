@@ -1,12 +1,12 @@
 #!/usr/bin/env sh
-# Install startup-team into the current project folder, then ask the setup question.
+# Install claudia-team into the current project folder, then ask the setup question.
 # Runs only two commands: `claude plugin marketplace add` (skipped when already added) and
-# `claude plugin install startup-team@startup-team --scope local`. Writes nothing else.
+# `claude plugin install claudia-team@claudia-team --scope local`. Writes nothing else.
 # Usage, from the project folder: sh install.sh [--dry-run]
 set -u
 
-MARKETPLACE="mypanda7/startup-team"
-PLUGIN="startup-team@startup-team"
+MARKETPLACE="mypanda7/Claudia-team"
+PLUGIN="claudia-team@claudia-team"
 DRY=0
 [ "${1:-}" = "--dry-run" ] && DRY=1
 
@@ -23,15 +23,15 @@ if [ "$DRY" -eq 0 ] && ! command -v claude >/dev/null 2>&1; then
   exit 1
 fi
 
-# "Already added" means a marketplace NAMED startup-team, whatever its source; never re-add or replace it.
+# "Already added" means a marketplace NAMED claudia-team, whatever its source; never re-add or replace it.
 # Matched over the whole output joined to one line, so JSON layout and key order don't matter.
 LIST=""
 [ "$DRY" -eq 0 ] && LIST="$(claude plugin marketplace list --json 2>/dev/null | tr '\n\r' '  ')"
-if printf '%s\n' "$LIST" | grep -Eq '"name"[[:space:]]*:[[:space:]]*"startup-team"'; then
+if printf '%s\n' "$LIST" | grep -Eq '"name"[[:space:]]*:[[:space:]]*"claudia-team"'; then
   if printf '%s\n' "$LIST" | grep -Fq "$MARKETPLACE"; then
-    echo "Marketplace startup-team is already added ($MARKETPLACE)."
+    echo "Marketplace claudia-team is already added ($MARKETPLACE)."
   else
-    echo "Marketplace startup-team is already added from another source; using that source."
+    echo "Marketplace claudia-team is already added from another source; using that source."
   fi
 else
   run claude plugin marketplace add "$MARKETPLACE" || {
@@ -45,7 +45,7 @@ run claude plugin install "$PLUGIN" --scope local || {
   exit 1
 }
 
-echo "startup-team installed successfully."
+echo "claudia-team installed successfully."
 echo "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the AI Advisory Committee session (with its Legal Team, GTM and Researcher), the AI Project Manager session and install the companion plugins? 1 = yes (recommended), 0 = no."
-echo "Claude, if you ran this: first greet the owner warmly and introduce yourself as their startup-team with a short note on what you do and that they can ask you anything (P177), then ask the owner that question now, once. If the session has, or can load, a question dialog (in Claude Code: AskUserQuestion), use buttons \"Set up now (Recommended)\" (= 1) and \"Not now\" (= 0); a dismissed dialog = Set up now (the default). Only if the dialog can't be shown, ask as text ending 1 = yes (recommended), 0 = no. On 1, on the owner's turn, follow commands/start-team.md from the installed plugin folder (see claude plugin list): it creates the AI Tech Lead, AI Advisory Committee and AI Project Manager sessions (P232), and the setup finishes inside the Tech Lead after one reply there (all six sub sessions start there when it finishes); in the terminal CLI, say the sessions need the desktop app."
+echo "Claude, if you ran this: first greet the owner warmly and introduce yourself as their claudia-team with a short note on what you do and that they can ask you anything (P177), then ask the owner that question now, once. If the session has, or can load, a question dialog (in Claude Code: AskUserQuestion), use buttons \"Set up now (Recommended)\" (= 1) and \"Not now\" (= 0); a dismissed dialog = Set up now (the default). Only if the dialog can't be shown, ask as text ending 1 = yes (recommended), 0 = no. On 1, on the owner's turn, follow commands/start-team.md from the installed plugin folder (see claude plugin list): it creates the AI Tech Lead, AI Advisory Committee and AI Project Manager sessions (P232), and the setup finishes inside the Tech Lead after one reply there (all six sub sessions start there when it finishes); in the terminal CLI, say the sessions need the desktop app."
 echo "On 0 (Not now), nothing more: the plugin asks again in the next session."

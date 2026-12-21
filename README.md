@@ -1,4 +1,4 @@
-# startup-team
+# claudia-team
 
 A small expert team for Claude Code, packaged as a plugin. It gives any project the same way of
 working: a tech lead triages every task, a designer gets the owner's approval before any UI is
@@ -24,36 +24,36 @@ You may be one founder or a tiny crew. This puts a whole team inside each projec
 
 ## Install
 
-Easiest way: ask Claude "install startup-team from mypanda7/startup-team and follow its After
+Easiest way: ask Claude "install claudia-team from mypanda7/Claudia-team and follow its After
 installing steps". It runs the installer below, which ends with the setup question.
 
 One-line installer, run from your project's folder. Read the script first:
-[install.sh](https://raw.githubusercontent.com/mypanda7/startup-team/main/install.sh) and
-[install.ps1](https://raw.githubusercontent.com/mypanda7/startup-team/main/install.ps1). They run
+[install.sh](https://raw.githubusercontent.com/mypanda7/Claudia-team/main/install.sh) and
+[install.ps1](https://raw.githubusercontent.com/mypanda7/Claudia-team/main/install.ps1). They run
 the two `claude plugin` commands below, plus the read-only `claude plugin marketplace list` to see
 whether the marketplace is already added, and write nothing else.
 
 macOS / Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mypanda7/startup-team/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/mypanda7/Claudia-team/main/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/mypanda7/startup-team/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/mypanda7/Claudia-team/main/install.ps1 | iex
 ```
 
 Or run the two commands yourself. Then nothing is asked in that session: the question comes on
 your first message in the next session.
 
 ```bash
-claude plugin marketplace add mypanda7/startup-team
+claude plugin marketplace add mypanda7/Claudia-team
 ```
 
 ```bash
-claude plugin install startup-team@startup-team --scope local
+claude plugin install claudia-team@claudia-team --scope local
 ```
 
 ### After installing (for Claude, when it ran the install)
@@ -61,7 +61,7 @@ claude plugin install startup-team@startup-team --scope local
 Plugin commands and hooks load only when a session starts, so the setup question is asked here, in
 the session that installed the plugin, with no restart:
 
-1. First greet the owner and introduce yourself as their startup-team with a short note on what you do and that they can ask you anything (P177), then say "startup-team
+1. First greet the owner and introduce yourself as their claudia-team with a short note on what you do and that they can ask you anything (P177), then say "claudia-team
    installed successfully." (owner, 2026-12-13, P167)
 2. Ask the owner only this, and wait for the answer:
    "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the AI Advisory Committee session (with its Legal Team, GTM and Researcher), the AI Project Manager session and install the companion plugins?"
@@ -74,7 +74,7 @@ the session that installed the plugin, with no restart:
      either way; any other free-text answer from the dialog is the owner's own words.
    - Either way it is asked once in this session; it returns in the next one.
 3. On 1 ("Set up now"), on that same owner turn: find the installed plugin's folder with `claude plugin list`,
-   read its `commands/start-team.md` and follow it step by step (the `/startup-team:start-team`
+   read its `commands/start-team.md` and follow it step by step (the `/claudia-team:start-team`
    command itself is not loaded until a new session). It creates the AI Tech Lead session; the
    owner opens it and replies there once, and the AI Tech Lead then finishes the setup and
    installs the companion plugins (turned on) and starts all six sub sessions under itself (the Lead Developer starts its own developers by itself (where the app refuses a direct start, as cards you click); where the project's `Developer platforms:` line is missing, open it and it first asks which platforms you'll build for); only
@@ -94,7 +94,7 @@ On another computer with a project that already has a team, your first message t
 the team's sessions; when there are none, you get a greeting and an offer to set them up. The terminal CLI
 has no session tools, so it skips this.
 
-Weren't asked? Run `/startup-team:start-team` in a new session. Until the team is set up, the
+Weren't asked? Run `/claudia-team:start-team` in a new session. Until the team is set up, the
 question comes on your first message in every new session; a new session may also show a one-line
 notice. If a setup stopped halfway, open AI
 Tech Lead and click Finish setup there (or type a reply): it finishes the setup (new sessions remind you until then).
@@ -103,7 +103,7 @@ As a last resort, deleting `.handoff/team-setup-started` in the project brings t
 Update later with:
 
 ```bash
-claude plugin update startup-team@startup-team
+claude plugin update claudia-team@claudia-team
 ```
 
 ## What is in it
@@ -126,7 +126,7 @@ claude plugin update startup-team@startup-team
 | `agents/video` | Builds and renders video in code from an approved brief. |
 | `skills/team-workflow` | The chain for the main session, plus `scripts/team.py`, the skill roster (`ROSTER.md`) and the project templates. |
 | `skills/` (the rest) | Shipping, testing and operations skills: see "Skills" below. |
-| `commands/` | `/startup-team:triage`, `:design`, `:plan`, `:qa`, `:audit`, `:dispatch`, `:learn`, `:companions`, `:start-team` (starts the standing sessions). |
+| `commands/` | `/claudia-team:triage`, `:design`, `:plan`, `:qa`, `:audit`, `:dispatch`, `:learn`, `:companions`, `:start-team` (starts the standing sessions). |
 | `sessions/` | The standing briefs for the Tech Lead, Business Analyst, Designer, Lead Developer (and its platform developers: Full Stack, Android, Apple or any other), QA Engineer, DevOps and Security sessions. |
 | `hooks/` | The team gate, plus the project's operating rules and notes reminders: see "Hooks" below. |
 
@@ -134,7 +134,7 @@ claude plugin update startup-team@startup-team
 
 | Hook | Runs on | What it does |
 |---|---|---|
-| `setup-offer` | session start, first prompt of a session | Until the project has `.handoff/team-setup-done`, shows a one-line notice at session start and asks once per session whether to run `/startup-team:start-team` (1 = yes, 0 = ask again next session); while a setup is started but not done, it reminds you to finish it in AI Tech Lead. The AI Tech Lead writes `team-setup-done` just before it starts the sub sessions. |
+| `setup-offer` | session start, first prompt of a session | Until the project has `.handoff/team-setup-done`, shows a one-line notice at session start and asks once per session whether to run `/claudia-team:start-team` (1 = yes, 0 = ask again next session); while a setup is started but not done, it reminds you to finish it in AI Tech Lead. The AI Tech Lead writes `team-setup-done` just before it starts the sub sessions. |
 | `tech-lead-gate` | every prompt | Reminds the session to triage first: the full text once per session, two lines after. |
 | `operating-rules` | every prompt | Prints the project's own non-negotiable rules and points at the most relevant project note. |
 | `notes` | session start, first prompt, stop | Points at the project's notes index, and reminds the session to update notes when code changed and no note did. |
@@ -143,14 +143,14 @@ No hook ever blocks a prompt. They need Python on the PATH; without one they do 
 
 The gate stays quiet for slash commands, pasted terminal output, agent reports, short replies, a
 single short question with no build verb, and the briefs the team sends to its role sessions and
-standing sessions (they start with `[startup-team:`). A request that starts with `quick:` skips
+standing sessions (they start with `[claudia-team:`). A request that starts with `quick:` skips
 triage; QA and the auditor still run.
 
 The rules and notes hooks print nothing until the project has a `.claude/operating-rules.md`
 (copy `skills/team-workflow/templates/operating-rules.md` and fill it in).
 
-Switches, set to `1` for a session: `STARTUP_TEAM_GATE_OFF`, `STARTUP_TEAM_GATE_FULL` (always the
-full gate text), `STARTUP_TEAM_RULES_OFF`, `STARTUP_TEAM_NOTES_OFF`. `STARTUP_TEAM_RULES_FILE`
+Switches, set to `1` for a session: `CLAUDIA_TEAM_GATE_OFF`, `CLAUDIA_TEAM_GATE_FULL` (always the
+full gate text), `CLAUDIA_TEAM_RULES_OFF`, `CLAUDIA_TEAM_NOTES_OFF`. `CLAUDIA_TEAM_RULES_FILE`
 names another rules file.
 
 ## How a task runs
@@ -181,7 +181,7 @@ work goes to the Tech Lead session, and opens a role session only when there is 
 
 ### Standing sessions
 
-`/startup-team:start-team` (or "Set up now" in the setup offer) starts the "AI Tech Lead", a
+`/claudia-team:start-team` (or "Set up now" in the setup offer) starts the "AI Tech Lead", a
 session of its own, where you carry on. Click Finish setup there (or type a reply) and it finishes the setup. It then starts
 all six sub sessions under it in the Claude desktop app's sidebar (only the AI Tech Lead ever
 starts one; one missing later starts under it the first time a task needs it), each from its brief in `sessions/`, in the project's own folder (never a worktree). The
@@ -258,7 +258,7 @@ the read-only ones may run side by side.
 
 Without a session tool (the plain CLI), when a session cannot be started, or when the owner says
 "here" or "no sessions", the same chain runs with sub-agents, and the main session asks the owner
-its questions itself, one at a time. In the terminal CLI `/startup-team:start-team` says so and
+its questions itself, one at a time. In the terminal CLI `/claudia-team:start-team` says so and
 does nothing.
 
 ## Skills
@@ -268,7 +268,7 @@ environments, commands, where records live). Nothing in a skill weakens the chai
 merge, tag, deploy, send or delete is proposed and waits for the owner's 1.
 
 Only `team-workflow` is listed in a session; the others cost nothing until a task needs one. Type
-`/startup-team:<name>` to run one, and the main session reads `skills/<name>/SKILL.md` when a step
+`/claudia-team:<name>` to run one, and the main session reads `skills/<name>/SKILL.md` when a step
 names it. Agent descriptions are one line each for the same reason.
 
 | Skill | Use it to |
@@ -304,7 +304,7 @@ names it. Agent descriptions are one line each for the same reason.
 Each agent may also borrow a named skill from a companion plugin for one narrow question, through
 `skill-sub`. Which agent may borrow which skill, the companion plugins and where to get them, and
 the rule that the team's rules always win, are in
-[ROSTER.md](plugins/startup-team/skills/team-workflow/ROSTER.md). Companion plugins are optional
+[ROSTER.md](plugins/claudia-team/skills/team-workflow/ROSTER.md). Companion plugins are optional
 and are their authors' own work; none ships with this plugin and none of their content is copied
 here.
 
@@ -312,17 +312,17 @@ This repository's marketplace lists each companion with a link to its original r
 install or update fetches the author's latest version from there:
 
 ```bash
-claude plugin install humanizer@startup-team --scope local
+claude plugin install humanizer@claudia-team --scope local
 ```
 
 ```bash
-claude plugin update humanizer@startup-team --scope local
+claude plugin update humanizer@claudia-team --scope local
 ```
 
 Companions are on by default (owner): setup installs each one and leaves it enabled for the
 project, so its skills are listed in every session. Agents read a
 turned-off companion's files from the plugin cache when a task needs one. Turn one on with `claude plugin enable <name>@<marketplace> --scope local` (`disable`
-turns it off). `/startup-team:companions` installs or updates the ones you choose. The companions are
+turns it off). `/claudia-team:companions` installs or updates the ones you choose. The companions are
 `ui-ux-pro-max`, `humanizer`, `ponytail` and `modern-web-guidance`. The plugins merged into the `super-<role>` skills are no longer
 companions (owner, 2026-12-07); setup uninstalls the copies it had installed (P95).
 Ponytail is on in every session of the project by default (owner): setup also installs it at project
@@ -364,7 +364,7 @@ Day-to-day notes stay in each project. A rule worth sharing travels like this:
    project before that list exists.
 3. The owner answers 1 or 0.
 4. `team.py learn apply` checks the text again, adds one line to
-   [LEARNED.md](plugins/startup-team/skills/team-workflow/LEARNED.md) and raises the plugin version.
+   [LEARNED.md](plugins/claudia-team/skills/team-workflow/LEARNED.md) and raises the plugin version.
 5. The change is committed on a branch that the owner merges. Every project picks it up on its
    next plugin update, and the main session passes the rules into each agent's brief.
 

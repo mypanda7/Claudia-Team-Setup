@@ -1,5 +1,5 @@
 {
-  "name": "startup-team",
+  "name": "claudia-team",
   "owner": {
     "name": "mypanda7"
   },
@@ -8,9 +8,9 @@
   },
   "plugins": [
     {
-      "name": "startup-team",
-      "source": "./plugins/startup-team",
-      "description": "A small expert team for any project: tech lead, architect, designer, executor, QA, auditor, devops and security agents, one session per role, shipping and operations skills, project-rule hooks, turn folders, shared memory and an owner-approved learning loop. After installing, Claude says \"startup-team installed successfully.\" and asks whether to create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the AI Advisory Committee session (with its Legal Team, GTM and Researcher), the AI Project Manager session and install the companion plugins, on by default (Set up now / Not now, or 1 / 0); see the README, \"After installing\"."
+      "name": "claudia-team",
+      "source": "./plugins/claudia-team",
+      "description": "A small expert team for any project: tech lead, architect, designer, executor, QA, auditor, devops and security agents, one session per role, shipping and operations skills, project-rule hooks, turn folders, shared memory and an owner-approved learning loop. After installing, Claude says \"claudia-team installed successfully.\" and asks whether to create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the AI Advisory Committee session (with its Legal Team, GTM and Researcher), the AI Project Manager session and install the companion plugins, on by default (Set up now / Not now, or 1 / 0); see the README, \"After installing\"."
     },
     {
       "name": "ui-ux-pro-max",
