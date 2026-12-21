@@ -7,7 +7,12 @@ disable-model-invocation: true
 # Claudia (Claude Interactive App)
 
 **Confirmed and unconfirmed browsers (row 624).** The page opens with no link. A browser is confirmed only when its
-window was paired by a link, or it is a remembered browser a later link confirmed. An unconfirmed one reads the team, the
+window was paired by a link, or it is a remembered browser a later link or the owner's password confirmed (row 650). The
+password (10 characters or more) is set or changed in the page, in a window a link opened and in no other; if it is forgotten,
+open a new link and set another. A change removes every other remembered browser, cuts every other window and changes the hub
+key; deleting its file does that to all of them. Any program on the PC that knows the password can do what a browser does with
+it, gets the hub key and with it can make a link window and change the password, so use one used nowhere else; a link from
+`hub.py open` and a new password puts it out. An unconfirmed one reads the team, the
 board and the chats and sends, attaches and reacts, with its own smaller limits; it cannot answer a question, send to
 DevOps, move, comment, clear or push a card, delete or clear chat, remove a window or add a task. Its message is marked,
 is not kept over a hub restart, wakes no sleeping session, and reaches only a listener of this version or later. It does
@@ -65,8 +70,11 @@ nothing (P202).
 Without it, a wait that has not yet reached the hub retries for up to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself asks
 through the hub; a sub-agent returns its question to the session that ran it (P202). Never print or paste the hub key
 (P202).
-The hub also writes a devices file (remembered browsers: secret, made, last used; 0600), and a link remembers the browser for
-30 days since its last use (P241).
+The hub also writes a devices file (remembered browsers: secret, made, last used, and the password generation; 0600), and a
+link remembers the browser (P241). It remembers any number of them and removes one that has been idle 15 minutes, with no open
+page speaking to the hub; a stopped hub or a sleeping PC counts as idle too (row 650).
+The password is kept in `<state-dir>/<first 16 hex>-password.json`: a salted PBKDF2 hash, 0600, never the password itself (row
+650).
 
 A session sets or changes the picture of the row Claudia binds it to with `hub.py picture`, one emoji or an SVG (square
 viewBox, 50 KB at most, no script or outside reference) on stdin, and `hub.py picture --none` removes it (row 647). The row
