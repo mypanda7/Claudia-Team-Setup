@@ -71,6 +71,16 @@ The hub also writes a devices file (remembered browsers: secret, made, last used
 A session sets or changes its own picture in Claudia with `hub.py picture`, one emoji or an SVG (square viewBox, 50 KB
 at most, no script or outside reference) on stdin, and `hub.py picture --none` removes it (row 647).
 
+## Sales leads
+
+Sales Team sessions keep the leads in Claudia's database with `hub.py lead` (row 649): `add` (one JSON object on stdin:
+`name`, `type` user|partner and `origin` website|linkedin|facebook|viber|whatsapp|telegram|call|sms are required;
+`source` (the post link), `stage`, `dnc` (true|false), `country`, `basis`, `channel`, `why`, `campaign`, `last`, `next`,
+`nextDate` are optional, dates as YYYY-MM-DD), `move <id> <stage>`, `note <id>` (text on stdin), `set <id> <field>` (value
+on stdin, empty clears an optional one) and `list [stage]` (row 649). Stages: new, contacted, discovery, proposal, closing, won,
+nurture, lost (row 649). `add` still adds, and warns, on a repeated post link or name (row 649). No session deletes a lead: only a confirmed
+window does (row 649). Lead values are personal data: they stay out of cards, git and `.handoff` (row 649).
+
 ## Keeping Claudia up
 
 When `hub.py open` prints "Claudia does not restart itself after a crash yet. To fix that, ask the owner, then run:
