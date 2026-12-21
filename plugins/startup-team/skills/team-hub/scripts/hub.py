@@ -1215,8 +1215,11 @@ STAGE_MAP = tuple((re.compile(rx, re.I), col) for rx, col in (  # first match wi
     (r"\b(?:found by|from audit)\b", "triage"),
     (r"\bqueued\b", "backlog")))
 HELD = re.compile(r"\bheld until\b|\bwaiting\b|\bowner's call\b", re.I)
+# in a card that would be Ready to push any "held" or "on hold" holds it; the Held tag of the other columns keeps HELD's words (row 638)
+READY_HELD = re.compile(r"\bheld\b|\bon hold\b", re.I)
 # unfinished work: a card naming it is not Ready to push (row 638)
-PARTIAL = re.compile(r"\b(?:half|halves|part(?:ial|ly)?|S[0-9]+|not yet built|not built|not run|pending|todo|building|not (?:yet )?started)\b"
+PARTIAL = re.compile(r"\b(?:half|halves|part(?:ial(?:ly)?|ly)?|S[0-9]+|not yet built|not built|not run|pending|todo|building|not (?:yet )?started"
+                     r"|not ready|fail(?:s|ed|ing|ures?)?)\b"
                      r"|\b(?:waiting for|open|left):", re.I)
 # a wait for the owner's push word and nothing else is what Ready to push means, so it is neither held nor open (row 638)
 PUSH_WAIT = re.compile(r"\bwaiting(?: only)? for:? (?:the )?(?:owner(?:'s)? )?(?:\(push(?: word)?(?: typed in [^()]*)?\)|push(?: word)?\b)"
@@ -1224,8 +1227,8 @@ PUSH_WAIT = re.compile(r"\bwaiting(?: only)? for:? (?:the )?(?:owner(?:'s)? )?(?
 
 
 def stage_col(stage):
-    """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides the column, but a held or
-    unfinished card is never Ready to push (row 638)."""
+    """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides the column, but a card whose
+    current part (before " Was: ") has one of the held or unfinished words is never Ready to push (row 638)."""
     now = PUSH_WAIT.sub(" ", re.split(r" was: ", stage, 1, re.I)[0])  # the history after "Was:" is ignored (row 638)
     tags = ["held"] if HELD.search(now) else []
     m = MARK.fullmatch(stage.split(";")[-1].strip())
@@ -1233,12 +1236,15 @@ def stage_col(stage):
         col = next(c for c, n in COLS if n.casefold() == m.group(1).casefold())
     else:
         text = NEG.sub(" ", MARK.sub(" ", stage))
-        col = next((c for rx, c in STAGE_MAP if rx.search(text)), None)
+        head = re.split(r" was: ", text, 1, re.I)[0]  # an audit pass named only in the history is not the card's state now (row 638)
+        col = next((c for rx, c in STAGE_MAP if rx.search(head if c == "ready" else text)), None)
         if col is None:
             return "backlog", tags + ["unsorted"]
         if col == "audit" and re.search(r"\baudit fail", text, re.I):
             tags.append("fixes")
-    if col == "ready":  # pushed or not: this runs before drop_pushed, so unfinished work never reaches Live / Done by it (row 638)
+    if col == "ready":  # pushed or not: this runs before drop_pushed, so a card with one of these words never reaches Live / Done by it (row 638)
+        if not tags and READY_HELD.search(now):
+            tags = ["held"]
         unfinished = PARTIAL.search(now)
         if unfinished or tags:
             return "qa", tags + (["partial"] if unfinished else [])
@@ -1279,6 +1285,8 @@ def parse_kanban(text):
         who, _, what = flat(wm[1] if wm else "").partition(" - ")
         who = who.strip(" .")
         waiting = {"waiting": {"who": _cut(who, 120), "what": _cut(what.strip(" ."), 300)}} if who else {}
+        if col == "ready" and who and not PUSH_WAIT.match(wm[0]):  # the Next cell waits for more than the owner's push word (row 638)
+            col = "qa"
         out.append({**waiting, "line": i, "n": n if n and re.fullmatch(r"[0-9]{1,6}[a-z]?", n) else None,
                     "piece": show(piece, 2000), "stage": show(stage, 6000), "next": show(cell("next"), 2000),
                     "col": col, "tags": tags, "assigned": names, "group": group,
@@ -1840,7 +1848,7 @@ def team_repo(project):
 
 
 def drop_pushed(project, rows):
-    """A "ready" row (stage_col lets no held or unfinished one be "ready") becomes "done" when its Stage (before " Was: ")
+    """A "ready" row (stage_col and parse_kanban let none with a held, unfinished or waiting word be "ready") becomes "done" when its Stage (before " Was: ")
     names commits all in origin/main of the project or the team clone; on any doubt, git failures too, it stays; never fetches (P277, row 638)."""
     git = tips = None
     for r in rows:
@@ -8755,7 +8763,17 @@ def kanban_selftest(hub, port, req, proj, tmp):
                         ("audit PASS. Waiting for: owner (push word)", ("ready", [])),
                         ("audit PASS. Waiting for: owner (push word typed in a session; team repo). Was: waiting", ("ready", [])),
                         ("audit PASS, waiting only for the push: team repo", ("ready", [])),
-                        ("audit PASS; local. Was: held until x, Open: y", ("ready", []))):
+                        ("audit PASS; local. Was: held until x, Open: y", ("ready", [])),
+                        # (row 638) more words of a card that is not ready, and an audit pass named only in the history
+                        ("audit PASS; local, held above abc1234 until D2", ("qa", ["held"])),
+                        ("audit PASS; on hold", ("qa", ["held"])),
+                        ("server audit PASS; page audit FAIL, not ready", ("qa", ["partial"])),
+                        ("audit PASS; page not ready", ("qa", ["partial"])),
+                        ("audit PASS; page partially built", ("qa", ["partial"])),
+                        ("audit FAIL: B1. QA PASS stands", ("qa", ["partial"])),
+                        ("fix sent to builder. Was: audit PASS", ("build", [])),
+                        ("audit FAIL (B1). Was: audit PASS", ("audit", ["fixes"])),
+                        ("built, held for a week", ("qa", []))):
         assert stage_col(stage) == want, (stage, stage_col(stage))
     assert stage_col("mystery") == ("backlog", ["unsorted"]) and stage_col("") == ("backlog", ["unsorted"])
     for stage in ("held until Friday", "waiting", "owner's call"):
@@ -8787,6 +8805,15 @@ def kanban_selftest(hub, port, req, proj, tmp):
     assert by["long"]["col"] == "qa" and len(by["long"]["stage"]) == 6000
     assert parse_kanban("| # | Task | Stage |\n| 1 | x | queued |\n") == (False, [])
     assert len(parse_kanban("| Piece | Stage |\n" + "| a | b |\n" * 6000)[1]) == 5000
+    # (row 638) a card that would be Ready shows in QA when its Next cell waits for more than the owner's push word
+    wrows = parse_kanban("\n".join((
+        "| # | Piece | Stage | Next |", "|---|---|---|---|",
+        "| 1 | a | audit PASS | Waiting for: owner (push word). Assigned: DevOps |",
+        "| 2 | b | audit PASS | Waiting for: QA Engineer (one fix), then the owner's push word. Assigned: DevOps |",
+        "| 3 | c | audit PASS | none |",
+        "| 4 | d | built; " + moved("Ready to push") + " | Waiting for: Owner - one real press |")))[1]
+    assert [(r["col"], "waiting" in r) for r in wrows] == [("ready", True), ("qa", True), ("ready", False), ("qa", True)], wrows
+    assert _ready({"rows": wrows}, ["1", "3"]) and not _ready({"rows": wrows}, ["2"]), "the Push button took a waiting card"
 
     # groups: the "[Group: name]" tag leaves the piece text and becomes the row's group (None when ungrouped)
     gtext = "\n".join(("| # | Piece | Stage |", "|---|---|---|",
