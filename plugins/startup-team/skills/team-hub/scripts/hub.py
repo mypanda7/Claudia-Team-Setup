@@ -82,10 +82,12 @@ Subcommands:
                                            run by a session: publish a preview in its own chat (exit 0 published, exit 1 not;
                                            a name or address that looks like a secret is refused with exit 1, nothing published)
   picture [--none] [--project P] [--state-dir D]   (row 647)
-                                           run by a session: set its own display picture from stdin, one emoji or an SVG
-                                           (square viewBox, 50 KB at most, a fixed list of elements and attributes, no
-                                           script or reference); --none removes it (exit 0 done, exit 1 not). The row is
-                                           the caller's own; /api/team gives it `avatar` or `avatarUrl`
+                                           run by a session: set the display picture of the row Team Hub binds it to, from
+                                           stdin, one emoji or an SVG (square viewBox, 50 KB at most, a fixed list of
+                                           elements and attributes, no script or reference); --none removes it (exit 0
+                                           done, exit 1 not). The row is bound as for ask and note: a session that sets
+                                           CLAUDE_CODE_HOST_SESSION_ID to another row's id is bound as that row (row 647 B3);
+                                           /api/team gives it `avatar` or `avatarUrl`
   selftest                                 prints "hub selftest ok"
 """
 import argparse
@@ -566,7 +568,7 @@ def picture_value(text):
 
 
 def set_picture(db, row, text):
-    """(row 647) POST /api/chat/picture: (status, body). `row` is the caller's own, from `bound`; empty text removes the picture.
+    """(row 647) POST /api/chat/picture: (status, body). `row` is the one the caller is bound to (`bound`, row 647 B3); empty text removes the picture.
     Kept in `meta`, one row per session row: no new table, no schema change."""
     try:
         value = picture_value(text) if text else None
@@ -592,7 +594,8 @@ def add_pictures(db, rows):
 
 
 # ---------- sales leads (row 649) ----------
-# (row 649) Personal data: kept in the database alone, and no value goes to the console, a log, an error or a card.
+# (row 649) Personal data: kept in the database, its backups and any `.bad-*` copy set aside after damage; no value goes to a
+# log, an error or a card, and `hub.py lead list` alone prints values, to the console of the session that ran it (row 649 B2).
 
 LEAD_CHOICES = {"type": ("user", "partner"),
                 "origin": ("website", "linkedin", "facebook", "viber", "whatsapp", "telegram", "call", "sms"),
@@ -4600,7 +4603,8 @@ def picture_hub(text, sid, host, project, state_dir):
 
 
 def lead_args(action, args, read):
-    """(row 649) The operation `hub.py lead` asks for, or None when the arguments do not fit. read() is stdin, where lead values come."""
+    """(row 649) The operation `hub.py lead` asks for, or None when the arguments do not fit. read() is stdin, where lead values come;
+    the lead id, the field name and a stage are arguments (row 649 B3)."""
     if action == "add" and not args:
         return {"op": "add", "lead": json.loads(read())}
     if action == "move" and len(args) == 2:
@@ -4636,7 +4640,7 @@ def lead_hub(action, args, read, sid, host, project, state_dir):
             st["key"], "l", st["port"], "POST|/api/chat/leads|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
     code, d = got or (0, {})
     if code != 200:
-        why = {"forbidden": "Team Hub does not know this session", "not_sales": "only a Sales Team session may use the leads",
+        why = {"forbidden": "Team Hub does not know this session", "not_sales": "Team Hub binds this session to a row outside the Sales Team",
                "bad_value": "bad value for %s" % d.get("field"), "bad_request": "bad request", "gone": "no lead with that id",
                "full": "no room for more", "unavailable": "the database is not available",
                "not_saved": "Team Hub could not store it"}.get(d.get("error"), "no proven answer from Team Hub")
@@ -5273,7 +5277,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.js(*hub.chat.windows(me))
         if path == "/api/chat/others":
             return self.js(*hub.chat.others())
-        if path == "/api/leads":  # (row 649) personal data: a confirmed window alone, unlike the other reads
+        if path == "/api/leads":  # (row 649) personal data: a confirmed window alone, unlike the other reads; a process that can
+            # read the hub's state file can pair itself as one (row 649 B1)
             if not hub.chat.confirmed(me):
                 return self.err(403, "confirm")
             return self.js(*lead_do(hub.chat.db, {"op": "list", "stage": ""}, ""))
@@ -5359,7 +5364,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.js(*hub.chat.preview(found[0], name, url))
             if path == "/api/chat/picture":  # (row 647) the bound row's own, never one named in the request
                 return self.js(*set_picture(hub.chat.db, found[0], op["picture"]))
-            if path == "/api/chat/leads":  # (row 649) the Sales Team's own rows; delete is never a session's
+            if path == "/api/chat/leads":  # (row 649) rows bound to the Sales Team; this route has no delete, but a process that can
+                # read the hub's state file can pair itself as a window and delete there (row 649 B1)
                 if found[0] not in ROOMS["sales"][1]:
                     return self.err(403, "not_sales")
                 try:
@@ -11837,8 +11843,9 @@ def picture_selftest(hub, port, req, proj, tmp):
 
 
 def leads_selftest(hub, port, req, proj, tmp):
-    """(row 649) Sales leads in the database: an older file keeps its data, a Sales Team session adds and changes but never
-    deletes, others are refused, and only a confirmed window reads them or deletes one. Invented leads only."""
+    """(row 649) Sales leads in the database: an older file keeps its data, a Sales Team session adds and changes but has no
+    delete, others are refused, and of the windows these requests use only a confirmed one reads them or deletes one (a
+    process that can read the hub's state file can pair itself as one, row 649 B1). Invented leads only."""
     uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
     gen, dev = uid(11), uid(4)
 
@@ -11896,7 +11903,7 @@ def leads_selftest(hub, port, req, proj, tmp):
         assert session({"op": "add", "lead": new}, "s-gone")[0] == 403 and session({"op": "add", "lead": new}, host=uid(99))[0] == 403
         assert session({"op": "add", "lead": new}, side="f")[0] == 403 and window() == kept
 
-        # (row 649) only a confirmed window reads or writes them
+        # (row 649) of the windows here, only a confirmed one reads or writes them (row 649 B1)
         assert req("GET", "/api/leads", {"Sec-Fetch-Site": "same-origin"})[0] == 403, "read with no pairing"
         assert req("GET", "/api/leads", {"Test-Signer": hub.key})[0] == 403, "read with the key and no pairing"
         assert req("POST", "/api/leads", {"Sec-Fetch-Site": "same-origin", "Origin": "http://127.0.0.1:%d" % port,
@@ -14588,11 +14595,11 @@ def main():
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p.add_argument("--restart", action="store_true")  # (P261) stops and starts this project's own hub first
-    p = sub.add_parser("picture")  # (row 647) the caller's own display picture, from stdin
+    p = sub.add_parser("picture")  # (row 647) the display picture of the row the caller is bound to, from stdin (row 647 B3)
     p.add_argument("--none", action="store_true")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
-    p = sub.add_parser("lead")  # (row 649) Sales Team sessions; lead values come on stdin, never as arguments
+    p = sub.add_parser("lead")  # (row 649) Sales Team sessions; lead values on stdin, the id, field name and stage as arguments (row 649 B3)
     p.add_argument("action", choices=("add", "move", "note", "set", "list"))
     p.add_argument("args", nargs="*")
     p.add_argument("--project")

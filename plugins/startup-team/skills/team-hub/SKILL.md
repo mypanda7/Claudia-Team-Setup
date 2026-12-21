@@ -68,8 +68,10 @@ through the hub; a sub-agent returns its question to the session that ran it (P2
 The hub also writes a devices file (remembered browsers: secret, made, last used; 0600), and a link remembers the browser for
 30 days since its last use (P241).
 
-A session sets or changes its own picture in Claudia with `hub.py picture`, one emoji or an SVG (square viewBox, 50 KB
-at most, no script or outside reference) on stdin, and `hub.py picture --none` removes it (row 647).
+A session sets or changes the picture of the row Claudia binds it to with `hub.py picture`, one emoji or an SVG (square
+viewBox, 50 KB at most, no script or outside reference) on stdin, and `hub.py picture --none` removes it (row 647). The row
+is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_ID to another row's id is bound as that row
+(row 647 B3).
 
 ## Sales leads
 
@@ -77,9 +79,11 @@ Sales Team sessions keep the leads in Claudia's database with `hub.py lead` (row
 `name`, `type` user|partner and `origin` website|linkedin|facebook|viber|whatsapp|telegram|call|sms are required;
 `source` (the post link), `stage`, `dnc` (true|false), `country`, `basis`, `channel`, `why`, `campaign`, `last`, `next`,
 `nextDate` are optional, dates as YYYY-MM-DD), `move <id> <stage>`, `note <id>` (text on stdin), `set <id> <field>` (value
-on stdin, empty clears an optional one) and `list [stage]` (row 649). Stages: new, contacted, discovery, proposal, closing, won,
-nurture, lost (row 649). `add` still adds, and warns, on a repeated post link or name (row 649). No session deletes a lead: only a confirmed
-window does (row 649). Lead values are personal data: they stay out of cards, git and `.handoff` (row 649).
+on stdin; empty clears an optional text or date field, while `stage` and `dnc` always hold a value and cannot be cleared) and `list [stage]` (row 649); the id, the field name and the stage are arguments (row 649 B3). Stages: new, contacted, discovery, proposal, closing, won,
+nurture, lost (row 649). `add` still adds, and warns, on a repeated post link or name (row 649). `hub.py lead` has no delete, and the hub deletes a
+lead only for a confirmed window (row 649). Two limits (row 649 B1): a session that sets CLAUDE_CODE_HOST_SESSION_ID to a
+sales row's id is bound as that row and can use the leads, and any process that can read the hub's state file can pair
+itself as a window and read or delete leads. Lead values are personal data: they stay out of cards, git and `.handoff` (row 649).
 
 ## Keeping Claudia up
 
