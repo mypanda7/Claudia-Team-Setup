@@ -14,7 +14,11 @@ key; deleting the password file does the same to every browser and window (row 6
 it (row 650). It also gets the hub key, and with that it can make a link window and change the password, so use one used nowhere else (row 650). A
 link from `hub.py open` and a new password shuts it out (row 650). If it has used up the link windows, so that `open` gets no code, delete
 the password file (it ends `-password.json`, in the hub's state folder), then open a link and set a new password; if `open`
-still gets no code, restart the hub (row 650). An unconfirmed one reads the team, the
+still gets no code, restart the hub (row 650). A program that keeps changing the password from its link window can undo each
+of these steps: its change cuts the owner's new window, a password it sets after the file is deleted and before the hub has
+noticed (it looks about once a second) puts the file back, and a restart alone keeps the password it set (row 650). What ends
+that: stop the hub, delete the password file, then start it again; that start forgets every remembered browser, and no
+password is set until a link window sets one (row 650). An unconfirmed one reads the team, the
 board and the chats and sends, attaches and reacts, with its own smaller limits; it cannot answer a question, send to
 DevOps, move, comment, clear or push a card, delete or clear chat, remove a window or add a task. Its message is marked,
 is not kept over a hub restart, wakes no sleeping session, and reaches only a listener of this version or later. It does
