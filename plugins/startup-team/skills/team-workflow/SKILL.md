@@ -874,6 +874,14 @@ These apply once Team Hub's session hooks are installed (P205).
   cannot go on writes `Waiting for: <names> - <what>` before `Assigned:` in the same cell, each name a session title, an
   agent's name or Owner, and takes it out when the wait ends; `Assigned:` names every agent working on the task (P275).
   The Project Manager chases each name in `Waiting for` as soon as it can (P275).
+- Held cards say why (owner, 2026-12-21: "add a note why it is being held here", then "apply that to all held cards moving
+  forward"). The rest of this item is plain rule text, not their words: whoever puts a card on hold, or changes why it is
+  held, posts a card note with `hub.py note <row>` in the same turn, saying what it waits for and the next step, in 1 to 300
+  characters.
+- A wait for the owner's push word is not a hold (owner, 2026-12-21: "There should be no held tasks in ready to push"). The
+  rest of this item is plain rule text, not their words: it is the one wait never written as `Waiting for:`; write
+  `waits for the owner's push word` in the Stage instead, because Claudia can mark a card that says `waiting` as On hold.
+  A card that is on hold for anything else is never put in Ready to push.
 - Every session raises its question and updates its tasks in the kanban and raises a callout to the Project Manager if
   Claudia is down (owner, 2026-12-17, P242: "I want all session to raise their question and update tasks in kanban and
   raise a callout to project manager if claudia is down."). A session counts Claudia as down only when the line that
