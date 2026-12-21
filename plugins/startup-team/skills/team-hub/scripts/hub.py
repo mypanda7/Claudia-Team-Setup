@@ -603,7 +603,8 @@ LEAD_CHOICES = {"type": ("user", "partner"),
 LEAD_TEXT = {"name": 200, "source": 2000, "country": 100, "basis": 500, "channel": 200, "why": 1000, "campaign": 200, "next": 500}
 LEAD_DATES = ("last", "nextDate")
 LEAD_NOTE_MAX, LEADS_MAX, LEAD_NOTES_MAX = 4000, 2000, 200  # (row 649) the page's note box takes 4000
-# (row 649) the keys each operation takes besides "op"; a Sales Team session has all but delete, a confirmed window the three of them
+# (row 649) the keys each operation takes besides "op"; the session route takes all but delete from a row bound to the Sales
+# Team, the window route the three of them from a confirmed window (who can become either: row 649 B1, at the two routes)
 LEAD_OPS = {"list": {"stage"}, "add": {"lead"}, "set": {"id", "field", "value"}, "move": {"id", "to"}, "note": {"id", "text"},
             "delete": {"id"}}
 LEAD_WINDOW_OPS = ("move", "note", "delete")
@@ -5404,8 +5405,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.js(*hub.chat.preview(found[0], name, url))
             if path == "/api/chat/picture":  # (row 647) the bound row's own, never one named in the request
                 return self.js(*set_picture(hub.chat.db, found[0], op["picture"]))
-            if path == "/api/chat/leads":  # (row 649) rows bound to the Sales Team; this route has no delete, but a process that can
-                # read the hub's state file can pair itself as a window and delete there (row 649 B1)
+            if path == "/api/chat/leads":  # (row 649) rows bound to the Sales Team, and a session that sets CLAUDE_CODE_HOST_SESSION_ID
+                # to a sales row's id is bound as that row; this route has no delete, but a process that can read the hub's state
+                # file can pair itself as a window and read, move, note and delete there (row 649 B1)
                 if found[0] not in ROOMS["sales"][1]:
                     return self.err(403, "not_sales")
                 try:
@@ -5512,7 +5514,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         strings = lambda *names: set(op) == set(names) and all(isinstance(op[n], str) for n in names)
         if path == "/api/session/start":
             return self.js(*hub.start(op.get("row"), me))
-        if path == "/api/leads":  # (row 649) adding and editing stay with the sales sessions' command
+        if path == "/api/leads":  # (row 649) a window moves, notes and deletes; `add` and `set` are taken by the session route
             if not lead_op(op, LEAD_WINDOW_OPS):
                 return self.err(400, "bad_request")
             code, body = lead_do(hub.chat.db, op, "You")
@@ -11911,9 +11913,11 @@ def picture_selftest(hub, port, req, proj, tmp):
 
 
 def leads_selftest(hub, port, req, proj, tmp):
-    """(row 649) Sales leads in the database: an older file keeps its data, a Sales Team session adds and changes but has no
-    delete, others are refused, and of the windows these requests use only a confirmed one reads them or deletes one (a
-    process that can read the hub's state file can pair itself as one, row 649 B1). Invented leads only."""
+    """(row 649) Sales leads in the database: an older file keeps its data, a session bound to a Sales Team row adds and changes
+    but its route has no delete, a session bound to another row or to none is refused, and of the windows these requests use a
+    confirmed one reads, moves, notes and deletes and the others are refused. Two limits, not tested here (row 649 B1): a
+    session that sets CLAUDE_CODE_HOST_SESSION_ID to a sales row's id is bound as that row, and a process that can read the
+    hub's state file can pair itself as a confirmed window and read, move, note and delete. Invented leads only."""
     uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
     gen, dev = uid(11), uid(4)
 
@@ -11963,7 +11967,8 @@ def leads_selftest(hub, port, req, proj, tmp):
         today = time.strftime("%Y-%m-%d")
         assert window() == (200, {"rows": [dict(new, id=lid, stage="new", dnc=False, added=today, notes=[])]}), window()
 
-        # (row 649) a session never deletes; a session outside the Sales Team does nothing
+        # (row 649) the session route refuses a delete, and refuses everything from a session bound to another row or to none; a
+        # process that can read the hub's state file can still pair itself as a window and read, move, note and delete (row 649 B1)
         kept = window()
         assert session({"op": "delete", "id": lid}) == (400, {"error": "bad_request"}) and window() == kept
         for op in ({"op": "list", "stage": ""}, {"op": "add", "lead": new}, {"op": "move", "id": lid, "to": "lost"}):
