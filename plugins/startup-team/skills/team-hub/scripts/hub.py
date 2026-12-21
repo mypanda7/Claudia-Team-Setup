@@ -2693,7 +2693,7 @@ class ChatStore:
 
     def react(self, row, mid, emoji, valid_keys, pair=None):
         """Set (or, with an empty emoji, take back) the owner's one reaction on a session's message. Setting tells that
-        session once at most: the line is queued for that session's own listener and never saved, so a hub restart drops one not taken yet (P272); taking back tells nothing. The file is written first: a failed write changes nothing."""
+        session once at most: the line is queued for that session's own listener and never saved, so a hub restart drops one not taken yet, and so does revoke() of the window it was set from (P272); taking back tells nothing. The file is written first: a failed write changes nothing."""
         if not isinstance(row, str) or not isinstance(mid, str) or emoji not in REACTIONS + ("",):
             return (422, {"error": "bad_emoji"}) if isinstance(emoji, str) else (400, {"error": "bad_request"})
         with self.lock:
