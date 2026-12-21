@@ -7,19 +7,18 @@ disable-model-invocation: true
 # Claudia (Claude Interactive App)
 
 **Confirmed and unconfirmed browsers (row 624).** The page opens with no link. A browser is confirmed only when its
-window was paired by a link, or it is a remembered browser a later link or the owner's password confirmed (row 650). The
-password (10 characters or more) is set or changed in the page, in a window a link opened and in no other; if it is forgotten,
-open a new link and set another (row 650). Wrong tries at the password box are not counted: nothing locks it or makes it wait
-after them, however many there are (row 650). The hub slows a guesser only this much: each checked try costs one slow salted
-hash, one try is checked at a time, and the hub listens on this PC only (row 650). Any program on the PC can still guess
-without end, a few tries a second, some hundreds of thousands a day, so the password's own strength is what protects it: a
-common password, a word or a name is found sooner or later, so use a long random one (row 650). A try that arrives while
+window was paired by a link, or it is a remembered browser a later link or the owner's PIN confirmed (row 650). The PIN (the
+code, the routes and the file call it the password) is exactly 4 digits, 0 to 9, with no further security (owner,
+2026-12-21). It is set or changed in the page, in a window a link opened and in no other; if it is forgotten, open a new link
+and set another (row 650). Wrong tries at the PIN box are not counted: nothing locks it or makes it wait after them, however
+many there are (row 650). Nothing protects it against a program on this PC that guesses: there are only 10,000 PINs, each
+checked try costs one slow salted hash, and such a program can try them all in turn (row 650). A try that arrives while
 another is being checked is answered `wait` (429) and is not checked; a program that guesses without pause keeps the check
-busy, so the owner's own right password is mostly answered `wait` meanwhile (row 650). A link from `hub.py open` needs no
-password, so it still gets in then (row 650).
+busy, so the owner's own right PIN is mostly answered `wait` meanwhile (row 650). A link from `hub.py open` needs no PIN, so
+it still gets in then (row 650).
 A change removes every other remembered browser, cuts every other window and changes the hub
 key; deleting the password file does the same to every browser and window (row 650). Any program on the PC that knows the password can do what a browser does with
-it (row 650). It also gets the hub key, and with that it can make a link window and change the password, so use one used nowhere else (row 650). A
+it (row 650). It also gets the hub key, and with that it can make a link window and change the password, so use a PIN used nowhere else (row 650). A
 link from `hub.py open` and a new password shuts it out (row 650). If it has used up the link windows, so that `open` gets no code, delete
 the password file (it ends `-password.json`, in the hub's state folder), then open a link and set a new password; if `open`
 still gets no code, restart the hub (row 650). A program that keeps changing the password from its link window can undo each

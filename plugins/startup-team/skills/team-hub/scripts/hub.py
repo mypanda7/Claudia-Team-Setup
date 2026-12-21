@@ -163,9 +163,11 @@ LEASE, MAXMADE = 240, 20
 # its own has spoken to the hub; every open one does each half minute); its last use is written at most once in DEVICE_TOUCH
 # seconds, well inside that; a device login's time may be DEVICE_SKEW seconds off the hub's clock
 DEVICE_IDLE, DEVICE_TOUCH, DEVICE_SKEW = 900, 60, 60
-# (row 650) the owner's password, its PBKDF2-HMAC-SHA256 iterations, its shortest (the app's own) and longest length; wrong tries
-# are not counted and never lock it (row 650)
-PW_ITER, PW_MIN, PW_MAX = 600_000, 10, 256
+# (row 650) the owner's password: its PBKDF2-HMAC-SHA256 iterations and the longest text one try may carry; wrong tries are not
+# counted and never lock it (row 650)
+PW_ITER, PW_MAX = 600_000, 256
+# what a new one must be: a 4-digit PIN (owner, 2026-12-21); [0-9], as \d takes other scripts' digits too (row 650)
+PIN = re.compile(r"[0-9]{4}")
 # remembered browsers' sign-ins have a pool of their own, DEVWIN live windows a browser (a sign-in makes one on each tab open); the MAXPAIR
 # slots are the links' alone, so neither can starve the other (P251)
 DEVWIN = 10
@@ -2082,11 +2084,11 @@ def board_rows(project):
 # a time (links only: a remembered browser's sign-in has its own pool of DEVWIN a browser, P251) and a run makes at most MAXMADE link pairings (a sign-in makes none of those, P241). A pairing with no signed request for LEASE seconds lapses: it can
 # never sign again and its slot is free, but what it queued stays, until the owner removes it.
 # A revoked pairing can still read that list (GET /api/chat/windows), so a window cut off by another one sees it.
-# (row 650) The password route asks for a browser's headers, which any local program can forge: the password is the whole
-# boundary. Wrong tries are not counted and nothing locks or waits after them: what protects the password is its own strength
-# (PW_MIN characters at least), the salted hash of PW_ITER rounds that each checked try costs, one try checked at a time (one
-# that comes meanwhile is answered `wait`, unchecked) and listeners on the loopback addresses only; a local program can go on
-# trying, one hash after another, without end (row 650).
+# (row 650) The password route asks for a browser's headers, which any local program can forge: the password, a 4-digit PIN
+# with no further security (owner, 2026-12-21), is the whole boundary. Wrong tries are not counted and nothing locks or waits
+# after them, so nothing here protects it against a local program that guesses: there are only 10,000 PINs. A try costs only
+# the salted hash of PW_ITER rounds, one is checked at a time (one that comes meanwhile is answered `wait`, unchecked) and the
+# listeners are on the loopback addresses only (row 650).
 # Whoever has it gets a remembered browser, by its sign-in the hub key, and with the key a link window of his own,
 # which can change the password; the owner takes it back the same way, with a link from `open`
 # (if the link windows are used up: delete the password file first, restart the hub if still no code). A holder who keeps
@@ -5594,7 +5596,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         op = password_of(raw)
         if not op or "device" in op or half_character(op["password"]):
             return self.err(400, "bad_request")
-        if not PW_MIN <= len(unicodedata.normalize("NFC", op["password"])):
+        if not PIN.fullmatch(op["password"]):
             return self.err(422, "length")
         said, key = hub.chat.set_password(op["password"], me)
         if said != "ok":
@@ -10290,7 +10292,7 @@ def password_selftest(hub, port, req, proj, tmp):
     os.makedirs(sd)
     dfile, pfile = devices_file(sd, proj), password_file(sd, proj)
     page = {"Content-Type": "application/json", "Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"}
-    first, second = secrets.token_hex(6), secrets.token_hex(6)  # made up here, each run (row 650)
+    first, second = ("%04d" % n for n in secrets.SystemRandom().sample(range(10000), 2))  # two PINs, made up each run (row 650)
     calls, seq = [], [0]
 
     def counted(*a):
@@ -10380,18 +10382,17 @@ def password_selftest(hub, port, req, proj, tmp):
         c, d, _ = req("POST", "/api/device/password/set", nobody, json.dumps({"password": first}).encode())
         assert (c, d) == (403, b'{"error":"confirm"}') and not os.path.exists(pfile), "a browser with no link set it"
         # a link window does, and the first one keeps the trust a link gave (row 650)
-        assert PW_MIN == 10, "the app's own shortest password"
         w = link(hub.key)
         linked = hub.chat.pairs[w["pair"]]["device"]
         hub.chat.devices.confirm(linked)
         assert seen(w)["password"] is False, "a link window is told that none is set"
         assert seen(w).get("noPassword") is True and bare().get("noPassword") is True, "a window is told that none is set (row 650)"
-        assert choose(w, "a" * (PW_MIN - 1)) == (422, b'{"error":"length"}') and not os.path.exists(pfile), "a short one"
-        assert choose(w, first[:PW_MIN]) == (200, b"{}") and hub.key == was_key, "the first password"
+        for bad in ("123", "12345", "12a4", "1234\n", "\u0661\u0662\u0663\u0664", "1234567890"):
+            assert choose(w, bad) == (422, b'{"error":"length"}') and not os.path.exists(pfile), "not a 4-digit PIN: %a" % bad
+        assert choose(w, first) == (200, b"{}") and hub.key == was_key, "the first PIN"
         assert read_password(pfile)["iter"] == PW_ITER and hub.chat.devices.fresh(linked), "the first password cut a browser"
         hub.chat.pw_watch()
         assert asks(w) is False and hub.chat.devices.fresh(linked)
-        first = first[:PW_MIN]
         # it makes a confirmed remembered browser that signs in, and that window can't change it (row 650)
         dev, sec = new_browser(unlock(first))
         p = login(dev, sec)
