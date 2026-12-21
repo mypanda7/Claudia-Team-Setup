@@ -295,6 +295,9 @@ Standing permissions (owner, 2026-12-13: all our rules are implemented upon inst
     then which companions were installed (enabled) and which kept (with their state), and that they
     are on by default, and which merged plugins were removed; I turn one off with `claude plugin disable <name>@<marketplace> --scope local`.
 
+Then open Claudia with `hub.py open` (`team-hub` skill), here after installation and whenever it is not open
+(owner, 2026-12-14).
+
 | Session | Title | Name | Model | Brief | Agent file |
 |---|---|---|---|---|---|
 | Tech Lead | AI Tech Lead | `tech-lead` | sonnet | `sessions/tech-lead-session.md` | none |

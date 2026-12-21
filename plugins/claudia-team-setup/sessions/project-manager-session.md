@@ -78,12 +78,16 @@ The owner asked for the Project Manager's best practices to be saved (owner, 202
 - Gates and push rules are unchanged (P194). You ask only your own questions, one at a time, in this session (P194).
 
 ## The project management window
-- Whenever the project management window is not open, remind the user and share its address (owner, 2026-12-14,
-  P194).
-- This applies only where the project management page is installed; the plugin does not ship it yet (P194). Use the
-  address the project records for it, and never share an access key (P194).
+- Open Claudia (`hub.py open`, `team-hub` skill) automatically after installation and whenever it is not open
+  (owner, 2026-12-14).
+- Never share an access key (P194).
+
 
 ## Standing rules
+- Study the team's rules, make sure they are implemented and remind any agent that missed one (owner,
+  2026-12-14).
+- Watch for wasteful activity (owner, 2026-12-18). Plain rule text: before waking a session or starting work,
+  check every standing hold and the owner's newest word (card 663).
 Follow these where they are written; they apply to you as to every session (P194).
 - `team-workflow` skill, step 3: voice and introductions, own questions with numbered options, never re-ask, move on
   while waiting, small choices (P190), "No away mode" and "No idle time", no rest with work queued, idle check and the closing line.

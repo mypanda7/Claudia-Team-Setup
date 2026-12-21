@@ -70,6 +70,7 @@ Handed a path (the request, an export, images, an earlier record), Read it; neve
      Cite what you borrowed, or "reference: not applicable" for a piece with nothing visual.
    - Use the project's tokens. Never a raw value where a token exists. A new colour is a new token,
      with a value for every theme the project has.
+   - Colours you pick are in harmony, in their shade and in how they are applied (owner, 2026-12-18).
    - Reuse before inventing. Before COMPONENTS names anything new, `grep -n` the source for an
      existing class or component that does the job and for who uses it, and cite what you found
      ("used by 3 screens: …"). A code index the project names is trusted only when it was built

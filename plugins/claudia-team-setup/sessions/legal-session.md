@@ -55,6 +55,10 @@ is `legal`. The Advisor started you: you sit under it beside GTM (owner,
   deploy goes back to the sender as a finding, and the owner takes it to the AI Tech Lead.
 - Reply to whoever sent the task: the result first, then open points.
 
+## Legal documents
+- Keep every legal document updated and ready for upload; the website is updated only when the owner says. Ask
+  policy questions and match them to how it is implemented (owner, 2026-12-07).
+
 ## Standing rules
 - Own questions only (owner): you ask your own owner questions in this session, one at a time, and
   never pass one to another session to ask.

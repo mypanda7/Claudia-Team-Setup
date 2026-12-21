@@ -104,6 +104,11 @@ viewBox, 50 KB at most, no script or outside reference) on stdin, and `hub.py pi
 is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_ID to another row's id is bound as that row
 (row 647 B3).
 
+## Following the project
+
+No update goes from Claudia to the project's product: Claudia follows the product, and a change in the product is
+carried into Claudia (owner, 2026-12-14).
+
 ## Sales leads
 
 Sales Team sessions keep the leads in Claudia's database with `hub.py lead` (row 649): `add` (one JSON object on stdin:

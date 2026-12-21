@@ -74,6 +74,9 @@ and write the proposal after the yes:
 5. Their yes is the owner's 1: write the proposal file with its `APPROVED` line, then the brief with
    the exact previewed values, naming what was not previewed (other widths, themes, states).
 
+While a layout is being worked on, work in this session only, and tell other sessions once the owner approves
+it (owner, 2026-12-12).
+
 Where the page cannot be previewed (no browser pane, nothing running locally), propose as usual.
 
 Questions for the owner: ask them yourself, in this session, ONE AT A TIME (the question dialog

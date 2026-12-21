@@ -510,6 +510,9 @@ session. The grouped view is a file beside the board (P270).
   tasks. Similar tasks are group together whenever possible."). The rest of this item is plain rule text, not their
   words: similar small items become one card with a `- [ ] #<card> <what> (was #n)` line each under `## Subtasks`, so no
   number is lost, and built work is grouped by what ships together (P278).
+- A clean-up loses no requirement (owner, 2026-12-21: "make sure no requirement is lost while you do some clean
+  up."). The rest of this item is plain rule text, not their words: each distinct requirement keeps its own
+  checklist line, and the full text is saved first (card 663).
 - Every new card is reviewed (owner, 2026-12-21: "the review and merge should be part of your process whenever a new
   task is created."). The rest of this item is plain rule text, not their words: before a card is written, the open cards
   are read and it is merged or grouped where it fits (P278).
@@ -945,6 +948,8 @@ memory notes, CLAUDE.md, this conversation and the plan, proposal or brief the w
 The owner (2026-12-18, P273): "make sure that agents only ask questions that have not been previously answered." Plain
 rule text, not their words: search the request itself and the task board too; a request that already says what is wanted
 is the answer; run this check again before sending a held question (P273).
+Where the project already implements the point, check it before asking and stick with what it implemented
+(owner, 2026-12-14).
 Already answered, or already settled there: drop the question and apply it. No redundant build 1/0 (owner): the owner's answers to a proposal's questions are its green light. Ask "1 = build, 0 = change" only when the proposal holds something the owner has not answered (a new question); when every part comes from their request and answers, report `APPROVED BY ANSWERS:` with the quotes and go on. Allowed (owner): a question that
 only verifies or clarifies, when two records disagree or an answer leaves something open; it
 starts "Verify:" or "Clarify:", quotes what is on record and says what is unclear. Write `ANSWERED-CHECK: <what was searched> -> <result>` above the questions you do send.
@@ -1058,6 +1063,8 @@ highest model (owner, 2026-12-12, P151).
 
 ## Rules every agent and sub-agent follows
 Every agent in `agents/` and every sub-agent it runs keeps these, beside its own file's rules:
+- Raise a concern once so it can be addressed, then get the work done (owner, 2026-12-21). Where a safety or
+  permission rule forbids it, say so at once with the permitted way to do it (card 663).
 - Apply the higher-model ladder on your own, without being told (owner, 2026-12-14, P200); from attempt 2 your
   result's `MODEL:` line says the attempt ("Failure, retry, higher model", P200).
 - On a failure: understand the error and retry; not resolved, go one model up for another cycle, then higher;
