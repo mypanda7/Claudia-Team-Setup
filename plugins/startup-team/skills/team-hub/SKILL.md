@@ -11,8 +11,8 @@ window was paired by a link, or it is a remembered browser a later link or the o
 password (10 characters or more) is set or changed in the page, in a window a link opened and in no other; if it is forgotten,
 open a new link and set another (row 650). A change removes every other remembered browser, cuts every other window and changes the hub
 key; deleting the password file does the same to every browser and window (row 650). Any program on the PC that knows the password can do what a browser does with
-it. It also gets the hub key, and with that it can make a link window and change the password, so use one used nowhere else. A
-link from `hub.py open` and a new password shuts it out. If it has used up the link windows, so that `open` gets no code, delete
+it (row 650). It also gets the hub key, and with that it can make a link window and change the password, so use one used nowhere else (row 650). A
+link from `hub.py open` and a new password shuts it out (row 650). If it has used up the link windows, so that `open` gets no code, delete
 the password file (it ends `-password.json`, in the hub's state folder), then open a link and set a new password; if `open`
 still gets no code, restart the hub (row 650). An unconfirmed one reads the team, the
 board and the chats and sends, attaches and reacts, with its own smaller limits; it cannot answer a question, send to

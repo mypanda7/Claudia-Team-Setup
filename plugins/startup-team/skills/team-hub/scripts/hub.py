@@ -2053,7 +2053,7 @@ def board_rows(project):
 # (row 650) The password route asks for a browser's headers, which any local program can forge: the password is the whole
 # boundary. Whoever has it gets a remembered browser, by its sign-in the hub key, and with the key a link window of his own,
 # which can change the password; the owner takes it back the same way, with a link from `open`
-# (after deleting the password file, if the link windows are used up). PW_TRIES wrong tries in PW_WINDOW.
+# (if the link windows are used up: delete the password file first, restart the hub if still no code). PW_TRIES wrong tries in PW_WINDOW.
 # With the hub key and a bound session's two ids it can also wait in that session's place (taking a message), answer or
 # ask (a sub-agent has its session's ids) or post a card update, which is only shown: the answer names the question id, which only the asker was told.
 # A window that could not pair learns one thing more, with the hub key: whether any window is paired (GET /api/chat/others) (P202).
