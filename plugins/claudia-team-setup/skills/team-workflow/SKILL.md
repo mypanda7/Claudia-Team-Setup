@@ -165,7 +165,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
-   When the designer finalizes a build brief for an approved design, the main session asks the owner whether to proceed, and forwards that brief to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece on their yes (owner, 2026-12-21); the question starts `Proceed:` and is not a build 1/0 (P282); a piece that also needs a plan waits for the plan.
+   When the designer finalizes a build brief for an approved design, the main session asks the owner whether to proceed, and forwards that brief to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece on their yes (owner, 2026-12-21); the question is asked as `Proceed: send the finished brief to the developer?` and is not a build 1/0 (P282); a piece that also needs a plan waits for the plan.
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
    project has one, see Sessions). Its questions go to the owner; its plan is the executor's brief.
 6. **Build.** One piece per `executor` run, with the model the decision block names. Every brief sent to the
@@ -249,7 +249,7 @@ These add to the numbered steps above.
   Design approval, questions and the owner's 1 apply as for any change (P190).
 - **Batching.** Setup changes go together, small pixel tweaks go together, and there is one push a day (owner,
   2026-12-14, P190). Changes of the same kind that wait at the same time are built and checked as one piece;
-  nothing is held back to wait for more, so P76 and P150 hold (P190). Batching changes no permission to push, and
+  nothing is held back to wait for more, so P150 holds (P190). Batching changes no permission to push, and
   a push the owner asks for is not held back (P190).
 - **Step 2, triage.** The tech lead reads the project's routing digest instead of the whole
   CLAUDE.md when the project has one (see "Project setup files"). Save the decision block before

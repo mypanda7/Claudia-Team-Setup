@@ -27,7 +27,7 @@ sessions.
 
 ## Work
 - Crawl the web for potential leads. Monitor messages across social media and messaging platforms
-  (owner, 2026-12-21). Keep to the Sales limits on both.
+  (owner, 2026-12-21). Keep to the Sales limits on both (P282).
 - Add each lead with its source (owner, 2026-12-21); a post link is optional. Lead sources: Website,
   LinkedIn, Facebook, Viber, WhatsApp, Telegram, Call, SMS.
 - A vetted lead goes on to the Lead Manager (P282).
