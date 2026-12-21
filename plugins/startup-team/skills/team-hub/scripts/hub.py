@@ -2098,7 +2098,8 @@ class Db:
     used (P266): the remembered browsers are then dropped (Security M1, P4).
     A restore carries the meta row `restored.pending` from the moment its file lands: it is written into the 0600 tmp copy before `os.replace`
     (a new file after damage is built there whole, schema and `imported.<store>` rows too), and `restored` is True at every open while the row
-    exists; `restored_done()` deletes it and sets `restored` False, once the hold has been applied. A copy whose row did not commit never
+    exists; `restored_done()` runs the DELETE of it and sets `restored` False, once the hold has been applied (a trigger on the `meta` of
+    a hand-made backup can keep the row, and the next open is then restored again, P266). A copy whose row did not commit never
     lands (`_mark`, P266)."""
 
     def __init__(self, path, log=None):
@@ -2333,8 +2334,9 @@ class Db:
         return self.backup()
 
     def restored_done(self):
-        """(P266) Deletes the `restored.pending` row: True when it committed. The hold step of a later piece (P4) calls it after it
-        applied the hold; nothing calls it yet. `restored` is then False on this object too, as at the next open."""
+        """(P266) Runs the DELETE of the `restored.pending` row: True when it committed. The hold step of a later piece (P4) calls it after
+        it applied the hold; nothing calls it yet. `restored` is then False on this object too, and at the next open once the row is
+        gone; a trigger on the `meta` of a hand-made backup can keep the row, and that next open is restored again (P266)."""
         if self.write(lambda c: c.execute("DELETE FROM meta WHERE k = ?", ("restored.pending",))):
             self.restored = False
             return True
