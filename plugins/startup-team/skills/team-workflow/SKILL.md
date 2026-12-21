@@ -617,6 +617,10 @@ session id and title, and every rule below that finds a session reads that regis
 renamed session is still found. When another session has an open question for the owner, only say "<that session> has an open question", in one line; never repeat the question or its options. The app refuses a direct `start_session` on a turn another session's message started, so the AI Tech Lead is started by the session where the
 owner answered the setup offer, and the sub sessions by the AI Tech Lead on a turn the owner typed
 there, always with `use_worktree: false`, in the project's folder.
+Every session, those running and those started later, follows the team's optimization rules (owner, 2026-12-21), so a
+new session's brief carries them (build brief, 2026-12-21): delegate text to the gateway first ("Delegation first"), run
+small pieces in parallel with judges (P96, P207), clear histories (P198) and put an owner matter in Claudia from the
+session that has it (P274).
 **Advisor and Legal Team** (owner, 2026-11-30). Setup also starts "AI Advisory Committee" (`advisor`,
 `sessions/advisor-session.md`, owner, 2026-12-13, P175), "the Advisor" in these rules and still titled "Advisor"
 on an older install (P175), a top-level session of its own beside the AI Tech Lead, never
