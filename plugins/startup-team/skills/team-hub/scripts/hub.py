@@ -2071,8 +2071,8 @@ class DbConn(sqlite3.Connection):
 
 
 class DbLink(Exception):
-    """(P266) A link, socket, FIFO or device where the database, its -wal, -shm, -journal or backup, or a leftover backup copy, should be a
-    plain file: never followed or opened. Its one argument is the word logged at the open: `link` or `special`."""
+    """(P266) A link, socket, FIFO or device where the database, its -wal, -shm, -journal or backup, or a leftover backup copy or that
+    copy's journal, should be a plain file: never followed or opened. Its one argument is the word logged at the open: `link` or `special`."""
 
 
 def no_odd_file(path):
@@ -2088,16 +2088,18 @@ def no_odd_file(path):
 
 class Db:
     """(P266) Claudia's one SQLite file in the state folder (row 617). P1 opens, checks and backs it up: only `meta` rows are
-    written so far (`backup.at` at every backup, `imported.<store>` after damage), no chat data yet.
+    written so far (`backup.at` at every backup, `imported.<store>` in a file built new while `restored`), no chat data yet.
     One connection and one lock per hub run; every statement is parameterised. After the open no sqlite3 error escapes `write`,
     `read` or `backup`; `write` re-raises what `fn` itself raises (after the rollback) and `read` raises OverflowError for an
     integer argument above 64 bits. No log line carries a path, a statement or a value: only `db <step> failed: <ExceptionType>`, or at the open
     (`db open failed: <word>`) one of the words `link`, `special` or `project` in place of the type.
     A db of None must never become an empty chat plus wipe() once the JSON files are deleted (P266, for P2).
-    `restored` is True when the file came from its backup or is new after damage: the remembered browsers are then dropped (Security M1, P4).
+    `restored` is True when the file came from its backup or was built new in place of a damaged file or of a backup that could not be
+    used (P266): the remembered browsers are then dropped (Security M1, P4).
     A restore carries the meta row `restored.pending` from the moment its file lands: it is written into the 0600 tmp copy before `os.replace`
     (a new file after damage is built there whole, schema and `imported.<store>` rows too), and `restored` is True at every open while the row
-    exists; `restored_done()` deletes it and sets `restored` False, once the hold has been applied."""
+    exists; `restored_done()` deletes it and sets `restored` False, once the hold has been applied. A copy whose row did not commit never
+    lands (`_mark`, P266)."""
 
     def __init__(self, path, log=None):
         self.path, self.bak, self.lock, self.conn, self.restored = path, path + ".bak", threading.Lock(), None, False
@@ -2116,7 +2118,7 @@ class Db:
         folder, base = os.path.split(self.path)
         self._nolink()
         for n in os.listdir(folder or "."):  # (P266) a backup cut off half way holds every message too
-            if n.startswith(base + ".bak.") and n.endswith(".tmp"):
+            if n.startswith(base + ".bak.") and n.endswith((".tmp", ".tmp-journal")):  # (P266) and the journal a cut-off mark left
                 no_odd_file(os.path.join(folder, n))
                 remove_copy(os.path.join(folder, n))
         # (P266) a 0-byte file beside a backup is damage, not a new database (a crash can leave one): set aside, restored
@@ -2124,7 +2126,7 @@ class Db:
         if not os.path.exists(self.path):
             self.restored = os.path.isfile(self.bak)  # (P266) a missing file with its backup beside it is a restore
             self._aside(("-wal", "-shm"))  # (P266) a stray write-ahead file is never replayed onto it
-            self._create(self.bak if self.restored else None)
+            self._create(self.bak if self.restored else None) or self._create()  # (P266) a backup that cannot take the row: a new file
         if zero or not self._connect():
             self._recover()
         self._schema()
@@ -2138,7 +2140,9 @@ class Db:
     def _create(self, src=None):
         """(P266) 0600 before anything is written. A copy of a backup, or a new file after damage (`restored`), goes into a 0600 tmp beside
         the file, gets its `restored.pending` row there and is moved over the file, so the file is never there half empty (a crash between an
-        empty create and the copy left a 0-byte file) and never there unmarked. Only a first-ever new file is made in place."""
+        empty create and the copy left a 0-byte file) and never there unmarked. Only a first-ever new file is made in place.
+        (P266) What stands at the file's name is set aside (`_aside`) only once the tmp holds its row, right before the move. False, with
+        nothing set aside and nothing landed, for a copy of a backup that cannot take the row (`_mark`); True otherwise."""
         tmpd = src is not None or self.restored
         to = "%s.bak.%s.tmp" % (self.path, secrets.token_hex(4)) if tmpd else self.path  # (P266) swept at start
         fd = os.open(to, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
@@ -2150,20 +2154,29 @@ class Db:
                     out.flush()
                     os.fsync(out.fileno())
             if tmpd:
-                self._mark(to, src is None)
+                if not self._mark(to, src is None):
+                    remove_copy(to)
+                    return False
+                self._aside(("-wal", "-shm", ""))  # (P266) only now: a crash while the tmp was built left the old file as it was
                 os.replace(to, self.path)
         except BaseException:
             if tmpd:
                 remove_copy(to)
             raise
+        return True
 
     def _mark(self, to, fresh):
         """(P266) The `restored.pending` row goes into the tmp file before it is moved over the database; a new file gets its schema and
-        `imported.<store>` rows in the same transaction. A copy of a backup that cannot take the row (damaged) lands as it is: its check
-        fails and a new file is made, or, when it is sound but has no schema, the open writes the row after the schema."""
+        `imported.<store>` rows in the same transaction. True when the row committed. False for a copy of a backup that cannot take the
+        row because it is not a usable database (no `meta` table with `k` and `v`, or a DatabaseError other than OperationalError at the
+        write, as damage gives): that copy never lands, a new file is built instead. An OperationalError (a full disk, I/O, a lock) raises
+        on a copy too, as every error does on a new file: nothing lands and the open fails. A damaged copy that does take the row lands
+        with it and fails its check (`_recover`)."""
         c = sqlite3.connect(to, isolation_level=None)
         try:
             c.execute("PRAGMA journal_mode=DELETE").fetchall()  # (P266) no -wal file beside a tmp that is moved
+            if not fresh and not {"k", "v"} <= {r[1] for r in c.execute("PRAGMA table_info(meta)")}:
+                return False
             c.execute("BEGIN IMMEDIATE")
             if fresh:
                 for s in DB_SCHEMA:
@@ -2172,17 +2185,33 @@ class Db:
                 c.executemany("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", [("imported." + s, now) for s in DB_STORES])
             c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("restored.pending", "1"))
             c.execute("COMMIT")
-        except sqlite3.Error:
+            return True
+        except sqlite3.OperationalError:
+            raise
+        except sqlite3.DatabaseError:
             if fresh:
                 raise
+            return False
         finally:
             c.close()
 
-    def _aside(self, sufs):  # (P266) each existing file goes to `.bad-<UTC>-<hex4>` with its suffix; -wal and -shm before the main file
+    def _aside(self, sufs):
+        """(P266) Each existing file goes to `.bad-<UTC>-<hex4>` with its suffix; -wal and -shm before the main file. The main file gets
+        that name as a hard link and keeps its own until `_create` moves the new file over it, so a crash between the two leaves the old
+        file or the new one, never none. Where no hard link can be made it is renamed: a crash before the move then leaves no file, and
+        with no backup beside it the next start makes a first-ever file (`restored` False, no `imported.<store>` rows)."""
         tag = "%s-%s" % (utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(2))
         for suf in sufs:
-            if os.path.exists(self.path + suf):
-                os.replace(self.path + suf, "%s.bad-%s%s" % (self.path, tag, suf))
+            old, bad = self.path + suf, "%s.bad-%s%s" % (self.path, tag, suf)
+            if not os.path.exists(old):
+                continue
+            if not suf:
+                try:
+                    os.link(old, bad, **({"follow_symlinks": False} if os.link in os.supports_follow_symlinks else {}))
+                    continue
+                except OSError:
+                    pass
+            os.replace(old, bad)
 
     def _connect(self):
         """(P266) True when the file opens and integrity_check answers exactly one row, "ok". A damaged file is False; a file that
@@ -2199,13 +2228,12 @@ class Db:
             return False
 
     def _recover(self):
-        """(P266) The damaged file, its -wal and -shm go to `.bad-<UTC>-<hex4>`; the backup is copied in and checked; failing that a
-        new empty file is built (`_create`) with every `imported.<store>` row set, so no old JSON file is ever read into it."""
+        """(P266) The backup is copied in (`_create`, which sets the damaged file, its -wal and -shm aside to `.bad-<UTC>-<hex4>` once the
+        copy holds its row) and checked; failing that a new empty file is built the same way with every `imported.<store>` row set, so no
+        old JSON file is read into it. The one case that loses those rows is the renamed main file in `_aside`."""
         self._shut()
-        self._aside(("-wal", "-shm", ""))  # (P266) a crash between the renames leaves no stray WAL
         self.restored = True
-        if os.path.isfile(self.bak):
-            self._create(self.bak)
+        if os.path.isfile(self.bak) and self._create(self.bak):
             if self._connect():
                 return
             self._shut()
@@ -7242,8 +7270,10 @@ def db_selftest(tmp):
     # (P266) a cut-off backup of an earlier run is removed at start
     stale = path + ".bak.deadbeef.tmp"
     pathlib.Path(stale).write_bytes(b"old text")
+    pathlib.Path(stale + "-journal").write_bytes(b"old text")  # (P266) what a mark cut off half way leaves beside the copy
     Db(path, say).close()
     assert not os.path.exists(stale), "a cut-off backup stayed"
+    assert not os.path.exists(stale + "-journal"), "the journal of a cut-off backup copy stayed"
     # (P266) a missing file with its backup beside it is a restore
     os.remove(path)
     db = Db(path, say)
@@ -7401,7 +7431,7 @@ def db_selftest(tmp):
         finally:
             c.close()
 
-    real_replace, real_copy = os.replace, shutil.copyfileobj
+    real_replace, real_copy, real_link = os.replace, shutil.copyfileobj, os.link
 
     def killed(p, point):
         def replace(a, b, *x, **k):
@@ -7416,16 +7446,23 @@ def db_selftest(tmp):
             real_copy(*a, **k)
             raise Crash()
 
-        os.replace, shutil.copyfileobj = replace, (copy if point == "copied" else real_copy)
+        def link(*a, **k):  # (P266) "built": the new file is ready in its tmp and nothing is set aside yet
+            if point == "built":
+                raise Crash()
+            return real_link(*a, **k)
+
+        os.replace, shutil.copyfileobj, os.link = replace, (copy if point == "copied" else real_copy), link
         try:
             Db(p, say)
         except Crash:
             return True
         finally:
-            os.replace, shutil.copyfileobj = real_replace, real_copy
+            os.replace, shutil.copyfileobj, os.link = real_replace, real_copy, real_link
         return False
 
-    for n, (point, damage, bak) in enumerate((("copied", 0, 1), ("marked", 0, 1), ("landed", 0, 1), ("landed", 1, 1), ("landed", 1, 0))):
+    # (P266) the last three: a damaged file keeps its name until the new one is moved over it, so a crash before that loses no restore
+    for n, (point, damage, bak) in enumerate((("copied", 0, 1), ("marked", 0, 1), ("landed", 0, 1), ("landed", 1, 1), ("landed", 1, 0),
+                                              ("marked", 1, 0), ("built", 1, 0), ("marked", 1, 1))):
         kp = os.path.join(base, "kill%d" % n, "k.db")
         os.makedirs(os.path.dirname(kp))
         Db(kp, say).close()
@@ -7443,11 +7480,73 @@ def db_selftest(tmp):
         if point == "landed":
             assert pend(kp)[0] == 1, "a restored file landed without its mark (kill %d)" % n
             assert bak or pend(kp)[1] == len(DB_STORES), "a new file landed without its imported rows"
+        elif damage:
+            assert os.path.isfile(kp), "the damaged file was set aside before the new file landed (kill %d)" % n
+            assert not [x for x in os.listdir(os.path.dirname(kp)) if x.endswith(".tmp")], "a crash left the tmp file (kill %d)" % n
         else:
             assert not os.path.exists(kp), "a file landed before its mark (kill %d)" % n
         db = Db(kp, say)
         assert db.restored is True and db.read("SELECT count(*) FROM meta WHERE k = 'restored.pending'") == [(1,)], "a restore was lost at '%s' (kill %d)" % (point, n)
+        assert bak or db.read("SELECT count(*) FROM meta WHERE k LIKE 'imported.%'") == [(len(DB_STORES),)], "the imported rows were lost at '%s' (kill %d)" % (point, n)
         db.close()
+    # (P266) a folder that takes no hard link: the damaged file is renamed aside and the restore goes on
+    nl = os.path.join(base, "nolink", "n.db")
+    os.makedirs(os.path.dirname(nl))
+    Db(nl, say).close()
+    with open(nl, "r+b") as f:
+        f.seek(4096)
+        f.write(b"\xff" * 4096)
+
+    def nolink(*a, **k):
+        raise OSError("no hard links here")
+
+    os.link = nolink
+    try:
+        db = Db(nl, say)
+    finally:
+        os.link = real_link
+    assert db.restored is True and db.read("PRAGMA integrity_check") == [("ok",)], "no restore where no hard link can be made"
+    assert len([x for x in os.listdir(os.path.dirname(nl)) if ".bad-" in x]) == 1, "the damaged file was not set aside by a rename"
+    db.close()
+    # (P266) a full disk at the mark of a backup copy: the copy never lands, the open fails with the type name alone, the next start restores
+    sd8 = os.path.join(base, "state8")
+    os.makedirs(sd8)
+    fp = db_file(sd8, pj)
+    db = Db(fp, say)
+    assert db.write(lambda c: c.execute(ins, ("keep", "1"))) is True and db.backup() is True
+    db.close()
+    for suf in ("-wal", "-shm", ""):
+        if os.path.exists(fp + suf):
+            os.remove(fp + suf)
+
+    class Full(sqlite3.Connection):
+        def execute(self, sql, *a):
+            if a and a[0] == ("restored.pending", "1"):
+                raise sqlite3.OperationalError("database or disk is full")
+            return sqlite3.Connection.execute(self, sql, *a)
+
+    real_connect = sqlite3.connect
+    sqlite3.connect = lambda q, *a, **k: real_connect(q, *a, **dict(k, factory=Full)) if str(q).endswith(".tmp") else real_connect(q, *a, **k)
+    try:
+        chat8 = ChatStore()
+        open_db(chat8, sd8, pj)
+    finally:
+        sqlite3.connect = real_connect
+    assert chat8.db is None and lines(os.path.abspath(sd8) + "-ensure.log") == ["db open failed: OperationalError"], "a copy of the backup was used after its mark failed"
+    assert os.listdir(sd8) == [os.path.basename(fp) + ".bak"], os.listdir(sd8)
+    db = Db(fp, say)
+    assert db.restored is True and db.read("SELECT v FROM meta WHERE k = ?", ("keep",)) == [("1",)], "the restore was lost after a failed mark"
+    db.close()
+    # (P266) a backup with no meta table is not used: a new file is built, and it holds the mark and the imported rows when it lands
+    ns = os.path.join(base, "nometa", "n.db")
+    os.makedirs(os.path.dirname(ns))
+    c = sqlite3.connect(ns + ".bak", isolation_level=None)
+    c.execute("CREATE TABLE z (a)")
+    c.close()
+    assert killed(ns, "landed") and pend(ns) == (1, len(DB_STORES)), "a backup with no meta table landed"
+    db = Db(ns, say)
+    assert db.restored is True and db.read("SELECT count(*) FROM sqlite_master WHERE name = 'z'") == [(0,)], "a backup with no meta table was used"
+    db.close()
 
 
 def run_selftest():
