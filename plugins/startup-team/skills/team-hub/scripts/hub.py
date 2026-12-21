@@ -476,15 +476,15 @@ def team_doc(project, registry, agents):
 # ---------- a session's display picture (row 647) ----------
 
 PICTURE_MAX = 50 * 1024
-PICTURE_MAXBODY = PICTURE_MAX * 6 + 512  # every byte may be a \uXXXX in the JSON body
-# one emoji as code points: a flag, a keycap, or a symbol with its variation selector, skin tone and joined parts.
-# shortcut: ranges, not the Unicode emoji list, so a few plain symbols pass too; use that list if it ever matters
+PICTURE_MAXBODY = PICTURE_MAX * 6 + 512  # (row 647) every byte may be a \uXXXX in the JSON body
+# (row 647) one emoji as code points: a flag, a keycap, or a symbol with its variation selector, skin tone and joined parts.
+# (row 647) shortcut: ranges, not the Unicode emoji list, so a few plain symbols pass too; use that list if it ever matters
 _EMOJI = ("[\u00a9\u00ae\u203c\u2049\u2122\u2139\u2194-\u21aa\u231a-\u23fa\u24c2\u25aa-\u27bf\u2934\u2935\u2b05-\u2b55\u3030\u303d"
           "\u3297\u3299\U0001f004\U0001f0cf\U0001f170-\U0001f251\U0001f300-\U0001f64f\U0001f680-\U0001f6ff\U0001f7e0-\U0001f7f0"
           "\U0001f90c-\U0001f9ff\U0001fa70-\U0001faff]\ufe0f?[\U0001f3fb-\U0001f3ff]?")
 EMOJI_RE = re.compile("[\U0001f1e6-\U0001f1ff]{2}|[0-9#*]\ufe0f?\u20e3|%s(?:\u200d%s){0,9}" % (_EMOJI, _EMOJI))
 SVG_NS = "http://www.w3.org/2000/svg"
-# allow lists: anything not named here is refused, so script, style, image, a, use, foreignObject, href and on* never pass
+# (row 647) allow lists: anything not named here is refused, so script, style, image, a, use, foreignObject, href and on* never pass
 SVG_TEXT = ("text", "tspan", "title", "desc")
 SVG_TAGS = frozenset(("svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon") + SVG_TEXT)
 SVG_ATTRS = frozenset((
@@ -492,7 +492,7 @@ SVG_ATTRS = frozenset((
     "transform fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit "
     "stroke-dasharray stroke-dashoffset stroke-opacity opacity font-family font-size font-weight font-style text-anchor "
     "dominant-baseline").split())
-# no backslash (CSS escapes can spell url), no colon or slash (an address)
+# (row 647) no backslash (CSS escapes can spell url), no colon or slash (an address)
 SVG_VALUE = re.compile(r"[A-Za-z0-9 \t\r\n#.,%+()'_-]*")
 
 
@@ -501,14 +501,14 @@ class BadPicture(ValueError):
 
 
 def svg_clean(text):
-    """The SVG written out again from what the parser read (comments and the XML declaration go). Raises BadPicture."""
+    """(row 647) The SVG written out again from what the parser read (comments and the XML declaration go). Raises BadPicture."""
     out, stack = [], []
 
     def refuse(why):
         raise BadPicture(why)
 
     def start(tag, attrs):
-        if tag not in SVG_TAGS or (tag == "svg") == bool(stack):  # one <svg>, the root
+        if tag not in SVG_TAGS or (tag == "svg") == bool(stack):  # (row 647) one <svg>, the root
             refuse("element %.30a is not allowed" % tag)
         if not stack:
             try:
@@ -538,7 +538,7 @@ def svg_clean(text):
         out.append(html.escape(data, quote=False))
 
     parser = xml.parsers.expat.ParserCreate("utf-8")
-    # refused at its first word, so no entity is ever declared: no expansion, nothing external
+    # (row 647) refused at its first word, so no entity is ever declared: no expansion, nothing external
     parser.StartDoctypeDeclHandler = lambda *a: refuse("DOCTYPE and entities are not allowed")
     parser.ProcessingInstructionHandler = lambda *a: refuse("processing instructions are not allowed")
     parser.StartElementHandler, parser.EndElementHandler, parser.CharacterDataHandler = start, end, chars
@@ -550,23 +550,23 @@ def svg_clean(text):
 
 
 def picture_value(text):
-    """What is stored for a picture: the one emoji, or the SVG written out again. Raises BadPicture."""
+    """(row 647) What is stored for a picture: the one emoji, or the SVG written out again. Raises BadPicture."""
     if len(text.encode("utf-8", "replace")) > PICTURE_MAX:
         raise BadPicture("larger than 50 KB")
     text = text.strip()
     if text.startswith("<"):
         svg = svg_clean(text)
-        if len(svg.encode("utf-8")) > PICTURE_MAX:  # escaping grows it, and every /api/team carries it
+        if len(svg.encode("utf-8")) > PICTURE_MAX:  # (row 647) escaping grows it, and every /api/team carries it
             raise BadPicture("larger than 50 KB")
         return svg
-    # the page shows an emoji of at most 16 UTF-16 units (a longer one would be saved and never seen)
+    # (row 647) the page shows an emoji of at most 16 UTF-16 units (a longer one would be saved and never seen)
     if not EMOJI_RE.fullmatch(text) or len(text.encode("utf-16-le")) > 32:
         raise BadPicture("not one emoji or an SVG")
     return text
 
 
 def set_picture(db, row, text):
-    """POST /api/chat/picture: (status, body). `row` is the caller's own, from `bound`; empty text removes the picture.
+    """(row 647) POST /api/chat/picture: (status, body). `row` is the caller's own, from `bound`; empty text removes the picture.
     Kept in `meta`, one row per session row: no new table, no schema change."""
     try:
         value = picture_value(text) if text else None
@@ -581,7 +581,7 @@ def set_picture(db, row, text):
 
 
 def add_pictures(db, rows):
-    """`avatar` (the emoji) or `avatarUrl` (the SVG as a data: URL) on each row that has a picture, neither otherwise."""
+    """(row 647) `avatar` (the emoji) or `avatarUrl` (the SVG as a data: URL) on each row that has a picture, neither otherwise."""
     got = dict(db and db.read("SELECT k, v FROM meta WHERE k LIKE 'picture.%'") or ())
     for r in rows:
         v = got.get("picture." + r["key"])
@@ -4580,7 +4580,8 @@ def note_hub(n, text, sid, host, project, state_dir):
 
 
 def picture_hub(text, sid, host, project, state_dir):
-    """(row 647) (exit code, the one line printed). As ask_hub; empty text removes the picture. The line never echoes it."""
+    """(row 647) (exit code, the one line printed). As ask_hub; empty text removes the picture. The line holds nothing of the
+    picture but, in a refusal, up to 30 characters of one element or attribute name."""
     if len(text.encode("utf-8")) > PICTURE_MAX:
         return 1, "NOT saved: larger than 50 KB"
     st, why = client_hub(state_dir, project)
@@ -11456,7 +11457,7 @@ def row631_selftest(hub, port, req, proj, tmp):
 
 
 def sales_selftest(tmp):
-    """The Sales Team room, right after Tech Team, and the sales rows under their manager."""
+    """(row 648) The Sales Team room, right after Tech Team, and the sales rows under their manager."""
     five = ["lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager"]
     assert list(ROOMS) == ["entire", "tech", "sales", "advisors"], "no Sales Team room after Tech Team: %s" % list(ROOMS)
     assert ROOMS["sales"] == ("Sales Team", ("sales-manager",) + tuple(five)), ROOMS["sales"]
@@ -11785,7 +11786,7 @@ def picture_selftest(hub, port, req, proj, tmp):
         assert out == ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="#65B82E">'
                        '</circle><text x="5" y="7">&lt;b&gt;</text></svg>'), out
         before = shown()
-        hub.chat.db.close()  # a hub restart: a new store on the same file
+        hub.chat.db.close()  # (row 647) a hub restart: a new store on the same file
         hub.chat = ChatStore()
         hub.chat.db = Db(path)
         assert shown() == before, ("the pictures did not survive a restart", shown())
@@ -11808,7 +11809,7 @@ def picture_selftest(hub, port, req, proj, tmp):
         assert put("", row="developer")[0] == 400 and put("x", sid="s-gone")[0] == 403 and put("", host=uid(99))[0] == 403
         assert shown() == before, "a session changed a picture that is not its own"
         for good in ("\U0001F468\u200d\U0001F469\u200d\U0001F467", "\U0001F1EC\U0001F1E7", "1\ufe0f\u20e3", "\u2764\ufe0f",
-                     "\U0001F44D\U0001F3FD", box("<title>%s</title>" % ("\u00e9" * 20000))):  # the last is far over CHAT_MAXBODY
+                     "\U0001F44D\U0001F3FD", box("<title>%s</title>" % ("\u00e9" * 20000))):  # (row 647) the last is far over CHAT_MAXBODY
             assert put(good) == (200, {}), ("a good picture was refused", good[:40], put(good))
 
         sdir = os.path.join(tmp, "picture-state")
