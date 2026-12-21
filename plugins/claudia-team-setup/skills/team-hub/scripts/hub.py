@@ -618,7 +618,7 @@ def add_pictures(db, rows):
 
 LEAD_CHOICES = {"type": ("user", "partner"),
                 "origin": ("website", "linkedin", "facebook", "viber", "whatsapp", "telegram", "call", "sms"),
-                "stage": ("new", "contacted", "discovery", "proposal", "closing", "won", "nurture", "lost")}
+                "stage": ("new", "contacted", "discovery", "proposal", "closing", "won", "nurture", "lost", "invalid")}
 LEAD_TEXT = {"name": 200, "source": 2000, "country": 100, "basis": 500, "channel": 200, "why": 1000, "campaign": 200, "next": 500}
 LEAD_DATES = ("last", "nextDate")
 LEAD_NOTE_MAX, LEADS_MAX, LEAD_NOTES_MAX = 4000, 2000, 200  # (row 649) the page's note box takes 4000
@@ -12622,6 +12622,11 @@ def leads_selftest(hub, port, req, proj, tmp):
         assert [(x["who"], x["text"][:6]) for x in row["notes"]] == [("Lead Gen", "invent"), ("You", "\U0001F43C" * 6)], row["notes"]
         assert all(TIME_RE.fullmatch(x["at"]) for x in row["notes"])
         assert session({"op": "list", "stage": "won"})[1]["rows"] == d["rows"] and session({"op": "list", "stage": "new"}) == (200, {"rows": []})
+        # (card 660) Not Valid: the stage is accepted and the lead leaves its old one
+        assert session({"op": "move", "id": lid, "to": "invalid"})[0] == 200
+        assert [r["id"] for r in session({"op": "list", "stage": "invalid"})[1]["rows"]] == [lid]
+        assert session({"op": "list", "stage": "won"}) == (200, {"rows": []})
+        assert session({"op": "move", "id": lid, "to": "won"})[0] == 200
 
         # (row 649) a repeated post link or name is added and named
         c, two = session({"op": "add", "lead": dict(new, name="  INVENTED   person ", source="", channel="chat")})

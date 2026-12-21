@@ -116,7 +116,7 @@ Sales Team sessions keep the leads in Claudia's database with `hub.py lead` (row
 `source` (the post link), `stage`, `dnc` (true|false), `country`, `basis`, `channel`, `why`, `campaign`, `last`, `next`,
 `nextDate` are optional, dates as YYYY-MM-DD), `move <id> <stage>`, `note <id>` (text on stdin), `set <id> <field>` (value
 on stdin; empty clears an optional text or date field, while `stage` and `dnc` always hold a value and cannot be cleared) and `list [stage]` (row 649); the id, the field name and the stage are arguments (row 649 B3). Stages: new, contacted, discovery, proposal, closing, won,
-nurture, lost (row 649). `add` still adds, and warns, on a repeated post link or name (row 649). `hub.py lead` has no delete, and the hub deletes a
+nurture, lost (row 649), invalid (shown as Not Valid; owner, 2026-12-21). `add` still adds, and warns, on a repeated post link or name (row 649). `hub.py lead` has no delete, and the hub deletes a
 lead only for a confirmed window (row 649). Two limits (row 649 B1): a session that sets CLAUDE_CODE_HOST_SESSION_ID to a
 sales row's id is bound as that row and can use the leads, and any process that can read the hub's state file can pair
 itself as a window and read, move, note and delete leads. Lead values are personal data: they stay out of cards, git and `.handoff` (row 649).
