@@ -10689,17 +10689,17 @@ def row624_selftest(hub, port, req, proj, tmp):
         assert said["reaction"] == "👍" and [c for c in chat.convs["designer"] if c.get("of") is said and c["state"] == "queued"]
         assert chat.react("designer", "f1f1", "", rows, owner)[0] == 200 and chat.react("designer", "f1f1", "❤️", rows)[0] == 200
         assert chat.react("designer", "f1f1", "", rows)[0] == 200  # its own it may take back
-        # B: the owner pressing the same one makes it the owner's: one copy waits, in the owner's wording
+        # (row 624 B) the owner pressing the same one makes it the owner's: one copy waits, in the owner's wording
         assert chat.react("designer", "f1f1", "👍", rows)[0] == 200 and said.get("rxun")
         assert chat.react("designer", "f1f1", "👍", rows, owner)[0] == 200
         told = [c for c in chat.convs["designer"] if c.get("of") is said and c["state"] == "queued"]
         assert "rxun" not in said and len(told) == 1 and not told[0].get("unconfirmed") and "owner" in told[0]["text"], "(row 624 B) the owner's same reaction left the unconfirmed one standing"
         assert chat.react("designer", "f1f1", "", rows, owner)[0] == 200
 
-        # every unconfirmed send and reaction together has an hour's cap; the owner's are not counted
+        # (row 624 cap) every unconfirmed send and reaction together has an hour's cap; the owner's are not counted
         chat.uhour.clear()
         now[0] += 61
-        chat.convs["developer"][:] = [m for m in chat.convs["developer"] if m["state"] != "queued"]  # keeps the queue cap out of it
+        chat.convs["developer"][:] = [m for m in chat.convs["developer"] if m["state"] != "queued"]  # (row 624 cap) keeps the queue cap out of it
         codes = []
         for n in range(UNCONF_PER_HOUR + 1):
             now[0] += 7
