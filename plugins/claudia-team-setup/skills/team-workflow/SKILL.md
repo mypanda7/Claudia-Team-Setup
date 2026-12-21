@@ -1034,7 +1034,10 @@ highest model (owner, 2026-12-12, P151).
   a higher effort); an attempt it cannot read; and a result whose attempt numbers are lower than QA's verdict lines
   show. It counts one failed round per QA run, not per verdict line (owner, 2026-12-14). A failed run is a `QA: FAIL`
   line under `## QA`: `RE-TEST` lines add nothing, but a section with no `QA:` line and a failed `RE-TEST` line is
-  one failed run, and a last verdict line that is a PASS, of either kind, adds the attempt it judged (P204). The
+  one failed run, and a last verdict line that is a PASS, of either kind, adds the attempt it judged (P204), except
+  that passing the same build after a brief change adds no try (owner, 2026-12-22). The PASS adds nothing when the
+  last `QA:` line is a PASS and every passing `RE-TEST` line below it names a commit that a `RE-TEST` line above it
+  failed. The
   check stops a records commit that adds a `RE-TEST <commit>: FAIL` line to `## QA` and adds no `QA: FAIL` line
   (P204). A commit passes when it adds a `QA: FAIL` line for one run and only a `RE-TEST <commit>: FAIL` line for a
   second run, so the second run counts as nothing (P204). When the last committed verdict line is a FAIL and the
