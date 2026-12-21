@@ -7,9 +7,9 @@ disable-model-invocation: true
 # Claudia (Claude Interactive App)
 
 **Confirmed and unconfirmed browsers (row 624).** The page opens with no link. A browser is confirmed only when its
-window was paired by a link, or it is a remembered browser a later link or the owner's PIN confirmed (row 650). The PIN (the
-code, the routes and the file call it the password) is exactly 4 digits, 0 to 9, with no further security (owner,
-2026-12-21). It is set or changed in the page, in a window a link opened and in no other; if it is forgotten, open a new link
+window was paired by a link, or it is a remembered browser a later link or the owner's PIN confirmed (row 650). The PIN
+is exactly 4 digits, with no further security (owner, 2026-12-21). Its digits are 0 to 9, and the code, the routes and
+the file call it the password (row 650). It is set or changed in the page, in a window a link opened and in no other; if it is forgotten, open a new link
 and set another (row 650). Wrong tries at the PIN box are not counted: nothing locks it or makes it wait after them, however
 many there are (row 650). Nothing protects it against a program on this PC that guesses: there are only 10,000 PINs, each
 checked try costs one slow salted hash, and such a program can try them all in turn (row 650). A try that arrives while
