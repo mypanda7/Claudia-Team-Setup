@@ -646,7 +646,7 @@ tasks and clears them like any sub session; the team chain (triage, build, QA, a
 AI Tech Lead.
 **Sales** (owner, 2026-12-21). Setup also starts "AI Sales Manager" (`sales-manager`,
 `sessions/sales-manager-session.md`), a main session of its own (owner, 2026-12-21), which starts five sub
-sessions under itself: Lead Gen, Lead Manager, Lead Nurturer, Account Manager and Community Manager
+sessions under itself: Lead Gen Specialist, Lead Manager, Lead Nurturer, Account Manager and Community Manager
 (`sessions/<name>-session.md`). Sales drafts only, and lead data stays in Claudia's database; the limits are in
 the Sales Manager's brief, "Sales limits". The team chain (triage, build, QA, audit) stays with the AI Tech Lead.
 **Research**: the Researcher does research for the team (owner, 2026-12-13, P175). Any session may send it a task by its registry id
@@ -1063,8 +1063,8 @@ highest model (owner, 2026-12-12, P151).
 
 ## Rules every agent and sub-agent follows
 Every agent in `agents/` and every sub-agent it runs keeps these, beside its own file's rules:
-- Raise a concern once so it can be addressed, then get the work done (owner, 2026-12-21). Where a safety or
-  permission rule forbids it, say so at once with the permitted way to do it (card 663).
+- Raise a concern so it can be addressed, then get the work done (owner, 2026-12-21). The rest of this item is
+  plain rule text, not their words: raise it one time; where a safety or permission rule forbids the work, say so at once with the permitted way to do it (card 663).
 - Apply the higher-model ladder on your own, without being told (owner, 2026-12-14, P200); from attempt 2 your
   result's `MODEL:` line says the attempt ("Failure, retry, higher model", P200).
 - On a failure: understand the error and retry; not resolved, go one model up for another cycle, then higher;

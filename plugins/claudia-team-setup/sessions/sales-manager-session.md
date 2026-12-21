@@ -30,7 +30,7 @@ other session.
 ## Your sub sessions
 | Title | Name | Job |
 |---|---|---|
-| Lead Gen | `lead-gen` | crawls the web for potential leads and monitors messages across social media and messaging platforms (owner, 2026-12-21) |
+| Lead Gen Specialist | `lead-gen` | monitors messages across social media and messaging platforms (owner, 2026-12-21); crawls the web for potential leads |
 | Lead Manager | `lead-manager` | closes vetted leads |
 | Lead Nurturer | `lead-nurturer` | takes leads that did not answer or said the timing is not right |
 | Account Manager | `account-manager` | takes onboarded customers |

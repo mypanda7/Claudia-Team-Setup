@@ -18,7 +18,7 @@ Case A also starts "AI Advisory Committee" (owner, 2026-12-13, P175), short name
 it), whose sub sessions are "Legal Team" (owner, 2026-11-30), "GTM" (owner, 2026-12-08) and "Researcher"
 (owner, 2026-12-13, P175): the Advisor starts all three under itself, and no other session ever starts them.
 Case A also starts "AI Sales Manager" (owner, 2026-12-21), short name `sales-manager`, a top-level session of its
-own beside the AI Tech Lead, whose sub sessions are Lead Gen, Lead Manager, Lead Nurturer, Account Manager and
+own beside the AI Tech Lead, whose sub sessions are Lead Gen Specialist, Lead Manager, Lead Nurturer, Account Manager and
 Community Manager: the Sales Manager starts all five under itself, and no other session ever starts them.
 Team lines the project's CLAUDE.md may hold, each the owner's standing yes (`team-workflow` skill):
 `TEAM REPO CLONE: <path>`, `Setup changes: automatic, straight to main`, `Setup repair: allowed` ("Setup repair"),
@@ -314,7 +314,7 @@ Then open Claudia with `hub.py open` (`team-hub` skill), here after installation
 | GTM (the Advisor's) | GTM | `gtm` | sonnet | `sessions/gtm-session.md` | none |
 | Researcher (the Advisor's) | Researcher | `researcher` | sonnet | `sessions/researcher-session.md` | none |
 | Sales Manager | AI Sales Manager | `sales-manager` | sonnet | `sessions/sales-manager-session.md` | none |
-| Lead Gen (the Sales Manager's) | Lead Gen | `lead-gen` | sonnet | `sessions/lead-gen-session.md` | none |
+| Lead Gen Specialist (the Sales Manager's) | Lead Gen Specialist | `lead-gen` | sonnet | `sessions/lead-gen-session.md` | none |
 | Lead Manager (the Sales Manager's) | Lead Manager | `lead-manager` | sonnet | `sessions/lead-manager-session.md` | none |
 | Lead Nurturer (the Sales Manager's) | Lead Nurturer | `lead-nurturer` | sonnet | `sessions/lead-nurturer-session.md` | none |
 | Account Manager (the Sales Manager's) | Account Manager | `account-manager` | sonnet | `sessions/account-manager-session.md` | none |
