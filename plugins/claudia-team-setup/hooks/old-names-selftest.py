@@ -1,0 +1,133 @@
+"""A setup made before the rename keeps working: message prefix, environment variables, plugin id, temp files.
+
+Usage: python old-names-selftest.py
+"""
+import importlib.util
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+HOOKS = os.path.dirname(os.path.abspath(__file__))
+NEW, OLD = "claudia-team-setup", "startup-team"  # old name
+NEW_ENV, OLD_ENV = "CLAUDIA_TEAM_SETUP_", "STARTUP_TEAM_"  # old name
+
+
+def load(rel):
+    path = os.path.join(os.path.dirname(HOOKS), rel)
+    spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3].replace("-", "_"), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def main():
+    for key in list(os.environ):
+        if key.upper().startswith((NEW_ENV, OLD_ENV, "CLAUDE")):
+            del os.environ[key]
+    with tempfile.TemporaryDirectory() as t:
+        proj, home = os.path.join(t, "proj"), os.path.join(t, "home")
+        write(os.path.join(proj, ".handoff", "team-sessions.json"), json.dumps({"designer": {"id": "local_abc"}}))
+        write(os.path.join(proj, ".claude", "old.md"), "Old rule.\nNOTES: notes\n")
+        write(os.path.join(proj, ".claude", "new.md"), "New rule.\n")
+        os.mkdir(os.path.join(proj, "notes"))
+        base = dict(os.environ, TMP=t, TEMP=t, TMPDIR=t, CLAUDE_PROJECT_DIR=proj, CLAUDE_CONFIG_DIR=home,
+                    PYTHONIOENCODING="utf-8")
+
+        def run(hook, payload, *args, env=None):
+            return subprocess.run([sys.executable, os.path.join(HOOKS, hook), *args], env={**base, **(env or {})},
+                                  input=json.dumps(payload), capture_output=True, text=True, encoding="utf-8",
+                                  check=True).stdout
+
+        def old(name, value="1"):
+            return {OLD_ENV + name: value}
+
+        prompt = "please build the whole settings page with all of its forms today"
+        for hook in ("tech-lead-gate.py", "setup-offer.py"):
+            assert run(hook, {"prompt": prompt, "cwd": proj, "session_id": hook}), (hook, "quiet for the owner")
+            for name in (NEW, OLD):
+                brief = {"prompt": f"[{name}:qa] {prompt}", "cwd": proj, "session_id": hook + name}
+                assert run(hook, brief) == "", (hook, "role brief not recognised", name)
+            off = {"prompt": prompt, "cwd": proj, "session_id": hook + "off"}
+            assert run(hook, off, env=old("GATE_OFF")) == "", (hook, "GATE_OFF not read")
+            both = {NEW_ENV + "GATE_OFF": "0", **old("GATE_OFF")}
+            assert run(hook, off, env=both), (hook, "the new variable is read first")
+        said = run("setup-offer.py", {"cwd": proj}, "session-start")
+        assert f"[{OLD}:" in said, "session-start text does not name the old prefix"
+        gate = {"prompt": prompt, "session_id": "full"}
+        full = run("tech-lead-gate.py", gate)
+        assert run("tech-lead-gate.py", gate) != full, "no short reminder"
+        assert run("tech-lead-gate.py", gate, env=old("GATE_FULL")) == full, "GATE_FULL not read"
+
+        def send(text, sid, env=None):
+            return run("clear-gate.py", {"tool_name": "SendMessage", "hook_event_name": "PreToolUse",
+                                         "tool_input": {"to": "local_abc", "message": text}, "cwd": proj,
+                                         "session_id": sid}, env=env)
+
+        for name in (NEW, OLD):
+            assert send(f"[{name}:designer] WAKE", name) == "", ("clear-gate prefix", name)
+        assert send("task", "s1"), "uncleared task let through"
+        assert send("task", "s2", old("CLEAR_GATE_OFF")) == "", "CLEAR_GATE_OFF not read"
+        assert send(f"[{NEW}:designer] RESET: before new task from x", "s3") == ""
+        os.rename(os.path.join(t, NEW + "-hooks"), os.path.join(t, OLD + "-hooks"))
+        assert send("task", "s3") == "", "a clear recorded before the rename is forgotten"
+
+        ask = {"tool_name": "SendMessage", "tool_input": {"message": "Ask owner: which?"}}
+        assert run("answered-gate.py", ask), "relayed question let through"
+        assert run("answered-gate.py", ask, env=old("ANSWERED_GATE_OFF")) == "", "ANSWERED_GATE_OFF not read"
+
+        host = {"CLAUDE_CODE_HOST_SESSION_ID": "local_abc"}
+        start = {"cwd": proj, "session_id": "n"}
+        assert run("notes.py", start, "session-start", env=host), "no role line"
+        assert run("notes.py", start, "session-start", env={**host, **old("NOTES_OFF")}) == "", "NOTES_OFF not read"
+
+        rules = {"prompt": prompt, "cwd": proj}
+        from_old = old("RULES_FILE", ".claude/old.md")
+        assert "Old rule." in run("operating-rules.py", rules, env=from_old), "RULES_FILE not read"
+        both = {NEW_ENV + "RULES_FILE": ".claude/new.md", **from_old}
+        assert "New rule." in run("operating-rules.py", rules, env=both), "the new variable is read first"
+        assert run("operating-rules.py", rules, env={**from_old, **old("RULES_OFF")}) == "", "RULES_OFF not read"
+        os.environ.update(from_old)
+        found = load("hooks/notes.py").find_notes({"cwd": proj})
+        del os.environ[OLD_ENV + "RULES_FILE"]
+        assert found and found[1] == "notes", "notes hook does not read RULES_FILE"
+
+        def install(entries):
+            write(os.path.join(home, "plugins", "installed_plugins.json"), json.dumps({"plugins": {
+                f"{name}@{name}": [{"scope": scope, "projectPath": proj, "version": version, "installPath": "/c"}]
+                for name, scope, version in entries}}))
+
+        finders = [load("hooks/version-sync.py").installed, load("skills/team-hub/scripts/hub.py").installed]
+        install([(OLD, "local", "0.11.1")])
+        for find in finders:
+            assert find(home, proj) == ("0.11.1", "/c"), ("old plugin id not found", find.__module__)
+        team = load("skills/team-workflow/scripts/team.py")
+        code, said = team.switch("off", OLD, pathlib.Path(proj), pathlib.Path(home), approved=True, run=lambda c: 0)
+        assert code == 2 and "own plugin" in said, ("the old team plugin can be switched off", said)
+        install([(OLD, "local", "0.11.1"), (NEW, "user", "0.11.2")])
+        for find in finders:
+            assert find(home, proj) == ("0.11.2", "/c"), ("the new plugin id does not win", find.__module__)
+
+        # a session started before the rename, then resumed, still hears of the update
+        install([(NEW, "local", "0.11.55")])
+        root = {"CLAUDE_PLUGIN_ROOT": f"/c/{NEW}/0.11.55"}
+        for sid, resume in (("v", False), ("w", True)):
+            write(os.path.join(t, f"{OLD}-loaded-{sid}"), "0.11.54")
+            if resume:
+                run("version-sync.py", {"session_id": sid, "hook_event_name": "SessionStart", "source": "resume"},
+                    env=root)
+            said = run("version-sync.py", {"session_id": sid, "hook_event_name": "UserPromptSubmit"}, env=root)
+            assert "loaded 0.11.54" in said, ("the version loaded before the rename is forgotten", sid)
+    print("old-names selftest ok")
+
+
+if __name__ == "__main__":
+    main()
