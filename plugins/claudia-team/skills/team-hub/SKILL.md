@@ -4,7 +4,7 @@ description: A small local page listing the team's sessions with their status an
 disable-model-invocation: true
 ---
 
-# Claudia (Claude Interactive App)
+# Claudia (Claude Interactive Assistant)
 
 **Confirmed and unconfirmed browsers (row 624).** The page opens with no link. A browser is confirmed only when its
 window was paired by a link, or it is a remembered browser a later link or the owner's PIN confirmed (row 650). The PIN
@@ -43,7 +43,7 @@ is not kept over a hub restart, wakes no sleeping session, and reaches only a li
 in the session. Any program on the PC can send one, other Windows accounts and sandboxed processes included, and can
 read the chats.
 
-The hub's name is Claudia, Claude Interactive App (owner, 2026-12-15, P210). Its file, folder and skill names stay
+The hub's name is Claudia, Claude Interactive Assistant (owner, 2026-12-21: "Updated Claudia will be Claude Interactive Assistant", P210). Its file, folder and skill names stay
 `team-hub`, and a card move is marked "in Claudia", with older "in Team Hub" marks still read (P210).
 
 `scripts/hub.py` (Python 3.9+, standard library only) serves a local page on 127.0.0.1, guarded by a random key that
