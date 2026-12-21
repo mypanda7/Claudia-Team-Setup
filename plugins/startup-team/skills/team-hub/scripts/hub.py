@@ -147,8 +147,9 @@ COMMON = (("X-Content-Type-Options", "nosniff"), ("Cross-Origin-Resource-Policy"
 REFUSE = {403: "forbidden", 404: "not found", 405: "method not allowed"}
 ALIAS = {"developer": "developer", "advisor": "advisor"}
 CHILDREN = {"tech-lead": ["business-analyst", "designer", "developer", "qa", "devops", "security"],
-            "developer": ["fullstack", "android", "apple"], "advisor": ["legal", "gtm", "researcher"]}
-TOP = ["tech-lead", "advisor", "optimization", "project-manager"]
+            "developer": ["fullstack", "android", "apple"], "advisor": ["legal", "gtm", "researcher"],
+            "sales-manager": ["lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager"]}
+TOP = ["tech-lead", "sales-manager", "advisor", "optimization", "project-manager"]
 CHAT_MAXT, CHAT_MAXBODY, CHAT_KEEP, CHAT_PER_MIN = 4000, 65536, 200, 30
 ROOM_PER_MIN, ROOM_PER_HOUR = 4, 40  # room sends a minute and an hour, each once whatever the member count
 MAXPAIR, CODE_TTL = 5, 60
@@ -329,6 +330,8 @@ RETELL, TELL_MAX = 90, 3
 ROOMS = {"entire": ("Entire Team", None),
          "tech": ("Tech Team", ("tech-lead", "business-analyst", "designer", "developer", "fullstack", "android", "apple",
                                 "qa", "devops", "security")),
+         "sales": ("Sales Team", ("sales-manager", "lead-gen", "lead-manager", "lead-nurturer", "account-manager",
+                                  "community-manager")),
          "advisors": ("Advisors", ("advisor", "legal", "gtm", "researcher"))}
 # a load guard only: the rate limits, QUEUE_MAX and CHAT_KEEP keep what is saved below it
 WAIT_FILE_MAX = 128 * 1024 * 1024
@@ -7734,6 +7737,7 @@ def run_selftest():
         housekeeping_selftest(tmp)
         db_selftest(tmp)
         task_selftest(tmp)
+        sales_selftest(tmp)
         proj = os.path.join(tmp, "proj")
         other = os.path.join(tmp, "other")
         state_dir = os.path.join(tmp, "state")
@@ -11230,6 +11234,21 @@ def row631_selftest(hub, port, req, proj, tmp):
             f.write(before_reg)
 
 
+def sales_selftest(tmp):
+    """The Sales Team room, right after Tech Team, and the sales rows under their manager."""
+    five = ["lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager"]
+    assert list(ROOMS) == ["entire", "tech", "sales", "advisors"], "no Sales Team room after Tech Team: %s" % list(ROOMS)
+    assert ROOMS["sales"] == ("Sales Team", ("sales-manager",) + tuple(five)), ROOMS["sales"]
+    reg = {k: {"title": k} for k in ["advisor", "researcher", "tech-lead", "qa", "sales-manager"] + five[::-1]}
+    got = [(r["key"], r["depth"]) for r in team_rows(reg, None, tmp)]
+    assert got == ([("tech-lead", 0), ("qa", 1), ("sales-manager", 0)] + [(k, 1) for k in five]
+                   + [("advisor", 0), ("researcher", 1)]), got
+    chat = ChatStore()
+    assert chat.send("sales", "hi", set(reg))[0] == 200 and sorted(r for r, _ in chat._waiting()) == sorted(["sales-manager"] + five), \
+        "the room did not reach its members alone"
+    assert ChatStore().send("sales", "hi", {"qa", "advisor"})[0] != 200, "a send with no sales session was taken"
+
+
 def rooms_selftest(hub, port, req, proj, tmp):
     """Group rooms: one owner send fans out to the members only; a member's reply stays in the room."""
     now = [30000.0]
@@ -11336,8 +11355,8 @@ def rooms_selftest(hub, port, req, proj, tmp):
     assert sum("via" in m for m in conv) == CHAT_KEEP and conv[:150] == vis and conv[150]["id"] == "h50", "hidden copies grow without end"
 
     # no registry row can take a room's id
-    assert not {"entire", "tech", "advisors"} & {r["key"] for r in team_rows(
-        {k: {"title": k, "id": "local_" + "0" * 8 + "-0000-0000-0000-" + "0" * 12} for k in ("entire", "tech", "advisors", "qa")}, None, proj)}
+    assert not {"entire", "tech", "sales", "advisors"} & {r["key"] for r in team_rows(
+        {k: {"title": k, "id": "local_" + "0" * 8 + "-0000-0000-0000-" + "0" * 12} for k in ("entire", "tech", "sales", "advisors", "qa")}, None, proj)}
 
     # the frame: one fixed line, the name never from text
     f = frame("ab", "x", "-----x-----", room="tech")
