@@ -914,8 +914,9 @@ def group_late(s, now):
     return s["hand"] and s["state"] in ("waiting", "taken") and now - s["asked"] >= GROUP_LATE
 
 
-def group_doc(db, now=None):
-    """The answer of GET /api/groups. Each row also carries `working` (true in the stage "joining"). `search` is the newest hand search: waiting or taken shows as running, or as late after
+def group_doc(db, now=None, busy=False):
+    """The answer of GET /api/groups. Each row also carries `working`: true only for a group in the stage "joining" while the Community
+    Manager session is busy (`busy`, see group_busy); a Joining group with that session idle is not marked. `search` is the newest hand search: waiting or taken shows as running, or as late after
     GROUP_LATE seconds; worked out at each read, never stored. A repeat is never shown there."""
     now = time.time() if now is None else now
     got = db and db.read("SELECT id, body FROM group_searches ORDER BY rowid")
@@ -929,8 +930,9 @@ def group_doc(db, now=None):
         if s["hand"]:
             state = ("late" if group_late(s, now) else "running") if s["state"] in ("waiting", "taken") else s["state"]
             search = {"state": state, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(s["asked"]))}
-    # (row 718) `working` as a team-board row has it: true while the group is being joined, the one stage a session works on it
-    rows = [dict(r, working=r["stage"] == "joining") for r in group_rows(db)]
+    # (row 718) `working`, as on the team board, needs a session that is really busy: Joining alone says nobody is on it.
+    # shortcut: with several Joining groups all are marked while the session is busy (no per-group sign exists), upgrade if one is stored
+    rows = [dict(r, working=busy and r["stage"] == "joining") for r in group_rows(db)]
     return {"rows": rows, "platforms": [list(p) for p in GROUP_PLATFORMS], "saved": saved, "search": search}
 
 
@@ -1036,7 +1038,7 @@ def group_ask_new(given, old, rejected):
             "answers": [kept[q["q"]].pop(0) if kept.get(q["q"]) else "" for q in questions], "sent": "", "at": 0}
 
 
-def group_do(db, op, by, who="Community Manager", now=None):
+def group_do(db, op, by, who="Community Manager", now=None, busy=False):
     """(status, answer) of one operation whose keys the route has checked. `by` is "you" for the window and GROUP_ROW for a
     session; it, the stage and every time come from the hub. `who` is the session's title, the author of its notes."""
     try:
@@ -1052,7 +1054,7 @@ def group_do(db, op, by, who="Community Manager", now=None):
             listed = []
             if not (db and db.write(lambda c: listed.extend(group_search_change(c, op, now)))):
                 raise LeadRefused(503, {"error": "not_saved"})
-            return (200, group_doc(db, now)) if window else (200, {"rows": listed} if kind == "searches" else {"run": op.get("run")})
+            return (200, group_doc(db, now, busy)) if window else (200, {"rows": listed} if kind == "searches" else {"run": op.get("run")})
         new = gid = None
         if kind == "add":
             group, key = group_new(op["group"])
@@ -1153,7 +1155,7 @@ def group_do(db, op, by, who="Community Manager", now=None):
             if kind == "answers":
                 return 200, {"rows": listed}
             return 200, {"skipped": skipped[0]} if skipped else {"id": new or gid}
-        return 200, group_doc(db, now)
+        return 200, group_doc(db, now, busy)
     except LeadRefused as e:
         return e.args
 
@@ -2284,6 +2286,14 @@ def fresh_agents(hub):
     """The agents list only when the last run gave it (never the one kept after a failure): for what says a session
     is running or busy. The kept list stays for the Working marks and the listening check."""
     return getattr(hub.fetch, "current", hub.fetch)()
+
+
+def group_busy(hub):
+    """True while the Community Manager's registry row is busy by the fresh agent list (never the list kept after a failure); an
+    unreadable list or a missing row is False, as working_marks."""
+    agents = fresh_agents(hub)
+    return agents is not None and any(r["key"] == GROUP_ROW and r["status"] == "busy"
+                                      for r in team_rows(load_registry(hub.project), agents, hub.project))
 
 
 PRIORITY_FILE = ".handoff/priorities.md"
@@ -7090,7 +7100,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not hub.chat.confirmed(me):
                 return self.err(403, "confirm")
             try:
-                return self.js(200, group_doc(hub.chat.db))
+                return self.js(200, group_doc(hub.chat.db, busy=group_busy(hub)))
             except LeadRefused as e:
                 return self.js(*e.args)
         if path == "/api/board":
@@ -7361,7 +7371,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/groups":  # a window adds, moves, notes, deletes, submits answers and starts or changes searches
             if not lead_op(op, GROUP_WINDOW_OPS, GROUP_OPS):
                 return self.err(400, "bad_request")
-            code, body = group_do(hub.chat.db, op, "you")
+            code, body = group_do(hub.chat.db, op, "you", busy=group_busy(hub))
             if code == 200:
                 hub.chat.touch()
                 hub.chat.group_tick()
@@ -15854,7 +15864,10 @@ def groups_selftest(hub, port, req, proj, tmp):
         # a confirmed window moves, notes and deletes
         c, d = window({"op": "move", "id": gid, "to": "joining"})
         assert c == 200 and d["rows"][0]["stage"] == "joining", (c, d)
-        assert d["rows"][0]["working"] is True and before[1]["rows"][0]["working"] is False, "a joining group is marked working, a waiting one is not"
+        assert d["rows"][0]["working"] is False and before[1]["rows"][0]["working"] is False, "a Joining group with no session on it was marked working"
+        agents[0].update(name="Community Manager", status="busy")  # the Community Manager session is on it now
+        assert window()[1]["rows"][0]["working"] is True and window({"op": "move", "id": gid, "to": "joining"})[1]["rows"][0]["working"] is True, "a Joining group with the session busy was not marked"
+        agents[0]["status"] = "idle"
         c, d = window({"op": "note", "id": gid, "text": "invented marker one\nsecond line"})
         assert c == 200 and [(x["who"], x["text"]) for x in d["rows"][0]["notes"]] == [("You", "invented marker one\nsecond line")], d
         assert TIME_RE.fullmatch(d["rows"][0]["notes"][0]["at"])
