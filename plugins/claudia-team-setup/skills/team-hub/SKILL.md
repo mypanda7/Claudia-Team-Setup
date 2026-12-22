@@ -104,6 +104,8 @@ viewBox, 50 KB at most, no script or outside reference) on stdin, and `hub.py pi
 is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_ID to another row's id is bound as that row
 (row 647 B3).
 
+`hub.py open-questions` (row 677) only reads: it prints one line per session, `<name>: open=yes age=<n>m` or `<name>: open=no`, from the queue `ask` keeps (the waiting file; the history file only when that file is missing or unreadable), and never a question's text. It writes nothing, starts nothing and sends nothing; it exits 2 only when the state folder cannot be read. `--state-dir` (or `TEAM_HUB_STATE_DIR`) names another state folder.
+
 ## Following the project
 
 No update goes from Claudia to the project's product: Claudia follows the product, and a change in the product is

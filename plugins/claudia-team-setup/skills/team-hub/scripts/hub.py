@@ -4697,6 +4697,41 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
     return 0, "question %s queued, %d ahead; %s" % (d["q"], d["ahead"], seen)
 
 
+def open_questions(state_dir, project, now=None):
+    """(exit code, lines), row 677. Read-only: writes, starts and sends nothing, and never returns a question's text.
+    One line per session: `<name>: open=yes age=<n>m` or `<name>: open=no`. The queue `ask` fills (the waiting file) is the
+    truth; the history file stands in only when that file is missing or unreadable (a dropped question then looks open)."""
+    try:
+        os.listdir(state_dir)
+    except OSError:
+        return 2, ["state folder not readable"]
+
+    def read(path, limit, parse):
+        try:
+            with open(path, "rb") as f:
+                return parse(f.read(limit + 1))
+        except OSError:
+            return None
+
+    since, now = {}, time.time() if now is None else now  # row -> when its oldest open question was asked
+    names = [(r["key"], r["name"]) for r in team_rows(load_registry(project), None, project)]
+    queue = read(waiting_file(state_dir, project), WAIT_FILE_MAX, parse_waiting)
+    if queue is not None:
+        for q in queue[1]:
+            since.setdefault(q["row"], q["at"])
+        names += [(k, k) for k in since if k not in dict(names)]
+    else:
+        for row, conv in (read(history_file(state_dir, project), HIST_FILE_MAX, parse_history) or {}).items():
+            for e in reversed(conv):  # the owner's last word closes it; the session's last numbered question stays open
+                if e["from"] == "me":
+                    break
+                if "ask" in e:
+                    since[row] = e["at"]
+                    break
+    return 0, ["%s: open=yes age=%dm" % (n, max(0, int((now - saved_epoch(since[k])) // 60))) if k in since else "%s: open=no" % n
+               for k, n in names]
+
+
 def withdraw_hub(sid, host, project, state_dir):
     """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent (P258)."""
     st, why = client_hub(state_dir, project)
@@ -8284,6 +8319,32 @@ def db_selftest(tmp):
     assert killed(sw, "landed") and pend(sw) == (1, len(DB_STORES)), "a backup copy whose meta view answers the mark landed"
 
 
+def open_questions_selftest(tmp):
+    """(row 677) The queue is the truth, the history file only stands in without it, and no text is ever printed."""
+    pj, sd = os.path.join(tmp, "oq"), os.path.join(tmp, "oq-state")
+    os.makedirs(os.path.join(pj, ".handoff"))
+    os.makedirs(sd)
+    with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w", encoding="utf-8") as f:
+        json.dump({"designer": {"title": "Designer"}, "qa": {"title": "QA Engineer"}, "devops": {"title": "DevOps"}}, f)
+    now, mark = 1800000000, "SECRETMARKER"
+    stamp = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - ago))
+    put = lambda path, doc: open(path, "wb").write(json.dumps(doc).encode("utf-8"))
+    ask = {"id": "0" * 16, "from": "them", "text": "Go? " + mark, "at": stamp(1800), "files": [], "ask": "1" * 16}
+    me = lambda i: {"id": i * 16, "from": "me", "text": "ok", "at": stamp(0), "files": []}
+    hist = lambda *rows: put(history_file(sd, pj), {"v": 1, "rows": dict(rows)})
+    run = lambda: open_questions(sd, pj, now)
+    hist(("qa", [ask]), ("devops", [dict(ask, id="5" * 16, ask="6" * 16), me("2")]))  # no queue file: the history stands in
+    assert run() == (0, ["Designer: open=no", "QA Engineer: open=yes age=30m", "DevOps: open=no"]), run()
+    hist(("qa", [dict(ask, at=stamp(0)), me("3")]))
+    assert run() == (0, ["Designer: open=no", "QA Engineer: open=no", "DevOps: open=no"]), run()
+    put(waiting_file(sd, pj), {"v": 1, "messages": [], "questions": [
+        {"q": "4" * 16, "row": "designer", "text": "Ship? " + mark, "at": stamp(720)}]})  # the queue wins over a history row
+    hist(("qa", [ask]))
+    assert run() == (0, ["Designer: open=yes age=12m", "QA Engineer: open=no", "DevOps: open=no"]), run()
+    assert mark not in "\n".join(run()[1])
+    assert open_questions(os.path.join(sd, "none"), pj, now) == (2, ["state folder not readable"])
+
+
 def run_selftest():
     ach ="access-" + "control"
     with tempfile.TemporaryDirectory() as tmp:
@@ -8291,6 +8352,7 @@ def run_selftest():
         assert missing_sibling() == "" and missing_sibling((os.path.join(tmp, "none.py"),)).startswith("selftest: ")
         assert "whole plugin folder" in missing_sibling((os.path.join(tmp, "none.py"),))
         om1_selftest(tmp)
+        open_questions_selftest(tmp)
         done_selftest(tmp)
         ensure_selftest(tmp)
         canon_selftest(tmp)
@@ -15264,6 +15326,9 @@ def main():
     p.add_argument("--card")  # the answered-gate hook allows it; none when left out
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p = sub.add_parser("open-questions")  # (row 677) read-only: which sessions have an open question, never its text
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
     p = sub.add_parser("withdraw")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
@@ -15310,6 +15375,13 @@ def main():
         sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name, a.replace))
     if a.cmd == "address":
         sys.exit(address(project_of(a.project) or os.getcwd(), a.state_dir, a.restart))
+    if a.cmd == "open-questions":
+        project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+        while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
+            project = os.path.dirname(project)
+        code, lines = open_questions(a.state_dir, project)
+        print("\n".join(lines))
+        sys.exit(code)
     if a.cmd in ("ask", "note", "preview", "withdraw", "report", "picture", "lead"):
         try:
             project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())

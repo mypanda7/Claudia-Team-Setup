@@ -33,14 +33,17 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
    the session are excepted (P271, P205). `unread` or `idle` on a session that finished a turn is not stuck by itself:
    check the board before nudging.
 5a. Pending questions, every sweep (owner, 2026-12-22, row 675, relayed by AI Project Manager: "Include in the skill that the project manager should check if there are pending question from the sessions and if claudia has an open questions in it's chatbox for the respective session. You need to make sure that questions are raised as soon as possible still following 1 question per session at a time."))
-    - Per session, read its state in the session list (`needs_input` means a question sits in its own window) and the hub's
-      chat history for that session (the rows in the hub state file `<state dir>/<id>-history.json`): a last message
-      from the session with numbered options and no later owner message is an open question in Claudia.
-    - A session with a question in its window and none open in Claudia gets one line to raise it in Claudia now, with
-      `hub.py ask` (one open per session; exit 3 means one is still open: wait, carry on with other work). The exception
-      is a question the rules keep in the session (the list in P205) or one the owner asked for in the session, which
-      starts `Claudia cannot:`.
-    - A question open in Claudia for a session that is working or idle is named to the owner by session name only.
+    - Per session, compare its state in the session list (`needs_input` means a question sits in its own window, and it
+      also fires for a permission prompt) with `hub.py open-questions` (read-only: one line per session, `open=yes age=<n>m`
+      or `open=no`, never the question; it reads the queue `ask` keeps and falls back to the history file only when that
+      queue file is missing or unreadable).
+    - A session that is `needs_input` with `open=no` in Claudia gets one line to move its own question to Claudia now, with
+      `hub.py ask` (one open per session; exit 3 means one is still open: hold the question and carry on with other work;
+      a session asks the moment a question arises). The nudge may be wasted when the prompt was a permission prompt. The
+      exception is a question the rules keep in the session (the list in P205) or one the owner asked for in the session,
+      which starts `Claudia cannot:`.
+    - A question open in Claudia longer than N minutes (N as the Project Manager sets it, say 30) is named to the owner by
+      session name only: "<session> has an open question".
     - Never restate or answer it. One question per session at a time, never two in one.
 6. An idle session with a workable row gets it, never a held one. Work the row nearest a push first: audit, then QA,
    then build (P224). Name the rows one session can do in one batch (same files, same check) and say why; the
