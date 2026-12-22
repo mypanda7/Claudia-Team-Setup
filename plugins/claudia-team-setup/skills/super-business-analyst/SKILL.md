@@ -61,7 +61,7 @@ any step you can already start (`team-workflow`, step 3, "No idle time").
 ## Lessons
 - Reading first removes questions: the project's CLAUDE.md, the summary and earlier answers settle many points.
 - One question at a time keeps answers clean; a held question is noted in your checkpoint (P213, P219).
-- Quoting the owner's answer unchanged keeps the record exact; paraphrase is the usual source of later disputes (P170).
+- Quoting the owner's answer unchanged keeps the record exact (P170).
 - A small recommended choice may go ahead after its 15 minutes, timed with a background `sleep 900`, never with a
   dialog that blocks other work (P146, P190).
 - Waiting for QA or an audit never blocks the next piece; take their findings as fixes when they come (P150).

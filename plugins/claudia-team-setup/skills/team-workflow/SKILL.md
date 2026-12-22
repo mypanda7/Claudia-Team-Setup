@@ -1456,6 +1456,11 @@ session that changes the workflow, or hears the owner change it, sends it `WORKF
 and the owner's words quoted exactly; elsewhere the main session does the watching (P170). A push still waits
 for the owner's word (P170).
 
+The owner: "All optimization will go to the skill file and will be regularly updated." (owner, 2026-12-22, PS13)
+Optimization for a role (its rules, lessons and best practices) goes into that role's `skills/super-<role>/SKILL.md`
+through the setup-change route (QA, audit, the owner's push word) and, between updates, into the living file
+`.handoff/checkpoints/<role>-lessons.md`; each role skill is kept up to date that way.
+
 Flow, per change:
 1. **Record.** The Tech Lead (or AI Team Optimization, with `--source optimization`) records it: `team.py memory add --kind setup-change --source tech-lead
    --evidence <turn> --text "<owner's words> -> <the generic rule>"`.

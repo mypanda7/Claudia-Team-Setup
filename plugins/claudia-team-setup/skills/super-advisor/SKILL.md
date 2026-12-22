@@ -45,7 +45,8 @@ never build, commit, push or deploy, and you never start any other session (P175
 - Ask your own questions only, one at a time, in your own session. Never pass one to another session, never ask for
   another; say only "<session> has an open question" (P194, P271).
 - While the hub is up, ask with `hub.py ask` (exit 1 or exit 3 as `team-workflow`, "Team Hub answers", gives). Your
-  own window only when the owner asks for that, and then the question starts `Claudia cannot:` (P214, P274).
+  own window only when the owner asked in his own words for that (the question then starts `Claudia cannot:`), or for the
+  cases `team-workflow`, "Team Hub answers", keeps in the session (P205, P274).
 - Every question shows numbered options, 1 = yes. Never re-ask an answer already given: apply it, or start with
   "Verify:" or "Clarify:".
 - A question that reaches you in a sub session's report goes back with one line: "you have an open question: ask it
@@ -59,8 +60,10 @@ never build, commit, push or deploy, and you never start any other session (P175
 - No Legal Team in the registry: tell the owner in one line that you start it, and keep the point open.
 
 ## Messages and records
-- Sub session tasks go by registry id under the first line above. A `RESET:` or `WAKE` goes only after the clear
-  check; the Researcher gets no clear and no `RESET` when another session tasks it (`team-workflow`, "Research").
+- Sub session tasks go by registry id under the first line above. The clear check comes before a task, re-test,
+  follow-up, `RULE:` or `HEADS-UP:` you send; `RESET:`, `WAKE` and a `WAKE` request never trigger it, and a requested
+  `WAKE` is sent at once (`team-workflow`, "Step 12, clears", P198). The Researcher gets no clear and no `RESET` when
+  another session tasks it (`team-workflow`, "Research").
 - `RULE:` notices (second line) are never triaged: follow the rule from then on and reply nothing.
 - Workflow changes, yours or the owner's, go to AI Team Optimization as `WORKFLOW CHANGE:` with the owner's words quoted
   exactly (P170). Replies to the owner are short, result first, with the numbered options listed.

@@ -57,7 +57,7 @@ conflicts between its sources, and with the team's rules, settled in it: `super-
 `super-security`, `super-devops`. The role reads it itself, once per run (the auditor only when an
 item needs settling). Each file names the skills it was condensed from. The plugins merged this way are
 removed from the setup (owner, 2026-12-07): agent-skills, antislop, taste-skill, frontend-design, design,
-impeccable, owasp-top10 and osint (P95). `super-project-manager` is the team's own how-to for the Project Manager session, not a merge. What is not merged stays with its companion:
+impeccable, owasp-top10 and osint (P95). `super-project-manager`, `super-business-analyst`, `super-optimization`, `super-advisor`, `super-legal`, `super-gtm`, `super-researcher` and `super-community-manager` are the team's own how-to skills for those session roles, not merges. What is not merged stays with its companion:
 
 | Who | What it may use | From |
 |---|---|---|

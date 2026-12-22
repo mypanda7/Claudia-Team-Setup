@@ -64,7 +64,7 @@ the owner before anything goes out; a possible lead goes to the Lead Gen Special
   back (P96).
 - When the owner calls an output wrong, raise it to a higher model (`team-workflow`, "Wrong answer, higher model",
   P148); after a failure of your own, retry, then go up one model (P151).
-- A question the owner already answered is applied, never asked again (session brief, "Never re-ask").
+- A question the owner already answered is applied, never asked again (the Sales Manager's session brief, "Never re-ask").
 
 ## Keeping this current
 - Optimization for this role goes into this file and is updated regularly.
