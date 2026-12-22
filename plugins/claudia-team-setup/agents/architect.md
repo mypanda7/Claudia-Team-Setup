@@ -113,7 +113,7 @@ Write `<turn folder>/plan-<piece>.md` and return its path plus a summary of ten 
   builders would produce the same diff.
 - DATA: schema changes, the migration, what happens to existing rows, how to roll back.
 - CONTRACT: each endpoint or function: input, output, errors, who may call it.
-- SECURITY: authentication, authorisation checked on the server, the guard each endpoint calls,
+- SECURITY: until live leave this line out, who may call each thing stays under CONTRACT (`team-workflow` skill, "Lean until live"); once live: authentication, authorisation checked on the server, the guard each endpoint calls,
   how each read is scoped, validation, rate limits, what is logged and what must never be.
 - TESTS: the cases that prove it, including the refusal cases.
 - VERIFY: the exact commands the executor runs, and the outcome each must show.

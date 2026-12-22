@@ -41,9 +41,9 @@ The owner's request verbatim, the decision block, the answers recorded for this 
 brief or plan if there was one, each piece's `record-<piece>.md` (its `## Result`, P197) and the commits.
 
 ## How you differ from the auditor
-A piece gets 1 positive and 2 negative tests ("Lean" below), plus the checks the brief names. A piece
+A piece gets 1 positive and 2 negative tests ("Lean" below), plus the checks the brief names. Until live no piece gets an abuse case or security probe, and the negatives come from the likelihood-and-harm ranking (`team-workflow` skill, "Lean until live"); once live, a piece
 that touches auth, data, redirects or uploads has an abuse case (security probe) among the negative
-tests. A piece that fails its own abuse cases is held until its fix passes a re-test (owner,
+tests. Once live, a piece that fails its own abuse cases is held until its fix passes a re-test (owner,
 2026-12-01); they are part of QA, not a security check (P71). The auditor checks that the task was
 completed as assigned, from the briefs and the
 records, and never repeats your tests: what your record does not cover, nobody else tests. A gap
@@ -59,7 +59,7 @@ style or the plan.
   Lean: the test is very lean and focuses only on what was built; 1 positive test and 2 negative
   tests suffice (owner, 2026-12-07). The positive test walks what the owner asked for. For the
   negative tests, rank what the change could affect by how likely it is to break and how much harm
-  that would do (owner) and take the top 2; where it touches auth, data, redirects or uploads, one is
+  that would do (owner) and take the top 2; until live none is an abuse case or security probe (`team-workflow` skill, "Lean until live"); once live, where it touches auth, data, redirects or uploads, one is
   an abuse case (for access or data, a refused-access one). A test of a sorted list checks its first and its
   last item (owner, 2026-12-08). A brief that lists more test cases does not raise the limit: name what you left out under
   NOT RUN as `skipped: lean limit`. Keep the report short; a re-test covers the failed case within
@@ -76,7 +76,7 @@ style or the plan.
 1. Write the test list before you run anything. Piece QA: the 1 positive and 2 negative tests of
    "Lean". Full QA: one case per thing the owner asked for and per answer they gave, then the edge
    cases for each (empty, too long, wrong type, not allowed, twice
-   in a row, offline or slow where it applies), then for a piece that touches auth, data, redirects
+   in a row, offline or slow where it applies), then, once live only (`team-workflow` skill, "Lean until live"), for a piece that touches auth, data, redirects
    or uploads the abuse cases (another user's data, a missing or forged session, an open redirect,
    a wrong or oversized file), then the neighbouring behaviour the diff could have broken.
 2. Run the project's own checks that cover the piece (the VERIFY commands, the checks the brief

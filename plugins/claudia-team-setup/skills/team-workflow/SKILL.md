@@ -196,8 +196,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    refuses a QA record whose browser-pass names no screenshots looked at, unless it says "none looked at" with a reason
    (owner, 2026-12-13, P173). The form, in the added lines: a line `SCREENSHOTS:` and each file name or id in backticks
    (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>`; `team.py git records-commit`
-   checks it (P173). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. For auth /
-   data / redirect / upload pieces an abuse case, a security probe, is among the negative ones. Its record says what it covered
+   checks it (P173). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. Until live there is no abuse case or security probe (the "Lean until live" section); the negative ones come from QA's likelihood-and-harm ranking. Its record says what it covered
    and what it could not. BUGS go back to the tech lead as fix tasks; a fix is not reported done
    until the `## QA` section (P197) has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`), or, for a fix commit whose re-test really failed (`RE-TEST <id>: FAIL`) and which a later fix commit of the same record replaced, a `SUPERSEDED <id>: <why>` line with that later commit's own `RE-TEST <later id>: PASS`; an UNCLEAR is asked of the owner by the QA session
    itself (or by the session that ran the `qa` agent).
@@ -289,7 +288,7 @@ These add to the numbered steps above.
 - **Step 10, audit.** Also pass `board.md` when anything was delegated (say "nothing delegated"
   otherwise), `browser-pass.md` when a screen changed, and after a devops run its
   `devops-<what>.md` and `devops-log.md`. On `PRE-AUDIT CHECK FAILED`, fix the records it names
-  and run it again. Add each `SECURITY QUEUE:` line to the task board ("Task board") as a queued
+  and run it again. Until live the audit lists no `SECURITY QUEUE:` line and no security check starts (the "Lean until live" section); once live, add each `SECURITY QUEUE:` line to the task board ("Task board") as a queued
   development task and start a background security check on it without asking the owner (owner,
   2026-12-01), in the Security session or a background agent (P73); neither holds the verdict or
   the work (owner).
@@ -505,7 +504,7 @@ These add to the numbered steps above.
 ## Task board
 The task board is `tasks.md` in the main session's open turn folder. The main session keeps the
 board and creates it when it is missing. When a turn closes, its open rows carry over to the next
-turn's board. A queued security item is one row with SECURITY, severity, title, file:line, the report
+turn's board. Until live no `SECURITY` row is queued, except the findings of the pre-launch review (the "Lean until live" section); a queued security item is one row with SECURITY, severity, title, file:line, the report
 it came from, and stage QUEUED (owner: security findings are queued for development).
 
 **Board sweep** (owner, 2026-12-18, P270). Whoever sweeps the board (the Project Manager, `sessions/project-manager-session.md`,
@@ -525,6 +524,15 @@ session. The grouped view is a file beside the board (P270).
 - A contradiction is asked, never settled (owner, 2026-12-21: "Never assume on how to handle contradictions, always ask
   me to confirm."). The rest of this item is plain rule text, not their words: a newer owner word settles none either,
   and the cards stay as they are until the answer (P278).
+
+## Lean until live
+The owner said (typed in AI Team Optimization, 2026-12-22): "There's a lot of overkill security measures for the build, consult fable, let's just implement what is really necessary." Then: "Unecessary security check is costing time and token, we'll have a review of the app security before we launch." Then: "We are running lean and we should operate lean, we can have all the security measure once we are live." (owner, 2026-12-22, PS21)
+
+Until the owner says the project is live:
+- No per-piece security work. The main session starts no `security` agent and asks the Security session for no check; the auditor lists no `SECURITY QUEUE:` point and fails nothing for security; no `SECURITY` row is queued on the board; the architect's plan skips the security walk; QA writes no abuse case or security probe (its 1 positive and 2 negative tests stay, the negatives taken from its likelihood-and-harm ranking).
+- One pre-launch app security review of the whole app, by the Security session, replaces them. It starts only when the owner asks for it or says the project is going live; its findings are queued as `SECURITY` rows.
+- Stays on always: the private-word and secret scans of commits, push only on the owner's word, refusal of destructive actions, never entering or printing credentials, and a secret found in a diff stops the commit.
+Where an older rule below or in an agent or session file says to run a security check or an abuse case, it applies once the project is live.
 
 ## Checkpoints
 Long histories are re-read on every turn, so sessions stay short and the detail stays in files.
@@ -762,12 +770,12 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   one local commit (pushes, merges, tags). It is not part of a feature's development (triage,
   design, plan, build, QA) unless that feature has a server requirement, and then only for that
   requirement (owner).
-- **Security** (`security`): a security check. Its fixes come back as proposals, never as
+- **Security** (`security`): until live only the one pre-launch app security review (the "Lean until live" section); after that, a security check. Its fixes come back as proposals, never as
   changes, and are queued for development with no owner 1/0 first; a push or deploy still needs
   the owner's word (owner). Security checks run in the background (owner): the main session starts the check in the Security
   session or a background agent and carries on without waiting. Every finding and recommendation is
   added as a development task on the task board ("Task board"), and a security check never holds a
-  piece, QA, the audit, a commit, a push or a deploy. A piece that fails its own QA abuse cases
+  piece, QA, the audit, a commit, a push or a deploy. Once live (until then QA writes no abuse cases, the "Lean until live" section), a piece that fails its own QA abuse cases
   is held until its fix passes a re-test (owner, 2026-12-01); those cases are part of QA, not a
   security check (P71).
 

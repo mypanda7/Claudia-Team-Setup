@@ -46,6 +46,7 @@ Everything here is for the plan you write; the developer builds it.
 - Marks to judge a page measurement by, where the project sets none: LCP 2.5 s, INP 200 ms, CLS 0.1, first-load script under 200 KB gzipped.
 
 ## Security in the plan
+- Until live skip this whole section (`team-workflow` skill, "Lean until live"); the one pre-launch app security review covers it. The bullets below apply once live.
 - For each use case write the abuse case. Walk the trust boundaries: spoofing, tampering, denial, leaks, overload, raised rights.
 - Every request to a door that is not meant to be public: signed in, allowed, and entitled to that record,
   checked on the server.

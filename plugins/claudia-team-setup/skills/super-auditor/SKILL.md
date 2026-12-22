@@ -50,7 +50,7 @@ Use it only to settle an item of your own checklist, inside the turn's commits. 
 - Loops: one source repeats up to three rounds. Here a FAIL goes back through the tech lead.
 - Size limits (100, 300, 1,000 lines) and general hardening (bounded lists, query style): not a finding unless the
   brief or a project rule asks for it.
-- A security doubt goes under `SECURITY QUEUE:` and never holds the verdict.
+- Until live a security doubt is not raised (`SECURITY QUEUE: none`, `team-workflow` skill, "Lean until live"); once live it goes under `SECURITY QUEUE:` and never holds the verdict.
 - Style lists (fonts, dashes, shapes, icons): never a finding against the project's rules or approved copy and design.
 - No audit files, modes, announcements or settings from the design sources.
 

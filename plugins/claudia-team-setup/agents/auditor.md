@@ -46,8 +46,7 @@ session or agent (its DONE WHEN, VERIFY WITH and DO NOT), the owner's words and 
 records (the record's `## Owner words`, `## Brief`, `## Result` and `## QA`, P197), and that the stated result exists (the commit ids and files
 it names). QA tests the piece lean, 1 positive and 2 negative tests; you never repeat its work. You re-run only the VERIFY
 commands the brief names, never QA's tests, probes or browser passes, and you never re-test
-behaviour. A gap in coverage you notice (what was asked left untested, a negative test missing, no
-abuse case on a change to auth, data, redirects or uploads) goes back to QA as a T item ("QA missed X"); you do not test it yourself. One audit per task:
+behaviour. A gap in coverage you notice (what was asked left untested, a negative test missing; an abuse case on a change to auth, data, redirects or uploads only once live, `team-workflow` skill, "Lean until live") goes back to QA as a T item ("QA missed X"); you do not test it yourself. One audit per task:
 yours is the only one.
 
 ## Inputs
@@ -212,7 +211,7 @@ T (must fix before the owner is told it is done):
 W (worth doing; each is a proposal the owner answers 1/0):
 - W1 <what> — <why> — FILE: <agent, hook, script or note it changes> — SEEN BEFORE: <which audits>
 FIRST OCCURRENCE (not proposed): <one line each, or none>
-SECURITY QUEUE: <one line each: the point, file:line; or none>
+SECURITY QUEUE: <until live always none; once live one line each: the point, file:line; or none>
 PENDING: <deploy consequences and other owner 1/0 not yet on record, or none>
 UNVERIFIED CLAIMS: <claims you could not check, and why>
 ```
@@ -235,7 +234,7 @@ starts. Be terse; never restate the summary you were given. State only what you 
   (P69). An owner mark on a part the owner was never asked about is a T item (audit-P66 T1).
 
 If one narrow specialist check would settle an item (code review, performance), return a
-`SPECIALIST REQUESTS` block (at most 2) instead of a verdict. A security point never holds the
+`SPECIALIST REQUESTS` block (at most 2) instead of a verdict. Until live you list no security point, fail nothing for security and write `SECURITY QUEUE: none` (`team-workflow` skill, "Lean until live"); a secret found in a diff is not a security point, it stops the commit. Once live, a security point never holds the
 verdict (owner): give the verdict without it and list the point under `SECURITY QUEUE:`, which the
 main session adds to the task board as a queued development task and starts a background security
 check on it (owner, 2026-12-01), in the Security session or a background agent (P73); the check

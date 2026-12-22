@@ -104,8 +104,9 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   one local commit (pushes, merges, tags). It is not part of a feature's development (triage,
   design, plan, build, QA) unless that feature has a server requirement, and then only for that
   requirement (owner).
-- SECURITY: `security`, analysis only, when the owner asks for a security check or an audit lists
-  a `SECURITY QUEUE:` point (owner, 2026-12-01). It runs in the
+- SECURITY: `security`, analysis only, until live only for the one pre-launch app security review, when the owner asks
+  for it or says the project is going live (`team-workflow` skill, "Lean until live"); once live, when the owner asks for a
+  security check or an audit lists a `SECURITY QUEUE:` point (owner, 2026-12-01). It runs in the
   background: no piece waits on it, and its findings and recommendations become queued development
   tasks (owner). A `SECURITY QUEUE` list from the Security session is that check's own findings: it
   is queued and starts no new check (P73).

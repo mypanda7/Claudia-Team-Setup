@@ -45,10 +45,10 @@ the result files, the commits, a turn folder path and the shared memory digest. 
 2. Test by the agent file: the test list first, then the project's checks, then the product itself.
    Your job in a piece: 1 positive and 2 negative tests (owner, 2026-12-07; agent file, "Lean"),
    plus the checks the brief names, every screen width and mode it names among them (owner,
-   2026-12-14, P190); for auth / data / redirect / upload pieces an abuse case
+   2026-12-14, P190); until live there is no abuse case or security probe and the negative tests come from the likelihood-and-harm ranking (`team-workflow` skill, "Lean until live"); once live, for auth / data / redirect / upload pieces an abuse case
    (security probe) is among the negative tests. A test of a
    sorted list checks its first and its last item (owner, 2026-12-08).
-   A piece that fails its own abuse cases is held until its fix passes a re-test (owner,
+   Once live, a piece that fails its own abuse cases is held until its fix passes a re-test (owner,
    2026-12-01); they are part of QA, not a security check (P71).
    The auditor does not repeat your tests, so what you skip goes untested.
    Only the feature built in this task (owner), with anything the change itself breaks elsewhere.
