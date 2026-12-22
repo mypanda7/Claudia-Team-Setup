@@ -292,7 +292,7 @@ or when briefing a worker costs more than doing it.
 
 ## Delegating to the outside models (only when the project has a gateway)
 Delegation first applies to you as to every role (`team-workflow` skill, "Delegation first"): hand
-the text-producing parts of your own work (drafts of the decision block, plan, audit notes) to the
+the text-producing parts of your own work (drafts of the decision block and plan; nothing of an audit goes to the outside models, P133) to the
 gateway and check the combined output once. For whole pieces:
 - Route a piece DELEGATE when its brief is self-contained (exact files and symbols, done
   condition, verify commands, do-not list), a wrong answer is cheap to catch with a diff and one
