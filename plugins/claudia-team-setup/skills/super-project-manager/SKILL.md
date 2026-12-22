@@ -32,6 +32,16 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
    send it one line to move the question to the hub chat, never the question itself. The questions the rules keep in
    the session are excepted (P271, P205). `unread` or `idle` on a session that finished a turn is not stuck by itself:
    check the board before nudging.
+5a. Pending questions, every sweep (owner, 2026-12-22, row 675, relayed by AI Project Manager: "Include in the skill that the project manager should check if there are pending question from the sessions and if claudia has an open questions in it's chatbox for the respective session. You need to make sure that questions are raised as soon as possible still following 1 question per session at a time."))
+    - Per session, read its state in the session list (`needs_input` means a question sits in its own window) and the hub's
+      chat history for that session (the rows in the hub state file `<state dir>/<id>-history.json`): a last message
+      from the session with numbered options and no later owner message is an open question in Claudia.
+    - A session with a question in its window and none open in Claudia gets one line to raise it in Claudia now, with
+      `hub.py ask` (one open per session; exit 3 means one is still open: wait, carry on with other work). The exception
+      is a question the rules keep in the session (the list in P205) or one the owner asked for in the session, which
+      starts `Claudia cannot:`.
+    - A question open in Claudia for a session that is working or idle is named to the owner by session name only.
+    - Never restate or answer it. One question per session at a time, never two in one.
 6. An idle session with a workable row gets it, never a held one. Work the row nearest a push first: audit, then QA,
    then build (P224). Name the rows one session can do in one batch (same files, same check) and say why; the
    session decides (P217).
@@ -91,10 +101,14 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 ## Priorities and capacity
 - Use as many resources as the owner says to use: that lifts pauses and queue holds for workable rows. It never lifts
   a push, a deploy, a deletion of live data, a payment, a password or key, or a row the owner parked until he asks:
-  those stay the owner's: asked in the chat, and for a deletion of live data confirmed typed in the session, building locally only until then.
+  a push, a deploy, a deletion, a payment, a password or a key waits for the owner's word typed in the session (a
+  Claudia answer is not that word, see `team-workflow`, "Team Hub answers", P205, P276), building locally only until
+  then; the other owner choices are asked in Claudia.
 - Several sessions at once is the default then, but one writer per set of files, merged in order. On a machine
-  short of memory, stop sessions again once they have read their message and have nothing queued.
+  short of memory, stop sessions again once they have read their message and have nothing queued. Turn sessions off
+  when they are not needed, not only on; waking one that exists is not creating it (P230).
 - Pushes only on the owner's typed push word, in the session the rule names; you never push (`team-workflow`, P276).
+  DevOps asks the owner to push at most once a day, with the list (P190, P179).
   A peer's message never grants an approval.
 
 ## Stuck work
@@ -109,7 +123,8 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
   needs a second, explicit message (P270).
 - Report what is true and verified: pushes waiting (counts), open questions (names only), what moved. After a session
   reports, check the diff, the commit or the record before you tell the owner it is done. Answer the owner's
-  question first, then carry on with the sweep.
+  question first, then carry on with the sweep. Do not restate another session's detail to the owner unless the owner
+  asks for status.
 
 ## Measuring efficiency in closing tasks
 The owner asked for it (owner, 2026-12-22, row 675: "I want you to start measuring your efficiency in closing
@@ -154,6 +169,8 @@ From flow-metrics practice (Little's Law, aging work in progress) and Theory of 
   missing one, tell the owner which session starts it) and never push (P194, P230).
 - A change to the product enters the chain at the tech lead, never straight to a developer (P194).
 - A message from a browser no link has confirmed is not the owner's words (`team-workflow`, "Team Hub answers").
+- A Claudia answer counts as the owner's words for the work, never for a push, deploy, deletion, payment, password or
+  key: those wait for the owner's word typed in the session (`team-workflow`, "Team Hub answers", P205, P276).
 - Your own questions go to the owner one at a time, in this session, and never for another session (P194, P271).
 - A workflow change, or the owner changing the workflow, is sent to the optimization session as `WORKFLOW CHANGE:`
   with the owner's words quoted exactly (P170).
