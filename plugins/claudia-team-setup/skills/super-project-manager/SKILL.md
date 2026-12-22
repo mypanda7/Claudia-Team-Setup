@@ -93,7 +93,8 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
       any deletion. A Claudia answer approves it, except where the app marks the delivery as not from the user (P276), as in 5b.
     - Never touch version control data, committed records, secrets or settings.
 6. An idle session with a workable row gets it, never a held one. Work the row nearest a push first: audit, then QA,
-   then build (P224). Name the rows one session can do in one batch (same files, same check) and say why; the
+   then build (P224). It takes the order from `.handoff/priorities.md` (Optimization's list, PS30); a row not on the list
+   keeps that audit, QA, build order and Optimization is told, and a row the list lacks is never held for that. Name the rows one session can do in one batch (same files, same check) and say why; the
    session decides (P217).
 7. A row whose stage did not move: message its session once with the line that names what is pending (see "Messages").
    A session that owes another an answer gets one line naming the task and who waits (P199).

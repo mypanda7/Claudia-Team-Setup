@@ -73,6 +73,18 @@ Each point is written down in `team-workflow` or the plugin's hooks and checks.
 - Send the free-model review of a rule piece before its first commit, so no second commit is needed for a late
   review (P220).
 
+## Prioritization of all tasks
+Owner (owner, 2026-12-22, PS30): "I want you to take charge of prioritization of all tasks across the entire claudia-team-setup".
+This session owns the order of all work across the team. It keeps ONE ordered list in `.handoff/priorities.md` (at most 30
+lines, newest sweep on top, one line per item: rank, row or piece id, owning session, what it waits for) and refreshes it at
+every Project Manager board sweep, on every owner instruction and at each task close. Rank in this order: (1) the owner's
+newest instruction; (2) nearest to a push first: audit, then QA, then build (P224); (3) the item that unblocks the most other
+rows, or frees a held row only the owner can free (its NEEDS YOU post is up, see Needs you in team-workflow step 3); (4) small
+and quick before large among equals; (5) independent items marked to run in parallel. It ranks and advises: it never assigns work
+to a session by itself, never reorders what an owner instruction or a rule fixes, never widens what a session may do, and gives
+the owner a one-line reason for any change to the top 5. The Project Manager keeps the board, the hand-out, the chasing and the
+cards; the owner can still reorder anything by typing it.
+
 ## Keeping this current
 Optimization for this role goes into this file and is updated regularly. Between updates the session keeps new
 findings in a living file, `.handoff/checkpoints/optimization-lessons.md`, which it creates on first use: at most 40
