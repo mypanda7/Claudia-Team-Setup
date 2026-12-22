@@ -46,6 +46,7 @@ function useGroups(hold: { current: boolean }) {
       setDown('');
       setLocked(false);
     } catch (e) {
+      if (hold.current || before !== changes.current) return;
       if (e instanceof ApiError && e.status === 403) (setDoc(undefined), setLocked(true));
       else setDown(downWords(OUT_OF_DATE));
     }
