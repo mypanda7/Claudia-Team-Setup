@@ -1087,13 +1087,32 @@ def replace_file(path, data, tmp, like=None, still=None):
 
 
 class TaskStore:
+    """The hub task list. With a database (`attach`, P266) it is the `docs` row `tasks`, imported once from <h>.tasks.json; a row the hub
+    would not write is refused with 503 `tasks_unreadable` and left as it is. Without one it is that file, as before."""
+
     def __init__(self, folder, h):
         self.folder, self.h = folder, h
         self.path = os.path.join(folder, h + ".tasks.json")
-        self.lock, self.tasks = threading.Lock(), None
+        self.lock, self.tasks, self.db, self.indb = threading.Lock(), None, None, False
+
+    def attach(self, db):
+        """(P266) The database is the store from here, and the old file is imported at once (None: nothing changes)."""
+        if db:
+            with self.lock:
+                self.db = db
+                self._load()
 
     def _load(self):  # lock held; False = unreadable (nothing is written then)
         if self.tasks is not None:
+            return True
+        if self.db and not self.indb:
+            self.indb = doc_start(self.db, "tasks", self.path, MAXFILE, parse_tasks)[0]
+        if self.indb:
+            got = doc_read(self.db, "tasks")
+            ts = None if got is None else parse_tasks(got[0]) if got else []
+            if ts is None:  # unreadable, or a body the hub would not write: refused, and the row stays as it is
+                return False
+            self.tasks = ts
             return True
         try:
             with open(self.path, "rb") as f:
@@ -1116,6 +1135,8 @@ class TaskStore:
 
     def _save(self, tasks):
         data = json.dumps({"v": 1, "tasks": tasks}, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+        if self.indb:
+            return self.db.write(lambda c: doc_put(c, "tasks", data))
         tmp = "%s.%s.tmp" % (self.path, secrets.token_hex(4))
         try:
             os.makedirs(self.folder, mode=0o700, exist_ok=True)
@@ -1508,34 +1529,68 @@ def working_marks(project, agents):
 DONE_KEEP, DAY_RE = 5000, re.compile(r"\d{4}-\d\d-\d\d")
 
 
+def parse_done(raw):
+    """(P266) {card number: day} of a done document ({"v":1,"done":{...}}), or None when it is not exactly what the hub writes."""
+    try:
+        got = json.loads(raw.decode("utf-8")) if len(raw) <= MAXFILE else None
+    except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
+        return None
+    ok = (isinstance(got, dict) and got.get("v") == 1 and isinstance(got.get("done"), dict)
+          and all(isinstance(k, str) and isinstance(v, str) and DAY_RE.fullmatch(v) for k, v in got["done"].items()))
+    return got["done"] if ok else None
+
+
 class DoneDates:
-    """{card number: the UTC day (YYYY-MM-DD) the hub first saw the card in Done}, kept in the state folder
-    (<sha16>-done.json, {"v":1,"done":{...}}); path None = memory only. A card that leaves Done and returns keeps its
-    first day; cards gone from the board stay (the oldest drop past DONE_KEEP). Never raises: a file that cannot be
-    read, or is too big or of another shape, is left alone and the dates stay in memory; a failed write is tried again
-    at the next change."""
+    """{card number: the UTC day (YYYY-MM-DD) the hub first saw the card in Done}, kept in the database's `docs` row `done`
+    once `attach` gave it one (P266), else in the state folder (<sha16>-done.json, {"v":1,"done":{...}}); path None = memory only.
+    A card that leaves Done and returns keeps its first day; cards gone from the board stay (the oldest drop past DONE_KEEP). Never
+    raises: a row or file that cannot be read, or is too big or of another shape, is left alone and the dates stay in memory; a
+    failed write is tried again at the next change."""
 
     def __init__(self, path=None, today=lambda: utc("%Y-%m-%d")):
         self.path, self.today, self.lock = path, today, threading.Lock()
-        self.dates, self.loaded, self.locked, self.dirty = {}, False, False, False
+        self.dates, self.loaded, self.locked, self.dirty, self.db, self.indb = {}, False, False, False, None, False
+
+    def attach(self, db):
+        """(P266) The database is the store from here; the old file is imported at once (None: nothing changes)."""
+        if db and self.path:
+            with self.lock:
+                self.db = db
+                if not self.loaded:
+                    self._load()
+
+    def _load_db(self):  # lock held. (P266) True: the database is the store of this run
+        if not doc_start(self.db, "done", self.path, MAXFILE, parse_done)[0]:
+            return False
+        got = doc_read(self.db, "done")
+        if got is None:
+            return False
+        self.indb = True
+        if got:
+            dates = parse_done(got[0])
+            if dates is None:
+                self.locked = True  # not what the hub writes: left alone, the dates stay in memory
+            else:
+                self.dates = dates
+        return True
 
     def _load(self):  # lock held
         self.loaded = True
         if not self.path:
             return
+        if self.db and self._load_db():
+            return
         try:
             with open(self.path, "rb") as f:
                 raw = f.read(MAXFILE + 1)
-            got = json.loads(raw.decode("utf-8")) if len(raw) <= MAXFILE else None
-            ok = (isinstance(got, dict) and got.get("v") == 1 and isinstance(got.get("done"), dict)
-                  and all(isinstance(k, str) and isinstance(v, str) and DAY_RE.fullmatch(v) for k, v in got["done"].items()))
-            if ok:
-                self.dates = got["done"]
-            else:
+            dates = parse_done(raw)
+            if dates is None:
                 self.locked = True
+            else:
+                self.dates = dates
         except FileNotFoundError:
             pass
-        except (OSError, ValueError, RecursionError):
+        except OSError:
             self.locked = True
 
     def stamp(self, rows):
@@ -1551,7 +1606,8 @@ class DoneDates:
                     del self.dates[next(iter(self.dates))]
                 if self.dirty and self.path and not self.locked:
                     data = json.dumps({"v": 1, "done": self.dates}).encode("utf-8")
-                    if replace_file(self.path, data, "%s.%s.tmp" % (self.path, secrets.token_hex(4))):
+                    if (self.db.write(lambda c: doc_put(c, "done", data)) if self.indb
+                            else replace_file(self.path, data, "%s.%s.tmp" % (self.path, secrets.token_hex(4)))):
                         self.dirty = False
                 return {r["n"]: self.dates[r["n"]] for r in rows if r.get("col") == "done" and r["n"] in self.dates}
         except Exception:
@@ -2349,17 +2405,35 @@ def hist_rows(got):
     return None if saved is None else (saved, raw)
 
 
+def parse_devdoc(raw):
+    """(P266) The document of the remembered browsers ({"devices": {...}, "gen": ...}), or None when it is not JSON with a `devices`
+    object. Its entries are checked one by one by Devices."""
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
+        return None
+    return d if isinstance(d, dict) and isinstance(d.get("devices"), dict) else None
+
+
 class Devices:
     """Remembered browsers (P241): id -> {secret (hex), made, last (epoch seconds), fresh}, and gen, the password generation they
-    were last checked against (row 650), in a 0600 file that a hub start or
+    were last checked against (row 650), in the database's `docs` row `devices` (P266; given as `db`, with the old 0600 file imported
+    once and then deleted), or without a database in that file, which a hub start or
     stop leaves alone. (row 650) Any number of them; one idle DEVICE_IDLE seconds is gone: never honoured or listed again, and
-    left out of the next write. Nothing here logs or prints, and check() answers the same None for unknown, lapsed and wrongly signed."""
+    left out of the next write. Nothing here logs or prints, and check() answers the same None for unknown, lapsed and wrongly signed.
+    A database that was restored from its backup or built new after damage holds no remembered browser: each is linked again and a
+    fresh backup follows (Security M1, P266); so does a backup after a browser is removed or all are."""
 
-    def __init__(self, path, clock=time.time):
+    def __init__(self, path, clock=time.time, db=None):
         self.path, self.clock, self.lock, self.saved, self.dirty = path, clock, threading.Lock(), 0, False
+        self.db = db or None
+        doc = self._from_db() if self.db else None
+        if doc is None:
+            self.db = None  # the old file is the store of this run
         try:
-            with open(path, encoding="utf-8") as f:
-                doc = json.load(f)
+            if doc is None:
+                with open(path, encoding="utf-8") as f:
+                    doc = json.load(f)
             raw = doc["devices"]
         except Exception:  # a file that cannot be read or parsed (deep nesting too) counts as empty and stays on disk until the next save (P244)
             doc, raw = {}, {}
@@ -2379,6 +2453,30 @@ class Devices:
         if len(self.devs) != len(raw):
             self._save()
 
+    def _from_db(self):  # (P266) the stored document ({} when none), the old file imported once; None: the old file is the store of this run
+        db, (folder, base) = self.db, os.path.split(self.path)
+        names = os.listdir(folder)
+        for n in names:  # a write cut off half way leaves browser secrets behind
+            if n.startswith(base + ".") and n.endswith(".tmp"):
+                remove_copy(os.path.join(folder, n))
+        if db.restored:  # Security M1: nothing a backup holds is trusted; the old file is not read either (a new file counts it as imported)
+            def drop(c):
+                c.execute("DELETE FROM docs WHERE name = ?", ("devices",))
+                c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("imported.devices", utc()))
+            if db.write(drop):
+                for n in names:
+                    if n == base or n.startswith(base + ".imported-"):
+                        remove_copy(os.path.join(folder, n))
+                if db.restored_done():  # the hold of the restore was applied by the chat store's restore()
+                    db.backup()  # the backup taken at the open still holds the old browsers
+            return {}
+        if not doc_start(db, "devices", self.path, MAXFILE, parse_devdoc, purge=True)[0]:
+            return None
+        got = doc_read(db, "devices")
+        if got is None:
+            return None
+        return (parse_devdoc(got[0]) or {}) if got else {}
+
     def _known(self, dev):  # lock held: the browser's entry, unless it has been idle too long (row 650)
         d = self.devs.get(dev)
         return d if d and self.clock() - d["last"] <= DEVICE_IDLE else None
@@ -2386,7 +2484,12 @@ class Devices:
     def _save(self):  # lock held (P241)
         self.devs = {i: d for i, d in self.devs.items() if self._known(i)}
         try:
-            write_state(self.path, {"devices": self.devs, "gen": self.gen})
+            if self.db:  # (P266)
+                body = json.dumps({"devices": self.devs, "gen": self.gen}).encode("utf-8")
+                if not self.db.write(lambda c: doc_put(c, "devices", body)):
+                    return False
+            else:
+                write_state(self.path, {"devices": self.devs, "gen": self.gen})
         except OSError:
             return False
         self.saved, self.dirty = self.clock(), False
@@ -2453,6 +2556,7 @@ class Devices:
         with self.lock:
             self.devs, self.gen = {i: d for i, d in self.devs.items() if i == keep}, gen
             self._save()
+            self._scrub()
 
     def fresh(self, dev):
         with self.lock:
@@ -2464,7 +2568,12 @@ class Devices:
             gone = self.devs.pop(dev, None) is not None
             if gone:
                 self._save()
+                self._scrub()
             return gone
+
+    def _scrub(self):  # lock held. (P266) Security M1: a removed browser's secret does not stay in the backup
+        if self.db:
+            self.db.backup()
 
     def rows(self):
         """[{device, made, last (a date)}] of the browsers that have not lapsed: no secret (P241)."""
@@ -2781,8 +2890,8 @@ class Db:
         return self.backup()
 
     def restored_done(self):
-        """(P266) Runs the DELETE of the `restored.pending` row: True when it committed. The hold step of a later piece (P4) calls it after
-        it applied the hold; nothing calls it yet. `restored` is then False on this object too, and at the next open once the row is
+        """(P266) Runs the DELETE of the `restored.pending` row: True when it committed. The hold step (`Devices`, P4) calls it after
+        it dropped the remembered browsers, which comes after the chat store's restore() applied the hold. `restored` is then False on this object too, and at the next open once the row is
         gone; a trigger on the `meta` of a hand-made backup can keep the row, and that next open is restored again (P266)."""
         if self.write(lambda c: c.execute("DELETE FROM meta WHERE k = ?", ("restored.pending",))):
             self.restored = False
@@ -2835,7 +2944,7 @@ def doc_read(db, name):
     return None if got is None else [bytes(b) for (b,) in got]
 
 
-def doc_start(db, name, path, limit, parse, plain=None):
+def doc_start(db, name, path, limit, parse, plain=None, purge=False):
     """(P266) One small store's old file at a hub start, against its `docs` row (row 617 P3, P4). Returns (ok, bad, kept).
     ok False: the old file stays the store of this run (the database could not be read or written, or the file could not be moved).
     bad: the file was not what the hub writes (`parse` gave None, or it is over `limit` bytes) and was set aside as `.bad-<UTC>-<hex4>`.
@@ -2845,7 +2954,8 @@ def doc_start(db, name, path, limit, parse, plain=None):
     is then renamed `<name>.imported-<UTC>-<hex4>` and never read into the database again, unless `plain(parsed)` says it only
     holds what the export keeps (the waiting file's notices). Every `.imported-*` copy is deleted only when a backup taken now, read
     back and integrity-checked, holds the digest of its bytes (Security M2); a copy the digest does not name (an older hub wrote it)
-    stays, is logged as `<name> check failed: kept` and sets `kept`."""
+    stays, is logged as `<name> check failed: kept` and sets `kept`, unless `purge` (the remembered browsers' file, Security L1): once a
+    sound backup was read, a copy it does not name is removed too, since a browser only has to be linked again."""
     done = db.read("SELECT 1 FROM meta WHERE k = ?", ("imported." + name,))
     if done is None:
         return False, False, False
@@ -2888,7 +2998,7 @@ def doc_start(db, name, path, limit, parse, plain=None):
         try:
             with open(p, "rb") as f:
                 same = held is not None and hashlib.sha256(f.read(limit + 1)).hexdigest() in held
-            if same:
+            if same or purge and held is not None:
                 os.remove(p)
                 continue
         except OSError:
@@ -5322,7 +5432,8 @@ def history_leftovers(path, start):
             old = tuple(b + k for b in (base, base.replace("-history.", "-waiting.")) for k in ("imported-", "bad-"))  # (P266)
             gone += [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(old)]
         else:
-            bad = tuple(b + "bad-" for b in (base, base.replace("-history.", "-waiting.")))  # (P266)
+            bad = tuple(b + "bad-" for b in (base, base.replace("-history.", "-waiting."), base.replace("-history.", "-devices."),
+                                             base.replace("-history.", "-done."), base.replace("-history.json.", ".tasks.json.")))  # (P266)
             asides = [path + ".aside"] + [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(bad)]
             gone += [p for p in asides if os.path.isfile(p) and time.time() - os.path.getmtime(p) > ASIDE_KEEP]
             if path.endswith("-history.json"):  # (P266) the database's age is in its name: a rename keeps the old mtime
@@ -6477,9 +6588,9 @@ def serve_run(project, claude, state_dir):
     project = os.path.abspath(project)
     st = load_state(state_dir, project)
     path = state_file(state_dir, project)
-    hub = Hub(project, st["key"], TaskStore(state_dir, sha(project)[:16]), Fetcher(find_claude(claude)),
-              ui_dir(state_dir, project), files_dir(state_dir, project))
-    hub.done = DoneDates(os.path.join(state_dir, sha(project)[:16] + "-done.json"))
+    tasks = TaskStore(state_dir, sha(project)[:16])
+    hub = Hub(project, st["key"], tasks, Fetcher(find_claude(claude)), ui_dir(state_dir, project), files_dir(state_dir, project))
+    hub.done = done = DoneDates(os.path.join(state_dir, sha(project)[:16] + "-done.json"))
     hub.log_dir = state_dir  # (P267)
     hub.claude, hub.started_path = getattr(hub.fetch, "claude", None), started_file(state_dir, project)
     srv, lock, deadline = None, None, time.time() + 90
@@ -6514,6 +6625,8 @@ def serve_run(project, claude, state_dir):
     srv.timeout = 1  # (P245) the loop sees the housekeeping's stop within a second
     # only now: a second serve that lost the port must not touch the running hub's file or empty its folder
     open_db(hub.chat, state_dir, project)  # (P266) the database, checked and backed up before anything is restored
+    tasks.attach(hub.chat.db)  # (P266) the task list and the done days: the old files are imported now, before any page asks
+    done.attach(hub.chat.db)
     hub.chat.restore(waiting_file(state_dir, project),
                      {r["key"] for r in team_rows(load_registry(project), None, project)}, history_file(state_dir, project))
     hub.chat.opens_file = path[:-len(".json")] + "-opens.json"
@@ -6529,7 +6642,7 @@ def serve_run(project, claude, state_dir):
                 time.sleep(0.1)
 
     hub.chat.rekey, hub.chat.pw_path = rekey, password_file(state_dir, project)
-    hub.chat.devices = Devices(devices_file(state_dir, project))
+    hub.chat.devices = Devices(devices_file(state_dir, project), db=hub.chat.db)
     hub.chat.pw_watch()  # (row 650) a change made while no hub ran takes hold before the first request
     # a scratch state folder never opens a window by itself
     if how != "open" and norm(os.path.abspath(state_dir)) == norm(DEFAULT_STATE_DIR):
@@ -8078,6 +8191,12 @@ def housekeeping_selftest(tmp):
         ver[0] = "9.9.8"  # (P245) the version check ends the run once the slow fetch has been given up
         t.join(30)
         assert not t.is_alive() and res.get("why") == "version changed", "the hub did not end as asked: %s" % res
+        c = sqlite3.connect(db_file(sd, pj))  # (P266) a served hub gave every store the database
+        try:
+            got = {k for (k,) in c.execute("SELECT k FROM meta WHERE k LIKE 'imported.%'")}
+        finally:
+            c.close()
+        assert got == {"imported." + s for s in DB_STORES}, "a served hub did not give every store the database: %s" % sorted(got)
         with socket.socket() as s:  # (P259) the stop closed the web listener with the main one
             s.bind(("127.0.0.1", WEB_PORT))
     finally:
@@ -9316,6 +9435,161 @@ def wdb_tmp_case(tmp):
 WDB_CASES = (wdb_import_case, wdb_invalid_case, wdb_half_case, wdb_linked_case, wdb_queue_case, wdb_tmp_case)
 
 
+def sdb_env(tmp, name):
+    """(P266) One case's own state folder and project: (state dir, project, open the database, the log lines it wrote, close all)."""
+    base = os.path.join(tmp, "smalldb-" + name)
+    sd, pj = os.path.join(base, "state"), os.path.join(base, "proj")
+    os.makedirs(sd)
+    os.makedirs(pj)
+    logs, dbs = [], []
+
+    def opendb():
+        dbs.append(Db(db_file(sd, pj), logs.append))
+        return dbs[-1]
+
+    return sd, pj, opendb, logs, lambda: [d.close() for d in dbs]
+
+
+def sdb_leftovers(sd):  # old files and their copies
+    return sorted(n for n in os.listdir(sd) if ".imported-" in n or ".bad-" in n or n.endswith((".tasks.json", "-devices.json", "-done.json")))
+
+
+def sdb_devices_case(tmp):
+    """(P266) Row 617 P4: a remembered browser lives in the database and signs in after a restart; its secret is on no log line and in
+    no output, and a restore from a backup brings no browser back (Security M1)."""
+    assert "db" in Devices.__init__.__code__.co_varnames, "the remembered browsers are not kept in the database"
+    sd, pj, opendb, logs, close = sdb_env(tmp, "devices")
+    dfile = devices_file(sd, pj)
+    real_out, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        old = Devices(dfile)  # the file as an older hub wrote it
+        i0, s0 = old.add()
+        db = opendb()
+        one = Devices(dfile, db=db)
+        assert one.check(i0, "t", mac(s0, "t")) == s0, "the old file's browser was not imported"
+        assert sdb_leftovers(sd) == [], "the old devices file stayed after a backup held it"
+        assert db.read("SELECT count(*) FROM docs WHERE name = 'devices'") == [(1,)], "the remembered browsers are not in the database"
+        i1, s1 = one.add()
+        assert one.confirm(i1)
+        db.close()  # a restart
+        db2 = opendb()
+        two = Devices(dfile, db=db2)
+        assert two.check(i1, "t", mac(s1, "t")) == s1 and two.check(i0, "t", mac(s0, "t")) == s0, "a remembered browser did not survive a restart"
+        assert two.fresh(i1) and not os.path.exists(dfile)
+        assert two.remove(i1) and two.check(i1, "t", mac(s1, "t")) is None
+        assert s1.hex().encode() not in pathlib.Path(db2.bak).read_bytes(), "a removed browser's secret stayed in the backup"
+        assert two.check(i0, "t", mac(s0, "t")) == s0
+        stale = Devices(dfile)  # an older hub writes the file again after a downgrade
+        i2, s2 = stale.add()
+        db2.close()
+        db3 = opendb()
+        three = Devices(dfile, db=db3)
+        assert three.check(i2, "t", mac(s2, "t")) is None and three.check(i0, "t", mac(s0, "t")) == s0, "a stale devices file was imported"
+        assert sdb_leftovers(sd) == [], "a stale devices file stayed with its secrets"
+        i3, s3 = three.add()
+        assert db3.backup()
+        db3.close()
+        for suf in ("", "-wal", "-shm"):  # the database is gone: the backup comes back, and holds a browser that was removed since (here: none)
+            if os.path.exists(db3.path + suf):
+                os.remove(db3.path + suf)
+        db4 = opendb()
+        assert db4.restored is True
+        four = Devices(dfile, db=db4)
+        assert four.devs == {} and four.check(i3, "t", mac(s3, "t")) is None, "a restore brought a remembered browser back"
+        assert db4.restored is False and db4.read("SELECT count(*) FROM meta WHERE k = 'restored.pending'") == [(0,)]
+        assert s3.hex().encode() not in pathlib.Path(db4.bak).read_bytes() and s0.hex().encode() not in pathlib.Path(db4.bak).read_bytes()
+        assert db4.read("SELECT count(*) FROM docs WHERE name = 'devices'") == [(0,)]
+        five = Devices(dfile, db=db4)  # nothing left to drop now: a new browser stays
+        i5, s5 = five.add()
+        assert Devices(dfile, db=db4).check(i5, "t", mac(s5, "t")) == s5
+        text = sys.stdout.getvalue()
+    finally:
+        sys.stdout = real_out
+        close()
+    secrets_hex = [x.hex() for x in (s0, s1, s2, s3, s5)]
+    assert text == "" and not [x for x in secrets_hex for line in logs if x in line], "a remembered browser's secret was logged or printed"
+
+
+def sdb_done_case(tmp):
+    """(P266) The first day a card was seen in Done lives in the database and survives a restart."""
+    assert hasattr(DoneDates, "attach"), "the done days are not kept in the database"
+    sd, pj, opendb, logs, close = sdb_env(tmp, "done")
+    path = os.path.join(sd, "x-done.json")
+    rows = [{"n": "7", "col": "done"}, {"n": "8", "col": "done"}]
+    try:
+        pathlib.Path(path).write_text(json.dumps({"v": 1, "done": {"7": "2029-05-05"}}))
+        db = opendb()
+        one = DoneDates(path, lambda: "2030-01-01")
+        one.attach(db)
+        assert one.stamp(rows) == {"7": "2029-05-05", "8": "2030-01-01"}, "the old file's day was not imported"
+        assert db.read("SELECT count(*) FROM docs WHERE name = 'done'") == [(1,)] and sdb_leftovers(sd) == [], "the done days are not in the database alone"
+        db.close()  # a restart
+        db2 = opendb()
+        two = DoneDates(path, lambda: "2031-01-01")
+        two.attach(db2)
+        assert two.stamp(rows) == {"7": "2029-05-05", "8": "2030-01-01"}, "the done days did not survive a restart"
+        db2.write(lambda c: c.execute("UPDATE docs SET body = ? WHERE name = 'done'", (b'{"v": 1, "done": {"7": "x"}}',)))
+        three = DoneDates(path, lambda: "2032-01-01")  # a row the hub would not write: left alone, the days stay in memory
+        three.attach(db2)
+        assert three.stamp(rows) == {"7": "2032-01-01", "8": "2032-01-01"}
+        assert db2.read("SELECT body FROM docs WHERE name = 'done'") == [(b'{"v": 1, "done": {"7": "x"}}',)], "a row the hub would not write was written over"
+        pathlib.Path(path).write_bytes(b"\xff")  # a bad old file next to a good row is set aside, never imported
+        db2.write(lambda c: doc_put(c, "done", b'{"v": 1, "done": {"7": "2029-05-05"}}'))
+        four = DoneDates(path, lambda: "2033-01-01")
+        four.attach(db2)
+        assert four.stamp(rows[:1]) == {"7": "2029-05-05"}
+    finally:
+        close()
+
+
+def sdb_tasks_case(tmp):
+    """(P266) The hub task list lives in the database, and a row the hub would not write is refused with 503 and left as it is."""
+    assert hasattr(TaskStore, "attach"), "the task list is not kept in the database"
+    sd, pj, opendb, logs, close = sdb_env(tmp, "tasks")
+    h, keys = "ab" * 8, {"tech-lead"}
+    odd = "second it's; DROP TABLE docs; --"
+    texts = lambda s: [t["text"] for t in s.view()[1]["tasks"]]
+    try:
+        assert TaskStore(sd, h).add("old zebra task", "tech-lead", keys)[0] == 200  # the file as an older hub wrote it
+        db = opendb()
+        one = TaskStore(sd, h)
+        one.attach(db)
+        assert texts(one) == ["old zebra task"], "the old file's task was not imported"
+        assert db.read("SELECT count(*) FROM docs WHERE name = 'tasks'") == [(1,)] and sdb_leftovers(sd) == [], "the task list is not in the database alone"
+        assert one.add(odd, "tech-lead", keys)[0] == 200
+        db.close()  # a restart
+        db2 = opendb()
+        two = TaskStore(sd, h)
+        two.attach(db2)
+        assert texts(two) == ["old zebra task", odd], "the task list did not survive a restart"
+        bad = b"not json"
+        db2.write(lambda c: c.execute("UPDATE docs SET body = ? WHERE name = 'tasks'", (bad,)))
+        three = TaskStore(sd, h)
+        three.attach(db2)
+        assert three.view() == (503, {"error": "tasks_unreadable"}), "a task row the hub would not write was read"
+        assert three.add("x", "tech-lead", keys) == (503, {"error": "tasks_unreadable"})
+        assert db2.read("SELECT body FROM docs WHERE name = 'tasks'") == [(bad,)], "a refused row was written over"
+        db2.close()
+        # an old file the hub would not write is set aside as .bad-*, and the list starts empty
+        sd2, pj2, opendb2, logs2, close2 = sdb_env(tmp, "tasks-bad")
+        pathlib.Path(sd2, h + ".tasks.json").write_bytes(b"junk")
+        four = TaskStore(sd2, h)
+        four.attach(opendb2())
+        assert texts(four) == [] and [n for n in os.listdir(sd2) if ".tasks.json.bad-" in n] and four.add("fresh", "tech-lead", keys)[0] == 200
+        close2()
+    finally:
+        close()
+
+
+SDB_CASES = (sdb_devices_case, sdb_done_case, sdb_tasks_case)
+
+
+def small_db_selftest(tmp):
+    """(P266) Row 617 P4: the remembered browsers, the done days and the hub task list in the database."""
+    for case in SDB_CASES:
+        case(tmp)
+
+
 def waiting_db_selftest(tmp):
     """(P266) Row 617 P3: held messages and open questions in the database; the waiting file keeps the notices."""
     for case in WDB_CASES:
@@ -9338,6 +9612,7 @@ def run_selftest():
         db_selftest(tmp)
         history_db_selftest(tmp)
         waiting_db_selftest(tmp)
+        small_db_selftest(tmp)
         task_selftest(tmp)
         sales_selftest(tmp)
         proj = os.path.join(tmp, "proj")
