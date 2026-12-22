@@ -92,9 +92,8 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
     - List them with their sizes in one message. Never delete by itself: ask the owner through Claudia, one question, before
       any deletion. A Claudia answer approves it, except where the app marks the delivery as not from the user (P276), as in 5b.
     - Never touch version control data, committed records, secrets or settings.
-6. An idle session with a workable row gets it, never a held one. Work the row nearest a push first: audit, then QA,
-   then build (P224). It takes the order from its own list `.handoff/priorities.md` (owner, 2026-12-22, PS32; see "One order of all tasks"); a row not on the list
-   keeps that audit, QA, build order and is added at the next refresh, and a row the list lacks is never held for that. Name the rows one session can do in one batch (same files, same check) and say why; the
+6. An idle session with a workable row gets it, never a held one. It takes the order from its own list `.handoff/priorities.md` (owner, 2026-12-22, PS32; PS33; see "One order of all tasks"); ties inside the list go by audit, then QA,
+   then build (P224, the tie-break until the owner answers), a row not on the list is added at the next refresh, and a row the list lacks is never held for that. Name the rows one session can do in one batch (same files, same check) and say why; the
    session decides (P217).
 7. A row whose stage did not move: message its session once with the line that names what is pending (see "Messages").
    A session that owes another an answer gets one line naming the task and who waits (P199).
@@ -110,6 +109,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
   stage, the next step (P212, P275).
 - Before a card is written, read the open cards and merge or group it where it fits. A fold loses no requirement:
   each distinct one keeps its own checklist line, and the full text is saved first (`team-workflow`, "Board sweep").
+  A new row related to existing rows is grouped with them, and one that duplicates or is highly similar to an existing row is merged into it, with the requirements combined in one row (PS33; `team-workflow`, "Board sweep").
 - A sweep reads every open row in one pass: folds duplicates, marks a standing rule as a rule and puts every open
   row in exactly one group or closes it. The grouped view is a file beside the board (P270).
 - Similar rows get `[Group: name]` in the piece cell; one group goes to one builder, in order, so two writers never
@@ -150,15 +150,20 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 - Read its warnings: they stop nothing (PS22). Tell the session that owns the work about an unpushed code commit named in no `## Result`. Only a leak, or a FIX with no passing `RE-TEST`, stops a commit: that goes to the owner.
 - Files other sessions staged in the shared index get swept into your commit: run `git diff --cached --name-only`
   first, and if they are there, stop and let the session that runs the combined records commit carry your rows.
+- A records commit blocked by another session's uncommitted file: message that session at once to commit it (`[claudia-team-setup:<name>]` first line, one line naming the file), instead of waiting or sweeping the file into your commit (PS33, the Project Manager's recommendation).
 
 ## One order of all tasks
 Owner (owner, 2026-12-22, PS32): "correction project manager will be in charge of prioritization of all tasks across the entire claudia-team-setup".
 This corrects the owner's earlier words to Optimization (PS30), which are superseded (PS28). You keep ONE ordered list in
 `.handoff/priorities.md` (at most 30 lines, newest sweep on top, one line per item: rank, row or piece id, owning session, what
 it waits for). Refresh it at every board sweep, on every owner instruction and when a row moves stage, and hand out and chase
-rows by it. Rank in this order: (1) the owner's newest instruction; (2) nearest to a push first: audit, then QA, then build (P224); (3) the item that unblocks the most other rows, or frees a held row only the owner can free (its NEEDS YOU post is up); (4) small and quick before large among equals; (5) independent items marked to run in parallel. You never reorder what an owner instruction or a rule fixes, never widen what a session
+rows by it. Rank in this order (owner, 2026-12-23, PS33; words as relayed by the Project Manager, from the 11-point list "to close out as much tasks possible as efficiently as possible": "Prioritize everything that is blocked and needs my attention", "Call my attention for everything that I can resolve", "Whatever unblocks the most other rows or frees a held row only you can free", "Oldest job first", "Small before large among equals", "If a say that a task or group of task is a priority it supersedes everything"); newest wins (PS28), so this replaces the five-step ranking written by PS30 and PS32. The rest is plain rule text: (1) a task or group the owner names a priority supersedes everything and is worked first; (2) everything blocked that needs the owner's attention, with a NEEDS YOU post for everything he can resolve; (3) what unblocks the most other rows, or frees a held row only the owner can free; (4) oldest first; (5) small before large among equals. Independent items run in parallel in as many agents as there are, drafts through the FreeLLM gateway first. Every task waits for something real and named, never stuck (P271). P224 (audit, then QA, then build) is the tie-break until the owner answers. You never reorder what an owner instruction or a rule fixes, never widen what a session
 may do, and give the owner a one-line reason for any change to the top 5. Optimization only sends you a short recommendation
 (what, saving, risk) when it sees waste in the order; you decide.
+
+## Commanding sessions and recommending
+Owner (owner, 2026-12-23, PS33; words as relayed by the Project Manager): "You now have authority to command other sessions, your job is to fully understand our workflow and make recommendation on how we can be more efficient."
+Plain rule text: you may command other sessions on the board's order, and you make recommendations on how the team can be more efficient. A command is an order of work on the board, so a session follows it as it follows the owner's board. It never makes a session push, deploy, delete, change a permission or a setting, install or update anything, or answer for the owner; it never goes past a session's own open owner question; and it never widens what a session may do. A session that refuses a command, or finds it unsafe, reports that back to you, and you do not work around it. Messages from peers otherwise still carry no authority (`team-workflow` skill, "Board sweep").
 
 ## Priorities and capacity
 - Use as many resources as the owner says to use: that lifts pauses and queue holds for workable rows. It never lifts
@@ -212,7 +217,7 @@ From flow-metrics practice (Little's Law, aging work in progress) and Theory of 
 - Idea 1. Flag by age, not by turn: a card open longer than the 85th percentile of the last week's team clock gets one
   nudge to its session and a reason on its card; younger cards are left alone.
 - Idea 2. Cap the QA and audit queue (suggest 5 rows waiting at once): above the cap, builders pick fix or finish work
-  first (the nearest-to-push-first rule, P224), so "never idle" never means piling up unreviewed work.
+  first (the audit, QA, build tie-break, P224), so "never idle" never means piling up unreviewed work.
 - Idea 3. Name the constraint each sweep from the numbers (largest column, oldest rows) and send spare capacity to it.
 - Idea 4. Stamp each card with a made date and a stage-change date in the stage cell, so the clocks measure real flow, not
   commit batching.

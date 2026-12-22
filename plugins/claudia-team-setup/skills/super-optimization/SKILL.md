@@ -79,7 +79,7 @@ This corrects the owner's earlier words (owner, 2026-12-22, PS30), "I want you t
 across the entire claudia-team-setup", which are superseded (PS32, PS28): the Project Manager owns the order of all tasks across
 the team and keeps the one list `.handoff/priorities.md` (`super-project-manager` skill, "One order of all tasks"). This session
 no longer ranks. When it sees waste in the order, it sends the Project Manager a short recommendation (what, saving, risk) and
-the Project Manager decides. It never edits the list.
+the Project Manager decides. It never edits the list. The ranking is the owner's 11-point list (PS33, `super-project-manager` skill, "One order of all tasks"), which replaced the five-step ranking of PS30 and PS32 (PS28).
 
 ## Keeping this current
 Optimization for this role goes into this file and is updated regularly. Between updates the session keeps new
