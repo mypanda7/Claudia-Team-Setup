@@ -135,10 +135,11 @@ or `id` in the object is refused. `group list [stage]` prints a JSON list of id,
 Stages: for-review, joining, attention (shown as Needs Attention), waiting, joined, invalid (shown as No Valid). Only the
 `community-manager` row may use the command: a session the hub does not know gets 403 `forbidden`, and a session bound to another row gets 403 `not_community`. The hub gives a confirmed window
 alone the groups, to read, add, move, note, delete, submit answers and start searches, except that a move into or out of attention is refused (409
-`attention`): only the Community Manager and a submitted answer form change it. Two links are one group when they differ only by `www.` or `m.` and the like, a Facebook or LinkedIn subdomain, `fb.com`, a
-trailing `/` or the port 80 or 443. For a `/groups/<name>` link the rest of the link is ignored (the query, anything after
-the name) and the letter case does not count; the same holds for a Facebook `/share/` link, which is told apart by its path
-alone. For any other link the query counts, apart from the `utm_*`, `fbclid`, `mibextid` and `ref` parts. A group's number link and
+`attention`): only the Community Manager and a submitted answer form change it. Two links are one group when they differ only by http or https, `www.` or `m.`, a Facebook or LinkedIn subdomain,
+`fb.com` (written without `www.` or `m.`: `www.fb.com` and `m.fb.com` count as another site), a trailing `/`, the port 80 or 443, or anything after `#`. For a `/groups/<name>` link only the name counts: its
+letter case, the query and anything after the name are ignored. A Facebook `/share/` link is told apart by its path,
+letter case included; its query is ignored. For any other link the letter case of the path and the query count, apart
+from the `utm_*`, `fbclid`, `mibextid` and `ref` parts. A group's number link and
 its custom-name link, or a share link and the `/groups/` link, are not seen as one group: telling needs the link
 opened. Deleted links are remembered: the session's `add` skips them (the owner may add one again by hand). Limits, as
 the leads (row 649 B1): a session that sets CLAUDE_CODE_HOST_SESSION_ID to that row's id is bound as it, and any process
