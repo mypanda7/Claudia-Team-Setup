@@ -26,13 +26,17 @@ A session can also queue a question for the owner (`ask`), only while a built pa
 view). Every open question shows in its own chat, one per session (P249); the owner's signed
 message naming it is the answer, held until that session takes it. A typed message has no time limit; only a Push button
 message expires undelivered.
-Messages not yet handed to their session and open questions are also kept in <state-dir>/<first 16 hex>-waiting.json, so
-they come back after a restart (P264). A Push button message and a relayed message are never written to that file (P264).
-When the hub loads the file it drops one by one an entry whose row is gone, that has nothing left to show, is dated in the future or repeats a row's question (P264); the file is then saved without it (P264).
-A file that is a link or lies in the project folder is not loaded and is left as it is, and so is a file that cannot be read (P264).
-A file that is not what the hub writes is not loaded either, but it is then rewritten with what the hub holds, which is nothing at first (P264).
-A message or question that is handed out leaves the file before it is handed out, and no delivered history is written to that file (P264)
-(the conversation itself is kept in <state-dir>/<first 16 hex>-claudia.db, one row per message) (P202, P266).
+Messages not yet handed to their session and open questions are also kept in the database, <state-dir>/<first 16 hex>-claudia.db
+(the `docs` row `waiting`), so they come back after a restart (P264, P266). A Push button message and a relayed message are never written there (P264).
+When the hub loads them it drops one by one an entry whose row is gone, that has nothing left to show, is dated in the future or repeats a row's question (P264); the row is then saved without it (P264).
+The file <state-dir>/<first 16 hex>-waiting.json keeps only the notices the Project Manager reads (row names and counts, no message text),
+written when they change (P266). An older such file that holds messages is imported at the first start that can, then renamed
+<name>.imported-<time>-<hex> and deleted once a backup taken after that holds its digest; until then it stays. One the hub would not
+write is set aside as <name>.bad-<time>-<hex> (P266). A waiting file that is a link or lies in the project folder is not written, and the queue
+still loads from the database (P266). A run that has no usable database uses that file as before: a link, a file in the project folder
+or a file that cannot be read is not loaded and is left as it is, and one that is not what the hub writes is rewritten with what the hub holds (P264).
+A message or question that is handed out leaves the queue before it is handed out, and no delivered history is written there (P264)
+(the conversation itself is kept in the same database, one row per message) (P202, P266).
 An older <first 16 hex>-history.json is imported into the database at the first start that can (a database built new after
 damage counts it as imported); it is then renamed <name>.imported-<time>-<hex> and deleted once a backup taken after that
 holds every message of it, and until then it stays. One the hub would not write is set aside as <name>.bad-<time>-<hex>.
@@ -2509,9 +2513,9 @@ def no_odd_file(path):
 
 class Db:
     """(P266) Claudia's one SQLite file in the state folder (row 617). It is opened, checked and backed up here; it holds `meta`
-    rows (`backup.at` at every backup, `imported.history` once the old history file was dealt with, `imported.<store>` in a
-    file built new while `restored`, pictures), the sales leads (row 649) and the chat history, one `history` row per
-    message (P2).
+    rows (`backup.at` at every backup, `imported.<store>` once the old file of a store was dealt with (all of them in a file built new
+    while `restored`), `sum.<store>` the sha256 of the bytes a store's old file held when it was imported (P3), pictures), the sales
+    leads (row 649), the chat history, one `history` row per message (P2), and the `docs` rows of the small stores (P3).
     One connection and one lock per hub run; every statement is parameterised. After the open no sqlite3 error escapes `write`,
     `read` or `backup`; `write` re-raises what `fn` itself raises (after the rollback) and `read` raises OverflowError for an
     integer argument above 64 bits. No log line carries a path, a statement or a value: only `db <step> failed: <ExceptionType>`, or at the open
@@ -2750,9 +2754,9 @@ class Db:
         self.write(lambda c: c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("backup.at", now)))
         return True
 
-    def backed_up(self, sql):
-        """(P266) A backup taken now and read back from its own file: the first column of `sql` as a set, or None when no
-        backup was taken, or it cannot be read or does not pass integrity_check."""
+    def backed_up(self, sql, args=()):
+        """(P266) A backup taken now and read back from its own file: the first column of `sql` (parameterised by `args`) as a set,
+        or None when no backup was taken, or it cannot be read or does not pass integrity_check."""
         if not self.backup():
             return None
         try:
@@ -2760,7 +2764,7 @@ class Db:
             try:
                 if c.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     return None
-                return {r[0] for r in c.execute(sql)}
+                return {r[0] for r in c.execute(sql, args)}
             finally:
                 c.close()
         except (OSError, sqlite3.Error, ValueError) as e:
@@ -2821,6 +2825,79 @@ def open_db(chat, state_dir, project):
         chat.hist_note, chat.hist_hold = "aside", True
 
 
+def doc_put(c, name, body):  # (P266) one `docs` row, inside a transaction
+    c.execute("INSERT OR REPLACE INTO docs (name, body, at) VALUES (?, ?, ?)", (name, body, utc()))
+
+
+def doc_read(db, name):
+    """(P266) [] when the `docs` row is not there, [its bytes] when it is, None when the database could not be read."""
+    got = db.read("SELECT body FROM docs WHERE name = ?", (name,))
+    return None if got is None else [bytes(b) for (b,) in got]
+
+
+def doc_start(db, name, path, limit, parse, plain=None):
+    """(P266) One small store's old file at a hub start, against its `docs` row (row 617 P3, P4). Returns (ok, bad, kept).
+    ok False: the old file stays the store of this run (the database could not be read or written, or the file could not be moved).
+    bad: the file was not what the hub writes (`parse` gave None, or it is over `limit` bytes) and was set aside as `.bad-<UTC>-<hex4>`.
+    kept: a copy of the old file stays on disk that the database may not hold, so the attachment copies it names must stay.
+    Once per store (`meta` row `imported.<name>`, written in the same transaction as the row and the sha256 of the file's bytes under
+    `sum.<name>`) the file is read and imported; a file missing or set aside counts as imported with no row. A file still at its name
+    is then renamed `<name>.imported-<UTC>-<hex4>` and never read into the database again, unless `plain(parsed)` says it only
+    holds what the export keeps (the waiting file's notices). Every `.imported-*` copy is deleted only when a backup taken now, read
+    back and integrity-checked, holds the digest of its bytes (Security M2); a copy the digest does not name (an older hub wrote it)
+    stays, is logged as `<name> check failed: kept` and sets `kept`."""
+    done = db.read("SELECT 1 FROM meta WHERE k = ?", ("imported." + name,))
+    if done is None:
+        return False, False, False
+    done = bool(done)
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(limit + 1)
+    except FileNotFoundError:
+        raw = None
+    except OSError:  # unreadable just now: left as it is
+        return done, False, True
+    parsed = None if raw is None or len(raw) > limit else parse(raw)
+    bad = raw is not None and parsed is None
+    stamp = "%s-%s" % (utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(2))
+    if bad:
+        try:
+            os.replace(path, "%s.bad-%s" % (path, stamp))
+            os.utime("%s.bad-%s" % (path, stamp))  # its age counts from now
+        except OSError:
+            return False, True, True
+        raw = None
+    if not done:
+        def put(c):
+            if raw is not None:
+                doc_put(c, name, raw)
+                c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("sum." + name, hashlib.sha256(raw).hexdigest()))
+            c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("imported." + name, utc()))
+        if not db.write(put):  # rolled back: the file is untouched and the next start tries again
+            return False, bad, False
+    if raw is not None and not (plain and plain(parsed)):
+        try:
+            os.replace(path, "%s.imported-%s" % (path, stamp))
+        except OSError:
+            return False, bad, True
+    folder, base = os.path.split(path)
+    olds = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(base + ".imported-")]
+    kept = False
+    held = db.backed_up("SELECT v FROM meta WHERE k = ?", ("sum." + name,)) if olds else None
+    for p in olds:
+        try:
+            with open(p, "rb") as f:
+                same = held is not None and hashlib.sha256(f.read(limit + 1)).hexdigest() in held
+            if same:
+                os.remove(p)
+                continue
+        except OSError:
+            pass
+        kept = True
+        db._log(name + " check failed: kept")  # (P266)
+    return True, bad, kept
+
+
 class ChatStore:
     def __init__(self, clock=time.monotonic, folder=None, project=None):
         self.clock, self.lock = clock, threading.Lock()
@@ -2848,7 +2925,7 @@ class ChatStore:
         # delivery: message id -> (queued at, pairing, file paths, question it answers), row -> its one waiter,
         # row -> (session, message, handed out at) owed an answer; polling: waiter ids with a long-poll open
         self.meta, self.waiters, self.awaiting, self.polling = {}, {}, {}, set()
-        # memory only (P272): row -> notice, which only a save that runs _notices_gc writes to the waiting file; when notices were made (hourly cap); when a row's notice was last made or moved by a send;
+        # memory only (P272): row -> notice, which only a save that runs _notices_gc writes to the notices export (P266); when notices were made (hourly cap); when a row's notice was last made or moved by a send;
         # how often _notice has returned at the hourly cap; _notices_gc sets it back to 0 before its own _notice calls (P272)
         self.notices, self.notice_log, self.notice_at, self.dropped = {}, collections.deque(), {}, 0
         # the last Push button message until DevOps answers it; push_lock makes "one at a time" hold for two presses
@@ -2862,8 +2939,11 @@ class ChatStore:
         self.uhour = collections.deque()  # (row 624) unconfirmed sends and reactions, the last hour
         self.usent, self.uadded = collections.deque(), collections.deque()  # unconfirmed sends and uploads, the last minute
         self.ursent, self.urhour = collections.deque(), collections.deque()  # (row 624 F2) unconfirmed room sends, their own count
-        # the waiting file: set by restore() alone, so only the hub that holds the port reads or writes it
+        # the waiting queue: set by restore() alone, so only the hub that holds the port reads or writes it. keep: the waiting file's path (the
+        # queue's file, or with wdb the notices export, P266); wdb: the Db that holds the queue's `docs` row, None while the file is the store;
+        # noexport: the export file is not written (a link, or in the project); exported: the bytes of the export last written
         self.keep, self.kept, self.closed, self.restore_failed = None, None, False, False
+        self.wdb, self.noexport, self.exported = None, False, None
         # the history file: set by restore() alone. hist: row -> every message of it, oldest first, whole;
         # hpaths: kept message id -> its attachment copies; hist_note: None, "aside", "blocked", "full" or "write_failed"
         self.hist_path, self.hist_kept, self.hist, self.hpaths, self.hist_note, self.hist_hold = None, None, {}, {}, None, False
@@ -2877,8 +2957,9 @@ class ChatStore:
         registry could not be read: nothing is dropped for its row."""
         with self.lock:
             folder = os.path.realpath(os.path.dirname(path))
-            if not (os.path.islink(path) or self.project and inside(folder, os.path.realpath(self.project))):
-                self._load(path, rows)
+            blocked = os.path.islink(path) or bool(self.project and inside(folder, os.path.realpath(self.project)))
+            if self.db or not blocked:  # (P266) the queue is in the database whatever the file's name stands behind
+                self._load(path, rows, blocked)
             if hist:
                 self._open_history(hist)
         self.wipe()
@@ -2895,20 +2976,45 @@ class ChatStore:
         if self.db:
             self.db.close()  # (P266) after the flushes
 
-    def _load(self, path, rows):  # lock held
-        for name in os.listdir(os.path.dirname(path)):  # a write cut off half way leaves message text behind
-            if name.startswith(os.path.basename(path) + ".") and name.endswith(".tmp"):
-                remove_copy(os.path.join(os.path.dirname(path), name))
-        try:
-            with open(path, "rb") as f:
-                raw = f.read(WAIT_FILE_MAX + 1)
-        except FileNotFoundError:
-            self.keep = path
-            return
-        except OSError:  # unreadable just now: left as it is for the next start, never written over
+    def _waiting_db(self, path, blocked):  # lock held. (P266) ("db", body or None): the queue is in the database; ("file", None): the old file is the store of this run; ("stop", None): unreadable, nothing is loaded or saved
+        if not blocked:
+            ok, bad, kept = doc_start(self.db, "waiting", path, WAIT_FILE_MAX, parse_waiting, lambda p: not p[0] and not p[1])
+            if bad:
+                self.restore_failed = True
+            self.hist_hold = self.hist_hold or bad or kept  # a copy that stays may name attachment copies
+            if not ok:
+                return "file", None
+        got = doc_read(self.db, "waiting")
+        if got is None:
             self.restore_failed = True
+            return "stop", None
+        self.wdb, self.keep, self.noexport = self.db, path, blocked
+        return "db", got[0] if got else None
+
+    def _load(self, path, rows, blocked=False):  # lock held
+        how, raw = "file", None
+        if self.db:
+            how, raw = self._waiting_db(path, blocked)
+            if how == "stop":
+                return
+        if how == "file":
+            if blocked:
+                return
+            for name in os.listdir(os.path.dirname(path)):  # a write cut off half way leaves message text behind
+                if name.startswith(os.path.basename(path) + ".") and name.endswith(".tmp"):
+                    remove_copy(os.path.join(os.path.dirname(path), name))
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read(WAIT_FILE_MAX + 1)
+            except FileNotFoundError:
+                self.keep = path
+                return
+            except OSError:  # unreadable just now: left as it is for the next start, never written over
+                self.restore_failed = True
+                return
+            self.keep = path
+        elif raw is None:
             return
-        self.keep = path
         saved = parse_waiting(raw)
         if saved is None:
             self.restore_failed = True
@@ -3478,7 +3584,7 @@ class ChatStore:
         self.notice_at[row] = now
         self.notices[row] = {"row": row, "count": 1, "at": m["at"], "id": m["id"]}
 
-    # (P272) a notice is not only made at send time: _wake (once past its first return) and _save (only in a store that keeps a waiting file and is not closed) call this to work it out from what is held, so a
+    # (P272) a notice is not only made at send time: _wake (once past its first return) and _save (only in a store that keeps a waiting queue and is not closed) call this to work it out from what is held, so a
     # confirmed message held over a restart, or sent while its row's listener still counted, can get one too (P272)
     def _notices_gc(self, now):  # lock held: afterwards a row has a notice only if a confirmed message or press waits for it and it has no listener (P272)
         first = {}
@@ -3497,7 +3603,19 @@ class ChatStore:
             if row in self.notices:  # (P272) a notice whose own message or press is gone moves to the newest confirmed one still held
                 self.notices[row].update(count=min(count, QUEUE_MAX), at=m["at"], id=m["id"])
 
-    def _save(self):  # lock held. False: the file may still hold what memory no longer does
+    def _export(self):  # lock held. (P266) The waiting file as the Project Manager reads it: the notices alone, never message text; written only when it changes, and a failed write is tried again at the next save
+        if self.noexport:
+            return
+        doc = {"v": 1, "messages": [], "questions": []}
+        if self.notices:
+            doc["notices"] = list(self.notices.values())
+        if self.dropped:
+            doc["dropped"] = self.dropped
+        data = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+        if data != self.exported and replace_file(self.keep, data, "%s.%s.tmp" % (self.keep, secrets.token_hex(4))) is True:
+            self.exported = data
+
+    def _save(self):  # lock held. False: the queue may still hold what memory no longer does (the database row, or without one the file)
         if not self.keep:
             return True
         if self.closed:
@@ -3514,6 +3632,14 @@ class ChatStore:
                              "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], paths)]})
         questions = [{k: q[k] for k in ("q", "row", "text", "at")} for q in self.questions]
         doc = {"v": 1, "messages": messages, "questions": questions}
+        if self.wdb:  # (P266) the queue is the `docs` row; the file at the old name holds the notices only
+            data = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+            if data != self.kept:
+                if not self.wdb.write(lambda c: doc_put(c, "waiting", data)):
+                    return False
+                self.kept = data
+            self._export()
+            return True
         if self.notices:  # keys only when there is something to say: the file stays as it was otherwise
             doc["notices"] = list(self.notices.values())
         if self.dropped:
@@ -3550,7 +3676,7 @@ class ChatStore:
         return self.folder
 
     def wipe(self):
-        """At hub start and exit: every copy goes, but those of a message the waiting file still holds. Only files with (P202)
+        """At hub start and exit: every copy goes, but those of a message the waiting queue still holds. Only files with (P202)
         a stored name, never a folder. (P202)"""
         with self.lock:
             if self.restore_failed and not self.keep or self.hist_hold:
@@ -5151,7 +5277,8 @@ def history_leftovers(path, start):
             old = tuple(b + k for b in (base, base.replace("-history.", "-waiting.")) for k in ("imported-", "bad-"))  # (P266)
             gone += [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(old)]
         else:
-            asides = [path + ".aside"] + [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(base + "bad-")]
+            bad = tuple(b + "bad-" for b in (base, base.replace("-history.", "-waiting.")))  # (P266)
+            asides = [path + ".aside"] + [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(bad)]
             gone += [p for p in asides if os.path.isfile(p) and time.time() - os.path.getmtime(p) > ASIDE_KEEP]
             if path.endswith("-history.json"):  # (P266) the database's age is in its name: a rename keeps the old mtime
                 bad = os.path.basename(path)[:-len("-history.json")] + "-claudia.db.bad-"
@@ -8954,6 +9081,140 @@ def history_db_selftest(tmp):
         case(tmp)
 
 
+WDB_ROWS = {"tech-lead", "developer"}
+
+
+def wdb_old(tmp, name, text):
+    """(P266) The bytes of a waiting file as a hub wrote it before the database: one held message and one open question."""
+    base = os.path.join(tmp, "wdbold-" + name)
+    sd, pj = os.path.join(base, "state"), os.path.join(base, "proj")
+    os.makedirs(sd)
+    os.makedirs(pj)
+    cs = ChatStore(folder=files_dir(sd, pj), project=pj)
+    cs.restore(waiting_file(sd, pj), WDB_ROWS)
+    w = cs.pair(cs.new_code("n")[1]["code"])[1]["pair"]  # a window a link opened: its messages are confirmed, so they are saved
+    assert cs.send("tech-lead", text, WDB_ROWS, w)[0] == 200 and cs.ask("developer", "Ship " + text)[0] == 200
+    cs.close()
+    raw = pathlib.Path(waiting_file(sd, pj)).read_bytes()
+    assert parse_waiting(raw) is not None and text.encode() in raw
+    return raw
+
+
+def wdb_export(path):  # the waiting file read as the Project Manager reads it
+    raw = pathlib.Path(path).read_bytes()
+    return raw, json.loads(raw)
+
+
+def wdb_import_case(tmp):
+    """(P266) Row 617 P3: held messages and open questions live in the database, survive a restart, and the waiting file keeps the notices."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wimport")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    text = "zebra it's; DROP TABLE docs; --"
+    old = wdb_old(tmp, "a", text)
+    pathlib.Path(wpath).write_bytes(old)
+    one = start()
+    assert table("SELECT name FROM docs") == ["waiting"], "the held messages are not in the database"
+    assert hdb_texts(one) == [text] and [q["text"] for q in one.questions] == ["Ship " + text], "the old file was not read into the queue"
+    raw, doc = wdb_export(wpath)
+    assert doc["messages"] == [] and doc["questions"] == [] and b"zebra" not in raw, "the waiting file still holds message text"
+    assert [sorted(n) for n in doc["notices"]] == [["at", "count", "id", "row"]] and doc["notices"][0]["row"] == "tech-lead", doc
+    assert copies() == {} and not one.hist_hold, "the old file stayed after a backup held its digest"
+    assert table("SELECT count(*) FROM meta WHERE k = 'imported.waiting'") == [1] and len(table("SELECT v FROM meta WHERE k = 'sum.waiting'")) == 1
+    one.db.close()  # no close: the process is gone
+    two = start()
+    assert hdb_texts(two) == [text] and [q["text"] for q in two.questions] == ["Ship " + text], "a held message or question did not survive a restart"
+    assert b"zebra" not in wdb_export(wpath)[0] and copies() == {}
+    w = two.pair(two.new_code("n")[1]["code"])[1]["pair"]
+    assert two.send("tech-lead", "okapi second", WDB_ROWS, w)[0] == 200
+    two.db.close()
+    three = start()
+    assert hdb_texts(three) == [text, "okapi second"], "a message sent after the import was lost"
+    three.close()
+    newer = wdb_old(tmp, "b", "okapi newer")  # as an older hub writes it after a downgrade
+    pathlib.Path(wpath).write_bytes(newer)
+    four = start()
+    assert hdb_texts(four) == [text, "okapi second"] and four.hist_hold, "an old file was imported a second time, or its copies could be wiped"
+    assert list(copies().values()) == [newer] and b"okapi" not in wdb_export(wpath)[0], "a copy the database does not hold was removed"
+    four.close()
+
+
+def wdb_invalid_case(tmp):
+    """(P266) A waiting file the hub would not write is set aside as `.bad-*`, counts as imported, and a later file is not read."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "winvalid")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    pathlib.Path(wpath).write_bytes(b"\xff damaged")
+    one = start()
+    assert list(copies(".bad-").values()) == [b"\xff damaged"], "the bad waiting file was not set aside as .bad-*"
+    assert table("SELECT count(*) FROM meta WHERE k = 'imported.waiting'") == [1] and one.restore_failed and one.hist_hold
+    assert wdb_export(wpath)[1]["messages"] == []
+    one.close()
+    later = wdb_old(tmp, "c", "zebra later")
+    pathlib.Path(wpath).write_bytes(later)
+    two = start()
+    assert hdb_texts(two) == [] and list(copies().values()) == [later] and not two.restore_failed, "a later file was imported"
+    two.close()
+
+
+def wdb_half_case(tmp):
+    """(P266) An import that cannot be written leaves the file in charge, and the next start imports it."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "whalf")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    pathlib.Path(wpath).write_bytes(wdb_old(tmp, "d", "zebra kept"))
+
+    def refuse(self, sql, *a):
+        if "INTO docs" in sql:
+            raise sqlite3.OperationalError("database or disk is full")
+        return sqlite3.Connection.execute(self, sql, *a)
+
+    DbConn.execute = refuse
+    try:
+        one = start()
+    finally:
+        del DbConn.execute
+    assert table("SELECT count(*) FROM docs") == [0] and table("SELECT count(*) FROM meta WHERE k = 'imported.waiting'") == [0]
+    assert hdb_texts(one) == ["zebra kept"]
+    w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+    assert one.send("tech-lead", "meanwhile", WDB_ROWS, w)[0] == 200
+    one.close()
+    assert b"meanwhile" in pathlib.Path(wpath).read_bytes(), "the file was not the store while the import could not be made"
+    two = start()
+    assert hdb_texts(two) == ["zebra kept", "meanwhile"] and table("SELECT name FROM docs") == ["waiting"], "the next start did not import the file"
+    assert b"zebra" not in wdb_export(wpath)[0]
+    two.close()
+
+
+def wdb_linked_case(tmp):
+    """(P266) A link at the waiting file's name stops the export alone: the queue still loads from the database, and nothing is wiped."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wlinked")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    pathlib.Path(wpath).write_bytes(wdb_old(tmp, "e", "zebra linked"))
+    start().close()
+    before = pathlib.Path(wpath).read_bytes()
+    real_islink = os.path.islink
+    os.path.islink = lambda p: str(p) == wpath or real_islink(p)  # a link at the file's name (faked: no privilege here)
+    try:
+        two = start()
+        assert hdb_texts(two) == ["zebra linked"], "a link at the waiting file's name stopped the queue loading from the database"
+        w = two.pair(two.new_code("n")[1]["code"])[1]["pair"]
+        assert two.send("tech-lead", "okapi linked", WDB_ROWS, w)[0] == 200
+        two.close()
+    finally:
+        os.path.islink = real_islink
+    assert pathlib.Path(wpath).read_bytes() == before, "the export was written behind a link"
+    three = start()
+    assert hdb_texts(three) == ["zebra linked", "okapi linked"]
+    three.close()
+
+
+WDB_CASES = (wdb_import_case, wdb_invalid_case, wdb_half_case, wdb_linked_case)
+
+
+def waiting_db_selftest(tmp):
+    """(P266) Row 617 P3: held messages and open questions in the database; the waiting file keeps the notices."""
+    for case in WDB_CASES:
+        case(tmp)
+
+
 def run_selftest():
     ach ="access-" + "control"
     with tempfile.TemporaryDirectory() as tmp:
@@ -8969,6 +9230,7 @@ def run_selftest():
         housekeeping_selftest(tmp)
         db_selftest(tmp)
         history_db_selftest(tmp)
+        waiting_db_selftest(tmp)
         task_selftest(tmp)
         sales_selftest(tmp)
         proj = os.path.join(tmp, "proj")
@@ -15109,7 +15371,9 @@ def waiting_selftest(hub, port, req, proj, tmp):
 
 def notice_selftest(hub, port, req, proj, tmp):
     """(P272) A confirmed message held for a row with no listener can leave a notice (row, count, at, id; never text) in
-    the waiting file, for the Project Manager to read. Derived, memory only, never restored."""
+    the waiting file, for the Project Manager to read. Derived, memory only, never restored. This test runs the store on the file,
+    as a hub without a usable database does; with the database that file is the notices export alone, and `waiting_db_selftest`
+    checks the same notice keys there (P266)."""
     sd = os.path.join(tmp, "notice-state")
     os.makedirs(sd)
     path, folder = waiting_file(sd, proj), files_dir(sd, proj)
