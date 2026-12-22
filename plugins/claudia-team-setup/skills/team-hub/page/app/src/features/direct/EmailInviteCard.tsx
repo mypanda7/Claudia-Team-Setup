@@ -12,6 +12,7 @@ import { DOORS, NOTE_MAX, declineBody, dropHeldIfOut, holdToken, reasonBody, tak
 import '../chat/chat.css';
 
 type Sender = { handle: string; avatar: string | null; photo: boolean };
+type Room = { name: string; pictureUrl: string | null };
 
 export function WhyNotSheet({ name, send, onClose, noNote }: { name: string; noNote?: boolean; send: (reason: DeclineReason, note: string) => Promise<unknown>; onClose: () => void }) {
   const [reason, setReason] = useState<DeclineReason | null>(null);
@@ -52,6 +53,7 @@ export function EmailInviteCard() {
   const asks = !acting;
   const link = useRef(tokenFromHash(location.hash)).current;
   const [sender, setSender] = useState<Sender | null>(null);
+  const [room, setRoom] = useState<Room | null>(null);
   const [dead, setDead] = useState(!link);
   const [photo, setPhoto] = useState<string | null>(null);
   const [viewing, setViewing] = useState(false);
@@ -67,7 +69,7 @@ export function EmailInviteCard() {
   useEffect(() => {
     if (!link) return;
     let on = true;
-    void api.post<{ sender: Sender }>(DOORS.card, { token: link }).then((r) => on && setSender(r.sender), () => on && setDead(true));
+    void api.post<{ sender: Sender; room?: Room }>(DOORS.card, { token: link }).then((r) => on && (setSender(r.sender), setRoom(r.room ?? null)), () => on && setDead(true));
     return () => void (on = false);
   }, [link]);
 
@@ -103,8 +105,8 @@ export function EmailInviteCard() {
       if (!m || m.isGuest) return;
       const t = takeHeld(localStorage) ?? (kept ? null : link);
       if (!t) return;
-      const r = await api.post<{ id: number }>(DOORS.accept, { token: t });
-      navigate(`/dm/${r.id}`);
+      const r = await api.post<{ id?: number; code?: string; groupId?: number }>(DOORS.accept, { token: t });
+      navigate(r.code ? `/invite/${r.code}` : r.groupId ? `/g/${r.groupId}` : `/dm/${r.id}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setDead(true);
       else toast(copy.errors.generic);
@@ -128,27 +130,28 @@ export function EmailInviteCard() {
     }
   };
 
-  const avatar = <Avatar emoji={sender.avatar} imageUrl={photo} size={128} />;
+  const shownPhoto = room?.pictureUrl ? apiUrl(room.pictureUrl) : photo;
+  const avatar = <Avatar emoji={sender.avatar} imageUrl={shownPhoto} size={128} />;
   return (
     <>
       <AppHeader />
       <main className="pc-centered wrap" id="main" style={{ minHeight: 'calc(100dvh - 57px - var(--inset-top))' }}>
         <section className="card stack center" style={{ justifyItems: 'center' }}>
-          {photo ? (
-            <button type="button" className="pc-pop-photo" aria-label={fill(copy.direct.viewPicture, { name })} onClick={() => setViewing(true)}>{avatar}</button>
+          {shownPhoto ? (
+            <button type="button" className="pc-pop-photo" aria-label={fill(copy.direct.viewPicture, { name: room ? room.name : name })} onClick={() => setViewing(true)}>{avatar}</button>
           ) : (
             avatar
           )}
-          <h1><bdi>{fill(copy.direct.incoming, { name })}</bdi></h1>
-          <p>{copy.direct.emailInvite}</p>
+          <h1><bdi>{room ? fill(copy.direct.roomIncoming, { name, room: room.name }) : fill(copy.direct.incoming, { name })}</bdi></h1>
+          <p>{room ? copy.direct.roomEmailInvite : copy.direct.emailInvite}</p>
           <div className="row wrap-row" style={{ justifyContent: 'center' }}>
-            <button className="btn" disabled={off} onClick={() => void accept()}>{copy.direct.accept}</button>
+            <button className="btn" disabled={off} onClick={() => void accept()}>{room ? copy.direct.roomContinue : copy.direct.accept}</button>
             <button className="btn ghost" disabled={off} onClick={() => void decline(false)}>{copy.direct.decline}</button>
             <button className="btn ghost" disabled={off} onClick={() => setBlocking(true)}>{copy.direct.block}</button>
           </div>
         </section>
       </main>
-      <ImageViewer src={viewing ? photo : null} alt={fill(copy.direct.viewPicture, { name })} onClose={() => setViewing(false)} />
+      <ImageViewer src={viewing ? shownPhoto : null} alt={fill(copy.direct.viewPicture, { name: room ? room.name : name })} onClose={() => setViewing(false)} />
       <Sheet open={blocking} onClose={() => setBlocking(false)} title={fill(copy.direct.blockTitle, { name })}>
         <p>{copy.direct.blockBody}</p>
         <button className="btn block" disabled={busy} onClick={() => (setBlocking(false), void decline(true))}>{copy.direct.block}</button>

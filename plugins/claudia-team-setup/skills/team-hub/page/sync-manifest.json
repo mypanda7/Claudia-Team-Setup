@@ -1,6 +1,6 @@
 {
- "sourceCommit": "633fece98ef800c38ffa58e6d3c79d4cec7d8fbb",
- "pluginVersion": "0.11.626",
+ "sourceCommit": "f0a08a109dd715c8cf395c685288fddaf7c2a6a9",
+ "pluginVersion": "0.11.628",
  "watched": {
   "app/src/features/chat/nudity.ts": "4a6803203ef55da09770e1f3e16c845ac92961030f205f0d3c6f17cbbfe22a56",
   "app/src/features/chat/videoShrink.ts": "3a0f952905b877a418659ab1ecc962c49ec521ee04ed6db78711092dd3e1abb9",
@@ -34,8 +34,8 @@
    "clean": "e62420cf60a8e636dc1b7a61bc0a81ab608d205bf312b572b635a269c8caf6e0"
   },
   "app/src/copy.ts": {
-   "source": "52ea7ffe3bde7389351f67e2383d3166ab13ee878f66c6ace8b9d9e657db05ad",
-   "clean": "40f71427fdff4228fdcea4818c94757a0e61dda7b635353101bd8472da2447d8"
+   "source": "5fce484757a93f6b183a337746deffa9708c3fbc773361ce6925171ec3cc4b9f",
+   "clean": "1b19516b2e7661059357b528d4e7de6fb4145b218258b85ca4d74326a4e6562e"
   },
   "app/src/features/admin/RemoveSheet.tsx": {
    "source": "58f94800ae468e3819f10d25400a581f5611d35255434881b56d7701e2def05f",
@@ -173,8 +173,8 @@
    "clean": "d1ee6f3de7de97a803d8f758f06b96b0cd15df78c86e830b7fcf2174e3b734cd"
   },
   "app/src/features/direct/EmailInviteCard.tsx": {
-   "source": "64f2b9be00750221f05b3e381809e2d4ccc3199a66c728f81da85670117f0f00",
-   "clean": "50ca66015ea247dc8dbb54d52c6e3f4ca6f022ab2bf75a8372ebbe45b469f4dc"
+   "source": "49cc1892a872ae7c8c1e4cfbd26726046c5724f1f73564491d0a1561ec7041f5",
+   "clean": "d7f35acdae393cad44c3efa73f75bc437e603479e7f5fa8004790f989dc90f5f"
   },
   "app/src/features/direct/emailInvite.ts": {
    "source": "b1adba2987bd83813cdc609af83a440769192d86f7372ee5b80af94b0a01fc5e",
