@@ -41,6 +41,7 @@ before updating if you depend on its behaviour, and check this roster still name
 | `humanizer` | github.com/blader/humanizer | Plain, human wording for owner-facing and customer-facing copy |
 | `ponytail` | github.com/DietrichGebert/ponytail | A tie-breaker for how much code to write inside an approved piece |
 | `modern-web-guidance` | github.com/googlechrome/modern-web-guidance | The designer's modern web platform guidance (owner, 2026-12-09, P127) |
+| `playwright` | github.com/microsoft/playwright-mcp (listed in github.com/anthropics/claude-plugins-public) | Headless browser tools (MCP) for QA checks and website crawling; any session may use its tools, it brings no skill |
 
 A companion already installed from its author's own marketplace works just as well: the roster goes
 by the plugin's name, not by where it was installed from.

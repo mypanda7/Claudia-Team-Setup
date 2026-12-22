@@ -8,7 +8,7 @@ new machine up in.
 - The Claude desktop app, signed in. The team's sessions need it; the terminal CLI has no session tools.
 - Git, and Python 3.9 or newer.
 - GitHub CLI (`gh`), signed in, if your projects use GitHub.
-- Node.js, if your project uses it. The `modern-web-guidance` companion runs `npx`.
+- Node.js, if your project uses it. The `modern-web-guidance` and `playwright` companions run `npx`.
 - Optional: graphify (`python -m pip install --user graphifyy`). Setup installs it when it is missing.
 
 ## 2. Get your project
@@ -20,7 +20,7 @@ Clone or copy your project folder. Its `CLAUDE.md` carries your project's own ru
 In the project folder, follow [Install](../README.md#install) in the README, then
 [After installing](../README.md#after-installing-for-claude-when-it-ran-the-install). Setup starts the team's
 sessions, the Sales sessions included, and installs the companion plugins this marketplace lists
-(`ui-ux-pro-max`, `humanizer`, `ponytail`, `modern-web-guidance`). A step the app refuses comes back as a card
+(`ui-ux-pro-max`, `humanizer`, `ponytail`, `modern-web-guidance`, `playwright`). A step the app refuses comes back as a card
 or a question to click. The Sales set needs two owner actions: start the AI Sales Manager, then send a first
 message in its session before it starts its five Sales sessions.
 
