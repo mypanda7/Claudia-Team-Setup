@@ -8,7 +8,7 @@ new machine up in.
 - The Claude desktop app, signed in. The team's sessions need it; the terminal CLI has no session tools.
 - Git, and Python 3.9 or newer.
 - GitHub CLI (`gh`), signed in, if your projects use GitHub.
-- Node.js, if your project uses it. The `modern-web-guidance` and `playwright` companions run `npx`.
+- Node.js, if your project uses it. The `modern-web-guidance` and `playwright` companions run `npx`; `playwright` downloads a browser (about 150 MB) the first time it is used.
 - Optional: graphify (`python -m pip install --user graphifyy`). Setup installs it when it is missing.
 
 ## 2. Get your project
