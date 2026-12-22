@@ -84,6 +84,10 @@ function useGroups() {
 const platformPill = (doc: GroupDoc, g: Group) => <span className="pill">{platformName(doc, g.platform)}</span>;
 const byPill = (g: Group) => <span className="pill">{byedName(g)}</span>;
 const answersPill = (g: Group) => (g.stage === 'attention' ? <span className="pill pc-wait-pill">Needs your answers</span> : null);
+const readable = (iso: string) => {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8)) : new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+};
 const movable = (g: Group) => g.stage !== 'attention';
 
 export function Community() {
@@ -200,7 +204,7 @@ export function Community() {
                         <button type="button" className="pc-board-open" data-group={g.id} aria-haspopup="dialog" onClick={() => show(g.id)}>
                           <span className="pc-board-piece">{title(g)}</span>
                           <span>{platformPill(doc, g)} {answersPill(g)}</span>
-                          {g.members && <span className="note pc-board-one">{g.members} members</span>}
+                          {g.members && <span className="note pc-board-one">{g.members}</span>}
                           <span>{byPill(g)}</span>
                         </button>
                         { }
@@ -254,7 +258,7 @@ function AddGroup({ doc, wide, close, change, landed }: { doc: GroupDoc; wide: b
         </div>
         <div className="field">
           <label htmlFor="grp-url">URL</label>
-          <input id="grp-url" type="url" required pattern="https?://.+" maxLength={2000} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={url} onChange={(e) => setUrl(e.target.value)} />
+          <input id="grp-url" type="url" required pattern="https?://.+" maxLength={2000} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={url} onChange={(e) => (setUrl(e.target.value), setError(''))} />
         </div>
         <div className="field">
           <label htmlFor="grp-members">Members</label>
@@ -293,7 +297,7 @@ function GroupPanel({ doc, group, wide, close, change }: { doc: GroupDoc; group:
     e.preventDefault();
     if (text.trim() && (await run({ op: 'note', id: group.id, text: text.trim() }))) setText('');
   };
-  const fields: [string, string | undefined][] = [['Platform', platformName(doc, group.platform)], ['Members', group.members], ['Stage', stageName(group.stage)], ['Added by', group.by === 'you' ? 'You' : 'Community Manager'], ['Date added', group.added]];
+  const fields: [string, string | undefined][] = [['Platform', platformName(doc, group.platform)], ['Members', group.members], ['Stage', stageName(group.stage)], ['Added by', group.by === 'you' ? 'You' : 'Community Manager'], ['Date added', readable(group.added)]];
   const body = (
     <div className="pc-board-panel">
       {answersPill(group) && <p>{answersPill(group)}</p>}
