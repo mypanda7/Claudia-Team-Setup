@@ -139,10 +139,11 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    own pieces: work found is started at once; with nothing queued and nothing waited for, the timer stops; a check
    approves nothing (P162, P216). An open question to the owner does not stop its other rows (P146, P213), and a row
    held by a rule the owner gave, such as a hold, is not queued (P216).
-   A turn never ends waiting (owner, 2026-12-22, row 671, P283: "remember never allow idle tasks"). A step a session can
-   already start (queued, planned, approved, or its own next step) it starts at once and never asks "Want me to start
-   it?"; a session that must ask the owner something names, in the same message, what it keeps doing meanwhile, and
-   starts that; when nothing else can go on it says what is held and what each hold waits for (P283; with P90, P146, P216, P219).
+   Never allow idle tasks (owner, 2026-12-22, row 671, P283: "remember never allow idle tasks"). In practice: a turn
+   never ends waiting. A step a session can already start (queued, planned, approved, or its own next step) it starts at
+   once and never asks "Want me to start it?"; a session that must ask the owner something names, in the same message,
+   what it keeps doing meanwhile, and starts that; when nothing else can go on it says what is held and what each hold
+   waits for (with P90, P146, P216, P219).
    Use all available resources (owner, 2026-12-16, P221: "I also need you to ensure that there are not idle time when we
    have tasks in the pipeline. Make sure that we maximize all available resource."). A session that is idle while a row
    it can do is queued and not held starts it, or tells the Project Manager when the row is another session's (P221). The
