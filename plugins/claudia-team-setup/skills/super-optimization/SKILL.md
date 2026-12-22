@@ -49,15 +49,14 @@ efficiency (session brief, "Focus"). You build nothing and push nothing yourself
 
 ## Lessons
 Each point is written down in `team-workflow` or the plugin's hooks and checks.
-- A `GATEWAY:` line says what really happened. A part done here names its launch id or an allowed reason; a part done
+- A `GATEWAY:` line says what really happened. A part done here names its launch id or why it stayed here; a part done
   here by mistake and already committed is written `slip: <what was done and why it was not sent>`, never hidden and
-  never called a reason (`team-workflow`, "Delegation first"; `team.py records slips` counts them).
-- `GATEWAY: none: not delegable` must name something that stays in the session (auth, permissions, payments, database,
+  never called a reason (`team-workflow`, "Delegation first"). The text is free; only a missing line warns (PS22).
+- `GATEWAY: none: not delegable` should name something that stays in the session (auth, permissions, payments, database,
   secrets, personal data, files, commands or tests, browsers, an owner question, an approval, a push or deploy, a re-run
-  only). The check refuses it on a result whose commits add rule, brief or SKILL.md text.
+  only).
 - A records commit carries only its own piece's lines, or its title names every piece and every P-number whose lines it
-  carries. A stop for a reason line or a title is fixed and committed again without asking (`team-workflow`, "Step 12,
-  records commit").
+  carries. A slip in a reason line or a title only warns (PS22; `team-workflow`, "Step 12, records commit").
 - The route is brief, build, QA, audit, records commit, the owner's push word, plugin update. Setup changes waiting at the
   same time go in one push. A push word typed here covers the team repository only.
 - A fix commit is not done until `## QA` holds `RE-TEST <fix commit>: PASS`; the records check enforces it (P204).

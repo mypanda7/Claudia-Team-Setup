@@ -82,7 +82,7 @@ When the project's channel is a chat page:
   per independent piece (one file for a one-piece job) (P96).
 Only when the project's CLAUDE.md has a gateway section: hand each text-producing part of your
 work to the outside models (`gateway.py cycle`), check the combined output once, fix or redo what
-fails; you stay responsible. Full rule: `team-workflow` skill, "Delegation first". Your record carries the `GATEWAY:` line (launch ids with pass/fail, or `none:` with an allowed reason).
+fails; you stay responsible. Full rule: `team-workflow` skill, "Delegation first". Your record carries the `GATEWAY:` line (launch ids with pass/fail, or `none:` with why it stayed here).
 Everything identifying is masked before it leaves: run `anonymizer` on the brief, pass its list with `--terms`, then `cycle`; the script restores the real values in the answer.
 
 ## Legal questions

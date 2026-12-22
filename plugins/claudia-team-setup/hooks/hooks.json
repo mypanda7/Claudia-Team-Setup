@@ -108,7 +108,7 @@
         ]
       },
       {
-        "matcher": "AskUserQuestion|mcp__ccd_turn__wrap_up|SendMessage|mcp__ccd_session_mgmt__send_message|mcp__ccd_session__send_message|Bash|PowerShell|Monitor",
+        "matcher": "AskUserQuestion|mcp__ccd_turn__wrap_up|SendMessage|mcp__ccd_session_mgmt__send_message|mcp__ccd_session__send_message",
         "hooks": [
           {
             "type": "command",

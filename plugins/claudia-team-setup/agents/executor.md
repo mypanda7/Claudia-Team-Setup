@@ -99,8 +99,8 @@ brief names.
    (it does all of the following in one call: only this piece's files, never `-A`, never unrelated
    uncommitted files you found in the tree, the subject from the brief, the current branch, the attribution
    trailer your session shows, and the previous commit's author). Never plain
-   `git commit` (owner, 2026-12-09, P126), and never `git add` by hand: a project's notes and records go
-   through `team.py git records-commit` instead (P126). A guard stop is reported BLOCKED, never got past (see Rules). Never write git config.
+   `git commit` (owner, 2026-12-09, P126), and never `git add` by hand: a project's notes and records are committed by the main session only, once per task, at close
+   with `team.py git records-commit` (P126, PS22); you only write your record's `## Result`. A guard stop is reported BLOCKED, never got past (see Rules). Never write git config.
    If the project marks an audit or another run as in flight (the brief says how), wait for it
    before committing. No commit while a check is red or a point is open.
 7. Write the `## Result` section of `<turn folder>/record-<piece>.md` (P197; replaces `result-<piece>.md`; keep the other
@@ -114,7 +114,7 @@ COMMIT: <hash> <subject>
 FILES: <path — what changed>
 VERIFY: <command> -> <pass | fail + the failing lines>
 RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert or check, quoted,
-  and the commit it ran on (owner); for each commit that adds tests (every one on a FIX or COMMIT line, and every one not pushed yet written anywhere in the result; a commit you started from needs none when, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), it is named only as `on top of <commit>` and your own commit built on it, never written that way itself, is named there too) (P178), where a line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file counts as adding tests (P183), one line of exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks, nothing after it: the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is refused), the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next proves nothing (P178) | <commit>: none: <why>, for a test of something that already worked (owner, 2026-12-13, P182), which the auditor judges, never for a commit a FIX line names, nor when a FIX line names no commit (P182) | not applicable: <why>, never for a commit that adds tests (P178)>
+  and the commit it ran on (owner); for each commit that adds tests (every one on a FIX or COMMIT line, and every one not pushed yet written anywhere in the result; a commit you started from needs none when, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), it is named only as `on top of <commit>` and your own commit built on it, never written that way itself, is named there too) (P178), where a line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file counts as adding tests (P183), one line of exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks, nothing after it: the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is read as malformed), the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next proves nothing (P178) | <commit>: none: <why>, for a test of something that already worked (owner, 2026-12-13, P182), which the auditor judges, never for a commit a FIX line names, nor when a FIX line names no commit (P182) | not applicable: <why>, never for a commit that adds tests (P178)>
 FIX: <only for a fix after QA findings: the finding ids it fixes; it is not reported done until
   the record's `## QA` (P197) has `RE-TEST <commit>: PASS` for it (owner); the fix must also have proof its test failed without it (owner, 2026-12-12, P149); the proof is a RED WITHOUT FIX line, and each fix commit that adds tests has its own proof line in the form above (P149, P178) | omit>
 NOT PROVEN HERE: <what the tests could not exercise because a part was stubbed or mocked | nothing>
@@ -147,7 +147,7 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    their sections of it (P190, P197).
    Then run the records check before handing the piece over (owner, 2026-12-14, P191): `team.py records check-commit
    <turn folder>/record-<piece>.md <your other record files>`, paths from the project root; it stages nothing (P191, P197).
-   Fix what your own files cause and run it again; report anything else it lists, such as the missing QA re-test of
+   Fix what your own files cause and run it again (a `warning:` line stops nothing, PS22); report anything else it lists, such as the missing QA re-test of
    a fix not yet through QA (P191). Where git ignores `.handoff/` there is nothing to check (P191).
 8. Return six lines and nothing else:
 
@@ -201,7 +201,7 @@ step or a file the brief does not name. An `UNCLEAR:` answer comes back from you
 ## Gateway: delegation first
 Only when the project's CLAUDE.md has a gateway section: hand each text-producing part of your
 work to the outside models (`gateway.py cycle`), check the combined output once, fix or redo what
-fails; you stay responsible. Full rule: `team-workflow` skill, "Delegation first". Your record carries the `GATEWAY:` line (launch ids with pass/fail, or `none:` with an allowed reason).
+fails; you stay responsible. Full rule: `team-workflow` skill, "Delegation first". Your record carries the `GATEWAY:` line (launch ids with pass/fail, or `none:` with why it stayed here).
 Per task: split it into pieces, `cycle --job <type> --brief <one file per piece>` (it picks the model),
 check the combined output once, then always `review <id> pass|fail` (also on a fail, before redoing it).
 Everything identifying is masked before it leaves: run `anonymizer` on the brief, pass its list with `--terms`, then `cycle`; the script restores the real values in the answer.

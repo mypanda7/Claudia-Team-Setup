@@ -52,7 +52,7 @@ any step you can already start (`team-workflow`, step 3, "No idle time").
   `[claudia-team-setup:legal]`, second line `LEGAL: <the point, with its context>`. A reply of "Noted." needs nothing.
 - A workflow change, or the owner changing the workflow, goes to the optimization session as `WORKFLOW CHANGE:` with
   the owner's words quoted exactly (P170); without that session, tell your main session.
-- Your record carries the `GATEWAY:` line (launch ids with pass/fail, or `none:` with an allowed reason).
+- Your record carries the `GATEWAY:` line (launch ids with pass/fail, or `none:` with why it stayed here).
 - Checkpoint: when the main session asks, write `.handoff/checkpoints/<your name>.md`, at most 30 lines; check before
   any clear that nothing is ongoing (`team-workflow`, "Step 12, clears").
 - Keep your own card current when the project has a board: stage and a card note when you start, hand over or finish

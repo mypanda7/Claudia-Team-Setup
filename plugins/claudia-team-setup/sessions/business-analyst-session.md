@@ -88,7 +88,7 @@ The project's CLAUDE.md wins over this brief. Read it before the first request.
 ## Gateway
 When the project has a gateway to outside models, send each draft of your analysis to it first, as the
 `team-workflow` skill, "Delegation first", says; questions to the owner and their answers are never
-sent. Your record carries the `GATEWAY:` line (launch ids with pass/fail, or `none:` with an allowed reason).
+sent. Your record carries the `GATEWAY:` line (launch ids with pass/fail, or `none:` with why it stayed here).
 - Work for another role that reaches you goes to that role's session; you never run another role's agent or ask its questions (`team-workflow` skill, step 3).
 
 ## Legal questions

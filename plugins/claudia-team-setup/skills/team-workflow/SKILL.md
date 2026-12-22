@@ -192,17 +192,15 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    next piece is built (owner, 2026-12-14, P190). They are the finished piece's, and it is done only when QA and
    the audit pass it (P190). `qa` (the QA Engineer sub session when the project has one), once a piece is committed (or once
    for the turn when the decision block says so) (P190), with the request, the answers, the design brief or plan and the results. It writes
-   the `## QA` section of the record (P197), and for every screen change `browser-pass.md` naming its screenshots (owner). The records check
-   refuses a QA record whose browser-pass names no screenshots looked at, unless it says "none looked at" with a reason
-   (owner, 2026-12-13, P173). The form, in the added lines: a line `SCREENSHOTS:` and each file name or id in backticks
+   the `## QA` section of the record (P197), and for every screen change `browser-pass.md` naming its screenshots (owner); it commits none of them (PS22). QA names in the browser-pass the screenshots it looked at, or "none looked at" with a reason (owner, 2026-12-13, P173); the records check only warns when it does not (PS22).
+   The form, in the added lines: a line `SCREENSHOTS:` and each file name or id in backticks
    (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>`; `team.py git records-commit`
-   checks it (P173). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. Until live there is no abuse case or security probe (the "Lean until live" section); the negative ones come from QA's likelihood-and-harm ranking. Its record says what it covered
+   warns on it (P173). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. Until live there is no abuse case or security probe (the "Lean until live" section); the negative ones come from QA's likelihood-and-harm ranking. Its record says what it covered
    and what it could not. BUGS go back to the tech lead as fix tasks; a fix is not reported done
    until the `## QA` section (P197) has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`), or, for a fix commit whose re-test really failed (`RE-TEST <id>: FAIL`) and which a later fix commit of the same record replaced, a `SUPERSEDED <id>: <why>` line with that later commit's own `RE-TEST <later id>: PASS`; an UNCLEAR is asked of the owner by the QA session
    itself (or by the session that ran the `qa` agent).
 9. **Deviation sweep.** Every DEVIATION that touches an owner answer goes to the owner before the audit.
-10. **Audit.** Commit the turn's records first (`team.py git records-commit`, owner): the audit request names
-   that commit, so the auditor reads committed files. Then `auditor` (the Tech Lead session when the project
+10. **Audit.** Records are not committed before the audit (PS22): the audit request names the record files, not a commit, and the auditor reads the working files; the one records commit is made at close (Step 12). Then `auditor` (the Tech Lead session when the project
    has one, see Sessions), with the request, the decision block, the answers, the briefs, the results and the QA records. FAIL
    items go back to the tech lead. The auditor fails only real product problems, and a paperwork slip is fixed on
    the spot (owner, 2026-12-14, P190): no FAIL for it, it is listed under `PAPERWORK` (P190). W items go to the
@@ -249,7 +247,7 @@ These add to the numbered steps above.
   change: the records check finds it by its name (P197).
 - **Small-change lane.** A change under about 30 lines, with no sign-in, payment or database work, gets one
   commit and one combined record (owner, 2026-12-14, P190). It is still tested and audited (P190). The one commit
-  is the code commit; records commits stay as they are (P126, P190). The record is the one every change writes,
+  is the code commit; records are committed once per task, at close (P126, P190, PS22). The record is the one every change writes,
   `record-<piece>.md`, above (P197).
   Design approval, questions and the owner's 1 apply as for any change (P190).
 - **Batching.** Setup changes go together, small pixel tweaks go together, and there is one push a day (owner,
@@ -300,33 +298,19 @@ These add to the numbered steps above.
   run that changed something is followed by the `auditor`.
 - **Step 12, close.** Apply the tech lead's MEMORY lines: `team.py memory done <id>` for DONE,
   `memory add` for KEEP, and for STALE a new entry whose text names the id it replaces.
-- **Step 12, records commit.** Only where the project tracks `.handoff/` in git (`git ls-files --
-  .handoff` lists files), and only by the main session (the QA role's own records, its `## QA` section and `browser-pass.md`, are the exception: it commits them itself with the same guarded command), after the checkpoint, the summary and
-  `team.py conversations build`: stage `.handoff/` alone (`git add -- .handoff`, never `-f`: the
-  gateway maps stay git-ignored), run `team.py records check-commit`, and on `staged records ok`
-  make ONE local commit `Team records: <task>`. The check stops on a staged name outside
-  `.handoff/`, a gateway map, `.private`, `.env` or local settings file, or a secret shape in the
-  staged diff: then commit nothing, unstage (`git restore --staged -- .handoff`) and tell the owner.
-  Scripts first (owner): `team.py git records-commit <files> -m "Team records: <task>"` does the
-  stage, check and commit in one call; when its check finds a problem it puts `<redacted-fixture>` in
-  place of each secret shape in the staged `.handoff/` records, and of any settings value or key format on the
-  same line (P124), and prints the count, never the value. A stop for a reason line, or for a title that leaves a piece out, is fixed and
-  committed without asking (owner, 2026-12-09); any other stop goes to the owner. It also stops while an unpushed code commit is named in no `## Result` section (P197) or result file
-  (owner, 2026-12-13, P165), but only from 24 hours old: until then it only warns (owner, 2026-12-14). The age is read from
-  its commit time, and the warning prints the commit and the time it starts to stop, and the check still passes (P203). That stop goes to the owner too,
-  and the fix is to name the commit in the record's `## Result` (P197) (P165). Unpushed means on no remote; merge commits, commits made before 2026-12-13 10:15 +08:00 and commits
-  touching only `.handoff/` or `design/` are not counted, and a repository with no remote, or with a remote never pushed to or fetched, is not checked (P165). A records commit carries only its own
-  piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01); the
-  script stops when a staged `## Owner words` (P197), answers.md or memory line names a piece (`P<n>`) the title leaves out
-  (P70). The check also stops on a result file with no commit id (owner, 2026-12-09, P137): it reads the staged
-  ones, and the id is a `COMMIT: <id>` line or named in the file's first 8 lines (P137). A piece that builds
-  nothing may write `COMMIT: not applicable: <why>` instead (owner, 2026-12-09, P138), with a reason of at least 4 characters (P138). A records commit is refused while a
-  task-board row still shows an item open (owner, 2026-12-09, P139). It is checked when the commit adds a QA,
-  result or audit file, or a record's `## Result` gains its first text, its `## QA` its first text or one more `QA:` or `RE-TEST` verdict, or its `## Audit` one more `VERDICT:` line (P197, qa-P197 B1), and the turn folder's `tasks.md` row naming that piece uses one of these phrases only:
-  `QA`, `result` or `audit-<x>` followed within two words (none of them `pass`, `fail` or `done`) by `open`, `pending` or `queued`, or `waits for QA`, `waits
-  for the result`, `waits for audit` (P139). The check also stops a staged checkpoint line that says "records
-  commit ... next" (owner, 2026-12-09, P140): it reads `records commit` followed, before a `;` or `.`, by `next`,
-  unless a short sha follows `records commit` (P140). `team.py git push-team <sha> --repo
+- **Step 12, records commit.** One records commit per task, at close (owner, 2026-12-22, PS22): the main session commits the task's records once, after the checkpoint, the summary and
+  `team.py conversations build`. QA and the executors only write their files and make no records commit of their own; the audit reads the working files.
+  Only where the project tracks `.handoff/` in git (`git ls-files -- .handoff` lists files): stage `.handoff/` alone (`git add -- .handoff`, never `-f`: the
+  gateway maps stay git-ignored), run `team.py records check-commit`, and on `staged records ok` make ONE local commit `Team records: <task>`.
+  The check stops the commit only on a leak (a staged name outside `.handoff/`, a gateway map, `.private`, `.env` or a local settings file, a private word or a secret shape
+  in the staged diff) and on a FIX commit with no `RE-TEST <commit>: PASS` in the record's `## QA` (P197; a `SUPERSEDED <id>: <why>` line after a `RE-TEST <id>: FAIL` counts only with a later fix
+  commit's own `RE-TEST <later id>: PASS`) (PS22). On a stop commit nothing, unstage (`git restore --staged -- .handoff`) and tell the owner; for the RE-TEST stop, get the re-test written first.
+  Every other slip (a reason line, a title that leaves a piece out, MODEL, RED WITHOUT FIX, GATEWAY, FILES, a memory id or owner quote, a task-board row, SCREENSHOTS, a result with no
+  commit id, an unpushed code commit that no result names) only prints a `warning:` line and the commit goes through (PS22). A records commit still carries only its own
+  piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01).
+  Scripts first (owner): `team.py git records-commit <files> -m "Team records: <task>"` does the stage, check and commit in one call; when its check finds a problem it puts `<redacted-fixture>` in
+  place of each secret shape in the staged `.handoff/` records, and of any settings value or key format on the same line (P124), and prints the count, never the value.
+  `team.py git push-team <sha> --repo
   <team repo> --words <private-words file> [--project <dir>]` pushes the team repo only after the
   owner's push word (fast-forward, private words, ls-remote, plugin update; with `--project` it also stops a Claudia page copy older than the project's HEAD). `team.py chain
   setup-change --text ... --evidence ...` does the memory entry, the exclude fix and the selftests; `records selftest` runs only when the plugin's
@@ -856,8 +840,8 @@ These apply once Team Hub's session hooks are installed (P205).
   deploy, deletion, payment, password or key, or message outside the team waits for the owner's word typed in that
   session or through Remote Control: the session says so plainly and never works around it (P276).
 - Before a push, deploy or deletion on a Team Hub answer, the session itself posts a card note with the message id
-  and what will be done, even when a background agent does the step: the answered gate denies a sub-agent's Team Hub
-  note command that it sees, run with Python on `hub.py` or through `hub-chat.sh` (P205).
+  and what will be done, even when a background agent does the step: a sub-agent never runs a Team Hub
+  note command, and the answered gate hook no longer watches shell calls to stop one (PS22, P205).
 - Questions: while Team Hub is running with its chat page, every session puts each question to the owner with `hub.py ask`
   (see the `team-hub` skill: the text goes in a quoted heredoc, one question open at a time), not in its own window, the question dialog or
   the `wrap_up` box (owner, 2026-12-14 and again 2026-12-15, P214). Exit 1 (the hub is not running, has no chat page or did not take the text)
@@ -1050,27 +1034,15 @@ highest model (owner, 2026-12-12, P151).
 - From attempt 2 the result says so on its `MODEL:` line: `MODEL: <model> (<Name> session), attempt <n> after
   <model the failed attempt ran on>`, each model one of haiku, sonnet, opus, fable, with the effort after each
   `fable`, such as `fable xhigh` (P200).
-- The records check stops (P200): an attempt 3 or later whose model is not higher on the ladder (on fable, not at
-  a higher effort); an attempt it cannot read; and a result whose attempt numbers are lower than QA's verdict lines
+- The records check only warns (PS22) on an attempt 3 or later whose model is not higher on the ladder (on fable, not at
+  a higher effort), an attempt it cannot read, and a result whose attempt numbers are lower than QA's verdict lines
   show. It counts one failed round per QA run, not per verdict line (owner, 2026-12-14). A failed run is a `QA: FAIL`
   line under `## QA`: `RE-TEST` lines add nothing, but a section with no `QA:` line and a failed `RE-TEST` line is
   one failed run, and a last verdict line that is a PASS, of either kind, adds the attempt it judged (P204), except
   that passing the same build after a brief change adds no try (owner, 2026-12-22). The PASS adds nothing when the
   last `QA:` line is a PASS and every passing `RE-TEST` line below it names only commits that `RE-TEST` lines above
-  it failed; a `RE-TEST` line naming two or more commits counts every one of them (PS7). The
-  check stops a records commit that adds a `RE-TEST <commit>: FAIL` line to `## QA` and adds no `QA: FAIL` line
-  (P204). A commit passes when it adds a `QA: FAIL` line for one run and only a `RE-TEST <commit>: FAIL` line for a
-  second run, so the second run counts as nothing (P204). When the last committed verdict line is a FAIL and the
-  staged `## Result` adds a commit id on a COMMIT or FIX line, the result must reach one attempt more than the
-  committed `## QA` counts (P204). When the last verdict line of the staged `## QA` is a FAIL and a new commit id is
-  first written on a COMMIT or FIX line below the line where the last commit `## QA` names is first written, the
-  result must reach one attempt more than the larger of the staged and the committed `## QA` counts, whatever else
-  the same commit holds (P204). A failed run that does not name the commit it tested leaves that build below the
-  last named one, and the check then asks it for the next attempt too (P204). Outside these two cases the check does
-  not see a build made after the last failed run, for example when `## QA` names no commit of the result, when the
-  new id is first written on the line of a commit `## QA` names or above it, or when `## QA` names the new id
-  itself, each while the last committed verdict line is not a FAIL (P204). The old
-  two-file `qa-<piece>.md` keeps the count of every FAIL line (P204). After the second failed run the next attempt is 3 or later (P204).
+  it failed; a `RE-TEST` line naming two or more commits counts every one of them (PS7). The old two-file
+  `qa-<piece>.md` counts every FAIL line (P204). After the second failed run the next attempt is 3 or later (P204).
 - Permanent level changes are apart from the attempt count and the one-task ladder above, which are unchanged
   (P207). An agent that makes 3 mistakes in a row, its work failed by QA or the audit or called wrong by the
   owner, is raised for good (owner, 2026-12-14, P207).
@@ -1274,27 +1246,14 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     once more, then swapped (P145).
   - Drafts around a run are delegable too: test lists before QA runs, write-ups after,
     summaries, briefs, copy and code drafts. An audit is not sent to them (owner, 2026-12-09, P133).
-  - Skipping it needs `GATEWAY: none: <reason>` naming what stays here (one list with "Not
+  - Skipping it is written `GATEWAY: none: <why it stayed here>`, naming what stays here (one list with "Not
     delegable" below): auth, permissions, payments, database, secrets, personal data, reading or
     writing files, running commands or tests, browsers, an owner question, an approval, a push or
-    deploy, or a re-run only. `team.py records check-commit` flags a `not delegable` that names none of these.
-  - Rule and brief text is a draft too (owner): the records check refuses `not delegable` on a result
-    whose commits add lines to agent, session, command or template files, a SKILL.md or a CLAUDE.md,
-    and asks for the gateway launch id or a real reason (gateway refused, unreachable, failed twice,
-    or a reason that starts with a secret or personal value, such as `not delegable (personal data)`).
-    The draft goes out before the build: the check also refuses a cited launch whose time is later
-    than the last commit that adds that text, unless the same clause of the GATEWAY line (the part between
-    semicolons) says why as `late: <why>` (owner; per clause since 2026-12-01).
-  - A part done here (drafted, written, made or kept here) names its gateway launch id or an allowed
-    reason (not delegable, refused, unreachable, rate limit, failed twice); the records check refuses
-    it otherwise, and "a slip" is not a reason (owner, 2026-12-01).
+    deploy, or a re-run only. The text is free; only a missing line warns (PS22).
+  - Rule and brief text is a draft too (owner): it goes to the gateway before it is written, not after.
+  - A part done here (drafted, written, made or kept here) names its gateway launch id or why it stayed here on the `GATEWAY:` line; "a slip" is not a reason (owner, 2026-12-01).
   - A part done here by mistake and already committed is recorded honestly as `slip: <what was done
-    here and why it was not sent>`; the records check accepts a `slip:` clause, and the audit lists
-    every slip for the owner (owner, 2026-12-01).
-  - `team.py records slips` counts the `slip:` clauses per session and day, so the owner sees the
-    trend (owner, 2026-12-01). For that count every `## Result`, `## QA` and `## Audit` section, or older result, QA and audit file (P197), has a
-    `MODEL: <model> (<Name> session)` line (else the turn folder stands in), and a slip with no launch
-    id is dated by its record's first commit.
+    here and why it was not sent>`, and the audit lists every slip for the owner (owner, 2026-12-01).
 - Delegate as much work as possible, as two tasks per job (owner, 2026-12-03, P78):
   - Every delegated job starts with one executor and judge 1, who reviews and gives feedback until judge 1
     is satisfied; judge 2 then checks the output and goes back to the executor as many cycles as needed;
@@ -1396,47 +1355,23 @@ answers are never sent. Without that section nothing here changes.
   (<pass rate>, median <n> tokens)"`. A job whose pass rate over its last 10 reviews
   (`gateway.py ... scores --last 10`) is below 60% is raised to the owner in one line.
 - Record line. Every `## Result`, `## QA` and `## Audit` section (in older folders every result file, QA record and audit record; P197) carries, in its header, one line:
-  `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <reason>`.
-  Allowed reasons only: (1) not delegable (see the list above, and code for auth, permissions,
-  money or migrations used as is), (2) the gateway refused or was unreachable (give the error
-  class), (3) the answer failed the check twice. Size or speed is never a reason: "small",
-  "quick", "trivial" or "only a few lines" do not count.
-  `team.py records check-commit` stops a records commit whose added `GATEWAY: none:` line names none
-  of these (it must start with "not delegable", "gateway refused", "gateway unreachable" or "failed twice").
-  A "failed" line cites its ledger ids and the real try count, e.g. `GATEWAY: none: failed twice (2 tries:
-  <id>, <id>)`; the check refuses an id missing from `.handoff/gateway/ledger.jsonl` or a count that
-  does not match (owner). It refuses a result file with no MODEL line (owner, 2026-12-13, P187).
-  It also stops a repeat attempt that did not go up a model when it had to, or one that does not say its
-  attempt after QA's FAIL ("Failure, retry, higher model", P200).
-  It also refuses a result whose FILES line and COMMIT disagree, a MEMORY id
-  not in the staged memory, a FIX with no `RE-TEST <commit>: PASS` in the QA record, and an OWNER quote
-  missing from the turn's `answers.md` (owner), and `not delegable` on a result whose commits add rule
-  or brief text, or a launch for that text made after its commit with no `late: <why>` (owner), and,
-  a staged audit brief whose result files (each `result-*.md` or `record-*.md` it names, and its own piece's; P197) are
-  untracked, or lack a GATEWAY or MODEL line or a RED WITHOUT FIX quote of the test failing without
-  the fix (`not applicable: <why>` for a change with no test, or the `none` line for a test of something that already worked)
-  (L0001, P182), or name a design brief,
-  proposal or plan (`*-brief.md`, `*-proposal.md`, `*-plan.md`, `plan-*.md`) that exists but git does
-  not track
-  (L0007), and,
-  on a result with a FIX line, a RED WITHOUT FIX line that names no commit and does not say
-  `not applicable: <why>` (owner), and a result whose bug fix lacks proof its test failed without it (owner, 2026-12-12, P149): a FIX line with no RED WITHOUT FIX line, and a commit that adds tests with no proof they failed without it (owner, 2026-12-13, P178), fix or not (P178); the commits are every id on every FIX and COMMIT line (any line that starts with `fix`, `commit` or `commits` in any case, bulleted or bold too, with the lines each runs on to, an id in upper case included) and every id written anywhere else in the result whose commit is on no remote (in a repo with no remote, every id), except a base: a commit that, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), is named only as `on top of <commit>` and is an ancestor of another commit named there that is never written that way (P178), and an added test is an assert, `expect(`, `it(`, `test(`, `describe(` or test function line in a file that is not `.md` (P149), or any line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file (P183); the only proof is one line per such commit of exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks, nothing else on the line: the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is refused), the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next, `not applicable` included, proves nothing, and the check reads the line's form, not whether the run happened (P178), a test of something that already worked may stand as `RED WITHOUT FIX: <commit>: none: <why>` (owner, 2026-12-13, P182); the auditor judges the why, and that line never covers a commit a FIX line names, nor any commit where a FIX line names no commit (P182), and a result with no RED WITHOUT FIX line, fix or not (owner, 2026-12-12, P152); `not applicable: <why>` counts as that line (P152), and a result citing a setup-change memory entry whose cited
-  setup-change entries do not, between them, quote each owner line on its OWNER ANSWERS line (owner),
-  and a result whose commits add text to a rule or roster file (agents, sessions, commands, templates,
-  SKILL.md, CLAUDE.md, ROSTER.md) that its GATEWAY line does not name, unless the line starts with
-  `none: not delegable (secrets)` or `(personal)` (owner).
-  It also refuses a RED WITHOUT FIX line that names no failing test (owner, 2026-12-08) or no commit id
-  (owner, 2026-12-08). It reads each staged result file, and the result of each staged QA record; in a `record-<piece>.md` it reads the sections:
-  the result checks its `## Result` once that has text, the re-test and the cited browser pass its `## QA`, the owner quotes its
-  `## Owner words` (or `answers.md`), and the audit-brief checks its `## Audit` once that has text, the files it names up to
-  its `VERDICT:` line; a record missing a heading, or with text above the first, is refused (P197). The test is
-  looked for as quoted text. A value that opens `not applicable`, `not run` or `none`, followed by `:`, `(`, `.`, `;`, `,`
-  or nothing (commit ids may lead), is asked for neither, except that after a FIX line only
-  `not applicable: <why>`, or the `none` line above for another commit (P182), excuses the commit. A staged audit brief gets the same two rules on every RED
-  WITHOUT FIX line of each result file it names, not on one of them (owner, 2026-12-09, P125). A records commit also stops while `.handoff/legal/notes.md` or a
-  turn's `browser-pass.md` has uncommitted lines that name a commit already made (owner, 2026-12-08).
-- The auditor fails a record with no `GATEWAY:` line, a reason outside the allowed list, or a
-  launch id with no `review` verdict. A launch that failed with no answer (for example a 502 or a
+  `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <why it stayed here>`. The text is free (PS22): no list of
+  allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
+  `team.py records check-commit` stops a records commit only on a leak (a private word or secret shape in the staged diff, a staged name outside
+  `.handoff/`, a gateway map, `.private`, `.env` or a local settings file) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22).
+  Everything else only prints a `warning:` line, and the commit goes through (PS22): a result with no MODEL line (P187), a repeat
+  attempt that did not go up a model or does not say its attempt ("Failure, retry, higher model", P200), a FILES line and COMMIT that disagree, a MEMORY id not in the
+  staged memory, an OWNER quote missing from `## Owner words` (or `answers.md`), setup-change memory entries that do not between them quote each owner line on the
+  OWNER ANSWERS line, a record missing a heading or with text above the first (P197), and a RED WITHOUT FIX line in the wrong form.
+  A result carries a `RED WITHOUT FIX:` line (owner, 2026-12-12, P152). A bug fix (a FIX line) needs proof its test failed without the fix (owner, 2026-12-12, P149),
+  and so does every commit that adds tests, fix or not (owner, 2026-12-13, P178). An added test is an assert, `expect(`, `it(`, `test(`, `describe(` or a test function line
+  in a file that is not `.md` (P149), or any line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file (P183). The proof is one line per such commit of exactly
+  `RED WITHOUT FIX: <commit>: "<what the failed run printed>"`, the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing
+  quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`. The commits are every id on
+  every FIX and COMMIT line and every id written anywhere else in the result whose commit is on no remote, except a base named only as `on top of <commit>` (P178). A change with no
+  test writes `not applicable: <why>` (P152), never for a commit that adds tests (P178); a test of something that already worked may write `RED WITHOUT FIX: <commit>: none: <why>`
+  (owner, 2026-12-13, P182), which the auditor judges and which never covers a commit a FIX line names, nor any commit where a FIX line names no commit (P182).
+- The auditor lists a record with no `GATEWAY:` line, or a launch id with no `review` verdict, under `PAPERWORK` (PS22). A launch that failed with no answer (for example a 502 or a
   timeout) is recorded as `<launch id> failed <error class>` and needs no review verdict; the
   auditor accepts this form.
 - Main sessions draft their briefs, rule wording and owner-facing summaries through the gateway

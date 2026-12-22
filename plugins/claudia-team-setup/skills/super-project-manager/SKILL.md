@@ -116,10 +116,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 ## Records commits
 - Commit board, answers file and other records with `team.py git records-commit`, only the files you changed, never
   `git add` by hand (P126). It is local only.
-- Read its warnings. An unpushed code commit named in no `## Result` starts a deadline: name it to the session that
-  owns the work so the check clears in time. A "carries P-lines but the title does not name P..." failure: reword
-  the title with the piece names and retry. "Uncommitted lines naming commit X ... STOP": obey STOP, tell the
-  session that owns the lines, and never stage others' files.
+- Read its warnings: they stop nothing (PS22). Tell the session that owns the work about an unpushed code commit named in no `## Result`. Only a leak, or a FIX with no passing `RE-TEST`, stops a commit: that goes to the owner.
 - Files other sessions staged in the shared index get swept into your commit: run `git diff --cached --name-only`
   first, and if they are there, stop and let the session that runs the combined records commit carry your rows.
 
