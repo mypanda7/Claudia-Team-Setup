@@ -34,8 +34,9 @@ one running `hub.py serve`, whose process id is the `pid` in the hub's state fil
 without `-password`; it holds the hub key too, so read the number and never paste the file), on Windows with `taskkill /PID
 <pid> /F`, after which `hub.py address` prints a line starting "hub not running"; delete the password file; start the hub
 with `hub.py open` and turn the task on again. That start forgets every remembered browser, and no password is set until a
-link window sets one (row 650). Ending the process is abrupt: the last few seconds of chat history may not reach its file
-(row 650). An unconfirmed one reads the team, the
+link window sets one (row 650). Ending the process is abrupt: changes to the chat history from the last few seconds, such as
+a reaction, may be lost; a new message goes into the database at once, unless the database cannot be used or written or
+the history is full (row 650) (P266). An unconfirmed one reads the team, the
 board and the chats and sends, attaches and reacts, with its own smaller limits; it cannot answer a question, send to
 DevOps, move, comment, clear or push a card, delete or clear chat, remove a window or add a task. Its message is marked,
 is not kept over a hub restart, wakes no sleeping session, and reaches only a listener of this version or later. It does
@@ -93,8 +94,8 @@ nothing (P202).
 Without it, a wait that has not yet reached the hub retries for up to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself asks
 through the hub; a sub-agent returns its question to the session that ran it (P202). Never print or paste the hub key
 (P202).
-The hub also writes a devices file (remembered browsers: secret, made, last used, and the password generation; 0600), and a
-link remembers the browser (P241). It remembers any number of them and removes one that has been idle 15 minutes, with no open
+The hub keeps the remembered browsers (secret, made, last used, and the password generation) in its database; a devices file
+(0600) beside it is used only in a run with no usable database. A link remembers the browser (P241). It remembers any number of them and removes one that has been idle 15 minutes, with no open
 page speaking to the hub; a stopped hub or a sleeping PC counts as idle too (row 650).
 The password is kept in `<state-dir>/<first 16 hex>-password.json`: a salted PBKDF2 hash, 0600, never the password itself (row
 650).
@@ -104,7 +105,9 @@ viewBox, 50 KB at most, no script or outside reference) on stdin, and `hub.py pi
 is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_ID to another row's id is bound as that row
 (row 647 B3).
 
-`hub.py open-questions` (row 677) only reads: it prints one line per session, `<name>: open=yes age=<n>m` or `<name>: open=no`, from the queue `ask` keeps (the waiting file; the history file only when that file is missing or unreadable), and never a question's text. It writes nothing, starts nothing and sends nothing; it exits 2 only when the state folder cannot be read. `--state-dir` (or `TEAM_HUB_STATE_DIR`) names another state folder.
+`hub.py open-questions` (row 677) only reads: it prints one line per session, `<name>: open=yes age=<n>m` or `<name>: open=no`, from the queue `ask` keeps (the database's `waiting` row, read-only; an old waiting file before the first start with the database; the history file only when neither is there or readable), and never a question's text. It writes nothing, starts nothing and sends nothing; it exits 2 only when the state folder cannot be read. `--state-dir` (or `TEAM_HUB_STATE_DIR`) names another state folder.
+
+`hub.py queue` (row 617) also only reads, and prints one JSON line of ids and row names, never a text: `questions` (the ids of the open questions), `answers` (the question ids of answers held and not yet taken) and `rows` (the rows holding a message in the database or a notice; a Push button press is named through its notice alone, because a press is never saved and a restart drops it). A question id in neither list is gone, taken or set aside (P271). The exported waiting file holds the notices alone, so no rule reads questions or messages from it. It exits 2 when the queue exists and cannot be read.
 
 ## Following the project
 

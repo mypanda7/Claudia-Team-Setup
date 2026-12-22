@@ -24,8 +24,8 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
    sub-sub sessions too, with each one's message count, built from the list each time, never from a remembered
    list or only the registry. "All" means all (P270).
 3. Check every standing hold first (a pause, a parked row, a row held by a rule), then the owner's newest word (P282).
-4. Read the hub's waiting file for row names only (the one-line command is under `team-workflow`, "Team Hub
-   answers", P231). Send each session that is not live `[claudia-team-setup:<its name>]` then the bare `WAKE`, to its
+4. Read the hub's queue for row names only (`hub.py queue`, its `rows`; `team-workflow`, "Waking a session",
+   P231). Send each session that is not live `[claudia-team-setup:<its name>]` then the bare `WAKE`, to its
    `local_` id from `.handoff/team-sessions.json`, and not again while one is queued or just delivered. Never read
    out, answer or act on a message meant for another session (P226).
 5. A session whose state is `needs_input` has an owner question in its own window: while the hub is up it is stuck, so
@@ -36,7 +36,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
     - Per session, compare its state in the session list (`needs_input` means a question sits in its own window, and it
       also fires for a permission prompt) with `hub.py open-questions` (read-only: one line per session, `open=yes age=<n>m`
       or `open=no`, never the question; it reads the queue `ask` keeps and falls back to the history file only when that
-      queue file is missing or unreadable).
+      queue is missing or unreadable).
     - A session that is `needs_input` with `open=no` in Claudia gets one line to move its own question to Claudia now, with
       `hub.py ask` (one open per session; exit 3 means one is still open: hold the question and carry on with other work;
       a session asks the moment a question arises). The nudge may be wasted when the prompt was a permission prompt. The

@@ -4,9 +4,10 @@
 Python 3.9+, standard library only, plus the secret shapes of the plugin's own team-workflow/scripts/gateway.py (P202)
 (loaded by `ask`, `note` and `reply` only). One hub per project, bound to 127.0.0.1 and guarded by a random key (P202).
 The rows come from <project>/.handoff/team-sessions.json; the status comes from `claude agents --json`.
-The hub writes only attached files (below), its own task list, its own state file (port and key) in its state folder (default
-~/.claude/team-hub), a devices file beside it (remembered browsers: secret, made, last used; 0600; a link remembers the browser
-until it has been idle 15 minutes (row 650), and a remembered browser signs in by itself) (P241) and, on a card move, one appended marker in the Stage cell of the project's task board; a session's card note or
+The hub writes only attached files (below), its own state file (port and key) in its state folder (default
+~/.claude/team-hub) and, in its database there (row 617), its own task list and the remembered browsers (secret, made, last
+used; a link remembers the browser until it has been idle 15 minutes (row 650), and a remembered browser signs in by itself)
+(P241); a task list file and a devices file (0600) beside it are used only in a run with no usable database; and, on a card move, one appended marker in the Stage cell of the project's task board; a session's card note or
 question, the owner's answer to a card's question and the owner's comment-box reply, go to card-updates.md beside that board (display only; nothing acts on it).
 A new key on every start, so a hub that has just started opens a window itself (default state folder only, not when
 `open` started it). Automatic opens: one a minute, 3 per run and 3 an hour across runs, never in an SSH or cloud session.
@@ -26,13 +27,23 @@ A session can also queue a question for the owner (`ask`), only while a built pa
 view). Every open question shows in its own chat, one per session (P249); the owner's signed
 message naming it is the answer, held until that session takes it. A typed message has no time limit; only a Push button
 message expires undelivered.
-Messages not yet handed to their session and open questions are also kept in <state-dir>/<first 16 hex>-waiting.json, so
-they come back after a restart (P264). A Push button message and a relayed message are never written to that file (P264).
-When the hub loads the file it drops one by one an entry whose row is gone, that has nothing left to show, is dated in the future or repeats a row's question (P264); the file is then saved without it (P264).
-A file that is a link or lies in the project folder is not loaded and is left as it is, and so is a file that cannot be read (P264).
-A file that is not what the hub writes is not loaded either, but it is then rewritten with what the hub holds, which is nothing at first (P264).
-A message or question that is handed out leaves the file before it is handed out, and no delivered history is written to that file (P264)
-(the conversation itself is kept in <state-dir>/<first 16 hex>-history.json) (P202).
+Messages not yet handed to their session and open questions are also kept in the database, <state-dir>/<first 16 hex>-claudia.db
+(the `docs` row `waiting`), so they come back after a restart (P264, P266). A Push button message and a relayed message are never written there (P264).
+When the hub loads them it drops one by one an entry whose row is gone, that has nothing left to show, is dated in the future or repeats a row's question (P264); the row is then saved without it (P264).
+The file <state-dir>/<first 16 hex>-waiting.json keeps only the notices the Project Manager reads (row names and counts, no message text),
+written when they change (P266). An older such file that holds messages is imported at the first start that can, then renamed
+<name>.imported-<time>-<hex> and deleted once a backup taken after that holds its digest; until then it stays. One the hub would not
+write is set aside as <name>.bad-<time>-<hex> (P266). A waiting file that is a link or lies in the project folder is not written, and the queue
+still loads from the database (P266). A run that has no usable database uses that file as before: a link, a file in the project folder
+or a file that cannot be read is not loaded and is left as it is, and one that is not what the hub writes is rewritten with what the hub holds (P264).
+A message or question that is handed out leaves the queue before it is handed out, and no delivered history is written there (P264)
+(the conversation itself is kept in the same database, one row per message) (P202, P266).
+An older <first 16 hex>-history.json is imported into the database at the first start that can (a database built new after
+damage counts it as imported); it is then renamed <name>.imported-<time>-<hex> and deleted once a backup taken after that
+holds every message of it, and until then it stays. One the hub would not write is set aside as <name>.bad-<time>-<hex>.
+A run that could not import it, or has no open database, goes on with that file; where the database cannot be opened but
+it or its backup is there and no file is, that run saves no history and keeps every attachment copy. A history in the
+database that the hub would not write is left as it is and that run saves none (P266).
 Attached files are in <state-dir>-files/<first 16 hex of sha(project)>/, beside the state folder and never in it. They are
 wiped when the hub starts and stops, but for those of a waiting message; a copy also goes with its message. Only a
 picture or video of a conversation's message is returned, and only to a paired window (POST /api/chat/media).
@@ -1077,13 +1088,32 @@ def replace_file(path, data, tmp, like=None, still=None):
 
 
 class TaskStore:
+    """The hub task list. With a database (`attach`, P266) it is the `docs` row `tasks`, imported once from <h>.tasks.json; a row the hub
+    would not write is refused with 503 `tasks_unreadable` and left as it is. Without one it is that file, as before."""
+
     def __init__(self, folder, h):
         self.folder, self.h = folder, h
         self.path = os.path.join(folder, h + ".tasks.json")
-        self.lock, self.tasks = threading.Lock(), None
+        self.lock, self.tasks, self.db, self.indb = threading.Lock(), None, None, False
+
+    def attach(self, db):
+        """(P266) The database is the store from here, and the old file is imported at once (None: nothing changes)."""
+        if db:
+            with self.lock:
+                self.db = db
+                self._load()
 
     def _load(self):  # lock held; False = unreadable (nothing is written then)
         if self.tasks is not None:
+            return True
+        if self.db and not self.indb:
+            self.indb = doc_start(self.db, "tasks", self.path, MAXFILE, parse_tasks)[0]
+        if self.indb:
+            got = doc_read(self.db, "tasks")
+            ts = None if got is None else parse_tasks(got[0]) if got else []
+            if ts is None:  # unreadable, or a body the hub would not write: refused, and the row stays as it is
+                return False
+            self.tasks = ts
             return True
         try:
             with open(self.path, "rb") as f:
@@ -1106,6 +1136,8 @@ class TaskStore:
 
     def _save(self, tasks):
         data = json.dumps({"v": 1, "tasks": tasks}, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+        if self.indb:
+            return self.db.write(lambda c: doc_put(c, "tasks", data))
         tmp = "%s.%s.tmp" % (self.path, secrets.token_hex(4))
         try:
             os.makedirs(self.folder, mode=0o700, exist_ok=True)
@@ -1499,34 +1531,68 @@ def working_marks(project, agents):
 DONE_KEEP, DAY_RE = 5000, re.compile(r"\d{4}-\d\d-\d\d")
 
 
+def parse_done(raw):
+    """(P266) {card number: day} of a done document ({"v":1,"done":{...}}), or None when it is not exactly what the hub writes."""
+    try:
+        got = json.loads(raw.decode("utf-8")) if len(raw) <= MAXFILE else None
+    except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
+        return None
+    ok = (isinstance(got, dict) and got.get("v") == 1 and isinstance(got.get("done"), dict)
+          and all(isinstance(k, str) and isinstance(v, str) and DAY_RE.fullmatch(v) for k, v in got["done"].items()))
+    return got["done"] if ok else None
+
+
 class DoneDates:
-    """{card number: the UTC day (YYYY-MM-DD) the hub first saw the card in Done}, kept in the state folder
-    (<sha16>-done.json, {"v":1,"done":{...}}); path None = memory only. A card that leaves Done and returns keeps its
-    first day; cards gone from the board stay (the oldest drop past DONE_KEEP). Never raises: a file that cannot be
-    read, or is too big or of another shape, is left alone and the dates stay in memory; a failed write is tried again
-    at the next change."""
+    """{card number: the UTC day (YYYY-MM-DD) the hub first saw the card in Done}, kept in the database's `docs` row `done`
+    once `attach` gave it one (P266), else in the state folder (<sha16>-done.json, {"v":1,"done":{...}}); path None = memory only.
+    A card that leaves Done and returns keeps its first day; cards gone from the board stay (the oldest drop past DONE_KEEP). Never
+    raises: a row or file that cannot be read, or is too big or of another shape, is left alone and the dates stay in memory; a
+    failed write is tried again at the next change."""
 
     def __init__(self, path=None, today=lambda: utc("%Y-%m-%d")):
         self.path, self.today, self.lock = path, today, threading.Lock()
-        self.dates, self.loaded, self.locked, self.dirty = {}, False, False, False
+        self.dates, self.loaded, self.locked, self.dirty, self.db, self.indb = {}, False, False, False, None, False
+
+    def attach(self, db):
+        """(P266) The database is the store from here; the old file is imported at once (None: nothing changes)."""
+        if db and self.path:
+            with self.lock:
+                self.db = db
+                if not self.loaded:
+                    self._load()
+
+    def _load_db(self):  # lock held. (P266) True: the database is the store of this run
+        if not doc_start(self.db, "done", self.path, MAXFILE, parse_done)[0]:
+            return False
+        got = doc_read(self.db, "done")
+        if got is None:
+            return False
+        self.indb = True
+        if got:
+            dates = parse_done(got[0])
+            if dates is None:
+                self.locked = True  # not what the hub writes: left alone, the dates stay in memory
+            else:
+                self.dates = dates
+        return True
 
     def _load(self):  # lock held
         self.loaded = True
         if not self.path:
             return
+        if self.db and self._load_db():
+            return
         try:
             with open(self.path, "rb") as f:
                 raw = f.read(MAXFILE + 1)
-            got = json.loads(raw.decode("utf-8")) if len(raw) <= MAXFILE else None
-            ok = (isinstance(got, dict) and got.get("v") == 1 and isinstance(got.get("done"), dict)
-                  and all(isinstance(k, str) and isinstance(v, str) and DAY_RE.fullmatch(v) for k, v in got["done"].items()))
-            if ok:
-                self.dates = got["done"]
-            else:
+            dates = parse_done(raw)
+            if dates is None:
                 self.locked = True
+            else:
+                self.dates = dates
         except FileNotFoundError:
             pass
-        except (OSError, ValueError, RecursionError):
+        except OSError:
             self.locked = True
 
     def stamp(self, rows):
@@ -1542,7 +1608,8 @@ class DoneDates:
                     del self.dates[next(iter(self.dates))]
                 if self.dirty and self.path and not self.locked:
                     data = json.dumps({"v": 1, "done": self.dates}).encode("utf-8")
-                    if replace_file(self.path, data, "%s.%s.tmp" % (self.path, secrets.token_hex(4))):
+                    if (self.db.write(lambda c: doc_put(c, "done", data)) if self.indb
+                            else replace_file(self.path, data, "%s.%s.tmp" % (self.path, secrets.token_hex(4)))):
                         self.dirty = False
                 return {r["n"]: self.dates[r["n"]] for r in rows if r.get("col") == "done" and r["n"] in self.dates}
         except Exception:
@@ -2314,17 +2381,61 @@ def parse_history(raw):
         return None
 
 
+HIST_INSERT = "INSERT OR REPLACE INTO history (id, row, seq, body) VALUES (?, ?, ?, ?)"
+
+
+def hist_doc(rows):
+    """The history of {row: [entry]} as one document: what the file holds and what parse_history reads (P266)."""
+    return json.dumps({"v": 1, "rows": rows}, ensure_ascii=False).encode("utf-8")
+
+
+def hist_records(rows):
+    return [(e["id"], row, n, json.dumps(e, ensure_ascii=False)) for row, conv in rows.items() for n, e in enumerate(conv)]  # (P266)
+
+
+def hist_rows(got):
+    """(P266) ({row: [entry]}, its document) of the database's (row, body) records, or None when parse_history refuses it,
+    so an edited database is refused as an edited file is."""
+    try:
+        rows = {}
+        for row, body in got:
+            rows.setdefault(row, []).append(json.loads(body))
+        raw = hist_doc(rows)
+    except (TypeError, ValueError, RecursionError, UnicodeError):
+        return None
+    saved = parse_history(raw)
+    return None if saved is None else (saved, raw)
+
+
+def parse_devdoc(raw):
+    """(P266) The document of the remembered browsers ({"devices": {...}, "gen": ...}), or None when it is not JSON with a `devices`
+    object. Its entries are checked one by one by Devices."""
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
+        return None
+    return d if isinstance(d, dict) and isinstance(d.get("devices"), dict) else None
+
+
 class Devices:
     """Remembered browsers (P241): id -> {secret (hex), made, last (epoch seconds), fresh}, and gen, the password generation they
-    were last checked against (row 650), in a 0600 file that a hub start or
+    were last checked against (row 650), in the database's `docs` row `devices` (P266; given as `db`, with the old 0600 file imported
+    once and then deleted), or without a database in that file, which a hub start or
     stop leaves alone. (row 650) Any number of them; one idle DEVICE_IDLE seconds is gone: never honoured or listed again, and
-    left out of the next write. Nothing here logs or prints, and check() answers the same None for unknown, lapsed and wrongly signed."""
+    left out of the next write. Nothing here logs or prints, and check() answers the same None for unknown, lapsed and wrongly signed.
+    A database that was restored from its backup or built new after damage holds no remembered browser: each is linked again and a
+    fresh backup follows (Security M1, P266); so does a backup after a browser is removed or all are."""
 
-    def __init__(self, path, clock=time.time):
+    def __init__(self, path, clock=time.time, db=None):
         self.path, self.clock, self.lock, self.saved, self.dirty = path, clock, threading.Lock(), 0, False
+        self.db = db or None
+        doc = self._from_db() if self.db else None
+        if doc is None:
+            self.db = None  # the old file is the store of this run
         try:
-            with open(path, encoding="utf-8") as f:
-                doc = json.load(f)
+            if doc is None:
+                with open(path, encoding="utf-8") as f:
+                    doc = json.load(f)
             raw = doc["devices"]
         except Exception:  # a file that cannot be read or parsed (deep nesting too) counts as empty and stays on disk until the next save (P244)
             doc, raw = {}, {}
@@ -2344,6 +2455,30 @@ class Devices:
         if len(self.devs) != len(raw):
             self._save()
 
+    def _from_db(self):  # (P266) the stored document ({} when none), the old file imported once; None: the old file is the store of this run
+        db, (folder, base) = self.db, os.path.split(self.path)
+        names = os.listdir(folder)
+        for n in names:  # a write cut off half way leaves browser secrets behind
+            if n.startswith(base + ".") and n.endswith(".tmp"):
+                remove_copy(os.path.join(folder, n))
+        if db.restored:  # Security M1: nothing a backup holds is trusted; the old file is not read either (a new file counts it as imported)
+            def drop(c):
+                c.execute("DELETE FROM docs WHERE name = ?", ("devices",))
+                c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("imported.devices", utc()))
+            if db.write(drop):
+                for n in names:
+                    if n == base or n.startswith(base + ".imported-"):
+                        remove_copy(os.path.join(folder, n))
+                if db.restored_done():  # the hold of the restore was applied by the chat store's restore()
+                    db.backup()  # the backup taken at the open still holds the old browsers
+            return {}
+        if not doc_start(db, "devices", self.path, MAXFILE, parse_devdoc, purge=True)[0]:
+            return None
+        got = doc_read(db, "devices")
+        if got is None:
+            return None
+        return (parse_devdoc(got[0]) or {}) if got else {}
+
     def _known(self, dev):  # lock held: the browser's entry, unless it has been idle too long (row 650)
         d = self.devs.get(dev)
         return d if d and self.clock() - d["last"] <= DEVICE_IDLE else None
@@ -2351,7 +2486,12 @@ class Devices:
     def _save(self):  # lock held (P241)
         self.devs = {i: d for i, d in self.devs.items() if self._known(i)}
         try:
-            write_state(self.path, {"devices": self.devs, "gen": self.gen})
+            if self.db:  # (P266)
+                body = json.dumps({"devices": self.devs, "gen": self.gen}).encode("utf-8")
+                if not self.db.write(lambda c: doc_put(c, "devices", body)):
+                    return False
+            else:
+                write_state(self.path, {"devices": self.devs, "gen": self.gen})
         except OSError:
             return False
         self.saved, self.dirty = self.clock(), False
@@ -2418,6 +2558,7 @@ class Devices:
         with self.lock:
             self.devs, self.gen = {i: d for i, d in self.devs.items() if i == keep}, gen
             self._save()
+            self._scrub()
 
     def fresh(self, dev):
         with self.lock:
@@ -2429,7 +2570,12 @@ class Devices:
             gone = self.devs.pop(dev, None) is not None
             if gone:
                 self._save()
+                self._scrub()
             return gone
+
+    def _scrub(self):  # lock held. (P266) Security M1: a removed browser's secret does not stay in the backup
+        if self.db:
+            self.db.backup()
 
     def rows(self):
         """[{device, made, last (a date)}] of the browsers that have not lapsed: no secret (P241)."""
@@ -2477,14 +2623,18 @@ def no_odd_file(path):
 
 
 class Db:
-    """(P266) Claudia's one SQLite file in the state folder (row 617). P1 opens, checks and backs it up: only `meta` rows
-    (`backup.at` at every backup, `imported.<store>` in a file built new while `restored`, pictures) and the sales leads
-    (row 649) are written so far, no chat data yet.
+    """(P266) Claudia's one SQLite file in the state folder (row 617). It is opened, checked and backed up here; it holds `meta`
+    rows (`backup.at` at every backup, `imported.<store>` once the old file of a store was dealt with (all of them in a file built new
+    while `restored`), `sum.<store>` the sha256 of the bytes a store's old file held when it was imported (P3), pictures), the sales
+    leads (row 649), the chat history, one `history` row per message (P2), and the `docs` rows of the small stores (P3).
     One connection and one lock per hub run; every statement is parameterised. After the open no sqlite3 error escapes `write`,
     `read` or `backup`; `write` re-raises what `fn` itself raises (after the rollback) and `read` raises OverflowError for an
     integer argument above 64 bits. No log line carries a path, a statement or a value: only `db <step> failed: <ExceptionType>`, or at the open
-    (`db open failed: <word>`) one of the words `link`, `special` or `project` in place of the type.
-    A db of None must never become an empty chat plus wipe() once the JSON files are deleted (P266, for P2).
+    (`db open failed: <word>`) one of the words `link`, `special` or `project` in place of the type; the history adds
+    `db history check failed: kept` for an old file that stays and `db checkpoint failed: busy` after a clear (P266).
+    A db of None does not become an empty chat plus wipe() over an imported history: where the database or its backup is
+    there, that start keeps every attachment copy, and with no history file it saves no history (`ChatStore._open_history`,
+    P266).
     `restored` is True when the file came from its backup or was built new in place of a damaged file or of a backup that could not be
     used (P266): the remembered browsers are then dropped (Security M1, P4).
     A restore carries the meta row `restored.pending` from the moment its file lands: it is written into the 0600 tmp copy before `os.replace`
@@ -2715,6 +2865,23 @@ class Db:
         self.write(lambda c: c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("backup.at", now)))
         return True
 
+    def backed_up(self, sql, args=()):
+        """(P266) A backup taken now and read back from its own file: the first column of `sql` (parameterised by `args`) as a set,
+        or None when no backup was taken, or it cannot be read or does not pass integrity_check."""
+        if not self.backup():
+            return None
+        try:
+            c = sqlite3.connect(pathlib.Path(os.path.abspath(self.bak)).as_uri() + "?mode=ro&immutable=1", uri=True)
+            try:
+                if c.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    return None
+                return {r[0] for r in c.execute(sql, args)}
+            finally:
+                c.close()
+        except (OSError, sqlite3.Error, ValueError) as e:
+            self._log("check failed: " + type(e).__name__)  # (P266)
+            return None
+
     def daily(self):  # (P266) the minute work calls this: a backup when none was taken for a day
         r = self.read("SELECT v FROM meta WHERE k = ?", ("backup.at",))
         try:
@@ -2725,8 +2892,8 @@ class Db:
         return self.backup()
 
     def restored_done(self):
-        """(P266) Runs the DELETE of the `restored.pending` row: True when it committed. The hold step of a later piece (P4) calls it after
-        it applied the hold; nothing calls it yet. `restored` is then False on this object too, and at the next open once the row is
+        """(P266) Runs the DELETE of the `restored.pending` row: True when it committed. The hold step (`Devices`, P4) calls it after
+        it dropped the remembered browsers, which comes after the chat store's restore() applied the hold. `restored` is then False on this object too, and at the next open once the row is
         gone; a trigger on the `meta` of a hand-made backup can keep the row, and that next open is restored again (P266)."""
         if self.write(lambda c: c.execute("DELETE FROM meta WHERE k = ?", ("restored.pending",))):
             self.restored = False
@@ -2747,6 +2914,7 @@ def open_db(chat, state_dir, project):
     """(P266) The hub's one database, set on the chat store; the hub that lost the lock or the port never calls this. A failure
     to open (disk, permission) logs `db open failed: <ExceptionType>` (or, for a
     link, a socket, FIFO or device, or a state folder inside the project, the word `link`, `special` or `project`) and leaves chat.db None: the JSON files go on as before.
+    Once imported the history file is no longer at its name: what a start without the database then does is in ChatStore._open_history (P266).
     A file restored from its backup (or new after damage) may lack the last day's messages, so this start keeps the attachment copies."""
     def log(why):
         try:
@@ -2766,6 +2934,80 @@ def open_db(chat, state_dir, project):
         return
     if chat.db.restored:
         chat.hist_note, chat.hist_hold = "aside", True
+
+
+def doc_put(c, name, body):  # (P266) one `docs` row, inside a transaction
+    c.execute("INSERT OR REPLACE INTO docs (name, body, at) VALUES (?, ?, ?)", (name, body, utc()))
+
+
+def doc_read(db, name):
+    """(P266) [] when the `docs` row is not there, [its bytes] when it is, None when the database could not be read."""
+    got = db.read("SELECT body FROM docs WHERE name = ?", (name,))
+    return None if got is None else [bytes(b) for (b,) in got]
+
+
+def doc_start(db, name, path, limit, parse, plain=None, purge=False):
+    """(P266) One small store's old file at a hub start, against its `docs` row (row 617 P3, P4). Returns (ok, bad, kept).
+    ok False: the old file stays the store of this run (the database could not be read or written, or the file could not be moved).
+    bad: the file was not what the hub writes (`parse` gave None, or it is over `limit` bytes) and was set aside as `.bad-<UTC>-<hex4>`.
+    kept: a copy of the old file stays on disk that the database may not hold, so the attachment copies it names must stay.
+    Once per store (`meta` row `imported.<name>`, written in the same transaction as the row and the sha256 of the file's bytes under
+    `sum.<name>`) the file is read and imported; a file missing or set aside counts as imported with no row. A file still at its name
+    is then renamed `<name>.imported-<UTC>-<hex4>` and never read into the database again, unless `plain(parsed)` says it only
+    holds what the export keeps (the waiting file's notices). Every `.imported-*` copy is deleted only when a backup taken now, read
+    back and integrity-checked, holds the digest of its bytes (Security M2); a copy the digest does not name (an older hub wrote it)
+    stays, is logged as `<name> check failed: kept` and sets `kept`, unless `purge` (the remembered browsers' file, Security L1): once a
+    sound backup was read, a copy it does not name is removed too, since a browser only has to be linked again."""
+    done = db.read("SELECT 1 FROM meta WHERE k = ?", ("imported." + name,))
+    if done is None:
+        return False, False, False
+    done = bool(done)
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(limit + 1)
+    except FileNotFoundError:
+        raw = None
+    except OSError:  # unreadable just now: left as it is
+        return done, False, True
+    parsed = None if raw is None or len(raw) > limit else parse(raw)
+    bad = raw is not None and parsed is None
+    stamp = "%s-%s" % (utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(2))
+    if bad:
+        try:
+            os.replace(path, "%s.bad-%s" % (path, stamp))
+            os.utime("%s.bad-%s" % (path, stamp))  # its age counts from now
+        except OSError:
+            return False, True, True
+        raw = None
+    if not done:
+        def put(c):
+            if raw is not None:
+                doc_put(c, name, raw)
+                c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("sum." + name, hashlib.sha256(raw).hexdigest()))
+            c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("imported." + name, utc()))
+        if not db.write(put):  # rolled back: the file is untouched and the next start tries again
+            return False, bad, False
+    if raw is not None and not (plain and plain(parsed)):
+        try:
+            os.replace(path, "%s.imported-%s" % (path, stamp))
+        except OSError:
+            return False, bad, True
+    folder, base = os.path.split(path)
+    olds = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(base + ".imported-")]
+    kept = False
+    held = db.backed_up("SELECT v FROM meta WHERE k = ?", ("sum." + name,)) if olds else None
+    for p in olds:
+        try:
+            with open(p, "rb") as f:
+                same = held is not None and hashlib.sha256(f.read(limit + 1)).hexdigest() in held
+            if same or purge and held is not None:
+                os.remove(p)
+                continue
+        except OSError:
+            pass
+        kept = True
+        db._log(name + " check failed: kept")  # (P266)
+    return True, bad, kept
 
 
 class ChatStore:
@@ -2795,7 +3037,7 @@ class ChatStore:
         # delivery: message id -> (queued at, pairing, file paths, question it answers), row -> its one waiter,
         # row -> (session, message, handed out at) owed an answer; polling: waiter ids with a long-poll open
         self.meta, self.waiters, self.awaiting, self.polling = {}, {}, {}, set()
-        # memory only (P272): row -> notice, which only a save that runs _notices_gc writes to the waiting file; when notices were made (hourly cap); when a row's notice was last made or moved by a send;
+        # memory only (P272): row -> notice, which only a save that runs _notices_gc writes to the notices export (P266); when notices were made (hourly cap); when a row's notice was last made or moved by a send;
         # how often _notice has returned at the hourly cap; _notices_gc sets it back to 0 before its own _notice calls (P272)
         self.notices, self.notice_log, self.notice_at, self.dropped = {}, collections.deque(), {}, 0
         # the last Push button message until DevOps answers it; push_lock makes "one at a time" hold for two presses
@@ -2809,20 +3051,27 @@ class ChatStore:
         self.uhour = collections.deque()  # (row 624) unconfirmed sends and reactions, the last hour
         self.usent, self.uadded = collections.deque(), collections.deque()  # unconfirmed sends and uploads, the last minute
         self.ursent, self.urhour = collections.deque(), collections.deque()  # (row 624 F2) unconfirmed room sends, their own count
-        # the waiting file: set by restore() alone, so only the hub that holds the port reads or writes it
+        # the waiting queue: set by restore() alone, so only the hub that holds the port reads or writes it. keep: the waiting file's path (the
+        # queue's file, or with wdb the notices export, P266); wdb: the Db that holds the queue's `docs` row, None while the file is the store;
+        # noexport: the export file is not written (a link, or in the project); exported: the bytes of the export last written
         self.keep, self.kept, self.closed, self.restore_failed = None, None, False, False
+        self.wdb, self.noexport, self.exported = None, False, None
         # the history file: set by restore() alone. hist: row -> every message of it, oldest first, whole;
         # hpaths: kept message id -> its attachment copies; hist_note: None, "aside", "blocked", "full" or "write_failed"
         self.hist_path, self.hist_kept, self.hist, self.hpaths, self.hist_note, self.hist_hold = None, None, {}, {}, None, False
-        self.hist_at, self.hist_dirty = None, False  # when the file was last written (monotonic), and whether a write waits
+        self.hist_at, self.hist_dirty = None, False  # when the history was last written (monotonic), and whether a write waits
+        # (P266) hist_db: the Db the history is in, None while the file is the store; hist_size: the document's bytes as
+        # stored, never less than what the database's rows make
+        self.hist_db, self.hist_size = None, 0
 
     def restore(self, path, rows, hist=None):
         """At hub start: what was waiting comes back, then every attachment copy it does not name goes. No rows means the
         registry could not be read: nothing is dropped for its row."""
         with self.lock:
             folder = os.path.realpath(os.path.dirname(path))
-            if not (os.path.islink(path) or self.project and inside(folder, os.path.realpath(self.project))):
-                self._load(path, rows)
+            blocked = os.path.islink(path) or bool(self.project and inside(folder, os.path.realpath(self.project)))
+            if self.db or not blocked:  # (P266) the queue is in the database whatever the file's name stands behind
+                self._load(path, rows, blocked)
             if hist:
                 self._open_history(hist)
         self.wipe()
@@ -2839,20 +3088,49 @@ class ChatStore:
         if self.db:
             self.db.close()  # (P266) after the flushes
 
-    def _load(self, path, rows):  # lock held
-        for name in os.listdir(os.path.dirname(path)):  # a write cut off half way leaves message text behind
+    def _sweep_tmp(self, path):  # a write cut off half way leaves message text behind; never called for a blocked name
+        for name in os.listdir(os.path.dirname(path)):
             if name.startswith(os.path.basename(path) + ".") and name.endswith(".tmp"):
                 remove_copy(os.path.join(os.path.dirname(path), name))
-        try:
-            with open(path, "rb") as f:
-                raw = f.read(WAIT_FILE_MAX + 1)
-        except FileNotFoundError:
-            self.keep = path
-            return
-        except OSError:  # unreadable just now: left as it is for the next start, never written over
+
+    def _waiting_db(self, path, blocked):  # lock held. (P266) ("db", body or None): the queue is in the database; ("file", None): the old file is the store of this run; ("stop", None): unreadable, nothing is loaded or saved
+        if not blocked:
+            self._sweep_tmp(path)  # (row 617 T2) as with the file as the store
+            ok, bad, kept = doc_start(self.db, "waiting", path, WAIT_FILE_MAX, parse_waiting, lambda p: not p[0] and not p[1])
+            if bad:
+                self.restore_failed = True
+            self.hist_hold = self.hist_hold or bad or kept  # a copy that stays may name attachment copies
+            if not ok:
+                return "file", None
+        got = doc_read(self.db, "waiting")
+        if got is None:
             self.restore_failed = True
+            return "stop", None
+        self.wdb, self.keep, self.noexport = self.db, path, blocked
+        return "db", got[0] if got else None
+
+    def _load(self, path, rows, blocked=False):  # lock held
+        how, raw = "file", None
+        if self.db:
+            how, raw = self._waiting_db(path, blocked)
+            if how == "stop":
+                return
+        if how == "file":
+            if blocked:
+                return
+            self._sweep_tmp(path)
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read(WAIT_FILE_MAX + 1)
+            except FileNotFoundError:
+                self.keep = path
+                return
+            except OSError:  # unreadable just now: left as it is for the next start, never written over
+                self.restore_failed = True
+                return
+            self.keep = path
+        elif raw is None:
             return
-        self.keep = path
         saved = parse_waiting(raw)
         if saved is None:
             self.restore_failed = True
@@ -2884,11 +3162,22 @@ class ChatStore:
     def _open_history(self, path):  # lock held. Display only: nothing here makes a queue record, question, owed reply or window
         base = os.path.dirname(path)
         want = os.path.join(os.path.realpath(os.path.dirname(base)), os.path.basename(base))
+        db = path[:-len("-history.json")] + "-claudia.db" if path.endswith("-history.json") else None
+        database = bool(self.db or db and (os.path.lexists(db) or os.path.lexists(db + ".bak")))  # (P266)
         if (os.path.islink(path) or norm(os.path.realpath(base)) != norm(want)
                 or self.project and inside(os.path.realpath(base), os.path.realpath(self.project))):
             self.hist_note = "blocked"  # in the project or behind a link: nothing is written
+            self.hist_hold = self.hist_hold or database  # (P266) copies that only the database's rows name stay
             return
         history_leftovers(path, True)
+        if self.db:
+            if self._history_from_db(path):
+                return
+        elif database:  # (P266) no database this run: it must not become an empty chat plus wipe()
+            self.hist_hold = True  # copies that only the database's rows name stay
+            if not os.path.lexists(path):
+                self.hist_note = "blocked"  # the chat is in the database: nothing is read or written
+                return
         raw = None
         try:
             with open(path, "rb") as f:
@@ -2909,7 +3198,73 @@ class ChatStore:
                 self.hist_note, self.hist_hold = "blocked", True
                 return
             self.hist_note, self.hist_hold, saved, raw = "aside", True, {}, None
-        self.hist_path, self.hist_kept = path, raw
+        self._take_history(path, saved, raw)
+
+    def _history_from_db(self, path):  # lock held. (P266) False: the old file stays the store of this run; True otherwise
+        done = self.db.read("SELECT 1 FROM meta WHERE k = ?", ("imported.history",))
+        if done == [] and not self._import_history(path):
+            return False
+        if done is not None and os.path.lexists(path):  # imported: a file at the old name is never read into the database again
+            try:
+                os.replace(path, "%s.imported-%s-%s" % (path, utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(2)))
+            except OSError:
+                pass  # the next start tries again
+        got = None if done is None else self.db.read("SELECT row, body FROM history ORDER BY row, seq")
+        kept = None if got is None else hist_rows(got)
+        if kept is None:  # unreadable, or not what the hub writes: the rows stay as they are and nothing is written
+            self.hist_note, self.hist_hold = "blocked", True
+            return True
+        self.hist_db = self.db
+        self._check_old_history(path)
+        self._take_history(path, *kept)
+        return True
+
+    def _import_history(self, path):  # lock held. (P266) True: the old file's messages are committed, or it had none to give
+        try:
+            with open(path, "rb") as f:
+                raw = f.read(HIST_FILE_MAX + 1)
+        except FileNotFoundError:
+            raw = None
+        except OSError:
+            return False
+        saved = {} if raw is None else parse_history(raw)
+        if saved is None:  # not what the hub writes: set aside under its own name, and the store counts as imported
+            bad = "%s.bad-%s-%s" % (path, utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(2))
+            try:
+                os.replace(path, bad)
+                os.utime(bad)  # its age counts from now
+            except OSError:
+                return False
+            self.hist_note, self.hist_hold, saved = "aside", True, {}
+        try:
+            if len(hist_doc(saved)) > HIST_FILE_MAX:  # it would be refused when read back
+                return False
+            recs, mark = hist_records(saved), ("imported.history", utc())
+            return self.db.write(lambda c: (c.executemany(HIST_INSERT, recs),
+                                            c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", mark)))
+        except Exception:  # rolled back: the file is untouched and the next start tries again
+            return False
+
+    def _check_old_history(self, path):  # lock held. (P266) An old copy goes only once a backup taken now holds every message of it
+        folder, base = os.path.split(path)
+        olds = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(base + ".imported-")]
+        if not olds:
+            return
+        held = self.db.backed_up("SELECT id FROM history")
+        for p in olds:
+            try:
+                with open(p, "rb") as f:
+                    saved = parse_history(f.read(HIST_FILE_MAX + 1))
+                if held is not None and saved is not None and {e["id"] for c in saved.values() for e in c} <= held:
+                    os.remove(p)
+                    continue
+            except OSError:
+                pass
+            self.hist_hold = True  # a copy that stays may name attachments
+            self.db._log("history check failed: kept")
+
+    def _take_history(self, path, saved, raw):  # lock held. saved goes into the chats; raw is what is stored
+        self.hist_path, self.hist_kept, self.hist_size = path, raw, len(raw or b"")
         asked = {q["q"] for q in self.questions}  # a question restored as open is shown again, once, by _show
         for row, entries in saved.items():
             live = {m["id"]: m for m in self.convs.get(row, [])}
@@ -2947,10 +3302,51 @@ class ChatStore:
     def _paths(self, mid):  # lock held
         return self.meta[mid][2] if mid in self.meta else self.hpaths.get(mid, [])
 
-    def _keep(self, row, m):  # lock held. The message joins the whole conversation, and the file is written again
+    def _keep(self, row, m):  # lock held. The message joins the whole conversation, and what is stored is brought up to date
         if self.hist_path:
             self.hist.setdefault(row, []).append(m)
+            if self.hist_db and not self.closed:
+                self._hinsert(row, m)
             self._hsave()
+
+    def _hentry(self, m):  # lock held. One message as it is stored
+        return dict({"id": m["id"], "from": m["from"], "text": m["text"], "at": m["at"],
+                     "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], self._paths(m["id"]))
+                               if os.path.isfile(p)]},
+                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed") if m.get(k)})
+
+    def _hinsert(self, row, m):  # lock held. (P266) A new message's own row, at once. Never raises
+        if "via" in m:
+            return
+        try:
+            body = json.dumps(self._hentry(m), ensure_ascii=False)
+            more = len(body.encode("utf-8")) + len(json.dumps(row, ensure_ascii=False).encode("utf-8")) + 8  # at least what the document grows
+            if self.hist_size + more > HIST_FILE_MAX:
+                return  # never more than can be read back: _hsave works out whether it is full
+            ok = self.hist_db.write(lambda c: c.execute(
+                "INSERT OR REPLACE INTO history (id, row, seq, body) VALUES (?, ?, (SELECT COALESCE(MAX(seq), -1) + 1 FROM history WHERE row = ?), ?)",
+                (m["id"], row, row, body)))
+        except Exception:
+            ok = False
+        if ok:
+            self.hist_size += more
+            self.hist_kept = None  # the rows are no longer what was last written whole
+        else:
+            self.hist_note, self.hist_dirty = "write_failed", True
+
+    def _hwrite(self, rows):  # lock held. (P266) Every history row anew in one transaction; False: the rows are as they were
+        recs = hist_records(rows)
+        return self.hist_db.write(lambda c: (c.execute("DELETE FROM history"), c.executemany(HIST_INSERT, recs)))
+
+    def _hscrub(self):  # lock held, after a clear. (P266) Empties the write-ahead file, takes a new backup and drops the `.bad-*` copies; a failure is logged and the clear stands
+        got = self.hist_db.read("PRAGMA wal_checkpoint(TRUNCATE)")
+        if got and got[0][0]:
+            self.hist_db._log("checkpoint failed: busy")
+        self.hist_db.backup()  # one that fails is logged, and the older backup stays
+        folder, base = os.path.split(self.hist_db.path)
+        for n in os.listdir(folder):
+            if n.startswith(base + ".bad-"):
+                remove_copy(os.path.join(folder, n))
 
     def _hflush(self, force=False):  # lock held. Writes what the throttle held back, once the gap has passed (or at close)
         if self.hist_dirty and (force or time.monotonic() - self.hist_at >= HSAVE_GAP):
@@ -2959,18 +3355,14 @@ class ChatStore:
     def _hsave(self, now=False):  # lock held. Never raises and never blocks or repeats a delivery
         if not self.hist_path or self.closed:
             return
-        # shortcut: the whole file is still rewritten, but at most once per HSAVE_GAP; a crash loses up to that long; upgrade to an append-only log if it grows slow
+        # shortcut: every row (without a database: the whole file) is still rewritten, at most once per HSAVE_GAP; a crash loses up
+        # to that long of changes (a new message's row is inserted at once, P266); upgrade to per-row updates if it grows slow
         if not now and self.hist_at is not None and time.monotonic() - self.hist_at < HSAVE_GAP:
             self.hist_dirty = True
             return
         self.hist_at, self.hist_dirty = time.monotonic(), False
         try:
-            rows = {}
-            for row, conv in self.hist.items():
-                rows[row] = [dict({"id": m["id"], "from": m["from"], "text": m["text"], "at": m["at"],
-                                   "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], self._paths(m["id"]))
-                                             if os.path.isfile(p)]},
-                                  **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed") if m.get(k)}) for m in conv if "via" not in m]
+            rows = {row: [self._hentry(m) for m in conv if "via" not in m] for row, conv in self.hist.items()}
             # (row 624 F3) past its share the oldest unconfirmed ones stay out of the file, so they never fill it for the owner
             left, out = UNCONF_HIST_MAX, set()
             for e in reversed(sorted((e for c in rows.values() for e in c if "unconfirmed" in e), key=lambda e: e["at"])):
@@ -2979,18 +3371,22 @@ class ChatStore:
                     out.add(id(e))
             if out:  # (row 624 F6) rebuilt once, not once per dropped entry
                 rows = {r: [x for x in c if id(x) not in out] for r, c in rows.items()}
-            data = json.dumps({"v": 1, "rows": rows}, ensure_ascii=False).encode("utf-8")
+            data = hist_doc(rows)
             if len(data) > HIST_FILE_MAX:
                 self.hist_note = "full"  # nothing old is dropped: the page asks for a cleanup
             elif data != self.hist_kept:
-                if replace_file(self.hist_path, data, "%s.%s.tmp" % (self.hist_path, secrets.token_hex(4))) is not True:
+                if self.hist_db:
+                    if not self._hwrite(rows):
+                        self.hist_note, self.hist_dirty = "write_failed", True  # (P266) tried again
+                        return
+                elif replace_file(self.hist_path, data, "%s.%s.tmp" % (self.hist_path, secrets.token_hex(4))) is not True:
                     self.hist_note = "write_failed"
                     return
-                self.hist_kept = data
+                self.hist_kept, self.hist_size = data, len(data)
             if self.hist_note in ("full", "write_failed") and len(data) <= HIST_FILE_MAX:
                 self.hist_note = None
         except Exception:
-            self.hist_note = "write_failed"
+            self.hist_note, self.hist_dirty = "write_failed", self.hist_db is not None
 
     def history(self, row, before, me):
         """The page's older messages: up to HIST_PAGE before message `before` (the newest when None) of the whole conversation."""
@@ -3006,8 +3402,10 @@ class ChatStore:
                          "more": end > HIST_PAGE}
 
     def clear_history(self):
-        """The owner's cleanup: the file, its set-aside copy, leftovers and the kept copies go; what still waits stays.
-        The answer counts what went: messages, files (kept copies) and bytes (all of them, the history file included)."""
+        """The owner's cleanup: the history, its old and set-aside copies, leftovers and the kept copies go; what still waits
+        stays. With the database its write-ahead file is also emptied and a new backup taken, where those succeed, and its
+        `.bad-*` copies go (P266).
+        The answer counts what went: messages, files (kept copies) and bytes (all of them, the history included)."""
         with self.lock:
             if not self.hist_path:
                 return 422, {"error": "no_history"}
@@ -3024,6 +3422,10 @@ class ChatStore:
                 except OSError:
                     return 500, {"error": "clear_failed"}
             waiting = {id(m) for _, m in self._waiting()} | self._open_msgs()  # what waits, and the message of an open question
+            before = self.hist_size
+            if self.hist_db and not self._hwrite({r: [self._hentry(m) for m in c if id(m) in waiting and "via" not in m]
+                                                  for r, c in self.hist.items()}):  # (P266) the rows first: a failed write keeps everything
+                return 500, {"error": "clear_failed"}
             files = 0
             for fid, f in list(self.files.items()):
                 if id(f["msg"]) not in waiting and f["msg"] is not None:
@@ -3037,9 +3439,12 @@ class ChatStore:
             self.convs = {r: [m for m in c if id(m) in waiting or "via" in m and m["state"] == "queued"] for r, c in self.convs.items()}
             self.hpaths.clear()
             self.hist_kept = self.hist_note = None
-            self.hist_dirty = False
+            self.hist_size, self.hist_dirty = 0, False
             if any(self.hist.values()):
                 self._hsave(True)
+            if self.hist_db:
+                size += max(0, before - self.hist_size)
+                self._hscrub()
             return 200, {"messages": messages, "files": files, "bytes": size}
 
     def _open_msgs(self):  # lock held: ids of the messages of questions still open or shown, which a clear never removes
@@ -3048,7 +3453,7 @@ class ChatStore:
 
     def clear_row(self, row, valid_keys):
         """The owner's clear of one conversation: its messages, its kept copies and (for a room) the members' hidden copies go,
-        and the file is written again without them. Waiting messages stay. bytes = the removed copies plus what the file shrank."""
+        and the history is written again without them. Waiting messages stay. bytes = the removed copies plus what the history shrank."""
         with self.lock:
             if not isinstance(row, str):
                 return 422, {"error": "unknown_row"}
@@ -3056,16 +3461,16 @@ class ChatStore:
                 return 422, {"error": "no_history"}
             if not (row in ROOMS or row in valid_keys or row in self.hist):
                 return 422, {"error": "unknown_row"}
-            baks = history_leftovers(self.hist_path, False)  # the restore backup holds every row's chat, so any clear removes it
+            baks = history_leftovers(self.hist_path, False)  # the restore, `.imported-*` and `.bad-*` copies hold every row's chat, so any clear removes them
             if baks is None:
                 return 500, {"error": "clear_failed"}
             keep = {id(m) for _, m in self._waiting()} | self._open_msgs()
             mine = {id(m): m for m in self.hist.get(row, []) + self.convs.get(row, []) if id(m) not in keep and "via" not in m}
             dead = set(mine) | {id(m) for c in self.convs.values() for m in c if m.get("via") == row and m["state"] != "queued"}
-            before = len(self.hist_kept or b"")
+            before = self.hist_size
             old = self.hist.get(row, [])
             self.hist[row] = [m for m in old if id(m) not in dead]
-            self._hsave(True)  # the file first: a failed write changes nothing
+            self._hsave(True)  # the stored history first: a failed write changes nothing
             if self.hist_note == "write_failed":
                 self.hist[row] = old
                 return 500, {"error": "clear_failed"}
@@ -3086,7 +3491,9 @@ class ChatStore:
             for m in mine.values():
                 self.hpaths.pop(m["id"], None)
             self.convs = {r: [m for m in c if id(m) not in dead] for r, c in self.convs.items()}
-            return 200, {"messages": len(mine), "files": len(paths), "bytes": size + max(0, before - len(self.hist_kept or b""))}
+            if self.hist_db:
+                self._hscrub()
+            return 200, {"messages": len(mine), "files": len(paths), "bytes": size + max(0, before - self.hist_size)}
 
     def _find(self, row, mid):  # lock held: the message of that conversation, whether it is still shown or only kept
         return next((m for m in self.convs.get(row, []) + self.hist.get(row, []) if m["id"] == mid and "via" not in m), None)
@@ -3293,7 +3700,7 @@ class ChatStore:
         self.notice_at[row] = now
         self.notices[row] = {"row": row, "count": 1, "at": m["at"], "id": m["id"]}
 
-    # (P272) a notice is not only made at send time: _wake (once past its first return) and _save (only in a store that keeps a waiting file and is not closed) call this to work it out from what is held, so a
+    # (P272) a notice is not only made at send time: _wake (once past its first return) and _save (only in a store that keeps a waiting queue and is not closed) call this to work it out from what is held, so a
     # confirmed message held over a restart, or sent while its row's listener still counted, can get one too (P272)
     def _notices_gc(self, now):  # lock held: afterwards a row has a notice only if a confirmed message or press waits for it and it has no listener (P272)
         first = {}
@@ -3312,7 +3719,19 @@ class ChatStore:
             if row in self.notices:  # (P272) a notice whose own message or press is gone moves to the newest confirmed one still held
                 self.notices[row].update(count=min(count, QUEUE_MAX), at=m["at"], id=m["id"])
 
-    def _save(self):  # lock held. False: the file may still hold what memory no longer does
+    def _export(self):  # lock held. (P266) The waiting file as the Project Manager reads it: the notices alone, never message text; written only when it changes, and a failed write is tried again at the next save
+        if self.noexport:
+            return
+        doc = {"v": 1, "messages": [], "questions": []}
+        if self.notices:
+            doc["notices"] = list(self.notices.values())
+        if self.dropped:
+            doc["dropped"] = self.dropped
+        data = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+        if data != self.exported and replace_file(self.keep, data, "%s.%s.tmp" % (self.keep, secrets.token_hex(4))) is True:
+            self.exported = data
+
+    def _save(self):  # lock held. False: the queue may still hold what memory no longer does (the database row, or without one the file)
         if not self.keep:
             return True
         if self.closed:
@@ -3329,6 +3748,14 @@ class ChatStore:
                              "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], paths)]})
         questions = [{k: q[k] for k in ("q", "row", "text", "at")} for q in self.questions]
         doc = {"v": 1, "messages": messages, "questions": questions}
+        if self.wdb:  # (P266) the queue is the `docs` row; the file at the old name holds the notices only
+            data = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+            if data != self.kept:
+                if not self.wdb.write(lambda c: doc_put(c, "waiting", data)):
+                    return False
+                self.kept = data
+            self._export()
+            return True
         if self.notices:  # keys only when there is something to say: the file stays as it was otherwise
             doc["notices"] = list(self.notices.values())
         if self.dropped:
@@ -3365,7 +3792,7 @@ class ChatStore:
         return self.folder
 
     def wipe(self):
-        """At hub start and exit: every copy goes, but those of a message the waiting file still holds. Only files with (P202)
+        """At hub start and exit: every copy goes, but those of a message the waiting queue still holds. Only files with (P202)
         a stored name, never a folder. (P202)"""
         with self.lock:
             if self.restore_failed and not self.keep or self.hist_hold:
@@ -4698,10 +5125,51 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
     return 0, "question %s queued, %d ahead; %s" % (d["q"], d["ahead"], seen)
 
 
+def read_queue(state_dir, project):
+    """(messages, questions) as `parse_waiting` gives them, from the database's `waiting` row read-only, else an old waiting file;
+    None when neither is there or readable. Row 617 T1: the exported waiting file holds no messages or questions any more. The text
+    stays in memory: a caller prints ids and row names alone."""
+    db = db_file(state_dir, project)
+    if os.path.isfile(db):
+        try:
+            c = sqlite3.connect(pathlib.Path(db).as_uri() + "?mode=ro", uri=True)
+            try:
+                got = c.execute("SELECT body FROM docs WHERE name = 'waiting'").fetchone()
+            finally:
+                c.close()
+        except sqlite3.Error:
+            return None
+        if got:
+            return parse_waiting(bytes(got[0]))
+    try:
+        with open(waiting_file(state_dir, project), "rb") as f:
+            return parse_waiting(f.read(WAIT_FILE_MAX + 1))
+    except OSError:
+        return None
+
+
+def queue_ids(state_dir, project):
+    """(exit code, one JSON line), the `queue` command: ids and row names only, never text. `questions`: the ids of the open
+    questions; `answers`: the question ids of answers held for their session; `rows`: the rows holding a message in the database, or a
+    notice (the export); a press is named through its notice alone (a press is never saved). A question id in neither list is gone: taken or set aside (P271). Exit 2: the queue cannot be read."""
+    got = read_queue(state_dir, project)
+    if got is None and (os.path.isfile(db_file(state_dir, project)) or os.path.exists(waiting_file(state_dir, project))):
+        return 2, "queue not readable"
+    messages, questions = got or ([], [])
+    rows = {m["row"] for m in messages}
+    try:
+        with open(waiting_file(state_dir, project), "rb") as f:
+            rows |= {n["row"] for n in json.loads(f.read(WAIT_FILE_MAX + 1)).get("notices", []) if isinstance(n["row"], str)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return 0, json.dumps({"questions": sorted(q["q"] for q in questions),
+                          "answers": sorted(m["q"]["q"] for m in messages if m["q"]), "rows": sorted(rows)})
+
+
 def open_questions(state_dir, project, now=None):
     """(exit code, lines), row 677. Read-only: writes, starts and sends nothing, and never returns a question's text.
-    One line per session: `<name>: open=yes age=<n>m` or `<name>: open=no`. The queue `ask` fills (the waiting file) is the
-    truth; the history file stands in only when that file is missing or unreadable (a dropped question then looks open)."""
+    One line per session: `<name>: open=yes age=<n>m` or `<name>: open=no`. The queue `ask` fills (the database's `waiting` row, else
+    an old waiting file) is the truth; the history file stands in only when neither is there or readable (a dropped question then looks open)."""
     try:
         os.listdir(state_dir)
     except OSError:
@@ -4716,7 +5184,7 @@ def open_questions(state_dir, project, now=None):
 
     since, now = {}, time.time() if now is None else now  # row -> when its oldest open question was asked
     names = [(r["key"], r["name"]) for r in team_rows(load_registry(project), None, project)]
-    queue = read(waiting_file(state_dir, project), WAIT_FILE_MAX, parse_waiting)
+    queue = read_queue(state_dir, project)
     if queue is not None:
         for q in queue[1]:
             since.setdefault(q["row"], q["at"])
@@ -4953,17 +5421,27 @@ def waiting_file(state_dir, project):
 
 
 def history_leftovers(path, start):
-    """The cut-off temp files of the history file go; at start also a set-aside copy older than ASIDE_KEEP
-    (never the live file). Returns the bytes removed, or None when one could not be removed (only the clear reports that)."""
+    """The cut-off temp files of the history file go; at start also a set-aside copy (`.aside`, `.bad-*`) older than
+    ASIDE_KEEP (never the live file), and a database set aside after damage that long ago (P266). A clear also removes the
+    restore script's copies and every `.imported-*` and `.bad-*` copy of the history and waiting files (P266). Returns the
+    bytes removed, or None when one could not be removed (only the clear reports that)."""
     folder, size = os.path.dirname(path), 0
     try:
         base = os.path.basename(path) + "."
         gone = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(base) and n.endswith(".tmp")]
         if not start:  # the restore script's copy of the old chat goes with the owner's clear, never at a start
             gone += [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(base + "before-restore-") and n.endswith(".bak")]
-        aside = path + ".aside"
-        if start and os.path.isfile(aside) and time.time() - os.path.getmtime(aside) > ASIDE_KEEP:
-            gone.append(aside)
+            old = tuple(b + k for b in (base, base.replace("-history.", "-waiting.")) for k in ("imported-", "bad-"))  # (P266)
+            gone += [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(old)]
+        else:
+            bad = tuple(b + "bad-" for b in (base, base.replace("-history.", "-waiting."), base.replace("-history.", "-devices."),
+                                             base.replace("-history.", "-done."), base.replace("-history.json.", ".tasks.json.")))  # (P266)
+            asides = [path + ".aside"] + [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(bad)]
+            gone += [p for p in asides if os.path.isfile(p) and time.time() - os.path.getmtime(p) > ASIDE_KEEP]
+            if path.endswith("-history.json"):  # (P266) the database's age is in its name: a rename keeps the old mtime
+                bad = os.path.basename(path)[:-len("-history.json")] + "-claudia.db.bad-"
+                before = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(time.time() - ASIDE_KEEP))
+                gone += [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(bad) and n[len(bad):len(bad) + 16] < before]
         for p in gone:
             n = os.path.getsize(p)
             os.remove(p)
@@ -6112,9 +6590,9 @@ def serve_run(project, claude, state_dir):
     project = os.path.abspath(project)
     st = load_state(state_dir, project)
     path = state_file(state_dir, project)
-    hub = Hub(project, st["key"], TaskStore(state_dir, sha(project)[:16]), Fetcher(find_claude(claude)),
-              ui_dir(state_dir, project), files_dir(state_dir, project))
-    hub.done = DoneDates(os.path.join(state_dir, sha(project)[:16] + "-done.json"))
+    tasks = TaskStore(state_dir, sha(project)[:16])
+    hub = Hub(project, st["key"], tasks, Fetcher(find_claude(claude)), ui_dir(state_dir, project), files_dir(state_dir, project))
+    hub.done = done = DoneDates(os.path.join(state_dir, sha(project)[:16] + "-done.json"))
     hub.log_dir = state_dir  # (P267)
     hub.claude, hub.started_path = getattr(hub.fetch, "claude", None), started_file(state_dir, project)
     srv, lock, deadline = None, None, time.time() + 90
@@ -6149,6 +6627,8 @@ def serve_run(project, claude, state_dir):
     srv.timeout = 1  # (P245) the loop sees the housekeeping's stop within a second
     # only now: a second serve that lost the port must not touch the running hub's file or empty its folder
     open_db(hub.chat, state_dir, project)  # (P266) the database, checked and backed up before anything is restored
+    tasks.attach(hub.chat.db)  # (P266) the task list and the done days: the old files are imported now, before any page asks
+    done.attach(hub.chat.db)
     hub.chat.restore(waiting_file(state_dir, project),
                      {r["key"] for r in team_rows(load_registry(project), None, project)}, history_file(state_dir, project))
     hub.chat.opens_file = path[:-len(".json")] + "-opens.json"
@@ -6164,7 +6644,7 @@ def serve_run(project, claude, state_dir):
                 time.sleep(0.1)
 
     hub.chat.rekey, hub.chat.pw_path = rekey, password_file(state_dir, project)
-    hub.chat.devices = Devices(devices_file(state_dir, project))
+    hub.chat.devices = Devices(devices_file(state_dir, project), db=hub.chat.db)
     hub.chat.pw_watch()  # (row 650) a change made while no hub ran takes hold before the first request
     # a scratch state folder never opens a window by itself
     if how != "open" and norm(os.path.abspath(state_dir)) == norm(DEFAULT_STATE_DIR):
@@ -7713,6 +8193,12 @@ def housekeeping_selftest(tmp):
         ver[0] = "9.9.8"  # (P245) the version check ends the run once the slow fetch has been given up
         t.join(30)
         assert not t.is_alive() and res.get("why") == "version changed", "the hub did not end as asked: %s" % res
+        c = sqlite3.connect(db_file(sd, pj))  # (P266) a served hub gave every store the database
+        try:
+            got = {k for (k,) in c.execute("SELECT k FROM meta WHERE k LIKE 'imported.%'")}
+        finally:
+            c.close()
+        assert got == {"imported." + s for s in DB_STORES}, "a served hub did not give every store the database: %s" % sorted(got)
         with socket.socket() as s:  # (P259) the stop closed the web listener with the main one
             s.bind(("127.0.0.1", WEB_PORT))
     finally:
@@ -7818,6 +8304,8 @@ def exit_selftest(tmp):
         globals().update(real)
         time.monotonic, time.sleep = real_time
         os.environ.pop("TEAM_HUB_START", None)
+        import gc
+        gc.collect()  # (P266) closes the databases opened on the faked stores, which nothing else does before the folder goes
 
 
 def task_selftest(tmp):
@@ -8346,6 +8834,770 @@ def open_questions_selftest(tmp):
     assert open_questions(os.path.join(sd, "none"), pj, now) == (2, ["state folder not readable"])
 
 
+def hdb_env(tmp, name):
+    """(P266) One case's own state folder and project: (state dir, history file, start a hub's store on them, one column of
+    the history table read without the hub, {name: bytes} of the old files' copies)."""
+    base = os.path.join(tmp, "histdb-" + name)
+    sd, pj = os.path.join(base, "state"), os.path.join(base, "proj")
+    os.makedirs(sd)
+    os.makedirs(pj)
+    hpath = history_file(sd, pj)
+
+    def start():  # a hub start, as serve_run does it
+        cs = ChatStore(folder=files_dir(sd, pj), project=pj)
+        open_db(cs, sd, pj)
+        cs.restore(waiting_file(sd, pj), {"tech-lead", "developer"}, hpath)
+        return cs
+
+    def table(sql="SELECT id FROM history ORDER BY id"):
+        c = sqlite3.connect(db_file(sd, pj))
+        try:
+            return [r[0] for r in c.execute(sql)]
+        finally:
+            c.close()
+
+    def copies(mark=".imported-"):
+        return {n: pathlib.Path(sd, n).read_bytes() for n in sorted(os.listdir(sd)) if mark in n}
+
+    return sd, hpath, start, table, copies
+
+
+def hdb_entry(n, **kw):
+    return dict({"id": "%016x" % n, "from": "them", "text": "h%d" % n, "at": "2026-12-01T10:00:00Z", "files": []}, **kw)
+
+
+def hdb_put(path, rows):
+    data = json.dumps({"v": 1, "rows": rows}, ensure_ascii=False).encode("utf-8")
+    pathlib.Path(path).write_bytes(data)
+    return data
+
+
+HDB_IMPORTED = "SELECT count(*) FROM meta WHERE k = 'imported.history'"
+
+
+def hdb_texts(cs, row="tech-lead"):
+    return [m["text"] for m in cs.convs.get(row, []) if "via" not in m]
+
+
+def hdb_take(cs, row):  # the row's session takes its next message: it no longer waits, so only the history holds it
+    cs.awaiting.clear()
+    cs.waiters.clear()
+    assert cs.listen(row, "s", "a" * 32, set()) and cs.claim(row, "a" * 32, True)[1]
+
+
+class HdbCrash(BaseException):
+    pass
+
+
+def hdb_import_case(tmp):
+    """(P266) Row 617 P2: the old file is imported once, its attachments stay, and it goes once a backup holds it all."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "import")
+    probe = start()
+    folder = probe.folder
+    probe.db.close()
+    for n in os.listdir(sd):
+        os.remove(os.path.join(sd, n))  # as before the first start with the database
+    png, stored = b"\x89PNG\r\n\x1a\nxx", "a" * 32 + ".png"
+    os.makedirs(folder, exist_ok=True)
+    pathlib.Path(folder, stored).write_bytes(png)
+    odd = "k'; DROP TABLE history; --"
+    mine = hdb_entry(2, files=[{"stored": stored, "name": "p.png", "kind": "photo", "size": len(png)}], **{"from": "me"})
+    old = hdb_put(hpath, {"tech-lead": [hdb_entry(1), mine], odd: [hdb_entry(3)]})
+    ids = ["%016x" % n for n in (1, 2, 3)]
+    one = start()
+    assert table() == ids, "the old history file was not imported"
+    assert not os.path.exists(hpath) and copies() == {}, "the old file stayed after a backup held it all"
+    assert hdb_texts(one) == ["h1", "h2"] and hdb_texts(one, odd) == ["h3"] and one.media("tech-lead", mine["id"], 0)[0] == png
+    assert table("SELECT row FROM history ORDER BY id")[2] == odd
+    one.close()
+    one.wipe()
+    pathlib.Path(hpath).write_bytes(old)  # a copy back at the old name, as after a crash before the rename
+    two = start()
+    assert table() == ids and not os.path.exists(hpath) and copies() == {}, "a second import, or the copy stayed"
+    assert hdb_texts(two) == ["h1", "h2"] and os.path.isfile(os.path.join(folder, stored))
+    two.close()
+    newer = hdb_put(hpath, {"tech-lead": [hdb_entry(9)]})  # as an older hub writes after a downgrade
+    three = start()
+    assert table() == ids and not os.path.exists(hpath), "an old file was imported a second time"
+    assert list(copies().values()) == [newer] and three.hist_hold, "a copy the database does not hold was removed"
+    three.close()
+
+
+def hdb_half_case(tmp):
+    """(P266) An import that stops half way leaves no row and no mark, the file in charge, and the next start imports it."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "half")
+    old = hdb_put(hpath, {"tech-lead": [hdb_entry(1), hdb_entry(2)]})
+
+    def full(self, *a):
+        sqlite3.Connection.executemany(self, *a)
+        raise sqlite3.OperationalError("database or disk is full")
+
+    def crash(self, *a):
+        sqlite3.Connection.executemany(self, *a)
+        raise HdbCrash()
+
+    DbConn.executemany = crash
+    try:
+        try:
+            start()
+        except HdbCrash:
+            pass
+    finally:
+        del DbConn.executemany
+    import gc
+    gc.collect()  # closes the database of the start that crashed, which nothing else does
+    assert table() == [] and table(HDB_IMPORTED) == [0] and pathlib.Path(hpath).read_bytes() == old
+    DbConn.executemany = full
+    try:
+        one = start()
+    finally:
+        del DbConn.executemany
+    assert table() == [] and table(HDB_IMPORTED) == [0] and pathlib.Path(hpath).read_bytes() == old and copies() == {}
+    assert hdb_texts(one) == ["h1", "h2"] and one.send("tech-lead", "meanwhile", {"tech-lead"})[0] == 200
+    one.close()
+    assert b"meanwhile" in pathlib.Path(hpath).read_bytes(), "the file was not the store while the import could not be made"
+    two = start()
+    assert len(table()) == 3 and table(HDB_IMPORTED) == [1], "the next start did not import the file"
+    assert hdb_texts(two) == ["h1", "h2", "meanwhile"] and not os.path.exists(hpath)
+    two.close()
+
+
+def hdb_killed_case(tmp):
+    """(P266) A new message is in the database at once: a hub killed inside HSAVE_GAP loses none, and a delete stays done."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "killed")
+    real = globals()["HSAVE_GAP"]
+    globals()["HSAVE_GAP"] = 3600
+    try:
+        one = start()
+        rows, png = {"tech-lead", "developer"}, b"\x89PNG\r\n\x1a\nyy"
+        w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+        assert one.send("tech-lead", "first", rows, w)[0] == 200
+        hdb_take(one, "tech-lead")
+        # sent and deleted right after a whole write: the chat is as it was written, the row must still go
+        at_once = one.send("tech-lead", "at once", rows, w)[1]["msg"]
+        assert one.delete("tech-lead", at_once["id"])[0] == 200
+        assert len(table()) == 1, "the database does not hold just the message that is kept: %d rows" % len(table())
+        fid = one.add_file("photo", "p.png", png, w)[1]["file"]
+        pic = one.send("tech-lead", "second", rows, w, [fid])[1]["msg"]
+        hdb_take(one, "tech-lead")
+        one.ask("developer", "Ship it?")
+        gone = one.send("tech-lead", "third", rows, w)[1]["msg"]
+        assert one.delete("tech-lead", gone["id"])[0] == 200
+        one.send("tech-lead", "fourth", rows, w)
+        hdb_take(one, "tech-lead")
+        # no close: the process is gone
+        two = start()
+        assert hdb_texts(two) == ["first", "second", "fourth"], "a message was lost, or a deleted one came back: %s" % hdb_texts(two)
+        assert hdb_texts(two, "developer") == ["Ship it?"] and two.media("tech-lead", pic["id"], 0)[0] == png
+        one.db.close()
+        two.close()
+    finally:
+        globals()["HSAVE_GAP"] = real
+
+
+def hdb_edited_case(tmp):
+    """(P266) A database row the hub would not write refuses the whole history: nothing is written and nothing is wiped."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "edited")
+    for n, body in enumerate((json.dumps(hdb_entry(2, **{"from": "nobody"})), "not json")):
+        if n == 0:
+            hdb_put(hpath, {"tech-lead": [hdb_entry(1), hdb_entry(2)]})
+            one = start()
+            folder = one.folder
+            one.close()
+        c = sqlite3.connect(db_file(sd, os.path.join(os.path.dirname(sd), "proj")))
+        c.execute("UPDATE history SET body = ? WHERE id = ?", (body, "%016x" % 2))
+        c.commit()
+        c.close()
+        stray = os.path.join(folder, "b" * 32 + ".txt")
+        os.makedirs(folder, exist_ok=True)
+        pathlib.Path(stray).write_bytes(b"x")
+        before = table("SELECT body FROM history ORDER BY id")
+        two = start()
+        assert two.hist_note == "blocked" and two.hist_hold and not two.hist_path, "an edited database was used: %s" % two.hist_note
+        assert not two.convs.get("tech-lead") and two.send("tech-lead", "x", {"tech-lead"})[0] == 200
+        hdb_take(two, "tech-lead")  # so that it does not wait into the next round
+        two.close()
+        two.wipe()
+        assert table("SELECT body FROM history ORDER BY id") == before and os.path.isfile(stray), "refused rows were written over, or a copy wiped"
+
+
+def hdb_checked_case(tmp):
+    """(P266) Security M2: the old file stays byte for byte until a backup taken after the import holds every message of it."""
+    real = Db.backup
+
+    def garbage(self):
+        pathlib.Path(self.bak).write_bytes(b"not a database" * 100)
+        return True
+
+    for name, fake in (("fails", lambda self: False), ("empty", lambda self: True), ("damaged", garbage)):
+        sd, hpath, start, table, copies = hdb_env(tmp, "checked-" + name)
+        Db(db_file(sd, os.path.join(os.path.dirname(sd), "proj"))).close()  # the backup of an empty database stands
+        old = hdb_put(hpath, {"tech-lead": [hdb_entry(1)]})
+        Db.backup = fake
+        try:
+            one = start()
+        finally:
+            Db.backup = real
+        assert table() == ["%016x" % 1] and list(copies().values()) == [old], "the old file went without a sound backup (%s)" % name
+        assert one.hist_hold and hdb_texts(one) == ["h1"]
+        one.close()
+        two = start()
+        assert copies() == {} and not os.path.exists(hpath), "the old file stayed though a backup holds it (%s)" % name
+        two.close()
+    # a crash between the commit and the rename
+    sd, hpath, start, table, copies = hdb_env(tmp, "checked-crash")
+    old = hdb_put(hpath, {"tech-lead": [hdb_entry(1)]})
+    real_replace = os.replace
+
+    def replace(a, b, *x, **k):
+        if ".imported-" in str(b):
+            raise HdbCrash()
+        return real_replace(a, b, *x, **k)
+
+    os.replace = replace
+    try:
+        try:
+            start()
+            crashed = False
+        except HdbCrash:
+            crashed = True
+    finally:
+        os.replace = real_replace
+    import gc
+    gc.collect()  # closes the database of the start that crashed, so that its file can be removed below
+    assert crashed and table() == ["%016x" % 1] and pathlib.Path(hpath).read_bytes() == old, "no crash between the commit and the rename"
+    one = start()
+    assert table() == ["%016x" % 1] and hdb_texts(one) == ["h1"] and copies() == {} and not os.path.exists(hpath)
+    one.close()
+    # a database restored from its backup keeps the hold and the note
+    os.remove(db_file(sd, os.path.join(os.path.dirname(sd), "proj")))
+    two = start()
+    assert (two.hist_note, two.hist_hold) == ("aside", True) and hdb_texts(two) == ["h1"], (two.hist_note, two.hist_hold)
+    two.close()
+
+
+def hdb_nodb_case(tmp):
+    """(P266) A database that cannot be opened after the import is no empty chat: nothing is saved and no copy is wiped."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "nodb")
+    hdb_put(hpath, {"tech-lead": [hdb_entry(1)]})
+    one = start()
+    folder = one.folder
+    one.close()
+    stray = os.path.join(folder, "c" * 32 + ".txt")
+    os.makedirs(folder, exist_ok=True)
+    pathlib.Path(stray).write_bytes(b"x")
+
+    def boom(*a):
+        raise OSError("cannot open")
+
+    real = globals()["Db"]
+    globals()["Db"] = boom
+    try:
+        two = start()
+        assert two.hist_note == "blocked" and two.hist_hold, "a start without the database read as an empty chat: %s" % two.hist_note
+        assert two.send("tech-lead", "x", {"tech-lead"})[0] == 200
+        hdb_take(two, "tech-lead")  # so that it does not wait into the next start
+        two.close()
+        two.wipe()
+        assert os.path.isfile(stray) and not os.path.exists(hpath), "a copy was wiped, or a new history file was made"
+        hdb_put(hpath, {"tech-lead": [hdb_entry(7)]})  # a file at the old name beside the database: shown, and the copies stay
+        three = start()
+        assert hdb_texts(three) == ["h7"] and three.hist_hold and os.path.isfile(stray)
+        three.close()
+    finally:
+        globals()["Db"] = real
+    four = start()
+    assert hdb_texts(four) == ["h1"] and table() == ["%016x" % 1] and len(copies()) == 1 and four.hist_hold
+    four.close()
+    real_islink = os.path.islink
+    os.path.islink = lambda p: str(p) == hpath or real_islink(p)  # a link at the history's name (faked: no privilege here)
+    try:
+        five = start()
+    finally:
+        os.path.islink = real_islink
+    assert five.hist_note == "blocked" and five.hist_hold and os.path.isfile(stray), "a blocked history wiped a copy"
+    five.close()
+
+
+def hdb_invalid_case(tmp):
+    """(P266) A file the hub would not write is set aside as `.bad-*`, counts as imported, and a later file is not read."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "invalid")
+    pathlib.Path(hpath).write_bytes(b"\xff damaged")
+    one = start()
+    assert list(copies(".bad-").values()) == [b"\xff damaged"] and not os.path.exists(hpath), "the bad file was not set aside as .bad-*"
+    assert table(HDB_IMPORTED) == [1] and (one.hist_note, one.hist_hold) == ("aside", True)
+    one.close()
+    later = hdb_put(hpath, {"tech-lead": [hdb_entry(1)]})
+    two = start()
+    assert table() == [] and list(copies().values()) == [later] and two.hist_note is None
+    two.close()
+    stale = os.path.join(sd, [n for n in copies(".bad-")][0])
+    os.utime(stale, (1, 1))
+    start().close()
+    assert copies(".bad-") == {} and list(copies().values()) == [later], "an old .bad copy stayed, or the unimported one went"
+    path = db_file(sd, os.path.join(os.path.dirname(sd), "proj"))  # a database set aside after damage, by the age in its name
+    aged = [path + ".bad-20000101T000000Z-aaaa" + suf for suf in ("", "-wal")]
+    fresh = "%s.bad-%s-bbbb" % (path, utc("%Y%m%dT%H%M%SZ"))
+    for p in aged + [fresh]:
+        pathlib.Path(p).write_bytes(b"x")
+        os.utime(p, (1, 1))  # a rename keeps the damaged file's own old mtime
+    start().close()
+    assert not [p for p in aged if os.path.exists(p)] and os.path.isfile(fresh), "a damaged database copy was kept for good, or went too soon"
+
+
+def hdb_cap_case(tmp):
+    """(P266) The rows never make more than HIST_FILE_MAX, so what was saved can always be read back."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "cap")
+    real = globals()["HSAVE_GAP"], globals()["HIST_FILE_MAX"]
+    globals()["HSAVE_GAP"], globals()["HIST_FILE_MAX"] = 3600, 1500
+    try:
+        one = start()
+        w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+        for n in range(20):
+            assert one.send("tech-lead", "%02d " % n + "x" * 100, {"tech-lead"}, w)[0] == 200
+            hdb_take(one, "tech-lead")
+        saved = table("SELECT body FROM history")
+        assert 1 < len(saved) < 20 and sum(map(len, saved)) < 1500, "the rows: %d" % len(saved)
+        two = start()
+        assert two.hist_note is None and len(hdb_texts(two)) == len(saved), "what was saved was refused when read back: %s" % two.hist_note
+        one.db.close()
+        two.close()
+    finally:
+        globals()["HSAVE_GAP"], globals()["HIST_FILE_MAX"] = real
+
+
+def hdb_failed_case(tmp):
+    """(P266) A refused database write says so, delivery goes on, a clear or delete changes nothing, and a later write saves."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "failed")
+    real = globals()["HSAVE_GAP"]
+    globals()["HSAVE_GAP"] = 0
+    try:
+        one = start()
+        rows = {"tech-lead", "developer"}
+        first = one.send("tech-lead", "kept", rows)[1]["msg"]
+        one.awaiting.clear()
+        first["state"] = "sent"
+        saved = table()
+        assert len(saved) == 1, "the history is not in the database"
+
+        def refuse(self, sql, *a):
+            if "history" in sql:
+                raise sqlite3.OperationalError("disk I/O error")
+            return sqlite3.Connection.execute(self, sql, *a)
+
+        DbConn.execute = refuse
+        try:
+            assert one.send("developer", "later", rows)[0] == 200 and one.hist_note == "write_failed"
+            assert one.delete("tech-lead", first["id"]) == (500, {"error": "save_failed"})
+            assert one.clear_row("tech-lead", rows) == (500, {"error": "clear_failed"})
+            assert one.clear_history() == (500, {"error": "clear_failed"})
+        finally:
+            del DbConn.execute
+        assert table() == saved and hdb_texts(one) == ["kept"] and hdb_texts(one, "developer") == ["later"]
+        one.view(None)
+        assert len(table()) == 2 and one.hist_note is None, "the failed write was not tried again"
+        one.close()
+    finally:
+        globals()["HSAVE_GAP"] = real
+
+
+def hdb_clear_case(tmp):
+    """(P266) A clear takes the text out of the database, its -wal and its backup, and removes the old and set-aside copies."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "clear")
+    path = db_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    rows = {"tech-lead", "developer"}
+
+    def found(mark):
+        return [s for s in ("", "-wal", ".bak") if os.path.isfile(path + s) and mark in pathlib.Path(path + s).read_bytes()]
+
+    def sent(cs, row, text):  # sent and taken, so that it does not wait: a clear keeps what still waits
+        assert cs.send(row, text, rows)[0] == 200
+        hdb_take(cs, row)
+
+    one = start()
+    sent(one, "tech-lead", "zebraquagga one")
+    sent(one, "developer", "okapistays")
+    assert one.db.backup() and ".bak" in found(b"zebraquagga"), "the message is not in the database"
+    planted = [hpath + ".imported-20260101T000000Z-aaaa", hpath + ".bad-20260101T000000Z-bbbb", path + ".bad-20260101T000000Z-cccc",
+               waiting_file(sd, os.path.join(os.path.dirname(sd), "proj")) + ".imported-20260101T000000Z-dddd"]
+    for p in planted:
+        pathlib.Path(p).write_bytes(b"zebraquagga old")
+    assert one.clear_row("tech-lead", rows)[0] == 200
+    assert found(b"zebraquagga") == [] and found(b"okapistays"), "cleared text stayed in %s" % found(b"zebraquagga")
+    assert not [p for p in planted if os.path.exists(p)], "an old copy stayed after a clear"
+    sent(one, "tech-lead", "zebraquagga two")
+    for p in planted:
+        pathlib.Path(p).write_bytes(b"zebraquagga old")
+    code, gone = one.clear_history()
+    assert code == 200 and gone["messages"] == 2 and gone["bytes"] > 50, gone
+    assert found(b"zebraquagga") == [] and found(b"okapistays") == [] and table() == [] and not [p for p in planted if os.path.exists(p)]
+    one.close()
+    two = start()
+    assert not two.convs.get("tech-lead") and not two.convs.get("developer")
+    two.close()
+
+
+HDB_CASES = (hdb_import_case, hdb_half_case, hdb_killed_case, hdb_edited_case, hdb_checked_case, hdb_nodb_case,
+             hdb_invalid_case, hdb_cap_case, hdb_failed_case, hdb_clear_case)
+
+
+def history_db_selftest(tmp):
+    """(P266) Row 617 P2: the chat history in the database."""
+    for case in HDB_CASES:
+        case(tmp)
+
+
+WDB_ROWS = {"tech-lead", "developer"}
+
+
+def wdb_old(tmp, name, text):
+    """(P266) The bytes of a waiting file as a hub wrote it before the database: one held message and one open question."""
+    base = os.path.join(tmp, "wdbold-" + name)
+    sd, pj = os.path.join(base, "state"), os.path.join(base, "proj")
+    os.makedirs(sd)
+    os.makedirs(pj)
+    cs = ChatStore(folder=files_dir(sd, pj), project=pj)
+    cs.restore(waiting_file(sd, pj), WDB_ROWS)
+    w = cs.pair(cs.new_code("n")[1]["code"])[1]["pair"]  # a window a link opened: its messages are confirmed, so they are saved
+    assert cs.send("tech-lead", text, WDB_ROWS, w)[0] == 200 and cs.ask("developer", "Ship " + text)[0] == 200
+    cs.close()
+    raw = pathlib.Path(waiting_file(sd, pj)).read_bytes()
+    assert parse_waiting(raw) is not None and text.encode() in raw
+    return raw
+
+
+def wdb_export(path):  # the waiting file read as the Project Manager reads it
+    raw = pathlib.Path(path).read_bytes()
+    return raw, json.loads(raw)
+
+
+def wdb_import_case(tmp):
+    """(P266) Row 617 P3: held messages and open questions live in the database, survive a restart, and the waiting file keeps the notices."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wimport")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    text = "zebra it's; DROP TABLE docs; --"
+    old = wdb_old(tmp, "a", text)
+    pathlib.Path(wpath).write_bytes(old)
+    one = start()
+    assert table("SELECT name FROM docs") == ["waiting"], "the held messages are not in the database"
+    assert hdb_texts(one) == [text] and [q["text"] for q in one.questions] == ["Ship " + text], "the old file was not read into the queue"
+    raw, doc = wdb_export(wpath)
+    assert doc["messages"] == [] and doc["questions"] == [] and b"zebra" not in raw, "the waiting file still holds message text"
+    assert [sorted(n) for n in doc["notices"]] == [["at", "count", "id", "row"]] and doc["notices"][0]["row"] == "tech-lead", doc
+    assert copies() == {} and not one.hist_hold, "the old file stayed after a backup held its digest"
+    assert table("SELECT count(*) FROM meta WHERE k = 'imported.waiting'") == [1] and len(table("SELECT v FROM meta WHERE k = 'sum.waiting'")) == 1
+    one.db.close()  # no close: the process is gone
+    two = start()
+    assert hdb_texts(two) == [text] and [q["text"] for q in two.questions] == ["Ship " + text], "a held message or question did not survive a restart"
+    assert b"zebra" not in wdb_export(wpath)[0] and copies() == {}
+    w = two.pair(two.new_code("n")[1]["code"])[1]["pair"]
+    assert two.send("tech-lead", "okapi second", WDB_ROWS, w)[0] == 200
+    two.db.close()
+    three = start()
+    assert hdb_texts(three) == [text, "okapi second"], "a message sent after the import was lost"
+    three.close()
+    newer = wdb_old(tmp, "b", "okapi newer")  # as an older hub writes it after a downgrade
+    pathlib.Path(wpath).write_bytes(newer)
+    four = start()
+    assert hdb_texts(four) == [text, "okapi second"] and four.hist_hold, "an old file was imported a second time, or its copies could be wiped"
+    assert list(copies().values()) == [newer] and b"okapi" not in wdb_export(wpath)[0], "a copy the database does not hold was removed"
+    four.close()
+
+
+def wdb_invalid_case(tmp):
+    """(P266) A waiting file the hub would not write is set aside as `.bad-*`, counts as imported, and a later file is not read."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "winvalid")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    pathlib.Path(wpath).write_bytes(b"\xff damaged")
+    one = start()
+    assert list(copies(".bad-").values()) == [b"\xff damaged"], "the bad waiting file was not set aside as .bad-*"
+    assert table("SELECT count(*) FROM meta WHERE k = 'imported.waiting'") == [1] and one.restore_failed and one.hist_hold
+    assert wdb_export(wpath)[1]["messages"] == []
+    one.close()
+    later = wdb_old(tmp, "c", "zebra later")
+    pathlib.Path(wpath).write_bytes(later)
+    two = start()
+    assert hdb_texts(two) == [] and list(copies().values()) == [later] and not two.restore_failed, "a later file was imported"
+    two.close()
+
+
+def wdb_half_case(tmp):
+    """(P266) An import that cannot be written leaves the file in charge, and the next start imports it."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "whalf")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    pathlib.Path(wpath).write_bytes(wdb_old(tmp, "d", "zebra kept"))
+
+    def refuse(self, sql, *a):
+        if "INTO docs" in sql:
+            raise sqlite3.OperationalError("database or disk is full")
+        return sqlite3.Connection.execute(self, sql, *a)
+
+    DbConn.execute = refuse
+    try:
+        one = start()
+    finally:
+        del DbConn.execute
+    assert table("SELECT count(*) FROM docs") == [0] and table("SELECT count(*) FROM meta WHERE k = 'imported.waiting'") == [0]
+    assert hdb_texts(one) == ["zebra kept"]
+    w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+    assert one.send("tech-lead", "meanwhile", WDB_ROWS, w)[0] == 200
+    one.close()
+    assert b"meanwhile" in pathlib.Path(wpath).read_bytes(), "the file was not the store while the import could not be made"
+    two = start()
+    assert hdb_texts(two) == ["zebra kept", "meanwhile"] and table("SELECT name FROM docs") == ["waiting"], "the next start did not import the file"
+    assert b"zebra" not in wdb_export(wpath)[0]
+    two.close()
+
+
+def wdb_linked_case(tmp):
+    """(P266) A link at the waiting file's name stops the export alone: the queue still loads from the database, and nothing is wiped."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wlinked")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    pathlib.Path(wpath).write_bytes(wdb_old(tmp, "e", "zebra linked"))
+    start().close()
+    before = pathlib.Path(wpath).read_bytes()
+    real_islink = os.path.islink
+    os.path.islink = lambda p: str(p) == wpath or real_islink(p)  # a link at the file's name (faked: no privilege here)
+    try:
+        two = start()
+        assert hdb_texts(two) == ["zebra linked"], "a link at the waiting file's name stopped the queue loading from the database"
+        w = two.pair(two.new_code("n")[1]["code"])[1]["pair"]
+        assert two.send("tech-lead", "okapi linked", WDB_ROWS, w)[0] == 200
+        two.close()
+    finally:
+        os.path.islink = real_islink
+    assert pathlib.Path(wpath).read_bytes() == before, "the export was written behind a link"
+    three = start()
+    assert hdb_texts(three) == ["zebra linked", "okapi linked"]
+    three.close()
+
+
+def wdb_queue_case(tmp):
+    """(row 617 T1) The readers that ask whether a question is still open, and which rows hold a message, read the database: the
+    exported waiting file holds neither questions nor messages. Ids and row names only, never text."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wqueue")
+    pj = os.path.join(os.path.dirname(sd), "proj")
+    os.makedirs(os.path.join(pj, ".handoff"))
+    with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w", encoding="utf-8") as f:
+        json.dump({"developer": {"title": "Developer"}}, f)
+    one = start()
+    w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+    qid = one.ask("developer", "Ship zebra?")[1]["q"]
+    assert open_questions(sd, pj)[1] == ["Developer: open=yes age=0m"], "an open question reads as set aside: %r" % (open_questions(sd, pj),)
+    code, line = queue_ids(sd, pj)
+    assert code == 0 and json.loads(line)["questions"] == [qid] and "zebra" not in line, line
+    assert one.send("developer", "yes okapi", WDB_ROWS, w, q=qid)[0] == 200
+    pathlib.Path(waiting_file(sd, pj)).write_bytes(b'{"v": 1, "messages": [], "questions": []}')  # a row with a message and no notice
+    line = queue_ids(sd, pj)[1]
+    assert json.loads(line) == {"questions": [], "answers": [qid], "rows": ["developer"]} and "okapi" not in line, "the held answer is not named: " + line
+    assert open_questions(sd, pj)[1] == ["Developer: open=no"]
+    one.awaiting.clear()
+    one.waiters.clear()
+    assert one.listen("developer", "s", "a" * 32, set())
+    assert one.claim("developer", "a" * 32, True)[1] is not None
+    assert json.loads(queue_ids(sd, pj)[1]) == {"questions": [], "answers": [], "rows": []}, "a taken answer is still named"
+    qid = one.ask("developer", "Ship again?")[1]["q"]
+    assert json.loads(queue_ids(sd, pj)[1])["questions"] == [qid]
+    one.withdraw("developer")
+    assert json.loads(queue_ids(sd, pj)[1])["questions"] == [], "a set-aside question is still named"
+    one.close()
+    assert queue_ids(os.path.join(sd, "none"), pj) == (0, '{"questions": [], "answers": [], "rows": []}')
+
+
+def wdb_tmp_case(tmp):
+    """(row 617 T2) A cut-off `-waiting.json.<hex>.tmp` holds message text and goes at a start with the database; behind a link or in
+    the project folder it is not touched."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wtmp")
+    base = os.path.dirname(sd)
+    wpath = waiting_file(sd, os.path.join(base, "proj"))
+    planted = wpath + ".0123abcd.tmp"
+    start().close()
+    pathlib.Path(planted).write_bytes(b"zebra cut off")
+    start().close()
+    assert not os.path.exists(planted), "a cut-off waiting temp file stayed after a start with the database"
+    pathlib.Path(planted).write_bytes(b"zebra cut off")
+    real_islink = os.path.islink
+    os.path.islink = lambda p: str(p) == wpath or real_islink(p)
+    try:
+        start().close()
+    finally:
+        os.path.islink = real_islink
+    assert os.path.exists(planted), "a temp file was removed behind a link"
+    os.remove(planted)
+    outer = os.path.join(base, "outer")  # the state folder inside the project folder: no database, the file's name is blocked
+    os.makedirs(os.path.join(outer, "state"))
+    op = waiting_file(os.path.join(outer, "state"), outer)
+    pathlib.Path(op + ".0123abcd.tmp").write_bytes(b"zebra cut off")
+    cs = ChatStore(folder=files_dir(os.path.join(outer, "state"), outer), project=outer)
+    cs.restore(op, WDB_ROWS)
+    cs.close()
+    assert os.path.exists(op + ".0123abcd.tmp"), "a temp file in the project folder was removed"
+
+
+WDB_CASES = (wdb_import_case, wdb_invalid_case, wdb_half_case, wdb_linked_case, wdb_queue_case, wdb_tmp_case)
+
+
+def sdb_env(tmp, name):
+    """(P266) One case's own state folder and project: (state dir, project, open the database, the log lines it wrote, close all)."""
+    base = os.path.join(tmp, "smalldb-" + name)
+    sd, pj = os.path.join(base, "state"), os.path.join(base, "proj")
+    os.makedirs(sd)
+    os.makedirs(pj)
+    logs, dbs = [], []
+
+    def opendb():
+        dbs.append(Db(db_file(sd, pj), logs.append))
+        return dbs[-1]
+
+    return sd, pj, opendb, logs, lambda: [d.close() for d in dbs]
+
+
+def sdb_leftovers(sd):  # old files and their copies
+    return sorted(n for n in os.listdir(sd) if ".imported-" in n or ".bad-" in n or n.endswith((".tasks.json", "-devices.json", "-done.json")))
+
+
+def sdb_devices_case(tmp):
+    """(P266) Row 617 P4: a remembered browser lives in the database and signs in after a restart; its secret is on no log line and in
+    no output, and a restore from a backup brings no browser back (Security M1)."""
+    assert "db" in Devices.__init__.__code__.co_varnames, "the remembered browsers are not kept in the database"
+    sd, pj, opendb, logs, close = sdb_env(tmp, "devices")
+    dfile = devices_file(sd, pj)
+    real_out, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        old = Devices(dfile)  # the file as an older hub wrote it
+        i0, s0 = old.add()
+        db = opendb()
+        one = Devices(dfile, db=db)
+        assert one.check(i0, "t", mac(s0, "t")) == s0, "the old file's browser was not imported"
+        assert sdb_leftovers(sd) == [], "the old devices file stayed after a backup held it"
+        assert db.read("SELECT count(*) FROM docs WHERE name = 'devices'") == [(1,)], "the remembered browsers are not in the database"
+        i1, s1 = one.add()
+        assert one.confirm(i1)
+        db.close()  # a restart
+        db2 = opendb()
+        two = Devices(dfile, db=db2)
+        assert two.check(i1, "t", mac(s1, "t")) == s1 and two.check(i0, "t", mac(s0, "t")) == s0, "a remembered browser did not survive a restart"
+        assert two.fresh(i1) and not os.path.exists(dfile)
+        assert two.remove(i1) and two.check(i1, "t", mac(s1, "t")) is None
+        assert s1.hex().encode() not in pathlib.Path(db2.bak).read_bytes(), "a removed browser's secret stayed in the backup"
+        assert two.check(i0, "t", mac(s0, "t")) == s0
+        stale = Devices(dfile)  # an older hub writes the file again after a downgrade
+        i2, s2 = stale.add()
+        db2.close()
+        db3 = opendb()
+        three = Devices(dfile, db=db3)
+        assert three.check(i2, "t", mac(s2, "t")) is None and three.check(i0, "t", mac(s0, "t")) == s0, "a stale devices file was imported"
+        assert sdb_leftovers(sd) == [], "a stale devices file stayed with its secrets"
+        i3, s3 = three.add()
+        assert db3.backup()
+        db3.close()
+        for suf in ("", "-wal", "-shm"):  # the database is gone: the backup comes back, and holds a browser that was removed since (here: none)
+            if os.path.exists(db3.path + suf):
+                os.remove(db3.path + suf)
+        db4 = opendb()
+        assert db4.restored is True
+        four = Devices(dfile, db=db4)
+        assert four.devs == {} and four.check(i3, "t", mac(s3, "t")) is None, "a restore brought a remembered browser back"
+        assert db4.restored is False and db4.read("SELECT count(*) FROM meta WHERE k = 'restored.pending'") == [(0,)]
+        assert s3.hex().encode() not in pathlib.Path(db4.bak).read_bytes() and s0.hex().encode() not in pathlib.Path(db4.bak).read_bytes()
+        assert db4.read("SELECT count(*) FROM docs WHERE name = 'devices'") == [(0,)]
+        five = Devices(dfile, db=db4)  # nothing left to drop now: a new browser stays
+        i5, s5 = five.add()
+        assert Devices(dfile, db=db4).check(i5, "t", mac(s5, "t")) == s5
+        text = sys.stdout.getvalue()
+    finally:
+        sys.stdout = real_out
+        close()
+    secrets_hex = [x.hex() for x in (s0, s1, s2, s3, s5)]
+    assert text == "" and not [x for x in secrets_hex for line in logs if x in line], "a remembered browser's secret was logged or printed"
+
+
+def sdb_done_case(tmp):
+    """(P266) The first day a card was seen in Done lives in the database and survives a restart."""
+    assert hasattr(DoneDates, "attach"), "the done days are not kept in the database"
+    sd, pj, opendb, logs, close = sdb_env(tmp, "done")
+    path = os.path.join(sd, "x-done.json")
+    rows = [{"n": "7", "col": "done"}, {"n": "8", "col": "done"}]
+    try:
+        pathlib.Path(path).write_text(json.dumps({"v": 1, "done": {"7": "2029-05-05"}}))
+        db = opendb()
+        one = DoneDates(path, lambda: "2030-01-01")
+        one.attach(db)
+        assert one.stamp(rows) == {"7": "2029-05-05", "8": "2030-01-01"}, "the old file's day was not imported"
+        assert db.read("SELECT count(*) FROM docs WHERE name = 'done'") == [(1,)] and sdb_leftovers(sd) == [], "the done days are not in the database alone"
+        db.close()  # a restart
+        db2 = opendb()
+        two = DoneDates(path, lambda: "2031-01-01")
+        two.attach(db2)
+        assert two.stamp(rows) == {"7": "2029-05-05", "8": "2030-01-01"}, "the done days did not survive a restart"
+        db2.write(lambda c: c.execute("UPDATE docs SET body = ? WHERE name = 'done'", (b'{"v": 1, "done": {"7": "x"}}',)))
+        three = DoneDates(path, lambda: "2032-01-01")  # a row the hub would not write: left alone, the days stay in memory
+        three.attach(db2)
+        assert three.stamp(rows) == {"7": "2032-01-01", "8": "2032-01-01"}
+        assert db2.read("SELECT body FROM docs WHERE name = 'done'") == [(b'{"v": 1, "done": {"7": "x"}}',)], "a row the hub would not write was written over"
+        pathlib.Path(path).write_bytes(b"\xff")  # a bad old file next to a good row is set aside, never imported
+        db2.write(lambda c: doc_put(c, "done", b'{"v": 1, "done": {"7": "2029-05-05"}}'))
+        four = DoneDates(path, lambda: "2033-01-01")
+        four.attach(db2)
+        assert four.stamp(rows[:1]) == {"7": "2029-05-05"}
+    finally:
+        close()
+
+
+def sdb_tasks_case(tmp):
+    """(P266) The hub task list lives in the database, and a row the hub would not write is refused with 503 and left as it is."""
+    assert hasattr(TaskStore, "attach"), "the task list is not kept in the database"
+    sd, pj, opendb, logs, close = sdb_env(tmp, "tasks")
+    h, keys = "ab" * 8, {"tech-lead"}
+    odd = "second it's; DROP TABLE docs; --"
+    texts = lambda s: [t["text"] for t in s.view()[1]["tasks"]]
+    try:
+        assert TaskStore(sd, h).add("old zebra task", "tech-lead", keys)[0] == 200  # the file as an older hub wrote it
+        db = opendb()
+        one = TaskStore(sd, h)
+        one.attach(db)
+        assert texts(one) == ["old zebra task"], "the old file's task was not imported"
+        assert db.read("SELECT count(*) FROM docs WHERE name = 'tasks'") == [(1,)] and sdb_leftovers(sd) == [], "the task list is not in the database alone"
+        assert one.add(odd, "tech-lead", keys)[0] == 200
+        db.close()  # a restart
+        db2 = opendb()
+        two = TaskStore(sd, h)
+        two.attach(db2)
+        assert texts(two) == ["old zebra task", odd], "the task list did not survive a restart"
+        bad = b"not json"
+        db2.write(lambda c: c.execute("UPDATE docs SET body = ? WHERE name = 'tasks'", (bad,)))
+        three = TaskStore(sd, h)
+        three.attach(db2)
+        assert three.view() == (503, {"error": "tasks_unreadable"}), "a task row the hub would not write was read"
+        assert three.add("x", "tech-lead", keys) == (503, {"error": "tasks_unreadable"})
+        assert db2.read("SELECT body FROM docs WHERE name = 'tasks'") == [(bad,)], "a refused row was written over"
+        db2.close()
+        # an old file the hub would not write is set aside as .bad-*, and the list starts empty
+        sd2, pj2, opendb2, logs2, close2 = sdb_env(tmp, "tasks-bad")
+        pathlib.Path(sd2, h + ".tasks.json").write_bytes(b"junk")
+        four = TaskStore(sd2, h)
+        four.attach(opendb2())
+        assert texts(four) == [] and [n for n in os.listdir(sd2) if ".tasks.json.bad-" in n] and four.add("fresh", "tech-lead", keys)[0] == 200
+        close2()
+    finally:
+        close()
+
+
+SDB_CASES = (sdb_devices_case, sdb_done_case, sdb_tasks_case)
+
+
+def small_db_selftest(tmp):
+    """(P266) Row 617 P4: the remembered browsers, the done days and the hub task list in the database."""
+    for case in SDB_CASES:
+        case(tmp)
+
+
+def waiting_db_selftest(tmp):
+    """(P266) Row 617 P3: held messages and open questions in the database; the waiting file keeps the notices."""
+    for case in WDB_CASES:
+        case(tmp)
+
+
 def run_selftest():
     ach ="access-" + "control"
     with tempfile.TemporaryDirectory() as tmp:
@@ -8360,6 +9612,9 @@ def run_selftest():
         exit_selftest(tmp)
         housekeeping_selftest(tmp)
         db_selftest(tmp)
+        history_db_selftest(tmp)
+        waiting_db_selftest(tmp)
+        small_db_selftest(tmp)
         task_selftest(tmp)
         sales_selftest(tmp)
         proj = os.path.join(tmp, "proj")
@@ -14501,7 +15756,9 @@ def waiting_selftest(hub, port, req, proj, tmp):
 
 def notice_selftest(hub, port, req, proj, tmp):
     """(P272) A confirmed message held for a row with no listener can leave a notice (row, count, at, id; never text) in
-    the waiting file, for the Project Manager to read. Derived, memory only, never restored."""
+    the waiting file, for the Project Manager to read. Derived, memory only, never restored. This test runs the store on the file,
+    as a hub without a usable database does; with the database that file is the notices export alone, and `waiting_db_selftest`
+    checks the same notice keys there (P266)."""
     sd = os.path.join(tmp, "notice-state")
     os.makedirs(sd)
     path, folder = waiting_file(sd, proj), files_dir(sd, proj)
@@ -14970,7 +16227,7 @@ def p4_selftest(hub, port, req, proj, tmp):
 
 
 def history_selftest(hub, port, req, proj, tmp):
-    """The whole conversation is kept in a local file, shown again after a restart, and never acted on."""
+    """Without a database the whole conversation is kept in a local file, shown again after a restart, and never acted on."""
     assert "history_file" in globals(), "no history file yet"
     assert "HSAVE_GAP" in globals() and HIST_FILE_MAX == 16 * 1024 * 1024, "history writes are not throttled yet"
     real_gap = HSAVE_GAP
@@ -15328,6 +16585,9 @@ def main():
     p.add_argument("--card")  # the answered-gate hook allows it; none when left out
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p = sub.add_parser("queue")  # (row 617 T1) read-only: ids and row names of the waiting queue, never text
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
     p = sub.add_parser("open-questions")  # (row 677) read-only: which sessions have an open question, never its text
     p.add_argument("--project")
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
@@ -15377,6 +16637,13 @@ def main():
         sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name, a.replace))
     if a.cmd == "address":
         sys.exit(address(project_of(a.project) or os.getcwd(), a.state_dir, a.restart))
+    if a.cmd == "queue":  # (row 617 T1) read-only; ids and row names alone
+        project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+        while not has_team(project) and os.path.dirname(project) != project:
+            project = os.path.dirname(project)
+        code, line = queue_ids(a.state_dir, project)
+        print(line)
+        sys.exit(code)
     if a.cmd == "open-questions":
         project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
         while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
