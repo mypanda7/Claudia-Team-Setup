@@ -77,6 +77,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
       in six words>`. No id: post first, then write the row. Keep the N-ids in the board's own list too, because the chat may
       not show them back.
     - Held rows (owner, 2026-12-22, PS29; words as relayed by the Project Manager: "If there are tasks that are on hold and a user can free them up from being held up, make sure that there is a message in claudia."): a held row only the owner can free must have a NEEDS YOU post open; the session that holds it posts it, one open post per session at a time, the others wait as a card note and the line `Needs you: queued, not posted`, and are posted in turn as each is answered; the `Needs you: N-<n> (posted <time>)` line is written only after the post is up. A held row with no post is posted the turn it is found. The post asks only and approves nothing.
+    - Hold tag (owner, 2026-12-22, PS34; the Project Manager's recommendation 3, accepted: "I love your recommendations, let's go with that."): a held row says why in one fixed tag in its Stage or Next cell, `Hold: owner | session <name> | outside <what>`, keeping exactly the one part that is the real wait: `Hold: owner` (only the owner can free it; the row also carries `Needs you: N-<id>` or `Needs you: queued, not posted`), `Hold: session <name>` (another session holds it) or `Hold: outside <what>` (an outside thing, such as a store review or a provider). The hub board reads the tag as held (PS34). A `Hold: owner` row with no `Needs you:` line is a rule slip: fix it at the next sweep.
     - Re-check every open N-id each sweep: still unanswered in the chat? did he act in the named session? If he acted or
       answered and the row did not move within one sweep, read the owning session's events for the real block and rewrite the
       row from that; never copy the old row text forward. Close an N-id when the row moves, not on his reply alone.
@@ -103,6 +104,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 10. Tell the owner only what needs them, and put it first: "Needs you (<count>)" with each N-id, its age and the rows it holds, or "Needs you:
     nothing". Then the push word and which sessions have an open question with a chat post id (names only). A tick
     in which nothing moved stays silent, except the open N-ids older than one sweep.
+    Two or more rows ready at the same time (QA passed, audited, commits in git) go to DevOps as ONE release request listing every row and commit id, never one request per row; still at most one push ask a day (P190) and only on the owner's push word (owner, 2026-12-22, PS34; the Project Manager's recommendation 5, accepted: "I love your recommendations, let's go with that.").
 
 ## The board
 - A row the turn an instruction arrives, "remember ..." rules included: the owner's exact words, the session, the

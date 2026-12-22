@@ -1227,9 +1227,10 @@ STAGE_MAP = tuple((re.compile(rx, re.I), col) for rx, col in (  # first match wi
     (r"\bdesign", "design"),
     (r"\b(?:found by|from audit)\b", "triage"),
     (r"\bqueued\b", "backlog")))
-HELD = re.compile(r"\bheld until\b|\bwaiting\b|\bowner's call\b", re.I)
+# the fixed tag `Hold: owner | session <name> | outside <what>` holds a card like the words (PS34)
+HELD = re.compile(r"\bheld until\b|\bwaiting\b|\bowner's call\b|\bHold:", re.I)
 # in a card that would be Ready to push any "held" or "on hold" holds it; the Held tag of the other columns keeps HELD's words (P277, row 638)
-READY_HELD = re.compile(r"\bheld\b|\bon hold\b", re.I)
+READY_HELD = re.compile(r"\bheld\b|\bon hold\b|\bHold:", re.I)
 # unfinished work: a card naming it is not Ready to push (P277, row 638)
 PARTIAL = re.compile(r"\b(?:half|halves|part(?:ial(?:ly)?|ly)?|S[0-9]+|not yet built|not built|not run|pending|todo|building|not (?:yet )?started"
                      r"|not ready|fail(?:s|ed|ing|ures?)?)\b"
@@ -8850,6 +8851,7 @@ def kanban_selftest(hub, port, req, proj, tmp):
                         ("audit PASS; Open: next phone build", ("qa", ["partial"])),
                         ("audit PASS; left: one string", ("qa", ["partial"])),
                         ("audit PASS; held until Monday", ("qa", ["held"])),
+                        ("audit PASS; Hold: owner | session none | outside none", ("qa", ["held"])),  # PS34
                         ("audit PASS; Waiting for: owner", ("qa", ["held", "partial"])),
                         ("audit PASS. Waiting for: owner (push word), then the fix", ("qa", ["held", "partial"])),
                         ("audit PASS; waiting for the push of another card", ("qa", ["held"])),

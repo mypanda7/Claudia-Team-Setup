@@ -1124,6 +1124,18 @@ def found(r: Path) -> list:
     return commit_problems(r) + WARNINGS
 
 
+def owner_hint(r: Path, path: str) -> str:
+    """PS34: whose file a stop is about, when it can be known: a checkpoint is its session's own, a turn folder is named
+    by the checkpoints that mention it. Empty otherwise, so the stop line stays as it was."""
+    p = Path(path).parts
+    if len(p) < 3 or p[0] != ".handoff":
+        return ""
+    if p[1] == "checkpoints":
+        return f" (session checkpoint: {Path(p[-1]).stem})"
+    names = sorted(f.stem for f in (r / ".handoff" / "checkpoints").glob("*.md") if p[1] in f.read_text(encoding="utf-8", errors="replace"))
+    return f" (named in checkpoint: {', '.join(names[:3])})" if names else ""
+
+
 def staged_problems(r: Path) -> list:
     """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes, and
     a FIX with no passing RE-TEST. Every other rule goes to WARNINGS, which are printed and stop nothing."""
@@ -1134,11 +1146,11 @@ def staged_problems(r: Path) -> list:
         if not n.startswith(".handoff/"):
             out.append(f"outside .handoff/: {n}")
         elif BLOCKED_STAGED.search(n):
-            out.append(f"blocked name: {n}")
+            out.append(f"blocked name: {n}{owner_hint(r, n)}")
     diff = subprocess.run(git + ["diff", "--cached", "-U0"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
     for fname, line in added_by_file(diff):
         if shaped_secret(line, fname, r):
-            out.append(f"secret shape in {fname}")  # the value itself is never printed
+            out.append(f"secret shape in {fname}{owner_hint(r, fname)}")  # the value itself is never printed
     names = [n for n in names if n]
     stops, soft = record_problems(r, names)
     soft += layout_problems(r, names) + red_problems(r, names) + left_out_problems(r) + audit_brief_problems(r, names)
@@ -1758,7 +1770,7 @@ def record_problems(r: Path, names: list) -> tuple:
                           and any(passes(later) for later in list(fixed)[k + 1:]))
             if not passes(short) and not superseded:
                 where = "its ## QA section" if record else f"qa-{piece}.md"
-                stops.append(f"FIX in {n} but {where} has no RE-TEST {short}: PASS")
+                stops.append(f"FIX in {n} but {where} has no RE-TEST {short}: PASS{owner_hint(r, n)}")
         answers = quote_norm(staged_text(r, f"{folder}answers.md") + "\n" + parts.get("Owner words", ""))
         owner = field(text, "OWNER ANSWERS") or field(text, "OWNER")
         for q in owner_quotes(owner):
@@ -2095,6 +2107,11 @@ def rec_git_selftest() -> None:
         assert "secret shape in .handoff/f.md" not in probs, probs
         assert "secret shape in .handoff/g.md" in probs, "a bare 40-hex with no git word still counts"
         assert "secret shape in .handoff/h.md" in probs, "token = <value> still counts on a git line"
+        (r / ".handoff" / "checkpoints").mkdir(exist_ok=True)  # PS34: the stop says whose file it is, when that is knowable
+        (r / ".handoff" / "checkpoints" / "dev.md").write_text("working in t9\n", encoding="utf-8")
+        assert owner_hint(r, ".handoff/t9/k.md") == " (named in checkpoint: dev)", owner_hint(r, ".handoff/t9/k.md")
+        assert owner_hint(r, ".handoff/checkpoints/dev.md") == " (session checkpoint: dev)"
+        assert owner_hint(r, ".handoff/h.md") == "" and owner_hint(r, ".handoff/t8/k.md") == "", "nothing to say, nothing added"
         kw = "pass" + "word"  # built here: the commit guard refuses these shapes spelled out
         (r / ".handoff" / "i.md").write_text(f"    {kw}: process.env.DB_PASSWORD,\n", encoding="utf-8")
         (r / ".handoff" / "j.md").write_text(f"    {kw}: process.env.DB_PASSWORD || 'zq-typed',\n", encoding="utf-8")

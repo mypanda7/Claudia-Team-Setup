@@ -137,7 +137,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    The session that holds it posts it, one open post per session at a time; the others wait as a card note and the line
    `Needs you: queued, not posted` on the row, and are posted in turn as each is answered. The line `Needs you: N-<id>`
    (with the id and the posting time) is written only after the post is up. A held row with no such post is posted the
-   turn it is found. The post only asks the owner and approves nothing.
+   turn it is found. The post only asks the owner and approves nothing. A held row also carries the one fixed tag `Hold: owner | session <name> | outside <what>` in its Stage or Next cell (PS34; `super-project-manager` skill, "Hold tag").
    No waiting for nothing. The owner (2026-12-18, P271): "There should be no stuck ups, whenever a session or agent
    is waiting for something make sure hat they are really waiting for something and not being stuck waiting for
    nothing." Plain rule text, not their words: each wait names what it waits on, and at every idle check that thing is
@@ -942,7 +942,7 @@ These apply once Team Hub's session hooks are installed (P205).
   forward"). The rest of this item is plain rule text, not their words: whoever puts a card on hold, or changes why it is
   held, posts a card note with `hub.py note <row>` in the same turn, saying what it waits for and the next step, in 1 to 300
   characters (P275).
-- No held card is put in Ready to push (owner, 2026-12-21: "There should be no held tasks in ready to push"). The rest of
+- No held card is put in Ready to push (owner, 2026-12-21: "There should be no held tasks in ready to push"); a card with the `Hold:` tag is held (PS34). The rest of
   this item is plain rule text, not their words: a wait for the owner's push word is not a hold, and it is the one wait never
   written as `Waiting for:`; write `waits for the owner's push word` in the Stage instead, because Claudia can mark a card
   that says `waiting` as On hold (P277). The forms step 11 lists are for a wait that says `waiting`; this wording does not
