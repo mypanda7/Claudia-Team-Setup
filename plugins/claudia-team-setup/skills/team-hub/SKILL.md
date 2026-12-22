@@ -105,7 +105,9 @@ viewBox, 50 KB at most, no script or outside reference) on stdin, and `hub.py pi
 is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_ID to another row's id is bound as that row
 (row 647 B3).
 
-`hub.py open-questions` (row 677) only reads: it prints one line per session, `<name>: open=yes age=<n>m` or `<name>: open=no`, from the queue `ask` keeps (the waiting file; the history file only when that file is missing or unreadable), and never a question's text. It writes nothing, starts nothing and sends nothing; it exits 2 only when the state folder cannot be read. `--state-dir` (or `TEAM_HUB_STATE_DIR`) names another state folder.
+`hub.py open-questions` (row 677) only reads: it prints one line per session, `<name>: open=yes age=<n>m` or `<name>: open=no`, from the queue `ask` keeps (the database's `waiting` row, read-only; an old waiting file before the first start with the database; the history file only when neither is there or readable), and never a question's text. It writes nothing, starts nothing and sends nothing; it exits 2 only when the state folder cannot be read. `--state-dir` (or `TEAM_HUB_STATE_DIR`) names another state folder.
+
+`hub.py queue` (row 617) also only reads, and prints one JSON line of ids and row names, never a text: `questions` (the ids of the open questions), `answers` (the question ids of answers held and not yet taken) and `rows` (the rows holding a message, a Push button press or a notice). A question id in neither list is gone, taken or set aside (P271). The exported waiting file holds the notices alone, so no rule reads questions or messages from it. It exits 2 when the queue exists and cannot be read.
 
 ## Following the project
 

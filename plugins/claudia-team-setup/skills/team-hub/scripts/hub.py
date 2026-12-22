@@ -2976,8 +2976,14 @@ class ChatStore:
         if self.db:
             self.db.close()  # (P266) after the flushes
 
+    def _sweep_tmp(self, path):  # a write cut off half way leaves message text behind; never called for a blocked name
+        for name in os.listdir(os.path.dirname(path)):
+            if name.startswith(os.path.basename(path) + ".") and name.endswith(".tmp"):
+                remove_copy(os.path.join(os.path.dirname(path), name))
+
     def _waiting_db(self, path, blocked):  # lock held. (P266) ("db", body or None): the queue is in the database; ("file", None): the old file is the store of this run; ("stop", None): unreadable, nothing is loaded or saved
         if not blocked:
+            self._sweep_tmp(path)  # (row 617 T2) as with the file as the store
             ok, bad, kept = doc_start(self.db, "waiting", path, WAIT_FILE_MAX, parse_waiting, lambda p: not p[0] and not p[1])
             if bad:
                 self.restore_failed = True
@@ -3000,9 +3006,7 @@ class ChatStore:
         if how == "file":
             if blocked:
                 return
-            for name in os.listdir(os.path.dirname(path)):  # a write cut off half way leaves message text behind
-                if name.startswith(os.path.basename(path) + ".") and name.endswith(".tmp"):
-                    remove_copy(os.path.join(os.path.dirname(path), name))
+            self._sweep_tmp(path)
             try:
                 with open(path, "rb") as f:
                     raw = f.read(WAIT_FILE_MAX + 1)
@@ -5009,10 +5013,51 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
     return 0, "question %s queued, %d ahead; %s" % (d["q"], d["ahead"], seen)
 
 
+def read_queue(state_dir, project):
+    """(messages, questions) as `parse_waiting` gives them, from the database's `waiting` row read-only, else an old waiting file;
+    None when neither is there or readable. Row 617 T1: the exported waiting file holds no messages or questions any more. The text
+    stays in memory: a caller prints ids and row names alone."""
+    db = db_file(state_dir, project)
+    if os.path.isfile(db):
+        try:
+            c = sqlite3.connect(pathlib.Path(db).as_uri() + "?mode=ro", uri=True)
+            try:
+                got = c.execute("SELECT body FROM docs WHERE name = 'waiting'").fetchone()
+            finally:
+                c.close()
+        except sqlite3.Error:
+            return None
+        if got:
+            return parse_waiting(bytes(got[0]))
+    try:
+        with open(waiting_file(state_dir, project), "rb") as f:
+            return parse_waiting(f.read(WAIT_FILE_MAX + 1))
+    except OSError:
+        return None
+
+
+def queue_ids(state_dir, project):
+    """(exit code, one JSON line), the `queue` command: ids and row names only, never text. `questions`: the ids of the open
+    questions; `answers`: the question ids of answers held for their session; `rows`: the rows holding a message or press, or a
+    notice (the export). A question id in neither list is gone: taken or set aside (P271). Exit 2: the queue cannot be read."""
+    got = read_queue(state_dir, project)
+    if got is None and (os.path.isfile(db_file(state_dir, project)) or os.path.exists(waiting_file(state_dir, project))):
+        return 2, "queue not readable"
+    messages, questions = got or ([], [])
+    rows = {m["row"] for m in messages}
+    try:
+        with open(waiting_file(state_dir, project), "rb") as f:
+            rows |= {n["row"] for n in json.loads(f.read(WAIT_FILE_MAX + 1)).get("notices", []) if isinstance(n["row"], str)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return 0, json.dumps({"questions": sorted(q["q"] for q in questions),
+                          "answers": sorted(m["q"]["q"] for m in messages if m["q"]), "rows": sorted(rows)})
+
+
 def open_questions(state_dir, project, now=None):
     """(exit code, lines), row 677. Read-only: writes, starts and sends nothing, and never returns a question's text.
-    One line per session: `<name>: open=yes age=<n>m` or `<name>: open=no`. The queue `ask` fills (the waiting file) is the
-    truth; the history file stands in only when that file is missing or unreadable (a dropped question then looks open)."""
+    One line per session: `<name>: open=yes age=<n>m` or `<name>: open=no`. The queue `ask` fills (the database's `waiting` row, else
+    an old waiting file) is the truth; the history file stands in only when neither is there or readable (a dropped question then looks open)."""
     try:
         os.listdir(state_dir)
     except OSError:
@@ -5027,7 +5072,7 @@ def open_questions(state_dir, project, now=None):
 
     since, now = {}, time.time() if now is None else now  # row -> when its oldest open question was asked
     names = [(r["key"], r["name"]) for r in team_rows(load_registry(project), None, project)]
-    queue = read(waiting_file(state_dir, project), WAIT_FILE_MAX, parse_waiting)
+    queue = read_queue(state_dir, project)
     if queue is not None:
         for q in queue[1]:
             since.setdefault(q["row"], q["at"])
@@ -9206,7 +9251,69 @@ def wdb_linked_case(tmp):
     three.close()
 
 
-WDB_CASES = (wdb_import_case, wdb_invalid_case, wdb_half_case, wdb_linked_case)
+def wdb_queue_case(tmp):
+    """(row 617 T1) The readers that ask whether a question is still open, and which rows hold a message, read the database: the
+    exported waiting file holds neither questions nor messages. Ids and row names only, never text."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wqueue")
+    pj = os.path.join(os.path.dirname(sd), "proj")
+    os.makedirs(os.path.join(pj, ".handoff"))
+    with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w", encoding="utf-8") as f:
+        json.dump({"developer": {"title": "Developer"}}, f)
+    one = start()
+    w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+    qid = one.ask("developer", "Ship zebra?")[1]["q"]
+    assert open_questions(sd, pj)[1] == ["Developer: open=yes age=0m"], "an open question reads as set aside: %r" % (open_questions(sd, pj),)
+    code, line = queue_ids(sd, pj)
+    assert code == 0 and json.loads(line)["questions"] == [qid] and "zebra" not in line, line
+    assert one.send("developer", "yes okapi", WDB_ROWS, w, q=qid)[0] == 200
+    pathlib.Path(waiting_file(sd, pj)).write_bytes(b'{"v": 1, "messages": [], "questions": []}')  # a row with a message and no notice
+    line = queue_ids(sd, pj)[1]
+    assert json.loads(line) == {"questions": [], "answers": [qid], "rows": ["developer"]} and "okapi" not in line, "the held answer is not named: " + line
+    assert open_questions(sd, pj)[1] == ["Developer: open=no"]
+    one.awaiting.clear()
+    one.waiters.clear()
+    assert one.listen("developer", "s", "a" * 32, set())
+    assert one.claim("developer", "a" * 32, True)[1] is not None
+    assert json.loads(queue_ids(sd, pj)[1]) == {"questions": [], "answers": [], "rows": []}, "a taken answer is still named"
+    qid = one.ask("developer", "Ship again?")[1]["q"]
+    assert json.loads(queue_ids(sd, pj)[1])["questions"] == [qid]
+    one.withdraw("developer")
+    assert json.loads(queue_ids(sd, pj)[1])["questions"] == [], "a set-aside question is still named"
+    one.close()
+    assert queue_ids(os.path.join(sd, "none"), pj) == (0, '{"questions": [], "answers": [], "rows": []}')
+
+
+def wdb_tmp_case(tmp):
+    """(row 617 T2) A cut-off `-waiting.json.<hex>.tmp` holds message text and goes at a start with the database; behind a link or in
+    the project folder it is not touched."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wtmp")
+    base = os.path.dirname(sd)
+    wpath = waiting_file(sd, os.path.join(base, "proj"))
+    planted = wpath + ".0123abcd.tmp"
+    start().close()
+    pathlib.Path(planted).write_bytes(b"zebra cut off")
+    start().close()
+    assert not os.path.exists(planted), "a cut-off waiting temp file stayed after a start with the database"
+    pathlib.Path(planted).write_bytes(b"zebra cut off")
+    real_islink = os.path.islink
+    os.path.islink = lambda p: str(p) == wpath or real_islink(p)
+    try:
+        start().close()
+    finally:
+        os.path.islink = real_islink
+    assert os.path.exists(planted), "a temp file was removed behind a link"
+    os.remove(planted)
+    outer = os.path.join(base, "outer")  # the state folder inside the project folder: no database, the file's name is blocked
+    os.makedirs(os.path.join(outer, "state"))
+    op = waiting_file(os.path.join(outer, "state"), outer)
+    pathlib.Path(op + ".0123abcd.tmp").write_bytes(b"zebra cut off")
+    cs = ChatStore(folder=files_dir(os.path.join(outer, "state"), outer), project=outer)
+    cs.restore(op, WDB_ROWS)
+    cs.close()
+    assert os.path.exists(op + ".0123abcd.tmp"), "a temp file in the project folder was removed"
+
+
+WDB_CASES = (wdb_import_case, wdb_invalid_case, wdb_half_case, wdb_linked_case, wdb_queue_case, wdb_tmp_case)
 
 
 def waiting_db_selftest(tmp):
@@ -16200,6 +16307,9 @@ def main():
     p.add_argument("--card")  # the answered-gate hook allows it; none when left out
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p = sub.add_parser("queue")  # (row 617 T1) read-only: ids and row names of the waiting queue, never text
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
     p = sub.add_parser("open-questions")  # (row 677) read-only: which sessions have an open question, never its text
     p.add_argument("--project")
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
@@ -16249,6 +16359,13 @@ def main():
         sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name, a.replace))
     if a.cmd == "address":
         sys.exit(address(project_of(a.project) or os.getcwd(), a.state_dir, a.restart))
+    if a.cmd == "queue":  # (row 617 T1) read-only; ids and row names alone
+        project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+        while not has_team(project) and os.path.dirname(project) != project:
+            project = os.path.dirname(project)
+        code, line = queue_ids(a.state_dir, project)
+        print(line)
+        sys.exit(code)
     if a.cmd == "open-questions":
         project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
         while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
