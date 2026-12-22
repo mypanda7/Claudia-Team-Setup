@@ -233,7 +233,7 @@ html[data-hub-off] .pc-composer .pc-send { opacity: .5; cursor: default; }
 
 .pc-searching { position: relative; overflow: hidden; }
 .pc-searching::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--fg) 14%, transparent), transparent); animation: pc-shimmer 1.4s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .pc-searching::after { animation: none; transform: none; background: var(--tint); } }
+@media (prefers-reduced-motion: reduce) { .pc-searching::after { display: none; } .btn.pc-searching { background: var(--tint); } }
 .pc-saved { margin-block: 8px; }
 .pc-saved summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 .pc-saved ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }

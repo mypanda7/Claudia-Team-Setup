@@ -1,5 +1,5 @@
 {
- "sourceCommit": "7279b6b544a00757782216e1fa0a7ff77fe87497",
+ "sourceCommit": "9a960c94774b9d3d511a40a3e526b060bcfbf96d",
  "pluginVersion": "0.11.623",
  "watched": {
   "app/src/features/chat/nudity.ts": "4a6803203ef55da09770e1f3e16c845ac92961030f205f0d3c6f17cbbfe22a56",
@@ -380,8 +380,8 @@
    "clean": "73001bbb7c0f165039cf8c1d31c1722afc3b9019ce661c2aef9f38200a9a0ff6"
   },
   "app/src/hub/hub.css": {
-   "source": "3d5d12619f04fd6238f0f7b769232d47a0aaf264b5f94ff8304bf8046999afd0",
-   "clean": "c83bb0d6b1586b48e914e8db876cd43b6b8741412437e59a43155f7ebe7b68a2"
+   "source": "d792a4f1dba441ed51708f33b6364d06ca934cfe36121b230cfe9fe2f1180d67",
+   "clean": "e7d420aba1beb3135323dcd25c050fcc7f0107d0f7edf6367733d0a0220c7ce3"
   },
   "app/src/hub/leads.ts": {
    "source": "fabb36498b9db07079e3dc60e41d59c618e670fff14ae88476a809cc6f391790",
