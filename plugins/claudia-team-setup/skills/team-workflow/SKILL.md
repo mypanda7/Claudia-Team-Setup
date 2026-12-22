@@ -875,6 +875,10 @@ These apply once Team Hub's session hooks are installed (P205).
   held question's text: exit 0, that question is in Claudia (sent now, or already there) or answered; exit 3, another
   of its own is still open, so keep holding; exit 1 "too many questions", try again at the next check, never the
   window (P271). The questions that stay in their own session are the ones named above (P205, P214).
+  The owner said: "All questions should now go through claudia, unless I specifically ask claude to ask me in claude." (owner, 2026-12-22, PS12)
+  Plain rule text, not his words: a question is put in the session's own window (box or dialog) only when the owner
+  specifically asks, in his own words, for it to be asked there; otherwise every owner question goes through `hub.py ask`
+  while the hub is up, and the exceptions named above stay as they are (P205, P214, P274).
 - Working mark: Team Hub marks a busy session on the card of its newest card note, so a session that starts a card, or
   switches to another, posts a card note on it before it begins the work, with `hub.py note <row>` (the card's board row
   number) and one line saying what it starts or switches to (P215). Without a note its mark stays on the last card it
