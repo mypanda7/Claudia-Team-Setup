@@ -302,7 +302,7 @@ These add to the numbered steps above.
 - **Step 12, close.** Apply the tech lead's MEMORY lines: `team.py memory done <id>` for DONE,
   `memory add` for KEEP, and for STALE a new entry whose text names the id it replaces.
 - **Step 12, records commit.** Only where the project tracks `.handoff/` in git (`git ls-files --
-  .handoff` lists files), and only by the main session, after the checkpoint, the summary and
+  .handoff` lists files), and only by the main session (the QA role's own records, its `## QA` section and `browser-pass.md`, are the exception: it commits them itself with the same guarded command), after the checkpoint, the summary and
   `team.py conversations build`: stage `.handoff/` alone (`git add -- .handoff`, never `-f`: the
   gateway maps stay git-ignored), run `team.py records check-commit`, and on `staged records ok`
   make ONE local commit `Team records: <task>`. The check stops on a staged name outside
