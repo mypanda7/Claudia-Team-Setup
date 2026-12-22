@@ -915,7 +915,7 @@ def group_late(s, now):
 
 
 def group_doc(db, now=None):
-    """The answer of GET /api/groups. `search` is the newest hand search: waiting or taken shows as running, or as late after
+    """The answer of GET /api/groups. Each row also carries `working` (true in the stage "joining"). `search` is the newest hand search: waiting or taken shows as running, or as late after
     GROUP_LATE seconds; worked out at each read, never stored. A repeat is never shown there."""
     now = time.time() if now is None else now
     got = db and db.read("SELECT id, body FROM group_searches ORDER BY rowid")
@@ -929,7 +929,9 @@ def group_doc(db, now=None):
         if s["hand"]:
             state = ("late" if group_late(s, now) else "running") if s["state"] in ("waiting", "taken") else s["state"]
             search = {"state": state, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(s["asked"]))}
-    return {"rows": group_rows(db), "platforms": [list(p) for p in GROUP_PLATFORMS], "saved": saved, "search": search}
+    # (row 718) `working` as a team-board row has it: true while the group is being joined, the one stage a session works on it
+    rows = [dict(r, working=r["stage"] == "joining") for r in group_rows(db)]
+    return {"rows": rows, "platforms": [list(p) for p in GROUP_PLATFORMS], "saved": saved, "search": search}
 
 
 def group_search_change(c, op, now):
@@ -15769,7 +15771,7 @@ def groups_selftest(hub, port, req, proj, tmp):
         assert c == 200 and TID_RE.fullmatch(d.get("id", "")), (c, d)
         gid = d["id"]
         assert window()[1]["rows"] == [{"id": gid, "platform": "facebook", "name": "Invented Group", "url": FB, "members": "1.2K members",
-                                        "stage": "for-review", "by": "community-manager", "added": today, "notes": []}], window()
+                                        "stage": "for-review", "by": "community-manager", "added": today, "notes": [], "working": False}], window()
         # a stage, a by or an id in the object is a bad value; nothing was written
         for more in ({"stage": "joined"}, {"by": "you"}, {"id": "0" * 16}):
             assert session(add("https://www.facebook.com/groups/other", **more)) == (400, {"error": "bad_value", "field": "unknown"}), more
@@ -15852,6 +15854,7 @@ def groups_selftest(hub, port, req, proj, tmp):
         # a confirmed window moves, notes and deletes
         c, d = window({"op": "move", "id": gid, "to": "joining"})
         assert c == 200 and d["rows"][0]["stage"] == "joining", (c, d)
+        assert d["rows"][0]["working"] is True and before[1]["rows"][0]["working"] is False, "a joining group is marked working, a waiting one is not"
         c, d = window({"op": "note", "id": gid, "text": "invented marker one\nsecond line"})
         assert c == 200 and [(x["who"], x["text"]) for x in d["rows"][0]["notes"]] == [("You", "invented marker one\nsecond line")], d
         assert TIME_RE.fullmatch(d["rows"][0]["notes"][0]["at"])
