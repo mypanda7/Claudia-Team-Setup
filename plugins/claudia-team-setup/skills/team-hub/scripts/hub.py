@@ -55,7 +55,7 @@ Subcommands:
                                            (exit 0 works, 1 does not, 4 no hub running); --restart first restarts this project's own hub
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
-                                           session hook: wait for a message; exit 2 with it, or with a wake notice (P272), on stderr. Any other end in a (P202)
+                                           session hook: wait for a message; exit 2 with it, with a wake notice (P272) or with the Community notice, on stderr. Any other end in a (P202)
                                            team session without --no-retry: exit 1 and a line saying to run it again, (P202)
                                            after a "Last failure:" line when one ended it; or, when this session's (P202)
                                            first wait still listens, one line not to start another; else exit 0 (P202).
@@ -63,7 +63,7 @@ Subcommands:
                                            in a row, or at once when the hub restarted or this session's other wait (P202)
                                            took the row (P202).
                                            Retries for the hub up to an hour; --no-retry: no failure is retried (P272), and every end (P202)
-                                           without a message or wake notice is exit 0 with nothing said (P202, P272). A flag it does not (P202)
+                                           without a message, a wake notice or the Community notice is exit 0 with nothing said (P202, P272). A flag it does not (P202)
                                            know: exit 1 (P202)
   reply   [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
                                            with each email and each secret shape the check knows shown as [hidden] (P202)
