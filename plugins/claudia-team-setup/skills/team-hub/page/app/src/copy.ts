@@ -495,6 +495,8 @@ export const copy = {
     inviteByEmail: 'Invite by email',
     emailExample: 'friend@example.com',
     sendInvite: 'Send invite',
+    invitedGroup: 'Invited',
+    cancelInvite: 'Cancel invite',
     inviteFound: 'Already on Claudia! Say hi with a chat request.',
     sendChatRequest: 'Send chat request',
     alreadyContacts: "You're already contacts! Say hi 👋",

@@ -2,7 +2,7 @@ import { DownloadIcon, MenuIcon } from '../../components/icons';
 import { useDownload } from './reveal';
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent } from 'react';
 import { useNavigate } from 'react-router';
-import type { InviteFound, InviteLookup, MemberInfo, MessageInfo, ReportReason, UserStatus } from '@app/shared';
+import type { InviteFound, InviteLookup, MemberInfo, RoomEmailInviteView, MessageInfo, ReportReason, UserStatus } from '@app/shared';
 import { REACTIONS } from '@app/shared';
 import { Avatar, FormField, Sheet, toast, ShoutCloud, CHAT_EMOJIS } from '../../components/ui';
 import { api, ApiError, APP_BASE, uuid } from '../../lib/api';
@@ -12,7 +12,7 @@ import { AiPill, StarterPill } from './parts';
 import { isMine, statusFor } from './status';
 import { MessageAnonButton, openDirect, useSpeakingAs } from './anonMessage';
 import { refreshDirect, useDirect } from '../entry/Shell';
-import { inviteError, waitLine } from './inviteText';
+import { declineLine, inviteError, waitLine } from './inviteText';
 import { sendInOrder, type BoxText, type UploadError } from './uploads';
 import { shrinkPhoto } from './shrink';
 import { type Shrinker, videoShrinker } from './videoShrink';
@@ -303,10 +303,22 @@ export function MembersList(props: {
 }) {
   const [members, setMembers] = useState<MemberInfo[]>([]);
   const [q, setQ] = useState('');
+  const [invited, setInvited] = useState<RoomEmailInviteView[]>([]);
   const load = () => api.get<MemberInfo[]>(`/api/groups/${props.groupId}/members`).then(setMembers, () => undefined);
+  const loadInvited = () => api.get<RoomEmailInviteView[]>(`/api/groups/${props.groupId}/email-invites`).then(setInvited, () => undefined);
   useEffect(() => {
     void load();
+    void loadInvited();
   }, [props.groupId, props.refreshKey]);
+  useEffect(() => {
+    const again = (e: Event) => (e as CustomEvent).detail === props.groupId && void loadInvited();
+    window.addEventListener(ROOM_INVITES, again);
+    return () => window.removeEventListener(ROOM_INVITES, again);
+  }, [props.groupId]);
+  const cancelInvite = async (id: number) => {
+    await api.del(`/api/groups/${props.groupId}/email-invites/${id}`).catch(() => undefined);
+    void loadInvited();
+  };
   const toggleMute = async (m: MemberInfo) => {
     if (m.muted) await api.del(`/api/mutes/${m.id}`);
     else await api.post(`/api/mutes/${m.id}`);
@@ -346,6 +358,20 @@ export function MembersList(props: {
           </li>
         ))}
       </ul>
+      {invited.length > 0 && (
+        <section aria-label={copy.chat.invitedGroup}>
+          <h3>{copy.chat.invitedGroup}</h3>
+          <ul className="pc-members">
+            {invited.map((v) => (
+              <li key={v.id}>
+                <bdi>{v.email}</bdi>
+                <p className="note">{v.state === 'declined' ? [fill(copy.direct.inviteRejected, { name: v.email }), declineLine(v.reason, v.note)].filter(Boolean).join(' ') : copy.direct.waitingEmail}</p>
+                <button type="button" className="btn ghost small" onClick={() => void cancelInvite(v.id)}>{copy.chat.cancelInvite}</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       { }
       <MemberHoverCard hover={hover} side="left" live={props.live} meId={props.meId} member={members.find((x) => x.id === hover.shown?.m.id) ?? hover.shown?.m}>
         {(m) => actions(m)}
@@ -850,7 +876,9 @@ export function InviteFriends({ onClose }: { onClose: () => void }) {
   );
 }
 
-function InviteByEmail({ onClose }: { onClose: () => void }) {
+const ROOM_INVITES = 'pc-room-invites';
+
+function InviteByEmail({ onClose, groupId }: { onClose: () => void; groupId?: number }) {
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -863,9 +891,10 @@ function InviteByEmail({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setResult(null);
     try {
-      const r = await api.post<InviteLookup>('/api/invite', { email: email.trim() });
+      const r = await api.post<InviteLookup>(groupId == null ? '/api/invite' : `/api/groups/${groupId}/email-invites`, { email: email.trim() });
       setResult(r);
-      if ('sent' in r) refreshDirect();
+      if (groupId != null) window.dispatchEvent(new CustomEvent(ROOM_INVITES, { detail: groupId }));
+      else if ('sent' in r) refreshDirect();
     } catch (err) {
       fail(err);
     } finally {
@@ -911,6 +940,7 @@ function InviteByEmail({ onClose }: { onClose: () => void }) {
 }
 
 function InviteBody({ groupId, onClose }: { groupId: number; onClose: () => void }) {
+  const { me } = useSession();
   const [people, setPeople] = useState<Invitable[] | null>(null);
   const [peopleErr, setPeopleErr] = useState(false);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
@@ -960,6 +990,13 @@ function InviteBody({ groupId, onClose }: { groupId: number; onClose: () => void
   return (
     <div className="stack">
       <InviteLinkRow groupId={groupId} />
+      {me && !me.isGuest && (
+        <>
+          <p className="pc-or">{copy.chat.or}</p>
+          <InviteByEmail onClose={onClose} groupId={groupId} />
+          <p className="pc-or">{copy.chat.or}</p>
+        </>
+      )}
 
       {peopleErr && <p className="msg err" role="status">{copy.errors.generic}</p>}
 
