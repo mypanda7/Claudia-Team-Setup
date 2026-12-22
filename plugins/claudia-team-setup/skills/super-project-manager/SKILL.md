@@ -112,8 +112,12 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
   row in exactly one group or closes it. The grouped view is a file beside the board (P270).
 - Similar rows get `[Group: name]` in the piece cell; one group goes to one builder, in order, so two writers never
   share files (P212).
-- A contradiction is never settled by you, and a newer word settles none: ask the owner one question with numbered
-  options, the recommended one first. The older rule stands and the cards stay as they are until the answer (P207, P212, P278).
+- Where two of the owner's own instructions conflict, the newer one wins (owner, 2026-12-22, PS28): update or mark
+  superseded the older one where it is held and tell the owner in one line which won. Ask one question with numbered
+  options, the recommended one first, only when you cannot tell which is newer, when it is unclear whether they
+  truly conflict, or when the newer text did not come from the owner; the older rule stands and the cards stay as
+  they are until the answer. A newer word never settles what only the owner's typed word or the owner-only list can
+  settle (`team-workflow` skill, "Board sweep", P207, P212, P278, PS28).
 - Board edits: read and write in one script run, keep the newline style and the trailing pipe of the last cell,
   check the result with the task hub's own board parser before committing, and post a card note at each change of
   stage (P212). Stage words matter: "pushed, live" is done; "waiting" or "held" keeps a row out of Ready. Write a push
