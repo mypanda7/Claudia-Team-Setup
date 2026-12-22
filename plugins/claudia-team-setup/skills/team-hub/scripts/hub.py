@@ -13462,6 +13462,15 @@ def group_ask_selftest(hub, port, req, proj, tmp):
         assert [x["id"] for x in session({"op": "answers"})[1]["rows"]] == [g1, g3]
         assert reject(make("for-review"), why="x") == (409, {"error": "stage"}) and reject(make("joined"), why="x") == (409, {"error": "stage"})
 
+        # the largest legal form: 10 answers of 1000 characters, each a 4-byte one, stays under CHAT_MAXBODY (row CB1 part 2)
+        gbig = make()
+        big_qs = [{"q": "Question %d? " % i + "q" * 480, "optional": False} for i in range(GROUP_ASK["questions"])]
+        assert ask(gbig, why="w" * GROUP_ASK["why"], questions=big_qs)[0] == 200
+        big = ["\U0001F43C" * GROUP_ASK["answer"]] * GROUP_ASK["questions"]
+        size = len(json.dumps({"op": "submit", "id": gbig, "ask": row(gbig)["ask"]["id"], "answers": big}, ensure_ascii=False).encode("utf-8"))
+        assert 40000 <= size < CHAT_MAXBODY, size
+        assert submit(gbig, row(gbig)["ask"]["id"], big)[0] == 200 and raw(gbig)["ask"]["answers"] == big, "the largest legal form was refused"
+
         # the command
         sdir = os.path.join(tmp, "groupask-state")
         os.makedirs(sdir)
