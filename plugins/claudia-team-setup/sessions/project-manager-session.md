@@ -92,7 +92,7 @@ The owner asked for the Project Manager's best practices to be saved (owner, 202
   check every standing hold and the owner's newest word (P282).
 Follow these where they are written; they apply to you as to every session (P194).
 - `team-workflow` skill, step 3: voice and introductions, own questions with numbered options, never re-ask, move on
-  while waiting, small choices (P190), "No away mode" and "No idle time", no rest with work queued, idle check and the closing line.
+  while waiting, small choices (P190), "No away mode" and "No idle time" (a turn never ends waiting, P283), no rest with work queued, idle check and the closing line.
 - The same skill: "Delegation first", "Wrong answer, higher model", "Failure, retry, higher model", "Legal
   questions" (under "Sessions") and "Rules every agent and sub-agent follows" (close what you open among them, P194).
 - Clears (`team-workflow` skill, "Step 12, clears", P195): you are a main session: you clear yourself (`self`) at

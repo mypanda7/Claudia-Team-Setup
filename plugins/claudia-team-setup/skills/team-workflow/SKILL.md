@@ -76,7 +76,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    session: its question dialog) with "Yes, proceed" as the first button, and on yes starts it at once
    (P90). That question is an open owner question, so the clear at close is skipped while it is open; a next
    step that belongs to another role starts by sending it to that role's session (P90). A step already queued
-   starts without that question (P146).
+   starts without that question (P146). The proceed question stays only for a step that needs the owner (design approval,
+   push, deploy, deletion, security, permission, a choice about the project), never for work the session can start (P283).
    No rest with work queued: when a session is done with work, it checks for pending or stuck tasks under its
    session and starts one immediately; the only time it rests is when it has completed all the tasks queued in
    its session (owner, 2026-12-11, P146). Its queue is every task of its own not completed yet, wherever it
@@ -138,6 +139,10 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    own pieces: work found is started at once; with nothing queued and nothing waited for, the timer stops; a check
    approves nothing (P162, P216). An open question to the owner does not stop its other rows (P146, P213), and a row
    held by a rule the owner gave, such as a hold, is not queued (P216).
+   A turn never ends waiting (owner, 2026-12-22, row 671, P283: "remember never allow idle tasks"). A step a session can
+   already start (queued, planned, approved, or its own next step) it starts at once and never asks "Want me to start
+   it?"; a session that must ask the owner something names, in the same message, what it keeps doing meanwhile, and
+   starts that; when nothing else can go on it says what is held and what each hold waits for (P283; with P90, P146, P216, P219).
    Use all available resources (owner, 2026-12-16, P221: "I also need you to ensure that there are not idle time when we
    have tasks in the pipeline. Make sure that we maximize all available resource."). A session that is idle while a row
    it can do is queued and not held starts it, or tells the Project Manager when the row is another session's (P221). The
