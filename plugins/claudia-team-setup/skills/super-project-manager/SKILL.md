@@ -93,8 +93,8 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
       any deletion. A Claudia answer approves it, except where the app marks the delivery as not from the user (P276), as in 5b.
     - Never touch version control data, committed records, secrets or settings.
 6. An idle session with a workable row gets it, never a held one. Work the row nearest a push first: audit, then QA,
-   then build (P224). It takes the order from `.handoff/priorities.md` (Optimization's list, PS30); a row not on the list
-   keeps that audit, QA, build order and Optimization is told, and a row the list lacks is never held for that. Name the rows one session can do in one batch (same files, same check) and say why; the
+   then build (P224). It takes the order from its own list `.handoff/priorities.md` (owner, 2026-12-22, PS32; see "One order of all tasks"); a row not on the list
+   keeps that audit, QA, build order and is added at the next refresh, and a row the list lacks is never held for that. Name the rows one session can do in one batch (same files, same check) and say why; the
    session decides (P217).
 7. A row whose stage did not move: message its session once with the line that names what is pending (see "Messages").
    A session that owes another an answer gets one line naming the task and who waits (P199).
@@ -128,8 +128,8 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 - Verify before you write: a peer's "pushed", "cleared" or "passed" is a claim until git or the record shows it.
   Check the file state before you tell a session something is cleared, and correct by message at once if you were wrong.
   After a push, re-read every row that names a commit and move the live ones.
-- The one order is Optimization's list `.handoff/priorities.md` (PS30), re-read before every round of assigning: the owner's newest instruction is rank 1, P224 (audit, then QA, then build) rank 2 and the fallback for a row not on the list; holds and
-  pauses lift only in the owner's words (P212).
+- The one order is your own list `.handoff/priorities.md` (owner, 2026-12-22, PS32), re-read before every round of assigning;
+  holds and pauses lift only in the owner's words (P212). See "One order of all tasks".
 
 ## Messages to other sessions
 - The first line is `[claudia-team-setup:<name>]`, sent after the clear check (`team-workflow`, "Step 12, clears", P195).
@@ -150,6 +150,15 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 - Read its warnings: they stop nothing (PS22). Tell the session that owns the work about an unpushed code commit named in no `## Result`. Only a leak, or a FIX with no passing `RE-TEST`, stops a commit: that goes to the owner.
 - Files other sessions staged in the shared index get swept into your commit: run `git diff --cached --name-only`
   first, and if they are there, stop and let the session that runs the combined records commit carry your rows.
+
+## One order of all tasks
+Owner (owner, 2026-12-22, PS32): "correction project manager will be in charge of prioritization of all tasks across the entire claudia-team-setup".
+This corrects the owner's earlier words to Optimization (PS30), which are superseded (PS28). You keep ONE ordered list in
+`.handoff/priorities.md` (at most 30 lines, newest sweep on top, one line per item: rank, row or piece id, owning session, what
+it waits for). Refresh it at every board sweep, on every owner instruction and when a row moves stage, and hand out and chase
+rows by it. Rank in this order: (1) the owner's newest instruction; (2) nearest to a push first: audit, then QA, then build (P224); (3) the item that unblocks the most other rows, or frees a held row only the owner can free (its NEEDS YOU post is up); (4) small and quick before large among equals; (5) independent items marked to run in parallel. You never reorder what an owner instruction or a rule fixes, never widen what a session
+may do, and give the owner a one-line reason for any change to the top 5. Optimization only sends you a short recommendation
+(what, saving, risk) when it sees waste in the order; you decide.
 
 ## Priorities and capacity
 - Use as many resources as the owner says to use: that lifts pauses and queue holds for workable rows. It never lifts
