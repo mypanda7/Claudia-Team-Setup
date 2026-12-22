@@ -201,7 +201,7 @@ export function Community() {
         </div>
         {!isRestarted() && <button type="button" className="btn small" aria-haspopup="dialog" onClick={() => setAdding(true)}>Add group</button>}
         {!isRestarted() && doc.search !== undefined && (
-          <button type="button" className={`btn small${running ? ' pc-searching' : ''}`} aria-haspopup="dialog" disabled={running} aria-busy={running} onClick={() => setSearching(true)}>{running ? 'Searching...' : 'Search groups'}</button>
+          <button type="button" className={`btn ghost small${running ? ' pc-searching' : ''}`} aria-haspopup="dialog" disabled={running} aria-busy={running} onClick={() => setSearching(true)}>{running ? 'Searching...' : 'Search groups'}</button>
         )}
       </div>
       <p className="visually-hidden" role="status">{running ? 'Searching' : ''}</p>
