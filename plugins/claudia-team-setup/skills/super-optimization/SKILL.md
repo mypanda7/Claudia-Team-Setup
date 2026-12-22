@@ -76,16 +76,17 @@ Each point is written down in `team-workflow` or the plugin's hooks and checks.
 ## Keeping this current
 Optimization for this role goes into this file and is updated regularly. Between updates the session keeps new
 findings in a living file, `.handoff/checkpoints/optimization-lessons.md`, which it creates on first use: at most 40
-lines, newest first. A finding becomes part of this file only through the setup-change route (QA, audit, the owner's
-push word), never by editing it in place. This file stays generic and carries no project's findings.
+lines, newest first. A lasting owner instruction goes into this file the same turn, by editing it in the team repo clone
+and the guarded commit (PS24); a finding of this session's own becomes part of it only on the owner's 1/0 yes. QA and
+audit still follow, and a push stays on the owner's push word. This file stays generic and carries no project's findings.
 
 Each session may edit its own skill file on an owner instruction, and the other sessions send their efficiency ideas here
 as short recommendations: see the `team-workflow` skill, "Skill files: each session keeps its own" (PS24). This session
 collects them and brings each to the owner as a 1/0 proposal; it builds one only on a yes.
 
 ## Gotchas
-- You never build, edit source, commit or push, and you never start a sub session; name the session that does
-  (session brief, "When you are the main session").
+- You never build, edit product source or push, and you never start a sub session; name the session that does
+  (session brief, "When you are the main session"). The one file you edit and commit yourself is this skill file (PS24).
 - Product work (the project's code, copy, design, hosting, data) goes to the AI Tech Lead, not here.
 - A question another session holds goes back as "<session> has an open question", never repeated or answered (P194).
 - Nothing about a project goes into the team repository: check every diff against the project's private-words file,
