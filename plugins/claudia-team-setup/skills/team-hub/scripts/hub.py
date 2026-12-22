@@ -756,7 +756,7 @@ def lead_do(db, op, who):
 
 # ---------- community groups ----------
 # Group names, links and notes come from the web and may be personal: kept in the database and its backups, never in a log, an
-# error or a card; `hub.py group list` alone prints them, to the console of the session that ran it.
+# error or a card; `hub.py group list`, `group answers` and `group searches` print them, to the console of the session that ran it.
 
 # the only list of platforms: growing it is one line here (the page reads it from GET /api/groups)
 GROUP_PLATFORMS = (("facebook", "Facebook"), ("linkedin", "LinkedIn"))
@@ -3664,9 +3664,14 @@ class ChatStore:
         return t if t and not (t["id"] == run and (now - when < RETELL or n >= TELL_MAX)) else None
 
     def _held(self, now):  # lock held: _waiting() and, while the group work is due, the Community Manager's row holding it as one queued message
-        t = self._group_due(now)
-        return self._waiting() + ([(GROUP_ROW, {"id": t["id"], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t["at"])), "from": "me",
-                                                "state": "queued"})] if t else [])
+        t, w = self._group_due(now), self._waiting()
+        if not t:
+            return w
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t["at"]))
+        item = (GROUP_ROW, {"id": t["id"], "at": at, "from": "me", "state": "queued"})
+        # the newest wins the row's notice: a confirmed message typed after the work goes last, so it is the one told
+        newer = any(r == GROUP_ROW and m["at"] >= at and not (m.get("unconfirmed") or m.get("react")) for r, m in w)
+        return [item] + w if newer else w + [item]
 
     def group_pending(self, row):
         with self.lock:
@@ -6164,7 +6169,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.err(400, "bad_request")
                 who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or found[0]
                 return self.js(*lead_do(hub.chat.db, lead, who))
-            if path == "/api/chat/groups":  # the Community Manager row alone: it adds (always to For Review) and lists, nothing else
+            if path == "/api/chat/groups":  # the Community Manager row alone: it adds (always to For Review), lists, and reads or reports the entry questions, answers and searches, nothing else
                 if found[0] != GROUP_ROW:
                     return self.err(403, "not_community")
                 try:
@@ -6284,7 +6289,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if code == 200:
                 hub.chat.touch()
             return self.js(code, body)
-        if path == "/api/groups":  # a window adds, moves, notes and deletes
+        if path == "/api/groups":  # a window adds, moves, notes, deletes, submits answers and starts or changes searches
             if not lead_op(op, GROUP_WINDOW_OPS, GROUP_OPS):
                 return self.err(400, "bad_request")
             code, body = group_do(hub.chat.db, op, "you")
@@ -13060,7 +13065,7 @@ def picture_selftest(hub, port, req, proj, tmp):
 def groups_selftest(hub, port, req, proj, tmp):
     """Community groups in the database: an older file keeps its data and gets the tables, only a session bound to the Community
     Manager row adds (always to For Review) and lists, the same group under another form of its link is one group, a deleted
-    group stays out of the session's adds, and only a confirmed window reads, adds, moves, notes and deletes. Invented groups only."""
+    group stays out of the session's adds, and only a confirmed window reads, adds, moves, notes, deletes, submits answers and starts searches. Invented groups only."""
     uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
     cm, gen = uid(21), uid(11)
     FB = "https://www.facebook.com/groups/abc"
@@ -13869,12 +13874,17 @@ def group_wake_selftest(hub, port, req, proj, tmp):
             retell()
             told.append(poll("tech-lead", group=False))
         assert told == [{"wake": [W]}] * TELL_MAX + [None] * 2, told
+        cs.send(W, "typed later", rows)  # a typed message after the tells were used up: the closed session is still woken
+        retell()
+        assert poll("tech-lead", group=False) == {"wake": [W]}, "a typed message to the closed Community Manager woke nobody"
+        assert cs.reply is not None
         assert cs._save()
         with open(waiting_file(sd, proj), encoding="utf-8") as f:
             filed = f.read()
         assert "club" not in filed and "private" not in filed and "searches" not in filed, "the work reached the waiting file"
         assert not [m for r, m in cs._waiting() if r == W and m["state"] == "queued" and "club" in json.dumps(m)]
         assert read()[0] == ["wake club"]
+        assert poll(group=False)["text"] == "typed later" and cs.reply(W, "s", "ok")
         # a listener that sends no header is handed none, and its messages and wake notices work as before
         mono[0] += NOTICE_COOLDOWN + 1
         hand("quiet club")
