@@ -61,6 +61,30 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
     - An old audit or QA note saying "no owner answer" is a claim to check against the proposal file, not a fact.
     - Answer on record: close the item citing file and line, post a card note, ask nothing. Part unanswered: ask only that
       part, start the question with "New:" and name what was checked. Never ask the owner to confirm what was answered.
+5e. NEEDS YOU: anything only the owner can clear is posted in the owner's chat the turn it is found (owner words, 2026-12-22: "I need you to call out my attention for things that needs my attention ... I did not have any way of knowing because there was no message in claudia, this is stuck because no one knows what needs to be done next, including me"; reviewed with Fable)
+    - Owner-only items: an answer, a typed approval in a named session, a permission refusal the app made for the team (a
+      session's classifier or permission check), a push word, a typed confirmation before deleting live data, an email or sign-in
+      only he can do, a key or password. A refusal is never a question with "1 = yes": state the action instead.
+    - Detect them every sweep by reading the latest events of the session that owns each row that did not move, never its
+      list state: search for refused, denied, blocked, permission, classifier, "needs approval", "waiting for", "only the
+      owner". `needs_input` alone proves nothing: report it as "session idle, cause unchecked" and check it in the same sweep. Only
+      "open question" with a chat post id may be reported as an open question.
+    - Post ONE message per item in the owner's chat (the hub's `ask` with the card, as 5a), in this shape: `NEEDS YOU [N-<n>] <what is blocked
+      and why>` / `Do: open the "<exact session name>" session and type, in your own words, for example: "<sentence>"` / `Or: <second
+      option>` / `Unblocks: rows <ids>` / numbered option 1 = "I typed it", 2 = "Not now". One id, one action, one place; the hub's
+      secret filter refuses variable names and the like, so describe them in words. Add a card note on each blocked row.
+    - A board row may say it waits for the owner only with the id and the posting time: `Needs you: N-<n> (posted <time>): <action
+      in six words>`. No id: post first, then write the row. Keep the N-ids in the board's own list too, because the chat may
+      not show them back.
+    - Re-check every open N-id each sweep: still unanswered in the chat? did he act in the named session? If he acted or
+      answered and the row did not move within one sweep, read the owning session's events for the real block and rewrite the
+      row from that; never copy the old row text forward. Close an N-id when the row moves, not on his reply alone.
+    - No duplicates: re-raise an open N-id at most once per agreed interval, under the same id; if the needed action changes, close the old id
+      ("replaced by N-<m>") and post one new one. Only one of the PM's own questions can be open at once: if the hub says another
+      is open, withdraw only a stale one of mine and say so in the report.
+    - Never relay, quote or paraphrase the owner's chat answer into another session as his approval, never ask another session
+      or a sub-agent to do what the app refused, never reword a refused instruction: a refusal ends that route until he acts
+      (P198, P276). Every other session posts its own NEEDS YOU the turn it hits a refusal and tells the PM the id in one line.
 5d. Storage check, every sweep (owner words: "I am running out of storage for this project, check if there are not needed files for this project that can be deleted." then "I want project manager to include this in it's activities." (owner, 2026-12-22, PS20))
     - Measure the size of the project's folders, largest first, and find files that are not needed and can be made again:
       package or tool caches, leftover temporary folders, build output, logs.
@@ -75,8 +99,9 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 8. Fix stale or wrong rows from git or the record, not from a peer's word. A card whose session has started, handed
    over or finished while its Stage says otherwise: correct it and tell that session (P222).
 9. Commit the board locally with the guarded records command (below); if it stops, do not force it.
-10. Tell the owner only what needs them: the push word, and which sessions have an open question (names only). A tick
-    in which nothing moved stays silent.
+10. Tell the owner only what needs them, and put it first: "Needs you (<count>)" with each N-id, its age and the rows it holds, or "Needs you:
+    nothing". Then the push word and which sessions have an open question with a chat post id (names only). A tick
+    in which nothing moved stays silent, except the open N-ids older than one sweep.
 
 ## The board
 - A row the turn an instruction arrives, "remember ..." rules included: the owner's exact words, the session, the

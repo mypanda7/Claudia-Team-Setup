@@ -121,6 +121,16 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    hook that refuses a send and states the next step (`clear-gate.py`, `answered-gate.py`) is not such a refusal: take
    that step, except that a question for the owner waits as above (P160). Waiting for another session is a hold too
    (P160).
+   Needs you (owner, 2026-12-22, PS25; words as relayed by the Project Manager: "call out my attention for things that
+   needs my attention ... this is stuck because no one knows what needs to be done next, including me because I was not
+   notified in claudia"). Plain rule text, not their words: a session that hits a permission refusal or any block only
+   the owner can clear stops that action the same turn: it does not retry it, reword it, or hand it to another session or
+   a sub-agent. It posts its own `NEEDS YOU [N-<id>]` message in the owner's chat (`hub.py ask` with its card, plain words,
+   no variable names or keys) holding: what is blocked and why, the exact session name to type in, example words to type,
+   and what it unblocks. It writes `Needs you: N-<id>` on its card, tells the Project Manager the id in one line, and goes
+   on with the next task. The Project Manager keeps the list and re-checks it each sweep (`skills/super-project-manager`
+   step 5e). A refusal is never worded as a question with a yes option: it names the action. A session never posts
+   another session's NEEDS YOU, and never passes the owner's reply on as approval for a refused action (P198, P276).
    No waiting for nothing. The owner (2026-12-18, P271): "There should be no stuck ups, whenever a session or agent
    is waiting for something make sure hat they are really waiting for something and not being stuck waiting for
    nothing." Plain rule text, not their words: each wait names what it waits on, and at every idle check that thing is
