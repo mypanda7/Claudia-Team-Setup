@@ -298,8 +298,8 @@ Standing permissions (owner, 2026-12-13: all our rules are implemented upon inst
 
 Then, with no PIN set yet, open Claudia with `hub.py open` (`team-hub` skill), here after installation and whenever it is not open
 (owner, 2026-12-14). Once the owner has set a PIN, no session runs `hub.py open` to open or relaunch Claudia: the owner opens
-http://claudia.localhost/ himself and gives only the PIN, the scheduled task keeps the hub running, and a session gives the
-address when asked (owner, 2026-12-22, PS8).
+http://claudia.localhost/ himself and gives only the PIN (owner, 2026-12-22, PS8). The scheduled task keeps the hub running, and a session gives the
+address when asked. How a session tells that a PIN is set is not decided yet.
 
 | Session | Title | Name | Model | Brief | Agent file |
 |---|---|---|---|---|---|
