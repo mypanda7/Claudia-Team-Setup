@@ -3189,9 +3189,33 @@ def plugin_update(project) -> None:
 PAGE = "plugins/claudia-team-setup/skills/team-hub/page"
 
 
-def page_gate(repo: Path, sha: str, words_file) -> None:
+def git_blob(repo, spec: str):
+    """Raw bytes of `git show <spec>`, or None when it is not there."""
+    out = subprocess.run(["git", "-C", str(repo), "show", spec], capture_output=True)
+    return None if out.returncode else out.stdout
+
+
+def page_stale(page_dir_sha: str, top: Path, project) -> list:
+    """Paths whose sha256 in the page's sync-manifest differs from the project's HEAD commit (same bytes the sync reads);
+    a path missing there counts only when it is a copied file, not a watched one. Names only."""
+    raw = git_blob(top, f"{page_dir_sha}:{PAGE}/sync-manifest.json")
+    if not project or raw is None:
+        return []
+    manifest = json.loads(raw.decode("utf-8"))
+    want = {p: f["source"] for p, f in manifest.get("files", {}).items()}
+    want.update({p: h for p, h in manifest.get("watched", {}).items() if p not in want})
+    stale = []
+    for path, digest in sorted(want.items()):
+        blob = git_blob(project, f"HEAD:{path}")
+        if (blob is None and path in manifest.get("files", {})) or (blob is not None and hashlib.sha256(blob).hexdigest() != digest):
+            stale.append(path)
+    return stale
+
+
+def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
     """Claudia's copied page (card 663) goes out only when its last sync did not stop, which the sync marks with a file
-    beside the words list, and every copied file is named in the repo's own untracked list of audited paths."""
+    beside the words list, every copied file is named in the repo's own untracked list of audited paths, and, with a
+    project, the copy matches that project's HEAD (the post-commit hook does not run on rebase, merge or pull)."""
     if words_file and (Path(words_file).parent / "claudia-sync-failed.txt").is_file():
         raise SystemExit("STOP: the Claudia page sync stopped (claudia-sync-failed.txt beside the words file); nothing pushed")
     top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
@@ -3203,6 +3227,10 @@ def page_gate(repo: Path, sha: str, words_file) -> None:
     if new:
         raise SystemExit(f"STOP: {len(new)} Claudia page file(s) not audited (.handoff/page-approved.txt): "
                          + ", ".join(new[:5]) + "; nothing pushed")
+    stale = page_stale(sha, top, project)
+    if stale:
+        raise SystemExit(f"STOP: the Claudia page copy is stale for {len(stale)} file(s) (first: {stale[0]}); "
+                         "run the page sync (sync.mjs) and commit it; nothing pushed")
 
 
 def page_gate_selftest() -> None:
@@ -3242,11 +3270,45 @@ def page_gate_selftest() -> None:
         commit()
         words.with_name("claudia-sync-failed.txt").write_text("x", encoding="utf-8")
         assert "sync stopped" in stop(), "a stopped sync holds the push"
+        words.with_name("claudia-sync-failed.txt").unlink()
+
+        # stale check: a manifest in the team repo against a temp project repo's HEAD
+        pr = Path(tmp) / "proj"
+        (pr / "app").mkdir(parents=True)
+        pgit = ["git", "-C", str(pr), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(pgit + ["init", "-q"], check=True)
+
+        def pcommit() -> None:
+            subprocess.run(pgit + ["add", "-A"], capture_output=True, check=True)
+            subprocess.run(pgit + ["commit", "-q", "--allow-empty", "-m", "c"], check=True)
+
+        def digest(name: str) -> str:
+            return hashlib.sha256(git_blob(pr, f"HEAD:{name}")).hexdigest()  # the committed bytes, as the sync reads them
+
+        (pr / "app" / "s.ts").write_bytes(b"one\r\ntwo\n")
+        (pr / "app" / "w.json").write_bytes(b"{}")
+        pcommit()
+        (r / PAGE / "sync-manifest.json").write_text(json.dumps(
+            {"watched": {"app/w.json": digest("app/w.json")}, "files": {"app/s.ts": {"source": digest("app/s.ts")}}}), encoding="utf-8")
+        commit()
+
+        def stale(project) -> str:
+            try:
+                page_gate(r, "HEAD", str(words), project)
+            except SystemExit as e:
+                return str(e)
+            return ""
+
+        assert stale(pr) == "", "a copy in step with the project passes"
+        (pr / "app" / "s.ts").write_bytes(b"changed")
+        pcommit()
+        assert "stale for 1 file(s) (first: app/s.ts)" in stale(pr), "a changed source file holds the push"
+        assert stale(None) == "", "no project, no check"
 
 
 def git_push_team(a) -> None:
     """Push the team repo to main (only after the owner's push word), then update the project's plugin copy."""
-    page_gate(Path(a.repo), a.sha, a.words)
+    page_gate(Path(a.repo), a.sha, a.words, a.project)
     push_checked(Path(a.repo), a.sha, "main", a.words, a.dry_run)
     if a.project and not a.dry_run:
         plugin_update(a.project)

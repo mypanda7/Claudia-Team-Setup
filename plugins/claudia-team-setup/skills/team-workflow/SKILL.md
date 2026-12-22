@@ -329,7 +329,7 @@ These add to the numbered steps above.
   commit ... next" (owner, 2026-12-09, P140): it reads `records commit` followed, before a `;` or `.`, by `next`,
   unless a short sha follows `records commit` (P140). `team.py git push-team <sha> --repo
   <team repo> --words <private-words file> [--project <dir>]` pushes the team repo only after the
-  owner's push word (fast-forward, private words, ls-remote, plugin update). `team.py chain
+  owner's push word (fast-forward, private words, ls-remote, plugin update; with `--project` it also stops a Claudia page copy older than the project's HEAD). `team.py chain
   setup-change --text ... --evidence ...` does the memory entry, the exclude fix and the selftests; `records selftest` runs only when the plugin's
   scripts or hooks changed since its last pass, and always where the project has no git folder (P208).
   The session still decides when each runs and reads its one-line result.
