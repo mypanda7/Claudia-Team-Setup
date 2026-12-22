@@ -137,7 +137,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    The session that holds it posts it, one open post per session at a time; the others wait as a card note and the line
    `Needs you: queued, not posted` on the row, and are posted in turn as each is answered. The line `Needs you: N-<id>`
    (with the id and the posting time) is written only after the post is up. A held row with no such post is posted the
-   turn it is found. The post only asks the owner and approves nothing. A held row also carries the one fixed tag `Hold: owner | session <name> | outside <what>` in its Stage or Next cell (PS34; `super-project-manager` skill, "Hold tag").
+   turn it is found. The post only asks the owner and approves nothing. A held row also carries the one fixed tag `Hold: owner | session <name> | outside <what>` in its Stage cell only (PS34; `super-project-manager` skill, "Hold tag").
    No waiting for nothing. The owner (2026-12-18, P271): "There should be no stuck ups, whenever a session or agent
    is waiting for something make sure hat they are really waiting for something and not being stuck waiting for
    nothing." Plain rule text, not their words: each wait names what it waits on, and at every idle check that thing is
