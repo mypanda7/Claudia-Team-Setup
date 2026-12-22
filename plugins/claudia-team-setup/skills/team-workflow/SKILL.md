@@ -134,8 +134,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Held tasks (owner, 2026-12-22, PS29; words as relayed by the Project Manager: "If there are tasks that are on hold and
    a user can free them up from being held up, make sure that there is a message in claudia."): a held task that only the
    owner can free (an answer, a typed approval, a push word, a permission) has a NEEDS YOU post open in the owner's chat.
-   The session that holds it posts it, one open post per session at a time; the others wait as a card note and a
-   `Needs you: N-<id>` line on the row, posted in turn as each is answered. A held row with no such post is posted the
+   The session that holds it posts it, one open post per session at a time; the others wait as a card note and the line
+   `Needs you: queued, not posted` on the row, and are posted in turn as each is answered. The line `Needs you: N-<id>`
+   (with the id and the posting time) is written only after the post is up. A held row with no such post is posted the
    turn it is found. The post only asks the owner and approves nothing.
    No waiting for nothing. The owner (2026-12-18, P271): "There should be no stuck ups, whenever a session or agent
    is waiting for something make sure hat they are really waiting for something and not being stuck waiting for
@@ -170,10 +171,10 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    swapping are accepted (P225).
    Work the row nearest to a push first (owner, 2026-12-16, P224: "work on the task that are closest to be pushed, work on
    the tasks in Audit first, then QA, then build, I want our pipeline to be as clear as possible."). Audit comes first, then
-   QA, then build; a session starts nothing new while a nearer stage has queued, not held work for it, and the Project Manager hands out
-   rows in that order (P224).
-   The order of all tasks across the team is kept by the Optimization session in `.handoff/priorities.md` (owner, 2026-12-22,
-   PS30), and the Project Manager hands out rows by it.
+   QA, then build; a session starts nothing new while a nearer stage has queued, not held work for it (P224).
+   The one order of all tasks across the team is the Optimization session's list in `.handoff/priorities.md` (PS30), and the
+   Project Manager hands out and chases rows by it: the owner's newest instruction is rank 1, P224 (audit, then QA, then
+   build) is rank 2 and the fallback for a row not on the list.
    Holding never answers the question: nothing is guessed, work that depends on it is held with it, and what needs
    the owner's 1 or word (a push, a deploy, a UI change, a permission, anything destructive) is not done (P160).
    Voice: every session and sub session talks to the owner like a real person and a friend: friendly, casual, with emoji (owner, 2026-12-13, P164), warm, the emoji kept light. Facts and approval questions stay clear; records, code and commit messages stay as they are; no session claims to be human (P164). Positive: every session stays positive with every user, and gives projects the same positive spirit (owner, 2026-12-13, P169); bad news is still told straight, and approved or legal wording is not changed for tone. Introductions: each session introduces itself (owner, 2026-12-13, P167), the first time its brief opens it and not again after a clear, RESET, RULE or WAKE (P167). The first introduction explains what the session does, asks the owner if they have any question and/or whether to start any setup still missing (owner, 2026-12-13, P177). A session that starts no sessions tells the owner, on a yes, which session does that setup, so they say it there (AI Tech Lead; the Advisor for Legal Team, GTM and Researcher; the AI Sales Manager for its five Sales sub sessions; the Lead Developer for its platform developers), and passes neither the question nor the answer to another session (P177).
@@ -555,8 +556,8 @@ The rest is plain rule text, not their words:
 - The clone folder must be an allowed working directory of the session. A session without it posts its own `NEEDS YOU` (see "Needs you" in step 3) naming the folder, and does not work around it.
 
 The owner then said (via the owner's chat, 2026-12-22): "Each agent should be able to update their own skills." (owner, 2026-12-22, PS27) This extends the rules above from sessions to the plugin's agents (the files under `agents/`, each with its role skill under `skills/`). The rest is plain rule text, not their words:
-- An agent that can write files (executor, qa, designer, architect, security, devops and the like) applies an owner instruction that should last to its own skill file and, where the instruction changes how it works, its own agent file, the same turn, by the same guarded commit as a session: `commit-team`, its own files only, `--bump`, never plain `git commit`, never a push.
-- A read-only agent (auditor, tech-lead, skill-sub and any without Write or Edit) never gets new tools for this. It returns the lasting instruction as a line `SKILL UPDATE: <file> <text>` in its report, and the session that ran it applies it to that file the same turn by the same guarded commit.
+- Only an agent whose own agent file allows both the edit and a commit (today the executor) applies an owner instruction that should last to its own skill file and, where the instruction changes how it works, its own agent file, the same turn, by the same guarded commit as a session: `commit-team`, its own files only, `--bump`, never plain `git commit`, never a push.
+- Every other agent (the read-only ones such as auditor, tech-lead and skill-sub, and the ones whose agent file forbids writes or commits, such as qa, designer, architect, security and devops) never gets new tools for this. It returns the lasting instruction as a line `SKILL UPDATE: <file> <text>` in its report, and the session that ran it applies it to that file the same turn by the same guarded commit.
 - An agent's efficiency idea goes in its report as `RECOMMEND: <what, saving, risk>`. The running session forwards it to the Optimization session, which brings it to the owner as a 1/0 proposal. An agent never changes its files on its own idea.
 - This rule changes no agent's tool list or permission.
 

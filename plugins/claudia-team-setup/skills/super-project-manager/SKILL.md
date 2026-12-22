@@ -76,7 +76,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
     - A board row may say it waits for the owner only with the id and the posting time: `Needs you: N-<n> (posted <time>): <action
       in six words>`. No id: post first, then write the row. Keep the N-ids in the board's own list too, because the chat may
       not show them back.
-    - Held rows (owner, 2026-12-22, PS29; words as relayed by the Project Manager: "If there are tasks that are on hold and a user can free them up from being held up, make sure that there is a message in claudia."): a held row only the owner can free must have a NEEDS YOU post open; the session that holds it posts it, one open post per session at a time, the others wait as a card note and a `Needs you: N-<n>` line, posted in turn as each is answered. A held row with no post is posted the turn it is found. The post asks only and approves nothing.
+    - Held rows (owner, 2026-12-22, PS29; words as relayed by the Project Manager: "If there are tasks that are on hold and a user can free them up from being held up, make sure that there is a message in claudia."): a held row only the owner can free must have a NEEDS YOU post open; the session that holds it posts it, one open post per session at a time, the others wait as a card note and the line `Needs you: queued, not posted`, and are posted in turn as each is answered; the `Needs you: N-<n> (posted <time>)` line is written only after the post is up. A held row with no post is posted the turn it is found. The post asks only and approves nothing.
     - Re-check every open N-id each sweep: still unanswered in the chat? did he act in the named session? If he acted or
       answered and the row did not move within one sweep, read the owning session's events for the real block and rewrite the
       row from that; never copy the old row text forward. Close an N-id when the row moves, not on his reply alone.
@@ -128,7 +128,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 - Verify before you write: a peer's "pushed", "cleared" or "passed" is a claim until git or the record shows it.
   Check the file state before you tell a session something is cleared, and correct by message at once if you were wrong.
   After a push, re-read every row that names a commit and move the live ones.
-- Owner priority statements are kept as one ordered list and re-read before every round of assigning; holds and
+- The one order is Optimization's list `.handoff/priorities.md` (PS30), re-read before every round of assigning: the owner's newest instruction is rank 1, P224 (audit, then QA, then build) rank 2 and the fallback for a row not on the list; holds and
   pauses lift only in the owner's words (P212).
 
 ## Messages to other sessions
