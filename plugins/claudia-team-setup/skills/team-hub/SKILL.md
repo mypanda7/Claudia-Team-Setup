@@ -34,8 +34,9 @@ one running `hub.py serve`, whose process id is the `pid` in the hub's state fil
 without `-password`; it holds the hub key too, so read the number and never paste the file), on Windows with `taskkill /PID
 <pid> /F`, after which `hub.py address` prints a line starting "hub not running"; delete the password file; start the hub
 with `hub.py open` and turn the task on again. That start forgets every remembered browser, and no password is set until a
-link window sets one (row 650). Ending the process is abrupt: the last few seconds of chat history may not reach its file
-(row 650). An unconfirmed one reads the team, the
+link window sets one (row 650). Ending the process is abrupt: changes to the chat history from the last few seconds, such as
+a reaction, may be lost; a new message goes into the database at once, unless the database cannot be used or written or
+the history is full (row 650) (P266). An unconfirmed one reads the team, the
 board and the chats and sends, attaches and reacts, with its own smaller limits; it cannot answer a question, send to
 DevOps, move, comment, clear or push a card, delete or clear chat, remove a window or add a task. Its message is marked,
 is not kept over a hub restart, wakes no sleeping session, and reaches only a listener of this version or later. It does
