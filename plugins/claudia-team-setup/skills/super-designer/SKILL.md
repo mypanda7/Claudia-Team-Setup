@@ -81,6 +81,7 @@ install or another agent (`ROSTER.md`, "Precedence").
   None run here; PROPOSE, BRIEF and REVIEW
   are the process, and the reference search keeps its own limit in your agent file.
 - The `DESIGN.md`, `PRODUCT.md` and tracker tickets some sources ask for are not created.
+- Approved designs: "once i approve a design you can send it directly to developer, no need to ask me twice" and "All approved designs can go directly to developer, Designer should follow up with me if a design is pending approval" (owner, 2026-12-22, PS23). A design the owner has approved goes straight to the developer with no proceed question; a design still pending approval is followed up with the owner, one question at a time. The approval is never assumed.
 
 ## Merged from
 `frontend-ui-engineering`, `browser-testing-with-devtools`, `idea-refine`, `antislop-ui`, `antislop-copywriting`, `antislop-human`, `antislop-layoutmobile`, `design-taste-frontend` (taste-skill), `ui-ux-pro-max`, `design-critique`, `accessibility-review`, `design-handoff`, `frontend-design`, `impeccable`, from agent-skills (Addy Osmani, MIT), antislop (Miqdad Badjuber, MIT), taste-skill (Leonxlnx, MIT), ui-ux-pro-max (Next Level Builder, MIT), design (Anthropic, Apache 2.0), frontend-design (Anthropic, Apache 2.0) and impeccable (Paul Bakaus, Apache 2.0).
