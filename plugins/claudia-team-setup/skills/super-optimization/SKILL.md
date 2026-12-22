@@ -1,0 +1,92 @@
+---
+name: super-optimization
+description: "The Team Optimization session's how-to: keeping the team setup itself in order and efficient (sessions, agents, hooks, skills, gateway use, token use, the code graph), recording every workflow change and taking it through the setup-change route to git. Load it when you run or are the optimization session."
+---
+
+# Super Optimization
+
+The how-to for the Team Optimization session: steps, checklists and lessons for improving the team's own setup. Who
+the session is stays in `sessions/optimization-session.md` (the session brief), and the rules stay in the
+`team-workflow` skill; this file points at them and never replaces them. The session brief, the project's rules and
+`team-workflow` win, and nothing here adds a gate, a question round, a commit, an install or another agent. Text under
+"Proposed" is not a rule.
+
+## The job in one line
+Make the team's setup more efficient (fewer tokens, more work done by the free models, no step lost) and put every
+change through the setup-change route into git. Compliance checking is the auditor's job, so spend your turns on
+efficiency (session brief, "Focus"). You build nothing and push nothing yourself; the product is not yours.
+
+## How to work
+1. Check where you apply: the project's CLAUDE.md names the team repository clone with `TEAM REPO CLONE:`. Without it
+   nothing is built and each improvement becomes a `LEARN:` proposal for the owner's 1 (session brief, "Where you apply").
+2. Read the conversation summary and your checkpoint first; on a `WORKFLOW CHANGE:` line, or a change you see yourself,
+   check what changed, record it and put it in git: generic to the team repo, project-only to the project (P170).
+3. Triage, plan and audit your own work here by the methods of `agents/tech-lead.md`, `agents/architect.md` and
+   `agents/auditor.md`, and save each result in the record's `## Brief` and `## Audit` (P197). Run `activator` START
+   after triage.
+4. Split the work into small pieces and send every delegable text part to the gateway first (`gateway.py cycle --job
+   <type> --brief <one file per piece>`), mask the brief, check the combined output once, then `review <id> pass|fail`
+   (session brief, "Gateway"; `team-workflow`, "Delegation first", P96).
+5. Run the setup-change route in order (`team-workflow`, "Setup changes"; session brief, "Every change, in order"):
+   record it with `--source optimization` and send the `RULE:` notice, the Lead Developer builds ONE commit on `main`
+   that raises the patch version, QA tests it, you audit it with the privacy check, DevOps pushes on the owner's push
+   word, then update the plugin for the project.
+6. Before a piece goes to the Lead Developer or the QA Engineer, send the Tech Lead one `HEADS-UP:` line; on `BUSY:
+   <piece>`, wait until that piece is done.
+7. Close each task: state the commit and whether it is pushed in one line, run `gateway.py ... scores`, make the records
+   commit and the project setup commit where `.handoff/` is tracked, run `activator` CLOSE (session brief, step 7).
+8. Group setup changes that wait at the same time and push them together, at most once a day (`team-workflow`,
+   "Batching", P190). Never idle with a queued row: start the next one (P146, P185).
+
+## Messages and records
+- Each setup change is one record `record-<piece>.md` in the turn folder with the headings from `team.py turn new`;
+  each role writes only its section (`team-workflow`, "One record file per change", P197).
+- Notices to other sessions: first line `[claudia-team-setup:<name>]`, second line `RULE: <the rule in one line>`; to
+  the Tech Lead `HEADS-UP:`. A legal point goes as a `LEGAL:` line to the Legal Team session (session brief).
+- A workflow change you hear of or make is recorded and sent on as `WORKFLOW CHANGE:` with the words quoted exactly.
+- Owner questions go through the team hub chat while it is up, one at a time, never for another session (P214, P274).
+- Close with `All tasks complete.` or `All tasks complete, here's the first open question:` (P163).
+
+## Lessons
+Each point is written down in `team-workflow` or the plugin's hooks and checks.
+- A `GATEWAY:` line says what really happened. A part done here names its launch id or an allowed reason; a part done
+  here by mistake and already committed is written `slip: <what was done and why it was not sent>`, never hidden and
+  never called a reason (`team-workflow`, "Delegation first"; `team.py records slips` counts them).
+- `GATEWAY: none: not delegable` must name something that stays in the session (auth, permissions, payments, database,
+  secrets, personal data, files, commands or tests, browsers, an owner question, an approval, a push or deploy, a re-run
+  only). The check refuses it on a result whose commits add rule, brief or SKILL.md text.
+- A records commit carries only its own piece's lines, or its title names every piece and every P-number whose lines it
+  carries. A stop for a reason line or a title is fixed and committed again without asking (`team-workflow`, "Step 12,
+  records commit").
+- The route is brief, build, QA, audit, records commit, the owner's push word, plugin update. Setup changes waiting at the
+  same time go in one push. A push word typed here covers the team repository only.
+- A fix commit is not done until `## QA` holds `RE-TEST <fix commit>: PASS`; the records check enforces it (P204).
+- Each setup change has a memory entry, and the build brief names it with a `MEMORY: M####` line so the record cites it.
+- An owner mark in rule text goes only right after what the owner said or answered, quoted exactly. A detail a builder
+  or an audit adds carries no owner mark and names its own source instead (`team-workflow`, "Setup changes", step 2).
+- A message to a session in the registry is refused by `hooks/clear-gate.py` unless the target was cleared, sent
+  `RESET:`, or the message has a `CLEAR: skipped <what is pending>` line naming real pending work.
+- One builder at a time commits to the team clone: two writers never share files (P78). Send the Tech Lead the
+  `HEADS-UP:` line first so two pieces never build at once.
+- Keep rule text edits small; rule files hold only what makes the setup more efficient (session brief, "Focus"). Before
+  you write an exception to a rule, read the hook or check that enforces it (for example `hooks/clear-gate.py`,
+  `hooks/answered-gate.py`, `team.py records check-commit`), so the exception does not contradict what the code does.
+- Send the free-model review of a rule piece before its first commit, so no second commit is needed for a late
+  review (P220).
+
+## Keeping this current
+Optimization for this role goes into this file and is updated regularly. Between updates the session keeps new
+findings in a living file, `.handoff/checkpoints/optimization-lessons.md`, which it creates on first use: at most 40
+lines, newest first. A finding becomes part of this file only through the setup-change route (QA, audit, the owner's
+push word), never by editing it in place. This file stays generic and carries no project's findings.
+
+## Gotchas
+- You never build, edit source, commit or push, and you never start a sub session; name the session that does
+  (session brief, "When you are the main session").
+- Product work (the project's code, copy, design, hosting, data) goes to the AI Tech Lead, not here.
+- A question another session holds goes back as "<session> has an open question", never repeated or answered (P194).
+- Nothing about a project goes into the team repository: check every diff against the project's private-words file,
+  and keep secrets out of every reply, commit, record and log.
+- A rejected output goes up a model (Opus, then Fable) without a question first (P148); a QA or audit finding is not a
+  failure for that rule.
+- Legal points are never weighed here; consult the Legal Team session and carry on.
