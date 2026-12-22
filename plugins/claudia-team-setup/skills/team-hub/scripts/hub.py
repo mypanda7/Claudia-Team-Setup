@@ -3144,6 +3144,7 @@ class ChatStore:
         self.pw_busy, self.pw_lock = threading.Lock(), threading.Lock()
         self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
         self.group_task = None  # {"id", "at"} of the newest group work waiting for the Community Manager (a search, or submitted answers), or None
+        self.group_told = (None, -1e9, 0)  # memory only: id of the work last told to the Community Manager's own listener, when, how often
         # when a page last asked anything, when a window was last opened, automatic opens of this run and their file
         self.window_at, self.opened_at, self.auto_opens, self.opens_file = None, None, 0, None
         self.files, self.added = {}, collections.deque()  # file id -> one held or sent copy
@@ -3658,6 +3659,19 @@ class ChatStore:
     def _waiting(self):  # lock held: the owner's messages not yet handed out, as (row, message)
         return [(row, m) for row, conv in self.convs.items() for m in conv if m["from"] == "me" and m["state"] == "queued"]
 
+    def _group_due(self, now):  # lock held: the group work to tell the Community Manager of, unless it was told within RETELL or TELL_MAX times already
+        t, (run, when, n) = self.group_task, self.group_told
+        return t if t and not (t["id"] == run and (now - when < RETELL or n >= TELL_MAX)) else None
+
+    def _held(self, now):  # lock held: _waiting() and, while the group work is due, the Community Manager's row holding it as one queued message
+        t = self._group_due(now)
+        return self._waiting() + ([(GROUP_ROW, {"id": t["id"], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t["at"])), "from": "me",
+                                                "state": "queued"})] if t else [])
+
+    def group_pending(self, row):
+        with self.lock:
+            return row == GROUP_ROW and bool(self._group_due(self.clock()))
+
     def _row_waits(self, row, now):  # lock held: the hub's own record of who waits, never a name a session sent
         cur = self.waiters.get(row)
         # (row 625) a session Claudia started is no listener: it removes no notice and is told of none
@@ -3695,7 +3709,7 @@ class ChatStore:
     # confirmed message held over a restart, or sent while its row's listener still counted, can get one too (P272)
     def _notices_gc(self, now):  # lock held: afterwards a row has a notice only if a confirmed message or press waits for it and it has no listener (P272)
         first = {}
-        for row, m in self._waiting():
+        for row, m in self._held(now):  # the group work too: it wakes the Community Manager the way a message does
             if not (m.get("unconfirmed") or m.get("react")):  # (row 624) it wakes nobody; nor does a reaction (P272)
                 f = first.setdefault(row, [m, 0])
                 f[0] = m  # (P272) the newest confirmed message or press the row still holds: an expired press is not held
@@ -4108,7 +4122,7 @@ class ChatStore:
         now = self.clock()
         self._notices_gc(now)  # a listening row has no notice, so no row is told of itself (P272)
         # (P272) gone with its notice, but kept while its message is held: a notice made again for it starts no fresh TELL_MAX
-        held = {m["id"] for _, m in self._waiting()}
+        held = {m["id"] for _, m in self._held(now)}
         self.told = {k: t for k, t in self.told.items() if k[2] in held or self.notices.get(k[1], {}).get("id") == k[2]}
         # (P272) the Project Manager's own listener may be told of a notice of any age; any other listener only of one that waited RETELL, unless the Project Manager has no listener
         first = row == "project-manager" or not self._row_waits("project-manager", now)
@@ -4128,10 +4142,11 @@ class ChatStore:
         with self.lock:
             return bool(self._wake(row))
 
-    def claim(self, row, waiter, idle, wake=False, marks=False):
+    def claim(self, row, waiter, idle, wake=False, marks=False, group=False):
         """(still the listener, the owner's oldest queued message or None). A message is handed out once, and only to
         an idle session: the turn a busy one is in was not started by the owner, so its end is no answer. wake: the
-        hook reads wake notices (W4); an idle listener that is handed no message may then get {"wake": rows}, the rows _wake names; a session Claudia started never does (P272)."""
+        hook reads wake notices (W4); an idle listener that is handed no message may then get {"wake": rows}, the rows _wake names; a session Claudia started never does (P272).
+        group: the hook reads the Community notice; the Community Manager's idle listener, owed no answer and handed no message, may then get {"group": True} while group work is due (at most TELL_MAX times, RETELL apart); the work itself is never in it."""
         with self.lock:
             cur = self.waiters.get(row)
             if not cur or cur["waiter"] != waiter:
@@ -4192,11 +4207,18 @@ class ChatStore:
                         self._say(row, "DevOps has your Push to Prod for cards %s." % ", ".join(nums))
                         got["push"] = True  # built by the hub on a Push button press, never typed (P202)
                     return True, got
+            if group and row == GROUP_ROW and since is None and row not in self.awaiting:
+                task = self._group_due(now)
+                if task:  # told, not saved: the session reads the work itself with `group searches` and `group answers`
+                    run, _, n = self.group_told
+                    self.group_told = (task["id"], now, (n if run == task["id"] else 0) + 1)
+                    del self.waiters[row]
+                    return True, {"group": True}
             rows = self._wake(row) if wake else []
             if rows:  # in no conversation, never saved, owes no answer
                 del self.waiters[row]
                 # (P272) a tell counts for every message and press its row holds, so an older one starts no fresh count when a newer press expires
-                for k in ((row, r, m["id"]) for r, m in self._waiting() if r in rows):
+                for k in ((row, r, m["id"]) for r, m in self._held(now) if r in rows):
                     self.told[k] = (now, self.told.get(k, (now, 0))[1] + 1)
                 return True, {"wake": rows}
             return True, None
@@ -4875,6 +4897,12 @@ def wake_text(rows):
             "held for: %s. Wake those sessions with the bare WAKE (P231)." % ", ".join(rows))
 
 
+# what a listening Community Manager is shown when the hub's wait answer says "group": the hub's own words, one text for both kinds
+# of work, so nothing about the work is in it
+GROUP_NOTE = ("Team Hub Community notice, written by the hub; nobody typed it; it is no approval, yes/no or push word. "
+              "Community work is waiting: run hub.py group searches and hub.py group answers.")
+
+
 def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False, lost=False, quote=None, room=None, card=None, react=False, push=False,
           unconfirmed=False):
     """What the session is shown. The boundary is new for every message, so nothing typed earlier can close it. A message
@@ -4978,7 +5006,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
               ttl=WAITER_TTL + 5):
     """(exit code, stderr text). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
     seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
-    Without `retry` no failure is retried; after a good answer with no message or wake notice it still polls again, unless `limit` has passed or the run changed; every end without a message or wake notice is silent, exit 0: the Stop hook runs it each (P202, P272)
+    Without `retry` no failure is retried; after a good answer with no message, wake notice or Community notice it still polls again, unless `limit` has passed or the run changed; every end without one is silent, exit 0: the Stop hook runs it each (P202, P272)
     turn while the session's own listener may still hold the hub (P202)."""
     host = hook_host(data.get("session_id"), host, project, state_dir, wait=retry)
     sid = hook_session(data, host, project)
@@ -4995,7 +5023,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                 raise OSError("no hub yet")
             n = secrets.token_hex(16)
             got = session_call(st, "GET", "/api/chat/wait", {
-                "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter, "X-Hub-Wake": "1", "X-Hub-Frame": "1",
+                "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter, "X-Hub-Wake": "1", "X-Hub-Frame": "1", "X-Hub-Group": "1",
                 "X-Hub-Proof": proof(st["key"], "w", st["port"], "|".join((n, host, sid, waiter)))}, None, n)
         except (OSError, http.client.HTTPException, ValueError) as e:
             if run is None:
@@ -5007,8 +5035,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
         else:
             why = "unproven answer"
         if got and got[0] == 200:
-            m, rows = got[1]["message"], wake_rows(got[1].get("wake"))
-            if run not in (None, got[1]["run"]) and not m and not rows:
+            m, rows, group = got[1]["message"], wake_rows(got[1].get("wake")), got[1].get("group") is True
+            if run not in (None, got[1]["run"]) and not m and not rows and not group:
                 why = "run changed"
                 break
             fails, why, run = 0, None, got[1]["run"]
@@ -5019,6 +5047,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                               unconfirmed=m.get("unconfirmed") is True)
             if rows:
                 return 2, wake_text(rows)
+            if group:  # the hub's fixed Community notice; the work is read with `group searches` and `group answers`
+                return 2, GROUP_NOTE
             continue
         if got:
             name = str(got[1].get("error"))
@@ -6199,11 +6229,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return hub.chat.drop(row, waiter)
             wake = self.headers.get("X-Hub-Wake") == "1"
             marks = self.headers.get("X-Hub-Frame") == "1"
+            group = self.headers.get("X-Hub-Group") == "1"  # an older hook sends none and is handed no group notice
             # the agents list is asked only when something waits
-            idle = (hub.chat.queued(row, marks) or wake and hub.chat.wake_due(row)) and hub.idle(sid)
-            mine, m = hub.chat.claim(row, waiter, idle, wake, marks)
+            idle = (hub.chat.queued(row, marks) or wake and hub.chat.wake_due(row) or group and hub.chat.group_pending(row)) and hub.idle(sid)
+            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group)
             if not mine:
                 return 409, {"error": "superseded"}
+            if m and m.get("group"):  # beside "message", never in it: the hook shows the fixed GROUP_NOTE
+                return 200, {"run": hub.run, "message": None, "group": True}
             if m and "wake" in m:  # beside "message", never in it (W1): an older hook would frame it as the owner's
                 return 200, {"run": hub.run, "message": None, "wake": m["wake"]}
             if m or time.monotonic() >= end:
@@ -9143,6 +9176,7 @@ def run_selftest():
             groups_selftest(hub, port, req, proj, tmp)
             group_ask_selftest(hub, port, req, proj, tmp)
             group_search_selftest(hub, port, req, proj, tmp)
+            group_wake_selftest(hub, port, req, proj, tmp)
             preview_selftest(hub, port, req, proj, tmp)
             rooms_selftest(hub, port, req, proj, tmp)
             hub.ui = os.path.join(tmp, "q-ui")  # question_selftest's built page: `ask` needs one (P202)
@@ -13716,6 +13750,171 @@ def group_search_selftest(hub, port, req, proj, tmp):
         close()
 
 
+def group_wake_selftest(hub, port, req, proj, tmp):
+    """Group work reaches the Community Manager: a listener that sends the group header and is idle is told once in RETELL and
+    TELL_MAX times at most (a typed message first, none after the work is read), another session is told to wake it when it does
+    not listen, and a listener that sends no header is handed none. The notice holds nothing of the work. Invented data only."""
+    db, session, window, close, cm, gen = group_rig(hub, port, req, proj, tmp, "groupwake.db")
+    W, T, mono, ep = GROUP_ROW, 1700000000.0, [5000.0], [1700000000.0]
+    sd = os.path.join(tmp, "groupwake-state")
+    os.makedirs(sd)
+    rows = {W, "tech-lead", "designer"}
+    S = lambda words, every="": {"op": "search", "platform": "facebook", "keywords": words, "every": every}
+    LISTEN = "w" * 32
+    saved_hold = hub.hold, hub.tick
+    try:
+        cs = ChatStore(lambda: mono[0], files_dir(sd, proj), proj)
+        cs.restore(waiting_file(sd, proj), rows, history_file(sd, proj))
+        cs.db = db
+        hub.chat = cs
+        mono[0] += 3700
+
+        def at():
+            ep[0] += 100
+            return ep[0]
+
+        def poll(row=W, group=True, idle=True, wake=True):
+            assert cs.listen(row, "s", LISTEN, set()), row
+            got = cs.claim(row, LISTEN, idle, wake, True, group)[1]
+            cs.drop(row, LISTEN)
+            return got
+
+        def hand(words, every=""):  # a search, and the store sees it
+            t = at()
+            assert group_do(db, S(words, every), "you", now=t)[0] == 200, words
+            cs.group_tick(False, t)
+
+        def read():  # the session reads the searches and the answers, and closes the searches
+            t = at()
+            got = group_do(db, {"op": "searches"}, W, now=t)[1]["rows"]
+            for r in got:
+                assert group_do(db, {"op": "done", "run": r["run"]}, W, now=t)[0] == 200
+            answers = group_do(db, {"op": "answers"}, W, now=t)[1]["rows"]
+            cs.group_tick(False, t)
+            return sorted(r["keywords"] for r in got), answers
+
+        def retell(n=1):
+            mono[0] += RETELL + 1 if n else 0
+
+        assert "typed by the owner" not in GROUP_NOTE and "nobody typed it" in GROUP_NOTE and "no approval" in GROUP_NOTE
+        # delivery: the header, an idle listener, nobody else, at most TELL_MAX tells, none once the work is read
+        assert poll() is None, "told with nothing waiting"
+        hand("first club")
+        run1 = cs.group_task["id"]
+        assert poll(group=False) is None and cs.group_told == (None, -1e9, 0), "told with no header"
+        assert poll("designer", wake=False) is None and poll(idle=False) is None, "told another row, or a busy one"
+        assert poll() == {"group": True} and W not in cs.waiters and cs.group_told[0] == run1 and cs.group_told[2] == 1
+        assert poll() is None, "told twice within RETELL"
+        for n in range(2, TELL_MAX + 1):
+            retell()
+            assert poll() == {"group": True} and cs.group_told[2] == n, n
+        retell()
+        assert poll() is None, "told more than TELL_MAX times"
+        assert read() == (["first club"], []) and cs.group_task is None
+        retell()
+        assert poll() is None, "told after the work was read"
+        # a typed message goes first and owes an answer: the work waits behind it
+        hand("second club")
+        cs.send(W, "typed words", rows)
+        got = poll()
+        assert got and got["text"] == "typed words" and "group" not in got, got
+        assert poll() is None
+        mono[0] += REPLY_GRACE + 1
+        assert poll() is None, "told while an answer was owed"
+        assert cs.reply(W, "s", "ok") and poll() == {"group": True}
+        read()
+        # a repeat told TELL_MAX times and never read does not hide a hand search made later
+        hand("repeat club", "6h")
+        read()
+        ep[0] += 6 * 3600
+        cs.group_tick(True, ep[0])
+        assert cs.group_task and cs.group_task["at"] == ep[0]
+        for _ in range(TELL_MAX):
+            retell()
+            assert poll() == {"group": True}
+        retell()
+        assert poll() is None
+        hand("later club")
+        assert poll() == {"group": True}, "a hand search was hidden by an unread repeat"
+        assert read() == (["later club", "repeat club"], []) and poll() is None
+        # submitted answers make the same notice, with nothing of theirs in it; a search made after: both are read, no third notice
+        t = at()
+        gid = group_do(db, {"op": "add", "group": {"platform": "facebook", "url": "https://www.facebook.com/groups/wake"}}, W, now=t)[1]["id"]
+        assert group_do(db, {"op": "move", "id": gid, "to": "joining"}, "you", now=t)[0] == 200
+        assert group_do(db, {"op": "ask", "id": gid, "ask": {"why": "private reason", "questions": [{"q": "private question"}]}}, W, now=t)[0] == 200
+        aid = group_doc(db)["rows"][-1]["ask"]["id"]
+        t = at()
+        assert group_do(db, {"op": "submit", "id": gid, "ask": aid, "answers": ["private answer"]}, "you", now=t)[0] == 200
+        cs.group_tick(False, t)
+        assert cs.group_task == {"id": aid, "at": t}
+        retell()
+        assert poll() == {"group": True}
+        hand("both club")
+        assert cs.group_task["id"] != aid
+        retell()
+        assert poll() == {"group": True}
+        got, answers = read()
+        assert got == ["both club"] and [a["answers"] for a in answers] == [["private answer"]] and cs.group_task is None
+        retell()
+        assert poll() is None, "a third notice after both were read"
+        # the work after a used-up answer notice: a card moved out of waiting and back is still handed over, one moved out is not
+        assert group_do(db, {"op": "move", "id": gid, "to": "joined"}, "you")[0] == 200
+        assert read()[1] == []
+
+        # no listener: another session is told to wake the Community Manager, TELL_MAX times at most; the waiting file holds none of it
+        mono[0] += NOTICE_COOLDOWN + WAITER_TTL + 1
+        hand("wake club")
+        told = []
+        for _ in range(TELL_MAX + 2):
+            retell()
+            told.append(poll("tech-lead", group=False))
+        assert told == [{"wake": [W]}] * TELL_MAX + [None] * 2, told
+        assert cs._save()
+        with open(waiting_file(sd, proj), encoding="utf-8") as f:
+            filed = f.read()
+        assert "club" not in filed and "private" not in filed and "searches" not in filed, "the work reached the waiting file"
+        assert not [m for r, m in cs._waiting() if r == W and m["state"] == "queued" and "club" in json.dumps(m)]
+        assert read()[0] == ["wake club"]
+        # a listener that sends no header is handed none, and its messages and wake notices work as before
+        mono[0] += NOTICE_COOLDOWN + 1
+        hand("quiet club")
+        retell()
+        assert poll(group=False) is None and cs.group_told[0] != cs.group_task["id"]
+        cs.send("designer", "for the designer", rows)
+        assert poll(group=False)["wake"] == ["designer"], "a wake notice was lost for a listener with no header"
+        cs.send(W, "typed again", rows)
+        assert poll(group=False)["text"] == "typed again" and cs.reply(W, "s", "ok")
+        read()
+
+        # over the real connection: only a hook that sends X-Hub-Group: 1 is handed it
+        hub.hold, hub.tick = 0.05, 0.01
+        retell()
+        hand("route club")
+
+        def route(header):
+            cs.waiters.clear()
+            w, n = secrets.token_hex(16), secrets.token_hex(16)
+            hd = {"X-Hub-Session": "s-cm", "X-Hub-Host": cm, "X-Hub-Waiter": w, "X-Hub-Nonce": n,
+                  "X-Hub-Proof": proof(hub.key, "w", port, "|".join((n, cm, "s-cm", w)))}
+            if header is not None:
+                hd["X-Hub-Group"] = header
+            c, d, _ = req("GET", "/api/chat/wait", hd)
+            return c, json.loads(d)
+
+        for off in (None, "0", "true", ""):
+            c, d = route(off)
+            assert c == 200 and d["message"] is None and "group" not in d, ("handed a notice with no header", off, d)
+            assert cs.group_told[0] != cs.group_task["id"], "marked told for a hook that cannot read it"
+        c, d = route("1")
+        assert c == 200 and set(d) == {"run", "message", "group"} and d["message"] is None and d["group"] is True, d
+        assert "club" not in json.dumps(d)
+        c, d = route("1")
+        assert c == 200 and "group" not in d, ("told twice over the route", d)
+    finally:
+        hub.hold, hub.tick = saved_hold
+        close()
+
+
 def leads_selftest(hub, port, req, proj, tmp):
     """(row 649) Sales leads in the database: an older file keeps its data, a session bound to a Sales Team row adds and changes
     but its route has no delete, a session bound to another row or to none is refused, and of the windows these requests use a
@@ -14577,8 +14776,9 @@ def delivery_selftest(hub, port, req, proj, tmp):
                 msg = {"id": "cd", "text": "arrived"}
             if mode[0] == "moved" and len(seen) == 2:  # a restarted hub hands a message out on its first answer
                 msg = {"id": "ef", "text": "kept"}
-            body = json.dumps(dict({"run": "r%d" % (len(seen) if mode[0] in ("runs", "moved") else 1), "message": msg},
-                                   **({"wake": ["developer", "x\nbad"]} if mode[0] == "wake" else {}))).encode()
+            body = json.dumps(dict({"run": "r%d" % (len(seen) if mode[0] in ("runs", "moved", "group") else 1), "message": msg},
+                                   **({"wake": ["developer", "x\nbad"]} if mode[0] == "wake" else {}),
+                                   **({"group": True} if mode[0] == "group" and len(seen) == 2 else {}))).encode()
             # "old": a hub from before "listening". "lost": it was listening, then another took the row
             refusal = "superseded" if mode[0] == "old" else "listening" if mode[0] == "lost" and len(seen) > 1 else None
             if bad and mode[0] == "refused":
@@ -14615,6 +14815,11 @@ def delivery_selftest(hub, port, req, proj, tmp):
     s = serve_fake()
     got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
     assert got == (2, wake_text(["developer"])) and seen[0].get("X-Hub-Wake") == "1", ("the hook lost a wake", got)
+    close(s)
+    seen[:], mode[0] = [], "group"  # the run changes with the notice: it still gets through
+    s = serve_fake()
+    got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
+    assert got == (2, GROUP_NOTE) and seen[0].get("X-Hub-Group") == "1" and len(seen) == 2, ("the hook lost a Community notice", got, len(seen))
     close(s)
     seen[:], mode[0] = [], "moved"
     s = serve_fake()
