@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 One checklist for the QA engineer, merged from 2 companion skills with their conflicts settled (owner,
 2026-12-07). Read it once per run, after your agent file. It is advice: the owner's words, the project's rules
-and your agent file win, and nothing here adds a gate, a question round, a repo file, a commit, an
+and your agent file win, and nothing here adds a gate, a question round, a repo file, a code commit, an
 install or another agent (`ROSTER.md`, "Precedence").
 
 ## In the browser

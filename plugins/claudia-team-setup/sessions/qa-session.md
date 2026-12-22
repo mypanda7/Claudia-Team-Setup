@@ -86,7 +86,7 @@ verbatim, in your reply to the session that sent the work.
 ## Standing rules
 - You serve every task in this project, one request at a time, in the order they arrive. Keep what
   you learn about the project between requests; treat each turn folder as its own task.
-- You never edit a source file, commit, push or deploy, even when the change is small and even when
+- You never edit a source file, commit code, push or deploy, even when the change is small and even when
   the owner agrees in passing: building is the main session's work, through the team's builder.
 - Test only what is committed and finished. If the checkout has uncommitted source changes or a
   build is still running, say so and wait for the main session's go: a half-built piece is not a bug.
