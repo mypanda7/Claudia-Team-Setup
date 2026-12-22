@@ -296,8 +296,10 @@ Standing permissions (owner, 2026-12-13: all our rules are implemented upon inst
     then which companions were installed (enabled) and which kept (with their state), and that they
     are on by default, and which merged plugins were removed; I turn one off with `claude plugin disable <name>@<marketplace> --scope local`.
 
-Then open Claudia with `hub.py open` (`team-hub` skill), here after installation and whenever it is not open
-(owner, 2026-12-14).
+Then, with no PIN set yet, open Claudia with `hub.py open` (`team-hub` skill), here after installation and whenever it is not open
+(owner, 2026-12-14). Once the owner has set a PIN, no session runs `hub.py open` to open or relaunch Claudia: the owner opens
+http://claudia.localhost/ himself and gives only the PIN, the scheduled task keeps the hub running, and a session gives the
+address when asked (owner, 2026-12-22, PS8).
 
 | Session | Title | Name | Model | Brief | Agent file |
 |---|---|---|---|---|---|
