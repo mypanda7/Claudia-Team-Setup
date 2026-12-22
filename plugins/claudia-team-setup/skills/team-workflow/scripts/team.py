@@ -31,7 +31,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 KINDS = ("owner-answer", "fact", "open-item", "pointer", "learned", "setup-change")
@@ -728,28 +727,23 @@ def rec_selftest(_a) -> None:
         sha = subprocess.run(g + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle, src/Foo.java.\n", "n") == []
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle.\n", "n") == [f"FILES misses src/Foo.java (in {sha}) in n"]
-    global UNNAMED_NOW
-    UNNAMED_NOW = 1893456000 + 25 * 3600  # P203: the selftest commits, dated 2030-01-01 or earlier, are a day old or more
-    parts = ("rec_git_selftest", "slips_selftest", "pieces_selftest", "unnamed_commit_selftest", "screenshot_selftest",
+    parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest", "screenshot_selftest",
              "onefile_selftest")
     only = os.environ.get("TEAM_SELFTEST_PART")  # a child run of the parent below (P227)
-    try:
-        if only:
-            assert only in parts, only
-            globals()[only]()
-        else:
-            # The six parts share nothing but the clock, and each waits mostly on git: run them side by side (P227).
-            kids = [(p, subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "records", "selftest"],
-                                         env={**os.environ, "TEAM_SELFTEST_PART": p}, stdout=subprocess.PIPE,
-                                         stderr=subprocess.STDOUT, text=True)) for p in parts]
-            bad = []
-            for p, k in kids:
-                out = k.communicate()[0]
-                if k.returncode != 0 or "records selftest ok" not in out:
-                    bad.append(f"--- {p} (exit {k.returncode}) ---\n{out[-3000:]}")
-            assert not bad, "\n".join(bad)
-    finally:
-        UNNAMED_NOW = None
+    if only:
+        assert only in parts, only
+        globals()[only]()
+    else:
+        # The six parts share nothing, and each waits mostly on git: run them side by side (P227).
+        kids = [(p, subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "records", "selftest"],
+                                     env={**os.environ, "TEAM_SELFTEST_PART": p}, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True)) for p in parts]
+        bad = []
+        for p, k in kids:
+            out = k.communicate()[0]
+            if k.returncode != 0 or "records selftest ok" not in out:
+                bad.append(f"--- {p} (exit {k.returncode}) ---\n{out[-3000:]}")
+        assert not bad, "\n".join(bad)
     print("records selftest ok")
 
 
@@ -757,8 +751,6 @@ BLOCKED_STAGED = re.compile(r"(^|/)(gateway/maps/|\.private(/|$)|\.env(\.|$)|set
 
 
 UNNAMED_SINCE = "2026-12-13T10:15:00+08:00"  # P165: commits made before this are not asked for
-UNNAMED_GRACE = 24 * 3600  # owner, 2026-12-14: a fresh unrecorded commit only warns until it is a day old
-UNNAMED_NOW = None  # P203: the selftests set the clock here; None reads the real one
 WARNINGS = []  # P203: printed by the records check, never a stop
 
 
@@ -784,8 +776,7 @@ def shown(repo, sha: str, *opts) -> str:
 
 
 def unnamed_commit_problems(r: Path) -> list:
-    """Owner, 2026-12-13 (P165): an unpushed code commit that no result file names stops a records commit; a day old
-    or more (owner, 2026-12-14), as its commit time shows, while a younger one only warns (P203)."""
+    """An unpushed code commit that no result file names (owner, 2026-12-13, P165): a warning, never a stop (PS22)."""
     named = set(re.findall(r"\b[0-9a-f]{7,40}\b", run_git(r, "grep", "--cached", "-h", "-I", "-E", "[0-9a-f]{7}", "--",
                                                            ":(glob).handoff/**/result-*.md", check=False)))
     section = {}  # P197: in a one-file record only ## Result names a commit
@@ -798,24 +789,18 @@ def unnamed_commit_problems(r: Path) -> list:
         elif section.get(path) == "Result":
             named.update(re.findall(r"\b[0-9a-f]{7,40}\b", line))
     out = []
-    now = time.time() if UNNAMED_NOW is None else UNNAMED_NOW
     for repo in repos(r):
         if not run_git(repo, "for-each-ref", "refs/remotes", check=False).strip():
             continue  # never pushed anywhere: every commit would count (P165)
-        log = run_git(repo, "log", "--no-merges", "--no-show-signature", f"--since={UNNAMED_SINCE}", "--format=%x01%H %ct",
+        log = run_git(repo, "log", "--no-merges", "--no-show-signature", f"--since={UNNAMED_SINCE}", "--format=%x01%H",
                       "--name-only", "HEAD", "--not", "--remotes", check=False)  # one call for every commit (P191)
         for top, *files in (block.splitlines() for block in log.split("\x01")[1:]):
-            sha, ct = top.split()
+            sha = top.strip()
             if all(f.startswith((".handoff/", "design/")) for f in files if f):
                 continue  # records and design papers are not code (P165)
             if any(sha.startswith(n) for n in named):
                 continue
-            if now - int(ct) < UNNAMED_GRACE:  # owner, 2026-12-14: warn, and the check still passes (P203)
-                when = datetime.datetime.fromtimestamp(int(ct) + UNNAMED_GRACE).strftime("%Y-%m-%d %H:%M")
-                WARNINGS.append(f"warning: unpushed code commit {sha[:7]} is named in no result file yet; the records check "
-                                f"stops on it from {when}: name it in the ## Result section of its record-*.md under .handoff/")
-            else:
-                out.append(f"unpushed code commit {sha[:7]} is named in no result file: name it in the ## Result section of its record-*.md under .handoff/")
+            out.append(f"unpushed code commit {sha[:7]} is named in no result file: name it in the ## Result section of its record-*.md under .handoff/")
     return out
 
 
@@ -850,30 +835,35 @@ def onefile_selftest() -> None:
             rec.write_text(f"# P1\n\n## Owner words\n{words}\n## Brief\n{brief}\n## Result\n{result}\n## QA\n{qa}\n"
                            f"## Audit\n{audit}\n", encoding="utf-8")
             g("add", "-f", n)
-            return commit_problems(r)
+            return found(r)
 
         def stops(probs: list, *want: str) -> None:
             for w in want:
-                assert any(w in x for x in probs), ("P197: not stopped", w, probs)
+                assert any(w in x and not x.startswith("warning: ") for x in probs), ("P197: not stopped", w, probs)
+
+        def warns(probs: list, *want: str) -> None:  # PS22: said, and never a stop
+            for w in want:
+                assert any(w in x for x in probs), ("P197: not said", w, probs)
+                assert all(x.startswith("warning: ") for x in probs if w in x), ("PS22: a stop", w, probs)
 
         na = "RED WITHOUT FIX: not applicable: rule text only\n"
         head = f"COMMIT: {sha}\nMODEL: x (Developer session)\nGATEWAY: none: not delegable (running tests)\n"
         good = head + "FILES: x/a.py.\n" + na
-        stops(write(good.replace("MODEL: x (Developer session)\n", ""), qa="MODEL: y\n"), "has no MODEL line")
-        stops(write(good.replace(f"COMMIT: {sha}\n", ""), qa=f"COMMIT: {sha}\n"), "no commit id in")
-        stops(write(good.replace("x/a.py", "x/b.py")), "FILES misses x/a.py", "FILES names x/b.py")
-        stops(write(good + "MEMORY: M0002\n"), "MEMORY M0002")
-        stops(write(head + na.replace("not applicable: rule text only", "two tests failed.")), "quotes no failing test")
-        stops(write(head), "no RED WITHOUT FIX line")
+        warns(write(good.replace("MODEL: x (Developer session)\n", ""), qa="MODEL: y\n"), "has no MODEL line")
+        warns(write(good.replace(f"COMMIT: {sha}\n", ""), qa=f"COMMIT: {sha}\n"), "no commit id in")
+        warns(write(good.replace("x/a.py", "x/b.py")), "FILES misses x/a.py", "FILES names x/b.py")
+        warns(write(good + "MEMORY: M0002\n"), "MEMORY M0002")
+        warns(write(head + na.replace("not applicable: rule text only", "two tests failed.")), "quotes no failing test")
+        warns(write(head), "no RED WITHOUT FIX line")
         fix = head.replace("x (Developer session)", "sonnet (Developer session), attempt 2 after sonnet") + \
             f'FIX: B1.\nRED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
         stops(write(fix, brief=f"RE-TEST {sha}: PASS\n"), "has no RE-TEST")
-        assert not write(fix, qa=f"RE-TEST {sha}: PASS\n"), ("P197: re-test in ## QA", commit_problems(r))
+        assert not write(fix, qa=f"RE-TEST {sha}: PASS\n"), ("P197: re-test in ## QA", found(r))
         # PS10: a FIX line is checked against the commit of its own entry (the nearest COMMIT: line above it), so a
         # first build that failed QA on purpose does not need a passing RE-TEST when a later fix entry passed
         fixb = "1a2b3c4"
         entry2 = f'\n### Fix entry\nCOMMIT: {fixb}\nMODEL: x (Developer session)\nFIX: B1.\nRED WITHOUT FIX: {fixb}: "AssertionError: 1 != 2"\n'
-        assert not [x for x in write(good + entry2, qa=f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x], ("PS10: own commit passed", commit_problems(r))
+        assert not [x for x in write(good + entry2, qa=f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x], ("PS10: own commit passed", found(r))
         stops(write(good + entry2, qa=f"RE-TEST {sha}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
         stops(write(fix + entry2, qa=f"RE-TEST {fixb}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
         stops(write(good + "FIX: B1.\n", qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
@@ -881,7 +871,7 @@ def onefile_selftest() -> None:
         sup = f"QA: FAIL\nRE-TEST {sha}: FAIL\nSUPERSEDED {sha}: fixed by {fixb}\n"
         gone = f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS"
         fixa = good + "FIX: B1.\n"
-        assert not [x for x in write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x], ("PS19: superseded", commit_problems(r))
+        assert not [x for x in write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x], ("PS19: superseded", found(r))
         stops(write(fixa + entry2, qa=f"QA: FAIL\nSUPERSEDED {sha}: x\nRE-TEST {fixb}: PASS\n"), gone)
         stops(write(fixa + entry2, qa=sup), gone)
         stops(write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: FAIL\n"), gone)
@@ -898,8 +888,8 @@ def onefile_selftest() -> None:
                             ("sonnet (Developer session), attempt 3", "cannot read the attempt"),
                             ("x (Developer session), attempt 3 after sonnet", "on each side"),
                             ("sonnet, advisor opus (Developer session), attempt 3 after sonnet", "on each side")):
-            stops(ran(model), want)
-        stops(ran("opus (Developer session)", "ATTEMPT: 3 after sonnet\n"), "on the MODEL line")
+            warns(ran(model), want)
+        warns(ran("opus (Developer session)", "ATTEMPT: 3 after sonnet\n"), "on the MODEL line")
         # failed rounds are counted from QA's verdict lines, not FIX lines (qa-P200 B1)
         # P204: a failed run is its QA: FAIL line, so each re-test here has its own: one, two and a passing run
         once, two = f"QA: FAIL\n", f"QA: FAIL\n\n### Re-test at {sha}\nQA: FAIL\n"
@@ -913,9 +903,9 @@ def onefile_selftest() -> None:
                            (f"RE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: FAIL\n", 1), ("QA: FAIL\nQA: FAIL\n", 2),
                            (run1 + f"\n### Re-test\nRE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: PASS\n", 2)):
             assert attempts_due(text) == want, ("P204: one round per QA run", want, attempts_due(text), text)
-        stops(write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed), "needs attempt 2")
-        assert not write(fix, qa=once + passed), ("P200: a first fix on the same model", commit_problems(r))
-        stops(write(fix, qa=two + passed), "needs attempt 3")
+        warns(write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed), "needs attempt 2")
+        assert not write(fix, qa=once + passed), ("P200: a first fix on the same model", found(r))
+        warns(write(fix, qa=two + passed), "needs attempt 3")
         body = "QA: FAIL\nMODEL: x\n\nCASES:\n- C1 (positive) works - FAIL\n"
         assert attempts_due(body + f"\nRE-TEST {sha}: PASS\n") == 2, "P204: a fail, then a passing re-test"
         # P204 fix 3: the shapes of three real records count their runs, with no guess at where a run ends
@@ -927,23 +917,23 @@ def onefile_selftest() -> None:
         assert attempts_due(rejudged.replace(f"{ids[0]}: PASS", f"{ids[1]}: PASS")) == 3, "PS7: a pass on a new build counts"
         assert attempts_due(rejudged.replace(f"{ids[0]}: PASS", f"{ids[0]} then {ids[1]}: PASS")) == 3, "PS7: every id on a line"
         # qa-P204 B1, B4: a later run that writes only a failed RE-TEST line, whatever its shape and whatever the run
-        # above it holds (list items, re-test lines, prose only), is stopped: it adds no QA: FAIL line
+        # above it holds (list items, re-test lines, prose only), warns: it adds no QA: FAIL line
         top = run_git(r, "rev-parse", "HEAD").strip()
         for first in (body, run1, "QA: FAIL\n\nThe second case fails as before.\n"):
             write(fix, qa=first)
             g("commit", "-qm", n, "-o", n, env=env)
             for later in (f"\nRE-TEST {sha}: FAIL\n", f"\n### RE-TEST {sha}: FAIL\n", f"\n**RE-TEST {sha}: FAIL**\n",
                           f"\n**Re-test at {sha}**\n\nRE-TEST {sha}: FAIL\n"):
-                stops(write(fix, qa=first + later), "with no new QA: FAIL line")
+                warns(write(fix, qa=first + later), "with no new QA: FAIL line")
             # qa-P204 B4: with its QA: FAIL line the second run is committed, and the developer's next commit is attempt 3
             again = first + f"\n### Re-test at {sha}\n\nQA: FAIL\nRE-TEST {sha}: FAIL\n"
-            assert not [x for x in write(fix, qa=again) if "QA: FAIL line" in x], ("P204: a run with its QA line", commit_problems(r))
+            assert not [x for x in write(fix, qa=again) if "QA: FAIL line" in x], ("P204: a run with its QA line", found(r))
             g("commit", "-qm", n, "-o", n, env=env)
             more = fix + f"FIX: B2, in {ids[1]}\n"
-            stops(write(more, qa=again), "needs attempt 3")
+            warns(write(more, qa=again), "needs attempt 3")
             # and it stays attempt 3 when the same commit also changes ## QA or brings a passing re-test line (P204)
-            stops(write(more, qa=again + "\nNote for the auditor.\n"), "needs attempt 3")
-            stops(write(more, qa=again + f"\nRE-TEST {ids[1]}: PASS\n"), "needs attempt 3")
+            warns(write(more, qa=again + "\nNote for the auditor.\n"), "needs attempt 3")
+            warns(write(more, qa=again + f"\nRE-TEST {ids[1]}: PASS\n"), "needs attempt 3")
             g("update-ref", "HEAD", top)
         # qa-P204 B5: QA's second failed run and the build made after it, staged in one records commit, whatever HEAD
         # holds (nothing, build one and run one, or both builds and run one): that third build is attempt 3
@@ -954,62 +944,56 @@ def onefile_selftest() -> None:
                 write(held, qa=once)
                 g("commit", "-qm", n, "-o", n, env=env)
             for third in (f"COMMIT: {ids[1]}\n", f"FIX: B2 in {ids[1]}\n"):
-                stops(write(one + third, qa=both), "needs attempt 3")
+                warns(write(one + third, qa=both), "needs attempt 3")
             # no third build (P204): the second one as QA failed it, the commit it started from, a third one gone up
             for built in (one, one.replace(ids[0], f"{ids[0]} (on top of {ids[2]})"),
                           one + f"COMMIT: {ids[1]}\nMODEL: opus (Developer session), attempt 3 after sonnet\n"):
                 assert not [x for x in write(built, qa=both) if "attempt" in x], ("P204: no attempt owed", held, built)
             g("update-ref", "HEAD", top)
         # the same after one failed run (P204): a build written below the commit QA failed is attempt 2
-        stops(write(good + f"COMMIT: {ids[0]}\n", qa=once + f"Tested at {sha}.\n"), "needs attempt 2")
-        assert not [x for x in write(fix, qa=two) if "attempt" in x], ("P200: the second FAIL is recorded", commit_problems(r))
+        warns(write(good + f"COMMIT: {ids[0]}\n", qa=once + f"Tested at {sha}.\n"), "needs attempt 2")
+        assert not [x for x in write(fix, qa=two) if "attempt" in x], ("P200: the second FAIL is recorded", found(r))
         up = fix.replace("sonnet (Developer session), attempt 2 after sonnet", "opus (Developer session), attempt 3 after sonnet")
-        assert not write(up, qa=two + passed), ("P200: a second fix one rung up", commit_problems(r))
+        assert not write(up, qa=two + passed), ("P200: a second fix one rung up", found(r))
         for model in ("claude-opus-5 (Developer session), attempt 3 after claude-sonnet-5-5.",
                       "sonnet (Developer session), attempt 2 after sonnet",
                       "fable xhigh (Developer session), attempt 4 after fable high"):
-            assert not ran(model), ("P200: passes", model, commit_problems(r))
+            assert not ran(model), ("P200: passes", model, found(r))
         said = 'OWNER ANSWERS: "Use red now."\n'
-        stops(write(good + said, brief=said), "owner answer not in")
-        assert not write(good + said, words='- "Use red now."\n'), ("P197: ## Owner words", commit_problems(r))
-        assert not write(good), ("P197: a good record passes", commit_problems(r))
+        warns(write(good + said, brief=said), "owner answer not in")
+        assert not write(good + said, words='- "Use red now."\n'), ("P197: ## Owner words", found(r))
+        assert not write(good), ("P197: a good record passes", found(r))
         got = write()
         assert len(got) == 1 and "named in no result" in got[0], ("P197: empty sections are not judged", got)
         rule = commit("agents/qa.md", "rule\n")
-        ruled = good.replace(sha, f"{sha}, {rule}").replace("x/a.py", "x/a.py, agents/qa.md")
-        stops(write(ruled.replace("running tests", "writing files")), "adds rule or brief text")
-        stops(write(ruled), "does not name agents/qa.md")
-        later = (datetime.datetime.now() + datetime.timedelta(hours=1)).strftime("%Y%m%d-%H%M%S") + "-ab12"
-        stops(write(ruled.replace("none: not delegable (running tests)", f"{later} copy pass (agents/qa.md)")),
-              "is later than")
-        stops(write(qa=f"COMMIT: {sha}\n"), "named in no result")
+        warns(write(qa=f"COMMIT: {sha}\n"), "named in no result")
         assert not any("named in no" in x for x in write(f"COMMIT: {sha}, {rule}\n")), "P197: named in ## Result"
         # the layout: every heading, nothing above the first (P197)
         for body, want in ((RECORD_SKELETON.replace("## QA\n", ""), "no `## QA` heading"),
                            ("COMMIT: x\n" + RECORD_SKELETON, "above its first heading")):
             rec.write_text(body, encoding="utf-8")
             g("add", "-f", n)
-            stops(commit_problems(r), want)
+            warns(found(r), want)
         rec.write_text(RECORD_SKELETON, encoding="utf-8")
         g("add", "-f", n)
-        assert not [x for x in commit_problems(r) if n in x], ("P197: a new record", commit_problems(r))
+        assert not [x for x in found(r) if n in x], ("P197: a new record", found(r))
         # P200: a FIX record already committed with no attempt on its MODEL line stays valid
         write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed)
         g("commit", "-qm", "old record", env=env)
         got = write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed + "more\n")
         assert not any("attempt" in x for x in got), ("P200: an old record", got)
-        # the second fix is stopped at hand-over too, before QA re-tests it (qa-P200 B1)
+        # the second fix warns at hand-over too, before QA re-tests it (qa-P200 B1)
         write(fix, qa=two)
         g("commit", "-qm", "two rounds", env=env)
-        stops(write(fix.replace("FIX: B1.", f"FIX: B1; {rule} answers B2."), qa=two), "needs attempt 3")
+        warns(write(fix.replace("FIX: B1.", f"FIX: B1; {rule} answers B2."), qa=two), "needs attempt 3")
         # a QA section that cites an uncommitted browser pass (P197)
         (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\n", encoding="utf-8")
-        stops(write(good, qa="See browser-pass.md.\n"), "which has uncommitted changes")
+        warns(write(good, qa="See browser-pass.md.\n"), "which has uncommitted changes")
         (t / "browser-pass.md").unlink()
         # an audit brief under ## Audit: its own record and each record it names (P197)
         bare = f"COMMIT: {sha}, {rule}\nRED WITHOUT FIX: two tests failed.\n"
         got = write(bare, audit="Audit P1 and record-P9.md; record-P1/2/3 too.\n")
-        stops(got, "record-P1.md has no GATEWAY line (audit brief", "record-P1.md has no RED WITHOUT FIX quote",
+        warns(got, "record-P1.md has no GATEWAY line (audit brief",
               "record-P9.md, which is untracked or missing", "shortens a result file name (record-P1/2/3)")
         got = write(good.replace(sha, f"{sha}, {rule}").replace("x/a.py", "x/a.py, agents/qa.md"),
                     audit="VERDICT: PASS\nCHECKLIST: record-P9.md was read\n")
@@ -1071,34 +1055,24 @@ def onefile_selftest() -> None:
         rec7.write_text(rec7.read_text(encoding="utf-8").replace("## QA\n", "## QA\nQA: PASS\n"), encoding="utf-8")
         (d / "tasks.md").write_text("| 1 | P7 | QA open |\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(u), "add", "-f", ".handoff"], check=True)
-        assert any("still shows it open" in x for x in commit_problems(u)), ("P197: the board sees it", commit_problems(u))
+        assert any("still shows it open" in x for x in found(u)), ("P197: the board sees it", found(u))
         d = Path(turn("no piece yet").stdout.strip())
         assert d.is_dir() and not list(d.iterdir()), "P197: no record under a name no board row has"
-        h = r / "h"
-        (h / "t").mkdir(parents=True)
-        (h / "t" / "record-S.md").write_text(
-            "## Owner words\n\n## Brief\nMODEL: b (Brief session)\nGATEWAY: none: y\n## Result\n"
-            "MODEL: a (Developer session)\nGATEWAY: 20261201-101010-abcd code pass, slip: a\n## QA\n"
-            "MODEL: b (QA Engineer session)\nGATEWAY: 20261202-101010-abcd code pass, slip: b\n## Audit\n"
-            "MODEL: c (Tech Lead session)\nGATEWAY: 20261203-101010-abcd code pass, slip: c\n", encoding="utf-8")
-        got = slip_counts(h)
-        assert got == {"Developer": {"2026-12-01": 1}, "QA Engineer": {"2026-12-02": 1},
-                       "Tech Lead": {"2026-12-03": 1}}, ("P197: slips", got)
         # the four checks that read ## Result and ## Audit the same way as a result file (P197)
         tst = commit("x/b.py", "assert (1 == 1)\n")
         mid = f"COMMIT: {tst}\nMODEL: x (Developer session)\nGATEWAY: none: not delegable (running tests)\nFILES: x/b.py.\n"
-        stops(write(mid + na), "no proof for the change")  # tests added, "not applicable" claimed (P149, P178, P197)
-        stops(write(mid + 'RED WITHOUT FIX: "AssertionError: 1 != 2"\n'), "RED WITHOUT FIX names no commit")
+        warns(write(mid + na), "no proof for the change")  # tests added, "not applicable" claimed (P149, P178, P197)
+        warns(write(mid + 'RED WITHOUT FIX: "AssertionError: 1 != 2"\n'), "RED WITHOUT FIX names no commit")
         mem = r / ".handoff" / "memory" / "agent-memory.jsonl"  # a setup change's memory entry quotes the owner (P197)
         mem.parent.mkdir(parents=True, exist_ok=True)
         mem.write_text('{"id": "M0009", "kind": "setup-change", "text": "owner: \\"Keep it.\\""}\n', encoding="utf-8")
         g("add", "-f", ".handoff/memory/agent-memory.jsonl")
         said = 'OWNER ANSWERS: "Use red now."\n'
-        stops(write(good + "MEMORY: M0009\n" + said, words='- "Use red now."\n'),
+        warns(write(good + "MEMORY: M0009\n" + said, words='- "Use red now."\n'),
               "owner answer not quoted in a setup-change memory entry")
         (r / "design").mkdir(exist_ok=True)  # an untracked design brief the audited record names (P197)
         (r / "design" / "y-brief.md").write_text("x\n", encoding="utf-8")
-        stops(write(good + "From design/y-brief.md.\n", audit="Audit record-P1.md.\n"), "git does not track")
+        warns(write(good + "From design/y-brief.md.\n", audit="Audit record-P1.md.\n"), "git does not track")
 
 
 def unnamed_commit_selftest() -> None:
@@ -1123,20 +1097,8 @@ def unnamed_commit_selftest() -> None:
         commit("design/brief.md")
         assert unnamed_commit_problems(r) == [], "design only"
         sha = commit("b.txt")
-        assert len(unnamed_commit_problems(r)) == 1 and sha[:7] in unnamed_commit_problems(r)[0]
-        assert stop_line(unnamed_commit_problems(r)).endswith("tell the owner")
-        global UNNAMED_NOW
-        old_now, UNNAMED_NOW = UNNAMED_NOW, 1893456000 + 23 * 3600  # P203: 23 hours old warns, and nothing stops
-        try:
-            got = unnamed_commit_problems(r)
-            assert got == [], ("P203: a commit under a day old only warns", got)
-            WARNINGS.clear()
-            assert commit_problems(r) == [] and len(WARNINGS) == 1 and sha[:7] in WARNINGS[0], ("P203", WARNINGS)
-            assert "stops on it from " in WARNINGS[0], WARNINGS
-            UNNAMED_NOW = 1893456000 + 24 * 3600  # P203: from a day old it stops as before
-            assert len(unnamed_commit_problems(r)) == 1, "P203: a day old stops"
-        finally:
-            UNNAMED_NOW = old_now
+        got = found(r)  # PS22: dated 2030 or a day old, it only warns
+        assert len(got) == 1 and got[0].startswith("warning: ") and sha[:7] in got[0], got
         (r / ".handoff" / "t1").mkdir(parents=True)
         (r / ".handoff" / "t1" / "result-P1.md").write_text(f"COMMIT: {sha[:7]}\n", encoding="utf-8")
         subprocess.run(git + ["add", ".handoff"], check=True)
@@ -1157,8 +1119,14 @@ def commit_problems(r: Path) -> list:
         _ONCE = None
 
 
+def found(r: Path) -> list:
+    """The selftests' view of one check: the stops, then the `warning:` lines (PS22)."""
+    return commit_problems(r) + WARNINGS
+
+
 def staged_problems(r: Path) -> list:
-    """Problems in the staged change of a records commit: names outside .handoff/, blocked names, secret shapes."""
+    """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes, and
+    a FIX with no passing RE-TEST. Every other rule goes to WARNINGS, which are printed and stop nothing."""
     git = ["git", "-C", str(r)]
     names = subprocess.run(git + ["diff", "--cached", "--name-only"], capture_output=True, text=True).stdout.splitlines()
     out = []
@@ -1171,29 +1139,13 @@ def staged_problems(r: Path) -> list:
     for fname, line in added_by_file(diff):
         if shaped_secret(line, fname, r):
             out.append(f"secret shape in {fname}")  # the value itself is never printed
-        else:
-            m = GATEWAY_NONE.match(line[1:])
-            if m and not m.group(1).lower().startswith(GATEWAY_REASONS):
-                out.append(f"GATEWAY reason not allowed in {fname}: {m.group(1)[:60] or '(none)'}")
-            elif m and m.group(1).lower().startswith("not delegable") and not STAYS_HERE.search(m.group(1)):
-                out.append(f"GATEWAY 'not delegable' names nothing that stays here in {fname}: {m.group(1)[:60]}")
-            elif m and m.group(1).lower().startswith("failed"):
-                out += [f"GATEWAY failed line in {fname}: {p}" for p in ledger_problems(line[1:], ledger_ids(r))]
-            # Owner, 2026-12-01 (P63, audit-P58 W1): each part done here names a launch id or an allowed reason.
-            # A `none:` line with an allowed reason covers every part on it (qa-P63 B1).
-            if line[1:].lstrip().upper().startswith("GATEWAY:") and not (m and m.group(1).lower().startswith(GATEWAY_REASONS)):
-                out += [f"GATEWAY part done here without a launch id or an allowed reason in {fname}: {c.strip()[:60]}"
-                        for c in top_clauses(line[1:]) if HERE_PART.search(c) and not HERE_REASON.search(c)]
-    out += layout_problems(r, names)
-    out += record_problems(r, [n for n in names if n])
-    out += red_problems(r, names)
-    out += left_out_problems(r)
-    out += audit_brief_problems(r, [n for n in names if n])
-    out += browser_check_problems(r, [n for n in names if n])
-    out += board_open_problems(r, diff)
-    out += checkpoint_next_problems(diff)
-    out += screenshot_problems(diff)
-    out += unnamed_commit_problems(r)
+    names = [n for n in names if n]
+    stops, soft = record_problems(r, names)
+    soft += layout_problems(r, names) + red_problems(r, names) + left_out_problems(r) + audit_brief_problems(r, names)
+    soft += browser_check_problems(r, names) + board_open_problems(r, diff) + checkpoint_next_problems(diff)
+    soft += screenshot_problems(diff) + unnamed_commit_problems(r)
+    WARNINGS.extend(f"warning: {x}" for x in sorted(set(soft)))
+    out += stops
     return sorted(set(out))
 
 
@@ -1203,7 +1155,7 @@ CHECKPOINT_NEXT = re.compile(r"records commit(?! [0-9a-f]{7,40}\b)[^;.\n]*\bnext
 
 
 def checkpoint_next_problems(diff: str) -> list:
-    """P140: a staged checkpoint line that says records commit ... next is refused (owner, 2026-12-09, P140 answer)."""
+    """P140: a staged checkpoint line that says records commit ... next (owner, 2026-12-09, P140 answer) warns (PS22)."""
     removed, name = set(), ""  # P140: a line removed and added again in the same file is old, not new
     for x in diff.split("\n"):
         if x.startswith("diff --git "):
@@ -1270,7 +1222,7 @@ def layout_problems(r: Path, names: list) -> list:
 
 
 def board_open_problems(r: Path, diff: str) -> list:
-    """P139: a records commit is refused while a task-board row still shows an item open; it is checked when the
+    """P139: a records commit warns while a task-board row still shows an item open; it is checked when the
     commit adds a QA, result or audit file and the turn folder's tasks.md row naming that piece uses one of these
     phrases only (P139)."""
     out = []
@@ -1312,7 +1264,7 @@ def board_open_problems(r: Path, diff: str) -> list:
 
 
 def browser_check_problems(r: Path, names: list) -> list:
-    """A records commit is refused when a QA record in it cites the turn folder's browser-check file and that file
+    """A records commit warns when a QA record in it cites the turn folder's browser-check file and that file
     has uncommitted changes the commit leaves out (owner, 2026-12-03); a cited file name containing "browser" is the
     browser-check file (P91)."""
     git, out = ["git", "-C", str(r)], []
@@ -1331,33 +1283,6 @@ def browser_check_problems(r: Path, names: list) -> list:
             unstaged = subprocess.run(git + ["diff", "--quiet", "--", f], capture_output=True).returncode != 0
             if not tracked or unstaged:
                 out.append(f"{n} cites {f}, which has uncommitted changes left out of this commit; stage it too")
-    return out
-
-
-LEDGER_ID = re.compile(r"\b\d{8}-\d{6}-[0-9a-f]{4}\b")
-
-
-def ledger_ids(r: Path) -> set:
-    ids = set()
-    try:
-        for line in (r / ".handoff" / "gateway" / "ledger.jsonl").read_text(encoding="utf-8").splitlines():
-            ids.update(LEDGER_ID.findall(line[:40]))
-    except OSError:
-        pass
-    return ids
-
-
-def ledger_problems(line: str, known: set) -> list:
-    """A `GATEWAY: none: failed` line cites its ledger ids and the real try count (owner, 2026-11-27)."""
-    ids = sorted(set(LEDGER_ID.findall(line)))
-    out = [f"ledger id not found: {i}" for i in ids if i not in known]
-    if not ids:
-        out.append("no ledger id")
-    n = re.search(r"\b(\d+)\s+(?:try|tries)\b", line)
-    if not n:
-        out.append("no try count")
-    elif ids and int(n.group(1)) != len(ids):
-        out.append(f"try count {n.group(1)} but {len(ids)} ledger ids")
     return out
 
 
@@ -1429,107 +1354,8 @@ def files_problems(r: Path, result: str, name: str) -> list:
     return out
 
 
-PROSE_FILE = re.compile(r"(^|/)((agents|sessions|commands|templates)/[^/]+|SKILL|CLAUDE)\.md$")
-# Only a reason that starts with the value counts: "(secrets)", "(a secret value)", "(personal data)" (audit W2 T1).
-VALUE_REASON = re.compile(r"not delegable\s*\(\s*(?:an?\s+|the\s+)?(?:secrets?|personal)\b(?!-)", re.I)
-
-
-def prose_problems(r: Path, text: str, name: str) -> list:
-    """`not delegable` is refused when the result's commits add rule or brief prose (owner, 2026-11-30)."""
-    gw = field(text, "GATEWAY")
-    if not re.match(r"none\b:?\s*not delegable", gw, re.I) or VALUE_REASON.search(gw):
-        return []
-    for sha in dict.fromkeys(re.findall(r"\b[0-9a-f]{7,40}\b", field(text, "COMMIT"))):
-        repo = commit_repo(r, sha)
-        if repo is None:
-            continue
-        for line in shown(repo, sha, "--numstat", "--format=").splitlines():
-            added, _, path = (line.split("\t") + ["", ""])[:3]
-            if added.isdigit() and int(added) and PROSE_FILE.search(path):
-                return [f"GATEWAY 'not delegable' in {name} but {sha} adds rule or brief text ({path}): send "
-                        f"the draft to the gateway and cite the launch id, or give a real reason"]
-    return []
-
-# Rule and roster files whose added text the GATEWAY line must name (owner, 2026-11-30, audit-P50 W1).
-RULE_FILE = re.compile(r"(^|/)((agents|sessions|commands|templates)/[^/]+|SKILL|CLAUDE|ROSTER)\.md$")
-
-
-def unnamed_problems(r: Path, text: str, name: str) -> list:
-    """The GATEWAY line names each rule or roster file the result's commits add text to (owner, audit-P50 W1)."""
-    gw = field(text, "GATEWAY")
-    # Owner, 2026-12-01 (audit-P58 T1): only a line that starts with the secrets or personal reason skips the check.
-    if re.match(r"none\b:?\s*" + VALUE_REASON.pattern, gw, re.I):
-        return []
-    low, touched = gw.lower(), {}
-    for sha in dict.fromkeys(re.findall(r"\b[0-9a-f]{7,40}\b", field(text, "COMMIT"))):
-        repo = commit_repo(r, sha)
-        if repo is None:
-            continue
-        for line in shown(repo, sha, "--numstat", "--format=").splitlines():
-            added, _, path = (line.split("\t") + ["", ""])[:3]
-            if added.isdigit() and int(added) and RULE_FILE.search(path):
-                touched.setdefault(path, sha)
-    paths = [p.lower() for p in touched]
-    out = []
-    for path, sha in touched.items():
-        p = path.lower()
-        parts = p.split("/")
-        # A shorter suffix names the file only when no other touched file shares it (QA P58 B2).
-        short = ["/".join(parts[i:]) for i in range(1, len(parts))]
-        if not (names_file(low, p, True) or any(
-                names_file(low, s, False) for s in short
-                if not any(o != p and (o == s or o.endswith("/" + s)) for o in paths))):
-            out.append(f"GATEWAY line in {name} does not name {path} ({sha} adds text to it): "
-                       f"name the file with its launch id or its reason")
-    return out
-
-
-PATH_TAIL = re.compile(r"[\w./-]*$")
-NEGATED_NAME = re.compile(r"\b(?:not|no|without|except|never)\s+(?:the\s+|a\s+)?$")
-
-
-def names_file(low: str, ref: str, strict: bool) -> bool:
-    """`ref` stands in `low` as its own token, not right after a negation (QA P58 B1)."""
-    before = r"(?<![\w./-])" if strict else r"(?<![\w.-])"
-    # The negation may stand before a longer path that ends in `ref` ("not agents/qa.md" for "qa.md").
-    return any(not NEGATED_NAME.search(re.sub(PATH_TAIL, "", low[:m.start()]))
-               for m in re.finditer(before + re.escape(ref) + r"(?![\w-]|\.\w)", low))
-
-
-# A stated reason must not start by negating; shared by the `late:` and `not applicable:` exemptions (QA W4, W5).
+# A stated reason must not start by negating: the `not applicable:` and `none:` exemptions (QA W4, W5).
 REAL_REASON = r"(?!(?:none|no|not|nothing|without|never|nobody|nope|nil|n/?a)\b|-)\S"
-
-
-def late_problems(r: Path, text: str, name: str) -> list:
-    """A gateway launch made after the last commit that adds rule or brief text is refused, unless the GATEWAY
-    line gives `late: <why>` (owner, 2026-11-30, audit-P48 W1)."""
-    gw = field(text, "GATEWAY")
-    last = None  # (author time, sha, path) of the latest prose-adding commit
-    for sha in dict.fromkeys(re.findall(r"\b[0-9a-f]{7,40}\b", field(text, "COMMIT"))):
-        repo = commit_repo(r, sha)
-        if repo is None:
-            continue
-        paths = [p for a, _, p in ((line.split("\t") + ["", ""])[:3]
-                 for line in shown(repo, sha, "--numstat", "--format=").splitlines())
-                 if a.isdigit() and int(a) and PROSE_FILE.search(p)]
-        when = int(shown(repo, sha, "-s", "--format=%at").strip() or 0)
-        if paths and (last is None or when > last[0]):
-            last = (when, sha, paths[0])
-    if last is None:
-        return []
-    # Owner, 2026-12-01 (P66, audit-P63 W1): `late:` covers only its own clause; naming a later commit is no
-    # exemption (owner, audit-P66 T1: "0 = remove it").
-    for c in top_clauses(gw):
-        # `late:` counts only at the start of a clause or after "," or "(", with a reason that does not negate (QA W4).
-        if re.search(r"(?:^|[;,(])\s*late:\s*" + REAL_REASON, c, re.I):
-            continue
-        for lid in re.findall(r"\b(\d{8}-\d{6})-[0-9a-f]{4}\b", c):
-            at = datetime.datetime.strptime(lid, "%Y%m%d-%H%M%S").timestamp()  # ids are local time
-            if at > last[0]:
-                return [f"GATEWAY launch {lid} in {name} is later than {last[1]}, which adds rule or brief text "
-                        f"({last[2]}): send the draft before the build, or give the reason as `late: <why>` "
-                        f"in the same clause"]
-    return []
 
 
 def quote_norm(s: str) -> str:
@@ -1596,7 +1422,7 @@ def red_values(text: str, head=RED_HEAD) -> list:
 
 def red_problems(r: Path, names: list) -> list:
     """A RED WITHOUT FIX line that names no failing test (owner, 2026-12-08, audit-169 W1) or no commit id
-    (owner, 2026-12-08, audit-170 W1) is refused. A staged QA record checks its result file too: a result
+    (owner, 2026-12-08, audit-170 W1) is warned about. A staged QA record checks its result file too: a result
     committed with the code is never staged here."""
     out = []
     pairs = {m.groups() for n in names for m in [re.match(r"(\.handoff/.+/)(?:result|qa)-([^/]+)\.md$", n)] if m}
@@ -1609,8 +1435,7 @@ def red_problems(r: Path, names: list) -> list:
 
 
 def red_line_problems(r: Path, n: str, text: str) -> list:
-    """The problems of each RED WITHOUT FIX line in one result file's text, for the records commit and the audit
-    brief (P125)."""
+    """The problems of each RED WITHOUT FIX line in one result file's text, for the records commit."""
     out = []
     fix = re.search(r"(?m)^FIX\b", text)
     if text and not fix and not red_values(text):  # owner, 2026-12-12 (P152): every result has one, fix or not
@@ -1668,7 +1493,7 @@ def none_ok(r: Path, text: str, sha: str) -> bool:
 
 
 def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
-    """A bug fix needs proof its test failed without it (owner, 2026-12-12, P149). A result is blocked when a commit
+    """A bug fix needs proof its test failed without it (owner, 2026-12-12, P149). A result gets a warning (PS22) when a commit
     adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
     proof is a RED_PROOF line naming the commit (P178), or a NONE_PROOF line naming it (P182) where none_ok allows it.
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
@@ -1718,7 +1543,7 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
 
 
 def left_out_problems(r: Path) -> list:
-    """Owner, 2026-12-08 (audit-166 W1): stop while the legal notes or a turn's browser-pass.md has uncommitted
+    """Owner, 2026-12-08 (audit-166 W1), a warning since PS22, while the legal notes or a turn's browser-pass.md has uncommitted
     lines that name a commit already made."""
     out = []
     specs = (".handoff/legal/notes.md", ":(glob).handoff/*/browser-pass.md")
@@ -1755,7 +1580,7 @@ SCREENSHOTS_SEEN = re.compile(
 
 
 def screenshot_problems(diff: str) -> list:
-    """Owner, 2026-12-13 (M0314, P173): stop when a browser-pass.md gains lines that name no screenshot looked at."""
+    """Owner, 2026-12-13 (M0314, P173), a warning since PS22, when a browser-pass.md gains lines that name no screenshot looked at."""
     added = {}
     for fname, line in added_by_file(diff):
         if fname.endswith("/browser-pass.md") and line[1:].strip():
@@ -1883,10 +1708,10 @@ def attempt_problems(text: str, before: str, qa: str, old_qa: str, n: str, lines
     return out
 
 
-def record_problems(r: Path, names: list) -> list:
-    """Checks on staged result files (owner, 2026-11-27): FILES vs the commit, MEMORY ids committed,
-    a FIX re-tested by QA, quoted owner answers on record."""
-    out = []
+def record_problems(r: Path, names: list) -> tuple:
+    """Checks on staged result files (owner, 2026-11-27), as (stops, warnings): a FIX not re-tested by QA stops; FILES vs
+    the commit, MEMORY ids committed and quoted owner answers on record warn (PS22)."""
+    stops, out = [], []
     memory = staged_text(r, ".handoff/memory/agent-memory.jsonl")
     for n in names:
         m = re.match(r"(\.handoff/.+/)(result|record)-([^/]+)\.md$", n)
@@ -1897,7 +1722,7 @@ def record_problems(r: Path, names: list) -> list:
         if record and not text:
             continue  # P197: nothing built yet
         parts = sections(staged_text(r, n)) if record else {}
-        # P137: a result file with no commit id is refused; the id is on its COMMIT line or in its first 8 lines.
+        # P137: a result file with no commit id is warned about; the id is on its COMMIT line or in its first 8 lines.
         # A date or a plain number is no id: it needs a letter and a digit, or to be a commit on this machine.
         head = field(text, "COMMIT") + " " + "\n".join(text.splitlines()[:8])
         # P138: `COMMIT: not applicable: <why>` passes for a piece that builds nothing; the reason needs at least 4 characters, no word count is checked
@@ -1905,13 +1730,10 @@ def record_problems(r: Path, names: list) -> list:
         if not na and not any(re.search(r"[a-f]", s) and re.search(r"\d", s) or commit_repo(r, s)
                               for s in re.findall(r"\b[0-9a-f]{7,40}\b", head)):
             out.append(f"no commit id in {n}: add a line COMMIT: <id>, or name the id in its first lines")
-        # P187: a result file with no MODEL line is refused (owner, 2026-12-13).
+        # P187: a result file with no MODEL line (owner, 2026-12-13) warns (PS22).
         if not re.search(r"(?m)^MODEL:[ \t]*\S", text):
             out.append(f"{n} has no MODEL line: add MODEL: <the model that did the work> (<Name> session)")
         out += files_problems(r, text, n)
-        out += prose_problems(r, text, n)
-        out += late_problems(r, text, n)
-        out += unnamed_problems(r, text, n)
         for mid in re.findall(r"\bM\d{3,}\b", field(text, "MEMORY")):
             if f'"id": "{mid}"' not in memory:
                 out.append(f"MEMORY {mid} not in the committed memory file ({n}); stage .handoff/memory/agent-memory.jsonl")
@@ -1936,7 +1758,7 @@ def record_problems(r: Path, names: list) -> list:
                           and any(passes(later) for later in list(fixed)[k + 1:]))
             if not passes(short) and not superseded:
                 where = "its ## QA section" if record else f"qa-{piece}.md"
-                out.append(f"FIX in {n} but {where} has no RE-TEST {short}: PASS")
+                stops.append(f"FIX in {n} but {where} has no RE-TEST {short}: PASS")
         answers = quote_norm(staged_text(r, f"{folder}answers.md") + "\n" + parts.get("Owner words", ""))
         owner = field(text, "OWNER ANSWERS") or field(text, "OWNER")
         for q in owner_quotes(owner):
@@ -1945,14 +1767,14 @@ def record_problems(r: Path, names: list) -> list:
                 out.append(f"owner answer not in {where} ({n}): {q[:50]}")
         out += memory_quote_problems(memory, re.findall(r"\bM\d{3,}\b", field(text, "MEMORY")),
                                      owner_quotes(owner), n, quote_norm)
-    return out
+    return stops, out
 
 
 QUOTED = re.compile(r'"[^"\n]{3,}"|`[^`\n]{3,}`|\u201c[^\u201d\n]{3,}\u201d')
 
 
 def audit_brief_problems(r: Path, names: list) -> list:
-    """L0001 (owner, 2026-12-03): an audit brief's result files are tracked, with GATEWAY, MODEL and a quoted red run."""
+    """L0001 (owner, 2026-12-03): an audit brief's result files are tracked and have a GATEWAY line, else a warning."""
     out = []
     for n in names:
         m = re.match(r"(\.handoff/.+/)(?:brief-audit-([^/]+)|record-([^/]+))\.md$", n)
@@ -1968,7 +1790,7 @@ def audit_brief_problems(r: Path, names: list) -> list:
                 continue
             brief = VERDICT_LINE.split(parts["Audit"])[0]
             own = [f"record-{record}.md"] if parts["Result"] else []
-        # P84: shortened file names in an audit brief are refused (owner, 2026-12-03); the two forms checked, a slash
+        # P84: shortened file names in an audit brief (owner, 2026-12-03) warn (PS22); the two forms checked, a slash
         # list (result-ROW185/186/187) and a dash list (result-ROW185.md, -186), are builder detail (P84)
         short = re.findall(r"\b(?:result|record)-[\w.-]*\d[\w.-]*/[\w./-]*\w", brief)  # slash lists only; a bare result-P80 is fine (P197)
         short += [t.rstrip(".") for t in re.findall(r"(?:result|record)-[\w.-]+\.md(?:,\s*-[\w.]+)+", brief)]
@@ -1979,12 +1801,8 @@ def audit_brief_problems(r: Path, names: list) -> list:
                 out.append(f"audit brief {n} covers {p}, which is untracked or missing; stage it")
                 continue
             text = built_text(r, p)
-            out += [f"{p} has no {k} line (audit brief {n})" for k in ("GATEWAY", "MODEL") if not re.search(rf"(?m)^{k}:", text)]
-            reds = [v for _, v in red_values(text)]
-            if not any(QUOTED.search(v) or NONE_PROOF.match(v)
-                       or re.search(r"not applicable\s*:\s*" + REAL_REASON, v, re.I) for v in reds):
-                out.append(f"{p} has no RED WITHOUT FIX quote of its test failing without the fix (audit brief {n})")
-            out += [f"{x} (audit brief {n})" for x in red_line_problems(r, p, text)]  # P125: every line, not one
+            if not re.search(r"(?m)^GATEWAY:", text):
+                out.append(f"{p} has no GATEWAY line (audit brief {n})")
             out += [f"{p} names {d}, a design brief, proposal or plan git does not track; stage it (audit brief {n})"
                     for d in named_design_files(folder, text) if (r / d).is_file() and not tracked(r, d)]
     return out
@@ -1995,7 +1813,7 @@ DESIGN_FILE = re.compile(r"[\w./-]*\w(?:-brief|-proposal|-plan)\.md|[\w./-]*\bpl
 
 def named_design_files(folder: str, text: str) -> list:
     """L0007 (owner, 2026-12-03): design briefs, proposals and plans a result names; only one on disk but untracked
-    is refused (owner, 2026-12-03, audit-L0007 T1). A bare name is looked up in the brief's folder (builder's choice)."""
+    (owner, 2026-12-03, audit-L0007 T1) warns (PS22). A bare name is looked up in the brief's folder (builder's choice)."""
     names = {m.removeprefix("./") for m in DESIGN_FILE.findall(text)}
     return sorted(n if "/" in n else folder + n for n in names if not n.rsplit("/", 1)[-1].startswith("brief-audit-"))
 
@@ -2159,38 +1977,11 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
         return True
     return bool(KEY_FORMAT.search(line)) or any(v in line for v in settings_values(str(repo)))
 
-# The allowed reasons for skipping the gateway (SKILL.md "Delegation first", Record line).
-GATEWAY_NONE = re.compile(r"\s*GATEWAY:\s*none\b:?\s*(.*)$", re.I)
-GATEWAY_REASONS = ("not delegable", "gateway refused", "gateway unreachable", "failed twice")
-HERE_PART = re.compile(r"\b(?:drafted|written|done|made|kept)\s+here\b", re.I)
-def top_clauses(s: str) -> list:
-    """`s` split on the ";" outside parentheses (qa-P63 B1)."""
-    d, parts, cur = 0, [], ""
-    for c in s:
-        if c == ";" and d == 0:
-            parts.append(cur)
-            cur = ""
-            continue
-        d = d + 1 if c == "(" else max(0, d - 1) if c == ")" else d
-        cur += c
-    return parts + [cur]
-
-
-HERE_REASON = re.compile(r"\b\d{8}-\d{6}-[0-9a-f]{4}\b|not delegable|refused|unreachable|failed twice|rate.?limit|\bslip:", re.I)  # slip: owner, 2026-12-01 (P64)
-# What stays here (SKILL.md "Delegation first"); drafts around a run (test lists, write-ups) are delegable.
-STAYS_HERE = re.compile(r"\b(auth\w*|permission\w*|payment\w*|database\w*|migration\w*|secret\w*|personal|"
-                        r"owner questions?|questions? (to|for) the owner|approvals?|push\w*|deploy\w*|re-?run only|"
-                        r"running (commands?|tests?|commands or tests)|run (the )?(commands?|tests?)|"
-                        r"(reading|writing|reading or writing) files?|browsers?)\b", re.I)
-
-
-# Owner, 2026-12-09: a reason-line stop and a title-left-a-piece-out stop are fixed and committed without asking.
-SELF_FIX = ("GATEWAY reason ", "GATEWAY 'not delegable'", "GATEWAY part done here", "records commit carries ")
-
 
 def stop_line(probs: list) -> str:
-    if all(p.startswith(SELF_FIX) for p in probs):
-        return "STOP: do not commit yet; fix what is listed and run it again (no need to ask the owner)"
+    """Only a leak goes to the owner; a FIX waits for QA's passing RE-TEST (PS22)."""
+    if all(p.startswith("FIX in ") for p in probs):
+        return "STOP: do not commit yet; a FIX needs its passing RE-TEST first (no need to ask the owner)"
     return "STOP: do not commit; tell the owner"
 
 
@@ -2227,78 +2018,41 @@ def rec_check_commit(a) -> None:
     print("staged records ok")
 
 
-def slip_counts(h: Path) -> dict:
-    """Owner, 2026-12-01 (P67, audit-P64 W1): `slip:` clauses on GATEWAY lines, as {source: {date: count}}.
-    Source: the "(<Name> session)" on the MODEL line, else the turn folder; date: the first launch id's day."""
-    out = {}
-    for f in sorted(h.glob("*/*.md")):
-        if f.parent.name in SKIP_DIRS | {"checkpoints"}:
-            continue
-        text = f.read_text(encoding="utf-8", errors="replace")
-        # P190: a combined record has its own MODEL and GATEWAY lines in its QA and AUDIT sections
-        for part in (SECTION_HEAD.split(text)[::2] if f.name.startswith("record-")
-                     else re.split(rf"(?m)^(?={SECTION_QA}|{SECTION_AUDIT})", text)):
-            g = field(part, "GATEWAY")
-            n = sum(1 for c in top_clauses(g) if re.search(r"\bslip:", c, re.I))
-            if not n:
-                continue
-            m = re.search(r"\(([^()]*?)\s+session\)", field(part, "MODEL"), re.I)
-            src = m.group(1).strip() if m and m.group(1).strip().lower() not in ("", "this") else f.parent.name  # qa-P67 B1
-            d = re.search(r"\b(\d{4})(\d\d)(\d\d)-\d{6}-[0-9a-f]{4}\b", g)
-            day = "-".join(d.groups()) if d else record_day(h, f)  # audit-P67 T2: no launch id, the record's own day
-            out.setdefault(src, {})
-            out[src][day] = out[src].get(day, 0) + n
-    return out
-
-
-def record_day(h: Path, f: Path) -> str:
-    """The day `f` was first committed in the repo holding `h`, else the day it was last modified."""
-    added = run_git(h.parent, "log", "--follow", "--diff-filter=A", "--format=%as", "--",  # --follow: qa-P67 B2
-                    str(f.relative_to(h.parent)), check=False)
-    days = [l for l in added.splitlines() if l.strip()]
-    return days[-1] if days else datetime.date.fromtimestamp(f.stat().st_mtime).isoformat()
-
-
-def rec_slips(_a) -> None:
-    counts = slip_counts(handoff())
-    for src, days in sorted(counts.items(), key=lambda x: (-sum(x[1].values()), x[0])):
-        print(f"{src}: {sum(days.values())} ({', '.join(f'{d}: {n}' for d, n in sorted(days.items()))})")
-    if not counts:
-        print("no slip: clauses recorded")
-
-
-def slips_selftest() -> None:
+def lean_selftest() -> None:
+    """PS22, through the real command: a paperwork slip is printed and committed; a leak or an untested fix is not."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        h = Path(tmp)
-        for d in ("t1", "t2", "gateway"):
-            (h / d).mkdir()
-        (h / "t1" / "result-A.md").write_text(
-            "MODEL: x (Developer session)\nGATEWAY: 20261201-101010-abcd code pass; the test written here, slip: "
-            "forgot; the doc written here, slip: forgot (it was late; not sent)\n", encoding="utf-8")
-        (h / "t1" / "result-B.md").write_text("MODEL: x (this session)\nGATEWAY: none: slip: y\nRULE: slip: z\n", encoding="utf-8")
-        (h / "t2" / "result-C.md").write_text("GATEWAY: 20261130-090000-0a0a copy pass\n", encoding="utf-8")
-        (h / "t2" / "result-D.md").write_text("MODEL: z ( session)\nGATEWAY: slip: x\n", encoding="utf-8")  # qa-P67 B1
-        (h / "gateway" / "x.md").write_text("GATEWAY: slip: not a record\n", encoding="utf-8")
-        got = slip_counts(h)
-        today = datetime.date.today().isoformat()  # not a git repo: the file's modified day (audit-P67 T2)
-        assert got == {"Developer": {"2026-12-01": 2}, "t1": {today: 1}, "t2": {today: 1}}, got
-        (h / "t2" / "result-E.md").write_text(
-            "MODEL: a (Developer session)\nGATEWAY: 20261201-101010-abcd code pass\n\n## QA\nQA: PASS\n"
-            "MODEL: b (QA Engineer session)\nGATEWAY: 20261202-101010-abcd code pass, slip: b\n", encoding="utf-8")
-        got = slip_counts(h)
-        assert got.get("QA Engineer") == {"2026-12-02": 1}, ("P190: the QA section of a combined record", got)
-        # qa-P67 B2: a renamed record keeps the day it was first committed.
-        import os as _os
+        r = Path(tmp)
         git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
-        old = {**_os.environ, "GIT_AUTHOR_DATE": "2026-11-20T10:00:00", "GIT_COMMITTER_DATE": "2026-11-20T10:00:00"}
         subprocess.run(git + ["init", "-q"], check=True)
-        subprocess.run(git + ["add", "-A"], check=True)
-        subprocess.run(git + ["commit", "-qm", "a"], check=True, env=old)
-        subprocess.run(git + ["mv", "t1/result-B.md", "t1/result-B2.md"], check=True)
-        subprocess.run(git + ["commit", "-qm", "b"], check=True)
-        # record_day looks in the repo holding the records folder's parent: tmp, as for a folder tmp/x
-        assert record_day(h / "x", h / "t1" / "result-B2.md") == "2026-11-20", record_day(h / "x", h / "t1" / "result-B2.md")
+        t = r / ".handoff" / "t1"
+        t.mkdir(parents=True)
+        (t / "answers.md").write_text("- (x, P7): yes\n", encoding="utf-8")
+        subprocess.run(git + ["add", "-f", ".handoff"], check=True)
+        subprocess.run(git + ["commit", "-qm", "start"], check=True)
+
+        def commit(*names: str) -> tuple:
+            head = run_git(r, "rev-parse", "HEAD")
+            p = subprocess.run([sys.executable, __file__, "git", "records-commit", *names, "-m", "Team records: P1"], cwd=r,
+                               capture_output=True, text=True)
+            made = run_git(r, "rev-parse", "HEAD") != head
+            subprocess.run(git + ["reset", "-q"], check=True)
+            return p.returncode, made, p.stdout + p.stderr
+
+        # no MODEL, GATEWAY, FILES or RED line, and a title that leaves out P8
+        (t / "answers.md").write_text("- (x, P7): yes\n- (x, P8): yes\n", encoding="utf-8")
+        (t / "result-P1.md").write_text("COMMIT: not applicable: nothing built.\n", encoding="utf-8")
+        (t / "brief-audit-P1.md").write_text("Audit P1.\n", encoding="utf-8")
+        code, made, said = commit(".handoff/t1")
+        assert (code, made) == (0, True), f"a paperwork slip stopped the commit: exit {code}, {said.splitlines()[-1]}"
+        for want in ("has no MODEL line", "has no GATEWAY line", "no RED WITHOUT FIX line", "carries P8 lines"):
+            assert any(x.startswith("warning: ") and want in x for x in said.splitlines()), (want, said)
+        (r / "out.txt").write_text("x\n", encoding="utf-8")
+        code, made, said = commit("out.txt")
+        assert (code, made) == (5, False) and "tell the owner" in said, said
+        (t / "result-P1.md").write_text("COMMIT: 1a2b3c4\nFIX: B1.\n", encoding="utf-8")
+        code, made, said = commit(".handoff/t1/result-P1.md")
+        assert (code, made) == (5, False) and "has no RE-TEST 1a2b3c4: PASS" in said and "no need to ask" in said, said
 
 
 def rec_git_selftest() -> None:
@@ -2319,44 +2073,19 @@ def rec_git_selftest() -> None:
         assert commit_problems(r) == []
         (r / ".handoff" / "gateway" / "maps").mkdir(parents=True)
         (r / ".handoff" / "gateway" / "maps" / "m.json").write_text("{}\n", encoding="utf-8")
+        kept = (".private/x.md", ".env", ".env.local", "t/settings.local.json")  # PS22: each kind still stops
+        for f in kept:
+            (r / ".handoff" / f).parent.mkdir(exist_ok=True)
+            (r / ".handoff" / f).write_text("x\n", encoding="utf-8")
         (r / "out.txt").write_text("x\n", encoding="utf-8")
         (r / ".handoff" / "b.md").write_text("api_key = zqvalsecret123\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff", "out.txt"], check=True)
         probs = commit_problems(r)
         assert "blocked name: .handoff/gateway/maps/m.json" in probs, probs
+        assert all(f"blocked name: .handoff/{f}" in probs for f in kept), probs
         assert "outside .handoff/: out.txt" in probs, probs
         assert "secret shape in .handoff/b.md" in probs, probs
         assert not any("zqvalsecret" in x for x in probs)
-        (r / ".handoff" / "gateway").mkdir(exist_ok=True)
-        (r / ".handoff" / "gateway" / "ledger.jsonl").write_text(
-            '{"id": "20261125-090740-e100"}\n{"id": "20261125-090741-e101"}\n', encoding="utf-8")
-        (r / ".handoff" / "c.md").write_text(
-            "GATEWAY: none: not delegable (database migration)\n"
-            "GATEWAY: none: failed twice (2 tries: 20261125-090740-e100, 20261125-090741-e101)\n"
-            "GATEWAY: none: gateway unreachable (worker)\nGATEWAY: 2026-ab12 copy pass\n", encoding="utf-8")
-        (r / ".handoff" / "d.md").write_text("GATEWAY: none: small change, nothing to draft\n", encoding="utf-8")
-        (r / ".handoff" / "e.md").write_text("GATEWAY: none\n", encoding="utf-8")
-        (r / ".handoff" / "e2.md").write_text("GATEWAY: none: not delegable (writing a test list)\n", encoding="utf-8")
-        (r / ".handoff" / "e3.md").write_text(
-            "GATEWAY: 20261125-090740-e100 code pass; the SKILL.md line was drafted here, a slip\n"
-            "GATEWAY: 20261125-090740-e100 code pass; the docs line written here (20261125-090741-e101 rate-limited)\n"
-            "GATEWAY: the auth check kept here (not delegable: auth)\n"
-            "GATEWAY: 20261125-090740-e100 code pass; the test written here, slip: it restates the guard\n"
-            "GATEWAY: none: failed twice (2 tries: 20261125-090740-e100, 20261125-090741-e101); the text was written here\n"
-            "GATEWAY: 20261125-090740-e100 code fail (wrong shape; the plain version written here was used)\n",
-            encoding="utf-8")
-        subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        probs = commit_problems(r)
-        assert not any("c.md" in x for x in probs), probs
-        assert any("e2.md" in x and "names nothing that stays here" in x for x in probs), probs
-        assert "GATEWAY reason not allowed in .handoff/d.md: small change, nothing to draft" in probs, probs
-        assert "GATEWAY reason not allowed in .handoff/e.md: (none)" in probs, probs
-        assert "no need to ask" in stop_line(["GATEWAY reason not allowed in x: y"]), "reason line fixes itself"
-        assert stop_line(["GATEWAY reason not allowed in x: y", "secret shape in z"]).endswith("tell the owner")
-        here = [x for x in probs if "e3.md" in x]
-        assert top_clauses("a (b; c); d)") == ["a (b; c)", " d)"], "qa-P63 B1: split outside parentheses only"
-        assert here == ["GATEWAY part done here without a launch id or an allowed reason in .handoff/e3.md: "
-                        "the SKILL.md line was drafted here, a slip"], ("P63", here)
         sha = "330e1a47f7908561464c89a7ca89f29670d2ba92"
         (r / ".handoff" / "f.md").write_text(f"- `git push`: ls-remote: {sha}\n", encoding="utf-8")
         (r / ".handoff" / "g.md").write_text(f"note {sha}\n", encoding="utf-8")
@@ -2373,9 +2102,9 @@ def rec_git_selftest() -> None:
         probs = commit_problems(r)
         assert "secret shape in .handoff/i.md" not in probs, ("P116", probs)
         assert "secret shape in .handoff/j.md" in probs, ("P116: a typed fallback still counts", probs)
-        # Owner, 2026-11-27: FILES vs commit, MEMORY committed, FIX re-tested, owner quotes on record, ledger ids.
+        # Owner, 2026-11-27: FILES vs commit, MEMORY committed, FIX re-tested, owner quotes on record.
         subprocess.run(git + ["reset", "-q"], check=True)
-        for f in ("b.md", "c.md", "d.md", "e.md", "e2.md", "e3.md", "f.md", "g.md", "h.md"):
+        for f in ("b.md", "f.md", "g.md", "h.md"):
             (r / ".handoff" / f).unlink()
         (r / "x").mkdir()
         (r / "x" / "a.py").write_text("a\n", encoding="utf-8")
@@ -2392,26 +2121,22 @@ def rec_git_selftest() -> None:
         (t / "result-P1.md").write_text(
             f"MEMORY: M0001, M0002.\nCOMMIT: team {sha}, local.\nFILES: x/a.py (the fix; also see z/zz.py), x/b.py.\n"
             'OWNER ANSWERS: "Keep the panel on the left."; "Use red."\nFIX: B1 fixed.\n', encoding="utf-8")
-        (t / "note.md").write_text("GATEWAY: none: failed twice (2 tries, 20261125-090740-e100)\n"
-                                   "GATEWAY: none: failed twice (1 try, 20261125-090740-e100)\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        probs = commit_problems(r)
+        probs = found(r)
         n = ".handoff/t1/result-P1.md"
         assert not any("no commit id" in x for x in probs), probs  # P137: a COMMIT line with an id passes
-        assert f"FILES misses x/y.md (in {sha}) in {n}" in probs, probs
-        assert f"FILES names x/b.py, not in {sha}, in {n}" in probs, probs
+        assert f"warning: FILES misses x/y.md (in {sha}) in {n}" in probs, probs
+        assert f"warning: FILES names x/b.py, not in {sha}, in {n}" in probs, probs
         assert not any("zz.py" in x or "x/a.py" in x for x in probs), "parenthesised names and matches pass"
         assert any("MEMORY M0002" in x for x in probs) and not any("MEMORY M0001" in x for x in probs), probs
         assert f"FIX in {n} but qa-P1.md has no RE-TEST {sha[:7]}: PASS" in probs, probs
         assert any("owner answer not in answers.md" in x and "Use red." in x for x in probs), probs
         assert not any("Keep the panel" in x for x in probs), probs
-        assert any("try count 2 but 1 ledger ids" in x for x in probs), probs
-        assert sum("GATEWAY failed line" in x for x in probs) == 1, probs
         mem = r / ".handoff" / "memory" / "agent-memory.jsonl"
         mem.write_text('{"id": "M0001", "kind": "setup-change", "text": "owner: \\"Keep the panel on the left.\\""}\n',
                        encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        probs = commit_problems(r)  # audit-P49 W1: each owner line is quoted in a setup-change entry
+        probs = found(r)  # audit-P49 W1: each owner line is quoted in a setup-change entry
         assert any("not quoted in a setup-change memory entry" in x and "Use red." in x for x in probs), probs
         assert not any("not quoted" in x and "Keep the panel" in x for x in probs), probs
         mem.write_text('{"id": "M0001", "text": "x"}\n', encoding="utf-8")
@@ -2421,20 +2146,20 @@ def rec_git_selftest() -> None:
         assert any("RE-TEST" in x for x in commit_problems(r)), "a FAIL re-test is not done (audit W T3)"
         (t / "qa-P1.md").write_text(f"QA: FAIL B1\n## RE-TEST {sha}\nRE-TEST {sha}: PASS\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        assert not any("RE-TEST" in x for x in commit_problems(r))
-        # P91: a QA record citing an uncommitted browser-check file is refused until that file is staged too
+        assert not any("RE-TEST" in x for x in found(r))
+        # P91: a QA record citing an uncommitted browser-check file warns until that file is staged too
         (t / "qa-P1.md").write_text(f"QA: FAIL B1\nSee browser-pass.md lines 3-9.\nRE-TEST {sha}: PASS\n", encoding="utf-8")
         (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff/t1/qa-P1.md"], check=True)
         bp = "qa-P1.md cites .handoff/t1/browser-pass.md, which has uncommitted changes"
-        assert any(bp in x for x in commit_problems(r)), "untracked browser-check file"
+        assert any(bp in x for x in found(r)), "untracked browser-check file"
         subprocess.run(git + ["add", "-f", ".handoff/t1/browser-pass.md"], check=True)
-        assert not any(bp in x for x in commit_problems(r)), "staged browser-check file passes"
+        assert not any(bp in x for x in found(r)), "staged browser-check file passes"
         (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\nmore\n", encoding="utf-8")
-        assert any(bp in x for x in commit_problems(r)), "unstaged edits to the browser-check file"
+        assert any(bp in x for x in found(r)), "unstaged edits to the browser-check file"
         subprocess.run(git + ["add", "-f", ".handoff/t1/browser-pass.md"], check=True)
-        assert not any("browser" in x for x in commit_problems(r))
-        # P137: a result file with no commit id is refused; the id in the first lines is enough.
+        assert not any("browser" in x for x in found(r))
+        # P137: a result file with no commit id is warned about; the id in the first lines is enough.
         keep137 = (t / "result-P1.md").read_text(encoding="utf-8")
         for body, refused in (("MODEL: x\nGATEWAY: none: y\n", True), ("COMMIT: none, nothing built.\n", True),
                               ("COMMIT: none, 20261209.\n", True), ("# Result 20261209 piece\nMODEL: x\n", True),
@@ -2444,18 +2169,18 @@ def rec_git_selftest() -> None:
                               (f"MODEL: x\nBuilt in team {sha}.\n", False)):
             (t / "result-P1.md").write_text(body, encoding="utf-8")
             subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-            got = [x for x in commit_problems(r) if "no commit id in" in x]
+            got = [x for x in found(r) if "no commit id in" in x]
             assert bool(got) == refused, (body, got)
-        # P187: a result file with no MODEL line is refused.
+        # P187: a result file with no MODEL line warns.
         na = "COMMIT: not applicable: no code change needed.\n"
         for body, refused in ((na, True), (na + "MODEL:\nGATEWAY: y\n", True), (na + "MODEL: x (QA session)\n", False)):
             (t / "result-P1.md").write_text(body, encoding="utf-8")
             subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-            got = [x for x in commit_problems(r) if "result-P1.md has no MODEL line" in x and "audit brief" not in x]
+            got = [x for x in found(r) if "result-P1.md has no MODEL line" in x and "audit brief" not in x]
             assert bool(got) == refused, ("P187", body, got)
         (t / "result-P1.md").write_text(keep137, encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        # P140: a staged checkpoint line "records commit ... next" is refused; a sha or a semicolon before next passes.
+        # P140: a staged checkpoint line "records commit ... next" warns; a sha or a semicolon before next passes.
         cp = r / ".handoff" / "checkpoints"
         cp.mkdir(parents=True, exist_ok=True)
         for line, refused in (("audit done, records commit next.", True), ("Re-test passed, then records commit, audit next", True),
@@ -2464,7 +2189,7 @@ def rec_git_selftest() -> None:
                               ("records commit decaffeinated, audit next", True)):
             (cp / "optimization.md").write_text(f"2026-12-09: {line}\n", encoding="utf-8")
             subprocess.run(git + ["add", "-f", ".handoff/checkpoints/optimization.md"], check=True)
-            got = [x for x in commit_problems(r) if "records commit ... next" in x]
+            got = [x for x in found(r) if "records commit ... next" in x]
             assert bool(got) == refused, (line, got)
             subprocess.run(git + ["rm", "-qf", "--cached", ".handoff/checkpoints/optimization.md"], check=True)
             (cp / "optimization.md").unlink()
@@ -2476,10 +2201,10 @@ def rec_git_selftest() -> None:
         with open(cp / "optimization.md", "a", encoding="utf-8") as fh:
             fh.write("\nunrelated\n")
         subprocess.run(git + ["add", cpf], check=True)
-        assert not any("records commit ... next" in x for x in commit_problems(r)), "an old line is not refused"
+        assert not any("records commit ... next" in x for x in found(r)), "an old line is not refused"
         subprocess.run(git + ["rm", "-qf", cpf], check=True)
         subprocess.run(git + ["commit", "-qm", "cp-rm", "-o", cpf], check=True)
-        # P139: adding a QA or result file is refused while the board row still shows it open.
+        # P139: adding a QA or result file warns while the board row still shows it open.
         board = t / "tasks.md"
         for row, fname, refused in (("| 7 | piece P7 | QA open |", "qa-P7.md", True),
                                     ("| 7 | piece P7 | QA PASS (qa-P7.md) |", "qa-P7.md", False),
@@ -2497,7 +2222,7 @@ def rec_git_selftest() -> None:
             board.write_text("# board\n" + row + "\n", encoding="utf-8")
             (t / fname).write_text(f"COMMIT: team {sha}.\n", encoding="utf-8")
             subprocess.run(git + ["add", "-f", ".handoff/t1/tasks.md", f".handoff/t1/{fname}"], check=True)
-            got = [x for x in commit_problems(r) if "still shows it open" in x]
+            got = [x for x in found(r) if "still shows it open" in x]
             assert bool(got) == refused, (row, fname, got)
             subprocess.run(git + ["rm", "-qf", "--cached", ".handoff/t1/tasks.md", f".handoff/t1/{fname}"], check=True)
             board.unlink()
@@ -2512,7 +2237,7 @@ def rec_git_selftest() -> None:
                                  ("AUDIT\nVERDICT: PASS\n", True)):
             res.write_text(f"COMMIT: team {sha}.\n{section}", encoding="utf-8")
             subprocess.run(board_add, check=True)
-            got = [x for x in commit_problems(r) if "still shows it open" in x]
+            got = [x for x in found(r) if "still shows it open" in x]
             assert bool(got) == refused, ("P190 combined record", section, got)
         subprocess.run(git + ["rm", "-qf", ".handoff/t1/result-P8.md"], check=True)
         subprocess.run(git + ["commit", "-qm", "p8-rm", "-o", ".handoff/t1/result-P8.md"], check=True)
@@ -2525,10 +2250,10 @@ def rec_git_selftest() -> None:
         sha2 = subprocess.run(git + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
         (t / "result-P1.md").write_text(f"COMMIT: team {sha} (fix {sha2}).\nFILES: x/a.py, x/y.md.\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        probs = commit_problems(r)
-        assert f"FILES misses x/c.py (in {sha2}) in {n}" in probs and not any("x/y.md" in x for x in probs), probs
+        probs = found(r)
+        assert f"warning: FILES misses x/c.py (in {sha2}) in {n}" in probs and not any("x/y.md" in x for x in probs), probs
         (t / "result-P1.md").write_text(f"COMMIT: team {sha} (fix {sha2}).\nFILES: x/a.py, x/y.md, x/c.py.\nFIX: B1.\n", encoding="utf-8")
-        (t / "qa-P1.md").unlink()  # QA W B3: a FIX with no QA record at all is refused too
+        (t / "qa-P1.md").unlink()  # QA W B3: a FIX with no QA record at all stops too
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
         assert any(f"has no RE-TEST {sha[:7]}" in x for x in commit_problems(r))
         # Owner, 2026-11-30 (audit-W4 W1): with a FIX line, each RED WITHOUT FIX line names its commit.
@@ -2540,11 +2265,11 @@ def rec_git_selftest() -> None:
             (t / "result-P1.md").write_text(f"COMMIT: team {sha} (fix {sha2}).\nFILES: x/a.py, x/y.md, x/c.py.\nFIX: B1.\n"
                                             f"RED WITHOUT FIX (B1): {red}\n", encoding="utf-8")
             subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-            hit = [x for x in commit_problems(r) if "RED WITHOUT FIX names no commit" in x]
+            hit = [x for x in found(r) if "RED WITHOUT FIX names no commit" in x]
             assert bool(hit) == refused, (red, hit)
         (t / "result-P1.md").write_text(f"COMMIT: team {sha}.\nFILES: x/a.py, x/y.md.\nRED WITHOUT FIX: (scratchpad copy)\n", encoding="utf-8")
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        assert any("RED WITHOUT FIX names no commit" in x for x in commit_problems(r)), "checked with no FIX line too"
+        assert any("RED WITHOUT FIX names no commit" in x for x in found(r)), "checked with no FIX line too"
         # P149: a bug fix needs proof its test failed without it; a fix commit that adds tests is named.
         before, shas = (t / "result-P1.md").read_text(encoding="utf-8"), []
         for name, code in (("d.py", "assert 1 == 2\n"), ("e.md", "assert in prose only\n"), ("f.py", "assert 2 == 3\n")):
@@ -2665,7 +2390,7 @@ def rec_git_selftest() -> None:
         subprocess.run(git + ["update-ref", "-d", "refs/remotes/origin/main"], check=True)
         (t / "result-P1.md").write_text(f"COMMIT: team {tests}.\nFIX: {sha2}.\n", encoding="utf-8")  # wired into the commit check
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        assert any("no proof for the" in x for x in commit_problems(r))
+        assert any("no proof for the" in x for x in found(r))
         for line in ("s.assertEqual(1, 2)", "assert_eq!(a, b);", "func TestX(t *testing.T) {", "  it.each([1])(", "assert.strictEqual(1, 2)",
                      "  expect(x)", "def test_a():", "    assert x"):
             assert ADDED_TEST.search("+" + line), line
@@ -2681,35 +2406,25 @@ def rec_git_selftest() -> None:
         keep = (t / "result-P1.md").read_text(encoding="utf-8")
         (t / "brief-audit-P1.md").write_text("Audit P1; also result-P9.md.\n", encoding="utf-8")
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        got = [x for x in commit_problems(r) if "audit brief" in x]
-        for want in ("result-P9.md, which is untracked or missing", "result-P1.md has no GATEWAY line",
-                     "result-P1.md has no MODEL line", "result-P1.md has no RED WITHOUT FIX quote"):
+        got = [x for x in found(r) if "audit brief" in x]
+        for want in ("result-P9.md, which is untracked or missing", "result-P1.md has no GATEWAY line"):
             assert any(want in x for x in got), (want, got)
         assert not any("shortens" in x for x in got), got
-        # P84 (owner, 2026-12-03): shortened result file names in an audit brief are refused
+        # P84 (owner, 2026-12-03): shortened result file names in an audit brief warn
         (t / "brief-audit-P1.md").write_text("Audit result-P1/2/3 and result-P1.md, -2, -3. Also result-P9.md; result-P80 LIMITS.\n",
                                              encoding="utf-8")
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        got = [x for x in commit_problems(r) if "shortens" in x]
+        got = [x for x in found(r) if "shortens" in x]
         assert len(got) == 2 and {x.split("(")[1].split(")")[0] for x in got} == {"result-P1/2/3", "result-P1.md, -2, -3"}, got
         (t / "brief-audit-P1.md").write_text("Audit P1; also result-P9.md.\n", encoding="utf-8")
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
         (t / "result-P1.md").write_text(keep.replace("RED WITHOUT FIX: (scratchpad copy)\n", "") + f'MODEL: x\nGATEWAY: none: failed twice\nRED WITHOUT FIX: "assert 1 == 2" failed on {sha}\n',
                                         encoding="utf-8")
         (t / "result-P9.md").write_text("MODEL: x\nGATEWAY: y\nRED WITHOUT FIX: not applicable: rule text only\n", encoding="utf-8")
-        assert any("result-P9.md, which is untracked" in x for x in commit_problems(r)), "untracked result refused"
+        assert any("result-P9.md, which is untracked" in x for x in found(r)), "untracked result refused"
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        got = [x for x in commit_problems(r) if "audit brief" in x]
+        got = [x for x in found(r) if "audit brief" in x]
         assert not got, got
-        # P125: each RED line of a result the audit brief names is read, not one of them
-        (t / "result-P9.md").write_text('MODEL: x\nGATEWAY: y\nRED WITHOUT FIX: "a test" failed on the old file\n'
-                                        'RED WITHOUT FIX: not applicable: rule text only\n', encoding="utf-8")
-        subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        got = [x for x in commit_problems(r) if "(audit brief" in x]
-        assert len(got) == 1 and "names no commit in" in got[0] and "result-P9.md" in got[0], ("P125", got)
-        (t / "result-P9.md").write_text(f'MODEL: x\nGATEWAY: y\nRED WITHOUT FIX: "a test" failed on {sha}\n', encoding="utf-8")
-        subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        assert not [x for x in commit_problems(r) if "(audit brief" in x], "P125: a full line passes"
         # L0007 (owner, 2026-12-03): a design brief, proposal or plan a result names is tracked.
         (t / "result-P9.md").write_text("MODEL: x\nGATEWAY: y\nRED WITHOUT FIX: not applicable: rule text only\n"
                                         "From design/x-brief.md, ./design/x-proposal.md and plan-x.md; see `*-brief.md`"
@@ -2719,20 +2434,17 @@ def rec_git_selftest() -> None:
             f.write_text("x\n", encoding="utf-8")
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
         subprocess.run(git + ["rm", "-q", "--cached", str(t / "plan-x.md")], check=True)
-        got = [x for x in commit_problems(r) if "git does not track" in x]
+        got = [x for x in found(r) if "git does not track" in x]
         for want in ("names design/x-brief.md", "names design/x-proposal.md", "plan-x.md, a design brief"):
             assert any(want in x for x in got), (want, got)
         assert len(got) == 3, got
         subprocess.run(git + ["add", "-A", "-f", ".handoff", "design"], check=True)
-        assert not [x for x in commit_problems(r) if "audit brief" in x], "tracked design files pass"
+        assert not [x for x in found(r) if "audit brief" in x], "tracked design files pass"
         subprocess.run(git + ["rm", "-r", "-q", "--cached", "design"], check=True)
         (r / "design" / "x-brief.md").unlink()
         (r / "design" / "x-proposal.md").unlink()
         (r / "design").rmdir()
         (t / "plan-x.md").unlink()
-        (t / "result-P9.md").write_text("MODEL: x\nGATEWAY: y\nRED WITHOUT FIX: not applicable: none\n", encoding="utf-8")
-        subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        assert any("result-P9.md has no RED WITHOUT FIX quote" in x for x in commit_problems(r)), "empty reason refused"
         (t / "brief-audit-P1.md").unlink()
         # How the RED lines are read and detected (audit-169 W1, audit-170 W1; QA's B1 to B5).
         res, qa = (f"{t.relative_to(r).as_posix()}/{k}-P9.md" for k in ("result", "qa"))
@@ -2780,7 +2492,7 @@ def rec_git_selftest() -> None:
         (t / "qa-P9.md").write_text("PASS\n", encoding="utf-8")
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
         assert red_problems(r, [qa]), "a staged QA record checks its result"
-        assert any("quotes no failing test" in x and res in x for x in commit_problems(r)), "wired into the check"
+        assert any("quotes no failing test" in x and res in x for x in found(r)), "wired into the check"
         subprocess.run(git + ["rm", "-q", "-f", str(t / "qa-P9.md")], check=True)
         (t / "result-P9.md").unlink()
         # audit-166 W1: uncommitted legal notes or browser-pass lines that name a commit stop the records commit
@@ -2793,86 +2505,11 @@ def rec_git_selftest() -> None:
         notes.write_text(f"approved, built in {sha2}\nasked on 20261208\n", encoding="utf-8")
         assert not left_out_problems(r), "an added line naming no commit"
         (t / "browser-pass.md").write_text(f"seen at {sha2}\n", encoding="utf-8")
-        assert any("browser-pass.md has uncommitted lines" in x for x in commit_problems(r)), "wired into the check"
+        assert any("browser-pass.md has uncommitted lines" in x for x in found(r)), "wired into the check"
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
         (t / "result-P1.md").write_text(keep, encoding="utf-8")
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        # Owner, 2026-11-30 (audit-W1 W1): `not delegable` is refused when a commit adds rule or brief prose.
-        (r / "agents").mkdir()
-        (r / "agents" / "qa.md").write_text("rule\n", encoding="utf-8")
-        subprocess.run(git + ["add", "agents/qa.md"], check=True)
-        subprocess.run(git + ["commit", "-qm", "rule", "-o", "agents/qa.md"], check=True)
-        sha3 = subprocess.run(git + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-        for gw, refused in (("none: not delegable (writing files)", True), ("none: not delegable (a secret value)", False),
-                            ("none: not delegable (secrets)", False), ("none: not delegable (personal data)", False),
-                            ("none: not delegable (writing files, no secret involved)", True),
-                            ("none: not delegable (writing files; no personal data)", True),
-                            ("none: not delegable (secret-detection rule text)", True),
-                            ("20261125-090740-e100 pass", False), ("none: gateway unreachable", False)):
-            (t / "result-P1.md").write_text(f"GATEWAY: {gw}\nCOMMIT: team {sha3}.\nFILES: agents/qa.md.\n", encoding="utf-8")
-            subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-            hit = [x for x in commit_problems(r) if "adds rule or brief text (agents/qa.md)" in x]
-            assert bool(hit) == refused, (gw, hit)
-        (t / "result-P1.md").write_text(f"GATEWAY: none: not delegable (writing files)\nCOMMIT: team {sha2}.\nFILES: x/c.py.\n", encoding="utf-8")
-        subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        assert not any("rule or brief text" in x for x in commit_problems(r)), "code only: not refused"
         assert owner_quotes('"1 = yes" to W1; "1 = keep the skip" to T1') == ["1 = keep the skip"], "a short quote first: the gap is not a quote"
-        # Owner, 2026-11-30 (audit-P50 W1): the GATEWAY line names each rule or roster file the commits add text to.
-        for gw, refused in (("20000101-000000-ab12 copy pass (agents/qa.md)", False),
-                            ("20000101-000000-ab12 copy pass (the qa.md rule)", False),
-                            ("20000101-000000-ab12 copy pass (the rule)", True),
-                            ("none: not delegable (secrets)", False),
-                            ("20000101-000000-ab12 copy pass; none: not delegable (secrets)", True),
-                            ("20000101-000000-ab12 copy pass (not agents/qa.md)", True),
-                            ("20000101-000000-ab12 copy pass (agents/qa.md.bak)", True),
-                            ("none: gateway unreachable", True),
-                            ("none: gateway unreachable (agents/qa.md.)", False)):
-            (t / "result-P1.md").write_text(f"GATEWAY: {gw}\nCOMMIT: team {sha3}.\nFILES: agents/qa.md.\n", encoding="utf-8")
-            subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-            hit = [x for x in commit_problems(r) if "does not name agents/qa.md" in x]
-            assert bool(hit) == refused, (gw, hit)
-        (t / "result-P1.md").write_text(f"GATEWAY: 20000101-000000-ab12 code pass\nCOMMIT: team {sha2}.\nFILES: x/c.py.\n",
-                                        encoding="utf-8")
-        subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        assert not any("does not name" in x for x in commit_problems(r)), "code only: no file to name"
-        assert RULE_FILE.search("skills/x/ROSTER.md") and not RULE_FILE.search("README.md")
-        assert names_file("a (x/agents/qa.md)", "agents/qa.md", False)
-        assert not names_file("a (x/agents/qa.md)", "agents/qa.md", True), "QA P58 B2: a longer path is another file"
-        assert not names_file("no skill.md change", "skill.md", False), "QA P58 B1: negated"
-        # Owner, 2026-11-30 (audit-P48 W1): a launch after the rule-text commit is refused unless `late: <why>`.
-        later = (datetime.datetime.now() + datetime.timedelta(hours=1)).strftime("%Y%m%d-%H%M%S") + "-ab12"
-        for gw, refused in ((f"20000101-000000-ab12 copy pass", False), (f"{later} copy pass", True),
-                            (f"{later} copy pass; late: the draft was redone after QA", True),  # P66: other clause
-                            (f"{later} copy pass, late: the draft was redone after QA", False),
-                            (f"{later} copy pass (late: x); {later} code pass", True),
-                            (f"{later} copy pass; not late", True), (f"{later} copy pass; not late: x", True),
-                            (f"{later} copy pass; too late: x", True), (f"{later} copy pass; late: none", True),
-                            (f"{later} copy pass; late: no reason", True), (f"{later} copy pass; late: not late", True),
-                            (f"{later} copy pass; late: never", True), (f"{later} copy pass; late: nobody asked", True),
-                            (f"{later} copy pass (late: drafted after QA)", False)):
-            (t / "result-P1.md").write_text(f"GATEWAY: {gw}\nCOMMIT: team {sha3}.\nFILES: agents/qa.md.\n", encoding="utf-8")
-            subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-            hit = [x for x in commit_problems(r) if "is later than" in x]
-            assert bool(hit) == refused, (gw, hit)
-        # P66 audit T1 (owner, "0 = remove it"): naming a later commit does not excuse a late launch.
-        (r / "x" / "d.py").write_text("d\n", encoding="utf-8")
-        subprocess.run(git + ["add", "x/d.py"], check=True)
-        future = (datetime.datetime.now() + datetime.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S")
-        subprocess.run(git + ["commit", "-qm", "fix", "-o", "x/d.py"], check=True, env={**os.environ, "GIT_AUTHOR_DATE": future})
-        sha4 = run_git(r, "rev-parse", "--short", "HEAD").strip()
-        for gw, refused in ((f"{later} code pass (the fix {sha4})", True), (f"{later} code pass (the fix)", True),
-                            (f"{later} code pass (the fix {sha4}, late: drafted after QA)", False)):
-            (t / "result-P1.md").write_text(f"GATEWAY: {gw}\nCOMMIT: team {sha3}, fix {sha4}.\nFILES: agents/qa.md, x/d.py.\n",
-                                            encoding="utf-8")
-            subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-            hit = [x for x in commit_problems(r) if "is later than" in x]
-            assert bool(hit) == refused, ("P66", gw, hit)
-        (t / "result-P1.md").write_text(f"GATEWAY: {later} code pass\nCOMMIT: team {sha2}.\nFILES: x/c.py.\n", encoding="utf-8")
-        subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        assert not any("is later than" in x for x in commit_problems(r)), "code only: a late launch is not refused"
-        assert PROSE_FILE.search("skills/x/SKILL.md") and PROSE_FILE.search("CLAUDE.md") and not PROSE_FILE.search("README.md")
-        assert ledger_problems("GATEWAY: none: failed twice", set()) == ["no ledger id", "no try count"]
-        assert ledger_problems("x 1 try 20261125-090740-e101", {"20261125-090740-e100"}) == ["ledger id not found: 20261125-090740-e101"]
 
 
 # ---- conversations: per-session, per-day chat files plus a hand-kept SUMMARY.md ----
@@ -3089,7 +2726,7 @@ PIECE_ID = re.compile(r"(?<![-\w])P\d+\b")  # "audit-P67" names an audit, not a 
 
 def piece_problems(r: Path, message: str) -> list:
     """Owner, 2026-12-01 (P70): a records commit carries only its own piece's lines, or its title names every
-    piece whose answers.md or memory lines it carries."""
+    piece whose answers.md or memory lines it carries; else a warning (PS22)."""
     diff = run_git(r, "diff", "--cached", "-U0", "--", ":(glob).handoff/*/answers.md",
                    ".handoff/memory/agent-memory.jsonl", check=False)
     named = set(PIECE_ID.findall(message))
@@ -3137,7 +2774,7 @@ def git_records_commit(a) -> None:
                     print(f"redacted {c} secret shape(s) in {n}")
                     run_git(r, "add", "--", n)
         probs = commit_problems(r)  # again only when the first run found something (P191)
-    probs += piece_problems(r, a.message)
+    WARNINGS.extend(f"warning: {x}" for x in piece_problems(r, a.message))
     for x in WARNINGS:  # P203
         print(x)
     if probs:
@@ -3872,7 +3509,6 @@ def main() -> None:
     c = rc.add_parser("check-commit")
     c.add_argument("files", nargs="*")
     c.set_defaults(fn=rec_check_commit)
-    rc.add_parser("slips", help="count of slip: clauses per session and day (owner, P67)").set_defaults(fn=rec_slips)
     rc.add_parser("selftest").set_defaults(fn=rec_selftest)
 
     g = sub.add_parser("git").add_subparsers(dest="cmd", required=True)
