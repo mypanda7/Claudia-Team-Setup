@@ -75,7 +75,7 @@ const typePill = (l: Lead) => <span className="pill">{l.type === 'partner' ? 'Pa
 const dncPill = (l: Lead) => (l.dnc ? <span className="pill pc-wait-pill">Do not contact</span> : null);
 const nextStep = (l: Lead) => [l.next, l.nextDate].filter(Boolean).join(' · ');
 
-function PostLink({ source, children }: { source: string; children?: string }) {
+export function PostLink({ source, children }: { source: string; children?: string }) {
   const href = postHref(source);
   if (!href) return <span className="pc-post-link">{source}</span>;
   return <a className="pc-post-link" href={href} target="_blank" rel="noopener noreferrer" draggable={false}>{children ?? source}</a>;

@@ -2,16 +2,17 @@ import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router';
 import { AppHeader, Rail } from '../features/entry/Shell';
 import { Board } from './Board';
+import { Community } from './Community';
 import { Sales } from './Sales';
 import { Settings } from './Settings';
 
-const pages = { tech: 'Tech Team', sales: 'Sales Team' } as const;
+const pages = { tech: 'Tech Team', sales: 'Sales Team', community: 'Community' } as const;
 export type Page = 'chat' | 'settings' | keyof typeof pages;
 
 export function usePage(): Page {
   const { hash } = useLocation();
   const at = hash.slice(1);
-  const page: Page = at === 'tech' || at === 'sales' || at === 'settings' ? at : 'chat';
+  const page: Page = at === 'tech' || at === 'sales' || at === 'community' || at === 'settings' ? at : 'chat';
   const first = useRef(true);
   useEffect(() => {
     if (first.current) return void (first.current = false);
@@ -47,6 +48,11 @@ export function HubPage({ at }: { at: keyof typeof pages | 'settings' }) {
             <>
               <h1 className="visually-hidden">{pages[at]}</h1>
               <Sales />
+            </>
+          ) : at === 'community' ? (
+            <>
+              <h1 className="visually-hidden">{pages[at]}</h1>
+              <Community />
             </>
           ) : (
             <>

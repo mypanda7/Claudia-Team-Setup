@@ -34,7 +34,7 @@ function Panel({ id }: { id: string }) {
   const { doc, move } = useBoard();
   const navigate = useNavigate();
   const { pathname, hash } = useLocation();
-  const chat = pathname.startsWith('/dm/') && hash !== '#tech' && hash !== '#sales';
+  const chat = pathname.startsWith('/dm/') && hash !== '#tech' && hash !== '#sales' && hash !== '#community';
   const wide = useWide();
   const box = useRef<HTMLElement>(null);
   const card = doc ? withIds(doc.rows).find((c) => c.id === id) : undefined;

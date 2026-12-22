@@ -61,6 +61,7 @@ app/src/hub/CardHover.tsx
 app/src/hub/CardPanel.tsx
 app/src/hub/Clear.tsx
 app/src/hub/Comments.tsx
+app/src/hub/Community.tsx
 app/src/hub/Confirm.tsx
 app/src/hub/CopyCommand.tsx
 app/src/hub/Filter.tsx
@@ -87,6 +88,7 @@ app/src/hub/device.ts
 app/src/hub/drafts.ts
 app/src/hub/filters.ts
 app/src/hub/find.ts
+app/src/hub/groups.ts
 app/src/hub/hub.css
 app/src/hub/leads.ts
 app/src/hub/link.ts
