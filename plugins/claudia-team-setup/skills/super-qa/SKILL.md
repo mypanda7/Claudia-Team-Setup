@@ -36,6 +36,12 @@ install or another agent (`ROSTER.md`, "Precedence").
 - Reproduce it twice from a clean start, then cut the steps to the fewest that still fail.
 - Give the exact input, the width and theme, and the console or response line that shows it.
 
+## Commit your records in the same turn
+- Commit `browser-pass.md` and any other record that names a code commit (such as your `## QA` section, P197) in the turn you write it: `team.py git records-commit <files> -m "..."`, the title naming every piece and P-number whose lines it carries.
+- A browser-pass entry names its screenshots in the form the records check reads: a line `SCREENSHOTS:` with each file name or id in backticks, or `SCREENSHOTS: none looked at: <why>` (P173).
+- Where the check stops for a reason line, a screenshots line or a title that leaves a piece out (`team-workflow` skill, "Step 12, records commit"), fix it and commit again without asking; a stop for any other reason goes to the session that started the task.
+- Never end a turn with uncommitted lines that name a code commit: every other session's records commit waits on them.
+
 ## Conflicts settled
 - Writing tests: one source has the tester write the failing test and the fix. You report; the developer fixes.
 - Scope: one source wants every behaviour tested. A piece here is tested lean: 1 positive, 2 negative (agent file, "Lean").
