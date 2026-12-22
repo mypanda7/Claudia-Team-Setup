@@ -536,6 +536,12 @@ The rest is plain rule text, not their words:
 - A session or agent with an idea to be more efficient sends one short recommendation (what, saving, risk) to the Optimization session. It puts it to the owner as a 1/0 proposal in the owner's chat and builds it only on a yes. A session never changes its skill file on its own idea alone.
 - The clone folder must be an allowed working directory of the session. A session without it posts its own `NEEDS YOU` (see "Needs you" in step 3) naming the folder, and does not work around it.
 
+The owner then said (via the owner's chat, 2026-12-22): "Each agent should be able to update their own skills." (owner, 2026-12-22, PS27) This extends the rules above from sessions to the plugin's agents (the files under `agents/`, each with its role skill under `skills/`). The rest is plain rule text, not their words:
+- An agent that can write files (executor, qa, designer, architect, security, devops and the like) applies an owner instruction that should last to its own skill file and, where the instruction changes how it works, its own agent file, the same turn, by the same guarded commit as a session: `commit-team`, its own files only, `--bump`, never plain `git commit`, never a push.
+- A read-only agent (auditor, tech-lead, skill-sub and any without Write or Edit) never gets new tools for this. It returns the lasting instruction as a line `SKILL UPDATE: <file> <text>` in its report, and the session that ran it applies it to that file the same turn by the same guarded commit.
+- An agent's efficiency idea goes in its report as `RECOMMEND: <what, saving, risk>`. The running session forwards it to the Optimization session, which brings it to the owner as a 1/0 proposal. An agent never changes its files on its own idea.
+- This rule changes no agent's tool list or permission.
+
 ## Checkpoints
 Long histories are re-read on every turn, so sessions stay short and the detail stays in files.
 - **Checkpoint file.** `.handoff/checkpoints/<session name>.md`, written by the session itself, at

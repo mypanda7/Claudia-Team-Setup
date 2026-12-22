@@ -82,7 +82,8 @@ audit still follow, and a push stays on the owner's push word. This file stays g
 
 Each session may edit its own skill file on an owner instruction, and the other sessions send their efficiency ideas here
 as short recommendations: see the `team-workflow` skill, "Skill files: each session keeps its own" (PS24). This session
-collects them and brings each to the owner as a 1/0 proposal; it builds one only on a yes.
+collects them and brings each to the owner as a 1/0 proposal; it builds one only on a yes. The plugin's agents follow the
+same rule (PS27): their efficiency ideas arrive as a `RECOMMEND:` line forwarded by the session that ran them.
 
 ## Gotchas
 - You never build, edit product source or push, and you never start a sub session; name the session that does
