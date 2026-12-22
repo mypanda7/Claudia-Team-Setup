@@ -5139,9 +5139,9 @@ def waiting_file(state_dir, project):
 
 def history_leftovers(path, start):
     """The cut-off temp files of the history file go; at start also a set-aside copy (`.aside`, `.bad-*`) older than
-    ASIDE_KEEP (never the live file). A clear also removes the restore script's copies and every `.imported-*` and `.bad-*`
-    copy of the history and waiting files (P266). Returns the bytes removed, or None when one could not be removed (only the
-    clear reports that)."""
+    ASIDE_KEEP (never the live file), and a database set aside after damage that long ago (P266). A clear also removes the
+    restore script's copies and every `.imported-*` and `.bad-*` copy of the history and waiting files (P266). Returns the
+    bytes removed, or None when one could not be removed (only the clear reports that)."""
     folder, size = os.path.dirname(path), 0
     try:
         base = os.path.basename(path) + "."
@@ -5153,6 +5153,10 @@ def history_leftovers(path, start):
         else:
             asides = [path + ".aside"] + [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(base + "bad-")]
             gone += [p for p in asides if os.path.isfile(p) and time.time() - os.path.getmtime(p) > ASIDE_KEEP]
+            if path.endswith("-history.json"):  # (P266) the database's age is in its name: a rename keeps the old mtime
+                bad = os.path.basename(path)[:-len("-history.json")] + "-claudia.db.bad-"
+                before = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(time.time() - ASIDE_KEEP))
+                gone += [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(bad) and n[len(bad):len(bad) + 16] < before]
         for p in gone:
             n = os.path.getsize(p)
             os.remove(p)
@@ -8838,6 +8842,14 @@ def hdb_invalid_case(tmp):
     os.utime(stale, (1, 1))
     start().close()
     assert copies(".bad-") == {} and list(copies().values()) == [later], "an old .bad copy stayed, or the unimported one went"
+    path = db_file(sd, os.path.join(os.path.dirname(sd), "proj"))  # a database set aside after damage, by the age in its name
+    aged = [path + ".bad-20000101T000000Z-aaaa" + suf for suf in ("", "-wal")]
+    fresh = "%s.bad-%s-bbbb" % (path, utc("%Y%m%dT%H%M%SZ"))
+    for p in aged + [fresh]:
+        pathlib.Path(p).write_bytes(b"x")
+        os.utime(p, (1, 1))  # a rename keeps the damaged file's own old mtime
+    start().close()
+    assert not [p for p in aged if os.path.exists(p)] and os.path.isfile(fresh), "a damaged database copy was kept for good, or went too soon"
 
 
 def hdb_cap_case(tmp):
