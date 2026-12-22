@@ -45,6 +45,14 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
     - A question open in Claudia longer than N minutes (N as the Project Manager sets it, say 30) is named to the owner by
       session name only: "<session> has an open question".
     - Never restate or answer it. One question per session at a time, never two in one.
+5b. Items waiting on the owner, every sweep (owner words: "Project manager should always check that there are no item pending my feedback /approval, this should be part of the skill" (owner, 2026-12-22, PS16))
+    - List every item that waits on the owner's feedback or approval: a question open in Claudia (`hub.py open-questions`,
+      see 5a), a proposal waiting for his 1/0 (a W item, a design proposal, a plan's GREEN LIGHT NEEDED), a push waiting for
+      the push word, a held or "owner's call" card, a contradiction waiting for an answer.
+    - For each, name who holds it and how old it is, and check it is still real (P271). If it is not open in Claudia, tell
+      the session that holds it to ask it there (one open per session); never ask, restate or answer it for that session,
+      and never forward an answer (P198). A press or Claudia answer is no push word where the app marks it as not typed
+      input (P276, `team-workflow`, "Team Hub answers"). A sweep that ends with an owner item not listed is not done.
 6. An idle session with a workable row gets it, never a held one. Work the row nearest a push first: audit, then QA,
    then build (P224). Name the rows one session can do in one batch (same files, same check) and say why; the
    session decides (P217).
@@ -169,6 +177,7 @@ From flow-metrics practice (Little's Law, aging work in progress) and Theory of 
   after a few sweeps is dropped from the list. Update the lessons file when a measure proves useless.
 
 ## Gotchas
+- A sweep is not done until step 5b has listed every item waiting on the owner (P271).
 - You edit no code, run no builder sub-agent, create no session (waking one that exists is not creating it; for a
   missing one, tell the owner which session starts it) and never push (P194, P230).
 - A change to the product enters the chain at the tech lead, never straight to a developer (P194).
