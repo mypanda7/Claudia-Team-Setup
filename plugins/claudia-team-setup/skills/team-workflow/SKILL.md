@@ -131,6 +131,12 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    on with the next task. The Project Manager keeps the list and re-checks it each sweep (`skills/super-project-manager`
    step 5e). A refusal is never worded as a question with a yes option: it names the action. A session never posts
    another session's NEEDS YOU, and never passes the owner's reply on as approval for a refused action (P198, P276).
+   Held tasks (owner, 2026-12-22, PS29; words as relayed by the Project Manager: "If there are tasks that are on hold and
+   a user can free them up from being held up, make sure that there is a message in claudia."): a held task that only the
+   owner can free (an answer, a typed approval, a push word, a permission) has a NEEDS YOU post open in the owner's chat.
+   The session that holds it posts it, one open post per session at a time; the others wait as a card note and a
+   `Needs you: N-<id>` line on the row, posted in turn as each is answered. A held row with no such post is posted the
+   turn it is found. The post only asks the owner and approves nothing.
    No waiting for nothing. The owner (2026-12-18, P271): "There should be no stuck ups, whenever a session or agent
    is waiting for something make sure hat they are really waiting for something and not being stuck waiting for
    nothing." Plain rule text, not their words: each wait names what it waits on, and at every idle check that thing is

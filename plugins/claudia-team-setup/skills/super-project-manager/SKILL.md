@@ -76,6 +76,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
     - A board row may say it waits for the owner only with the id and the posting time: `Needs you: N-<n> (posted <time>): <action
       in six words>`. No id: post first, then write the row. Keep the N-ids in the board's own list too, because the chat may
       not show them back.
+    - Held rows (owner, 2026-12-22, PS29; words as relayed by the Project Manager: "If there are tasks that are on hold and a user can free them up from being held up, make sure that there is a message in claudia."): a held row only the owner can free must have a NEEDS YOU post open; the session that holds it posts it, one open post per session at a time, the others wait as a card note and a `Needs you: N-<n>` line, posted in turn as each is answered. A held row with no post is posted the turn it is found. The post asks only and approves nothing.
     - Re-check every open N-id each sweep: still unanswered in the chat? did he act in the named session? If he acted or
       answered and the row did not move within one sweep, read the owning session's events for the real block and rewrite the
       row from that; never copy the old row text forward. Close an N-id when the row moves, not on his reply alone.
