@@ -14,7 +14,20 @@ export const draftFor = (ask: Ask, typed?: { q: string; a: string }[]) => ask.qu
 export const unanswered = (ask: Ask, answers: string[]) => ask.questions.some((x, i) => !x.optional && !(answers[i] ?? '').trim());
 export const wantsBox = (question: string, answer: string) => question.length > 80 || answer.length > 80 || answer.includes('\n');
 
-export interface GroupDoc { rows: Group[]; platforms: [string, string][] }
+export const EVERY = [['6h', 'Every 6 hours'], ['daily', 'Daily'], ['weekly', 'Weekly']] as const;
+export type Every = (typeof EVERY)[number][0];
+export interface Saved { id: string; platform: string; keywords: string; every: Every }
+export interface Search { state: 'running' | 'late' | 'cannot' | 'done'; at: string }
+export interface GroupDoc { rows: Group[]; platforms: [string, string][]; saved?: Saved[]; search?: Search | null }
+
+export const SEARCH_MS = 30 * 60_000;
+export function searchState(search: Search | null | undefined, now: number): 'running' | 'late' | 'cannot' | 'idle' {
+  if (!search) return 'idle';
+  if (search.state === 'cannot') return 'cannot';
+  if (search.state === 'late') return 'late';
+  if (search.state !== 'running') return 'idle';
+  return now - Date.parse(search.at) >= SEARCH_MS ? 'late' : 'running';
+}
 
 export const title = (g: Group) => g.name || g.url;
 export const byedName = (g: Group) => (g.by === 'you' ? 'Added by you' : 'Added by the Community Manager');

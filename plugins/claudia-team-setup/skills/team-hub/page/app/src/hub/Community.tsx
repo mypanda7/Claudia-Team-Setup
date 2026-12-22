@@ -5,7 +5,7 @@ import { ApiError } from './api';
 import { useWide } from './Board';
 import { showCard } from './CardPanel';
 import { Confirm, HELD, UnlockForm } from './Confirm';
-import { STAGES, byNewest, byedName, draftFor, matches, platformName, stageName, title, unanswered, wantsBox, type Ask, type Group, type GroupDoc, type Stage } from './groups';
+import { EVERY, SEARCH_MS, STAGES, byNewest, byedName, draftFor, matches, platformName, searchState, stageName, title, unanswered, wantsBox, type Ask, type Every, type Group, type GroupDoc, type Stage } from './groups';
 import { postHref } from './leads';
 import { downWords, hubPost, hubSigned, isRestarted } from './link';
 import { closePreview } from './Preview';
@@ -29,6 +29,9 @@ type Op =
   | { op: 'note'; id: string; text: string }
   | { op: 'delete'; id: string }
   | { op: 'submit'; id: string; ask: string; answers: string[] }
+  | { op: 'search'; platform: string; keywords: string; every: Every | '' }
+  | { op: 'every'; id: string; every: Every }
+  | { op: 'unsave'; id: string }
   | { op: 'add'; group: { platform: string; name: string; url: string; members: string } };
 
 function useGroups(hold: { current: boolean }) {
@@ -78,7 +81,7 @@ function useGroups(hold: { current: boolean }) {
     toast(status === 403 ? "This window can't change groups. Open Claudia again with /claudia-team-setup:team-hub."
       : status === 404 ? 'That group is gone.'
       : "Couldn't save that. Try again.");
-    if (status === 404 || error === 'changed') void load();
+    if (status === 404 || error === 'changed' || error === 'busy') void load();
     return { ok: false, error: String(error ?? status) };
   };
   return { doc, down, locked, load, change };
@@ -104,6 +107,14 @@ export function Community() {
   const [shown, setShown] = useState<Partial<Record<Stage, number>>>({});
   const [q, setQ] = useState('');
   const [adding, setAdding] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const asked = doc?.search?.state === 'running' ? Date.parse(doc.search.at) : NaN;
+  useEffect(() => {
+    if (Number.isNaN(asked)) return;
+    const t = setTimeout(() => setNow(Date.now()), Math.max(0, asked + SEARCH_MS - Date.now()) + 50);
+    return () => clearTimeout(t);
+  }, [asked]);
   const [drafts, setDrafts] = useState<Record<string, string[]>>({});
   const typed = useRef<Record<string, { q: string; a: string }[]>>({});
   const [confirming, setConfirming] = useState(false);
@@ -164,6 +175,9 @@ export function Community() {
   const inStage = (s: Stage) => rows.filter((g) => g.stage === s);
   const at = picked ?? STAGES.find(([s]) => inStage(s).length)?.[0] ?? 'for-review';
   const open = rows.find((g) => g.id === openId);
+  const state = searchState(doc.search, now);
+  const running = state === 'running';
+  const searchNote = state === 'late' ? 'The search did not finish. Try again.' : state === 'cannot' ? "Can't search that platform. Add its groups by hand." : '';
   const drop = (to: Stage) =>
     to === 'attention'
       ? {}
@@ -186,7 +200,13 @@ export function Community() {
           <input id="community-q" type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Search groups" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         {!isRestarted() && <button type="button" className="btn small" aria-haspopup="dialog" onClick={() => setAdding(true)}>Add group</button>}
+        {!isRestarted() && doc.search !== undefined && (
+          <button type="button" className={`btn small${running ? ' pc-searching' : ''}`} aria-haspopup="dialog" disabled={running} aria-busy={running} onClick={() => setSearching(true)}>{running ? 'Searching...' : 'Search groups'}</button>
+        )}
       </div>
+      <p className="visually-hidden" role="status">{running ? 'Searching' : ''}</p>
+      {searchNote && <p className="note">{searchNote}</p>}
+      {doc.saved && doc.saved.length > 0 && <SavedSearches doc={doc} change={change} />}
       <div className="pc-board-picker">
         {STAGES.map(([s, name]) => <Chip key={s} pressed={at === s} onToggle={() => setPicked(s)}>{`${name} ${inStage(s).filter((g) => matches(g, find, doc.platforms)).length}`}</Chip>)}
       </div>
@@ -241,6 +261,7 @@ export function Community() {
       </div>
       {open && <GroupPanel key={open.id} doc={doc} group={open} wide={wide} close={close} change={change} answers={open.ask ? wanted({ ...open, ask: open.ask }) : undefined} type={type} submit={submit} />}
       <Confirm open={confirming} onClose={unhold} wide={wide} what="submit" />
+      {searching && <SearchGroups doc={doc} wide={wide} close={() => setSearching(false)} change={change} />}
       {adding && <AddGroup doc={doc} wide={wide} close={() => setAdding(false)} change={change} landed={() => setPicked('for-review')} />}
     </>
   );
@@ -422,5 +443,71 @@ function AnswerForm({ group, answers, type, submit }: { group: WithAsk; answers:
       })}
       <button type="submit" className="btn block" disabled={busy || unanswered(ask, answers)} aria-busy={busy}>Submit answers</button>
     </form>
+  );
+}
+
+function SearchGroups({ doc, wide, close, change }: { doc: GroupDoc; wide: boolean; close: () => void; change: ReturnType<typeof useGroups>['change'] }) {
+  const [platform, setPlatform] = useState(doc.platforms[0]?.[0] ?? '');
+  const [keywords, setKeywords] = useState('');
+  const [repeat, setRepeat] = useState(false);
+  const [every, setEvery] = useState<Every>('daily');
+  const [busy, setBusy] = useState(false);
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || !keywords.trim()) return;
+    setBusy(true);
+    const got = await change({ op: 'search', platform, keywords: keywords.trim(), every: repeat ? every : '' });
+    setBusy(false);
+    if (got.ok) close();
+    else if (got.error === 'confirm') toast(HELD);
+  };
+  return (
+    <Sheet open onClose={close} title="Search groups" variant={wide ? 'side' : 'bottom'} focusSelf>
+      <form className="stack" onSubmit={(e) => void send(e)}>
+        <div className="field">
+          <label htmlFor="grp-s-platform">Platform</label>
+          <select id="grp-s-platform" value={platform} onChange={(e) => setPlatform(e.target.value)}>
+            {doc.platforms.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="grp-s-keywords">Keywords</label>
+          <input id="grp-s-keywords" required maxLength={300} value={keywords} onChange={(e) => setKeywords(e.target.value)} />
+        </div>
+        <button type="button" role="switch" aria-checked={repeat} className="btn ghost small pc-switch-row" onClick={() => setRepeat((r) => !r)}><span>Repeat this search</span><span className="pc-switch" aria-hidden="true" /></button>
+        {repeat && (
+          <div className="field">
+            <label htmlFor="grp-s-every">How often</label>
+            <select id="grp-s-every" value={every} onChange={(e) => setEvery(e.target.value as Every)}>
+              {EVERY.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </div>
+        )}
+        <button type="submit" className="btn block" disabled={busy || !keywords.trim()} aria-busy={busy}>Search groups</button>
+      </form>
+    </Sheet>
+  );
+}
+
+function SavedSearches({ doc, change }: { doc: GroupDoc; change: ReturnType<typeof useGroups>['change'] }) {
+  const saved = doc.saved ?? [];
+  return (
+    <details className="pc-saved">
+      <summary>{`${saved.length} saved ${saved.length === 1 ? 'search' : 'searches'}`}</summary>
+      <ul>
+        {saved.map((s) => (
+          <li key={s.id} className="row spread wrap-row">
+            <span>{platformName(doc, s.platform)}: {s.keywords}</span>
+            <span className="row">
+              <label className="visually-hidden" htmlFor={`every-${s.id}`}>How often</label>
+              <select id={`every-${s.id}`} className="pill" value={s.every} onChange={(e) => void change({ op: 'every', id: s.id, every: e.target.value as Every })}>
+                {EVERY.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+              <button type="button" className="btn ghost small" onClick={() => void change({ op: 'unsave', id: s.id })}>Remove</button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
