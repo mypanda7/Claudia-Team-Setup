@@ -304,7 +304,7 @@ names it. Agent descriptions are one line each for the same reason.
 | `triage-log` | Keep the append-only ledger of triage outcomes. |
 | `scrum-master` | Turn notes and ideas into cards and epics; run standup, review, retro. |
 | `start-epic` | Build an epic's cards through the team chain, one piece at a time. |
-| `super-<role>` | One merged checklist per role (`super-tech-lead`, `super-architect`, `super-designer`, `super-developer`, `super-qa`, `super-auditor`, `super-security`, `super-devops`), condensed from other authors' skills (named in each file), conflicts settled. |
+| `super-<role>` | One merged checklist per role (`super-tech-lead`, `super-architect`, `super-designer`, `super-developer`, `super-qa`, `super-auditor`, `super-security`, `super-devops`), condensed from other authors' skills (named in each file), conflicts settled. `super-project-manager` is the team's own how-to for the Project Manager, not a merge. |
 | `optimize-image` | Shrink images: dry run, check by eye, apply on the owner's OK. |
 | `repeated-judgment` | Make one judgement over many items cheaply and verify every hit. |
 | `multi-model-supervisor` | Supervise a session that runs on several models through a gateway. |
