@@ -206,6 +206,14 @@ export interface FamilyView {
   blocked: FamilyBlocked[];
 }
 
+export interface RoomEmailInviteView {
+  id: number;
+  email: string;
+  state: 'waiting' | 'declined';
+  reason?: DeclineReason;
+  note?: string;
+}
+
 export interface DirectView extends DirectSummary {
   muted: boolean;
   accepted: boolean;
