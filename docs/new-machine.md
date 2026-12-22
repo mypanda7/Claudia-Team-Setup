@@ -21,7 +21,8 @@ In the project folder, follow [Install](../README.md#install) in the README, the
 [After installing](../README.md#after-installing-for-claude-when-it-ran-the-install). Setup starts the team's
 sessions, the Sales sessions included, and installs the companion plugins this marketplace lists
 (`ui-ux-pro-max`, `humanizer`, `ponytail`, `modern-web-guidance`). A step the app refuses comes back as a card
-or a question to click.
+or a question to click. The Sales set needs two owner actions: start the AI Sales Manager, then send a first
+message in its session before it starts its five Sales sessions.
 
 Other plugins you like, such as `caveman`, are optional: install them from their own marketplaces.
 
