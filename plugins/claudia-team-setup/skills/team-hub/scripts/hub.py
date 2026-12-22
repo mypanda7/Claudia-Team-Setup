@@ -66,7 +66,7 @@ Subcommands:
                                            (exit 0 works, 1 does not, 4 no hub running); --restart first restarts this project's own hub
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
-                                           session hook: wait for a message; exit 2 with it, or with a wake notice (P272), on stderr. Any other end in a (P202)
+                                           session hook: wait for a message; exit 2 with it, with a wake notice (P272) or with the Community notice, on stderr. Any other end in a (P202)
                                            team session without --no-retry: exit 1 and a line saying to run it again, (P202)
                                            after a "Last failure:" line when one ended it; or, when this session's (P202)
                                            first wait still listens, one line not to start another; else exit 0 (P202).
@@ -74,7 +74,7 @@ Subcommands:
                                            in a row, or at once when the hub restarted or this session's other wait (P202)
                                            took the row (P202).
                                            Retries for the hub up to an hour; --no-retry: no failure is retried (P272), and every end (P202)
-                                           without a message or wake notice is exit 0 with nothing said (P202, P272). A flag it does not (P202)
+                                           without a message, a wake notice or the Community notice is exit 0 with nothing said (P202, P272). A flag it does not (P202)
                                            know: exit 1 (P202)
   reply   [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
                                            with each email and each secret shape the check knows shown as [hidden] (P202)
@@ -134,7 +134,7 @@ import unicodedata
 import webbrowser
 import xml.parsers.expat
 from datetime import datetime, timezone
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WIN = os.name == "nt"
@@ -248,7 +248,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
-         "/api/leads", "/api/chat/leads")
+         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -325,7 +325,8 @@ def push_enabled(project, fresh=False):
     return on
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
 SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/chat/withdraw", "/api/board/note",
-                  "/api/window/claim", "/api/chat/preview", "/api/chat/report", "/api/chat/picture", "/api/chat/leads")
+                  "/api/window/claim", "/api/chat/preview", "/api/chat/report", "/api/chat/picture", "/api/chat/leads",
+                  "/api/chat/groups")
 # (row 624) what a browser no link has confirmed may POST; every GET the page reads is open to it too (but /api/chat/others)
 OPEN_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows")
 OPEN_POSTS = ("/api/session/start", "/api/chat/send", "/api/chat/file", "/api/chat/read", "/api/chat/react", "/api/chat/media", "/api/chat/history")
@@ -335,7 +336,7 @@ UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F
 # other routes are signed when X-Hub-Pair is sent
 SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
-          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/device/password/set")
+          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set")
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
 # answers and questions still fit beside them
 QUEUE_MAX = 100
@@ -644,10 +645,10 @@ class LeadRefused(Exception):
     """(row 649) (status, answer). The answer names a field at most, never a value."""
 
 
-def lead_op(op, allowed):
-    """(row 649) True when op is one of `allowed` with exactly its keys."""
+def lead_op(op, allowed, table=LEAD_OPS):
+    """(row 649) True when op is one of `allowed` with exactly its keys in `table`."""
     kind = op.get("op") if isinstance(op, dict) else None
-    return isinstance(kind, str) and kind in allowed and set(op) == LEAD_OPS[kind] | {"op"}
+    return isinstance(kind, str) and kind in allowed and set(op) == table[kind] | {"op"}
 
 
 def lead_value(field, v):
@@ -760,6 +761,359 @@ def lead_do(db, op, who):
             db.backup()
             db.read("PRAGMA wal_checkpoint(TRUNCATE)")
         return 200, {"rows": lead_rows(db)}
+    except LeadRefused as e:
+        return e.args
+
+
+# ---------- community groups ----------
+# Group names, links and notes come from the web and may be personal: kept in the database and its backups, never in a log, an
+# error or a card; `hub.py group list`, `group answers` and `group searches` print them, to the console of the session that ran it.
+
+# the only list of platforms: growing it is one line here (the page reads it from GET /api/groups)
+GROUP_PLATFORMS = (("facebook", "Facebook"), ("linkedin", "LinkedIn"))
+GROUP_STAGES = ("for-review", "joining", "attention", "waiting", "joined", "invalid")
+GROUP_TEXT = {"name": 200, "url": 2000, "members": 100}
+GROUP_NOTE_MAX, GROUPS_MAX, GROUP_NOTES_MAX = 4000, 2000, 200
+# the keys each operation takes besides "op"; the window route takes the eight it lists, the session route the nine it lists, from
+# the `community-manager` row alone
+GROUP_OPS = {"list": {"stage"}, "add": {"group"}, "move": {"id", "to"}, "note": {"id", "text"}, "delete": {"id"},
+             "ask": {"id", "ask"}, "reject": {"id", "ask"}, "submit": {"id", "ask", "answers"}, "answers": set(), "sent": {"id"},
+             "search": {"platform", "keywords", "every"}, "every": {"id", "every"}, "unsave": {"id"}, "searches": set(),
+             "done": {"run"}, "cannot": {"run"}}
+GROUP_WINDOW_OPS = ("add", "move", "note", "delete", "submit", "search", "every", "unsave")
+GROUP_SESSION_OPS = ("add", "list", "ask", "reject", "answers", "sent", "searches", "done", "cannot")
+GROUP_SEARCH_OPS = ("search", "every", "unsave", "searches", "done", "cannot")
+GROUP_EVERY = {"6h": 21600, "daily": 86400, "weekly": 604800}  # seconds between two runs of a saved search
+GROUP_KEYWORDS, GROUP_SAVED_MAX, GROUP_LATE = 300, 20, 1800  # a hand search with no answer is late after GROUP_LATE seconds
+GROUP_ASK = {"questions": 10, "q": 500, "why": 1000, "answer": 1000}  # entry questions of a group in Needs Attention
+GROUP_ROW = "community-manager"
+GROUP_NOISE = re.compile(r"utm_.*|fbclid|mibextid|ref", re.I)
+
+
+def group_key(url):
+    """The normalised link that makes two links one group, or None for a link that is not an http(s) link with a host. Known limit:
+    a group's number link and its custom-name link, or a share link and the /groups/ link, are two keys (telling needs the link opened)."""
+    if not isinstance(url, str) or not 1 <= len(url.strip()) <= GROUP_TEXT["url"]:
+        return None
+    t = url.strip()
+    if any(c <= " " or "\x7f" <= c <= "\x9f" or "\ud800" <= c <= "\udfff" for c in t):
+        return None
+    try:
+        p = urlsplit(t)
+        host, port = p.hostname, p.port
+    except ValueError:
+        return None
+    if p.scheme.lower() not in ("http", "https") or not host or "@" in p.netloc:
+        return None
+    host = host.lower()
+    for main, alias in (("facebook.com", ("fb.com",)), ("linkedin.com", ())):
+        if host == main or host in alias or host.endswith("." + main):
+            host = main
+            break
+    else:
+        host = re.sub(r"^(www\.|m\.)", "", host, count=1)
+    if port not in (None, 80, 443):
+        host += ":%d" % port
+    path = p.path.rstrip("/")
+    m = re.match(r"/groups/([^/]+)", path, re.I)
+    if m:
+        return (host + "/groups/" + m.group(1)).casefold()
+    if host == "facebook.com" and path.lower().startswith("/share/"):
+        return host + path
+    query = urlencode([(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if not GROUP_NOISE.fullmatch(k)])
+    return host + path + ("?" + query if query else "")
+
+
+def group_value(field, v):
+    """The value to store: the platform key, the link as typed (trimmed), or the trimmed name or members ("" when empty)."""
+    got = None
+    if field == "platform":
+        got = v if isinstance(v, str) and v in dict(GROUP_PLATFORMS) else None
+    elif field == "url":
+        got = v.strip() if group_key(v) else None
+    elif field in ("name", "members") and isinstance(v, str) and not any("\ud800" <= c <= "\udfff" for c in v):
+        t = v.strip()
+        got = t if not t or (clean_text(t, GROUP_TEXT[field]) and "\n" not in t and "\t" not in t) else None
+    if got is None:
+        raise LeadRefused(400, {"error": "bad_value", "field": field if field in ("platform", "url", "name", "members") else "unknown"})
+    return got
+
+
+def group_new(given):
+    """(the body to store, its link key); a key the object may not have (a stage, a by, an id) is a bad value."""
+    if not isinstance(given, dict):
+        raise LeadRefused(400, {"error": "bad_request"})
+    group = {"name": "", "members": ""}
+    group.update((k, group_value(k, v)) for k, v in given.items())
+    for k in ("platform", "url"):
+        if k not in group:
+            raise LeadRefused(400, {"error": "bad_value", "field": k})
+    return dict(group, stage="for-review", added=time.strftime("%Y-%m-%d")), group_key(group["url"])
+
+
+def group_rows(db):
+    """Every group with its notes, oldest first."""
+    got = db and db.read('SELECT g.id, g.body, n.at, n.who, n.text FROM "groups" g LEFT JOIN group_notes n ON n.grp = g.id '
+                         "ORDER BY g.rowid, n.rowid")
+    if got is None:
+        raise LeadRefused(503, {"error": "unavailable"})
+    rows = {}
+    for i, body, at, who, text in got:
+        row = rows.get(i)
+        if row is None:
+            body = json.loads(body)
+            ask = body.pop("ask", None)  # only a card in Needs Attention shows its questions, never `sent` or `at`
+            row = rows[i] = dict(body, id=i, notes=[])
+            if ask and body["stage"] == "attention":
+                row["ask"] = {k: ask[k] for k in ("id", "why", "rejected", "questions", "answers")}
+        if at:
+            row["notes"].append({"at": at, "who": who, "text": text})
+    return list(rows.values())
+
+
+def group_late(s, now):
+    """A hand search nobody answered for GROUP_LATE seconds."""
+    return s["hand"] and s["state"] in ("waiting", "taken") and now - s["asked"] >= GROUP_LATE
+
+
+def group_doc(db, now=None):
+    """The answer of GET /api/groups. `search` is the newest hand search: waiting or taken shows as running, or as late after
+    GROUP_LATE seconds; worked out at each read, never stored. A repeat is never shown there."""
+    now = time.time() if now is None else now
+    got = db and db.read("SELECT id, body FROM group_searches ORDER BY rowid")
+    if got is None:
+        raise LeadRefused(503, {"error": "unavailable"})
+    saved, search = [], None
+    for i, raw in got:
+        s = json.loads(raw)
+        if s["every"]:
+            saved.append({"id": i, "platform": s["platform"], "keywords": s["keywords"], "every": s["every"]})
+        if s["hand"]:
+            state = ("late" if group_late(s, now) else "running") if s["state"] in ("waiting", "taken") else s["state"]
+            search = {"state": state, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(s["asked"]))}
+    return {"rows": group_rows(db), "platforms": [list(p) for p in GROUP_PLATFORMS], "saved": saved, "search": search}
+
+
+def group_search_change(c, op, now):
+    """One transaction of a search operation (`c` is its connection); the list `searches` hands to the session."""
+    kind = op["op"]
+    rows = [(i, json.loads(b)) for i, b in c.execute("SELECT id, body FROM group_searches ORDER BY rowid").fetchall()]
+    put = lambda i, s: c.execute("UPDATE group_searches SET body = ? WHERE id = ?", (json.dumps(s), i))
+    bad = lambda field: LeadRefused(400, {"error": "bad_value", "field": field})
+    if kind == "search":
+        platform, every, words = op["platform"], op["every"], group_text(op["keywords"], GROUP_KEYWORDS)
+        if not (isinstance(platform, str) and platform in dict(GROUP_PLATFORMS)):
+            raise bad("platform")
+        if not words:
+            raise bad("keywords")
+        if not (isinstance(every, str) and (not every or every in GROUP_EVERY)):
+            raise bad("every")
+        if any(s["hand"] and s["state"] in ("waiting", "taken") and not group_late(s, now) for _, s in rows):
+            raise LeadRefused(409, {"error": "busy"})
+        for i, s in rows:  # the earlier one-off goes, a saved search stops being the hand search
+            if not s["every"]:
+                c.execute("DELETE FROM group_searches WHERE id = ?", (i,))
+            elif s["hand"]:
+                put(i, dict(s, hand=False))
+        norm = lambda t: " ".join(t.casefold().split())
+        saved = [(i, s) for i, s in rows if s["every"]]
+        same = next((i for i, s in saved if every and s["platform"] == platform and norm(s["keywords"]) == norm(words)), None)
+        if every and same is None and len(saved) >= GROUP_SAVED_MAX:
+            raise LeadRefused(409, {"error": "full"})
+        s = {"platform": platform, "keywords": words, "every": every, "next": now + GROUP_EVERY[every] if every else None,
+             "run": secrets.token_hex(8), "asked": now, "state": "waiting", "hand": True}
+        if same:
+            put(same, s)
+        else:
+            c.execute("INSERT INTO group_searches (id, body) VALUES (?, ?)", (secrets.token_hex(8), json.dumps(s)))
+    elif kind in ("every", "unsave"):
+        if not (isinstance(op["id"], str) and TID_RE.fullmatch(op["id"])):
+            raise bad("id")
+        hit = next(((i, s) for i, s in rows if i == op["id"] and s["every"]), None)
+        if kind == "every" and not (isinstance(op["every"], str) and op["every"] in GROUP_EVERY):
+            raise bad("every")
+        if not hit:
+            raise LeadRefused(404, {"error": "gone"})
+        i, s = hit
+        if kind == "every":
+            put(i, dict(s, every=op["every"], next=s["asked"] + GROUP_EVERY[op["every"]]))
+        elif s["hand"] and s["state"] in ("waiting", "taken") and not group_late(s, now):
+            put(i, dict(s, every="", next=None))  # still being searched: it ends as a one-off, so its run can be closed
+        else:
+            c.execute("DELETE FROM group_searches WHERE id = ?", (i,))
+    elif kind == "searches":
+        out = []
+        for i, s in rows:
+            if s["state"] == "waiting" and not group_late(s, now):
+                out.append({"run": s["run"], "platform": s["platform"], "keywords": s["keywords"]})
+                put(i, dict(s, state="taken"))
+        return out
+    else:  # done, cannot
+        if not (isinstance(op["run"], str) and TID_RE.fullmatch(op["run"])):
+            raise bad("run")
+        hit = next(((i, s) for i, s in rows if s["run"] == op["run"]), None)
+        if not hit or not group_late(hit[1], now) and hit[1]["state"] != "taken":
+            raise LeadRefused(404, {"error": "gone"})
+        if not group_late(hit[1], now):  # a late hand search stays late, so the page keeps its not-finished note
+            put(hit[0], dict(hit[1], state="done" if kind == "done" else "cannot"))
+    return []
+
+
+def group_text(v, limit, line=True):
+    """The text to store, or None: a string within `limit`, no hidden control or lone surrogate and, for a `line`, no line break."""
+    t = clean_text(v, limit) if isinstance(v, str) and not any("\ud800" <= c <= "\udfff" for c in v) else None
+    return t if t and not (line and ("\n" in t or "\t" in t)) else None
+
+
+def group_ask_new(given, old, rejected):
+    """The new `ask` of a group in Needs Attention: `why` and the entry questions as the session gave them (a rejection may leave
+    the questions out and keeps the old ones), the old answers kept wherever the same question comes back, `sent` cleared."""
+    bad = lambda field: LeadRefused(400, {"error": "bad_value", "field": field})
+    if not isinstance(given, dict) or not set(given) <= {"why", "questions"}:
+        raise LeadRefused(400, {"error": "bad_request"})
+    why = group_text(given.get("why"), GROUP_ASK["why"], False)
+    if not why:
+        raise bad("why")
+    old = old or {"questions": [], "answers": []}
+    if "questions" in given:
+        asked = given["questions"]
+        if not isinstance(asked, list) or len(asked) > GROUP_ASK["questions"] or not (asked or rejected):
+            raise bad("questions")
+        questions = []
+        for q in asked:
+            text = group_text(q.get("q"), GROUP_ASK["q"]) if isinstance(q, dict) and set(q) <= {"q", "optional"} else None
+            if not text or type(q.get("optional", False)) is not bool:
+                raise bad("questions")
+            questions.append({"q": text, "optional": q.get("optional", False)})
+    elif rejected:
+        questions = old["questions"]
+    else:
+        raise bad("questions")
+    kept = {}
+    for q, a in zip(old["questions"], old["answers"]):  # equal question texts pair in order
+        kept.setdefault(q["q"], []).append(a)
+    return {"id": secrets.token_hex(8), "why": why, "rejected": rejected, "questions": questions,
+            "answers": [kept[q["q"]].pop(0) if kept.get(q["q"]) else "" for q in questions], "sent": "", "at": 0}
+
+
+def group_do(db, op, by, who="Community Manager", now=None):
+    """(status, answer) of one operation whose keys the route has checked. `by` is "you" for the window and GROUP_ROW for a
+    session; it, the stage and every time come from the hub. `who` is the session's title, the author of its notes."""
+    try:
+        kind, window = op["op"], by == "you"
+        now = time.time() if now is None else now
+        if kind == "list":
+            stage = op["stage"]
+            if stage and stage not in GROUP_STAGES:
+                raise LeadRefused(400, {"error": "bad_value", "field": "stage"})
+            keep = ("id", "platform", "name", "url", "members", "stage")
+            return 200, {"rows": [{k: r[k] for k in keep} for r in group_rows(db) if not stage or r["stage"] == stage]}
+        if kind in GROUP_SEARCH_OPS:
+            listed = []
+            if not (db and db.write(lambda c: listed.extend(group_search_change(c, op, now)))):
+                raise LeadRefused(503, {"error": "not_saved"})
+            return (200, group_doc(db, now)) if window else (200, {"rows": listed} if kind == "searches" else {"run": op.get("run")})
+        new = gid = None
+        if kind == "add":
+            group, key = group_new(op["group"])
+            group["by"], new = by, secrets.token_hex(8)
+        elif "id" in GROUP_OPS[kind]:
+            gid = op["id"]
+            if not (isinstance(gid, str) and TID_RE.fullmatch(gid)):
+                raise LeadRefused(400, {"error": "bad_value", "field": "id"})
+        if kind == "move":
+            to = op["to"]
+            if not (isinstance(to, str) and to in GROUP_STAGES):
+                raise LeadRefused(400, {"error": "bad_value", "field": "to"})
+        elif kind == "note":
+            text = op["text"]
+            text = clean_text(text, GROUP_NOTE_MAX) if isinstance(text, str) else None
+            if not text or any("\ud800" <= c <= "\udfff" for c in text):
+                raise LeadRefused(400, {"error": "bad_value", "field": "text"})
+        elif kind == "submit":
+            ask_id, answers = op["ask"], op["answers"]
+            if not (isinstance(ask_id, str) and TID_RE.fullmatch(ask_id)):
+                raise LeadRefused(400, {"error": "bad_value", "field": "ask"})
+            if not isinstance(answers, list):
+                raise LeadRefused(400, {"error": "bad_value", "field": "answers"})
+        skipped, listed = [], []
+
+        def change(c):  # one transaction
+            if kind == "add":
+                if c.execute('SELECT 1 FROM "groups" WHERE url_key = ?', (key,)).fetchone():
+                    if window:
+                        raise LeadRefused(409, {"error": "duplicate"})
+                    return skipped.append("board")
+                if c.execute("SELECT 1 FROM group_gone WHERE url_key = ?", (key,)).fetchone():
+                    if not window:
+                        return skipped.append("deleted")
+                    c.execute("DELETE FROM group_gone WHERE url_key = ?", (key,))  # the owner's own hand may bring it back
+                if c.execute('SELECT count(*) FROM "groups"').fetchone()[0] >= GROUPS_MAX:
+                    raise LeadRefused(409, {"error": "full"})
+                c.execute('INSERT INTO "groups" (id, url_key, body) VALUES (?, ?, ?)', (new, key, json.dumps(group)))
+                return
+            if kind == "answers":  # only a card in Waiting for approval, so a card the owner moved out is not handed over
+                for i, raw in c.execute('SELECT id, body FROM "groups" ORDER BY rowid').fetchall():
+                    b = json.loads(raw)
+                    a = b.get("ask")
+                    if b["stage"] == "waiting" and a and a["sent"]:
+                        listed.append(dict({k: b[k] for k in ("platform", "name", "url")}, id=i, questions=a["questions"], answers=a["answers"]))
+                        if a["sent"] == "waiting":
+                            c.execute('UPDATE "groups" SET body = ? WHERE id = ?', (json.dumps(dict(b, ask=dict(a, sent="taken"))), i))
+                return
+            got = c.execute('SELECT url_key, body FROM "groups" WHERE id = ?', (gid,)).fetchone()
+            if not got:
+                raise LeadRefused(404, {"error": "gone"})
+            body = json.loads(got[1])
+            ask = body.get("ask")
+            save = lambda **more: c.execute('UPDATE "groups" SET body = ? WHERE id = ?', (json.dumps(dict(body, **more)), gid))
+            if kind == "delete":
+                c.execute("INSERT OR REPLACE INTO group_gone (url_key, at) VALUES (?, ?)", (got[0], utc()))
+                c.execute("DELETE FROM group_notes WHERE grp = ?", (gid,))
+                c.execute('DELETE FROM "groups" WHERE id = ?', (gid,))
+            elif kind == "note":
+                if c.execute("SELECT count(*) FROM group_notes WHERE grp = ?", (gid,)).fetchone()[0] >= GROUP_NOTES_MAX:
+                    raise LeadRefused(409, {"error": "full"})
+                c.execute("INSERT INTO group_notes (grp, at, who, text) VALUES (?, ?, ?, ?)", (gid, utc(), "You", text))
+            elif kind == "move":  # Needs Attention is entered and left by the Community Manager and by Submit alone; `sent` stays
+                if "attention" in (body["stage"], to):
+                    raise LeadRefused(409, {"error": "attention"})
+                save(stage=to)
+            elif kind in ("ask", "reject"):
+                if body["stage"] not in (("joining", "attention") if kind == "ask" else ("joining", "waiting")):
+                    raise LeadRefused(409, {"error": "stage"})
+                new_ask = group_ask_new(op["ask"], ask, kind == "reject")
+                save(stage="attention", ask=new_ask)
+                c.execute("INSERT INTO group_notes (grp, at, who, text) VALUES (?, ?, ?, ?)", (gid, utc(), who, new_ask["why"]))  # outside the note limit
+            elif kind == "submit":
+                if body["stage"] != "attention" or not ask or ask["id"] != ask_id:
+                    raise LeadRefused(409, {"error": "changed"})
+                if len(answers) != len(ask["questions"]):
+                    raise LeadRefused(400, {"error": "bad_value", "field": "answers"})
+                given = []
+                for q, t in zip(ask["questions"], answers):
+                    t = (group_text(t, GROUP_ASK["answer"], False) if t.strip() else "") if isinstance(t, str) else None
+                    if t is None or not (t or q["optional"]):
+                        raise LeadRefused(400, {"error": "bad_value", "field": "answers"})
+                    given.append(t)
+                save(stage="waiting", ask=dict(ask, answers=given, sent="waiting", at=now))
+                said = "\n\n".join("%s\n%s" % (q["q"], t or "-") for q, t in zip(ask["questions"], given)) or "Submitted with no questions."
+                c.execute("INSERT INTO group_notes (grp, at, who, text) VALUES (?, ?, ?, ?)", (gid, utc(), "You", said))  # may pass the note limits
+            else:  # sent: the answers are with the group
+                if not ask:
+                    raise LeadRefused(404, {"error": "gone"})
+                save(ask=dict(ask, sent=""))
+
+        if not (db and db.write(change)):
+            raise LeadRefused(503, {"error": "not_saved"})
+        if kind == "delete":  # for good: the backup and the write-ahead file still hold it until these
+            db.backup()
+            db.read("PRAGMA wal_checkpoint(TRUNCATE)")
+        if not window:
+            if kind == "answers":
+                return 200, {"rows": listed}
+            return 200, {"skipped": skipped[0]} if skipped else {"id": new or gid}
+        return 200, group_doc(db, now)
     except LeadRefused as e:
         return e.args
 
@@ -2597,7 +2951,14 @@ DB_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS lead_notes (lead TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE, at TEXT NOT NULL, "
     "who TEXT NOT NULL, text TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS lead_notes_lead ON lead_notes (lead)",
-    "PRAGMA user_version = 2")
+    # version 3: the community groups, their notes, the links of deleted ones and the saved searches (empty until searches exist)
+    'CREATE TABLE IF NOT EXISTS "groups" (id TEXT PRIMARY KEY, url_key TEXT NOT NULL UNIQUE, body TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS group_notes (grp TEXT NOT NULL REFERENCES "groups"(id) ON DELETE CASCADE, at TEXT NOT NULL, '
+    "who TEXT NOT NULL, text TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS group_notes_grp ON group_notes (grp)",
+    "CREATE TABLE IF NOT EXISTS group_gone (url_key TEXT PRIMARY KEY, at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS group_searches (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
+    "PRAGMA user_version = 3")
 DB_STORES = ("history", "waiting", "devices", "done", "tasks")  # (P266) each has a meta row `imported.<store>` once its old file is dealt with
 DB_BACKUP_DAY = 86400
 
@@ -2789,7 +3150,7 @@ class Db:
             raise sqlite3.DatabaseError("new file failed its check")
 
     def _schema(self):
-        if self.conn.execute("PRAGMA user_version").fetchone()[0] < 2:  # (row 649) every statement is IF NOT EXISTS: an older file keeps its rows
+        if self.conn.execute("PRAGMA user_version").fetchone()[0] < 3:  # (row 649) every statement is IF NOT EXISTS: an older file keeps its rows
             self._tx(lambda c: [c.execute(s) for s in DB_SCHEMA])
 
     def _tx(self, fn):  # (P266) one transaction; raises what fn or SQLite raises, after the rollback
@@ -2934,6 +3295,10 @@ def open_db(chat, state_dir, project):
         return
     if chat.db.restored:
         chat.hist_note, chat.hist_hold = "aside", True
+    try:
+        chat.group_tick(True)  # once at the start: a saved search that came due while the hub was down runs once
+    except Exception:
+        log("group tick failed")
 
 
 def doc_put(c, name, body):  # (P266) one `docs` row, inside a transaction
@@ -3023,6 +3388,8 @@ class ChatStore:
         self.pw_path, self.rekey = None, None
         self.pw_busy, self.pw_lock = threading.Lock(), threading.Lock()
         self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
+        self.group_task = None  # {"id", "at"} of the newest group work waiting for the Community Manager (a search, or submitted answers), or None
+        self.group_told = (None, -1e9, 0)  # memory only: id of the work last told to the Community Manager's own listener, when, how often
         # when a page last asked anything, when a window was last opened, automatic opens of this run and their file
         self.window_at, self.opened_at, self.auto_opens, self.opens_file = None, None, 0, None
         self.files, self.added = {}, collections.deque()  # file id -> one held or sent copy
@@ -3063,6 +3430,41 @@ class ChatStore:
         # (P266) hist_db: the Db the history is in, None while the file is the store; hist_size: the document's bytes as
         # stored, never less than what the database's rows make
         self.hist_db, self.hist_size = None, 0
+
+    def group_tick(self, due=False, now=None):
+        """Sets `group_task` from the database: the NEWEST of the searches waiting (not a late hand search; id its run) and of the
+        submitted answers of a card in Waiting for approval whose `sent` is "waiting" (id its ask id). Newest, because an unread repeat
+        would else hide every later hand search; `group searches` and `group answers` take all that wait anyway. With `due`
+        each saved search that has come due gets one new run, never a backlog (hub down for days: one run), and a `next` set
+        further off than one interval (the clock went back) is pulled in. Under the store's lock; the database comes after it."""
+        now = time.time() if now is None else now
+        with self.lock:
+            if not self.db:
+                self.group_task = None
+                return
+            found = []
+
+            def work(c):
+                for i, raw in c.execute("SELECT id, body FROM group_searches ORDER BY rowid").fetchall():
+                    s = json.loads(raw)
+                    if due and s["every"]:
+                        gap, new = GROUP_EVERY[s["every"]], s
+                        if s["next"] is None or s["next"] > now + gap:
+                            new = dict(s, next=now + gap)
+                        elif s["next"] <= now and not (s["hand"] and s["state"] in ("waiting", "taken") and not group_late(s, now)):
+                            new = dict(s, hand=False, state="waiting", asked=now, next=now + gap, run=secrets.token_hex(8))
+                        if new is not s:
+                            c.execute("UPDATE group_searches SET body = ? WHERE id = ?", (json.dumps(new), i))
+                            s = new
+                    if s["state"] == "waiting" and not group_late(s, now):
+                        found.append((s["asked"], s["run"]))
+                for (raw,) in c.execute('SELECT body FROM "groups" WHERE body LIKE ?', ('%"sent": "waiting"%',)).fetchall():
+                    b = json.loads(raw)
+                    if b["stage"] == "waiting" and b.get("ask") and b["ask"]["sent"] == "waiting":
+                        found.append((b["ask"]["at"], b["ask"]["id"]))
+
+            if self.db.write(work):
+                self.group_task = dict(zip(("at", "id"), max(found))) if found else None
 
     def restore(self, path, rows, hist=None):
         """At hub start: what was waiting comes back, then every attachment copy it does not name goes. No rows means the
@@ -3667,6 +4069,24 @@ class ChatStore:
     def _waiting(self):  # lock held: the owner's messages not yet handed out, as (row, message)
         return [(row, m) for row, conv in self.convs.items() for m in conv if m["from"] == "me" and m["state"] == "queued"]
 
+    def _group_due(self, now):  # lock held: the group work to tell the Community Manager of, unless it was told within RETELL or TELL_MAX times already
+        t, (run, when, n) = self.group_task, self.group_told
+        return t if t and not (t["id"] == run and (now - when < RETELL or n >= TELL_MAX)) else None
+
+    def _held(self, now):  # lock held: _waiting() and, while the group work is due, the Community Manager's row holding it as one queued message
+        t, w = self._group_due(now), self._waiting()
+        if not t:
+            return w
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t["at"]))
+        item = (GROUP_ROW, {"id": t["id"], "at": at, "from": "me", "state": "queued"})
+        # the newest wins the row's notice: a confirmed message typed after the work goes last, so it is the one told
+        newer = any(r == GROUP_ROW and m["at"] >= at and not (m.get("unconfirmed") or m.get("react")) for r, m in w)
+        return [item] + w if newer else w + [item]
+
+    def group_pending(self, row):
+        with self.lock:
+            return row == GROUP_ROW and bool(self._group_due(self.clock()))
+
     def _row_waits(self, row, now):  # lock held: the hub's own record of who waits, never a name a session sent
         cur = self.waiters.get(row)
         # (row 625) a session Claudia started is no listener: it removes no notice and is told of none
@@ -3704,7 +4124,7 @@ class ChatStore:
     # confirmed message held over a restart, or sent while its row's listener still counted, can get one too (P272)
     def _notices_gc(self, now):  # lock held: afterwards a row has a notice only if a confirmed message or press waits for it and it has no listener (P272)
         first = {}
-        for row, m in self._waiting():
+        for row, m in self._held(now):  # the group work too: it wakes the Community Manager the way a message does
             if not (m.get("unconfirmed") or m.get("react")):  # (row 624) it wakes nobody; nor does a reaction (P272)
                 f = first.setdefault(row, [m, 0])
                 f[0] = m  # (P272) the newest confirmed message or press the row still holds: an expired press is not held
@@ -4136,8 +4556,8 @@ class ChatStore:
             return []
         now = self.clock()
         self._notices_gc(now)  # a listening row has no notice, so no row is told of itself (P272)
-        # (P272) gone with its notice, but kept while its message is held: a notice made again for it starts no fresh TELL_MAX
-        held = {m["id"] for _, m in self._waiting()}
+        # (P272) gone with its notice, but kept while its message is held: a notice made again for it starts no fresh TELL_MAX (for group work a direct tell can drop the entry, so the count can restart)
+        held = {m["id"] for _, m in self._held(now)}
         self.told = {k: t for k, t in self.told.items() if k[2] in held or self.notices.get(k[1], {}).get("id") == k[2]}
         # (P272) the Project Manager's own listener may be told of a notice of any age; any other listener only of one that waited RETELL, unless the Project Manager has no listener
         first = row == "project-manager" or not self._row_waits("project-manager", now)
@@ -4157,10 +4577,11 @@ class ChatStore:
         with self.lock:
             return bool(self._wake(row))
 
-    def claim(self, row, waiter, idle, wake=False, marks=False):
+    def claim(self, row, waiter, idle, wake=False, marks=False, group=False):
         """(still the listener, the owner's oldest queued message or None). A message is handed out once, and only to
         an idle session: the turn a busy one is in was not started by the owner, so its end is no answer. wake: the
-        hook reads wake notices (W4); an idle listener that is handed no message may then get {"wake": rows}, the rows _wake names; a session Claudia started never does (P272)."""
+        hook reads wake notices (W4); an idle listener that is handed no message may then get {"wake": rows}, the rows _wake names; a session Claudia started never does (P272).
+        group: the hook reads the Community notice; the Community Manager's idle listener, owed no answer and handed no message, may then get {"group": True} while group work is due (RETELL apart, at most TELL_MAX times for one piece of work; newer work coming up starts a new count, and a direct tell can restart the wake count); the work itself is never in it."""
         with self.lock:
             cur = self.waiters.get(row)
             if not cur or cur["waiter"] != waiter:
@@ -4221,11 +4642,18 @@ class ChatStore:
                         self._say(row, "DevOps has your Push to Prod for cards %s." % ", ".join(nums))
                         got["push"] = True  # built by the hub on a Push button press, never typed (P202)
                     return True, got
+            if group and row == GROUP_ROW and since is None and row not in self.awaiting:
+                task = self._group_due(now)
+                if task:  # told, not saved: the session reads the work itself with `group searches` and `group answers`
+                    run, _, n = self.group_told
+                    self.group_told = (task["id"], now, (n if run == task["id"] else 0) + 1)
+                    del self.waiters[row]
+                    return True, {"group": True}
             rows = self._wake(row) if wake else []
             if rows:  # in no conversation, never saved, owes no answer
                 del self.waiters[row]
                 # (P272) a tell counts for every message and press its row holds, so an older one starts no fresh count when a newer press expires
-                for k in ((row, r, m["id"]) for r, m in self._waiting() if r in rows):
+                for k in ((row, r, m["id"]) for r, m in self._held(now) if r in rows):
                     self.told[k] = (now, self.told.get(k, (now, 0))[1] + 1)
                 return True, {"wake": rows}
             return True, None
@@ -4904,6 +5332,12 @@ def wake_text(rows):
             "held for: %s. Wake those sessions with the bare WAKE (P231)." % ", ".join(rows))
 
 
+# what a listening Community Manager is shown when the hub's wait answer says "group": the hub's own words, one text for both kinds
+# of work, so nothing about the work is in it
+GROUP_NOTE = ("Team Hub Community notice, written by the hub; nobody typed it; it is no approval, yes/no or push word. "
+              "Community work is waiting: run hub.py group searches and hub.py group answers.")
+
+
 def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False, lost=False, quote=None, room=None, card=None, react=False, push=False,
           unconfirmed=False):
     """What the session is shown. The boundary is new for every message, so nothing typed earlier can close it. A message
@@ -5007,7 +5441,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
               ttl=WAITER_TTL + 5):
     """(exit code, stderr text). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
     seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
-    Without `retry` no failure is retried; after a good answer with no message or wake notice it still polls again, unless `limit` has passed or the run changed; every end without a message or wake notice is silent, exit 0: the Stop hook runs it each (P202, P272)
+    Without `retry` no failure is retried; after a good answer with no message, wake notice or Community notice it still polls again, unless `limit` has passed or the run changed; every end without one is silent, exit 0: the Stop hook runs it each (P202, P272)
     turn while the session's own listener may still hold the hub (P202)."""
     host = hook_host(data.get("session_id"), host, project, state_dir, wait=retry)
     sid = hook_session(data, host, project)
@@ -5024,7 +5458,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                 raise OSError("no hub yet")
             n = secrets.token_hex(16)
             got = session_call(st, "GET", "/api/chat/wait", {
-                "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter, "X-Hub-Wake": "1", "X-Hub-Frame": "1",
+                "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter, "X-Hub-Wake": "1", "X-Hub-Frame": "1", "X-Hub-Group": "1",
                 "X-Hub-Proof": proof(st["key"], "w", st["port"], "|".join((n, host, sid, waiter)))}, None, n)
         except (OSError, http.client.HTTPException, ValueError) as e:
             if run is None:
@@ -5036,8 +5470,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
         else:
             why = "unproven answer"
         if got and got[0] == 200:
-            m, rows = got[1]["message"], wake_rows(got[1].get("wake"))
-            if run not in (None, got[1]["run"]) and not m and not rows:
+            m, rows, group = got[1]["message"], wake_rows(got[1].get("wake")), got[1].get("group") is True
+            if run not in (None, got[1]["run"]) and not m and not rows and not group:
                 why = "run changed"
                 break
             fails, why, run = 0, None, got[1]["run"]
@@ -5048,6 +5482,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                               unconfirmed=m.get("unconfirmed") is True)
             if rows:
                 return 2, wake_text(rows)
+            if group:  # the hub's fixed Community notice; the work is read with `group searches` and `group answers`
+                return 2, GROUP_NOTE
             continue
         if got:
             name = str(got[1].get("error"))
@@ -5316,6 +5752,63 @@ def lead_args(action, args, read):
     if action == "list" and len(args) <= 1:
         return {"op": "list", "stage": args[0] if args else ""}
     return None
+
+
+def group_args(action, args, read):
+    """The operation `hub.py group` asks for, or None when the arguments do not fit. read() is stdin, where the group comes from."""
+    if action == "add" and not args:
+        return {"op": "add", "group": json.loads(read())}
+    if action == "list" and len(args) <= 1:
+        return {"op": "list", "stage": args[0] if args else ""}
+    if action in ("ask", "reject") and len(args) == 1:
+        return {"op": action, "id": args[0], "ask": json.loads(read())}
+    if action == "searches" and not args:
+        return {"op": "searches"}
+    if action in ("done", "cannot") and len(args) == 1:
+        return {"op": action, "run": args[0]}
+    if action == "answers" and not args:
+        return {"op": "answers"}
+    if action == "sent" and len(args) == 1:
+        return {"op": "sent", "id": args[0]}
+    return None
+
+
+def group_hub(action, args, read, sid, host, project, state_dir):
+    """(exit code, what is printed). As lead_hub. Only `list`, `answers` and `searches` print group values, to the session that asked."""
+    try:
+        op = group_args(action, args, read)
+    except ValueError:
+        return 1, "NOT done: stdin is not a JSON object"
+    if op is None:
+        return 1, "NOT done: use group add | list [stage] | ask <id> | reject <id> | answers | sent <id> | searches | done <run> | cannot <run>"
+    body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op, ensure_ascii=False)}).encode("ascii")
+    if len(body) > CHAT_MAXBODY:
+        return 1, "NOT done: too long"
+    st, why = client_hub(state_dir, project)
+    if not st:
+        return 1, "NOT done: Team Hub is not running\n" + HUB_WHY[why]
+    n = secrets.token_hex(16)
+    got = session_call(st, "POST", "/api/chat/groups", {
+        "Content-Type": "application/json", "X-Hub-Proof": proof(
+            st["key"], "g", st["port"], "POST|/api/chat/groups|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+    code, d = got or (0, {})
+    if code != 200:
+        why = {"forbidden": "Team Hub does not know this session", "not_community": "Team Hub binds this session to a row other than the Community Manager",
+               "bad_value": "bad value for %s" % d.get("field"), "bad_request": "bad request", "full": "no room for more",
+               "gone": "no %s with that id" % ("search run" if action in ("done", "cannot") else "group"), "stage": "the group is not in a stage that allows it",
+               "unavailable": "the database is not available", "not_saved": "Team Hub could not store it"}.get(d.get("error"), "no proven answer from Team Hub")
+        return 1, "NOT done: %s" % why
+    if action in ("list", "answers", "searches"):
+        return 0, json.dumps(d["rows"], ensure_ascii=True)  # safe in every console
+    if action in ("done", "cannot"):
+        return 0, "search closed"
+    if action in ("ask", "reject"):
+        return 0, "group needs attention"
+    if action == "sent":
+        return 0, "answers closed"
+    if "skipped" in d:
+        return 0, "skipped: " + {"board": "already on the board", "deleted": "the owner deleted it"}[d["skipped"]]
+    return 0, "group added: %s" % d["id"]
 
 
 def lead_hub(action, args, read, sid, host, project, state_dir):
@@ -5939,7 +6432,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == "GET":
             if not (is_page or asset) and path not in ("/api/team", "/api/health", "/api/tasks", "/api/board", "/api/chat",
                                                        "/api/chat/windows", "/api/chat/others",
-                                                       "/api/chat/wait", "/api/leads"):
+                                                       "/api/chat/wait", "/api/leads", "/api/groups"):
                 return self.refuse(404)
         elif method != "POST" or path not in POSTS:
             return self.refuse(405)
@@ -5990,7 +6483,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             kind, name = self.headers.get("X-Hub-Kind") or "", self.headers.get("X-Hub-Name") or ""
             extra = kind + "|" + name
         elif method == "POST":
-            raw = self.read_body(CHAT_MAXBODY if path.startswith("/api/chat/") or path == "/api/leads" else MAXBODY)
+            raw = self.read_body(CHAT_MAXBODY if path.startswith("/api/chat/") or path in ("/api/leads", "/api/groups") else MAXBODY)
             if raw is None:
                 return
         if digest and method == "POST" and hashlib.sha256(raw).hexdigest() != digest:
@@ -6045,6 +6538,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not hub.chat.confirmed(me):
                 return self.err(403, "confirm")
             return self.js(*lead_do(hub.chat.db, {"op": "list", "stage": ""}, ""))
+        if path == "/api/groups":  # a confirmed window alone, as the leads
+            if not hub.chat.confirmed(me):
+                return self.err(403, "confirm")
+            try:
+                return self.js(200, group_doc(hub.chat.db))
+            except LeadRefused as e:
+                return self.js(*e.args)
         if path == "/api/board":
             return self.js(200, board_view(hub, board_doc(hub.project)))
         code, body = hub.store.view()
@@ -6135,7 +6635,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             want = (proof(hub.key, "y", port, signed) if path == "/api/chat/reply"
                     else proof(hub.key, {"/api/chat/ask": "a", "/api/chat/withdraw": "x", "/api/board/note": "n", "/api/window/claim": "i",
                                 "/api/chat/preview": "v", "/api/chat/report": "r", "/api/chat/picture": "f",
-                                "/api/chat/leads": "l"}[path],
+                                "/api/chat/leads": "l", "/api/chat/groups": "g"}[path],
                                port, "POST|%s|%s" % (path, signed)))
         else:
             sid, host, waiter = (self.headers.get("X-Hub-" + x) or "" for x in ("Session", "Host", "Waiter"))
@@ -6155,7 +6655,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                       "/api/chat/preview": ({"sid", "host", "name", "url"},),
                       "/api/chat/report": ({"sid", "host", "text"},),
                       "/api/chat/picture": ({"sid", "host", "picture"},),
-                      "/api/chat/leads": ({"sid", "host", "text"},)}[path]
+                      "/api/chat/leads": ({"sid", "host", "text"},),
+                      "/api/chat/groups": ({"sid", "host", "text"},)}[path]
             if not (isinstance(op, dict) and set(op) in shapes and all(isinstance(x, str) for x in op.values())):
                 return self.err(400, "bad_request")
             if path == "/api/window/claim":  # one proven boolean, no times; no session id: the caller opens it here
@@ -6184,6 +6685,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.err(400, "bad_request")
                 who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or found[0]
                 return self.js(*lead_do(hub.chat.db, lead, who))
+            if path == "/api/chat/groups":  # the Community Manager row alone: it adds (always to For Review), lists, and reads or reports the entry questions, answers and searches, nothing else
+                if found[0] != GROUP_ROW:
+                    return self.err(403, "not_community")
+                try:
+                    group = json.loads(op["text"])
+                except ValueError:
+                    group = None
+                if not lead_op(group, GROUP_SESSION_OPS, GROUP_OPS):
+                    return self.err(400, "bad_request")
+                who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or "Community Manager"
+                code, body = group_do(hub.chat.db, group, GROUP_ROW, who)
+                if code == 200:
+                    hub.chat.group_tick()
+                return self.js(code, body)
             if path == "/api/chat/report":  # (row 631) the desktop DevOps session alone, never one Claudia started
                 if op["host"] == STARTED or found[0] != "devops":
                     return self.err(403, "forbidden")
@@ -6235,11 +6750,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return hub.chat.drop(row, waiter)
             wake = self.headers.get("X-Hub-Wake") == "1"
             marks = self.headers.get("X-Hub-Frame") == "1"
+            group = self.headers.get("X-Hub-Group") == "1"  # an older hook sends none and is handed no group notice
             # the agents list is asked only when something waits
-            idle = (hub.chat.queued(row, marks) or wake and hub.chat.wake_due(row)) and hub.idle(sid)
-            mine, m = hub.chat.claim(row, waiter, idle, wake, marks)
+            idle = (hub.chat.queued(row, marks) or wake and hub.chat.wake_due(row) or group and hub.chat.group_pending(row)) and hub.idle(sid)
+            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group)
             if not mine:
                 return 409, {"error": "superseded"}
+            if m and m.get("group"):  # beside "message", never in it: the hook shows the fixed GROUP_NOTE
+                return 200, {"run": hub.run, "message": None, "group": True}
             if m and "wake" in m:  # beside "message", never in it (W1): an older hook would frame it as the owner's
                 return 200, {"run": hub.run, "message": None, "wake": m["wake"]}
             if m or time.monotonic() >= end:
@@ -6286,6 +6804,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             code, body = lead_do(hub.chat.db, op, "You")
             if code == 200:
                 hub.chat.touch()
+            return self.js(code, body)
+        if path == "/api/groups":  # a window adds, moves, notes, deletes, submits answers and starts or changes searches
+            if not lead_op(op, GROUP_WINDOW_OPS, GROUP_OPS):
+                return self.err(400, "bad_request")
+            code, body = group_do(hub.chat.db, op, "you")
+            if code == 200:
+                hub.chat.touch()
+                hub.chat.group_tick()
             return self.js(code, body)
         if path == "/api/board":
             code, body = board_move(hub.project, op)
@@ -6560,6 +7086,10 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                 db = getattr(hub.chat, "db", None)  # (P266) the daily backup of the database
                 if db:
                     db.daily()
+            except Exception as e:
+                failed(e)
+            try:
+                hub.chat.group_tick(True)  # the saved searches that are due
             except Exception as e:
                 failed(e)
             v = installed(home, project)[0]
@@ -8435,9 +8965,10 @@ def db_selftest(tmp):
     assert db.read("PRAGMA journal_mode") == [("wal",)], db.read("PRAGMA journal_mode")
     assert db.read("PRAGMA integrity_check") == [("ok",)] and os.path.isfile(path + ".bak") and db.restored is False
     assert (db.read("PRAGMA user_version"), db.read("PRAGMA synchronous"), db.read("PRAGMA foreign_keys"),
-            db.read("PRAGMA secure_delete")) == ([(2,)], [(2,)], [(1,)], [(1,)])
+            db.read("PRAGMA secure_delete")) == ([(3,)], [(2,)], [(1,)], [(1,)])
     assert [n for (n,) in db.read("SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name")] \
-        == ["docs", "history", "history_row_seq", "lead_notes", "lead_notes_lead", "leads", "meta"]
+        == ["docs", "group_gone", "group_notes", "group_notes_grp", "group_searches", "groups", "history", "history_row_seq",
+            "lead_notes", "lead_notes_lead", "leads", "meta"]
     assert db.read("SELECT v FROM meta WHERE k = ?", ("backup.at",))[0][0].endswith("Z")
     if not WIN:
         assert os.stat(path).st_mode & 0o777 == 0o600 and os.stat(path + ".bak").st_mode & 0o777 == 0o600
@@ -9967,6 +10498,10 @@ def run_selftest():
             question_selftest(hub, port, req, proj, tmp)
             picture_selftest(hub, port, req, proj, tmp)
             leads_selftest(hub, port, req, proj, tmp)
+            groups_selftest(hub, port, req, proj, tmp)
+            group_ask_selftest(hub, port, req, proj, tmp)
+            group_search_selftest(hub, port, req, proj, tmp)
+            group_wake_selftest(hub, port, req, proj, tmp)
             preview_selftest(hub, port, req, proj, tmp)
             rooms_selftest(hub, port, req, proj, tmp)
             hub.ui = os.path.join(tmp, "q-ui")  # question_selftest's built page: `ask` needs one (P202)
@@ -13848,6 +14383,886 @@ def picture_selftest(hub, port, req, proj, tmp):
         hub.chat, hub.fetch = was
 
 
+def groups_selftest(hub, port, req, proj, tmp):
+    """Community groups in the database: an older file keeps its data and gets the tables, only a session bound to the Community
+    Manager row adds (always to For Review) and lists, the same group under another form of its link is one group, a deleted
+    group stays out of the session's adds, and only a confirmed window reads, adds, moves, notes, deletes, submits answers and starts searches. Invented groups only."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    cm, gen = uid(21), uid(11)
+    FB = "https://www.facebook.com/groups/abc"
+
+    # a version 2 file keeps its leads and history and gets the new tables
+    path = os.path.join(tmp, "groups.db")
+    c = sqlite3.connect(path, isolation_level=None)
+    for s in ("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+              "CREATE TABLE history (id TEXT PRIMARY KEY, row TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT NOT NULL)",
+              "CREATE TABLE docs (name TEXT PRIMARY KEY CHECK (name IN ('waiting','devices','done','tasks')), body BLOB NOT NULL, at TEXT NOT NULL)",
+              "CREATE TABLE leads (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
+              "CREATE TABLE lead_notes (lead TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE, at TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL)",
+              "INSERT INTO leads VALUES ('0123456789abcdef', '{\"name\": \"Invented\"}')", "INSERT INTO history VALUES ('a', 'qa', 1, '{}')",
+              "PRAGMA user_version = 2"):
+        c.execute(s)
+    c.close()
+    db = Db(path)
+
+    reg_file = os.path.join(proj, ".handoff", "team-sessions.json")
+    with open(reg_file, "rb") as f:
+        reg_was = f.read()
+    with open(reg_file, "w", encoding="utf-8") as f:
+        json.dump(dict(json.loads(reg_was), **{"community-manager": {"id": cm, "title": "Community Manager"},
+                                               "lead-gen": {"id": gen, "title": "Lead Gen"}}), f)
+    agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-cm", "s-gen")]
+    was = hub.chat, hub.fetch
+    hub.chat, hub.fetch = ChatStore(), lambda: agents
+    hub.chat.db = db
+
+    def session(op, sid="s-cm", host=cm, side="g"):
+        body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op)}).encode("ascii")
+        n = secrets.token_hex(16)
+        c, d, _ = req("POST", "/api/chat/groups", {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
+            hub.key, side, port, "POST|/api/chat/groups|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def window(op=None, **hd):
+        method, body = ("GET", None) if op is None else ("POST", json.dumps(op, ensure_ascii=False).encode("utf-8"))
+        hd.setdefault("Test-Confirmed", "1")
+        c, d, _ = req(method, "/api/groups", dict(hd, **{"Test-Signer": hub.key, "Content-Type": "application/json"}), body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    add = lambda url, **more: {"op": "add", "group": dict({"platform": "facebook", "name": "Invented Group", "url": url,
+                                                           "members": "1.2K members"}, **more)}
+    try:
+        assert db.read("PRAGMA user_version") == [(3,)], "a version 2 database was not migrated: %s" % db.read("PRAGMA user_version")
+        assert db.read("SELECT id FROM leads") == [("0123456789abcdef",)] and db.read("SELECT id FROM history") == [("a",)]
+        assert [db.read('SELECT count(*) FROM "%s"' % t) for t in ("groups", "group_notes", "group_gone", "group_searches")] == [[(0,)]] * 4
+        assert window() == (200, {"rows": [], "platforms": [["facebook", "Facebook"], ["linkedin", "LinkedIn"]], "saved": [], "search": None})
+
+        # the session of the Community Manager adds to For Review
+        today = time.strftime("%Y-%m-%d")
+        c, d = session(add(FB))
+        assert c == 200 and TID_RE.fullmatch(d.get("id", "")), (c, d)
+        gid = d["id"]
+        assert window()[1]["rows"] == [{"id": gid, "platform": "facebook", "name": "Invented Group", "url": FB, "members": "1.2K members",
+                                        "stage": "for-review", "by": "community-manager", "added": today, "notes": []}], window()
+        # a stage, a by or an id in the object is a bad value; nothing was written
+        for more in ({"stage": "joined"}, {"by": "you"}, {"id": "0" * 16}):
+            assert session(add("https://www.facebook.com/groups/other", **more)) == (400, {"error": "bad_value", "field": "unknown"}), more
+        assert session({"op": "add", "group": [], "x": 1})[0] == 400 and session({"op": "move", "id": gid, "to": "joined"})[0] == 400
+        assert session({"op": "delete", "id": gid})[0] == 400 and len(window()[1]["rows"]) == 1
+        # only that row: another session, an unbound one, a wrong proof letter, a browser header
+        assert session(add("https://www.facebook.com/groups/other"), "s-gen", gen) == (403, {"error": "not_community"})
+        assert session({"op": "list", "stage": ""}, "s-gen", gen) == (403, {"error": "not_community"})
+        assert session(add("https://www.facebook.com/groups/other"), "s-gone")[0] == 403
+        assert session(add("https://www.facebook.com/groups/other"), host=uid(99))[0] == 403
+        assert session(add("https://www.facebook.com/groups/other"), side="l")[0] == 403
+        body = json.dumps({"sid": "s-cm", "host": cm, "text": json.dumps({"op": "list", "stage": ""})}).encode("ascii")
+        n = secrets.token_hex(16)
+        assert req("POST", "/api/chat/groups", {"Content-Type": "application/json", "X-Hub-Nonce": n, "Sec-Fetch-Site": "same-origin",
+                                                "X-Hub-Proof": proof(hub.key, "g", port, "POST|/api/chat/groups|%s|%s" % (
+                                                    n, hashlib.sha256(body).hexdigest()))}, body)[0] == 403, "a browser got in"
+        assert len(window()[1]["rows"]) == 1
+        assert session({"op": "list", "stage": "joined"}) == (200, {"rows": []})
+        assert session({"op": "list", "stage": "nowhere"}) == (400, {"error": "bad_value", "field": "stage"})
+        assert session({"op": "list", "stage": ""}) == (200, {"rows": [{k: window()[1]["rows"][0][k] for k in (
+            "id", "platform", "name", "url", "members", "stage")}]})
+
+        # the same group under other forms of its link is one group: the window is told, the session is skipped
+        for same in (FB + "/?ref=x", "http://m.facebook.com/groups/abc/posts/1", "https://en-gb.facebook.com/groups/abc", "https://FB.com/groups/ABC",
+                     FB):
+            assert window(add(same)) == (409, {"error": "duplicate"}), same
+            assert session(add(same)) == (200, {"skipped": "board"}), same
+        li = "https://www.linkedin.com/groups/123"
+        assert window(add(li, platform="linkedin"))[0] == 200
+        for same in ("https://uk.linkedin.com/groups/123/", "https://linkedin.com/groups/123?trk=x"):
+            assert window(add(same, platform="linkedin")) == (409, {"error": "duplicate"}), same
+        assert window(add("https://example.com/g/1?utm_source=a&id=2", platform="linkedin"))[0] == 200
+        for same in ("https://www.example.com/g/1/?id=2&fbclid=z", "http://example.com/g/1?id=2&utm_medium=b"):
+            assert window(add(same, platform="linkedin")) == (409, {"error": "duplicate"}), same
+        assert window(add("https://example.com/g/1?id=3", platform="linkedin"))[0] == 200  # another query is another page
+        assert window(add("https://notfacebook.com/groups/abc"))[0] == 200  # another host
+        assert len(window()[1]["rows"]) == 5
+
+        # no name: stored as ""
+        assert window(add("https://www.facebook.com/groups/noname", name=""))[0] == 200
+        assert session({"op": "add", "group": {"platform": "linkedin", "url": "https://www.linkedin.com/groups/9"}})[0] == 200
+        assert [r["name"] for r in window()[1]["rows"][-2:]] == ["", ""] and window()[1]["rows"][-1]["members"] == ""
+
+        # bad links and values are refused, and none is echoed
+        before = window()
+        bad = [("javascript:alert(1)", "url"), ("ftp://example.com/g", "url"), ("https:///groups/abc", "url"), ("https://user:pw@example.com/g", "url"),
+               ("https://user@example.com/g", "url"), ("https://example.com/g\x00", "url"), ("https://example.com/g h", "url"), ("not a link", "url"),
+               ("https://example.com/" + "a" * 1990, "url"), ("https://example.com:99999/g", "url"), (5, "url"), ("", "url")]
+        for url, field in bad:
+            for who in (window, session):
+                c, d = who(add(url))
+                assert (c, d) == (400, {"error": "bad_value", "field": field}), (url, c, d)
+                assert "example" not in json.dumps(d) and "alert" not in json.dumps(d)
+        for more, field in (({"platform": "myspace"}, "platform"), ({"name": "a\nb"}, "name"), ({"name": "a" * 201}, "name"),
+                            ({"members": "x" * 101}, "members"), ({"name": 5}, "name"), ({"platform": None}, "platform")):
+            assert session(add("https://www.facebook.com/groups/new1", **more)) == (400, {"error": "bad_value", "field": field}), more
+        for k in ("platform", "url"):
+            g = {"platform": "facebook", "url": "https://www.facebook.com/groups/new1"}
+            del g[k]
+            assert session({"op": "add", "group": g}) == (400, {"error": "bad_value", "field": k})
+        assert window() == before, "a refused value was written"
+
+        # of the windows here, only a confirmed one reads or writes
+        assert req("GET", "/api/groups", {"Sec-Fetch-Site": "same-origin"})[0] == 403, "read with no pairing"
+        assert req("GET", "/api/groups", {"Test-Signer": hub.key})[0] == 403, "read with the key and no pairing"
+        assert req("POST", "/api/groups", {"Sec-Fetch-Site": "same-origin", "Origin": "http://127.0.0.1:%d" % port,
+                                           "Content-Type": "application/json"}, b"{}")[0] == 403, "written with no pairing"
+        assert req("POST", "/api/groups", {"Test-Signer": hub.key, "Content-Type": "application/json"},
+                   json.dumps({"op": "delete", "id": gid}).encode("ascii"))[0] == 403, "deleted with the key and no pairing"
+        pairing = hub.chat.pair(hub.chat.new_code("groups")[1]["code"])[1]
+        hub.chat.pairs[pairing["pair"]]["via"] = "device"  # a remembered browser no link confirmed
+        for method, op in (("GET", b""), ("POST", json.dumps({"op": "delete", "id": gid}).encode("ascii"))):
+            n = secrets.token_hex(16)
+            sig = sign_request(bytes.fromhex(pairing["seal"]), method, "/api/groups", port, pairing["pair"], "1", n, op)
+            assert req(method, "/api/groups", {"Test-Signer": hub.key, "X-Hub-Pair": pairing["pair"], "X-Hub-Seq": "1", "X-Hub-Nonce": n,
+                                               "X-Hub-Sig": sig, "Content-Type": "application/json"}, op or None)[0] == 403, \
+                "an unconfirmed window got in: " + method
+        assert window() == before
+
+        # a confirmed window moves, notes and deletes
+        c, d = window({"op": "move", "id": gid, "to": "joining"})
+        assert c == 200 and d["rows"][0]["stage"] == "joining", (c, d)
+        c, d = window({"op": "note", "id": gid, "text": "invented marker one\nsecond line"})
+        assert c == 200 and [(x["who"], x["text"]) for x in d["rows"][0]["notes"]] == [("You", "invented marker one\nsecond line")], d
+        assert TIME_RE.fullmatch(d["rows"][0]["notes"][0]["at"])
+        assert window({"op": "note", "id": gid, "text": "\U0001F43C" * 4000})[0] == 200
+        assert session({"op": "list", "stage": "joining"})[1]["rows"][0]["id"] == gid and session({"op": "list", "stage": "for-review"})[1]["rows"][0]["id"] != gid
+        for to in ("joined", "invalid", "waiting", "for-review"):
+            assert window({"op": "move", "id": gid, "to": to})[1]["rows"][0]["stage"] == to, to
+        for op in ({"op": "move", "id": gid, "to": "nowhere"}, {"op": "move", "id": 5, "to": "joined"}, {"op": "move", "id": gid},
+                   {"op": "note", "id": gid, "text": " "}, {"op": "note", "id": gid, "text": "a" * 4001}, {"op": "delete", "id": gid, "x": 1},
+                   {"op": "list", "stage": ""}, {"op": "add", "group": {}}):
+            assert window(op)[0] == 400, op
+        assert window({"op": "move", "id": "0" * 16, "to": "joined"}) == (404, {"error": "gone"})
+        assert window({"op": "note", "id": "0" * 16, "text": "x"}) == (404, {"error": "gone"})
+        assert window({"op": "delete", "id": "0" * 16}) == (404, {"error": "gone"})
+
+        # Needs Attention is entered and left by the Community Manager and Submit alone: the window's move refuses both ways
+        assert window({"op": "move", "id": gid, "to": "attention"}) == (409, {"error": "attention"})
+        assert window()[1]["rows"][0]["stage"] == "for-review"
+        aid = window(add("https://www.facebook.com/groups/attn"))[1]["rows"][-1]["id"]
+        now = json.loads(db.read('SELECT body FROM "groups" WHERE id = ?', (aid,))[0][0])
+        assert db.write(lambda c: c.execute('UPDATE "groups" SET body = ? WHERE id = ?', (json.dumps(dict(now, stage="attention")), aid)))
+        assert window({"op": "move", "id": aid, "to": "joined"}) == (409, {"error": "attention"})
+        assert window({"op": "move", "id": aid, "to": "attention"}) == (409, {"error": "attention"})
+        assert [r["stage"] for r in window()[1]["rows"] if r["id"] == aid] == ["attention"]
+
+        # delete removes the group and its notes, from the database's files too; the session's add skips it, the owner's own brings it back
+        def held(word):
+            found = []
+            for suf in ("", "-wal", ".bak"):
+                if os.path.isfile(path + suf):
+                    with open(path + suf, "rb") as f:
+                        found += [suf] if word in f.read() else []
+            return found
+
+        assert db.backup() and held(b"invented marker one"), "the marker was never stored"
+        c, d = window({"op": "delete", "id": gid})
+        assert c == 200 and gid not in [x["id"] for x in d["rows"]], (c, d)
+        assert db.read("SELECT count(*) FROM group_notes WHERE grp = ?", (gid,)) == [(0,)]
+        assert held(b"invented marker one") == [], ("a deleted group's note is still on disk", held(b"invented marker one"))
+        assert window({"op": "delete", "id": gid}) == (404, {"error": "gone"})
+        assert db.read("SELECT url_key FROM group_gone") == [("facebook.com/groups/abc",)]
+        kept = window()
+        for url in (FB, "https://m.facebook.com/groups/ABC?ref=x"):
+            assert session(add(url)) == (200, {"skipped": "deleted"}), url
+        assert window() == kept, "a deleted group came back from a session"
+        c, d = window(add(FB))
+        assert c == 200 and d["rows"][-1]["url"] == FB and d["rows"][-1]["by"] == "you" and d["rows"][-1]["stage"] == "for-review", (c, d)
+        assert db.read("SELECT count(*) FROM group_gone") == [(0,)]
+        assert window({"op": "delete", "id": d["rows"][-1]["id"]})[0] == 200 and session(add(FB)) == (200, {"skipped": "deleted"})
+        assert window({"op": "delete", "id": aid})[0] == 200  # delete works from every stage
+
+        # the command, in a session of the Community Manager
+        sdir = os.path.join(tmp, "groups-state")
+        os.makedirs(sdir)
+        write_state(state_file(sdir, proj), {"project": norm(proj), "port": port, "key": hub.key})
+
+        def cli(text, *args, host=cm, sid="s-cm"):
+            env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=host, CLAUDE_CODE_SESSION_ID=sid, PYTHONIOENCODING="cp1252")
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), "group"] + list(args) + ["--project", proj, "--state-dir", sdir],
+                               env=env, timeout=30, input=text.encode("utf-8"), capture_output=True)
+            return r.returncode, r.stdout.decode("utf-8").strip().replace("\r\n", "\n")
+
+        one = json.dumps({"platform": "linkedin", "name": "Jos\u00e9 Invented", "url": "https://www.linkedin.com/groups/777"}, ensure_ascii=False)
+        code, said = cli(one, "add")
+        assert code == 0 and said.startswith("group added: ") and "Jos" not in said, (code, said)
+        assert cli(one, "add") == (0, "skipped: already on the board")
+        code, said = cli("", "list", "for-review")
+        assert code == 0 and [(x["name"], x["stage"]) for x in json.loads(said) if x["url"].endswith("/777")] == [("Jos\u00e9 Invented", "for-review")], said
+        assert cli("not json", "add")[0] == 1 and cli("", "delete")[0] != 0 and cli("", "list", "a", "b")[0] == 1
+        assert cli("{}", "add") == (1, "NOT done: bad value for platform")
+        assert cli(one, "add", host=gen, sid="s-gen") == (1, "NOT done: Team Hub binds this session to a row other than the Community Manager")
+        gone = window()[1]["rows"][-1]["id"]
+        assert window({"op": "delete", "id": gone})[0] == 200 and cli(one, "add") == (0, "skipped: the owner deleted it")
+
+        shown = window()
+        db.close()  # a hub restart: a new store on the same file
+        hub.chat = ChatStore()
+        hub.chat.db = db = Db(path)
+        assert window() == shown and db.read("PRAGMA user_version") == [(3,)], "the groups did not survive a restart"
+
+        # no database: refused, never a file
+        db.close()
+        hub.chat.db = None
+        assert window() == (503, {"error": "unavailable"}) and session(add(FB)) == (503, {"error": "not_saved"})
+        assert window({"op": "move", "id": gid, "to": "joined"}) == (503, {"error": "not_saved"})
+        assert not [n for n in os.listdir(tmp) if "group" in n and n.endswith(".json")]
+    finally:
+        if hub.chat.db:
+            hub.chat.db.close()
+        hub.chat, hub.fetch = was
+        with open(reg_file, "wb") as f:
+            f.write(reg_was)
+
+
+def group_ask_selftest(hub, port, req, proj, tmp):
+    """Entry questions of a group in Needs Attention: the Community Manager's session asks and rejects, the owner's window
+    submits the answers, `answers` hands them to the session until it reports them sent. Invented groups only."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    cm, gen = uid(21), uid(11)
+    path = os.path.join(tmp, "groupask.db")
+    db = Db(path)
+    reg_file = os.path.join(proj, ".handoff", "team-sessions.json")
+    with open(reg_file, "rb") as f:
+        reg_was = f.read()
+    with open(reg_file, "w", encoding="utf-8") as f:
+        json.dump(dict(json.loads(reg_was), **{"community-manager": {"id": cm, "title": "Community Manager"},
+                                               "lead-gen": {"id": gen, "title": "Lead Gen"}}), f)
+    agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-cm", "s-gen")]
+    was = hub.chat, hub.fetch
+    hub.chat, hub.fetch = ChatStore(), lambda: agents
+    hub.chat.db = db
+
+    def session(op, sid="s-cm", host=cm):
+        body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op)}).encode("ascii")
+        n = secrets.token_hex(16)
+        c, d, _ = req("POST", "/api/chat/groups", {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
+            hub.key, "g", port, "POST|/api/chat/groups|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def window(op=None):
+        method, body = ("GET", None) if op is None else ("POST", json.dumps(op, ensure_ascii=False).encode("utf-8"))
+        c, d, _ = req(method, "/api/groups", {"Test-Signer": hub.key, "Test-Confirmed": "1", "Content-Type": "application/json"}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    raw = lambda gid: json.loads(db.read('SELECT body FROM "groups" WHERE id = ?', (gid,))[0][0])
+    row = lambda gid: [r for r in window()[1]["rows"] if r["id"] == gid][0]
+    ask = lambda gid, **given: session({"op": "ask", "id": gid, "ask": given})
+    reject = lambda gid, **given: session({"op": "reject", "id": gid, "ask": given})
+    submit = lambda gid, aid, answers: window({"op": "submit", "id": gid, "ask": aid, "answers": answers})
+    QS = [{"q": "Why do you want to join?", "optional": False}, {"q": "Your email (optional)", "optional": True}]
+    n_group = [0]
+
+    def make(stage="joining"):  # a new invented group
+        n_group[0] += 1
+        c, d = session({"op": "add", "group": {"platform": "facebook", "name": "Invented %d" % n_group[0],
+                                               "url": "https://www.facebook.com/groups/ask%d" % n_group[0]}})
+        assert c == 200, (c, d)
+        if stage != "for-review":
+            assert window({"op": "move", "id": d["id"], "to": stage})[0] == 200
+        return d["id"]
+
+    try:
+        # from For Review: nothing; another session: refused
+        g1 = make("for-review")
+        assert ask(g1, why="Needs answers", questions=QS) == (409, {"error": "stage"})
+        assert reject(g1, why="No") == (409, {"error": "stage"})
+        assert "ask" not in raw(g1) and row(g1)["notes"] == []
+        assert window({"op": "move", "id": g1, "to": "joining"})[0] == 200
+        assert ask(g1, why="Needs answers", questions=QS) == (200, {"id": g1})
+        assert row(g1)["stage"] == "attention"
+        assert window({"op": "move", "id": g1, "to": "joining"}) == (409, {"error": "attention"})
+        g2 = make()
+        assert session({"op": "ask", "id": g2, "ask": {"why": "x", "questions": QS}}, "s-gen", gen) == (403, {"error": "not_community"})
+        assert session({"op": "answers"}, "s-gen", gen) == (403, {"error": "not_community"})
+        assert "ask" not in raw(g2) and raw(g2)["stage"] == "joining"
+
+        # the first ask: its questions, its reason, the reason as a note; the window never sees `sent` or `at`
+        r = row(g1)
+        assert set(r["ask"]) == {"id", "why", "rejected", "questions", "answers"} and TID_RE.fullmatch(r["ask"]["id"]), r
+        assert (r["ask"]["why"], r["ask"]["rejected"], r["ask"]["questions"], r["ask"]["answers"]) == ("Needs answers", False, QS, ["", ""])
+        assert [(n["who"], n["text"]) for n in r["notes"]] == [("Community Manager", "Needs answers")]
+        aid1 = r["ask"]["id"]
+
+        # bad values are refused, never echoed, and write nothing
+        before, before_raw = window(), raw(g2)
+        long_q = "q" * 501
+        bad = [
+            (dict(questions=QS), "why"), (dict(why=" ", questions=QS), "why"), (dict(why="w" * 1001, questions=QS), "why"), (dict(why=5, questions=QS), "why"),
+            (dict(why="w"), "questions"), (dict(why="w", questions=[]), "questions"), (dict(why="w", questions=QS * 6), "questions"),
+            (dict(why="w", questions=[{"q": "line\nbreak marker"}]), "questions"), (dict(why="w", questions=[{"q": long_q}]), "questions"),
+            (dict(why="w", questions=[{"q": "a", "optional": "yes"}]), "questions"), (dict(why="w", questions=["marker"]), "questions"),
+            (dict(why="w", questions=[{"q": "a", "x": 1}]), "questions"), (dict(why="w", questions="marker"), "questions")]
+        for given, field in bad:
+            assert ask(g2, **given) == (400, {"error": "bad_value", "field": field}), (given, ask(g2, **given))
+        assert ask(g2, why="w", questions=QS, stage="joined") == (400, {"error": "bad_request"})
+        assert session({"op": "ask", "id": g2, "ask": "marker"}) == (400, {"error": "bad_request"})
+        assert session({"op": "ask", "id": 5, "ask": {}}) == (400, {"error": "bad_value", "field": "id"})
+        assert ask("0" * 16, why="w", questions=QS) == (404, {"error": "gone"})
+        assert window() == before and raw(g2) == before_raw, "a refused ask was written"
+        for op in ({"op": "ask", "id": g2, "ask": {"why": "w", "questions": QS}}, {"op": "answers"}, {"op": "sent", "id": g2},
+                   {"op": "reject", "id": g2, "ask": {"why": "w"}}):
+            assert window(op)[0] == 400, op  # these are the session's, not the window's
+        assert session({"op": "submit", "id": g1, "ask": aid1, "answers": ["a", ""]})[0] == 400
+        assert window() == before
+
+        # delete works from Needs Attention
+        assert ask(g2, why="w", questions=QS)[0] == 200 and window({"op": "delete", "id": g2})[0] == 200
+
+        # submit: an unconfirmed browser, then every refusal, writes nothing
+        pairing = hub.chat.pair(hub.chat.new_code("groups")[1]["code"])[1]
+        hub.chat.pairs[pairing["pair"]]["via"] = "device"  # a remembered browser no link confirmed
+        op = json.dumps({"op": "submit", "id": g1, "ask": aid1, "answers": ["Because", ""]}).encode("ascii")
+        n = secrets.token_hex(16)
+        sig = sign_request(bytes.fromhex(pairing["seal"]), "POST", "/api/groups", port, pairing["pair"], "1", n, op)
+        assert req("POST", "/api/groups", {"Test-Signer": hub.key, "X-Hub-Pair": pairing["pair"], "X-Hub-Seq": "1", "X-Hub-Nonce": n,
+                                           "X-Hub-Sig": sig, "Content-Type": "application/json"}, op)[0] == 403, "an unconfirmed window submitted"
+        before, before_raw = window(), raw(g1)
+        for answers, field in ((["Because"], "answers"), (["", "x"], "answers"), (["  ", ""], "answers"), (["Because", "", ""], "answers"),
+                               (["a" * 1001, ""], "answers"), ([5, ""], "answers"), ("Because", "answers"), (None, "answers")):
+            assert submit(g1, aid1, answers) == (400, {"error": "bad_value", "field": field}), answers
+        assert submit(g1, "zz", ["Because", ""]) == (400, {"error": "bad_value", "field": "ask"})
+        assert submit(g1, "0" * 16, ["Because", ""]) == (409, {"error": "changed"})
+        assert submit("0" * 16, aid1, ["Because", ""]) == (404, {"error": "gone"})
+        assert window() == before and raw(g1) == before_raw, "a refused submit was written"
+
+        # a good submit: the answers kept, the card in Waiting for approval, one note by You with each question and its answer
+        c, d = submit(g1, aid1, ["Because", ""])
+        assert c == 200, (c, d)
+        r = [x for x in d["rows"] if x["id"] == g1][0]
+        assert r["stage"] == "waiting" and "ask" not in r and len(r["notes"]) == 2, r
+        assert (r["notes"][1]["who"], r["notes"][1]["text"]) == ("You", "Why do you want to join?\nBecause\n\nYour email (optional)\n-"), r["notes"]
+        a = raw(g1)["ask"]
+        assert (a["answers"], a["sent"], a["id"]) == (["Because", ""], "waiting", aid1) and a["at"] > 0, a
+        assert submit(g1, aid1, ["Because", ""]) == (409, {"error": "changed"}), "a second submit"
+
+        # answers: listed, again after being taken, not after sent; only while the card is in Waiting for approval
+        want = {"rows": [{"id": g1, "platform": "facebook", "name": "Invented 1", "url": "https://www.facebook.com/groups/ask1",
+                          "questions": QS, "answers": ["Because", ""]}]}
+        assert session({"op": "answers"}) == (200, want) and raw(g1)["ask"]["sent"] == "taken"
+        assert session({"op": "answers"}) == (200, want), "a taken answer was not listed again"
+        assert window({"op": "move", "id": g1, "to": "joined"})[0] == 200 and raw(g1)["ask"]["sent"] == "taken", "a move cleared sent"
+        assert session({"op": "answers"}) == (200, {"rows": []}), "a card moved out of waiting was listed"
+        assert window({"op": "move", "id": g1, "to": "waiting"})[0] == 200
+        assert session({"op": "answers"}) == (200, want)
+        assert session({"op": "sent", "id": g1}) == (200, {"id": g1}) and raw(g1)["ask"]["sent"] == ""
+        assert session({"op": "answers"}) == (200, {"rows": []}) and raw(g1)["ask"]["answers"] == ["Because", ""]
+        assert session({"op": "sent", "id": g2}) == (404, {"error": "gone"}) and session({"op": "sent", "id": g2 + "0"})[0] == 400
+
+        # a rejection from waiting: back in Needs Attention with the reason and the old answers, a new form id
+        assert submit(g1, aid1, ["x", ""])[0] == 409
+        assert reject(g1, why="Request turned down") == (200, {"id": g1})
+        r = row(g1)
+        assert r["stage"] == "attention" and (r["ask"]["rejected"], r["ask"]["answers"], r["ask"]["questions"]) == (True, ["Because", ""], QS), r
+        assert r["ask"]["id"] != aid1 and r["notes"][-1]["who"] == "Community Manager" and r["notes"][-1]["text"] == "Request turned down"
+        assert submit(g1, aid1, ["Because", ""]) == (409, {"error": "changed"}), "the old form id was taken"
+        assert reject(g1, why="again") == (409, {"error": "stage"}), "a reject from attention"
+        # changed questions: only the same question keeps its answer
+        aid2 = r["ask"]["id"]
+        assert submit(g1, aid2, ["Because", "me@example.invalid"])[0] == 200
+        new_qs = [{"q": "Your email (optional)", "optional": True}, {"q": "A new question", "optional": False}]
+        assert reject(g1, why="Two things", questions=new_qs) == (200, {"id": g1})
+        r = row(g1)
+        assert (r["ask"]["questions"], r["ask"]["answers"]) == (new_qs, ["me@example.invalid", ""]), r
+        assert submit(g1, r["ask"]["id"], ["me@example.invalid", ""])[0] == 400  # the new question is not optional
+        # ask from attention corrects the questions; from waiting it is refused
+        assert ask(g1, why="Fixed", questions=QS) == (200, {"id": g1}) and row(g1)["ask"]["answers"] == ["", "me@example.invalid"]
+        assert submit(g1, row(g1)["ask"]["id"], ["last", "  "])[0] == 200 and raw(g1)["ask"]["answers"] == ["last", ""]
+        assert ask(g1, why="no", questions=QS) == (409, {"error": "stage"})
+        # a rejection with no questions at all: an empty submit works
+        g3 = make()
+        assert reject(g3, why="Turned down, no reason given") == (200, {"id": g3})
+        r = row(g3)
+        assert (r["ask"]["questions"], r["ask"]["answers"], r["ask"]["rejected"]) == ([], [], True), r
+        assert submit(g3, r["ask"]["id"], [])[0] == 200 and row(g3)["notes"][-1]["text"] == "Submitted with no questions."
+        assert [x["id"] for x in session({"op": "answers"})[1]["rows"]] == [g1, g3]
+        assert reject(make("for-review"), why="x") == (409, {"error": "stage"}) and reject(make("joined"), why="x") == (409, {"error": "stage"})
+        # a reject with no questions from a card that has none: still works, answers stay empty
+        assert reject(g3, why="Again, nothing to ask") == (200, {"id": g3}) and row(g3)["ask"]["answers"] == [], row(g3)
+        # two questions with the same text keep their own answers across a reject
+        gd = make()
+        assert ask(gd, why="w", questions=[{"q": "Same?", "optional": False}] * 2) == (200, {"id": gd})
+        assert submit(gd, row(gd)["ask"]["id"], ["first", "second"])[0] == 200
+        assert reject(gd, why="back") == (200, {"id": gd})
+        assert row(gd)["ask"]["answers"] == ["first", "second"], row(gd)["ask"]["answers"]
+
+        # the largest legal form: 10 answers of 1000 characters, each a 4-byte one, stays under CHAT_MAXBODY (row CB1 part 2)
+        gbig = make()
+        big_qs = [{"q": "Question %d? " % i + "q" * 480, "optional": False} for i in range(GROUP_ASK["questions"])]
+        assert ask(gbig, why="w" * GROUP_ASK["why"], questions=big_qs)[0] == 200
+        big = ["\U0001F43C" * GROUP_ASK["answer"]] * GROUP_ASK["questions"]
+        size = len(json.dumps({"op": "submit", "id": gbig, "ask": row(gbig)["ask"]["id"], "answers": big}, ensure_ascii=False).encode("utf-8"))
+        assert 40000 <= size < CHAT_MAXBODY, size
+        assert submit(gbig, row(gbig)["ask"]["id"], big)[0] == 200 and raw(gbig)["ask"]["answers"] == big, "the largest legal form was refused"
+
+        # the command
+        sdir = os.path.join(tmp, "groupask-state")
+        os.makedirs(sdir)
+        write_state(state_file(sdir, proj), {"project": norm(proj), "port": port, "key": hub.key})
+
+        def cli(text, *args, host=cm, sid="s-cm"):
+            env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=host, CLAUDE_CODE_SESSION_ID=sid, PYTHONIOENCODING="cp1252")
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), "group"] + list(args) + ["--project", proj, "--state-dir", sdir],
+                               env=env, timeout=30, input=text.encode("utf-8"), capture_output=True)
+            return r.returncode, r.stdout.decode("utf-8").strip().replace("\r\n", "\n")
+
+        g4 = make()
+        given = json.dumps({"why": "Jos\u00e9 asks", "questions": [{"q": "Name \u00e9?", "optional": True}]}, ensure_ascii=False)
+        assert cli(given, "ask", g4) == (0, "group needs attention") and row(g4)["ask"]["why"] == "Jos\u00e9 asks"
+        assert submit(g4, row(g4)["ask"]["id"], ["Zo\u00eb"])[0] == 200
+        code, said = cli("", "answers")
+        assert code == 0 and [(x["id"], x["answers"]) for x in json.loads(said) if x["id"] == g4] == [(g4, ["Zo\u00eb"])], said
+        assert cli("", "sent", g4) == (0, "answers closed")
+        assert cli(json.dumps({"why": "No"}), "reject", g4) == (0, "group needs attention")
+        assert cli(given, "ask", g1) == (1, "NOT done: the group is not in a stage that allows it")  # g1 is in waiting
+        assert cli(given, "ask", "0" * 16) == (1, "NOT done: no group with that id")
+        assert cli("{}", "ask", g4) == (1, "NOT done: bad value for why") and cli("not json", "ask", g4)[0] == 1
+        assert cli("", "answers", "x")[0] == 1 and cli("", "sent")[0] == 1 and cli("", "ask")[0] == 1
+        assert cli(given, "ask", g4, host=gen, sid="s-gen") == (1, "NOT done: Team Hub binds this session to a row other than the Community Manager")
+
+        # no database: refused, never a file
+        db.close()
+        hub.chat.db = None
+        assert session({"op": "answers"}) == (503, {"error": "not_saved"}) and ask(g4, why="w", questions=QS) == (503, {"error": "not_saved"})
+        assert submit(g4, aid1, []) == (503, {"error": "not_saved"})
+    finally:
+        if hub.chat.db:
+            hub.chat.db.close()
+        hub.chat, hub.fetch = was
+        with open(reg_file, "wb") as f:
+            f.write(reg_was)
+
+
+def group_rig(hub, port, req, proj, tmp, name):
+    """(db, session, window, close, cm, gen) for the group tests: a database file of its own, a registry with a Community Manager
+    row and a Lead Gen row, and a fresh chat store on that file. close() puts the registry and the store back. Invented data only."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    cm, gen = uid(21), uid(11)
+    db = Db(os.path.join(tmp, name))
+    reg_file = os.path.join(proj, ".handoff", "team-sessions.json")
+    with open(reg_file, "rb") as f:
+        reg_was = f.read()
+    with open(reg_file, "w", encoding="utf-8") as f:
+        json.dump(dict(json.loads(reg_was), **{"community-manager": {"id": cm, "title": "Community Manager"},
+                                               "lead-gen": {"id": gen, "title": "Lead Gen"}}), f)
+    agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-cm", "s-gen")]
+    was = hub.chat, hub.fetch
+    hub.chat, hub.fetch = ChatStore(), lambda: agents
+    hub.chat.db = db
+
+    def session(op, sid="s-cm", host=cm):
+        body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op)}).encode("ascii")
+        n = secrets.token_hex(16)
+        c, d, _ = req("POST", "/api/chat/groups", {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
+            hub.key, "g", port, "POST|/api/chat/groups|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def window(op=None):
+        method, body = ("GET", None) if op is None else ("POST", json.dumps(op, ensure_ascii=False).encode("utf-8"))
+        c, d, _ = req(method, "/api/groups", {"Test-Signer": hub.key, "Test-Confirmed": "1", "Content-Type": "application/json"}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def close():
+        if hub.chat.db:
+            hub.chat.db.close()
+        hub.chat, hub.fetch = was
+        with open(reg_file, "wb") as f:
+            f.write(reg_was)
+
+    return db, session, window, close, cm, gen
+
+
+def group_search_selftest(hub, port, req, proj, tmp):
+    """Group searches: a hand search is running for 30 minutes and then late, a saved search repeats on its own schedule (one
+    catch-up after downtime, never a backlog), only the Community Manager's session reads and closes them, and `group_task` names
+    the newest work waiting for it. Invented data only; the clock is the test's own."""
+    db, session, window, close, cm, gen = group_rig(hub, port, req, proj, tmp, "groupsearch.db")
+    T = 1700000000.0
+    do = lambda op, now, by="you": group_do(db, op, by, now=now)
+    rows = lambda: [json.loads(b) for (b,) in db.read("SELECT body FROM group_searches ORDER BY rowid")]
+    one = lambda words: [s for s in rows() if s["keywords"] == words][0]
+    S = lambda words, every="", platform="facebook": {"op": "search", "platform": platform, "keywords": words, "every": every}
+    state = lambda now: group_doc(db, now)["search"]["state"]
+    wipe = lambda: db.write(lambda c: c.execute("DELETE FROM group_searches"))
+    found = {"platform": "facebook", "name": "Found", "url": "https://www.facebook.com/groups/found"}
+
+    def take(now):  # the session reads what waits and closes each run
+        got = do({"op": "searches"}, now, GROUP_ROW)[1]["rows"]
+        for r in got:
+            assert do({"op": "done", "run": r["run"]}, now, GROUP_ROW)[0] == 200
+        return got
+
+    def go(words, every, now):  # a hand search, then the session finishes it
+        c, d = do(S(words, every), now)
+        assert c == 200, (words, c, d)
+        take(now + 1)
+        return d
+
+    try:
+        # over the routes: the window starts a search and sees it run, the session reads and closes it
+        c, d = window(S("  invented   club "))
+        assert c == 200 and d["search"]["state"] == "running" and TIME_RE.fullmatch(d["search"]["at"]) and d["saved"] == [], (c, d)
+        r1 = rows()[0]["run"]
+        assert rows()[0]["keywords"] == "invented   club" and TID_RE.fullmatch(r1)
+        assert window(S("other")) == (409, {"error": "busy"})
+        assert hub.chat.group_task == {"id": r1, "at": rows()[0]["asked"]}, hub.chat.group_task  # set after the 200
+        assert session({"op": "searches"}, "s-gen", gen) == (403, {"error": "not_community"})
+        for op in (S("x"), {"op": "every", "id": "0" * 16, "every": "daily"}, {"op": "unsave", "id": "0" * 16}):
+            assert session(op)[0] == 400, op  # the window's operations
+        for op in ({"op": "searches"}, {"op": "done", "run": r1}, {"op": "cannot", "run": r1}):
+            assert window(op)[0] == 400, op  # the session's operations
+        assert session({"op": "searches"}) == (200, {"rows": [{"run": r1, "platform": "facebook", "keywords": "invented   club"}]})
+        assert session({"op": "searches"}) == (200, {"rows": []}) and hub.chat.group_task is None
+        assert window()[1]["search"]["state"] == "running"  # taken, not yet closed
+        assert session({"op": "done", "run": "0" * 16}) == (404, {"error": "gone"})
+        assert session({"op": "done", "run": "zz"}) == (400, {"error": "bad_value", "field": "run"})
+        assert session({"op": "done", "run": r1}) == (200, {"run": r1})
+        assert window()[1]["search"]["state"] == "done" and session({"op": "cannot", "run": r1}) == (404, {"error": "gone"})
+        assert session({"op": "add", "group": found})[0] == 200  # a group found afterwards lands
+        assert window(S("two"))[0] == 200 and len(rows()) == 1, "the finished one-off stayed"
+        r2 = rows()[0]["run"]
+        assert [x["run"] for x in session({"op": "searches"})[1]["rows"]] == [r2]
+        assert session({"op": "cannot", "run": r2}) == (200, {"run": r2}) and window()[1]["search"]["state"] == "cannot"
+        # bad values are refused and write nothing
+        before = window(), rows()
+        for op, field in ((S("k", platform="myspace"), "platform"), (S("k", platform=None), "platform"), (S(""), "keywords"), (S("a\nb"), "keywords"),
+                          (S("k" * 301), "keywords"), (S(5), "keywords"), (S("k", "monthly"), "every"), (S("k", 5), "every")):
+            assert window(op) == (400, {"error": "bad_value", "field": field}), op
+        assert window({"op": "every", "id": "x", "every": "daily"}) == (400, {"error": "bad_value", "field": "id"})
+        assert window({"op": "every", "id": "0" * 16, "every": "daily"}) == (404, {"error": "gone"})
+        assert (window(), rows()) == before
+
+        # a hand search is running for 1800 seconds, then late: a new one starts, `done` on it changes nothing
+        wipe()
+        c, d = do(S("late one"), T)
+        assert c == 200 and d["search"] == {"state": "running", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(T))}, d
+        rl = rows()[0]["run"]
+        assert state(T + 1799) == "running" and state(T + 1800) == "late"
+        assert do(S("again"), T + 1799) == (409, {"error": "busy"})
+        assert do({"op": "searches"}, T + 1800, GROUP_ROW) == (200, {"rows": []}), "a late hand search was handed out"
+        for kind in ("done", "cannot"):
+            assert do({"op": kind, "run": rl}, T + 1800, GROUP_ROW) == (200, {"run": rl}) and state(T + 1900) == "late", kind
+        assert do({"op": "add", "group": dict(found, url="https://www.facebook.com/groups/after")}, T + 1900, GROUP_ROW)[1].get("id")  # a group added after it still lands
+        c, d = do(S("new one"), T + 1900)
+        assert c == 200 and d["search"]["state"] == "running" and len(rows()) == 1 and rows()[0]["run"] != rl
+        assert do({"op": "done", "run": rl}, T + 1901, GROUP_ROW) == (404, {"error": "gone"}), "a replaced run was closed"
+
+        # saved searches: the same search reuses its row, a one-off never stays, twenty at most
+        wipe()
+        U = T + 10000
+        d = go("Garden  Club", "daily", U)
+        assert [(s["keywords"], s["every"], s["next"], s["hand"]) for s in rows()] == [("Garden  Club", "daily", U + 86400, True)]
+        sid = d["saved"][0]["id"]
+        assert d["saved"] == [{"id": sid, "platform": "facebook", "keywords": "Garden  Club", "every": "daily"}]
+        d = go(" garden club ", "weekly", U + 100)
+        assert len(rows()) == 1 and (rows()[0]["every"], rows()[0]["next"]) == ("weekly", U + 100 + 604800) and d["saved"][0]["id"] == sid
+        go("one off", "", U + 200)
+        go("another", "", U + 300)
+        assert [(s["keywords"], s["hand"]) for s in rows()] == [("garden club", False), ("another", True)], rows()
+        for n in range(19):
+            go("topic %d" % n, "6h", U + 400 + n * 10)
+        assert len([s for s in rows() if s["every"]]) == 20
+        assert do(S("one more", "daily"), U + 1000) == (409, {"error": "full"}) and len(rows()) == 20
+        assert do(S("topic 3", "daily"), U + 1000)[0] == 200  # the same search is no new one
+
+        # every and unsave
+        wipe()
+        aid = go("alpha", "6h", T)["saved"][0]["id"]
+        c, d = do({"op": "every", "id": aid, "every": "weekly"}, T + 5)
+        assert c == 200 and (rows()[0]["every"], rows()[0]["next"]) == ("weekly", T + 604800) and d["saved"][0]["every"] == "weekly"
+        assert do({"op": "every", "id": aid, "every": ""}, T) == (400, {"error": "bad_value", "field": "every"})
+        assert do({"op": "every", "id": "0" * 16, "every": "daily"}, T) == (404, {"error": "gone"})
+        assert do({"op": "unsave", "id": aid}, T + 10)[0] == 200 and rows() == [] and do({"op": "unsave", "id": aid}, T + 11) == (404, {"error": "gone"})
+        d = do(S("beta", "daily"), T + 20)[1]
+        rb = rows()[0]["run"]
+        assert do({"op": "unsave", "id": d["saved"][0]["id"]}, T + 21)[1]["saved"] == []
+        assert (rows()[0]["every"], rows()[0]["next"]) == ("", None), "an unsaved search that is running was dropped"
+        assert [x["run"] for x in take(T + 22)] == [rb] and state(T + 23) == "done"
+
+        # the schedule: each saved search on its own interval, a repeat is never the hand search
+        wipe()
+        cs, A = hub.chat, T + 100000
+        go("alpha", "6h", A)
+        ra = one("alpha")
+        cs.group_tick(True, A + 21599)
+        assert one("alpha") == ra and cs.group_task is None
+        cs.group_tick(True, A + 21600)
+        na = one("alpha")
+        assert (na["state"], na["hand"], na["asked"], na["next"]) == ("waiting", False, A + 21600, A + 43200) and na["run"] != ra["run"], na
+        assert cs.group_task == {"id": na["run"], "at": A + 21600} and group_doc(db, A + 21601)["search"] is None, "a repeat showed as the hand search"
+        assert [x["run"] for x in do({"op": "searches"}, A + 21601, GROUP_ROW)[1]["rows"]] == [na["run"]]
+        cs.group_tick(False, A + 21602)
+        assert cs.group_task is None
+        go("beta", "daily", A + 30000)
+        cs.group_tick(True, A + 43200)  # alpha only: beta is due at A + 116400
+        assert one("alpha")["run"] != na["run"] and one("beta")["asked"] == A + 30000 and one("beta")["next"] == A + 30000 + 86400
+        # the hub was down ten days: each saved search runs once, never one for each interval missed
+        D = A + 10 * 86400
+        before = {w: one(w)["run"] for w in ("alpha", "beta")}
+        cs.group_tick(True, D)
+        got = {w: one(w) for w in ("alpha", "beta")}
+        assert all(got[w]["run"] != before[w] and got[w]["asked"] == D and got[w]["state"] == "waiting" for w in got), got
+        assert (got["alpha"]["next"], got["beta"]["next"]) == (D + 21600, D + 86400)
+        cs.group_tick(True, D)
+        assert {w: one(w)["run"] for w in got} == {w: got[w]["run"] for w in got}, "a second tick made a second run"
+        assert [x["run"] for x in do({"op": "searches"}, D + 1, GROUP_ROW)[1]["rows"]] == [got["alpha"]["run"], got["beta"]["run"]]
+        # a changed interval moves the next run; a removed search never runs
+        assert do({"op": "every", "id": group_doc(db, D)["saved"][0]["id"], "every": "weekly"}, D + 10)[0] == 200
+        assert do({"op": "unsave", "id": group_doc(db, D)["saved"][1]["id"]}, D + 11)[0] == 200
+        w1 = one("alpha")["run"]
+        cs.group_tick(True, D + 604799)
+        assert one("alpha")["run"] == w1 and [s["keywords"] for s in rows()] == ["alpha"], "a weekly search ran early, or a removed one stayed"
+        cs.group_tick(True, D + 604800)
+        assert one("alpha")["run"] != w1 and one("alpha")["next"] == D + 604800 + 604800
+        # a clock that was set back: a next time further off than one interval is pulled in
+        E = D + 700000
+        far = json.dumps(dict(one("alpha"), next=E + 10 ** 9))
+        assert db.write(lambda c: c.execute("UPDATE group_searches SET body = ?", (far,)))
+        cs.group_tick(True, E)
+        assert one("alpha")["next"] == E + 604800
+        # an unread repeat and then a hand search: the newest is the task, `searches` hands both
+        hand = do(S("hand"), E + 5)[1]
+        assert hand["search"]["state"] == "running"
+        cs.group_tick(False, E + 6)
+        assert cs.group_task == {"id": one("hand")["run"], "at": E + 5}, cs.group_task
+        assert len(do({"op": "searches"}, E + 7, GROUP_ROW)[1]["rows"]) == 2
+        cs.group_tick(False, E + 8)
+        assert cs.group_task is None
+        # submitted answers are work for the session too, and the newest of all
+        g = do({"op": "add", "group": dict(found, url="https://www.facebook.com/groups/asked")}, E + 20, GROUP_ROW)[1]["id"]
+        assert do({"op": "move", "id": g, "to": "joining"}, E + 21)[0] == 200
+        assert do({"op": "ask", "id": g, "ask": {"why": "w", "questions": [{"q": "Why?"}]}}, E + 22, GROUP_ROW)[0] == 200
+        aid = group_doc(db)["rows"][-1]["ask"]["id"]
+        assert do({"op": "submit", "id": g, "ask": aid, "answers": ["Because"]}, E + 100)[0] == 200
+        cs.group_tick(False, E + 101)
+        assert cs.group_task == {"id": aid, "at": E + 100}, cs.group_task
+        assert do({"op": "answers"}, E + 102, GROUP_ROW)[0] == 200
+        cs.group_tick(False, E + 103)
+        assert cs.group_task is None
+
+        # a start of the hub: what came due while it was down runs once
+        sdir = os.path.join(tmp, "groupsearch-state")
+        os.makedirs(sdir)
+        old = Db(db_file(sdir, proj))
+        assert old.write(lambda c: c.execute("INSERT INTO group_searches VALUES (?, ?)", ("0123456789abcdef", json.dumps({
+            "platform": "facebook", "keywords": "late riser", "every": "6h", "next": 1000.0, "run": "f" * 16, "asked": 500.0,
+            "state": "done", "hand": False}))))
+        old.close()
+        fresh = ChatStore()
+        open_db(fresh, sdir, proj)
+        try:
+            assert fresh.group_task and fresh.group_task["id"] != "f" * 16 and fresh.group_task["at"] > T, fresh.group_task
+        finally:
+            fresh.db.close()
+        # the minute work asks for the due runs
+        ticks, stop, out = [], threading.Event(), {}
+
+        class Quick:
+            chat = type("Chat", (), {"sweep": lambda self: None, "group_tick": lambda self, due=False, now=None: ticks.append(due)})()
+
+            def fetch(self):
+                return None
+
+        keep = {n: globals()[n] for n in ("HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "installed")}
+        globals().update(HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", installed=lambda home, project: ("9.9.9", ""))
+        hk = threading.Thread(target=housekeeping, args=(Quick(), tmp, tmp, os.path.join(tmp, "hkgroup-state"), stop, out), daemon=True)
+        try:
+            hk.start()
+            for _ in range(150):
+                if True in ticks:
+                    break
+                time.sleep(0.02)
+            assert True in ticks, "the minute work never asked for the due searches: %s %s" % (ticks, out)
+        finally:
+            stop.set()
+            hk.join(5)
+            globals().update(keep)
+
+        # no database: refused
+        db.close()
+        hub.chat.db = None
+        assert window(S("x")) == (503, {"error": "not_saved"}) and session({"op": "searches"}) == (503, {"error": "not_saved"})
+        hub.chat.group_tick(True, T)
+        assert hub.chat.group_task is None
+    finally:
+        close()
+
+
+def group_wake_selftest(hub, port, req, proj, tmp):
+    """Group work reaches the Community Manager: a listener that sends the group header and is idle is told once in RETELL and
+    TELL_MAX times at most (a typed message first, none after the work is read), another session is told to wake it when it does
+    not listen, and a listener that sends no header is handed none. The notice holds nothing of the work. Invented data only."""
+    db, session, window, close, cm, gen = group_rig(hub, port, req, proj, tmp, "groupwake.db")
+    W, T, mono, ep = GROUP_ROW, 1700000000.0, [5000.0], [1700000000.0]
+    sd = os.path.join(tmp, "groupwake-state")
+    os.makedirs(sd)
+    rows = {W, "tech-lead", "designer"}
+    S = lambda words, every="": {"op": "search", "platform": "facebook", "keywords": words, "every": every}
+    LISTEN = "w" * 32
+    saved_hold = hub.hold, hub.tick
+    try:
+        cs = ChatStore(lambda: mono[0], files_dir(sd, proj), proj)
+        cs.restore(waiting_file(sd, proj), rows, history_file(sd, proj))
+        cs.db = db
+        hub.chat = cs
+        mono[0] += 3700
+
+        def at():
+            ep[0] += 100
+            return ep[0]
+
+        def poll(row=W, group=True, idle=True, wake=True):
+            assert cs.listen(row, "s", LISTEN, set()), row
+            got = cs.claim(row, LISTEN, idle, wake, True, group)[1]
+            cs.drop(row, LISTEN)
+            return got
+
+        def hand(words, every=""):  # a search, and the store sees it
+            t = at()
+            assert group_do(db, S(words, every), "you", now=t)[0] == 200, words
+            cs.group_tick(False, t)
+
+        def read():  # the session reads the searches and the answers, and closes the searches
+            t = at()
+            got = group_do(db, {"op": "searches"}, W, now=t)[1]["rows"]
+            for r in got:
+                assert group_do(db, {"op": "done", "run": r["run"]}, W, now=t)[0] == 200
+            answers = group_do(db, {"op": "answers"}, W, now=t)[1]["rows"]
+            cs.group_tick(False, t)
+            return sorted(r["keywords"] for r in got), answers
+
+        def retell(n=1):
+            mono[0] += RETELL + 1 if n else 0
+
+        assert "typed by the owner" not in GROUP_NOTE and "nobody typed it" in GROUP_NOTE and "no approval" in GROUP_NOTE
+        # delivery: the header, an idle listener, nobody else, at most TELL_MAX tells, none once the work is read
+        assert poll() is None, "told with nothing waiting"
+        hand("first club")
+        run1 = cs.group_task["id"]
+        assert poll(group=False) is None and cs.group_told == (None, -1e9, 0), "told with no header"
+        assert poll("designer", wake=False) is None and poll(idle=False) is None, "told another row, or a busy one"
+        assert poll() == {"group": True} and W not in cs.waiters and cs.group_told[0] == run1 and cs.group_told[2] == 1
+        assert poll() is None, "told twice within RETELL"
+        for n in range(2, TELL_MAX + 1):
+            retell()
+            assert poll() == {"group": True} and cs.group_told[2] == n, n
+        retell()
+        assert poll() is None, "told more than TELL_MAX times"
+        assert read() == (["first club"], []) and cs.group_task is None
+        retell()
+        assert poll() is None, "told after the work was read"
+        # a typed message goes first and owes an answer: the work waits behind it
+        hand("second club")
+        cs.send(W, "typed words", rows)
+        got = poll()
+        assert got and got["text"] == "typed words" and "group" not in got, got
+        assert poll() is None
+        mono[0] += REPLY_GRACE + 1
+        assert poll() is None, "told while an answer was owed"
+        assert cs.reply(W, "s", "ok") and poll() == {"group": True}
+        read()
+        # a repeat told TELL_MAX times and never read does not hide a hand search made later
+        hand("repeat club", "6h")
+        read()
+        ep[0] += 6 * 3600
+        cs.group_tick(True, ep[0])
+        assert cs.group_task and cs.group_task["at"] == ep[0]
+        for _ in range(TELL_MAX):
+            retell()
+            assert poll() == {"group": True}
+        retell()
+        assert poll() is None
+        hand("later club")
+        assert poll() == {"group": True}, "a hand search was hidden by an unread repeat"
+        assert read() == (["later club", "repeat club"], []) and poll() is None
+        # submitted answers make the same notice, with nothing of theirs in it; a search made after: both are read, no third notice
+        t = at()
+        gid = group_do(db, {"op": "add", "group": {"platform": "facebook", "url": "https://www.facebook.com/groups/wake"}}, W, now=t)[1]["id"]
+        assert group_do(db, {"op": "move", "id": gid, "to": "joining"}, "you", now=t)[0] == 200
+        assert group_do(db, {"op": "ask", "id": gid, "ask": {"why": "private reason", "questions": [{"q": "private question"}]}}, W, now=t)[0] == 200
+        aid = group_doc(db)["rows"][-1]["ask"]["id"]
+        t = at()
+        assert group_do(db, {"op": "submit", "id": gid, "ask": aid, "answers": ["private answer"]}, "you", now=t)[0] == 200
+        cs.group_tick(False, t)
+        assert cs.group_task == {"id": aid, "at": t}
+        retell()
+        assert poll() == {"group": True}
+        hand("both club")
+        assert cs.group_task["id"] != aid
+        retell()
+        assert poll() == {"group": True}
+        got, answers = read()
+        assert got == ["both club"] and [a["answers"] for a in answers] == [["private answer"]] and cs.group_task is None
+        retell()
+        assert poll() is None, "a third notice after both were read"
+        # the work after a used-up answer notice: a card moved out of waiting and back is still handed over, one moved out is not
+        assert group_do(db, {"op": "move", "id": gid, "to": "joined"}, "you")[0] == 200
+        assert read()[1] == []
+
+        # no listener: another session is told to wake the Community Manager, TELL_MAX times at most; the waiting file holds none of it
+        mono[0] += NOTICE_COOLDOWN + WAITER_TTL + 1
+        hand("wake club")
+        told = []
+        for _ in range(TELL_MAX + 2):
+            retell()
+            told.append(poll("tech-lead", group=False))
+        assert told == [{"wake": [W]}] * TELL_MAX + [None] * 2, told
+        cs.send(W, "typed later", rows)  # a typed message after the tells were used up: the closed session is still woken
+        retell()
+        assert poll("tech-lead", group=False) == {"wake": [W]}, "a typed message to the closed Community Manager woke nobody"
+        assert cs.reply is not None
+        assert cs._save()
+        with open(waiting_file(sd, proj), encoding="utf-8") as f:
+            filed = f.read()
+        assert "club" not in filed and "private" not in filed and "searches" not in filed, "the work reached the waiting file"
+        assert not [m for r, m in cs._waiting() if r == W and m["state"] == "queued" and "club" in json.dumps(m)]
+        assert read()[0] == ["wake club"]
+        assert poll(group=False)["text"] == "typed later" and cs.reply(W, "s", "ok")
+        # a listener that sends no header is handed none, and its messages and wake notices work as before
+        mono[0] += NOTICE_COOLDOWN + 1
+        hand("quiet club")
+        retell()
+        assert poll(group=False) is None and cs.group_told[0] != cs.group_task["id"]
+        cs.send("designer", "for the designer", rows)
+        assert poll(group=False)["wake"] == ["designer"], "a wake notice was lost for a listener with no header"
+        cs.send(W, "typed again", rows)
+        assert poll(group=False)["text"] == "typed again" and cs.reply(W, "s", "ok")
+        read()
+
+        # over the real connection: only a hook that sends X-Hub-Group: 1 is handed it
+        hub.hold, hub.tick = 0.05, 0.01
+        retell()
+        hand("route club")
+
+        def route(header):
+            cs.waiters.clear()
+            w, n = secrets.token_hex(16), secrets.token_hex(16)
+            hd = {"X-Hub-Session": "s-cm", "X-Hub-Host": cm, "X-Hub-Waiter": w, "X-Hub-Nonce": n,
+                  "X-Hub-Proof": proof(hub.key, "w", port, "|".join((n, cm, "s-cm", w)))}
+            if header is not None:
+                hd["X-Hub-Group"] = header
+            c, d, _ = req("GET", "/api/chat/wait", hd)
+            return c, json.loads(d)
+
+        for off in (None, "0", "true", ""):
+            c, d = route(off)
+            assert c == 200 and d["message"] is None and "group" not in d, ("handed a notice with no header", off, d)
+            assert cs.group_told[0] != cs.group_task["id"], "marked told for a hook that cannot read it"
+        c, d = route("1")
+        assert c == 200 and set(d) == {"run", "message", "group"} and d["message"] is None and d["group"] is True, d
+        assert "club" not in json.dumps(d)
+        c, d = route("1")
+        assert c == 200 and "group" not in d, ("told twice over the route", d)
+    finally:
+        hub.hold, hub.tick = saved_hold
+        close()
+
+
 def leads_selftest(hub, port, req, proj, tmp):
     """(row 649) Sales leads in the database: an older file keeps its data, a session bound to a Sales Team row adds and changes
     but its route has no delete, a session bound to another row or to none is refused, and of the windows these requests use a
@@ -13892,7 +15307,7 @@ def leads_selftest(hub, port, req, proj, tmp):
         return c, json.loads(d) if d[:1] == b"{" else d
 
     try:
-        assert db.read("PRAGMA user_version") == [(2,)], "a version 1 database was not migrated: %s" % db.read("PRAGMA user_version")
+        assert db.read("PRAGMA user_version") == [(3,)], "a version 1 database was not migrated: %s" % db.read("PRAGMA user_version")
         assert db.read("SELECT v FROM meta WHERE k = 'picture.qa'") == [("x",)] and db.read("SELECT id FROM history") == [("a",)]
         assert db.read("SELECT count(*) FROM leads") == [(0,)] and db.read("SELECT count(*) FROM lead_notes") == [(0,)]
         assert window() == (200, {"rows": []}), window()
@@ -14709,8 +16124,9 @@ def delivery_selftest(hub, port, req, proj, tmp):
                 msg = {"id": "cd", "text": "arrived"}
             if mode[0] == "moved" and len(seen) == 2:  # a restarted hub hands a message out on its first answer
                 msg = {"id": "ef", "text": "kept"}
-            body = json.dumps(dict({"run": "r%d" % (len(seen) if mode[0] in ("runs", "moved") else 1), "message": msg},
-                                   **({"wake": ["developer", "x\nbad"]} if mode[0] == "wake" else {}))).encode()
+            body = json.dumps(dict({"run": "r%d" % (len(seen) if mode[0] in ("runs", "moved", "group") else 1), "message": msg},
+                                   **({"wake": ["developer", "x\nbad"]} if mode[0] == "wake" else {}),
+                                   **({"group": True} if mode[0] == "group" and len(seen) == 2 else {}))).encode()
             # "old": a hub from before "listening". "lost": it was listening, then another took the row
             refusal = "superseded" if mode[0] == "old" else "listening" if mode[0] == "lost" and len(seen) > 1 else None
             if bad and mode[0] == "refused":
@@ -14747,6 +16163,11 @@ def delivery_selftest(hub, port, req, proj, tmp):
     s = serve_fake()
     got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
     assert got == (2, wake_text(["developer"])) and seen[0].get("X-Hub-Wake") == "1", ("the hook lost a wake", got)
+    close(s)
+    seen[:], mode[0] = [], "group"  # the run changes with the notice: it still gets through
+    s = serve_fake()
+    got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
+    assert got == (2, GROUP_NOTE) and seen[0].get("X-Hub-Group") == "1" and len(seen) == 2, ("the hook lost a Community notice", got, len(seen))
     close(s)
     seen[:], mode[0] = [], "moved"
     s = serve_fake()
@@ -16626,6 +18047,11 @@ def main():
     p.add_argument("args", nargs="*")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p = sub.add_parser("group")  # Community Manager session; the group on stdin, the stage as an argument
+    p.add_argument("action", choices=("add", "list", "ask", "reject", "answers", "sent", "searches", "done", "cannot"))
+    p.add_argument("args", nargs="*")
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     sub.add_parser("selftest")
     try:
         a = ap.parse_args()
@@ -16651,7 +18077,7 @@ def main():
         code, lines = open_questions(a.state_dir, project)
         print("\n".join(lines))
         sys.exit(code)
-    if a.cmd in ("ask", "note", "preview", "withdraw", "report", "picture", "lead"):
+    if a.cmd in ("ask", "note", "preview", "withdraw", "report", "picture", "lead", "group"):
         try:
             project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
             while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
@@ -16667,6 +18093,9 @@ def main():
             elif a.cmd == "lead":
                 code, said = lead_hub(a.action, a.args, lambda: sys.stdin.buffer.read().decode("utf-8-sig"), sid, host, project,
                                       a.state_dir)
+            elif a.cmd == "group":
+                code, said = group_hub(a.action, a.args, lambda: sys.stdin.buffer.read().decode("utf-8-sig"), sid, host, project,
+                                       a.state_dir)
             elif a.cmd == "picture":
                 text = "" if a.none else sys.stdin.buffer.read().decode("utf-8-sig").strip()
                 code, said = (picture_hub(text, sid, host, project, a.state_dir) if text or a.none
@@ -16683,6 +18112,7 @@ def main():
                              else "NOT posted: the report could not be sent" if a.cmd == "report"
                              else "NOT saved: the picture could not be sent" if a.cmd == "picture"
                              else "NOT done: the leads could not be reached" if a.cmd == "lead"
+                             else "NOT done: the groups could not be reached" if a.cmd == "group"
                              else "NOT posted: the update could not be sent")
         print(said)
         sys.exit(code)
