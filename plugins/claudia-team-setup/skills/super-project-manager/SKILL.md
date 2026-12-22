@@ -91,7 +91,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 ## Priorities and capacity
 - Use as many resources as the owner says to use: that lifts pauses and queue holds for workable rows. It never lifts
   a push, a deploy, a deletion of live data, a payment, a password or key, or a row the owner parked until he asks:
-  those stay the owner's, asked in the chat.
+  those stay the owner's: asked in the chat, and for a deletion of live data confirmed typed in the session, building locally only until then.
 - Several sessions at once is the default then, but one writer per set of files, merged in order. On a machine
   short of memory, stop sessions again once they have read their message and have nothing queued.
 - Pushes only on the owner's typed push word, in the session the rule names; you never push (`team-workflow`, P276).
