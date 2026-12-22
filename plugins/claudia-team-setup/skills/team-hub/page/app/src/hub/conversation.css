@@ -1,0 +1,12 @@
+.pc-composer :is(.pc-attach-menu, .pc-attach-outline) { height: 196px; }
+.pc-composer .pc-attach-menu { clip-path: path('M20 0H188Q208 0 208 20V124Q208 144 188 144H72Q52 144 52 164V170A26 26 0 0 1 0 170V20Q0 0 20 0Z'); background-position: 0 0, 52px 104px; }
+
+.pc-hub-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; width: 100%; max-width: 640px; margin: 0 auto; padding: 0 16px; text-align: center; }
+.pc-hub-line p { margin: 0; overflow-wrap: anywhere; }
+.pc-hub-line.pc-start { justify-content: space-between; text-align: left; }
+.pc-hub-line.pc-start .btn { min-height: 44px; }
+.pc-hub-line.pc-start > div { width: 100%; }
+.pc-answering { width: 100%; min-height: 44px; gap: 8px; padding: 0 16px; }
+.pc-answering span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-answering button { flex: none; }
+.pc-answering:has(~ .pc-composer .pc-replying) { display: none; }

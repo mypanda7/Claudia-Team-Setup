@@ -1,0 +1,80 @@
+button, input, textarea, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+::placeholder { color: var(--muted); opacity: 1; }
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 16px; }
+.logo { font-weight: 800; font-size: 1.25rem; display: inline-flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; min-height: 44px; }
+.logo img { width: 32px; height: 32px; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: linear-gradient(120deg, var(--btn-a), var(--btn-b)); color: var(--accent-fg); text-decoration: none; font-weight: 600; padding: 12px 24px; border-radius: 999px; border: 1px solid var(--btn-edge); cursor: pointer; font-size: 1rem; min-height: 48px; font-family: inherit; box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 24%, transparent), var(--btn-glow); transition: transform .35s cubic-bezier(.3, 2, .5, 1); }
+.btn.ghost { background: var(--ghost-bg); color: var(--fg); border: 1px solid var(--ghost-line); box-shadow: var(--glow-near), var(--btn-glow); }
+.btn.block { width: 100%; }
+.btn.small { min-height: 44px; padding: 8px 16px; font-size: 1rem; }
+.btn:active { transform: scale(.92); }
+@media (prefers-reduced-motion: reduce) { .btn:active { transform: none; opacity: .85; } }
+.btn:disabled, .btn[aria-disabled="true"] { background: var(--tint); color: var(--fg); border: 1px solid color-mix(in srgb, var(--accent-text) 45%, transparent); box-shadow: none; cursor: not-allowed; }
+.pill { display: inline-block; font-size: .85rem; color: var(--muted); border: 1px solid var(--line); padding: 4px 12px; border-radius: 999px; }
+.card { background: var(--glass); border: 1px solid var(--edge); border-radius: 20px; padding: 24px; box-shadow: var(--glass-hi), var(--shadow); }
+:where(#root) .card { border-color: var(--glass-line); }
+.lead { font-size: 1.2rem; color: var(--muted); }
+.note { font-size: .85rem; color: var(--muted); }
+.msg { font-size: 1rem; min-height: 1.4em; }
+.msg.err { color: var(--error); }
+.msg.ok { color: var(--accent-text); }
+.pc-policy-link { color: var(--accent-text); }
+
+.icon-btn { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; border-radius: 999px; border: 0; background: transparent; cursor: pointer; }
+.icon-btn:active { opacity: .85; }
+.text-btn { background: none; border: 0; cursor: pointer; text-decoration: underline; min-height: 44px; padding: 0 4px; font-weight: 600; }
+.text-btn:active { opacity: .85; }
+
+.field { display: grid; gap: 8px; }
+.field label, .field legend { font-weight: 600; }
+.field input, .field textarea, .field select {
+  border: 1px solid var(--field-line); background: var(--card); border-radius: 12px; padding: 12px 12px; min-height: 48px; width: 100%;
+}
+.field textarea { min-height: 96px; resize: vertical; }
+.field .hint { font-size: .85rem; color: var(--muted); }
+.field .counter { font-size: .85rem; color: var(--muted); text-align: right; }
+
+.stack { display: grid; gap: 16px; }
+.row { display: flex; gap: 8px; align-items: center; }
+.spread { justify-content: space-between; }
+.wrap-row { flex-wrap: wrap; }
+.center { text-align: center; }
+.muted { color: var(--muted); }
+.skeleton { background: var(--line); border-radius: 12px; }
+
+:root :is(.pc-hover-card, .pc-msg-card, .pc-room-menu, .pc-me-panel, .pc-join-list, .pc-topic-opts, .pc-toast, .pc-group-card  ) { background: linear-gradient(var(--glass-etch-hi), transparent 28px), var(--float); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); border: 1px solid var(--edge); border-radius: 20px; box-shadow: var(--shadow), var(--glow); }
+:root :is(.pc-hover-card, .pc-msg-card, .pc-room-menu, .pc-me-panel, .pc-join-list, .pc-topic-opts, .pc-toast) :is(.muted, .note, .hint, .counter, .meta, .pc-meta, small) { color: var(--fg); }
+:is(.field input, .field textarea, .field select, .pc-search input, .pc-member-search, .pc-invite-link input, .pc-search-input):focus-visible { box-shadow: var(--glow); }
+.pc-rail .pc-search input:focus-visible { box-shadow: var(--glow-near); }
+.pc-sheet:not(.pc-sheet-left) { background: var(--float-thick); border-color: var(--edge); box-shadow: var(--shadow), var(--glow); }
+.pc-tabs { position: relative; }
+.pc-tabs::after { content: ""; position: absolute; left: 0; right: 0; height: 8px; }
+.pc-tabs::after { bottom: -4px; }
+.pc-rail h2.pc-fold::before, .pc-rail-line, .pc-sheet-left .pc-rail-drawer a[href$="/about"]::before, .pc-leftbar-line, .pc-tabs::after, .pc-or::before, .pc-or::after { background: linear-gradient(var(--glass-etch) 1px, var(--glass-etch-hi) 1px) center / 100% 2px no-repeat, linear-gradient(transparent, color-mix(in srgb, var(--accent) 20%, transparent) 50%, transparent); -webkit-mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent); mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent); pointer-events: none; }
+:root .pc-topic-rows .pc-chip[aria-pressed="true"] { color: var(--fg); }
+:root :is(.pc-rail a, .pc-mine-row)[aria-current="page"], :root .pc-tabs [role="tab"][aria-selected="true"], :root .pc-topic-rows .pc-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, transparent); background-clip: padding-box; border-color: transparent; box-shadow: inset 0 1px 0 var(--glass-etch-hi), inset 0 0 0 1px var(--edge); font-weight: 600; }
+
+@media (forced-colors: none) and (not (prefers-contrast: more)) {
+  ::-webkit-scrollbar { width: 12px; height: 12px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { min-height: 32px; min-width: 32px; border-radius: 999px; border: 3px solid transparent; background: var(--scroll) padding-box; }
+  ::-webkit-scrollbar-thumb:hover { border-width: 2px; background: var(--scroll-hover) padding-box; }
+  ::-webkit-scrollbar-button:single-button { display: block; width: 12px; height: 12px; }
+  ::-webkit-scrollbar-button:vertical:start:increment, ::-webkit-scrollbar-button:vertical:end:decrement, ::-webkit-scrollbar-button:horizontal:start:increment, ::-webkit-scrollbar-button:horizontal:end:decrement { display: none; }
+  ::-webkit-scrollbar-button:single-button:vertical:decrement { background: conic-gradient(from 146deg at 50% 0, var(--scroll) 68deg, transparent 0) center / 8px 6px no-repeat; }
+  ::-webkit-scrollbar-button:single-button:vertical:increment { background: conic-gradient(from 326deg at 50% 100%, var(--scroll) 68deg, transparent 0) center / 8px 6px no-repeat; }
+  ::-webkit-scrollbar-button:single-button:horizontal:decrement { background: conic-gradient(from 56deg at 0 50%, var(--scroll) 68deg, transparent 0) center / 6px 8px no-repeat; }
+  ::-webkit-scrollbar-button:single-button:horizontal:increment { background: conic-gradient(from 236deg at 100% 50%, var(--scroll) 68deg, transparent 0) center / 6px 8px no-repeat; }
+  ::-webkit-scrollbar-button:single-button:vertical:decrement:hover { background: conic-gradient(from 146deg at 50% 0, var(--accent-text) 68deg, transparent 0) center / 8px 6px no-repeat; }
+  ::-webkit-scrollbar-button:single-button:vertical:increment:hover { background: conic-gradient(from 326deg at 50% 100%, var(--accent-text) 68deg, transparent 0) center / 8px 6px no-repeat; }
+  ::-webkit-scrollbar-button:single-button:horizontal:decrement:hover { background: conic-gradient(from 56deg at 0 50%, var(--accent-text) 68deg, transparent 0) center / 6px 8px no-repeat; }
+  ::-webkit-scrollbar-button:single-button:horizontal:increment:hover { background: conic-gradient(from 236deg at 100% 50%, var(--accent-text) 68deg, transparent 0) center / 6px 8px no-repeat; }
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
+  }
+}
+:where(:is(.btn, .icon-btn, .pc-provider, .pc-new-pill, .pc-chip, .pc-leftbar-create, .pc-attach, .pc-send, .pc-reaction, .pc-react-pick, .pc-attach-ic):not(:disabled, [aria-disabled="true"])) { box-shadow: var(--btn-glow); }

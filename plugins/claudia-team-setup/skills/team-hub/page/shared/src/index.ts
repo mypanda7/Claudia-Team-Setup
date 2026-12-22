@@ -1,0 +1,394 @@
+
+export type AgeBand = 'teen' | 'adult';
+export type Provider = 'google' | 'apple' | 'facebook' | 'microsoft';
+
+export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
+export type Reaction = (typeof REACTIONS)[number];
+
+export const AVATAR_EMOJIS = [
+  '🐼', '🐨', '🦊', '🐯', '🦁', '🐸', '🐵', '🐧', '🐙', '🦉', '🐢', '🦄',
+  '🐳', '🦋', '🐝', '🐞', '🌻', '🌵', '🍀', '🌙', '⭐', '🔥', '🎧', '🎨',
+] as const;
+
+export const AVATAR_NAMES: Record<string, string> = {
+  '🐼': 'Panda face', '🐨': 'Koala', '🦊': 'Fox', '🐯': 'Tiger face', '🦁': 'Lion', '🐸': 'Frog',
+  '🐵': 'Monkey face', '🐧': 'Penguin', '🐙': 'Octopus', '🦉': 'Owl', '🐢': 'Turtle', '🦄': 'Unicorn',
+  '🐳': 'Whale', '🦋': 'Butterfly', '🐝': 'Bee', '🐞': 'Ladybird', '🌻': 'Sunflower', '🌵': 'Cactus',
+  '🍀': 'Four-leaf clover', '🌙': 'Moon', '⭐': 'Star', '🔥': 'Fire', '🎧': 'Headphones', '🎨': 'Palette',
+};
+
+export const HANDLE_RE = /^[A-Za-z0-9_]{3,20}$/;
+export const APPLE_NAME_MIN_AGE: number | null = 16;
+export const GROUP_NAME_MIN = 3;
+export const GROUP_NAME_MAX = 40;
+export const GROUP_DESC_MAX = 140;
+export const GROUP_RULES_MAX = 500;
+export const TOPIC_MIN = 2;
+export const TOPIC_MAX = 30;
+export const TOPIC_DAILY_MAX = 10;
+export const graphemes = (s: string): string[] => Array.from(new Intl.Segmenter().segment(s), (x) => x.segment);
+export const PASSWORD_MIN = 10;
+export const TARGET_REPLY_MAX = 500;
+export const SUSPEND_MAX_DAYS = 365;
+
+export function votesNeeded(eligible: number): number {
+  return Math.floor(eligible / 2) + 1;
+}
+
+export function ageBandFrom(dob: { year: number; month: number; day: number }, now = new Date()): AgeBand | null {
+  let age = now.getUTCFullYear() - dob.year;
+  const m = now.getUTCMonth() + 1;
+  if (m < dob.month || (m === dob.month && now.getUTCDate() < dob.day)) age -= 1;
+  if (age < 16) return null;
+  return age < 18 ? 'teen' : 'adult';
+}
+
+export function ageBandFromAge(age: number): AgeBand | null {
+  if (age < 16) return null;
+  return age < 18 ? 'teen' : 'adult';
+}
+
+export const MODES = ['day', 'night', 'system', 'timezone'] as const;
+export type Mode = (typeof MODES)[number];
+
+export interface AnonProfile {
+  id: number;
+  handle: string;
+  avatar: string;
+  avatarUrl: string | null;
+  shortIntro: string | null;
+}
+
+export interface Me {
+  anon?: AnonProfile;
+  id: number;
+  handle: string;
+  avatar: string;
+  avatarUrl: string | null;
+  shoutOut: string | null;
+  shortIntro: string | null;
+  hasProviderPhoto: boolean;
+  providerPhotoUrl: string | null;
+  ageBand: AgeBand;
+  isGuest: boolean;
+  isStaff: boolean;
+  email: string | null;
+  familyAsks?: number;
+  facebookEmail: string | null;
+  hasPassword: boolean;
+  interests: string[];
+  accepted: boolean;
+  emailUnconfirmed: boolean;
+  ageAsked: boolean;
+  lastGroupId: number | null;
+  mode: Mode;
+  findByEmail: boolean;
+  inviteUrl: string | null;
+}
+
+export interface InviteFound {
+  found: { id: number; handle: string; avatar: string; avatarUrl: string | null };
+  ticket: string;
+  contact?: true;
+}
+export type InviteLookup = InviteFound | { sent: true } | { pending: true } | { wait: { handle: string; days: number } };
+
+export type UserStatus = 'active' | 'inactive' | 'offline';
+
+export interface RoomActivity {
+  id: number;
+  latest: number;
+  at: string;
+  count?: number;
+  actions?: number;
+}
+
+export const TERMS_VERSION = 'v7-2026-12';
+export const ROOM_CONSENT_VERSION = 'r2-2026-12';
+export const REGION_TERMS_VERSIONS: string[] = [];
+
+export interface Interest {
+  slug: string;
+  label: string;
+}
+
+export interface GroupSummary {
+  anon?: true;
+  id: number;
+  name: string;
+  emoji: string;
+  description: string;
+  topic: string;
+  topicLabel: string;
+  members: number;
+  online: number;
+  teen: boolean;
+  joinMode: 'public' | 'invite' | 'hidden' | 'confidential';
+  quietDays: number | null;
+  isMember: boolean;
+  requestPending: boolean;
+  muted?: true;
+  letIn?: boolean;
+  retryAt?: string;
+  pictureUrl: string | null;
+}
+
+export interface GroupDetail extends GroupSummary {
+  profiles?: { real: { handle: string; avatarUrl: string | null }; anon: { handle: string; avatarUrl: string | null }; speaking: 'real' | 'anon' };
+  rules: string;
+  otherProfile?: { needsYes: boolean };
+  daysLeft: number | null;
+  deletedByVote?: boolean;
+}
+
+export type StaffRoom = Pick<GroupDetail, 'id' | 'name' | 'emoji' | 'pictureUrl' | 'topic' | 'topicLabel' | 'description' | 'rules' | 'joinMode'> & { ageBand: AgeBand };
+
+export const BLOCKED_FILE_EXTENSIONS: readonly string[] = ['exe', 'msi', 'bat', 'cmd', 'com', 'scr', 'pif', 'lnk', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'hta', 'ps1', 'jar', 'apk', 'dmg', 'pkg', 'app', 'sh', 'reg', 'dll', 'iso', 'img'];
+export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+export const SHOUT_OUT_MAX = 150;
+export const SHORT_INTRO_MAX = 80;
+
+export interface MemberInfo {
+  id: number;
+  handle: string;
+  avatar: string;
+  avatarUrl: string | null;
+  shoutOut: string | null;
+  status: UserStatus | null;
+  muted: boolean;
+  accepted: boolean;
+  ai: { owner: string | null } | null;
+  seeded?: boolean;
+}
+
+export type DirectState = 'none' | 'waiting' | 'incoming' | 'open' | 'blocked_by_me' | 'blocked_me' | 'gone' | 'declined';
+
+export type DeclineReason = 'unknown' | 'not_interested' | 'wrong_person' | 'other';
+
+export interface DirectSummary {
+  invite?: true;
+  email?: string;
+  reason?: DeclineReason;
+  note?: string;
+  emailInvite?: true;
+  family?: number;
+  id: number;
+  other: { id: number | null; handle: string | null; avatar: string | null; avatarUrl: string | null; status: UserStatus | null; seeded?: boolean; shoutOut: string | null; shortIntro: string | null };
+  state: DirectState;
+  unread: boolean;
+  count?: number;
+  lastAt: string;
+  anon?: true;
+}
+
+export interface BlockedPerson {
+  userId: number;
+  handle: string;
+  avatar: string;
+  avatarUrl: string | null;
+  anon?: true;
+}
+
+export interface FamilyRow {
+  id: number;
+  state: 'linked' | 'waiting' | 'incoming';
+  handle: string | null;
+  avatar: string | null;
+  avatarUrl: string | null;
+  email: string | null;
+  notices?: string[];
+}
+
+export interface FamilyBlocked {
+  id: number;
+  handle: string;
+  avatar: string;
+  reportId?: number;
+}
+
+export interface FamilyView {
+  canAddChild: boolean;
+  parents: FamilyRow[];
+  children: FamilyRow[];
+  coParents: { handle: string; avatar: string; children: { handle: string; avatar: string }[] }[];
+  blocked: FamilyBlocked[];
+}
+
+export interface DirectView extends DirectSummary {
+  muted: boolean;
+  accepted: boolean;
+  opened: boolean;
+}
+
+export interface LinkPreview {
+  url: string;
+  title: string;
+  text: string | null;
+  site: string;
+  picture: string | null;
+}
+
+export interface ActingInfo {
+  handle: string;
+  secondsLeft: number;
+  viewOnly: boolean;
+}
+
+export interface MessageInfo {
+  byStaff?: true;
+  id: number;
+  userId: number | null;
+  handle: string | null;
+  avatar: string | null;
+  avatarUrl: string | null;
+  body: string | null;
+  replyTo: { id: number; handle: string | null; body: string | null; deleted: boolean; removedByStaff: boolean } | null;
+  media: { url: string; alt: string; kind: 'upload' | 'gif' | 'video' | 'file'; source?: 'giphy' | 'tenor'; nudity: boolean; fullUrl?: string; posterUrl?: string  ; name?: string; bytes?: number   } | null;
+  mediaHidden: boolean;
+  preview?: LinkPreview;
+  videoHidden?: true;
+  isVoteReply: boolean;
+  send?: string;
+  reactions: { emoji: string; count: number; mine: boolean }[];
+  createdAt: string;
+  deleted: boolean;
+  reportable: boolean;
+  removedByStaff: boolean;
+  removal: { reason: StaffRemovalReason; note: string | null } | null;
+  ai: { owner: string | null } | null;
+}
+
+export interface VoteInfo {
+  id: number;
+  targetUserId: number;
+  targetHandle: string;
+  reason: string | null;
+  endsAt: string;
+  removeCount: number;
+  keepCount: number;
+  needed: number;
+  myChoice: 'remove' | 'keep' | null;
+  targetReplied: boolean;
+  mine?: true;
+  closed: boolean;
+  outcome: 'removed' | 'kept' | null;
+}
+
+export interface RoomEditInfo {
+  id: number;
+  byHandle: string | null;
+  changes: {
+    name?: { from: string; to: string };
+    look?: { from: { emoji: string; pictureUrl: string | null }; to: { emoji: string; pictureUrl: string | null } };
+    topic?: { from: string; to: string };
+    description?: { from: string; to: string };
+    rules?: { from: string; to: string };
+    joinMode?: { from: 'public' | 'invite' | 'hidden' | 'confidential'; to: 'public' | 'invite' | 'hidden' | 'confidential' };
+    background?: { from: string | null; to: string | null };
+    delete?: true;
+  };
+  endsAt: string;
+  yes: number;
+  needed: number;
+  canVote: boolean;
+  myChoice: 'yes' | 'no' | null;
+  mine?: true;
+}
+
+export interface AiNotice {
+  id: number;
+  ai: string;
+  room: string;
+  roomId: number;
+  state: 'waiting' | 'member';
+  at: string;
+}
+
+export interface JoinRequestInfo {
+  id: number;
+  userId: number;
+  handle: string;
+  kind: 'rejoin' | 'ask_to_join' | 'ask_for_invite' | 'ai_invite';
+  proposer: string | null;
+  yes: number;
+  needed: number;
+  iSaidYes: boolean;
+  mine?: true;
+  message: string | null;
+  no: number;
+  iSaidNo: boolean;
+  questions: { id: number; handle: string; question: string; answer: string | null }[];
+  closed: boolean;
+  outcome: 'accepted' | 'cancelled' | null;
+}
+
+export interface ChatEvent {
+  id: number;
+  type: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  from?: 'me' | 'muted' | 'other';
+}
+
+export interface SyncResponse {
+  events: ChatEvent[];
+  messages: MessageInfo[];
+  lastEventId: number;
+  online: number;
+  members: number;
+  vote: VoteInfo | null;
+  edit: RoomEditInfo | null;
+  background?: string | null;
+  deletion?: { endsAt: string } | null;
+  deletedByVote?: boolean;
+  requests: JoinRequestInfo[];
+  statuses: { id: number; status: UserStatus }[];
+  myState: 'member' | 'removed' | 'not_member' | 'deleted';
+  typing?: true;
+  anon?: true;
+  myRemoval?: { staff: boolean; replied: boolean; direct?: boolean };
+  canJoin?: boolean;
+  joinAs?: 'real' | 'anon' | 'either';
+  retryAt?: string;
+  myRequest: { kind: 'rejoin' | 'ask_to_join' | 'ask_for_invite' | 'ai_invite'; state: 'pending' | 'accepted' | 'cancelled' | 'declined'; message?: string | null; questions?: { id: number; question: string; answer: string | null }[] } | null;
+}
+
+export function withLine<T>(items: T[], line: T, at: string, sentAt: (item: T) => string | undefined): T[] {
+  const i = items.findIndex((x) => Date.parse(sentAt(x) ?? '') >= Date.parse(at));
+  return i < 0 ? [...items, line] : [...items.slice(0, i), line, ...items.slice(i)];
+}
+
+export const STAFF_REMOVAL_REASONS = ['child_safety', 'intimate_image', 'sexual', 'threats', 'illegal', 'spam', 'other'] as const;
+export type StaffRemovalReason = (typeof STAFF_REMOVAL_REASONS)[number];
+
+export type ReportReason = 'child_safety' | 'threats' | 'sexual' | 'illegal' | 'spam' | 'other';
+
+export function findLinks(text: string): { start: number; end: number; href: string }[] {
+  const out: { start: number; end: number; href: string }[] = [];
+  for (const m of text.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"']+/gi)) {
+    let end = m[0].length;
+    while (end > 0 && '.,!?;:)]\'"'.includes(m[0][end - 1]!)) end--;
+    const found = m[0].slice(0, end);
+    const href = /^www\./i.test(found) ? `https://${found}` : found;
+    if (!/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(href)) continue;
+    out.push({ start: m.index, end: m.index + end, href });
+  }
+  return out;
+}
+
+export const firstLink = (text: string | null) => (text ? (findLinks(text)[0]?.href ?? null) : null);
+
+const EMAIL_RE = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/;
+export const isEmail = (s: string) => s.length <= 254 && s.split('@')[0]!.length <= 64 && EMAIL_RE.test(s);
+
+export type AdsMode = 'mock' | 'provider';
+export interface AdsState {
+  mode: AdsMode;
+  load: boolean;
+  ask: boolean;
+  choices: 'cookie' | 'privacy';
+  choice: 'yes' | 'no' | null;
+  gpc: boolean;
+}
+export const ADS_CONSENT_COUNTRIES: readonly string[] = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH'.split(' ');
+export const ADS_OPTOUT_DAYS = 365;

@@ -49,8 +49,16 @@ set it to start with your computer. Setup then finds it and proposes the `CLAUDE
 Claudia is the team's local page (`team-hub` skill). To have it restart by itself, say yes when a session asks
 to run `hub.py ensure-task install` (Windows only).
 
-The page with chat and questions is built by the project that holds its source. Without that build, Claudia
-serves its built-in page, which has no chat and takes no questions; sessions then ask you in their own windows.
+The page with chat and questions travels with the plugin, in `skills/team-hub/page/`. Build it once for each
+project, with Node.js and npm installed (`<plugin>` is the installed plugin's folder, which `claude plugin list`
+leads to; the first build downloads its packages):
+
+```
+node <plugin>/skills/team-hub/page/overlay/build.mjs --project <your project folder>
+```
+
+Build it again after a plugin update to get the newer page. Without a build, Claudia serves its built-in page,
+which has no chat and takes no questions; sessions then ask you in their own windows.
 
 ## 7. App settings
 

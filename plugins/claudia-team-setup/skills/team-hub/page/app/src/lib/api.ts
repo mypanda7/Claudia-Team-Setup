@@ -1,0 +1,54 @@
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  data: unknown;
+  constructor(status: number, code: string, data: unknown = null) {
+    super(code);
+    this.data = data;
+    this.status = status;
+    this.code = code;
+  }
+}
+
+import { accepted, isAction } from './held.ts';
+import { API_BASE, apiUrl, nativeUrls } from './native.ts';
+
+export { API_BASE, apiUrl };
+
+async function request<T>(method: string, path: string, body?: unknown, again = false): Promise<T> {
+  const init: RequestInit = { method, credentials: API_BASE ? 'include' : 'same-origin', headers: {} };
+  if (body instanceof FormData) init.body = body;
+  else if (body !== undefined) {
+    init.body = JSON.stringify(body);
+    (init.headers as Record<string, string>)['Content-Type'] = 'application/json';
+  } else if (method !== 'GET') {
+    (init.headers as Record<string, string>)['Content-Type'] = 'application/json';
+  }
+  let res: Response;
+  try {
+    res = await fetch(apiUrl(path), init);
+  } catch {
+    throw new ApiError(0, 'network');
+  }
+  const text = await res.text();
+  const data = text ? (JSON.parse(text, API_BASE ? nativeUrls(API_BASE) : undefined) as unknown) : null;
+  if (res.status === 403 && (data as { error?: string } | null)?.error === 'not_while_acting') dispatchEvent(new Event('pc-not-while-acting'));
+  const code = (data as { error?: string } | null)?.error;
+  if (!again && isAction(method, path) && (await accepted(res.status, code))) return request(method, path, body, true);
+  if (!res.ok) throw new ApiError(res.status, code ?? 'server', data);
+  return data as T;
+}
+
+export const api = {
+  get: <T>(p: string) => request<T>('GET', p),
+  post: <T>(p: string, b?: unknown) => request<T>('POST', p, b),
+  patch: <T>(p: string, b?: unknown) => request<T>('PATCH', p, b),
+  put: <T>(p: string, b?: unknown) => request<T>('PUT', p, b),
+  del: <T>(p: string) => request<T>('DELETE', p),
+};
+
+export const APP_BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+export function uuid(): string {
+  return crypto.randomUUID();
+}

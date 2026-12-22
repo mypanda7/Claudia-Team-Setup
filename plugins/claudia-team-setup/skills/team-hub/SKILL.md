@@ -109,6 +109,10 @@ is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_I
 No update goes from Claudia to the project's product: Claudia follows the product, and a change in the product is
 carried into Claudia (owner, 2026-12-14).
 
+The full page is in `page/`: `node page/overlay/build.mjs --project <folder>` builds it for a project. `page/app` and
+`page/shared` are written only by `page/sync.mjs`, from the product's committed files; Claudia's own changes go in
+`page/overlay/`. `push-team` refuses while a sync has stopped or a copied file has not been audited.
+
 ## Sales leads
 
 Sales Team sessions keep the leads in Claudia's database with `hub.py lead` (row 649): `add` (one JSON object on stdin:

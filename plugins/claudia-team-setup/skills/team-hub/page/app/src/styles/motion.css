@@ -1,0 +1,149 @@
+
+.pc-deal > .pc-group-card { animation: pc-deal .26s cubic-bezier(.2, .8, .2, 1) .27s backwards; }
+.pc-deal > .pc-group-card:nth-child(1) { animation-delay: 0s; }
+.pc-deal > .pc-group-card:nth-child(2) { animation-delay: 45ms; }
+.pc-deal > .pc-group-card:nth-child(3) { animation-delay: 90ms; }
+.pc-deal > .pc-group-card:nth-child(4) { animation-delay: 135ms; }
+.pc-deal > .pc-group-card:nth-child(5) { animation-delay: 180ms; }
+.pc-deal > .pc-group-card:nth-child(6) { animation-delay: 225ms; }
+@keyframes pc-deal { from { opacity: 0; transform: translateY(10px); } }
+
+.skeleton { position: relative; overflow: hidden; }
+.skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, var(--glass-etch-hi), transparent); animation: pc-shimmer 1.4s linear infinite; }
+@keyframes pc-shimmer { to { transform: translateX(100%); } }
+
+:root .pc-new:has(> .pc-row.mine) { animation: none; }
+:root .pc-new > .pc-row.mine .pc-bubble { transform-origin: bottom right; animation: pc-leave .24s cubic-bezier(.3, 1.4, .5, 1); }
+@keyframes pc-leave { from { opacity: 0; transform: translateY(12px) scale(.7); } }
+
+:root :is(.pc-room-menu, .pc-me-panel, .pc-join-list, .pc-topic-opts, .pc-msg-card) { animation: pc-menu-in .14s cubic-bezier(.2, .8, .2, 1); }
+:root :is(.pc-room-menu, .pc-me-panel, .pc-join-list) { transform-origin: top right; }
+:root .pc-topic-opts { transform-origin: top; }
+@keyframes pc-menu-in { from { opacity: 0; scale: .96; } }
+
+:root .pc-sheet-backdrop:not(:has(.pc-sheet-left)) { animation: pc-dim .2s ease-out; }
+@keyframes pc-dim { from { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }
+
+:root .pc-toast { animation: pc-toast-in .22s cubic-bezier(.2, .8, .2, 1); }
+:root .pc-toast.pc-leaving { animation: pc-toast-out .16s ease-in forwards; pointer-events: none; }
+@keyframes pc-toast-in { from { opacity: 0; translate: 0 12px; } }
+@keyframes pc-toast-out { to { opacity: 0; translate: 0 12px; } }
+
+:root { --pc-arrive: cubic-bezier(.2, .8, .2, 1); --pc-spring: cubic-bezier(.3, 1.8, .5, 1); }
+@keyframes pc-rise { from { opacity: 0; translate: 0 10px; } }
+@keyframes pc-fade { from { opacity: 0; } }
+@keyframes pc-slide-down { from { opacity: 0; translate: 0 -10px; } }
+@keyframes pc-pop-in { from { opacity: 0; scale: .8; } }
+
+:root .pc-page:has(.pc-providers) .pc-panda { animation: pc-rise .28s var(--pc-arrive) backwards, pc-float 4s ease-in-out .28s infinite; }
+:root .pc-page:has(.pc-providers) h1 { animation: pc-rise .28s var(--pc-arrive) 60ms backwards; }
+.pc-providers .pc-provider { animation: pc-rise .28s var(--pc-arrive) 120ms backwards; }
+.pc-providers .pc-provider:nth-child(2) { animation-delay: 180ms; }
+.pc-providers .pc-provider:nth-child(n+3) { animation-delay: 240ms; }
+
+.field:has(> .msg.err:not(:empty)) { animation: pc-nudge .3s ease-in-out; }
+.field > .msg.err:not(:empty) { animation: pc-fade .25s ease-out; }
+@keyframes pc-nudge { 25% { translate: -4px 0; } 50% { translate: 4px 0; } 75% { translate: -2px 0; } }
+
+.pc-dot.pc-count { animation: pc-num-pop .4s var(--pc-spring); }
+@keyframes pc-num-pop { from { scale: .6; } }
+
+.pc-fadein { animation: pc-fade .2s ease-out; }
+
+:root .pc-invite-card { animation: pc-rise .32s var(--pc-spring); }
+
+
+.pc-viewer { animation: pc-fade .2s ease-out; }
+.pc-viewer img { animation: pc-viewer-in .2s var(--pc-arrive); }
+@keyframes pc-viewer-in { from { scale: .92; } }
+
+.pc-bubble.pc-softens { animation: pc-fade .25s ease-out; }
+
+.pc-replying { transform-origin: bottom; animation: pc-reply-in .16s var(--pc-arrive); }
+@keyframes pc-reply-in { from { opacity: 0; translate: 0 8px; scale: 1 .6; } }
+
+.pc-held li { animation: pc-pop-in .2s var(--pc-spring) backwards; }
+.pc-held li:nth-child(2) { animation-delay: 50ms; }
+.pc-held li:nth-child(3) { animation-delay: 100ms; }
+.pc-held li:nth-child(4) { animation-delay: 150ms; }
+.pc-held li:nth-child(n+5) { animation-delay: 200ms; }
+
+.pc-dropzone { animation: pc-drop-in .18s ease-out; }
+@keyframes pc-drop-in { from { opacity: 0; scale: 1.02; } }
+
+:root .pc-hover-card { animation: pc-hover-in .18s var(--pc-spring); }
+@keyframes pc-hover-in { from { opacity: 0; scale: .9; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pc-toast.pc-undo { position: relative; overflow: hidden; }
+  .pc-toast.pc-undo::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); transform-origin: left; animation: pc-drain 4s linear forwards; }
+  @keyframes pc-drain { to { transform: scaleX(0); } }
+}
+
+.pc-banner, .row.pc-notice, .pc-guest-banner { animation: pc-slide-down .18s var(--pc-arrive); }
+
+.pc-members > .pc-member:nth-child(-n+8) { animation: pc-rise .2s var(--pc-arrive) backwards; }
+.pc-members > .pc-member:nth-child(2) { animation-delay: 30ms; }
+.pc-members > .pc-member:nth-child(3) { animation-delay: 60ms; }
+.pc-members > .pc-member:nth-child(4) { animation-delay: 90ms; }
+.pc-members > .pc-member:nth-child(5) { animation-delay: 120ms; }
+.pc-members > .pc-member:nth-child(6) { animation-delay: 150ms; }
+.pc-members > .pc-member:nth-child(7) { animation-delay: 180ms; }
+.pc-members > .pc-member:nth-child(8) { animation-delay: 210ms; }
+
+.pc-send-anon { transition: scale .22s var(--pc-spring), display .22s allow-discrete; }
+:root .pc-send-anon[hidden] { display: none; scale: 0; }
+@starting-style { .pc-send-anon { scale: 0; } }
+
+.pc-vote-strip { animation: pc-slide-down .22s var(--pc-arrive); }
+
+.pc-progress > span { transition: width .3s var(--pc-arrive); }
+
+.pc-passed { animation: pc-pop-in .3s var(--pc-spring); }
+@media (prefers-reduced-motion: no-preference) {
+  .pc-passed { position: relative; }
+  .pc-passed::before { content: "✨\2003✨\2003✨" / ""; position: absolute; left: 0; right: 0; top: -8px; text-align: center; pointer-events: none; animation: pc-sparkle .7s ease-out forwards; }
+  @keyframes pc-sparkle { from { opacity: 0; translate: 0 10px; } 30% { opacity: 1; } to { opacity: 0; translate: 0 -22px; } }
+}
+
+.pc-me-page > .stack.card { animation: pc-rise .26s var(--pc-arrive) backwards; }
+.pc-me-page > .card ~ .card { animation-delay: 50ms; }
+.pc-me-page > .card ~ .card ~ .card { animation-delay: 100ms; }
+.pc-me-page > .card ~ .card ~ .card ~ .card { animation-delay: 150ms; }
+.pc-me-page > .card ~ .card ~ .card ~ .card ~ .card { animation-delay: 200ms; }
+
+.pc-picked { animation: pc-picked .3s var(--pc-spring); }
+@keyframes pc-picked { from { scale: .8; opacity: 0; } }
+
+.pc-cloud::after { animation: pc-pop-in .15s var(--pc-spring) .05s backwards; }
+.pc-cloud::before { animation: pc-pop-in .15s var(--pc-spring) .2s backwards; }
+.pc-spark { animation: pc-twinkle .25s ease-out .35s backwards; }
+@keyframes pc-twinkle { 50% { scale: 1.4; rotate: 20deg; } from { opacity: 0; scale: .4; } }
+
+.pc-chip[aria-pressed="true"] { animation: pc-chip-on .2s ease-out; }
+.pc-chip[aria-pressed="true"]::before { display: inline-block; white-space: pre; animation: pc-tick .2s var(--pc-spring); }
+@keyframes pc-chip-on { from { background-color: var(--chip); } }
+@keyframes pc-tick { from { scale: 0; } }
+
+.pc-fold-chevron { transition: rotate .22s var(--pc-arrive); }
+.pc-fold [aria-expanded="true"] .pc-fold-chevron { rotate: 90deg; }
+@media (prefers-reduced-motion: reduce) { .pc-fold-chevron { transition: none; } }
+.pc-rail .pc-mine-row { animation: pc-fold-in .22s var(--pc-arrive); }
+@keyframes pc-fold-in { from { opacity: 0; translate: 0 -6px; } }
+
+::view-transition-group(root) { animation-duration: .18s; }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
+
+:root :is(.pc-room-menu, .pc-me-panel, .pc-topic-opts) { transition: opacity .11s ease-in, scale .11s ease-in, display .11s allow-discrete, overlay .11s allow-discrete; }
+:root .pc-room-menu:not(:popover-open), :root :is(.pc-me-panel, .pc-topic-opts)[hidden] { opacity: 0; scale: .96; pointer-events: none; }
+:root :is(.pc-me-panel, .pc-topic-opts)[hidden] { display: none; }
+
+:root .pc-sheet-backdrop[data-closing] { animation: pc-dim-out .16s ease-in forwards; pointer-events: none; }
+:root .pc-sheet-backdrop[data-closing] .pc-sheet { animation: pc-down .16s ease-in forwards; }
+@keyframes pc-dim-out { to { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }
+@keyframes pc-down { to { transform: translateY(24px); opacity: 0; } }
+
+@media (min-width: 1280px) { .pc-member-panel { animation: pc-panel-in .24s var(--pc-arrive); } }
+@keyframes pc-panel-in { from { opacity: 0; translate: 24px 0; } }
+
+.pc-dm-state > .card { animation: pc-rise .22s var(--pc-arrive); }

@@ -3170,8 +3170,67 @@ def plugin_update(project) -> None:
         print(("ok: " if out.returncode == 0 else "FAILED: ") + " ".join(cmd[1:]))
 
 
+PAGE = "plugins/claudia-team-setup/skills/team-hub/page"
+
+
+def page_gate(repo: Path, sha: str, words_file) -> None:
+    """Claudia's copied page (card 663) goes out only when its last sync did not stop, which the sync marks with a file
+    beside the words list, and every copied file is named in the repo's own untracked list of audited paths."""
+    if words_file and (Path(words_file).parent / "claudia-sync-failed.txt").is_file():
+        raise SystemExit("STOP: the Claudia page sync stopped (claudia-sync-failed.txt beside the words file); nothing pushed")
+    top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
+    listed = run_git(top, "show", f"{sha}:{PAGE}/FILES.txt", check=False).splitlines()
+    there = run_git(top, "ls-tree", "-r", "--name-only", sha, "--", f"{PAGE}/app", f"{PAGE}/shared", check=False).splitlines()
+    ok = top / ".handoff" / "page-approved.txt"
+    approved = set(ok.read_text(encoding="utf-8").splitlines()) if ok.is_file() else set()
+    new = sorted({n for n in listed + [p[len(PAGE) + 1:] for p in there] if n} - approved)
+    if new:
+        raise SystemExit(f"STOP: {len(new)} Claudia page file(s) not audited (.handoff/page-approved.txt): "
+                         + ", ".join(new[:5]) + "; nothing pushed")
+
+
+def page_gate_selftest() -> None:
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        r = Path(tmp) / "team"
+        (r / PAGE / "app").mkdir(parents=True)
+        (r / ".handoff").mkdir()
+        words = Path(tmp) / "words.txt"
+        git = ["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git + ["init", "-q"], check=True)
+
+        def commit() -> None:
+            subprocess.run(git + ["add", "--", "plugins"], capture_output=True, check=True)
+            subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "c"], check=True)
+
+        def stop() -> str:
+            try:
+                page_gate(r, "HEAD", str(words))
+            except SystemExit as e:
+                return str(e)
+            return ""
+
+        commit()
+        assert stop() == "", "a repo without the page pushes"
+        (r / PAGE / "app" / "a.ts").write_text("a", encoding="utf-8")
+        (r / PAGE / "FILES.txt").write_text("app/a.ts\n", encoding="utf-8")
+        commit()
+        assert "not audited" in stop(), "no approved list"
+        (r / ".handoff" / "page-approved.txt").write_text("app/a.ts\n", encoding="utf-8")
+        assert stop() == "", "every file audited"
+        (r / PAGE / "app" / "b.ts").write_text("b", encoding="utf-8")
+        commit()
+        assert "app/b.ts" in stop(), "a file FILES.txt does not name still needs the audit"
+        (r / PAGE / "app" / "b.ts").unlink()
+        subprocess.run(git + ["add", "-A", "--", "plugins"], check=True)
+        commit()
+        words.with_name("claudia-sync-failed.txt").write_text("x", encoding="utf-8")
+        assert "sync stopped" in stop(), "a stopped sync holds the push"
+
+
 def git_push_team(a) -> None:
     """Push the team repo to main (only after the owner's push word), then update the project's plugin copy."""
+    page_gate(Path(a.repo), a.sha, a.words)
     push_checked(Path(a.repo), a.sha, "main", a.words, a.dry_run)
     if a.project and not a.dry_run:
         plugin_update(a.project)
@@ -3758,7 +3817,7 @@ def main() -> None:
     gy = g.add_parser("sync", help="fast-forward the branch to origin, nothing else")
     gy.add_argument("--repo")
     gy.set_defaults(fn=git_sync)
-    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), print("git selftest ok")))
+    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), print("git selftest ok")))
 
     ch = sub.add_parser("chain").add_subparsers(dest="cmd", required=True)
     cs = ch.add_parser("setup-change", help="memory entry + exclude fix + every selftest (records only after a script or hook change, always without git; P208)")

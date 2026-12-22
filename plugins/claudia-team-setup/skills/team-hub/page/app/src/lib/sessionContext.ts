@@ -1,0 +1,50 @@
+import { createContext, useContext } from 'react';
+import type { ActingInfo, AgeBand, Me } from '@app/shared';
+
+export interface EntryRequest {
+  title: string;
+  note?: string;
+  direct?: boolean;
+  accountOnly?: boolean;
+  guestFirst?: boolean;
+  ageOnly?: boolean;
+  forLink?: boolean;
+  choose?: boolean;
+  linkEmail?: string;
+  next?: string;
+  google?: GooglePending;
+  again?: boolean;
+}
+
+export interface GooglePending {
+  provider: 'google' | 'facebook' | 'apple';
+  handle: string | null;
+  appleHandle: string | null;
+  age: number | null;
+  hasPhoto: boolean;
+  fromGoogle: boolean;
+  earlier: { handle: string | null; age: number | null; avatar: string | null };
+}
+
+export interface SessionValue {
+  me: Me | null;
+  acting: ActingInfo | null;
+  ageBand: AgeBand | null;
+  accepted: boolean;
+  setAccepted: (v: boolean) => void;
+  loading: boolean;
+  refresh: () => Promise<void>;
+  setMe: (me: Me | null) => void;
+  setAgeBand: (b: AgeBand) => void;
+  ensure: (req: EntryRequest) => Promise<Me | null>;
+  logout: () => Promise<void>;
+  chooseAccount: () => void;
+}
+
+export const SessionContext = createContext<SessionValue | null>(null);
+
+export function useSession(): SessionValue {
+  const v = useContext(SessionContext);
+  if (!v) throw new Error('useSession outside SessionProvider');
+  return v;
+}

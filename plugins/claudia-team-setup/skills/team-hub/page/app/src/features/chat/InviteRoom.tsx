@@ -1,0 +1,455 @@
+import { ChatFrame } from './ChatLayout';
+import { useTitle } from '../../lib/useTitle';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { ROOM_CONSENT_VERSION, type MessageInfo } from '@app/shared';
+import { useSession } from '../../lib/sessionContext';
+import { api, ApiError } from '../../lib/api';
+import { copy, fill } from '../../copy';
+import { PolicyText, Sheet, RoomMark } from '../../components/ui';
+import { AppHeader, Rail, ChatExpand } from '../entry/Shell';
+import { Centered, renderItems } from './ChatScreen';
+import { groupSends } from './bubbles';
+import { MessageBubble, SendBubble } from './parts';
+import { ReportSheet } from './sheets';
+import { MediaViewer, type ViewerOpen } from './MediaViewer';
+import { RevealContext, useRevealState } from './reveal';
+import { mergeItems, type Item } from './useChat';
+import { videoPlaying } from './VideoPlayer';
+import { waitText } from './waitText';
+import { isMine } from './status';
+import { AnonProfileSheet } from './AnonProfileSheet';
+import { AskSheet } from '../entry/AskSheet';
+import { IncognitoIcon } from '../../components/icons';
+import { useHeaderVar } from '../../lib/useHeaderVar';
+import { blockedCls, blockedProps, useBlocked } from './Decide';
+import './chat.css';
+
+type Invite = { groupId?: number; groupName: string; member?: boolean; ageNeeded?: boolean; rules?: string; removed?: boolean; retryAt?: string; confidential?: boolean; waiting?: boolean; forAnon?: boolean };
+type Page = { messages: MessageInfo[]; muted: number[] };
+
+const toItems = (ms: MessageInfo[]): Item[] => ms.map((m) => ({ kind: 'message', m }));
+const none = () => undefined;
+const lastId = (items: Item[]) => {
+  const x = items[items.length - 1];
+  return x?.kind === 'message' ? x.m.id : 0;
+};
+
+export function InviteScreen() {
+  const { code } = useParams();
+  const { me, acting, loading, ensure, refresh } = useSession();
+  const navigate = useNavigate();
+  const [room, setRoom] = useState<Invite | null>(null);
+  const [dead, setDead] = useState(false);
+  const [again, setAgain] = useState(0);
+  const asked = useRef(false);
+  const wasIn = useRef(false);
+  const [askAs, setAskAs] = useState<boolean | null>(null);
+  const ready = Boolean(acting || (me?.accepted && me.ageAsked));
+
+  useEffect(() => {
+    setRoom(null);
+    setDead(false);
+    setAskAs(null);
+    if (loading) return;
+    if (me) wasIn.current = true;
+    else if (wasIn.current) return void navigate('/', { replace: true });
+    let on = true;
+    void (async () => {
+      const i = await api.get<Invite>(`/api/invites/${code}`);
+      if (!on) return;
+      if (!ready) {
+        if (asked.current) return;
+        asked.current = true;
+        const title = i.ageNeeded ? copy.signIn.heading : fill(copy.signIn.join, { group: i.groupName });
+        if (!(await ensure({ title, next: `/invite/${code}`, guestFirst: true }))) navigate('/', { replace: true });
+        return;
+      }
+      asked.current = false;
+      if (i.ageNeeded) setDead(true);
+      else if (i.member || i.waiting) navigate(`/g/${i.groupId}`, { replace: true });
+      else setRoom(i);
+    })().catch(() => on && setDead(true));
+    return () => void (on = false);
+  }, [code, loading, me?.id, ready, me?.emailUnconfirmed, again]);
+
+
+  const gone = (status: number) => {
+    if (status === 403) return setAgain((n) => n + 1);
+    setDead(true);
+    if (status !== 401) return;
+    asked.current = false;
+    void refresh().catch(() => undefined);
+  };
+
+  if (dead) return <Centered title={copy.teen.inviteDead} action={<Link className="btn" to="/">{copy.inactive.find}</Link>} />;
+  if (!ready || !room) return <AppHeader />;
+  if (room.retryAt) return <InviteWait name={room.groupName} retryAt={room.retryAt} />;
+  if (room.confidential || askAs !== null) {
+    const again = () => setAgain((n) => n + 1);
+    const sent = () => (askAs !== null && room.groupId ? navigate(`/g/${room.groupId}`) : again());
+    return (
+      <NameOnly name={room.groupName}>
+        <AskSheet code={code} title={fill(copy.ask.title, { room: room.groupName })} noText={Boolean(me?.isGuest && me.ageBand === 'teen')} anon={room.forAnon || (askAs ?? undefined)} onClose={() => navigate('/')} onSent={sent} onIn={again} />
+      </NameOnly>
+    );
+  }
+  const accept = async (body: object | undefined, anon: boolean) => {
+    try {
+      const r = await api.post<{ groupId: number }>(`/api/invites/${code}/accept`, body);
+      navigate(`/g/${r.groupId}`);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === 'request_required')) throw e;
+      setAskAs(anon);
+    }
+  };
+  return (
+    <RoomReader
+      key={code}
+      name={room.groupName}
+      groupId={room.groupId!}
+      messages={`/api/invites/${code}/messages`}
+      rules={room.rules}
+      title={fill(copy.teen.invitedTo, { group: room.groupName })}
+      short={room.removed}
+      joinAnon={me && !me.isGuest && !room.removed ? () => accept({ consent: ROOM_CONSENT_VERSION, anon: true }, true) : undefined}
+      join={() => accept(room.removed ? undefined : { consent: ROOM_CONSENT_VERSION }, false)}
+      onGone={gone}
+    />
+  );
+}
+
+export function NameOnly({ name, children }: { name: string; children: React.ReactNode }) {
+  useTitle(name);
+  const chatBox = useHeaderVar();
+  return (
+    <div className="pc-chat-layout pc-panel-off">
+      <AppHeader room />
+      <Rail />
+      <main className="pc-chat" id="main" ref={chatBox}>
+        <header className="pc-chat-header pc-room-header">
+          <ChatExpand />
+          <div className="pc-chat-title">
+            <h1>{name}</h1>
+          </div>
+        </header>
+        <div className="pc-list pc-wait-panda" aria-hidden="true"><span className="pc-panda">🐼</span></div>
+        {children}
+        <div className="pc-composer">
+          <div className="pc-composer-row">
+            <textarea rows={1} disabled aria-label={copy.chat.placeholder} placeholder={copy.chat.placeholder} />
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function InviteWait({ name, retryAt }: { name: string; retryAt: string }) {
+  return (
+    <NameOnly name={name}>
+      <section className="card pc-invite-card">
+        <h2>{fill(copy.teen.invitedTo, { group: name })}</h2>
+        <p>{fill(copy.waiting.hangTight, { time: waitText(retryAt) })}</p>
+        <Link className="btn ghost block" to="/">{copy.waiting.backHome}</Link>
+      </section>
+    </NameOnly>
+  );
+}
+
+export function RoomReader({ name, groupId, messages, rules, title, short, join, joinAnon, onGone, head, card, look }: {
+  name: string;
+  look?: { emoji: string; pictureUrl: string | null; description: string; topicLabel: string };
+  groupId: number;
+  messages: string;
+  rules?: string;
+  title?: string;
+  short?: boolean;
+  join?: () => Promise<void>;
+  joinAnon?: () => Promise<void>;
+  onGone: (status: number) => void;
+  head?: React.ReactNode;
+  card?: React.ReactNode;
+}) {
+  const chatBox = useHeaderVar();
+  const { me } = useSession();
+  const blocked = useBlocked();
+  useTitle(head ? undefined : name);
+  const navigate = useNavigate();
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [muted, setMuted] = useState<ReadonlySet<number>>(new Set());
+  const [failed, setFailed] = useState(false);
+  const [fresh, setFresh] = useState(false);
+  const shownId = useRef(0);
+  const [report, setReport] = useState<{ messageId: number; groupId: number; child: boolean } | null>(null);
+  const [viewer, setViewer] = useState<ViewerOpen | null>(null);
+  const reveal = useRevealState(groupId);
+  const [showRules, setShowRules] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const lastTop = useRef(0);
+  const hasOlder = useRef(false);
+  const loadingOlder = useRef(false);
+  const fromBottom = useRef<number | null>(null);
+  const visit = useRef(0);
+
+  const refused = (e: unknown) => {
+    const status = e instanceof ApiError ? e.status : 0;
+    if (status !== 404 && status !== 401 && !(e instanceof ApiError && e.code === 'invite_wait')) return false;
+    visit.current++;
+    setItems(null);
+    onGone(status);
+    return true;
+  };
+
+  useEffect(() => {
+    visit.current++;
+    setItems(null);
+    setFailed(false);
+    setFresh(false);
+    stick.current = true;
+    loadingOlder.current = false;
+    const at = visit.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let busy = false;
+    const read = async () => {
+      clearTimeout(timer);
+      if (busy || visit.current !== at || document.hidden) return;
+      busy = true;
+      try {
+        const p = await api.get<Page>(messages);
+        if (visit.current !== at) return;
+        setMuted(new Set(p.muted));
+        setItems((prev) => {
+          if (prev && !(p.messages.length === 50 && p.messages[0]!.id > lastId(prev))) return mergeItems(prev, p.messages, hasOlder.current);
+          hasOlder.current = p.messages.length === 50;
+          return toItems(p.messages);
+        });
+      } catch (e) {
+        if (visit.current !== at || refused(e)) return;
+        setFailed(true);
+      } finally {
+        busy = false;
+      }
+      if (visit.current === at) timer = setTimeout(() => void read(), 10_000);
+    };
+    const onVisible = () => void read();
+    document.addEventListener('visibilitychange', onVisible);
+    void read();
+    return () => {
+      visit.current++;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [messages]);
+
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    const newest = items ? lastId(items) : 0;
+    const arrived = shownId.current > 0 && newest > shownId.current;
+    shownId.current = newest;
+    if (!el || !items) return;
+    if (arrived && videoPlaying()) stick.current = false;
+    if (fromBottom.current !== null) el.scrollTop = el.scrollHeight - fromBottom.current;
+    else if (stick.current) el.scrollTop = el.scrollHeight;
+    fromBottom.current = null;
+    lastTop.current = el.scrollTop;
+    if (arrived && !stick.current) setFresh(true);
+  }, [items]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+      lastTop.current = el.scrollTop;
+    });
+    ro.observe(el.firstElementChild!);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const onScroll = () => {
+    const el = listRef.current!;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
+      stick.current = true;
+      setFresh(false);
+    } else if (el.scrollTop < lastTop.current) stick.current = false;
+    lastTop.current = el.scrollTop;
+    const first = items?.[0];
+    if (el.scrollTop >= 60 || !hasOlder.current || loadingOlder.current || first?.kind !== 'message') return;
+    loadingOlder.current = true;
+    const at = visit.current;
+    api.get<Page>(`${messages}?before=${first.m.id}`).then(
+      (p) => {
+        if (visit.current !== at) return;
+        loadingOlder.current = false;
+        setItems((prev) => {
+          if (prev?.[0]?.kind !== 'message' || prev[0].m.id !== first.m.id) return prev;
+          hasOlder.current = p.messages.length === 50;
+          fromBottom.current = el.scrollHeight - el.scrollTop;
+          return [...toItems(p.messages), ...prev];
+        });
+      },
+      (e) => {
+        if (visit.current !== at) return;
+        loadingOlder.current = false;
+        refused(e);
+      },
+    );
+  };
+
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const [creatingAnon, setCreatingAnon] = useState(false);
+  const [anonOn, setAnonOn] = useState(false);
+  const asAnon = Boolean(joinAnon) && (anonOn || !join);
+  const tap = async (how = join) => {
+    setSending(true);
+    setError('');
+    try {
+      await how?.();
+    } catch (e) {
+      const c = e instanceof ApiError ? e.code : '';
+      if (c === 'removed') navigate(`/g/${groupId}`);
+      else if (c === 'invite_not_found' || c === 'invite_not_for_you' || c === 'group_deleted') navigate('/');
+      else setError(c === 'group_full' ? copy.list.full : copy.errors.generic);
+      setSending(false);
+    }
+  };
+  const decline = async () => {
+    await api.post(`/api/groups/${groupId}/decline`).catch(() => undefined);
+    navigate('/');
+  };
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setScrolls(el.scrollHeight > el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const rendered = useMemo(() => renderItems(items ?? []), [items]);
+  const mutedOther = (m: MessageInfo) => m.userId != null && muted.has(m.userId) && !isMine(me, m.userId);
+  const groups = groupSends(rendered, (r) => (r.item.kind === 'message' ? r.item.m : null), mutedOther);
+  const jumpTo = (id: number) => {
+    const row = document.getElementById(`m${id}`);
+    row?.scrollIntoView({ block: 'center' });
+    if (row?.classList.contains('pc-tile-anchor')) row.click();
+  };
+  const bubble = ({ item, first, last, showTime }: (typeof rendered)[number], shared?: { part: true; quoted?: number }) => {
+    if (item.kind !== 'message') return null;
+    const m = item.m;
+    return (
+      <MessageBubble
+        {...shared}
+        readOnly
+        holdPhotos={Boolean(head) && me?.ageBand !== 'teen'}
+        m={m}
+        mine={isMine(me, m.userId)}
+        first={first}
+        last={last}
+        showTime={showTime}
+        muted={m.userId != null && muted.has(m.userId)}
+        status={null}
+        teenViewer={me?.ageBand === 'teen'}
+        onMenu={none}
+        onReact={none}
+        onAccept={none}
+        onOpenMedia={(messageId) => setViewer({ ids: [messageId], id: messageId })}
+        onReport={(msg, child) => setReport({ messageId: msg.id, groupId, child })}
+        onJumpTo={jumpTo}
+      />
+    );
+  };
+
+  return (
+    <RevealContext.Provider value={reveal}>
+    <ChatFrame kind={head ? 'pc-dm' : 'pc-panel-off'} room={!head}>
+      <main className="pc-chat" id="main" ref={chatBox}>
+        {head ?? <header className="pc-chat-header pc-room-header">
+          <ChatExpand />
+          <div className="pc-chat-title pc-title-block">
+            {look && <RoomMark emoji={look.emoji} url={look.pictureUrl} size={40} card={name} about={look.description} topic={look.topicLabel} />}
+            <div className="pc-title-col">
+              <h1>{name}</h1>
+            </div>
+          </div>
+        </header>}
+        <div className="pc-list" ref={listRef} onScroll={onScroll}>
+          <div className="pc-list-inner" role="log" aria-label={name}>
+            {failed && !items && <p className="msg err" role="status">{copy.errors.generic}</p>}
+            {items?.length === 0 && <><span className="pc-panda" aria-hidden="true">🐼</span><p className="pc-system">{copy.chat.empty}</p></>}
+            {groups.map((rows) => {
+              const { item, first } = rows[0]!;
+              if (item.kind !== 'message') return null;
+              const m = item.m;
+              if (!m.send || mutedOther(m)) return <Fragment key={m.id}>{bubble(rows[0]!)}</Fragment>;
+              return (
+                <SendBubble
+                  key={m.id}
+                  ms={rows.flatMap((r) => (r.item.kind === 'message' ? [r.item.m] : []))}
+                  mine={isMine(me, m.userId)}
+                  first={first}
+                  last={rows.at(-1)!.last}
+                  showTime={rows.at(-1)!.showTime}
+                  status={null}
+                  onJumpTo={jumpTo}
+                  part={(i, quoted) => bubble(rows[i]!, { part: true, quoted })}
+                  tiles={{ teen: me?.ageBand === 'teen', hold: Boolean(head) && me?.ageBand !== 'teen', onOpen: (ids, id) => setViewer({ ids, id }) }}
+                />
+              );
+            })}
+          </div>
+        </div>
+        {card ?? <section className="card pc-invite-card">
+          {fresh && (
+            <button className="pc-new-pill" aria-label={copy.chat.jump} onClick={() => (listRef.current?.scrollTo({ top: listRef.current.scrollHeight }), (stick.current = true), setFresh(false))}>
+              {copy.chat.newMessages} ↓
+            </button>
+          )}
+          <div className="pc-invite-head">
+            <h2>{title}</h2>
+            {joinAnon && join && (
+              <button type="button" role="switch" aria-checked={anonOn} aria-label={copy.anon.switch} className={`pc-switch-row pc-anon-switch${blockedCls(blocked)}`} disabled={sending}
+                onClick={() => (anonOn ? setAnonOn(false) : me?.anon ? setAnonOn(true) : setCreatingAnon(true))} {...blockedProps(blocked)}>
+                <span>{copy.anon.switch}</span>
+                <span className="pc-switch" aria-hidden="true"><IncognitoIcon size={22} /></span>
+              </button>
+            )}
+          </div>
+          {!short && (
+            <div className="pc-invite-body" ref={bodyRef} tabIndex={scrolls ? 0 : undefined}>
+              <p><PolicyText text={copy.consent.join} /></p>
+              <p>{copy.chat.welcomeBody}</p>
+              <button type="button" className="text-btn" onClick={() => setShowRules(true)}>{copy.chat.readRules}</button>
+            </div>
+          )}
+          {error && <p className="msg err" role="alert">{error}</p>}
+          <button className={`btn block${asAnon ? ' pc-join-anon' : ''}${blockedCls(blocked)}`} disabled={sending} onClick={() => void tap(asAnon ? joinAnon : join)} {...blockedProps(blocked)}>
+            {asAnon ? <><IncognitoIcon /> {copy.anon.join}</> : short ? copy.teen.join : copy.consent.agreeJoin}
+          </button>
+          <button className="btn ghost block" onClick={() => void decline()}>{copy.teen.decline}</button>
+        </section>}
+      </main>
+      {joinAnon && <AnonProfileSheet open={creatingAnon} saveLabel={copy.anon.save} onClose={() => setCreatingAnon(false)} onSaved={() => (setCreatingAnon(false), setAnonOn(true))} />}
+      <Sheet open={showRules} onClose={() => setShowRules(false)} title={copy.chat.rules}>
+        <p style={{ whiteSpace: 'pre-wrap' }}>{rules || copy.chat.noRules}</p>
+      </Sheet>
+      <ReportSheet target={report} onClose={() => setReport(null)} />
+      <MediaViewer
+        open={viewer}
+        setOpen={setViewer}
+        messages={(items ?? []).flatMap((x) => (x.kind === 'message' ? [x.m] : []))}
+        teen={me?.ageBand === 'teen'}
+        isMine={(m) => isMine(me, m.userId)}
+        hold={Boolean(head) && me?.ageBand !== 'teen'}
+        reader
+        onReport={(m, child) => setReport({ messageId: m.id, groupId, child })}
+      />
+    </ChatFrame>
+    </RevealContext.Provider>
+  );
+}

@@ -1,0 +1,52 @@
+import type { DirectSummary, GroupSummary } from '@app/shared';
+
+export type RoomsState = 'loading' | 'error' | 'empty';
+export type Team = 'sales' | 'tech' | 'advisory';
+const TEAMS: Team[] = ['sales', 'tech', 'advisory'];
+export type Teams<C> = { words: Record<Team, string>; icons: Record<Team, string>; of: (c: C) => Team; top: (c: C) => boolean };
+export type Group = 'unread' | 'rooms' | 'contacts' | 'requests' | Team;
+export type Folds = { unread?: string; rooms?: true; contacts?: true; requests?: true; sales?: true; tech?: true; advisory?: true };
+export type SideItem<R, C> = { head: Group; open: boolean } | { state: RoomsState } | { room: R; unread: boolean } | { chat: C };
+
+export function newestUnread(unreadAt: ReadonlyMap<number, string>, chats: Pick<DirectSummary, 'unread' | 'lastAt'>[]): string {
+  return [...unreadAt.values(), ...chats.filter((c) => c.unread).map((c) => c.lastAt)].reduce((a, b) => (b > a ? b : a), '');
+}
+
+export const badge = (n: number): string => (n > 99 ? '99+' : String(n));
+
+export function unreadTotal(
+  mine: Pick<GroupSummary, 'id'>[] | null | 'error', unreadAt: ReadonlyMap<number, string>, counts: ReadonlyMap<number, number>,
+  chats: Pick<DirectSummary, 'unread' | 'count'>[], actions: ReadonlyMap<number, number> = new Map(),
+): number {
+  const rooms = Array.isArray(mine) ? mine.filter((r) => unreadAt.has(r.id)) : [];
+  return [...rooms.map((r) => (counts.get(r.id) ?? 0) + (actions.get(r.id) ?? 0)), ...chats.map((c) => (c.unread ? (c.count ?? 0) : 0))].reduce((a, b) => a + b, 0);
+}
+
+export function sideList<R extends Pick<GroupSummary, 'id'>, C extends Pick<DirectSummary, 'unread' | 'lastAt'> & { state?: string }>(
+  mine: R[] | null | 'error', unreadAt: ReadonlyMap<number, string>, chats: C[], keep: (r: R) => boolean = () => true,
+  folds: Folds = {}, teams?: Teams<C>,
+): SideItem<R, C>[] {
+  const state: RoomsState | null = mine === null ? 'loading' : mine === 'error' ? 'error' : mine.length ? null : 'empty';
+  const rooms = Array.isArray(mine) ? mine.filter(keep) : [];
+  const unread = [
+    ...rooms.filter((r) => unreadAt.has(r.id)).map((room) => ({ at: unreadAt.get(room.id)!, item: { room, unread: true } })),
+    ...chats.filter((c) => c.unread).map((chat) => ({ at: chat.lastAt, item: { chat } })),
+  ].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  const read = rooms.filter((r) => !unreadAt.has(r.id));
+  const isRoom = (c: C) => (c as { room?: boolean }).room === true;
+  const requests = chats.filter((c) => !c.unread && c.state === 'incoming');
+  const hubRooms = chats.filter((c) => !c.unread && isRoom(c));
+  const contacts = chats.filter((c) => !c.unread && c.state !== 'incoming' && !isRoom(c));
+  const group = (head: Group, list: C[]) => (list.length ? [{ head, open: !folds[head as Team] }, ...(folds[head as Team] ? [] : list.map((chat) => ({ chat })))] : []);
+  const team = (t: Team) => { const all = contacts.filter((c) => teams!.of(c) === t); return [...all.filter(teams!.top), ...all.filter((c) => !teams!.top(c))]; };
+  const unreadOpen = folds.unread === undefined || newestUnread(unreadAt, chats) > folds.unread;
+  return [
+    ...(unread.length ? [{ head: 'unread' as const, open: unreadOpen }, ...(unreadOpen ? unread.map((u) => u.item) : [])] : []),
+    ...(read.length || state === 'loading' || state === 'error' ? [{ head: 'rooms' as const, open: !folds.rooms }] : []),
+    ...(state ? [{ state }] : []),
+    ...(folds.rooms ? [] : read.map((room) => ({ room, unread: false }))),
+    ...(hubRooms.length ? [{ head: 'rooms' as const, open: !folds.rooms }, ...(folds.rooms ? [] : hubRooms.map((chat) => ({ chat })))] : []),
+    ...(teams ? TEAMS.flatMap((t) => group(t, team(t))) : group('contacts', contacts)),
+    ...(requests.length ? [{ head: 'requests' as const, open: !folds.requests }, ...(folds.requests ? [] : requests.map((chat) => ({ chat })))] : []),
+  ];
+}
