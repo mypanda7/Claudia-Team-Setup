@@ -978,9 +978,11 @@ def group_ask_new(given, old, rejected):
         questions = old["questions"]
     else:
         raise bad("questions")
-    kept = dict(zip((q["q"] for q in old["questions"]), old["answers"]))
+    kept = {}
+    for q, a in zip(old["questions"], old["answers"]):  # equal question texts pair in order
+        kept.setdefault(q["q"], []).append(a)
     return {"id": secrets.token_hex(8), "why": why, "rejected": rejected, "questions": questions,
-            "answers": [kept.get(q["q"], "") for q in questions], "sent": "", "at": 0}
+            "answers": [kept[q["q"]].pop(0) if kept.get(q["q"]) else "" for q in questions], "sent": "", "at": 0}
 
 
 def group_do(db, op, by, who="Community Manager", now=None):
@@ -4126,7 +4128,7 @@ class ChatStore:
             return []
         now = self.clock()
         self._notices_gc(now)  # a listening row has no notice, so no row is told of itself (P272)
-        # (P272) gone with its notice, but kept while its message is held: a notice made again for it starts no fresh TELL_MAX
+        # (P272) gone with its notice, but kept while its message is held: a notice made again for it starts no fresh TELL_MAX (for group work a direct tell can drop the entry, so the count can restart)
         held = {m["id"] for _, m in self._held(now)}
         self.told = {k: t for k, t in self.told.items() if k[2] in held or self.notices.get(k[1], {}).get("id") == k[2]}
         # (P272) the Project Manager's own listener may be told of a notice of any age; any other listener only of one that waited RETELL, unless the Project Manager has no listener
@@ -4151,7 +4153,7 @@ class ChatStore:
         """(still the listener, the owner's oldest queued message or None). A message is handed out once, and only to
         an idle session: the turn a busy one is in was not started by the owner, so its end is no answer. wake: the
         hook reads wake notices (W4); an idle listener that is handed no message may then get {"wake": rows}, the rows _wake names; a session Claudia started never does (P272).
-        group: the hook reads the Community notice; the Community Manager's idle listener, owed no answer and handed no message, may then get {"group": True} while group work is due (at most TELL_MAX times, RETELL apart); the work itself is never in it."""
+        group: the hook reads the Community notice; the Community Manager's idle listener, owed no answer and handed no message, may then get {"group": True} while group work is due (RETELL apart, at most TELL_MAX times for one piece of work; newer work coming up starts a new count, and a direct tell can restart the wake count); the work itself is never in it."""
         with self.lock:
             cur = self.waiters.get(row)
             if not cur or cur["waiter"] != waiter:
@@ -13461,6 +13463,14 @@ def group_ask_selftest(hub, port, req, proj, tmp):
         assert submit(g3, r["ask"]["id"], [])[0] == 200 and row(g3)["notes"][-1]["text"] == "Submitted with no questions."
         assert [x["id"] for x in session({"op": "answers"})[1]["rows"]] == [g1, g3]
         assert reject(make("for-review"), why="x") == (409, {"error": "stage"}) and reject(make("joined"), why="x") == (409, {"error": "stage"})
+        # a reject with no questions from a card that has none: still works, answers stay empty
+        assert reject(g3, why="Again, nothing to ask") == (200, {"id": g3}) and row(g3)["ask"]["answers"] == [], row(g3)
+        # two questions with the same text keep their own answers across a reject
+        gd = make()
+        assert ask(gd, why="w", questions=[{"q": "Same?", "optional": False}] * 2) == (200, {"id": gd})
+        assert submit(gd, row(gd)["ask"]["id"], ["first", "second"])[0] == 200
+        assert reject(gd, why="back") == (200, {"id": gd})
+        assert row(gd)["ask"]["answers"] == ["first", "second"], row(gd)["ask"]["answers"]
 
         # the largest legal form: 10 answers of 1000 characters, each a 4-byte one, stays under CHAT_MAXBODY (row CB1 part 2)
         gbig = make()
