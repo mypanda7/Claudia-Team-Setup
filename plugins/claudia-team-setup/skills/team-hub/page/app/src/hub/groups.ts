@@ -9,6 +9,11 @@ export interface Group {
   notes: { at: string; who: string; text: string }[];
   ask?: { id: string; why: string; rejected: boolean; questions: { q: string; optional: boolean }[]; answers: string[] };
 }
+export type Ask = NonNullable<Group['ask']>;
+export const draftFor = (ask: Ask, typed?: { q: string; a: string }[]) => ask.questions.map((x, i) => typed?.find((t) => t.q === x.q)?.a ?? ask.answers[i] ?? '');
+export const unanswered = (ask: Ask, answers: string[]) => ask.questions.some((x, i) => !x.optional && !(answers[i] ?? '').trim());
+export const wantsBox = (question: string, answer: string) => question.length > 80 || answer.length > 80 || answer.includes('\n');
+
 export interface GroupDoc { rows: Group[]; platforms: [string, string][] }
 
 export const title = (g: Group) => g.name || g.url;

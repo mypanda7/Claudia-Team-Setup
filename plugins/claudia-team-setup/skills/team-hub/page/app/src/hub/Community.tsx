@@ -4,8 +4,8 @@ import { Chip, RetryButton, Sheet, toast } from '../components/ui';
 import { ApiError } from './api';
 import { useWide } from './Board';
 import { showCard } from './CardPanel';
-import { HELD, UnlockForm } from './Confirm';
-import { STAGES, byNewest, byedName, matches, platformName, stageName, title, type Group, type GroupDoc, type Stage } from './groups';
+import { Confirm, HELD, UnlockForm } from './Confirm';
+import { STAGES, byNewest, byedName, draftFor, matches, platformName, stageName, title, unanswered, wantsBox, type Ask, type Group, type GroupDoc, type Stage } from './groups';
 import { postHref } from './leads';
 import { downWords, hubPost, hubSigned, isRestarted } from './link';
 import { closePreview } from './Preview';
@@ -28,14 +28,16 @@ type Op =
   | { op: 'move'; id: string; to: Stage }
   | { op: 'note'; id: string; text: string }
   | { op: 'delete'; id: string }
+  | { op: 'submit'; id: string; ask: string; answers: string[] }
   | { op: 'add'; group: { platform: string; name: string; url: string; members: string } };
 
-function useGroups() {
+function useGroups(hold: { current: boolean }) {
   const [doc, setDoc] = useState<GroupDoc>();
   const [down, setDown] = useState('');
   const [locked, setLocked] = useState(false);
   const changes = useRef(0);
   const load = useCallback(async () => {
+    if (hold.current) return;
     const before = changes.current;
     try {
       const got = await hubSigned<GroupDoc>('/api/groups');
@@ -47,7 +49,7 @@ function useGroups() {
       if (e instanceof ApiError && e.status === 403) (setDoc(undefined), setLocked(true));
       else setDown(downWords(OUT_OF_DATE));
     }
-  }, []);
+  }, [hold]);
   useEffect(() => {
     const seen = () => void (document.visibilityState === 'visible' && load());
     const unlocked = () => void load();
@@ -75,7 +77,7 @@ function useGroups() {
     toast(status === 403 ? "This window can't change groups. Open Claudia again with /claudia-team-setup:team-hub."
       : status === 404 ? 'That group is gone.'
       : "Couldn't save that. Try again.");
-    if (status === 404) void load();
+    if (status === 404 || error === 'changed') void load();
     return { ok: false, error: String(error ?? status) };
   };
   return { doc, down, locked, load, change };
@@ -91,7 +93,8 @@ const readable = (iso: string) => {
 const movable = (g: Group) => g.stage !== 'attention';
 
 export function Community() {
-  const { doc, down, locked, load, change } = useGroups();
+  const hold = useRef(false);
+  const { doc, down, locked, load, change } = useGroups(hold);
   const wide = useWide();
   const [openId, setOpenId] = useState<string>();
   const [picked, setPicked] = useState<Stage>();
@@ -100,6 +103,22 @@ export function Community() {
   const [shown, setShown] = useState<Partial<Record<Stage, number>>>({});
   const [q, setQ] = useState('');
   const [adding, setAdding] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string[]>>({});
+  const typed = useRef<Record<string, { q: string; a: string }[]>>({});
+  const [confirming, setConfirming] = useState(false);
+  const wanted = (g: Group & { ask: Ask }) => drafts[g.ask.id] ?? draftFor(g.ask, typed.current[g.id]);
+  const type = (g: Group & { ask: Ask }, answers: string[]) => {
+    typed.current[g.id] = g.ask.questions.map((x, i) => ({ q: x.q, a: answers[i] ?? '' }));
+    setDrafts((d) => ({ ...d, [g.ask.id]: answers }));
+  };
+  const submit = async (g: Group & { ask: Ask }, answers: string[]) => {
+    const got = await change({ op: 'submit', id: g.id, ask: g.ask.id, answers });
+    if (got.ok) {
+      delete typed.current[g.id];
+      setDrafts((d) => Object.fromEntries(Object.entries(d).filter(([id]) => id !== g.ask.id)));
+    } else if (got.error === 'confirm') (hold.current = true, setConfirming(true));
+  };
+  const unhold = () => (hold.current = false, setConfirming(false));
   const dragged = useRef<Group>(undefined);
   const refocus = useRef<string>(undefined);
   useEffect(() => {
@@ -219,7 +238,8 @@ export function Community() {
           );
         })}
       </div>
-      {open && <GroupPanel key={open.id} doc={doc} group={open} wide={wide} close={close} change={change} />}
+      {open && <GroupPanel key={open.id} doc={doc} group={open} wide={wide} close={close} change={change} answers={open.ask ? wanted({ ...open, ask: open.ask }) : undefined} type={type} submit={submit} />}
+      <Confirm open={confirming} onClose={unhold} wide={wide} what="submit" />
       {adding && <AddGroup doc={doc} wide={wide} close={() => setAdding(false)} change={change} landed={() => setPicked('for-review')} />}
     </>
   );
@@ -271,7 +291,8 @@ function AddGroup({ doc, wide, close, change, landed }: { doc: GroupDoc; wide: b
   );
 }
 
-function GroupPanel({ doc, group, wide, close, change }: { doc: GroupDoc; group: Group; wide: boolean; close: () => void; change: ReturnType<typeof useGroups>['change'] }) {
+type WithAsk = Group & { ask: Ask };
+function GroupPanel({ doc, group, wide, close, change, answers, type, submit }: { doc: GroupDoc; group: Group; wide: boolean; close: () => void; change: ReturnType<typeof useGroups>['change']; answers?: string[]; type: (g: WithAsk, a: string[]) => void; submit: (g: WithAsk, a: string[]) => Promise<void> }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -301,6 +322,7 @@ function GroupPanel({ doc, group, wide, close, change }: { doc: GroupDoc; group:
   const body = (
     <div className="pc-board-panel">
       {answersPill(group) && <p>{answersPill(group)}</p>}
+      {group.ask && answers && <AnswerForm group={{ ...group, ask: group.ask }} answers={answers} type={type} submit={submit} />}
       <dl className="pc-lead-fields">
         <dt>Group Name</dt><dd>{group.name || '—'}</dd>
         <dt>URL</dt><dd><PostLink source={group.url} /></dd>
@@ -368,5 +390,36 @@ function GroupPanel({ doc, group, wide, close, change }: { doc: GroupDoc; group:
       </div>
       {body}
     </aside>
+  );
+}
+
+function AnswerForm({ group, answers, type, submit }: { group: WithAsk; answers: string[]; type: (g: WithAsk, a: string[]) => void; submit: (g: WithAsk, a: string[]) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const { ask } = group;
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || unanswered(ask, answers)) return;
+    setBusy(true);
+    await submit(group, answers);
+    setBusy(false);
+  };
+  return (
+    <form className="stack" onSubmit={(e) => void send(e)}>
+      <h3>Why it needs you</h3>
+      <p className="pc-comment-text">{ask.why}</p>
+      {ask.questions.map((x, i) => {
+        const id = `pc-ask-${i}`;
+        const set = (v: string) => type(group, answers.map((a, j) => (j === i ? v : a)));
+        return (
+          <div className="field" key={i}>
+            <label htmlFor={id}>{x.optional ? `${x.q} (optional)` : x.q}</label>
+            {wantsBox(x.q, ask.answers[i] ?? '')
+              ? <textarea id={id} rows={4} maxLength={1000} required={!x.optional} value={answers[i] ?? ''} onChange={(e) => set(e.target.value)} />
+              : <input id={id} maxLength={1000} required={!x.optional} value={answers[i] ?? ''} onChange={(e) => set(e.target.value)} />}
+          </div>
+        );
+      })}
+      <button type="submit" className="btn block" disabled={busy || unanswered(ask, answers)} aria-busy={busy}>Submit answers</button>
+    </form>
   );
 }
