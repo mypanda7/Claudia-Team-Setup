@@ -1,5 +1,5 @@
 {
- "sourceCommit": "732e7b8663f509fa2618e2c099737287441e0541",
+ "sourceCommit": "a967d02b595bfcdaf3b6d2b1bef2f910b65c195a",
  "pluginVersion": "0.11.615",
  "watched": {
   "app/src/features/chat/nudity.ts": "4a6803203ef55da09770e1f3e16c845ac92961030f205f0d3c6f17cbbfe22a56",
@@ -34,8 +34,8 @@
    "clean": "e62420cf60a8e636dc1b7a61bc0a81ab608d205bf312b572b635a269c8caf6e0"
   },
   "app/src/copy.ts": {
-   "source": "4d350f9df4d74561712335f35d10f6d7163e9197be0eea11ffe9f62fedf0d1d0",
-   "clean": "323bc824c477b585fff75a0d649e0f7267e6994c4c4c6c94b73220135760eb8d"
+   "source": "996abfef2529bae8e8af157b4512a00b7965257ee3a5272457c67e07e36b9b17",
+   "clean": "024dd428df4b2d417a08a27e1b7e3e496d37e8df896a1f7b7ba705de2acc9e00"
   },
   "app/src/features/admin/RemoveSheet.tsx": {
    "source": "58f94800ae468e3819f10d25400a581f5611d35255434881b56d7701e2def05f",
