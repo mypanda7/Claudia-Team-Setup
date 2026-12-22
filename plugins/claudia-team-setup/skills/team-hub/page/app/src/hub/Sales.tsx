@@ -116,7 +116,9 @@ export function Sales() {
 
   if (locked) {
     return (
-      <UnlockForm bare onClose={() => undefined} unlocked="Unlocked." intro="Enter your PIN to open the leads" />
+      <div className="pc-pin-lock">
+        <UnlockForm bare onClose={() => undefined} unlocked="Unlocked." intro="Enter your PIN to open the leads" />
+      </div>
     );
   }
   const banner = down && (

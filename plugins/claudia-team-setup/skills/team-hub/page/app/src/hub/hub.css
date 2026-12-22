@@ -228,3 +228,5 @@ html[data-hub-off] .pc-composer .pc-send { opacity: .5; cursor: default; }
   .pc-chat-layout > .pc-member-panel { grid-column: 3; }
   .pc-chat-layout.pc-dm:has(> .pc-rail-col):has(> .pc-member-panel) { grid-template-columns: 64px minmax(0, 1fr) 280px; }
 }
+.pc-layout > .pc-list-main:has(> .pc-pin-lock) { align-content: start; }
+.pc-pin-lock { display: grid; gap: 16px; max-width: 420px; }
