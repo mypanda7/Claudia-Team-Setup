@@ -763,11 +763,13 @@ GROUP_PLATFORMS = (("facebook", "Facebook"), ("linkedin", "LinkedIn"))
 GROUP_STAGES = ("for-review", "joining", "attention", "waiting", "joined", "invalid")
 GROUP_TEXT = {"name": 200, "url": 2000, "members": 100}
 GROUP_NOTE_MAX, GROUPS_MAX, GROUP_NOTES_MAX = 4000, 2000, 200
-# the keys each operation takes besides "op"; the window route takes the four it lists, the session route add and list from
+# the keys each operation takes besides "op"; the window route takes the five it lists, the session route the six it lists, from
 # the `community-manager` row alone
-GROUP_OPS = {"list": {"stage"}, "add": {"group"}, "move": {"id", "to"}, "note": {"id", "text"}, "delete": {"id"}}
-GROUP_WINDOW_OPS = ("add", "move", "note", "delete")
-GROUP_SESSION_OPS = ("add", "list")
+GROUP_OPS = {"list": {"stage"}, "add": {"group"}, "move": {"id", "to"}, "note": {"id", "text"}, "delete": {"id"},
+             "ask": {"id", "ask"}, "reject": {"id", "ask"}, "submit": {"id", "ask", "answers"}, "answers": set(), "sent": {"id"}}
+GROUP_WINDOW_OPS = ("add", "move", "note", "delete", "submit")
+GROUP_SESSION_OPS = ("add", "list", "ask", "reject", "answers", "sent")
+GROUP_ASK = {"questions": 10, "q": 500, "why": 1000, "answer": 1000}  # entry questions of a group in Needs Attention
 GROUP_ROW = "community-manager"
 GROUP_NOISE = re.compile(r"utm_.*|fbclid|mibextid|ref", re.I)
 
@@ -843,7 +845,11 @@ def group_rows(db):
     for i, body, at, who, text in got:
         row = rows.get(i)
         if row is None:
-            row = rows[i] = dict(json.loads(body), id=i, notes=[])
+            body = json.loads(body)
+            ask = body.pop("ask", None)  # only a card in Needs Attention shows its questions, never `sent` or `at`
+            row = rows[i] = dict(body, id=i, notes=[])
+            if ask and body["stage"] == "attention":
+                row["ask"] = {k: ask[k] for k in ("id", "why", "rejected", "questions", "answers")}
         if at:
             row["notes"].append({"at": at, "who": who, "text": text})
     return list(rows.values())
@@ -854,21 +860,58 @@ def group_doc(db):
     return {"rows": group_rows(db), "platforms": [list(p) for p in GROUP_PLATFORMS], "saved": [], "search": None}
 
 
-def group_do(db, op, by):
+def group_text(v, limit, line=True):
+    """The text to store, or None: a string within `limit`, no hidden control or lone surrogate and, for a `line`, no line break."""
+    t = clean_text(v, limit) if isinstance(v, str) and not any("\ud800" <= c <= "\udfff" for c in v) else None
+    return t if t and not (line and ("\n" in t or "\t" in t)) else None
+
+
+def group_ask_new(given, old, rejected):
+    """The new `ask` of a group in Needs Attention: `why` and the entry questions as the session gave them (a rejection may leave
+    the questions out and keeps the old ones), the old answers kept wherever the same question comes back, `sent` cleared."""
+    bad = lambda field: LeadRefused(400, {"error": "bad_value", "field": field})
+    if not isinstance(given, dict) or not set(given) <= {"why", "questions"}:
+        raise LeadRefused(400, {"error": "bad_request"})
+    why = group_text(given.get("why"), GROUP_ASK["why"], False)
+    if not why:
+        raise bad("why")
+    old = old or {"questions": [], "answers": []}
+    if "questions" in given:
+        asked = given["questions"]
+        if not isinstance(asked, list) or len(asked) > GROUP_ASK["questions"] or not (asked or rejected):
+            raise bad("questions")
+        questions = []
+        for q in asked:
+            text = group_text(q.get("q"), GROUP_ASK["q"]) if isinstance(q, dict) and set(q) <= {"q", "optional"} else None
+            if not text or type(q.get("optional", False)) is not bool:
+                raise bad("questions")
+            questions.append({"q": text, "optional": q.get("optional", False)})
+    elif rejected:
+        questions = old["questions"]
+    else:
+        raise bad("questions")
+    kept = dict(zip((q["q"] for q in old["questions"]), old["answers"]))
+    return {"id": secrets.token_hex(8), "why": why, "rejected": rejected, "questions": questions,
+            "answers": [kept.get(q["q"], "") for q in questions], "sent": "", "at": 0}
+
+
+def group_do(db, op, by, who="Community Manager", now=None):
     """(status, answer) of one operation whose keys the route has checked. `by` is "you" for the window and GROUP_ROW for a
-    session; it, the stage and every time come from the hub."""
+    session; it, the stage and every time come from the hub. `who` is the session's title, the author of its notes."""
     try:
         kind, window = op["op"], by == "you"
+        now = time.time() if now is None else now
         if kind == "list":
             stage = op["stage"]
             if stage and stage not in GROUP_STAGES:
                 raise LeadRefused(400, {"error": "bad_value", "field": "stage"})
             keep = ("id", "platform", "name", "url", "members", "stage")
             return 200, {"rows": [{k: r[k] for k in keep} for r in group_rows(db) if not stage or r["stage"] == stage]}
+        new = gid = None
         if kind == "add":
             group, key = group_new(op["group"])
             group["by"], new = by, secrets.token_hex(8)
-        else:
+        elif kind != "answers":
             gid = op["id"]
             if not (isinstance(gid, str) and TID_RE.fullmatch(gid)):
                 raise LeadRefused(400, {"error": "bad_value", "field": "id"})
@@ -881,7 +924,13 @@ def group_do(db, op, by):
             text = clean_text(text, GROUP_NOTE_MAX) if isinstance(text, str) else None
             if not text or any("\ud800" <= c <= "\udfff" for c in text):
                 raise LeadRefused(400, {"error": "bad_value", "field": "text"})
-        skipped = []
+        elif kind == "submit":
+            ask_id, answers = op["ask"], op["answers"]
+            if not (isinstance(ask_id, str) and TID_RE.fullmatch(ask_id)):
+                raise LeadRefused(400, {"error": "bad_value", "field": "ask"})
+            if not isinstance(answers, list):
+                raise LeadRefused(400, {"error": "bad_value", "field": "answers"})
+        skipped, listed = [], []
 
         def change(c):  # one transaction
             if kind == "add":
@@ -897,10 +946,21 @@ def group_do(db, op, by):
                     raise LeadRefused(409, {"error": "full"})
                 c.execute('INSERT INTO "groups" (id, url_key, body) VALUES (?, ?, ?)', (new, key, json.dumps(group)))
                 return
+            if kind == "answers":  # only a card in Waiting for approval, so a card the owner moved out is not handed over
+                for i, raw in c.execute('SELECT id, body FROM "groups" ORDER BY rowid').fetchall():
+                    b = json.loads(raw)
+                    a = b.get("ask")
+                    if b["stage"] == "waiting" and a and a["sent"]:
+                        listed.append(dict({k: b[k] for k in ("platform", "name", "url")}, id=i, questions=a["questions"], answers=a["answers"]))
+                        if a["sent"] == "waiting":
+                            c.execute('UPDATE "groups" SET body = ? WHERE id = ?', (json.dumps(dict(b, ask=dict(a, sent="taken"))), i))
+                return
             got = c.execute('SELECT url_key, body FROM "groups" WHERE id = ?', (gid,)).fetchone()
             if not got:
                 raise LeadRefused(404, {"error": "gone"})
             body = json.loads(got[1])
+            ask = body.get("ask")
+            save = lambda **more: c.execute('UPDATE "groups" SET body = ? WHERE id = ?', (json.dumps(dict(body, **more)), gid))
             if kind == "delete":
                 c.execute("INSERT OR REPLACE INTO group_gone (url_key, at) VALUES (?, ?)", (got[0], utc()))
                 c.execute("DELETE FROM group_notes WHERE grp = ?", (gid,))
@@ -909,10 +969,34 @@ def group_do(db, op, by):
                 if c.execute("SELECT count(*) FROM group_notes WHERE grp = ?", (gid,)).fetchone()[0] >= GROUP_NOTES_MAX:
                     raise LeadRefused(409, {"error": "full"})
                 c.execute("INSERT INTO group_notes (grp, at, who, text) VALUES (?, ?, ?, ?)", (gid, utc(), "You", text))
-            else:  # move: Needs Attention is entered and left by the Community Manager and by Submit alone
+            elif kind == "move":  # Needs Attention is entered and left by the Community Manager and by Submit alone; `sent` stays
                 if "attention" in (body["stage"], to):
                     raise LeadRefused(409, {"error": "attention"})
-                c.execute('UPDATE "groups" SET body = ? WHERE id = ?', (json.dumps(dict(body, stage=to)), gid))
+                save(stage=to)
+            elif kind in ("ask", "reject"):
+                if body["stage"] not in (("joining", "attention") if kind == "ask" else ("joining", "waiting")):
+                    raise LeadRefused(409, {"error": "stage"})
+                new_ask = group_ask_new(op["ask"], ask, kind == "reject")
+                save(stage="attention", ask=new_ask)
+                c.execute("INSERT INTO group_notes (grp, at, who, text) VALUES (?, ?, ?, ?)", (gid, utc(), who, new_ask["why"]))  # outside the note limit
+            elif kind == "submit":
+                if body["stage"] != "attention" or not ask or ask["id"] != ask_id:
+                    raise LeadRefused(409, {"error": "changed"})
+                if len(answers) != len(ask["questions"]):
+                    raise LeadRefused(400, {"error": "bad_value", "field": "answers"})
+                given = []
+                for q, t in zip(ask["questions"], answers):
+                    t = (group_text(t, GROUP_ASK["answer"], False) if t.strip() else "") if isinstance(t, str) else None
+                    if t is None or not (t or q["optional"]):
+                        raise LeadRefused(400, {"error": "bad_value", "field": "answers"})
+                    given.append(t)
+                save(stage="waiting", ask=dict(ask, answers=given, sent="waiting", at=now))
+                said = "\n\n".join("%s\n%s" % (q["q"], t or "-") for q, t in zip(ask["questions"], given)) or "Submitted with no questions."
+                c.execute("INSERT INTO group_notes (grp, at, who, text) VALUES (?, ?, ?, ?)", (gid, utc(), "You", said))  # may pass the note limits
+            else:  # sent: the answers are with the group
+                if not ask:
+                    raise LeadRefused(404, {"error": "gone"})
+                save(ask=dict(ask, sent=""))
 
         if not (db and db.write(change)):
             raise LeadRefused(503, {"error": "not_saved"})
@@ -920,7 +1004,9 @@ def group_do(db, op, by):
             db.backup()
             db.read("PRAGMA wal_checkpoint(TRUNCATE)")
         if not window:
-            return 200, {"skipped": skipped[0]} if skipped else {"id": new}
+            if kind == "answers":
+                return 200, {"rows": listed}
+            return 200, {"skipped": skipped[0]} if skipped else {"id": new or gid}
         return 200, group_doc(db)
     except LeadRefused as e:
         return e.args
@@ -5000,17 +5086,23 @@ def group_args(action, args, read):
         return {"op": "add", "group": json.loads(read())}
     if action == "list" and len(args) <= 1:
         return {"op": "list", "stage": args[0] if args else ""}
+    if action in ("ask", "reject") and len(args) == 1:
+        return {"op": action, "id": args[0], "ask": json.loads(read())}
+    if action == "answers" and not args:
+        return {"op": "answers"}
+    if action == "sent" and len(args) == 1:
+        return {"op": "sent", "id": args[0]}
     return None
 
 
 def group_hub(action, args, read, sid, host, project, state_dir):
-    """(exit code, what is printed). As lead_hub. Only `list` prints group values, to the session that asked."""
+    """(exit code, what is printed). As lead_hub. Only `list` and `answers` print group values, to the session that asked."""
     try:
         op = group_args(action, args, read)
     except ValueError:
         return 1, "NOT done: stdin is not a JSON object"
     if op is None:
-        return 1, "NOT done: use group add | list [stage]"
+        return 1, "NOT done: use group add | list [stage] | ask <id> | reject <id> | answers | sent <id>"
     body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op, ensure_ascii=False)}).encode("ascii")
     if len(body) > CHAT_MAXBODY:
         return 1, "NOT done: too long"
@@ -5025,10 +5117,15 @@ def group_hub(action, args, read, sid, host, project, state_dir):
     if code != 200:
         why = {"forbidden": "Team Hub does not know this session", "not_community": "Team Hub binds this session to a row other than the Community Manager",
                "bad_value": "bad value for %s" % d.get("field"), "bad_request": "bad request", "full": "no room for more",
+               "gone": "no group with that id", "stage": "the group is not in a stage that allows it",
                "unavailable": "the database is not available", "not_saved": "Team Hub could not store it"}.get(d.get("error"), "no proven answer from Team Hub")
         return 1, "NOT done: %s" % why
-    if action == "list":
+    if action in ("list", "answers"):
         return 0, json.dumps(d["rows"], ensure_ascii=True)  # safe in every console
+    if action in ("ask", "reject"):
+        return 0, "group needs attention"
+    if action == "sent":
+        return 0, "answers closed"
     if "skipped" in d:
         return 0, "skipped: " + {"board": "already on the board", "deleted": "the owner deleted it"}[d["skipped"]]
     return 0, "group added: %s" % d["id"]
@@ -5907,7 +6004,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     group = None
                 if not lead_op(group, GROUP_SESSION_OPS, GROUP_OPS):
                     return self.err(400, "bad_request")
-                return self.js(*group_do(hub.chat.db, group, GROUP_ROW))
+                who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or "Community Manager"
+                return self.js(*group_do(hub.chat.db, group, GROUP_ROW, who))
             if path == "/api/chat/report":  # (row 631) the desktop DevOps session alone, never one Claudia started
                 if op["host"] == STARTED or found[0] != "devops":
                     return self.err(403, "forbidden")
@@ -8896,6 +8994,7 @@ def run_selftest():
             picture_selftest(hub, port, req, proj, tmp)
             leads_selftest(hub, port, req, proj, tmp)
             groups_selftest(hub, port, req, proj, tmp)
+            group_ask_selftest(hub, port, req, proj, tmp)
             preview_selftest(hub, port, req, proj, tmp)
             rooms_selftest(hub, port, req, proj, tmp)
             hub.ui = os.path.join(tmp, "q-ui")  # question_selftest's built page: `ask` needs one (P202)
@@ -13013,6 +13112,207 @@ def groups_selftest(hub, port, req, proj, tmp):
             f.write(reg_was)
 
 
+def group_ask_selftest(hub, port, req, proj, tmp):
+    """Entry questions of a group in Needs Attention: the Community Manager's session asks and rejects, the owner's window
+    submits the answers, `answers` hands them to the session until it reports them sent. Invented groups only."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    cm, gen = uid(21), uid(11)
+    path = os.path.join(tmp, "groupask.db")
+    db = Db(path)
+    reg_file = os.path.join(proj, ".handoff", "team-sessions.json")
+    with open(reg_file, "rb") as f:
+        reg_was = f.read()
+    with open(reg_file, "w", encoding="utf-8") as f:
+        json.dump(dict(json.loads(reg_was), **{"community-manager": {"id": cm, "title": "Community Manager"},
+                                               "lead-gen": {"id": gen, "title": "Lead Gen"}}), f)
+    agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-cm", "s-gen")]
+    was = hub.chat, hub.fetch
+    hub.chat, hub.fetch = ChatStore(), lambda: agents
+    hub.chat.db = db
+
+    def session(op, sid="s-cm", host=cm):
+        body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op)}).encode("ascii")
+        n = secrets.token_hex(16)
+        c, d, _ = req("POST", "/api/chat/groups", {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
+            hub.key, "g", port, "POST|/api/chat/groups|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def window(op=None):
+        method, body = ("GET", None) if op is None else ("POST", json.dumps(op, ensure_ascii=False).encode("utf-8"))
+        c, d, _ = req(method, "/api/groups", {"Test-Signer": hub.key, "Test-Confirmed": "1", "Content-Type": "application/json"}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    raw = lambda gid: json.loads(db.read('SELECT body FROM "groups" WHERE id = ?', (gid,))[0][0])
+    row = lambda gid: [r for r in window()[1]["rows"] if r["id"] == gid][0]
+    ask = lambda gid, **given: session({"op": "ask", "id": gid, "ask": given})
+    reject = lambda gid, **given: session({"op": "reject", "id": gid, "ask": given})
+    submit = lambda gid, aid, answers: window({"op": "submit", "id": gid, "ask": aid, "answers": answers})
+    QS = [{"q": "Why do you want to join?", "optional": False}, {"q": "Your email (optional)", "optional": True}]
+    n_group = [0]
+
+    def make(stage="joining"):  # a new invented group
+        n_group[0] += 1
+        c, d = session({"op": "add", "group": {"platform": "facebook", "name": "Invented %d" % n_group[0],
+                                               "url": "https://www.facebook.com/groups/ask%d" % n_group[0]}})
+        assert c == 200, (c, d)
+        if stage != "for-review":
+            assert window({"op": "move", "id": d["id"], "to": stage})[0] == 200
+        return d["id"]
+
+    try:
+        # from For Review: nothing; another session: refused
+        g1 = make("for-review")
+        assert ask(g1, why="Needs answers", questions=QS) == (409, {"error": "stage"})
+        assert reject(g1, why="No") == (409, {"error": "stage"})
+        assert "ask" not in raw(g1) and row(g1)["notes"] == []
+        assert window({"op": "move", "id": g1, "to": "joining"})[0] == 200
+        assert ask(g1, why="Needs answers", questions=QS) == (200, {"id": g1})
+        assert row(g1)["stage"] == "attention"
+        assert window({"op": "move", "id": g1, "to": "joining"}) == (409, {"error": "attention"})
+        g2 = make()
+        assert session({"op": "ask", "id": g2, "ask": {"why": "x", "questions": QS}}, "s-gen", gen) == (403, {"error": "not_community"})
+        assert session({"op": "answers"}, "s-gen", gen) == (403, {"error": "not_community"})
+        assert "ask" not in raw(g2) and raw(g2)["stage"] == "joining"
+
+        # the first ask: its questions, its reason, the reason as a note; the window never sees `sent` or `at`
+        r = row(g1)
+        assert set(r["ask"]) == {"id", "why", "rejected", "questions", "answers"} and TID_RE.fullmatch(r["ask"]["id"]), r
+        assert (r["ask"]["why"], r["ask"]["rejected"], r["ask"]["questions"], r["ask"]["answers"]) == ("Needs answers", False, QS, ["", ""])
+        assert [(n["who"], n["text"]) for n in r["notes"]] == [("Community Manager", "Needs answers")]
+        aid1 = r["ask"]["id"]
+
+        # bad values are refused, never echoed, and write nothing
+        before, before_raw = window(), raw(g2)
+        long_q = "q" * 501
+        bad = [
+            (dict(questions=QS), "why"), (dict(why=" ", questions=QS), "why"), (dict(why="w" * 1001, questions=QS), "why"), (dict(why=5, questions=QS), "why"),
+            (dict(why="w"), "questions"), (dict(why="w", questions=[]), "questions"), (dict(why="w", questions=QS * 6), "questions"),
+            (dict(why="w", questions=[{"q": "line\nbreak marker"}]), "questions"), (dict(why="w", questions=[{"q": long_q}]), "questions"),
+            (dict(why="w", questions=[{"q": "a", "optional": "yes"}]), "questions"), (dict(why="w", questions=["marker"]), "questions"),
+            (dict(why="w", questions=[{"q": "a", "x": 1}]), "questions"), (dict(why="w", questions="marker"), "questions")]
+        for given, field in bad:
+            assert ask(g2, **given) == (400, {"error": "bad_value", "field": field}), (given, ask(g2, **given))
+        assert ask(g2, why="w", questions=QS, stage="joined") == (400, {"error": "bad_request"})
+        assert session({"op": "ask", "id": g2, "ask": "marker"}) == (400, {"error": "bad_request"})
+        assert session({"op": "ask", "id": 5, "ask": {}}) == (400, {"error": "bad_value", "field": "id"})
+        assert ask("0" * 16, why="w", questions=QS) == (404, {"error": "gone"})
+        assert window() == before and raw(g2) == before_raw, "a refused ask was written"
+        for op in ({"op": "ask", "id": g2, "ask": {"why": "w", "questions": QS}}, {"op": "answers"}, {"op": "sent", "id": g2},
+                   {"op": "reject", "id": g2, "ask": {"why": "w"}}):
+            assert window(op)[0] == 400, op  # these are the session's, not the window's
+        assert session({"op": "submit", "id": g1, "ask": aid1, "answers": ["a", ""]})[0] == 400
+        assert window() == before
+
+        # delete works from Needs Attention
+        assert ask(g2, why="w", questions=QS)[0] == 200 and window({"op": "delete", "id": g2})[0] == 200
+
+        # submit: an unconfirmed browser, then every refusal, writes nothing
+        pairing = hub.chat.pair(hub.chat.new_code("groups")[1]["code"])[1]
+        hub.chat.pairs[pairing["pair"]]["via"] = "device"  # a remembered browser no link confirmed
+        op = json.dumps({"op": "submit", "id": g1, "ask": aid1, "answers": ["Because", ""]}).encode("ascii")
+        n = secrets.token_hex(16)
+        sig = sign_request(bytes.fromhex(pairing["seal"]), "POST", "/api/groups", port, pairing["pair"], "1", n, op)
+        assert req("POST", "/api/groups", {"Test-Signer": hub.key, "X-Hub-Pair": pairing["pair"], "X-Hub-Seq": "1", "X-Hub-Nonce": n,
+                                           "X-Hub-Sig": sig, "Content-Type": "application/json"}, op)[0] == 403, "an unconfirmed window submitted"
+        before, before_raw = window(), raw(g1)
+        for answers, field in ((["Because"], "answers"), (["", "x"], "answers"), (["  ", ""], "answers"), (["Because", "", ""], "answers"),
+                               (["a" * 1001, ""], "answers"), ([5, ""], "answers"), ("Because", "answers"), (None, "answers")):
+            assert submit(g1, aid1, answers) == (400, {"error": "bad_value", "field": field}), answers
+        assert submit(g1, "zz", ["Because", ""]) == (400, {"error": "bad_value", "field": "ask"})
+        assert submit(g1, "0" * 16, ["Because", ""]) == (409, {"error": "changed"})
+        assert submit("0" * 16, aid1, ["Because", ""]) == (404, {"error": "gone"})
+        assert window() == before and raw(g1) == before_raw, "a refused submit was written"
+
+        # a good submit: the answers kept, the card in Waiting for approval, one note by You with each question and its answer
+        c, d = submit(g1, aid1, ["Because", ""])
+        assert c == 200, (c, d)
+        r = [x for x in d["rows"] if x["id"] == g1][0]
+        assert r["stage"] == "waiting" and "ask" not in r and len(r["notes"]) == 2, r
+        assert (r["notes"][1]["who"], r["notes"][1]["text"]) == ("You", "Why do you want to join?\nBecause\n\nYour email (optional)\n-"), r["notes"]
+        a = raw(g1)["ask"]
+        assert (a["answers"], a["sent"], a["id"]) == (["Because", ""], "waiting", aid1) and a["at"] > 0, a
+        assert submit(g1, aid1, ["Because", ""]) == (409, {"error": "changed"}), "a second submit"
+
+        # answers: listed, again after being taken, not after sent; only while the card is in Waiting for approval
+        want = {"rows": [{"id": g1, "platform": "facebook", "name": "Invented 1", "url": "https://www.facebook.com/groups/ask1",
+                          "questions": QS, "answers": ["Because", ""]}]}
+        assert session({"op": "answers"}) == (200, want) and raw(g1)["ask"]["sent"] == "taken"
+        assert session({"op": "answers"}) == (200, want), "a taken answer was not listed again"
+        assert window({"op": "move", "id": g1, "to": "joined"})[0] == 200 and raw(g1)["ask"]["sent"] == "taken", "a move cleared sent"
+        assert session({"op": "answers"}) == (200, {"rows": []}), "a card moved out of waiting was listed"
+        assert window({"op": "move", "id": g1, "to": "waiting"})[0] == 200
+        assert session({"op": "answers"}) == (200, want)
+        assert session({"op": "sent", "id": g1}) == (200, {"id": g1}) and raw(g1)["ask"]["sent"] == ""
+        assert session({"op": "answers"}) == (200, {"rows": []}) and raw(g1)["ask"]["answers"] == ["Because", ""]
+        assert session({"op": "sent", "id": g2}) == (404, {"error": "gone"}) and session({"op": "sent", "id": g2 + "0"})[0] == 400
+
+        # a rejection from waiting: back in Needs Attention with the reason and the old answers, a new form id
+        assert submit(g1, aid1, ["x", ""])[0] == 409
+        assert reject(g1, why="Request turned down") == (200, {"id": g1})
+        r = row(g1)
+        assert r["stage"] == "attention" and (r["ask"]["rejected"], r["ask"]["answers"], r["ask"]["questions"]) == (True, ["Because", ""], QS), r
+        assert r["ask"]["id"] != aid1 and r["notes"][-1]["who"] == "Community Manager" and r["notes"][-1]["text"] == "Request turned down"
+        assert submit(g1, aid1, ["Because", ""]) == (409, {"error": "changed"}), "the old form id was taken"
+        assert reject(g1, why="again") == (409, {"error": "stage"}), "a reject from attention"
+        # changed questions: only the same question keeps its answer
+        aid2 = r["ask"]["id"]
+        assert submit(g1, aid2, ["Because", "me@example.invalid"])[0] == 200
+        new_qs = [{"q": "Your email (optional)", "optional": True}, {"q": "A new question", "optional": False}]
+        assert reject(g1, why="Two things", questions=new_qs) == (200, {"id": g1})
+        r = row(g1)
+        assert (r["ask"]["questions"], r["ask"]["answers"]) == (new_qs, ["me@example.invalid", ""]), r
+        assert submit(g1, r["ask"]["id"], ["me@example.invalid", ""])[0] == 400  # the new question is not optional
+        # ask from attention corrects the questions; from waiting it is refused
+        assert ask(g1, why="Fixed", questions=QS) == (200, {"id": g1}) and row(g1)["ask"]["answers"] == ["", "me@example.invalid"]
+        assert submit(g1, row(g1)["ask"]["id"], ["last", "  "])[0] == 200 and raw(g1)["ask"]["answers"] == ["last", ""]
+        assert ask(g1, why="no", questions=QS) == (409, {"error": "stage"})
+        # a rejection with no questions at all: an empty submit works
+        g3 = make()
+        assert reject(g3, why="Turned down, no reason given") == (200, {"id": g3})
+        r = row(g3)
+        assert (r["ask"]["questions"], r["ask"]["answers"], r["ask"]["rejected"]) == ([], [], True), r
+        assert submit(g3, r["ask"]["id"], [])[0] == 200 and row(g3)["notes"][-1]["text"] == "Submitted with no questions."
+        assert [x["id"] for x in session({"op": "answers"})[1]["rows"]] == [g1, g3]
+        assert reject(make("for-review"), why="x") == (409, {"error": "stage"}) and reject(make("joined"), why="x") == (409, {"error": "stage"})
+
+        # the command
+        sdir = os.path.join(tmp, "groupask-state")
+        os.makedirs(sdir)
+        write_state(state_file(sdir, proj), {"project": norm(proj), "port": port, "key": hub.key})
+
+        def cli(text, *args, host=cm, sid="s-cm"):
+            env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=host, CLAUDE_CODE_SESSION_ID=sid, PYTHONIOENCODING="cp1252")
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), "group"] + list(args) + ["--project", proj, "--state-dir", sdir],
+                               env=env, timeout=30, input=text.encode("utf-8"), capture_output=True)
+            return r.returncode, r.stdout.decode("utf-8").strip().replace("\r\n", "\n")
+
+        g4 = make()
+        given = json.dumps({"why": "Jos\u00e9 asks", "questions": [{"q": "Name \u00e9?", "optional": True}]}, ensure_ascii=False)
+        assert cli(given, "ask", g4) == (0, "group needs attention") and row(g4)["ask"]["why"] == "Jos\u00e9 asks"
+        assert submit(g4, row(g4)["ask"]["id"], ["Zo\u00eb"])[0] == 200
+        code, said = cli("", "answers")
+        assert code == 0 and [(x["id"], x["answers"]) for x in json.loads(said) if x["id"] == g4] == [(g4, ["Zo\u00eb"])], said
+        assert cli("", "sent", g4) == (0, "answers closed")
+        assert cli(json.dumps({"why": "No"}), "reject", g4) == (0, "group needs attention")
+        assert cli(given, "ask", g1) == (1, "NOT done: the group is not in a stage that allows it")  # g1 is in waiting
+        assert cli(given, "ask", "0" * 16) == (1, "NOT done: no group with that id")
+        assert cli("{}", "ask", g4) == (1, "NOT done: bad value for why") and cli("not json", "ask", g4)[0] == 1
+        assert cli("", "answers", "x")[0] == 1 and cli("", "sent")[0] == 1 and cli("", "ask")[0] == 1
+        assert cli(given, "ask", g4, host=gen, sid="s-gen") == (1, "NOT done: Team Hub binds this session to a row other than the Community Manager")
+
+        # no database: refused, never a file
+        db.close()
+        hub.chat.db = None
+        assert session({"op": "answers"}) == (503, {"error": "not_saved"}) and ask(g4, why="w", questions=QS) == (503, {"error": "not_saved"})
+        assert submit(g4, aid1, []) == (503, {"error": "not_saved"})
+    finally:
+        if hub.chat.db:
+            hub.chat.db.close()
+        hub.chat, hub.fetch = was
+        with open(reg_file, "wb") as f:
+            f.write(reg_was)
+
+
 def leads_selftest(hub, port, req, proj, tmp):
     """(row 649) Sales leads in the database: an older file keeps its data, a session bound to a Sales Team row adds and changes
     but its route has no delete, a session bound to another row or to none is refused, and of the windows these requests use a
@@ -15784,7 +16084,7 @@ def main():
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p = sub.add_parser("group")  # Community Manager session; the group on stdin, the stage as an argument
-    p.add_argument("action", choices=("add", "list"))
+    p.add_argument("action", choices=("add", "list", "ask", "reject", "answers", "sent"))
     p.add_argument("args", nargs="*")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
