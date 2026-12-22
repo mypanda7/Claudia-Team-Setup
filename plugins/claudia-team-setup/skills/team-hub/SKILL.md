@@ -157,6 +157,17 @@ listed until `group sent <id>` (`answers closed`), so a cleared session loses no
 is not listed, and again when it is moved back. Answers and questions may be personal: only `group answers` prints them,
 to the session that asked, and they never go into git, `.handoff`, a card, a notice or a gateway brief.
 
+The owner's Search groups button starts a search on one platform with keywords; the session reads what waits with `group
+searches` (a JSON list of run, platform and keywords, each marked taken), looks for matching groups and adds each with
+`group add`, then closes the run with `group done <run>` (`search closed`), also when it found nothing, or with `group
+cannot <run>` when the platform cannot be searched by a permitted route. A hand search counts as running for 30 minutes;
+after that the page shows it did not finish and a late run is no longer handed out (closing it changes nothing), and a
+new search may start. A search the owner saves repeats on its own: each saved search has its own interval (every 6
+hours, daily, weekly) and its own next time, and the hub's minute work starts each one that is due, with no press. A hub
+that was down runs a due search once, not once for each interval missed. Repeats run only while Claudia is up, at most
+20 searches are saved, and a repeat is never shown to the owner as running. A group the session adds from a search lands
+in For Review as always.
+
 ## Keeping Claudia up
 
 When `hub.py open` prints "Claudia does not restart itself after a crash yet. To fix that, ask the owner, then run:

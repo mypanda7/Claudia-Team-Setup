@@ -763,12 +763,17 @@ GROUP_PLATFORMS = (("facebook", "Facebook"), ("linkedin", "LinkedIn"))
 GROUP_STAGES = ("for-review", "joining", "attention", "waiting", "joined", "invalid")
 GROUP_TEXT = {"name": 200, "url": 2000, "members": 100}
 GROUP_NOTE_MAX, GROUPS_MAX, GROUP_NOTES_MAX = 4000, 2000, 200
-# the keys each operation takes besides "op"; the window route takes the five it lists, the session route the six it lists, from
+# the keys each operation takes besides "op"; the window route takes the eight it lists, the session route the nine it lists, from
 # the `community-manager` row alone
 GROUP_OPS = {"list": {"stage"}, "add": {"group"}, "move": {"id", "to"}, "note": {"id", "text"}, "delete": {"id"},
-             "ask": {"id", "ask"}, "reject": {"id", "ask"}, "submit": {"id", "ask", "answers"}, "answers": set(), "sent": {"id"}}
-GROUP_WINDOW_OPS = ("add", "move", "note", "delete", "submit")
-GROUP_SESSION_OPS = ("add", "list", "ask", "reject", "answers", "sent")
+             "ask": {"id", "ask"}, "reject": {"id", "ask"}, "submit": {"id", "ask", "answers"}, "answers": set(), "sent": {"id"},
+             "search": {"platform", "keywords", "every"}, "every": {"id", "every"}, "unsave": {"id"}, "searches": set(),
+             "done": {"run"}, "cannot": {"run"}}
+GROUP_WINDOW_OPS = ("add", "move", "note", "delete", "submit", "search", "every", "unsave")
+GROUP_SESSION_OPS = ("add", "list", "ask", "reject", "answers", "sent", "searches", "done", "cannot")
+GROUP_SEARCH_OPS = ("search", "every", "unsave", "searches", "done", "cannot")
+GROUP_EVERY = {"6h": 21600, "daily": 86400, "weekly": 604800}  # seconds between two runs of a saved search
+GROUP_KEYWORDS, GROUP_SAVED_MAX, GROUP_LATE = 300, 20, 1800  # a hand search with no answer is late after GROUP_LATE seconds
 GROUP_ASK = {"questions": 10, "q": 500, "why": 1000, "answer": 1000}  # entry questions of a group in Needs Attention
 GROUP_ROW = "community-manager"
 GROUP_NOISE = re.compile(r"utm_.*|fbclid|mibextid|ref", re.I)
@@ -855,9 +860,92 @@ def group_rows(db):
     return list(rows.values())
 
 
-def group_doc(db):
-    """The answer of GET /api/groups. `saved` and `search` stay empty until searches exist."""
-    return {"rows": group_rows(db), "platforms": [list(p) for p in GROUP_PLATFORMS], "saved": [], "search": None}
+def group_late(s, now):
+    """A hand search nobody answered for GROUP_LATE seconds."""
+    return s["hand"] and s["state"] in ("waiting", "taken") and now - s["asked"] >= GROUP_LATE
+
+
+def group_doc(db, now=None):
+    """The answer of GET /api/groups. `search` is the newest hand search: waiting or taken shows as running, or as late after
+    GROUP_LATE seconds; worked out at each read, never stored. A repeat is never shown there."""
+    now = time.time() if now is None else now
+    got = db and db.read("SELECT id, body FROM group_searches ORDER BY rowid")
+    if got is None:
+        raise LeadRefused(503, {"error": "unavailable"})
+    saved, search = [], None
+    for i, raw in got:
+        s = json.loads(raw)
+        if s["every"]:
+            saved.append({"id": i, "platform": s["platform"], "keywords": s["keywords"], "every": s["every"]})
+        if s["hand"]:
+            state = ("late" if group_late(s, now) else "running") if s["state"] in ("waiting", "taken") else s["state"]
+            search = {"state": state, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(s["asked"]))}
+    return {"rows": group_rows(db), "platforms": [list(p) for p in GROUP_PLATFORMS], "saved": saved, "search": search}
+
+
+def group_search_change(c, op, now):
+    """One transaction of a search operation (`c` is its connection); the list `searches` hands to the session."""
+    kind = op["op"]
+    rows = [(i, json.loads(b)) for i, b in c.execute("SELECT id, body FROM group_searches ORDER BY rowid").fetchall()]
+    put = lambda i, s: c.execute("UPDATE group_searches SET body = ? WHERE id = ?", (json.dumps(s), i))
+    bad = lambda field: LeadRefused(400, {"error": "bad_value", "field": field})
+    if kind == "search":
+        platform, every, words = op["platform"], op["every"], group_text(op["keywords"], GROUP_KEYWORDS)
+        if not (isinstance(platform, str) and platform in dict(GROUP_PLATFORMS)):
+            raise bad("platform")
+        if not words:
+            raise bad("keywords")
+        if not (isinstance(every, str) and (not every or every in GROUP_EVERY)):
+            raise bad("every")
+        if any(s["hand"] and s["state"] in ("waiting", "taken") and not group_late(s, now) for _, s in rows):
+            raise LeadRefused(409, {"error": "busy"})
+        for i, s in rows:  # the earlier one-off goes, a saved search stops being the hand search
+            if not s["every"]:
+                c.execute("DELETE FROM group_searches WHERE id = ?", (i,))
+            elif s["hand"]:
+                put(i, dict(s, hand=False))
+        norm = lambda t: " ".join(t.casefold().split())
+        saved = [(i, s) for i, s in rows if s["every"]]
+        same = next((i for i, s in saved if every and s["platform"] == platform and norm(s["keywords"]) == norm(words)), None)
+        if every and same is None and len(saved) >= GROUP_SAVED_MAX:
+            raise LeadRefused(409, {"error": "full"})
+        s = {"platform": platform, "keywords": words, "every": every, "next": now + GROUP_EVERY[every] if every else None,
+             "run": secrets.token_hex(8), "asked": now, "state": "waiting", "hand": True}
+        if same:
+            put(same, s)
+        else:
+            c.execute("INSERT INTO group_searches (id, body) VALUES (?, ?)", (secrets.token_hex(8), json.dumps(s)))
+    elif kind in ("every", "unsave"):
+        if not (isinstance(op["id"], str) and TID_RE.fullmatch(op["id"])):
+            raise bad("id")
+        hit = next(((i, s) for i, s in rows if i == op["id"] and s["every"]), None)
+        if kind == "every" and not (isinstance(op["every"], str) and op["every"] in GROUP_EVERY):
+            raise bad("every")
+        if not hit:
+            raise LeadRefused(404, {"error": "gone"})
+        i, s = hit
+        if kind == "every":
+            put(i, dict(s, every=op["every"], next=s["asked"] + GROUP_EVERY[op["every"]]))
+        elif s["hand"] and s["state"] in ("waiting", "taken") and not group_late(s, now):
+            put(i, dict(s, every="", next=None))  # still being searched: it ends as a one-off, so its run can be closed
+        else:
+            c.execute("DELETE FROM group_searches WHERE id = ?", (i,))
+    elif kind == "searches":
+        out = []
+        for i, s in rows:
+            if s["state"] == "waiting" and not group_late(s, now):
+                out.append({"run": s["run"], "platform": s["platform"], "keywords": s["keywords"]})
+                put(i, dict(s, state="taken"))
+        return out
+    else:  # done, cannot
+        if not (isinstance(op["run"], str) and TID_RE.fullmatch(op["run"])):
+            raise bad("run")
+        hit = next(((i, s) for i, s in rows if s["run"] == op["run"]), None)
+        if not hit or not group_late(hit[1], now) and hit[1]["state"] != "taken":
+            raise LeadRefused(404, {"error": "gone"})
+        if not group_late(hit[1], now):  # a late hand search stays late, so the page keeps its not-finished note
+            put(hit[0], dict(hit[1], state="done" if kind == "done" else "cannot"))
+    return []
 
 
 def group_text(v, limit, line=True):
@@ -907,11 +995,16 @@ def group_do(db, op, by, who="Community Manager", now=None):
                 raise LeadRefused(400, {"error": "bad_value", "field": "stage"})
             keep = ("id", "platform", "name", "url", "members", "stage")
             return 200, {"rows": [{k: r[k] for k in keep} for r in group_rows(db) if not stage or r["stage"] == stage]}
+        if kind in GROUP_SEARCH_OPS:
+            listed = []
+            if not (db and db.write(lambda c: listed.extend(group_search_change(c, op, now)))):
+                raise LeadRefused(503, {"error": "not_saved"})
+            return (200, group_doc(db, now)) if window else (200, {"rows": listed} if kind == "searches" else {"run": op.get("run")})
         new = gid = None
         if kind == "add":
             group, key = group_new(op["group"])
             group["by"], new = by, secrets.token_hex(8)
-        elif kind != "answers":
+        elif "id" in GROUP_OPS[kind]:
             gid = op["id"]
             if not (isinstance(gid, str) and TID_RE.fullmatch(gid)):
                 raise LeadRefused(400, {"error": "bad_value", "field": "id"})
@@ -1007,7 +1100,7 @@ def group_do(db, op, by, who="Community Manager", now=None):
             if kind == "answers":
                 return 200, {"rows": listed}
             return 200, {"skipped": skipped[0]} if skipped else {"id": new or gid}
-        return 200, group_doc(db)
+        return 200, group_doc(db, now)
     except LeadRefused as e:
         return e.args
 
@@ -3031,6 +3124,10 @@ def open_db(chat, state_dir, project):
         return
     if chat.db.restored:
         chat.hist_note, chat.hist_hold = "aside", True
+    try:
+        chat.group_tick(True)  # once at the start: a saved search that came due while the hub was down runs once
+    except Exception:
+        log("group tick failed")
 
 
 class ChatStore:
@@ -3046,6 +3143,7 @@ class ChatStore:
         self.pw_path, self.rekey = None, None
         self.pw_busy, self.pw_lock = threading.Lock(), threading.Lock()
         self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
+        self.group_task = None  # {"id", "at"} of the newest group work waiting for the Community Manager (a search, or submitted answers), or None
         # when a page last asked anything, when a window was last opened, automatic opens of this run and their file
         self.window_at, self.opened_at, self.auto_opens, self.opens_file = None, None, 0, None
         self.files, self.added = {}, collections.deque()  # file id -> one held or sent copy
@@ -3080,6 +3178,41 @@ class ChatStore:
         # hpaths: kept message id -> its attachment copies; hist_note: None, "aside", "blocked", "full" or "write_failed"
         self.hist_path, self.hist_kept, self.hist, self.hpaths, self.hist_note, self.hist_hold = None, None, {}, {}, None, False
         self.hist_at, self.hist_dirty = None, False  # when the file was last written (monotonic), and whether a write waits
+
+    def group_tick(self, due=False, now=None):
+        """Sets `group_task` from the database: the NEWEST of the searches waiting (not a late hand search; id its run) and of the
+        submitted answers of a card in Waiting for approval whose `sent` is "waiting" (id its ask id). Newest, because an unread repeat
+        would else hide every later hand search; `group searches` and `group answers` take all that wait anyway. With `due`
+        each saved search that has come due gets one new run, never a backlog (hub down for days: one run), and a `next` set
+        further off than one interval (the clock went back) is pulled in. Under the store's lock; the database comes after it."""
+        now = time.time() if now is None else now
+        with self.lock:
+            if not self.db:
+                self.group_task = None
+                return
+            found = []
+
+            def work(c):
+                for i, raw in c.execute("SELECT id, body FROM group_searches ORDER BY rowid").fetchall():
+                    s = json.loads(raw)
+                    if due and s["every"]:
+                        gap, new = GROUP_EVERY[s["every"]], s
+                        if s["next"] is None or s["next"] > now + gap:
+                            new = dict(s, next=now + gap)
+                        elif s["next"] <= now and not (s["hand"] and s["state"] in ("waiting", "taken") and not group_late(s, now)):
+                            new = dict(s, hand=False, state="waiting", asked=now, next=now + gap, run=secrets.token_hex(8))
+                        if new is not s:
+                            c.execute("UPDATE group_searches SET body = ? WHERE id = ?", (json.dumps(new), i))
+                            s = new
+                    if s["state"] == "waiting" and not group_late(s, now):
+                        found.append((s["asked"], s["run"]))
+                for (raw,) in c.execute('SELECT body FROM "groups" WHERE body LIKE ?', ('%"sent": "waiting"%',)).fetchall():
+                    b = json.loads(raw)
+                    if b["stage"] == "waiting" and b.get("ask") and b["ask"]["sent"] == "waiting":
+                        found.append((b["ask"]["at"], b["ask"]["id"]))
+
+            if self.db.write(work):
+                self.group_task = dict(zip(("at", "id"), max(found))) if found else None
 
     def restore(self, path, rows, hist=None):
         """At hub start: what was waiting comes back, then every attachment copy it does not name goes. No rows means the
@@ -5088,6 +5221,10 @@ def group_args(action, args, read):
         return {"op": "list", "stage": args[0] if args else ""}
     if action in ("ask", "reject") and len(args) == 1:
         return {"op": action, "id": args[0], "ask": json.loads(read())}
+    if action == "searches" and not args:
+        return {"op": "searches"}
+    if action in ("done", "cannot") and len(args) == 1:
+        return {"op": action, "run": args[0]}
     if action == "answers" and not args:
         return {"op": "answers"}
     if action == "sent" and len(args) == 1:
@@ -5096,13 +5233,13 @@ def group_args(action, args, read):
 
 
 def group_hub(action, args, read, sid, host, project, state_dir):
-    """(exit code, what is printed). As lead_hub. Only `list` and `answers` print group values, to the session that asked."""
+    """(exit code, what is printed). As lead_hub. Only `list`, `answers` and `searches` print group values, to the session that asked."""
     try:
         op = group_args(action, args, read)
     except ValueError:
         return 1, "NOT done: stdin is not a JSON object"
     if op is None:
-        return 1, "NOT done: use group add | list [stage] | ask <id> | reject <id> | answers | sent <id>"
+        return 1, "NOT done: use group add | list [stage] | ask <id> | reject <id> | answers | sent <id> | searches | done <run> | cannot <run>"
     body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op, ensure_ascii=False)}).encode("ascii")
     if len(body) > CHAT_MAXBODY:
         return 1, "NOT done: too long"
@@ -5117,11 +5254,13 @@ def group_hub(action, args, read, sid, host, project, state_dir):
     if code != 200:
         why = {"forbidden": "Team Hub does not know this session", "not_community": "Team Hub binds this session to a row other than the Community Manager",
                "bad_value": "bad value for %s" % d.get("field"), "bad_request": "bad request", "full": "no room for more",
-               "gone": "no group with that id", "stage": "the group is not in a stage that allows it",
+               "gone": "no %s with that id" % ("search run" if action in ("done", "cannot") else "group"), "stage": "the group is not in a stage that allows it",
                "unavailable": "the database is not available", "not_saved": "Team Hub could not store it"}.get(d.get("error"), "no proven answer from Team Hub")
         return 1, "NOT done: %s" % why
-    if action in ("list", "answers"):
+    if action in ("list", "answers", "searches"):
         return 0, json.dumps(d["rows"], ensure_ascii=True)  # safe in every console
+    if action in ("done", "cannot"):
+        return 0, "search closed"
     if action in ("ask", "reject"):
         return 0, "group needs attention"
     if action == "sent":
@@ -6005,7 +6144,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not lead_op(group, GROUP_SESSION_OPS, GROUP_OPS):
                     return self.err(400, "bad_request")
                 who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or "Community Manager"
-                return self.js(*group_do(hub.chat.db, group, GROUP_ROW, who))
+                code, body = group_do(hub.chat.db, group, GROUP_ROW, who)
+                if code == 200:
+                    hub.chat.group_tick()
+                return self.js(code, body)
             if path == "/api/chat/report":  # (row 631) the desktop DevOps session alone, never one Claudia started
                 if op["host"] == STARTED or found[0] != "devops":
                     return self.err(403, "forbidden")
@@ -6115,6 +6257,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             code, body = group_do(hub.chat.db, op, "you")
             if code == 200:
                 hub.chat.touch()
+                hub.chat.group_tick()
             return self.js(code, body)
         if path == "/api/board":
             code, body = board_move(hub.project, op)
@@ -6389,6 +6532,10 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                 db = getattr(hub.chat, "db", None)  # (P266) the daily backup of the database
                 if db:
                     db.daily()
+            except Exception as e:
+                failed(e)
+            try:
+                hub.chat.group_tick(True)  # the saved searches that are due
             except Exception as e:
                 failed(e)
             v = installed(home, project)[0]
@@ -8995,6 +9142,7 @@ def run_selftest():
             leads_selftest(hub, port, req, proj, tmp)
             groups_selftest(hub, port, req, proj, tmp)
             group_ask_selftest(hub, port, req, proj, tmp)
+            group_search_selftest(hub, port, req, proj, tmp)
             preview_selftest(hub, port, req, proj, tmp)
             rooms_selftest(hub, port, req, proj, tmp)
             hub.ui = os.path.join(tmp, "q-ui")  # question_selftest's built page: `ask` needs one (P202)
@@ -13313,6 +13461,261 @@ def group_ask_selftest(hub, port, req, proj, tmp):
             f.write(reg_was)
 
 
+def group_rig(hub, port, req, proj, tmp, name):
+    """(db, session, window, close, cm, gen) for the group tests: a database file of its own, a registry with a Community Manager
+    row and a Lead Gen row, and a fresh chat store on that file. close() puts the registry and the store back. Invented data only."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    cm, gen = uid(21), uid(11)
+    db = Db(os.path.join(tmp, name))
+    reg_file = os.path.join(proj, ".handoff", "team-sessions.json")
+    with open(reg_file, "rb") as f:
+        reg_was = f.read()
+    with open(reg_file, "w", encoding="utf-8") as f:
+        json.dump(dict(json.loads(reg_was), **{"community-manager": {"id": cm, "title": "Community Manager"},
+                                               "lead-gen": {"id": gen, "title": "Lead Gen"}}), f)
+    agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-cm", "s-gen")]
+    was = hub.chat, hub.fetch
+    hub.chat, hub.fetch = ChatStore(), lambda: agents
+    hub.chat.db = db
+
+    def session(op, sid="s-cm", host=cm):
+        body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op)}).encode("ascii")
+        n = secrets.token_hex(16)
+        c, d, _ = req("POST", "/api/chat/groups", {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
+            hub.key, "g", port, "POST|/api/chat/groups|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def window(op=None):
+        method, body = ("GET", None) if op is None else ("POST", json.dumps(op, ensure_ascii=False).encode("utf-8"))
+        c, d, _ = req(method, "/api/groups", {"Test-Signer": hub.key, "Test-Confirmed": "1", "Content-Type": "application/json"}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def close():
+        if hub.chat.db:
+            hub.chat.db.close()
+        hub.chat, hub.fetch = was
+        with open(reg_file, "wb") as f:
+            f.write(reg_was)
+
+    return db, session, window, close, cm, gen
+
+
+def group_search_selftest(hub, port, req, proj, tmp):
+    """Group searches: a hand search is running for 30 minutes and then late, a saved search repeats on its own schedule (one
+    catch-up after downtime, never a backlog), only the Community Manager's session reads and closes them, and `group_task` names
+    the newest work waiting for it. Invented data only; the clock is the test's own."""
+    db, session, window, close, cm, gen = group_rig(hub, port, req, proj, tmp, "groupsearch.db")
+    T = 1700000000.0
+    do = lambda op, now, by="you": group_do(db, op, by, now=now)
+    rows = lambda: [json.loads(b) for (b,) in db.read("SELECT body FROM group_searches ORDER BY rowid")]
+    one = lambda words: [s for s in rows() if s["keywords"] == words][0]
+    S = lambda words, every="", platform="facebook": {"op": "search", "platform": platform, "keywords": words, "every": every}
+    state = lambda now: group_doc(db, now)["search"]["state"]
+    wipe = lambda: db.write(lambda c: c.execute("DELETE FROM group_searches"))
+    found = {"platform": "facebook", "name": "Found", "url": "https://www.facebook.com/groups/found"}
+
+    def take(now):  # the session reads what waits and closes each run
+        got = do({"op": "searches"}, now, GROUP_ROW)[1]["rows"]
+        for r in got:
+            assert do({"op": "done", "run": r["run"]}, now, GROUP_ROW)[0] == 200
+        return got
+
+    def go(words, every, now):  # a hand search, then the session finishes it
+        c, d = do(S(words, every), now)
+        assert c == 200, (words, c, d)
+        take(now + 1)
+        return d
+
+    try:
+        # over the routes: the window starts a search and sees it run, the session reads and closes it
+        c, d = window(S("  invented   club "))
+        assert c == 200 and d["search"]["state"] == "running" and TIME_RE.fullmatch(d["search"]["at"]) and d["saved"] == [], (c, d)
+        r1 = rows()[0]["run"]
+        assert rows()[0]["keywords"] == "invented   club" and TID_RE.fullmatch(r1)
+        assert window(S("other")) == (409, {"error": "busy"})
+        assert hub.chat.group_task == {"id": r1, "at": rows()[0]["asked"]}, hub.chat.group_task  # set after the 200
+        assert session({"op": "searches"}, "s-gen", gen) == (403, {"error": "not_community"})
+        for op in (S("x"), {"op": "every", "id": "0" * 16, "every": "daily"}, {"op": "unsave", "id": "0" * 16}):
+            assert session(op)[0] == 400, op  # the window's operations
+        for op in ({"op": "searches"}, {"op": "done", "run": r1}, {"op": "cannot", "run": r1}):
+            assert window(op)[0] == 400, op  # the session's operations
+        assert session({"op": "searches"}) == (200, {"rows": [{"run": r1, "platform": "facebook", "keywords": "invented   club"}]})
+        assert session({"op": "searches"}) == (200, {"rows": []}) and hub.chat.group_task is None
+        assert window()[1]["search"]["state"] == "running"  # taken, not yet closed
+        assert session({"op": "done", "run": "0" * 16}) == (404, {"error": "gone"})
+        assert session({"op": "done", "run": "zz"}) == (400, {"error": "bad_value", "field": "run"})
+        assert session({"op": "done", "run": r1}) == (200, {"run": r1})
+        assert window()[1]["search"]["state"] == "done" and session({"op": "cannot", "run": r1}) == (404, {"error": "gone"})
+        assert session({"op": "add", "group": found})[0] == 200  # a group found afterwards lands
+        assert window(S("two"))[0] == 200 and len(rows()) == 1, "the finished one-off stayed"
+        r2 = rows()[0]["run"]
+        assert [x["run"] for x in session({"op": "searches"})[1]["rows"]] == [r2]
+        assert session({"op": "cannot", "run": r2}) == (200, {"run": r2}) and window()[1]["search"]["state"] == "cannot"
+        # bad values are refused and write nothing
+        before = window(), rows()
+        for op, field in ((S("k", platform="myspace"), "platform"), (S("k", platform=None), "platform"), (S(""), "keywords"), (S("a\nb"), "keywords"),
+                          (S("k" * 301), "keywords"), (S(5), "keywords"), (S("k", "monthly"), "every"), (S("k", 5), "every")):
+            assert window(op) == (400, {"error": "bad_value", "field": field}), op
+        assert window({"op": "every", "id": "x", "every": "daily"}) == (400, {"error": "bad_value", "field": "id"})
+        assert window({"op": "every", "id": "0" * 16, "every": "daily"}) == (404, {"error": "gone"})
+        assert (window(), rows()) == before
+
+        # a hand search is running for 1800 seconds, then late: a new one starts, `done` on it changes nothing
+        wipe()
+        c, d = do(S("late one"), T)
+        assert c == 200 and d["search"] == {"state": "running", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(T))}, d
+        rl = rows()[0]["run"]
+        assert state(T + 1799) == "running" and state(T + 1800) == "late"
+        assert do(S("again"), T + 1799) == (409, {"error": "busy"})
+        assert do({"op": "searches"}, T + 1800, GROUP_ROW) == (200, {"rows": []}), "a late hand search was handed out"
+        for kind in ("done", "cannot"):
+            assert do({"op": kind, "run": rl}, T + 1800, GROUP_ROW) == (200, {"run": rl}) and state(T + 1900) == "late", kind
+        assert do({"op": "add", "group": dict(found, url="https://www.facebook.com/groups/after")}, T + 1900, GROUP_ROW)[1].get("id")  # a group added after it still lands
+        c, d = do(S("new one"), T + 1900)
+        assert c == 200 and d["search"]["state"] == "running" and len(rows()) == 1 and rows()[0]["run"] != rl
+        assert do({"op": "done", "run": rl}, T + 1901, GROUP_ROW) == (404, {"error": "gone"}), "a replaced run was closed"
+
+        # saved searches: the same search reuses its row, a one-off never stays, twenty at most
+        wipe()
+        U = T + 10000
+        d = go("Garden  Club", "daily", U)
+        assert [(s["keywords"], s["every"], s["next"], s["hand"]) for s in rows()] == [("Garden  Club", "daily", U + 86400, True)]
+        sid = d["saved"][0]["id"]
+        assert d["saved"] == [{"id": sid, "platform": "facebook", "keywords": "Garden  Club", "every": "daily"}]
+        d = go(" garden club ", "weekly", U + 100)
+        assert len(rows()) == 1 and (rows()[0]["every"], rows()[0]["next"]) == ("weekly", U + 100 + 604800) and d["saved"][0]["id"] == sid
+        go("one off", "", U + 200)
+        go("another", "", U + 300)
+        assert [(s["keywords"], s["hand"]) for s in rows()] == [("garden club", False), ("another", True)], rows()
+        for n in range(19):
+            go("topic %d" % n, "6h", U + 400 + n * 10)
+        assert len([s for s in rows() if s["every"]]) == 20
+        assert do(S("one more", "daily"), U + 1000) == (409, {"error": "full"}) and len(rows()) == 20
+        assert do(S("topic 3", "daily"), U + 1000)[0] == 200  # the same search is no new one
+
+        # every and unsave
+        wipe()
+        aid = go("alpha", "6h", T)["saved"][0]["id"]
+        c, d = do({"op": "every", "id": aid, "every": "weekly"}, T + 5)
+        assert c == 200 and (rows()[0]["every"], rows()[0]["next"]) == ("weekly", T + 604800) and d["saved"][0]["every"] == "weekly"
+        assert do({"op": "every", "id": aid, "every": ""}, T) == (400, {"error": "bad_value", "field": "every"})
+        assert do({"op": "every", "id": "0" * 16, "every": "daily"}, T) == (404, {"error": "gone"})
+        assert do({"op": "unsave", "id": aid}, T + 10)[0] == 200 and rows() == [] and do({"op": "unsave", "id": aid}, T + 11) == (404, {"error": "gone"})
+        d = do(S("beta", "daily"), T + 20)[1]
+        rb = rows()[0]["run"]
+        assert do({"op": "unsave", "id": d["saved"][0]["id"]}, T + 21)[1]["saved"] == []
+        assert (rows()[0]["every"], rows()[0]["next"]) == ("", None), "an unsaved search that is running was dropped"
+        assert [x["run"] for x in take(T + 22)] == [rb] and state(T + 23) == "done"
+
+        # the schedule: each saved search on its own interval, a repeat is never the hand search
+        wipe()
+        cs, A = hub.chat, T + 100000
+        go("alpha", "6h", A)
+        ra = one("alpha")
+        cs.group_tick(True, A + 21599)
+        assert one("alpha") == ra and cs.group_task is None
+        cs.group_tick(True, A + 21600)
+        na = one("alpha")
+        assert (na["state"], na["hand"], na["asked"], na["next"]) == ("waiting", False, A + 21600, A + 43200) and na["run"] != ra["run"], na
+        assert cs.group_task == {"id": na["run"], "at": A + 21600} and group_doc(db, A + 21601)["search"] is None, "a repeat showed as the hand search"
+        assert [x["run"] for x in do({"op": "searches"}, A + 21601, GROUP_ROW)[1]["rows"]] == [na["run"]]
+        cs.group_tick(False, A + 21602)
+        assert cs.group_task is None
+        go("beta", "daily", A + 30000)
+        cs.group_tick(True, A + 43200)  # alpha only: beta is due at A + 116400
+        assert one("alpha")["run"] != na["run"] and one("beta")["asked"] == A + 30000 and one("beta")["next"] == A + 30000 + 86400
+        # the hub was down ten days: each saved search runs once, never one for each interval missed
+        D = A + 10 * 86400
+        before = {w: one(w)["run"] for w in ("alpha", "beta")}
+        cs.group_tick(True, D)
+        got = {w: one(w) for w in ("alpha", "beta")}
+        assert all(got[w]["run"] != before[w] and got[w]["asked"] == D and got[w]["state"] == "waiting" for w in got), got
+        assert (got["alpha"]["next"], got["beta"]["next"]) == (D + 21600, D + 86400)
+        cs.group_tick(True, D)
+        assert {w: one(w)["run"] for w in got} == {w: got[w]["run"] for w in got}, "a second tick made a second run"
+        assert [x["run"] for x in do({"op": "searches"}, D + 1, GROUP_ROW)[1]["rows"]] == [got["alpha"]["run"], got["beta"]["run"]]
+        # a changed interval moves the next run; a removed search never runs
+        assert do({"op": "every", "id": group_doc(db, D)["saved"][0]["id"], "every": "weekly"}, D + 10)[0] == 200
+        assert do({"op": "unsave", "id": group_doc(db, D)["saved"][1]["id"]}, D + 11)[0] == 200
+        w1 = one("alpha")["run"]
+        cs.group_tick(True, D + 604799)
+        assert one("alpha")["run"] == w1 and [s["keywords"] for s in rows()] == ["alpha"], "a weekly search ran early, or a removed one stayed"
+        cs.group_tick(True, D + 604800)
+        assert one("alpha")["run"] != w1 and one("alpha")["next"] == D + 604800 + 604800
+        # a clock that was set back: a next time further off than one interval is pulled in
+        E = D + 700000
+        far = json.dumps(dict(one("alpha"), next=E + 10 ** 9))
+        assert db.write(lambda c: c.execute("UPDATE group_searches SET body = ?", (far,)))
+        cs.group_tick(True, E)
+        assert one("alpha")["next"] == E + 604800
+        # an unread repeat and then a hand search: the newest is the task, `searches` hands both
+        hand = do(S("hand"), E + 5)[1]
+        assert hand["search"]["state"] == "running"
+        cs.group_tick(False, E + 6)
+        assert cs.group_task == {"id": one("hand")["run"], "at": E + 5}, cs.group_task
+        assert len(do({"op": "searches"}, E + 7, GROUP_ROW)[1]["rows"]) == 2
+        cs.group_tick(False, E + 8)
+        assert cs.group_task is None
+        # submitted answers are work for the session too, and the newest of all
+        g = do({"op": "add", "group": dict(found, url="https://www.facebook.com/groups/asked")}, E + 20, GROUP_ROW)[1]["id"]
+        assert do({"op": "move", "id": g, "to": "joining"}, E + 21)[0] == 200
+        assert do({"op": "ask", "id": g, "ask": {"why": "w", "questions": [{"q": "Why?"}]}}, E + 22, GROUP_ROW)[0] == 200
+        aid = group_doc(db)["rows"][-1]["ask"]["id"]
+        assert do({"op": "submit", "id": g, "ask": aid, "answers": ["Because"]}, E + 100)[0] == 200
+        cs.group_tick(False, E + 101)
+        assert cs.group_task == {"id": aid, "at": E + 100}, cs.group_task
+        assert do({"op": "answers"}, E + 102, GROUP_ROW)[0] == 200
+        cs.group_tick(False, E + 103)
+        assert cs.group_task is None
+
+        # a start of the hub: what came due while it was down runs once
+        sdir = os.path.join(tmp, "groupsearch-state")
+        os.makedirs(sdir)
+        old = Db(db_file(sdir, proj))
+        assert old.write(lambda c: c.execute("INSERT INTO group_searches VALUES (?, ?)", ("0123456789abcdef", json.dumps({
+            "platform": "facebook", "keywords": "late riser", "every": "6h", "next": 1000.0, "run": "f" * 16, "asked": 500.0,
+            "state": "done", "hand": False}))))
+        old.close()
+        fresh = ChatStore()
+        open_db(fresh, sdir, proj)
+        try:
+            assert fresh.group_task and fresh.group_task["id"] != "f" * 16 and fresh.group_task["at"] > T, fresh.group_task
+        finally:
+            fresh.db.close()
+        # the minute work asks for the due runs
+        ticks, stop, out = [], threading.Event(), {}
+
+        class Quick:
+            chat = type("Chat", (), {"sweep": lambda self: None, "group_tick": lambda self, due=False, now=None: ticks.append(due)})()
+
+            def fetch(self):
+                return None
+
+        keep = {n: globals()[n] for n in ("HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "installed")}
+        globals().update(HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", installed=lambda home, project: ("9.9.9", ""))
+        hk = threading.Thread(target=housekeeping, args=(Quick(), tmp, tmp, os.path.join(tmp, "hkgroup-state"), stop, out), daemon=True)
+        try:
+            hk.start()
+            for _ in range(150):
+                if True in ticks:
+                    break
+                time.sleep(0.02)
+            assert True in ticks, "the minute work never asked for the due searches: %s %s" % (ticks, out)
+        finally:
+            stop.set()
+            hk.join(5)
+            globals().update(keep)
+
+        # no database: refused
+        db.close()
+        hub.chat.db = None
+        assert window(S("x")) == (503, {"error": "not_saved"}) and session({"op": "searches"}) == (503, {"error": "not_saved"})
+        hub.chat.group_tick(True, T)
+        assert hub.chat.group_task is None
+    finally:
+        close()
+
+
 def leads_selftest(hub, port, req, proj, tmp):
     """(row 649) Sales leads in the database: an older file keeps its data, a session bound to a Sales Team row adds and changes
     but its route has no delete, a session bound to another row or to none is refused, and of the windows these requests use a
@@ -16084,7 +16487,7 @@ def main():
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p = sub.add_parser("group")  # Community Manager session; the group on stdin, the stage as an argument
-    p.add_argument("action", choices=("add", "list", "ask", "reject", "answers", "sent"))
+    p.add_argument("action", choices=("add", "list", "ask", "reject", "answers", "sent", "searches", "done", "cannot"))
     p.add_argument("args", nargs="*")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
