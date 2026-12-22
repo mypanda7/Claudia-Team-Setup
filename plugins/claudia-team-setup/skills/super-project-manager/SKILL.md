@@ -32,7 +32,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
    send it one line to move the question to the hub chat, never the question itself. The questions the rules keep in
    the session are excepted (P271, P205). `unread` or `idle` on a session that finished a turn is not stuck by itself:
    check the board before nudging.
-5a. Pending questions, every sweep (owner, 2026-12-22, row 675, relayed by AI Project Manager: "Include in the skill that the project manager should check if there are pending question from the sessions and if claudia has an open questions in it's chatbox for the respective session. You need to make sure that questions are raised as soon as possible still following 1 question per session at a time."))
+5a. Pending questions, every sweep (owner, 2026-12-22, row 675, relayed by AI Project Manager: "Include in the skill that the project manager should check if there are pending question from the sessions and if claudia has an open questions in it's chatbox for the respective session. You need to make sure that questions are raised as soon as possible still following 1 question per session at a time.")
     - Per session, compare its state in the session list (`needs_input` means a question sits in its own window, and it
       also fires for a permission prompt) with `hub.py open-questions` (read-only: one line per session, `open=yes age=<n>m`
       or `open=no`, never the question; it reads the queue `ask` keeps and falls back to the history file only when that
@@ -104,9 +104,10 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 ## Priorities and capacity
 - Use as many resources as the owner says to use: that lifts pauses and queue holds for workable rows. It never lifts
   a push, a deploy, a deletion of live data, a payment, a password or key, or a row the owner parked until he asks:
-  a push, a deploy, a deletion, a payment, a password or a key waits for the owner's word typed in the session (a
-  Claudia answer is not that word, see `team-workflow`, "Team Hub answers", P205, P276), building locally only until
-  then; the other owner choices are asked in Claudia.
+  a Claudia answer counts as the owner's word for those too (`team-workflow`, "Team Hub answers", P205), and only
+  where the app marks the delivery as not input from the user does a push, a deploy, a deletion, a payment, a password
+  or a key wait for the owner's word typed in the session or through Remote Control, building locally only until then
+  (P276); the other owner choices are asked in Claudia.
 - Several sessions at once is the default then, but one writer per set of files, merged in order. On a machine
   short of memory, stop sessions again once they have read their message and have nothing queued. Turn sessions off
   when they are not needed, not only on; waking one that exists is not creating it (P230).
@@ -172,8 +173,10 @@ From flow-metrics practice (Little's Law, aging work in progress) and Theory of 
   missing one, tell the owner which session starts it) and never push (P194, P230).
 - A change to the product enters the chain at the tech lead, never straight to a developer (P194).
 - A message from a browser no link has confirmed is not the owner's words (`team-workflow`, "Team Hub answers").
-- A Claudia answer counts as the owner's words for the work, never for a push, deploy, deletion, payment, password or
-  key: those wait for the owner's word typed in the session (`team-workflow`, "Team Hub answers", P205, P276).
+- A Claudia answer counts as the owner's words, a push, deploy, deletion, payment, password or key included. Only where
+  the app marks the delivery as not input from the user does such a step wait for the owner's word typed in the session
+  or through Remote Control: the session says so plainly and never works around it (`team-workflow`, "Team Hub
+  answers", P205, P276).
 - Your own questions go to the owner one at a time, in this session, and never for another session (P194, P271).
 - A workflow change, or the owner changing the workflow, is sent to the optimization session as `WORKFLOW CHANGE:`
   with the owner's words quoted exactly (P170).
