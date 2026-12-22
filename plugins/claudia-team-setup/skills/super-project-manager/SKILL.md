@@ -50,8 +50,10 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
       see 5a), a proposal waiting for his 1/0 (a W item, a design proposal, a plan's GREEN LIGHT NEEDED), a push waiting for
       the push word, a held or "owner's call" card, a contradiction waiting for an answer.
     - For each, name who holds it and how old it is, and check it is still real (P271). If it is not open in Claudia, tell
-      the session that holds it to ask it there (one open per session); never ask, restate or answer it for that session,
-      and never forward an answer (P198). A press or Claudia answer is no push word where the app marks it as not typed
+      the session that holds it to ask it there (one open per session), except a question the rules keep in the session
+      (the list in P205) or one the owner asked for in the session, which starts `Claudia cannot:`, as in 5a; never ask,
+      restate or answer it for that session, and never forward an answer (P198). A waiting push is listed every sweep, but
+      DevOps asks the owner to push at most once a day, with the list (P190), so it gets no nudge more often. A press or Claudia answer is no push word where the app marks it as not typed
       input (P276, `team-workflow`, "Team Hub answers"). A sweep that ends with an owner item not listed is not done.
 5c. Check the records before any owner question, every sweep and every backlog review (owner words: "make sure that this does not happen again, add a check in your flow" (owner, 2026-12-22, PS17))
     - Before any owner question, read the card's own records: the design proposal and brief (look for an "Owner answer"),
