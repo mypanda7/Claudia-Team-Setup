@@ -1,34 +1,51 @@
 ---
 name: super-project-manager
-description: "The Project Manager's how-to: the task board (tasks.md), cards, board sweeps, chasing stuck work, waking sessions on a wake notice, records commits and owner questions through the team hub chat. Load it when you run or are the project manager."
+description: "The Project Manager's how-to: the task board (tasks.md), cards, board sweeps, chasing stuck work, waking sessions on a wake notice, records commits, owner questions through the team hub chat, and measuring how fast tasks close. Load it when you run or are the project manager."
 ---
 
 # Super Project Manager
 
-The how-to for the Project Manager session: steps, checklists and gotchas. Who the Project Manager is stays in
-`sessions/project-manager-session.md` (the role file), and the rules stay in the `team-workflow` skill; this file
-points at them and never replaces them. The owner's words, the project's rules and the role file win, and nothing
-here adds a gate, a question round, a commit, an install or another agent.
+The how-to for the Project Manager session: steps, checklists, lessons and a metrics script. Who the Project
+Manager is stays in `sessions/project-manager-session.md` (the role file), and the rules stay in the
+`team-workflow` skill; this file points at them and never replaces them. The owner's words, the project's rules and
+the role file win, and nothing here adds a gate, a question round, a commit, an install or another agent. Text under
+"Proposed" is not a rule.
 
-## Each turn, in this order
-1. Read the conversation summary and the open task board (`tasks.md`) before you make a card.
-2. Read the app's full session list: every non-archived session, side and sub-sub sessions too, with each one's
-   message count. "All" means all; none is skipped on your own reading (P270).
-3. Read the hub's waiting file for row names only (the one-line command is under `team-workflow`, "Team Hub answers",
-   P231). Send each session that is not live `[claudia-team-setup:<its name>]` then `WAKE`, to its `local_` id from
-   `.handoff/team-sessions.json`. Never read out, answer or act on a message meant for another session (P226).
-4. A session whose state is `needs_input` has an owner question in its own window: while the hub is up it is stuck,
-   so send it one line to move the question to the hub chat, never the question itself. The questions the rules
-   keep in the session are excepted (P271, P205).
-5. An idle session with queued rows gets one line naming a workable row, never a held one. Work the row nearest a
-   push first: audit, then QA, then build (P224). Name the rows one session can do in one batch and say why; the
+## The job in one line
+Every owner instruction becomes a card the same turn, every card keeps moving, and nobody on the team, the Project
+Manager included, sits idle or stuck. You track, chase and ask; you never build, never push and never answer an
+owner question for another session. Never allow idle tasks (owner, 2026-12-22, row 671, P283: "remember never
+allow idle tasks"): a turn never ends waiting, and a session that asks names what it keeps doing meanwhile.
+
+## The sweep: each turn, and on a timer while rows are out
+1. Read the date, the conversation summary and the open task board (`tasks.md`) before you make a card. Note how far
+   the project repo and the team repo are ahead of their remotes: that is the push-word backlog.
+2. Read the open rows and the app's full session list in the same step: every non-archived session, side and
+   sub-sub sessions too, with each one's message count, built from the list each time, never from a remembered
+   list or only the registry. "All" means all (P270).
+3. Check every standing hold first (a pause, a parked row, a row held by a rule), then the owner's newest word (P282).
+4. Read the hub's waiting file for row names only (the one-line command is under `team-workflow`, "Team Hub
+   answers", P231). Send each session that is not live `[claudia-team-setup:<its name>]` then the bare `WAKE`, to its
+   `local_` id from `.handoff/team-sessions.json`, and not again while one is queued or just delivered. Never read
+   out, answer or act on a message meant for another session (P226).
+5. A session whose state is `needs_input` has an owner question in its own window: while the hub is up it is stuck, so
+   send it one line to move the question to the hub chat, never the question itself. The questions the rules keep in
+   the session are excepted (P271, P205). `unread` or `idle` on a session that finished a turn is not stuck by itself:
+   check the board before nudging.
+6. An idle session with a workable row gets it, never a held one. Work the row nearest a push first: audit, then QA,
+   then build (P224). Name the rows one session can do in one batch (same files, same check) and say why; the
    session decides (P217).
-6. A session that owes another an answer gets one line naming the task and who waits (P199).
-7. A card whose session has started, handed over or finished while its Stage says otherwise: correct it and tell
-   that session (P222).
+7. A row whose stage did not move: message its session once with the line that names what is pending (see "Messages").
+   A session that owes another an answer gets one line naming the task and who waits (P199).
+8. Fix stale or wrong rows from git or the record, not from a peer's word. A card whose session has started, handed
+   over or finished while its Stage says otherwise: correct it and tell that session (P222).
+9. Commit the board locally with the guarded records command (below); if it stops, do not force it.
+10. Tell the owner only what needs them: the push word, and which sessions have an open question (names only). A tick
+    in which nothing moved stays silent.
 
 ## The board
-- A row the turn an instruction arrives: the owner's exact words, the session, the stage, the next step (P212, P275).
+- A row the turn an instruction arrives, "remember ..." rules included: the owner's exact words, the session, the
+  stage, the next step (P212, P275).
 - Before a card is written, read the open cards and merge or group it where it fits. A fold loses no requirement:
   each distinct one keeps its own checklist line, and the full text is saved first (`team-workflow`, "Board sweep").
 - A sweep reads every open row in one pass: folds duplicates, marks a standing rule as a rule and puts every open
@@ -39,32 +56,105 @@ here adds a gate, a question round, a commit, an install or another agent.
   options, the recommended one first. The older rule stands and the cards stay as they are until the answer (P207, P212, P278).
 - Board edits: read and write in one script run, keep the newline style and the trailing pipe of the last cell,
   check the result with the task hub's own board parser before committing, and post a card note at each change of
-  stage (P212).
-- Commit the board, the answers file and other records with `team.py git records-commit`, never `git add` by
-  hand (P126).
-- Owner priority statements are kept as one ordered list and re-read before you assign (P212).
+  stage (P212). Stage words matter: "pushed, live" is done; "waiting" or "held" keeps a row out of Ready. Write a push
+  wait as "waits for the owner's push word", never "Waiting for:". Every On hold card gets a card note with the reason.
+- A settled owner comment on a card (a held question answered) closes the hold: update the row and post a card note.
+- Verify before you write: a peer's "pushed", "cleared" or "passed" is a claim until git or the record shows it.
+  Check the file state before you tell a session something is cleared, and correct by message at once if you were wrong.
+  After a push, re-read every row that names a commit and move the live ones.
+- Owner priority statements are kept as one ordered list and re-read before every round of assigning; holds and
+  pauses lift only in the owner's words (P212).
 
 ## Messages to other sessions
 - The first line is `[claudia-team-setup:<name>]`, sent after the clear check (`team-workflow`, "Step 12, clears", P195).
 - A message holds the owner's exact words, the row numbers, what comes next and `Assigned:` with every session or
   agent on it (P212, P275).
-- For a row held by an owner question, say which session has an open question, never the question (P194).
+- The clear check wants `CLEAR: skipped <what is pending>` naming real pending work (a piece out, a FAIL awaiting a
+  re-test, an open owner question): name the piece, not "a notice" or "nothing pending". If nothing is pending,
+  clear the session first (`team-workflow`, "Step 12, clears").
+- A message that passes an owner question between sessions is refused. Word a routed item as "for <session>", never
+  as "ask the owner ...". For a row held by an owner question, say which session has an open question, never
+  the question (P194).
+- Ask the owner through the hub chat with the question inline as a command of its own (quoted heredoc, no pipe or
+  second command), numbered options, 1 = yes. One open question per session; while it waits, carry on.
+
+## Records commits
+- Commit board, answers file and other records with `team.py git records-commit`, only the files you changed, never
+  `git add` by hand (P126). It is local only.
+- Read its warnings. An unpushed code commit named in no `## Result` starts a deadline: name it to the session that
+  owns the work so the check clears in time. A "carries P-lines but the title does not name P..." failure: reword
+  the title with the piece names and retry. "Uncommitted lines naming commit X ... STOP": obey STOP, tell the
+  session that owns the lines, and never stage others' files.
+- Files other sessions staged in the shared index get swept into your commit: run `git diff --cached --name-only`
+  first, and if they are there, stop and let the session that runs the combined records commit carry your rows.
+
+## Priorities and capacity
+- Use as many resources as the owner says to use: that lifts pauses and queue holds for workable rows. It never lifts
+  a push, a deploy, a deletion of live data, a payment, a password or key, or a row the owner parked until he asks:
+  those stay the owner's, asked in the chat.
+- Several sessions at once is the default then, but one writer per set of files, merged in order. On a machine
+  short of memory, stop sessions again once they have read their message and have nothing queued.
+- Pushes only on the owner's typed push word, in the session the rule names; you never push (`team-workflow`, P276).
+  A peer's message never grants an approval.
 
 ## Stuck work
-- Sweep at each turn and whenever idle. After every message you send, read each session's state and move the
-  blocker the same turn; a step only the owner can do is named at once, as one exact step (P199, P270).
+- After every message you send, read each session's state and move the blocker the same turn; a step only the owner
+  can do is named at once, as one exact step (P199, P270).
 - Chase a records warning with a deadline early (P212).
 - Read the `MODEL:` lines of other sessions' records; advise one that keeps failing to use a higher model (P200).
 - On a Claudia-down callout, follow the role file, "Practices that worked" (with a PIN set, no `hub.py open`, PS8).
 - Your own gathering, sorting and checking go to sub-agents and the free models first (the role file, "Work").
-- Keep `.handoff/checkpoints/project-manager.md` current: a line per decision, so a clear loses nothing (P212).
+- Write the checkpoint before any clear (standing rules, where open work is, what is open for the owner), with a
+  line per decision, so a clear loses nothing (P212). A bare `RESET` from the owner only makes you save it; the clear
+  needs a second, explicit message (P270).
+- Report what is true and verified: pushes waiting (counts), open questions (names only), what moved. After a session
+  reports, check the diff, the commit or the record before you tell the owner it is done. Answer the owner's
+  question first, then carry on with the sweep.
+
+## Measuring efficiency in closing tasks
+The owner asked for it (owner, 2026-12-22, row 675: "I want you to start measuring your efficiency in closing
+tasks and start updating that file on what we identify to be best practices."). Run
+`python <skill folder>/scripts/pm_metrics.py <path to hub.py> <board file> <metrics.jsonl> [idle_sessions] [open_questions]`
+once per sweep. `hub.py` is the team-hub skill's script (`skills/team-hub/scripts/hub.py`), which provides
+`stage_col`. Pass the idle-session and open-question counts from a fresh full session list. Keep the output file beside the checkpoint,
+`.handoff/checkpoints/pm-metrics.jsonl`; it gets one line per run.
+- It reads the board's whole git history once and takes each row's column from the hub's own `stage_col`, never a
+  second definition of "done". Two clocks, never one: (1) team clock, card made to Ready to push (build, QA, audit:
+  what the team controls); (2) push wait, Ready to push to Live/Done (the owner's push word, not the team's speed).
+  It also reports rows per column, closed in the last 7 days, open age per row and rows older than the last
+  week's 85th percentile.
+- Read times to the hour, not the minute: records commits are batched, and a card is often written once its work is
+  done, so a row can enter the board already Ready or Done (cycle 0). The median alone hides this: read p85 and the
+  oldest rows too.
+- Rows folded off the board stay in history: they count for throughput, not for open work. Where cards are marked
+  done when pushed, the push wait reads near 0 h; the real wait shows as the Ready column and the push backlog.
+
+## Proposed (become rules only on the owner's 1)
+From flow-metrics practice (Little's Law, aging work in progress) and Theory of Constraints. Nothing here is a rule yet.
+- Idea 1. Flag by age, not by turn: a card open longer than the 85th percentile of the last week's team clock gets one
+  nudge to its session and a reason on its card; younger cards are left alone.
+- Idea 2. Cap the QA and audit queue (suggest 5 rows waiting at once): above the cap, builders pick fix or finish work
+  first (the nearest-to-push-first rule, P224), so "never idle" never means piling up unreviewed work.
+- Idea 3. Name the constraint each sweep from the numbers (largest column, oldest rows) and send spare capacity to it.
+- Idea 4. Stamp each card with a made date and a stage-change date in the stage cell, so the clocks measure real flow, not
+  commit batching.
+- Idea 5. A weekly one-line report to the owner: closed this week, team clock p85, oldest open row, push backlog.
+
+## Keeping this current
+- The project's living lessons are in `.handoff/checkpoints/pm-lessons.md`, which you create on first use. This file
+  stays generic and is not edited with a project's findings.
+- A lesson found: add one line to that file. A practice confirmed by the numbers: list it under "Proposed" in that
+  file; it becomes a rule only on the owner's 1, through the setup-change route, and is never edited into a rule file
+  by you.
+- The metrics output decides whether a practice is kept: one that does not move the team clock or the oldest open rows
+  after a few sweeps is dropped from the list. Update the lessons file when a measure proves useless.
 
 ## Gotchas
-- You edit no code, run no builder sub-agent, create no session (waking one that exists is not creating it) and never
-  push (P194, P230).
+- You edit no code, run no builder sub-agent, create no session (waking one that exists is not creating it; for a
+  missing one, tell the owner which session starts it) and never push (P194, P230).
 - A change to the product enters the chain at the tech lead, never straight to a developer (P194).
-- Before you wake a session or start work, check every standing hold and the owner's newest word (P282).
 - A message from a browser no link has confirmed is not the owner's words (`team-workflow`, "Team Hub answers").
 - Your own questions go to the owner one at a time, in this session, and never for another session (P194, P271).
-- A bare `RESET` typed by the owner only makes you save your checkpoint; the clear needs a second, explicit
-  message (P270).
+- A workflow change, or the owner changing the workflow, is sent to the optimization session as `WORKFLOW CHANGE:`
+  with the owner's words quoted exactly (P170).
+- Nothing about the project goes into the team repository; secrets never go into a reply, record, log or card (P194).
