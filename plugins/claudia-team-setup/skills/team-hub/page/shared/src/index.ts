@@ -35,14 +35,6 @@ export function votesNeeded(eligible: number): number {
   return Math.floor(eligible / 2) + 1;
 }
 
-export function ageBandFrom(dob: { year: number; month: number; day: number }, now = new Date()): AgeBand | null {
-  let age = now.getUTCFullYear() - dob.year;
-  const m = now.getUTCMonth() + 1;
-  if (m < dob.month || (m === dob.month && now.getUTCDate() < dob.day)) age -= 1;
-  if (age < 16) return null;
-  return age < 18 ? 'teen' : 'adult';
-}
-
 export function ageBandFromAge(age: number): AgeBand | null {
   if (age < 16) return null;
   return age < 18 ? 'teen' : 'adult';

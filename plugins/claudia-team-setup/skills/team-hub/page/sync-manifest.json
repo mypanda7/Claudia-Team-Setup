@@ -1,6 +1,6 @@
 {
- "sourceCommit": "8a634c099f14550ee1e44345b077f3fbaaaccce1",
- "pluginVersion": "0.11.619",
+ "sourceCommit": "7279b6b544a00757782216e1fa0a7ff77fe87497",
+ "pluginVersion": "0.11.623",
  "watched": {
   "app/src/features/chat/nudity.ts": "4a6803203ef55da09770e1f3e16c845ac92961030f205f0d3c6f17cbbfe22a56",
   "app/src/features/chat/videoShrink.ts": "3a0f952905b877a418659ab1ecc962c49ec521ee04ed6db78711092dd3e1abb9",
@@ -22,8 +22,8 @@
    "clean": "6c5adf76569a03abfa8287c62caa41474bc362ffa05ceb27b414965a4eabf705"
   },
   "app/src/components/icons.tsx": {
-   "source": "b0b485b8159f4da6175fd4edaccd898039355943d19f9309d187598c9d4bac5d",
-   "clean": "df355413f4cfc6630913188f3cc5084f0bbc4dbf98f247ccc62f83a428b77a2d"
+   "source": "de0106a518d33442ffc47755b91ac07cd6a966a80586f210d25b7a3a07af719d",
+   "clean": "69518004bc436d4e4107c7d45079fb018d43c7a4da867f6b32750d154a6a6ed5"
   },
   "app/src/components/ui.css": {
    "source": "dde64ef63943dbc9fe8679fd06377c6e86d5c145b38216fa70a23fbfdc3b09c6",
@@ -545,8 +545,8 @@
    "clean": "6e8c2b795ad6bf8946d484876574f8dfb33748c698a752838a40c8ccbbeffde1"
   },
   "shared/src/index.ts": {
-   "source": "d036cf2b51d5b43c63d5d40402b3c2df6c602b2a764d4054defe69c2ca0f4980",
-   "clean": "6ecf0a3b767b6aec7c3bf1386dc9d172e5b74849d53b297eb7cf34ad9cd04cb7"
+   "source": "f52b41727c19fe211145e4f1f5362d48f8ef7bcc1c85939528b428cd7b44272d",
+   "clean": "895a208c17cf7027bd2a2719a9bd4aea76573d5e0a2d9a9ac29a1a645f7d611b"
   }
  }
 }

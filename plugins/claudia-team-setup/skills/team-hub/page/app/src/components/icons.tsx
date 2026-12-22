@@ -40,9 +40,6 @@ export const PhotoIcon = ({ size }: P) => (
 export const UploadIcon = ({ size }: P) => (
   <svg {...base(size)}><path d="M12 16V4M7 9l5-5 5 5M4 20h16" /></svg>
 );
-export const PaperclipIcon = ({ size }: P) => (
-  <svg {...base(size)}><path d="M20 11.5l-7.6 7.6a4.5 4.5 0 01-6.4-6.4l8-8a3 3 0 014.2 4.2l-8 8a1.5 1.5 0 01-2.1-2.1l7.3-7.3" /></svg>
-);
 export const FileTextIcon = ({ size }: P) => (
   <svg {...base(size)}><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" /><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" /></svg>
 );
