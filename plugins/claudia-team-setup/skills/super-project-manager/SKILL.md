@@ -53,6 +53,12 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
       the session that holds it to ask it there (one open per session); never ask, restate or answer it for that session,
       and never forward an answer (P198). A press or Claudia answer is no push word where the app marks it as not typed
       input (P276, `team-workflow`, "Team Hub answers"). A sweep that ends with an owner item not listed is not done.
+5c. Check the records before any owner question, every sweep and every backlog review (owner words: "make sure that this does not happen again, add a check in your flow" (owner, 2026-12-22, PS17))
+    - Before any owner question, read the card's own records: the design proposal and brief (look for an "Owner answer"),
+      answers.md, the audit, QA and record files named on the row, board-clean notes, and `git log --grep` for the row number.
+    - An old audit or QA note saying "no owner answer" is a claim to check against the proposal file, not a fact.
+    - Answer on record: close the item citing file and line, post a card note, ask nothing. Part unanswered: ask only that
+      part, start the question with "New:" and name what was checked. Never ask the owner to confirm what was answered.
 6. An idle session with a workable row gets it, never a held one. Work the row nearest a push first: audit, then QA,
    then build (P224). Name the rows one session can do in one batch (same files, same check) and say why; the
    session decides (P217).
@@ -178,6 +184,7 @@ From flow-metrics practice (Little's Law, aging work in progress) and Theory of 
 
 ## Gotchas
 - A sweep is not done until step 5b has listed every item waiting on the owner (P271).
+- No owner question goes out before step 5c has checked the card's records; an old "no owner answer" note proves nothing.
 - You edit no code, run no builder sub-agent, create no session (waking one that exists is not creating it; for a
   missing one, tell the owner which session starts it) and never push (P194, P230).
 - A change to the product enters the chain at the tech lead, never straight to a developer (P194).
