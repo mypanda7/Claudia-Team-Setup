@@ -5038,8 +5038,8 @@ def read_queue(state_dir, project):
 
 def queue_ids(state_dir, project):
     """(exit code, one JSON line), the `queue` command: ids and row names only, never text. `questions`: the ids of the open
-    questions; `answers`: the question ids of answers held for their session; `rows`: the rows holding a message or press, or a
-    notice (the export). A question id in neither list is gone: taken or set aside (P271). Exit 2: the queue cannot be read."""
+    questions; `answers`: the question ids of answers held for their session; `rows`: the rows holding a message in the database, or a
+    notice (the export); a press is named through its notice alone (a press is never saved). A question id in neither list is gone: taken or set aside (P271). Exit 2: the queue cannot be read."""
     got = read_queue(state_dir, project)
     if got is None and (os.path.isfile(db_file(state_dir, project)) or os.path.exists(waiting_file(state_dir, project))):
         return 2, "queue not readable"
