@@ -302,8 +302,8 @@ These add to the numbered steps above.
   `team.py conversations build`. QA and the executors only write their files and make no records commit of their own; the audit reads the working files.
   Only where the project tracks `.handoff/` in git (`git ls-files -- .handoff` lists files): stage `.handoff/` alone (`git add -- .handoff`, never `-f`: the
   gateway maps stay git-ignored), run `team.py records check-commit`, and on `staged records ok` make ONE local commit `Team records: <task>`.
-  The check stops the commit only on a leak (a staged name outside `.handoff/`, a gateway map, `.private`, `.env` or a local settings file, a private word or a secret shape
-  in the staged diff) and on a FIX commit with no `RE-TEST <commit>: PASS` in the record's `## QA` (P197; a `SUPERSEDED <id>: <why>` line after a `RE-TEST <id>: FAIL` counts only with a later fix
+  The check stops the commit only on a leak (a staged name outside `.handoff/`, a gateway map, `.private`, `.env` or a local settings file, a secret shape
+  in the staged diff; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the record's `## QA` (P197; a `SUPERSEDED <id>: <why>` line after a `RE-TEST <id>: FAIL` counts only with a later fix
   commit's own `RE-TEST <later id>: PASS`) (PS22). On a stop commit nothing, unstage (`git restore --staged -- .handoff`) and tell the owner; for the RE-TEST stop, get the re-test written first.
   Every other slip (a reason line, a title that leaves a piece out, MODEL, RED WITHOUT FIX, GATEWAY, FILES, a memory id or owner quote, a task-board row, SCREENSHOTS, a result with no
   commit id, an unpushed code commit that no result names) only prints a `warning:` line and the commit goes through (PS22). A records commit still carries only its own
@@ -1357,8 +1357,8 @@ answers are never sent. Without that section nothing here changes.
 - Record line. Every `## Result`, `## QA` and `## Audit` section (in older folders every result file, QA record and audit record; P197) carries, in its header, one line:
   `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <why it stayed here>`. The text is free (PS22): no list of
   allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
-  `team.py records check-commit` stops a records commit only on a leak (a private word or secret shape in the staged diff, a staged name outside
-  `.handoff/`, a gateway map, `.private`, `.env` or a local settings file) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22).
+  `team.py records check-commit` stops a records commit only on a leak (a secret shape in the staged diff, a staged name outside
+  `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22).
   Everything else only prints a `warning:` line, and the commit goes through (PS22): a result with no MODEL line (P187), a repeat
   attempt that did not go up a model or does not say its attempt ("Failure, retry, higher model", P200), a FILES line and COMMIT that disagree, a MEMORY id not in the
   staged memory, an OWNER quote missing from `## Owner words` (or `answers.md`), setup-change memory entries that do not between them quote each owner line on the
