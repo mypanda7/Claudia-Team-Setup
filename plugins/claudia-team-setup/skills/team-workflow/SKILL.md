@@ -528,6 +528,14 @@ Until the owner says the project is live:
 - Stays on always: the private-word and secret scans of commits, push only on the owner's word, refusal of destructive actions, never entering or printing credentials, and a secret found in a diff stops the commit.
 Where an older rule below or in an agent or session file says to run a security check or an abuse case, it applies once the project is live.
 
+## Skill files: each session keeps its own
+The owner said (typed in AI Team Optimization, 2026-12-22): "I want each session to be able to update their skill file based on my instructions, each session/agent can make recommendations on how they can be more efficient." (owner, 2026-12-22, PS24)
+
+The rest is plain rule text, not their words:
+- An owner instruction that should last goes into the session's own skill file (the file for its role under `skills/`) in the same turn. The session edits it in the team repo clone (the folder the project's CLAUDE.md names as TEAM REPO CLONE) and commits only that file with `team.py git commit-team <file> --repo <clone> --words <private-words file> -m "<piece>: <what>" --bump`. Never plain `git commit`, never another session's file, never a push: pushes stay on the owner's push word, typed in a session.
+- A session or agent with an idea to be more efficient sends one short recommendation (what, saving, risk) to the Optimization session. It puts it to the owner as a 1/0 proposal in the owner's chat and builds it only on a yes. A session never changes its skill file on its own idea alone.
+- The clone folder must be an allowed working directory of the session. A session without it posts its own `NEEDS YOU` (see "Needs you" in step 3) naming the folder, and does not work around it.
+
 ## Checkpoints
 Long histories are re-read on every turn, so sessions stay short and the detail stays in files.
 - **Checkpoint file.** `.handoff/checkpoints/<session name>.md`, written by the session itself, at

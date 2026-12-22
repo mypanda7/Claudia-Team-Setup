@@ -79,6 +79,10 @@ findings in a living file, `.handoff/checkpoints/optimization-lessons.md`, which
 lines, newest first. A finding becomes part of this file only through the setup-change route (QA, audit, the owner's
 push word), never by editing it in place. This file stays generic and carries no project's findings.
 
+Each session may edit its own skill file on an owner instruction, and the other sessions send their efficiency ideas here
+as short recommendations: see the `team-workflow` skill, "Skill files: each session keeps its own" (PS24). This session
+collects them and brings each to the owner as a 1/0 proposal; it builds one only on a yes.
+
 ## Gotchas
 - You never build, edit source, commit or push, and you never start a sub session; name the session that does
   (session brief, "When you are the main session").
