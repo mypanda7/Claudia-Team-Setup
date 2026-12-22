@@ -199,7 +199,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    checks it (P173). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. For auth /
    data / redirect / upload pieces an abuse case, a security probe, is among the negative ones. Its record says what it covered
    and what it could not. BUGS go back to the tech lead as fix tasks; a fix is not reported done
-   until the `## QA` section (P197) has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`); an UNCLEAR is asked of the owner by the QA session
+   until the `## QA` section (P197) has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`), or, for a fix commit whose re-test really failed (`RE-TEST <id>: FAIL`) and which a later fix commit of the same record replaced, a `SUPERSEDED <id>: <why>` line with that later commit's own `RE-TEST <later id>: PASS`; an UNCLEAR is asked of the owner by the QA session
    itself (or by the session that ran the `qa` agent).
 9. **Deviation sweep.** Every DEVIATION that touches an owner answer goes to the owner before the audit.
 10. **Audit.** Commit the turn's records first (`team.py git records-commit`, owner): the audit request names

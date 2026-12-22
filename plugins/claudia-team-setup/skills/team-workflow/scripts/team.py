@@ -877,6 +877,16 @@ def onefile_selftest() -> None:
         stops(write(good + entry2, qa=f"RE-TEST {sha}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
         stops(write(fix + entry2, qa=f"RE-TEST {fixb}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
         stops(write(good + "FIX: B1.\n", qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+        # PS19: a FAIL superseded by a later fix commit that passed counts as re-tested; nothing less does
+        sup = f"QA: FAIL\nRE-TEST {sha}: FAIL\nSUPERSEDED {sha}: fixed by {fixb}\n"
+        gone = f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS"
+        fixa = good + "FIX: B1.\n"
+        assert not [x for x in write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x], ("PS19: superseded", commit_problems(r))
+        stops(write(fixa + entry2, qa=f"QA: FAIL\nSUPERSEDED {sha}: x\nRE-TEST {fixb}: PASS\n"), gone)
+        stops(write(fixa + entry2, qa=sup), gone)
+        stops(write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: FAIL\n"), gone)
+        stops(write(fixa, qa=sup), gone)
+        stops(write(entry2.lstrip() + fixa, qa=sup + f"RE-TEST {fixb}: PASS\n"), gone)  # the passing commit is the earlier one
         # P200: a repeat attempt says so on its MODEL line, and from attempt 3 it ran higher than the failed one
         def ran(model: str, more: str = "") -> list:
             return write(good.replace("x (Developer session)", model) + more)
@@ -1918,8 +1928,13 @@ def record_problems(r: Path, names: list) -> list:
         old_qa = sections(old)["QA"] if record else run_git(r, "show", f"HEAD:{folder}qa-{piece}.md", check=False)
         out += attempt_problems(text, sections(old)["Result"] if record else old, qa, old_qa, n, not record)
         out += retest_problems(qa, old_qa, n) if record else []
-        for short in fixed:
-            if not re.search(rf"RE-TEST\s+{short}[0-9a-f]*:\s*PASS\b", qa):
+        for k, short in enumerate(fixed):
+            passes = lambda s: re.search(rf"RE-TEST\s+{s}[0-9a-f]*:\s*PASS\b", qa)
+            # PS19: a re-test that really failed is superseded by a later fix commit of this record that passed
+            superseded = (re.search(rf"(?m)^[ \t*#>-]*SUPERSEDED\s+{short}[0-9a-f]*:", qa)
+                          and re.search(rf"RE-TEST\s+{short}[0-9a-f]*:\s*FAIL\b", qa)
+                          and any(passes(later) for later in list(fixed)[k + 1:]))
+            if not passes(short) and not superseded:
                 where = "its ## QA section" if record else f"qa-{piece}.md"
                 out.append(f"FIX in {n} but {where} has no RE-TEST {short}: PASS")
         answers = quote_norm(staged_text(r, f"{folder}answers.md") + "\n" + parts.get("Owner words", ""))
