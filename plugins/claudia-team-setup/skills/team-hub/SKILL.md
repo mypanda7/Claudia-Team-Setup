@@ -94,8 +94,8 @@ nothing (P202).
 Without it, a wait that has not yet reached the hub retries for up to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself asks
 through the hub; a sub-agent returns its question to the session that ran it (P202). Never print or paste the hub key
 (P202).
-The hub also writes a devices file (remembered browsers: secret, made, last used, and the password generation; 0600), and a
-link remembers the browser (P241). It remembers any number of them and removes one that has been idle 15 minutes, with no open
+The hub keeps the remembered browsers (secret, made, last used, and the password generation) in its database; a devices file
+(0600) beside it is used only in a run with no usable database. A link remembers the browser (P241). It remembers any number of them and removes one that has been idle 15 minutes, with no open
 page speaking to the hub; a stopped hub or a sleeping PC counts as idle too (row 650).
 The password is kept in `<state-dir>/<first 16 hex>-password.json`: a salted PBKDF2 hash, 0600, never the password itself (row
 650).

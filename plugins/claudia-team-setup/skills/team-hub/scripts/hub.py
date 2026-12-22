@@ -4,9 +4,10 @@
 Python 3.9+, standard library only, plus the secret shapes of the plugin's own team-workflow/scripts/gateway.py (P202)
 (loaded by `ask`, `note` and `reply` only). One hub per project, bound to 127.0.0.1 and guarded by a random key (P202).
 The rows come from <project>/.handoff/team-sessions.json; the status comes from `claude agents --json`.
-The hub writes only attached files (below), its own task list, its own state file (port and key) in its state folder (default
-~/.claude/team-hub), a devices file beside it (remembered browsers: secret, made, last used; 0600; a link remembers the browser
-until it has been idle 15 minutes (row 650), and a remembered browser signs in by itself) (P241) and, on a card move, one appended marker in the Stage cell of the project's task board; a session's card note or
+The hub writes only attached files (below), its own state file (port and key) in its state folder (default
+~/.claude/team-hub) and, in its database there (row 617), its own task list and the remembered browsers (secret, made, last
+used; a link remembers the browser until it has been idle 15 minutes (row 650), and a remembered browser signs in by itself)
+(P241); a task list file and a devices file (0600) beside it are used only in a run with no usable database; and, on a card move, one appended marker in the Stage cell of the project's task board; a session's card note or
 question, the owner's answer to a card's question and the owner's comment-box reply, go to card-updates.md beside that board (display only; nothing acts on it).
 A new key on every start, so a hub that has just started opens a window itself (default state folder only, not when
 `open` started it). Automatic opens: one a minute, 3 per run and 3 an hour across runs, never in an SSH or cloud session.
