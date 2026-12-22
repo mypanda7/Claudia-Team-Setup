@@ -4,8 +4,7 @@ import { Chip, RetryButton, Sheet, toast } from '../components/ui';
 import { ApiError } from './api';
 import { useWide } from './Board';
 import { showCard } from './CardPanel';
-import { HELD } from './Confirm';
-import { CopyCommand } from './CopyCommand';
+import { HELD, UnlockForm } from './Confirm';
 import { STAGES, byNext, matches, originName, postHref, stageName, type Lead, type Stage } from './leads';
 import { downWords, hubPost, hubSigned, isRestarted } from './link';
 import { closePreview } from './Preview';
@@ -43,10 +42,12 @@ function useLeads() {
   }, []);
   useEffect(() => {
     const seen = () => void (document.visibilityState === 'visible' && load());
+    const unlocked = () => void load();
     void load();
     const timer = setInterval(seen, 5000);
     document.addEventListener('visibilitychange', seen);
-    return () => (clearInterval(timer), document.removeEventListener('visibilitychange', seen));
+    addEventListener('pc-hub-unlocked', unlocked);
+    return () => (clearInterval(timer), document.removeEventListener('visibilitychange', seen), removeEventListener('pc-hub-unlocked', unlocked));
   }, [load]);
   const change = async (op: { op: 'move'; id: string; to: Stage } | { op: 'note'; id: string; text: string } | { op: 'delete'; id: string }) => {
     changes.current++;
@@ -115,10 +116,7 @@ export function Sales() {
 
   if (locked) {
     return (
-      <>
-        <p>Claudia opens from your session so only you can use it.</p>
-        <CopyCommand />
-      </>
+      <UnlockForm bare onClose={() => undefined} unlocked="Unlocked." intro="Enter your PIN to open the leads" />
     );
   }
   const banner = down && (

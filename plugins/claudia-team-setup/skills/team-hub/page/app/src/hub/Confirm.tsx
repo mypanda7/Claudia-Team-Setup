@@ -26,7 +26,7 @@ const REFUSED = { wrong: "That's not the PIN.", wait: "Can't check it yet. Try a
 const variant = (wide: boolean) => (wide ? 'side' : 'bottom');
 const focus = (id: string) => document.getElementById(id)?.focus();
 
-function UnlockForm({ onClose, unlocked }: { onClose: () => void; unlocked: string }) {
+export function UnlockForm({ onClose, unlocked, bare, intro }: { onClose: () => void; unlocked: string; bare?: boolean; intro?: string }) {
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +46,7 @@ function UnlockForm({ onClose, unlocked }: { onClose: () => void; unlocked: stri
     toast(unlocked);
     dispatchEvent(new Event('pc-hub-unlocked'));
   };
-  const notNow = <button type="button" className="btn ghost block" onClick={onClose}>Not now</button>;
+  const notNow = bare ? null : <button type="button" className="btn ghost block" onClick={onClose}>Not now</button>;
   if (none)
     return (
       <>
@@ -57,7 +57,7 @@ function UnlockForm({ onClose, unlocked }: { onClose: () => void; unlocked: stri
     );
   return (
     <>
-      <p>Enter your PIN to approve from this browser</p>
+      <p>{intro ?? 'Enter your PIN to approve from this browser'}</p>
       <form onSubmit={(e) => void send(e)}>
         <PasswordField id="hub-unlock" label="PIN" pin={PIN} value={pw} onChange={setPw} isNew={false} error={error} />
         <button type="submit" className="btn block" disabled={busy} aria-busy={busy}>Unlock</button>
