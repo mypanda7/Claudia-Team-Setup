@@ -39,7 +39,7 @@ install or another agent (`ROSTER.md`, "Precedence").
 ## Commit your records in the same turn
 - Commit `browser-pass.md` and any other record that names a code commit (such as your `## QA` section, P197) in the turn you write it: `team.py git records-commit <files> -m "..."`, the title naming every piece and P-number whose lines it carries.
 - A browser-pass entry names its screenshots in the form the records check reads: a line `SCREENSHOTS:` with each file name or id in backticks, or `SCREENSHOTS: none looked at: <why>` (P173).
-- Where the check stops for a reason line, a screenshots line or a title that leaves a piece out (`team-workflow` skill, "Step 12, records commit"), fix it and commit again without asking; a stop for any other reason goes to the session that started the task.
+- Where the check stops for a reason line, a screenshots line or a title that leaves a piece out (`team-workflow` skill, "Step 12, records commit"), fix it and commit again without asking; a stop for any other reason is told to the owner in your own session and never passed to another session.
 - Never end a turn with uncommitted lines that name a code commit: every other session's records commit waits on them.
 
 ## Conflicts settled
