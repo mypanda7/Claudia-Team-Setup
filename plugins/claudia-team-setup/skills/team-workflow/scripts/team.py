@@ -869,6 +869,14 @@ def onefile_selftest() -> None:
             f'FIX: B1.\nRED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
         stops(write(fix, brief=f"RE-TEST {sha}: PASS\n"), "has no RE-TEST")
         assert not write(fix, qa=f"RE-TEST {sha}: PASS\n"), ("P197: re-test in ## QA", commit_problems(r))
+        # PS10: a FIX line is checked against the commit of its own entry (the nearest COMMIT: line above it), so a
+        # first build that failed QA on purpose does not need a passing RE-TEST when a later fix entry passed
+        fixb = "1a2b3c4"
+        entry2 = f'\n### Fix entry\nCOMMIT: {fixb}\nMODEL: x (Developer session)\nFIX: B1.\nRED WITHOUT FIX: {fixb}: "AssertionError: 1 != 2"\n'
+        assert not [x for x in write(good + entry2, qa=f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x], ("PS10: own commit passed", commit_problems(r))
+        stops(write(good + entry2, qa=f"RE-TEST {sha}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
+        stops(write(fix + entry2, qa=f"RE-TEST {fixb}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+        stops(write(good + "FIX: B1.\n", qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
         # P200: a repeat attempt says so on its MODEL line, and from attempt 3 it ran higher than the failed one
         def ran(model: str, more: str = "") -> list:
             return write(good.replace("x (Developer session)", model) + more)
@@ -1897,15 +1905,23 @@ def record_problems(r: Path, names: list) -> list:
         for mid in re.findall(r"\bM\d{3,}\b", field(text, "MEMORY")):
             if f'"id": "{mid}"' not in memory:
                 out.append(f"MEMORY {mid} not in the committed memory file ({n}); stage .handoff/memory/agent-memory.jsonl")
-        sha = re.search(r"\b[0-9a-f]{7,40}\b", field(text, "COMMIT"))
+        # PS10: each FIX line is checked against the commit of its own entry: the nearest COMMIT: line above it (the first when none)
+        commits = [(c.start(), re.search(r"\b[0-9a-f]{7,40}\b", c.group(1))) for c in re.finditer(r"(?m)^COMMIT:\s*(.*)$", text)]
+        fixed = {}  # 7-char commit id -> True, one per commit a FIX line belongs to
+        for f in re.finditer(r"(?m)^FIX\b", text):
+            above = [s for p, s in commits if p < f.start()]
+            own = above[-1] if above else (commits[0][1] if commits else None)
+            if own:
+                fixed[own.group(0)[:7]] = True
         qa = parts["QA"] if record else staged_text(r, f"{folder}qa-{piece}.md")
         old = run_git(r, "show", f"HEAD:{n}", check=False)
         old_qa = sections(old)["QA"] if record else run_git(r, "show", f"HEAD:{folder}qa-{piece}.md", check=False)
         out += attempt_problems(text, sections(old)["Result"] if record else old, qa, old_qa, n, not record)
         out += retest_problems(qa, old_qa, n) if record else []
-        if re.search(r"(?m)^FIX\b", text) and sha and not re.search(rf"RE-TEST\s+{sha.group(0)[:7]}[0-9a-f]*:\s*PASS\b", qa):
-            where = "its ## QA section" if record else f"qa-{piece}.md"
-            out.append(f"FIX in {n} but {where} has no RE-TEST {sha.group(0)[:7]}: PASS")
+        for short in fixed:
+            if not re.search(rf"RE-TEST\s+{short}[0-9a-f]*:\s*PASS\b", qa):
+                where = "its ## QA section" if record else f"qa-{piece}.md"
+                out.append(f"FIX in {n} but {where} has no RE-TEST {short}: PASS")
         answers = quote_norm(staged_text(r, f"{folder}answers.md") + "\n" + parts.get("Owner words", ""))
         owner = field(text, "OWNER ANSWERS") or field(text, "OWNER")
         for q in owner_quotes(owner):
