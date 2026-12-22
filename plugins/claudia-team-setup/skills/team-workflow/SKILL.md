@@ -857,20 +857,21 @@ These apply once Team Hub's session hooks are installed (P205).
   means a secret shape was found in the text: take it out of the text and ask again (P214). While the hub is up and
   proven, the answered gate denies a team session's box or dialog question unless it starts `Claudia cannot:`; a
   session marks one so only when a Claudia answer would not count (P205), when a click on a box button is what lets it
-  start sessions, or when `hub.py ask` is refused, cannot be run or exits 1 for a reason other than "too many
+  start sessions, when the owner asked in his own words for it to be asked in the session (PS12), or when `hub.py ask` is refused, cannot be run or exits 1 for a reason other than "too many
   questions" (P274). Each session still asks only its own questions and
   never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
   first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
   A question whose answer would count for permission mode, settings, CLAUDE.md, installing or updating a plugin, hook or
   program, turning off a security protection, a `RULE:` or `RESET:` or a permission prompt stays in its own session,
-  marked `Claudia cannot:`, since a Team Hub answer never counts for those (P205, P214, P274).
+  marked `Claudia cannot:`, since a Team Hub answer never counts for those (P205, P214, P274). A question the owner asked
+  in his own words to be asked in the session starts `Claudia cannot:` too (PS12).
 - All questions through Claudia. The owner (2026-12-18, P271): "All sessions now should send their questions via
   claudia. One question at a time per session and multiple sessions can send at the same time. Whenever a session
   has an open question that session should check the chatbox if there is an open question in the chatbox, and send
   the oldest question to the chatbox." And (2026-12-18, P271): "moving forward all questions go to claudia". Plain
   rule text, not their words: a session keeps each held question word for
   word in its checkpoint, oldest first, and a question waiting in its own window or box while the hub is up is held
-  too and moves to Claudia; a new question joins the end while an older one is held, and a sent one leaves the list
+  too and moves to Claudia, except one the owner asked in his own words to be asked there (PS12); a new question joins the end while an older one is held, and a sent one leaves the list
   (P271). At each idle check, and when an answer arrives, it runs `hub.py ask` with the oldest
   held question's text: exit 0, that question is in Claudia (sent now, or already there) or answered; exit 3, another
   of its own is still open, so keep holding; exit 1 "too many questions", try again at the next check, never the
@@ -878,7 +879,8 @@ These apply once Team Hub's session hooks are installed (P205).
   The owner said: "All questions should now go through claudia, unless I specifically ask claude to ask me in claude." (owner, 2026-12-22, PS12)
   Plain rule text, not his words: a question is put in the session's own window (box or dialog) only when the owner
   specifically asks, in his own words, for it to be asked there; otherwise every owner question goes through `hub.py ask`
-  while the hub is up, and the exceptions named above stay as they are (P205, P214, P274).
+  while the hub is up, and the exceptions named above stay as they are (P205, P214, P274). Such a question starts
+  `Claudia cannot:`, the existing mark the answered gate lets through; no other mark is used for it (PS12).
 - Working mark: Team Hub marks a busy session on the card of its newest card note, so a session that starts a card, or
   switches to another, posts a card note on it before it begins the work, with `hub.py note <row>` (the card's board row
   number) and one line saying what it starts or switches to (P215). Without a note its mark stays on the last card it
