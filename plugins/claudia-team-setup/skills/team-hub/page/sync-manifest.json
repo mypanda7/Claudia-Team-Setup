@@ -1,11 +1,11 @@
 {
- "sourceCommit": "1db7d7e0e4efa11fac55b0acb6eeb9251b269cc5",
- "pluginVersion": "0.11.618",
+ "sourceCommit": "8a634c099f14550ee1e44345b077f3fbaaaccce1",
+ "pluginVersion": "0.11.619",
  "watched": {
   "app/src/features/chat/nudity.ts": "4a6803203ef55da09770e1f3e16c845ac92961030f205f0d3c6f17cbbfe22a56",
   "app/src/features/chat/videoShrink.ts": "3a0f952905b877a418659ab1ecc962c49ec521ee04ed6db78711092dd3e1abb9",
   "app/package.json": "0e82aee4548d1623c76d0522b1ff0385206f9953863fa684f3c4d3afe68414e0",
-  "app/vite.config.ts": "32fceb7fc4b3e5361972e3a74194565a684182bbb8ef6b61c97594337773e4a5",
+  "app/vite.config.ts": "ea11e895c9e22b3fa9127e4c5ee43b0d823c2f761f8b38cd8743dcae3fb7c25f",
   "app/scripts/build-hub.mjs": "1dadb9e0c0fc41e54a809df18625b355591e1950cb28f1d31dac6274acb9a84c"
  },
  "files": {
@@ -18,8 +18,8 @@
    "clean": "38f415b104ed38b4ca3e9d4c0c5d7da37a36909455b7f417fb7aae54aba440bd"
   },
   "app/scripts/check-mobile.mjs": {
-   "source": "7b6703508a3aa9e91d4e9da906c123669eb7a37d650f3b7bb24d3abda4161b70",
-   "clean": "492fec77bc908599feb53cb9ef8088b40ba3f51afcfeb87ef84c963e71cebfa7"
+   "source": "a0acba63dada440c13d48d7b76d2465d469c19e1b989e0b5af1a91b4d00b13d8",
+   "clean": "6c5adf76569a03abfa8287c62caa41474bc362ffa05ceb27b414965a4eabf705"
   },
   "app/src/components/icons.tsx": {
    "source": "b0b485b8159f4da6175fd4edaccd898039355943d19f9309d187598c9d4bac5d",
@@ -408,8 +408,8 @@
    "clean": "f1a1db2ab01087bba7d8acb9cebc2f519bb8e6b30dc5527883fc28172f3c1f96"
   },
   "app/src/hub/session.ts": {
-   "source": "c5f899943e0aee310bc78dbb5de408fbb0337f5a61df1b42af3c719c08cec63a",
-   "clean": "eb4acd098b6b57f07b042ca5dc059fe93316651a9217dd53ffc258f61d33a5e4"
+   "source": "744168f08c845c59307aec502d0af5ca625baba232261a5379b2163b6cdd92ff",
+   "clean": "5b5092b12f7a09ca5c6928fdbc147fa051b6c761103c435d9ac3dd01fd85cb8d"
   },
   "app/src/hub/teams.ts": {
    "source": "2a34615381efaca81e300b0f9c16f2d6052f39fc09f07179a1da75901bc49f32",
@@ -493,8 +493,8 @@
    "stub": true
   },
   "app/src/lib/sessionContext.ts": {
-   "source": "103f47cb23439fb5ff46a07083ad5ed94859a21aed113f5e4e234a7a59c731aa",
-   "clean": "6d2c4ab9123059d6439844dbba378c33f066a6e0d22add59e2bb7edd88afc5f0"
+   "source": "2b619c5f6b5999fced5a007f266bfcb8483d88d28779ec74a50ded5129d8e50d",
+   "clean": "360243bd4c4dfbd47abb50a6d4c383991b3475a949d4a7e94753e0ad3380ac87"
   },
   "app/src/lib/sound.ts": {
    "source": "f6b09af40d9062be9d32759630d4ff40a10295a393b271381d40ad011f4b7e90",

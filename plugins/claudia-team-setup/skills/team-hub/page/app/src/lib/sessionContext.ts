@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { ActingInfo, AgeBand, Me } from '@app/shared';
+import type { ActingInfo, AdsState, AgeBand, Me } from '@app/shared';
 
 export interface EntryRequest {
   title: string;
@@ -30,6 +30,7 @@ export interface SessionValue {
   me: Me | null;
   acting: ActingInfo | null;
   ageBand: AgeBand | null;
+  ads: AdsState | null;
   accepted: boolean;
   setAccepted: (v: boolean) => void;
   loading: boolean;

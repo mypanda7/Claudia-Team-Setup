@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const dir = resolve(fileURLToPath(new URL('..', import.meta.url)), process.argv[2] ?? 'dist-mobile', 'assets') + sep;
 const files = readdirSync(dir).filter((f) => f.endsWith('.js'));
-const marks = ['/api/acting/stop', '/api/admin/two-step', 'pc-acting', 'Acting as', 'View as [name]', 'Decide for the room'];
+const marks = ['/api/acting/stop', '/api/admin/two-step', 'pc-acting', 'Acting as', 'View as [name]', 'Decide for the room', 'bicea.org', 'acscdn.com', 'aclib'];
 if (/^[0-9a-f]{16}-ui$/.test(basename(resolve(dir, '..')))) marks.push('/api/auth/', '/api/acting', 'EntryFlow');
 const found = marks.filter((m) => files.some((f) => readFileSync(join(dir, f), 'utf8').includes(m)));
 if (!files.length || found.length) {

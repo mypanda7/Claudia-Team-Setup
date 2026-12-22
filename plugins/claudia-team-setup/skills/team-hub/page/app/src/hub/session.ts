@@ -9,6 +9,7 @@ export const session: SessionValue = {
   },
   acting: null,
   ageBand: 'adult',
+  ads: null,
   accepted: true,
   setAccepted: () => undefined,
   loading: false,
