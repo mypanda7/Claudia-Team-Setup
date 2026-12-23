@@ -9569,6 +9569,60 @@ def release_detail(project, rel, now):
     return d
 
 
+def pin_audit_selftest():
+    """(row 679, audit T1 T2 T7 T8) A PIN change with no database is refused and leaves no block; a release over the commit ceiling runs no
+    per-commit git and shows a fixed word; a clock set back is not a recent try; a PIN file that cannot be written tells nobody the PIN changed.
+    Fakes only: made-up words, throwaway folders."""
+    saved = UNLOCK["marks"], UNLOCK["block"]
+    UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
+    try:
+        with tempfile.TemporaryDirectory() as base:
+            pj, sd = os.path.join(base, "acmeproj"), os.path.join(base, "state")
+            os.makedirs(pj)
+            os.makedirs(sd)
+            link = {"p1": {"via": "link", "revoked": False, "closed": False}}
+            fake_devs = type("D", (), {"gen": None, "adopt": lambda self, g: None})()
+            # T1 no database: the change is refused, the old PIN stays, no block is set
+            pfile = os.path.join(base, "pin.json")
+            cs = ChatStore(time.monotonic, project=pj)
+            cs.pairs, cs.devices, cs.pw_path = dict(link), fake_devs, pfile
+            assert cs.set_password("4321", "p1") == ("store", None), "T1 a PIN was set with no database"
+            assert not os.path.exists(pfile) and UNLOCK["block"] == 0.0, "T1 a block or a file after a refused change"
+            # T8 a PIN file that cannot be written: refused, and nobody is told the PIN changed
+            db = Db(db_file(sd, pj))
+            try:
+                cs = ChatStore(time.monotonic, project=pj)
+                cs.db, cs.pairs, cs.devices = db, dict(link), fake_devs
+                cs.pw_path = os.path.join(base, "isadir")
+                os.makedirs(cs.pw_path)
+                assert cs.set_password("4321", "p1") == ("store", None), "T8 an unwritable PIN file was taken"
+                assert not any("PIN was changed" in m["text"] for m in cs.convs.get("devops", [])), "T8 a false PIN changed notice"
+                # T7 a last try in the future (clock set back) is no last try
+                t = 1000.0
+                push_doc_put(db, "pin", {"last": t + 5000, "wrong": 9})
+                assert pin_state(db, t) == (None, 0) and pin_try_gate(db, t) == (True, 0), "T7 a future try held the gate shut"
+            finally:
+                db.close()
+        # T2 over the ceiling: no git at all, a fixed word
+        calls, pubs = [], []
+        was = {n: globals()[n] for n in ("run_git", "git_exe", "_release_dir", "public_repo_check")}
+        DETAIL_CACHE.clear()
+        try:
+            globals().update(run_git=lambda *a, **k: (calls.append(a[2][0]), (1, b""))[1], git_exe=lambda p: "git", _release_dir=lambda p, n: "d",
+                             public_repo_check=lambda p, d, c: (pubs.append(1), (True, "ok"))[1])
+            many = ["%040x" % i for i in range(RELEASE_MAX_COMMITS + 1)]
+            rel = {"v": 2, "at": "x", "_digest": "dbig", "repos": [{"name": "team", "tip": many[-1], "commits": many, "cards": ["1"]}]}
+            v = release_view("pj", rel)["repos"][0]
+            assert not calls and v["word"] == "too_many" and v["commits"] == [] and v["count"] == len(many), "T2 git ran for a big release: %s" % (calls,)
+            d = release_detail("pj", rel, 1.0)
+            assert not calls and not pubs and d["public"] == {"commits": len(many), "check": "too_many"}, "T2 the detail checked a big release"
+        finally:
+            globals().update(was)
+            DETAIL_CACHE.clear()
+    finally:
+        UNLOCK["marks"], UNLOCK["block"] = saved
+
+
 def push_route_selftest():
     """(row 679 P8) The press route with fakes only: the runner raises unless a case sets its own, release and board are stand-ins, throwaway
     folders, a made-up PIN, put back at the end."""
@@ -9911,6 +9965,7 @@ def selftest():
         push_run_selftest()
         pin_throttle_selftest()
         pin_check_selftest()
+        pin_audit_selftest()
         push_route_selftest()
         push_view_selftest()
         assert not unasked, "a window would have opened"
