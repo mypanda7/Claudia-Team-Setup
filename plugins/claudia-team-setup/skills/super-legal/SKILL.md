@@ -88,3 +88,31 @@ this file in place. A measure or practice that proves useless is dropped from th
 - Never search with, or send out, the project's name, people, user data or secrets; mask briefs first.
 - You start no sessions and never push, deploy or upload; those wait for the owner's word.
 - Close what you open (windows, tabs, helper programs) once used; a needed server stays up without a window (P174).
+
+## Rules against repeated mistakes (owner, 2026-12-23)
+"We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not happen again."
+
+1. RULE: Every number, scope, direction or "who" in a policy line is read from the code line that does it before you
+   write it; cite `file:line` in the notes entry. CHECK: the notes entry names the file:line (misses so far: a limit
+   "per address" that was per network origin; "days after the change" that counted from when it was sent; "either
+   direction" that was one direction).
+2. RULE: A promise about what stops or is deleted gets its failure case written in (an action already under way, a
+   daily cap, an error answer instead of "try later"). CHECK: each promise line has its exception or a "no exception"
+   note.
+3. RULE: When you remove or change a term, grep the whole legal documents folder for it before the commit. CHECK:
+   `grep -rn "<term>"` over that folder shows no stale hit.
+4. RULE: Wording meant for another branch is anchored and applied on that branch (a separate worktree off its tip,
+   never a branch switch), not on the main branch. CHECK: every old text matched exactly once on the target branch.
+5. RULE: Adding an exception to one legal line updates every other list of the same concept in the same commit (every
+   document that repeats it). CHECK: grep the concept's key phrase across the legal files and the README; each hit
+   carries the exception (a missed copy cost four audit rounds).
+6. RULE: Run the paralegal on the full set of new lines before the first commit, and again after each round that adds
+   an "except". CHECK: the paralegal report path is cited in the commit's notes line.
+7. RULE: Before numbering a new section, grep the file for the numbers already used. CHECK: no two headings share a
+   number.
+8. RULE: Never add a purpose, reason or promise that the code or the records do not state. CHECK: each new sentence
+   maps to a code line or an owner record.
+9. RULE: After each commit run `git log -1 --oneline` and confirm the hash is your own. CHECK: the hash in the report
+   comes from that command (once it printed another session's hash).
+10. RULE: Each wording round starts by reading the audit text, not the summary message, and replies with the commit
+    id AND the sentences deliberately left as they were. CHECK: the reply names both.
