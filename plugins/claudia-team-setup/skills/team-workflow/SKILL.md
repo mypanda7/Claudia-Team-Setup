@@ -1426,6 +1426,30 @@ Sessions stay on Claude, and every result is reviewed here before it is used; on
 review is redone here. Code for auth, permissions, money or migrations is still written and
 checked here: an outside draft of it is never used as it is.
 
+### Claude cycle (FreeLLM down or no allowance)
+- The owner asked, typed in AI Project Manager: "If FreeLLM is unavailable do we still have the executor judge setup using claude?" and "Can we also create multiple executor and judges to replicate how it is done via freellm?" (owner, 2026-12-23). The rest of this section is the answer (PS41).
+- Switch: run `gateway.py ... health` once per task, before the split. Only when it fails, answers `down`, or the
+  allowance is spent, the work goes through this cycle. While FreeLLM answers, this cycle is never used (PS41).
+- Never in the cycle, so it stays with the main Claude: auth, permissions, payments, database changes, secrets, personal
+  data and everything on the "Not delegable" list above (PS41).
+- Split: the same small briefed pieces as for `gateway.py cycle`, one brief file per piece, independent, masked as today
+  (PS41).
+- Executors: read-only text sub-agents, one per piece, run at once; each returns its answer as text and the main session
+  writes the file. Never the `executor` agent, which commits (PS41). Model: Haiku 5.5 (`claude-haiku-5-5`) (PS41).
+- Cap: 8 executors at once, the rest wait for the next batch. The owner added RAM: "I have added RAM we can use more RAM."
+  (owner, typed in AI Project Manager, 2026-12-23). 8 is a starting value to raise or lower on what is seen, and it caps
+  this cycle's batch only; the rule of no cap on helpers (P225) is unchanged (PS41).
+- Judges: 2 per piece after the executor, both Haiku 5.5. Judge A checks the answer against the brief and the rules (DONE
+  WHEN, DO NOT); judge B checks it against the real files or the diff. Each returns `VERDICT: pass|fail` and numbered
+  problems (PS41).
+- Verdict: both pass = approved. A split (one pass, one fail) goes to judge 3, Sonnet 5.6 (`claude-sonnet-5-6`), who has
+  the final say, as in the gateway cycle (P86). A failed piece goes back to its executor with the problems, at most 3
+  rounds; then the main Claude does the piece and records it (PS41).
+- Output: one combined file per cycle with each piece's answer, verdicts and rounds. Its header carries the cost line:
+  the model per role and the calls (pieces x (1 executor + 2 judges) x rounds; 4 pieces in 1 round = 12 Haiku calls, 8
+  pieces = 24, no Sonnet unless a split). The main Claude checks the combined file once, as for the gateway cycle (PS41).
+- Record line: `GATEWAY: none: FreeLLM down, Claude cycle <n> pieces, <j> judges, pass/fail` (PS41).
+
 ## Setup changes (opt-in: straight to the team repo's main)
 A setup change is an owner instruction about how the team itself is set up or works: session
 names, which sessions start, how sessions talk to each other, rules every session follows. Product
