@@ -379,8 +379,8 @@ def norm(p):
 
 def canon(p):
     """(P267) The one spelling of a project folder: its real path (junctions, links, substituted drives), then norm. The state file
-    name, the start lock, the port and the health proof go through it, so every spelling of one folder reaches one hub. A path
-    that does not exist stays as given."""
+    name, the start lock, the port and the health proof go through it, so every spelling of one folder reaches one hub. The
+    missing part of a path that does not exist stays as given; its existing parent is resolved."""
     try:
         return norm(os.path.realpath(p))
     except (OSError, ValueError):
@@ -7981,7 +7981,7 @@ def make_link(real, link):
 def canon_selftest(tmp):
     """(P267) Every spelling of one folder reaches one hub: the state file name, the start lock and the proof; the fallback; the three
     reasons a client says; the one retry; the hub's own log line for a session it turns away. No real hub, no port 80."""
-    base = os.path.join(tmp, "canon")
+    base = os.path.realpath(os.path.join(tmp, "canon"))  # `real` below is a real path: the temp folder may be an 8.3 short name or a link
     real, link, elsewhere = (os.path.join(base, n) for n in ("real", "link", "elsewhere"))
     os.makedirs(os.path.join(real, ".handoff"))
     os.makedirs(elsewhere)
