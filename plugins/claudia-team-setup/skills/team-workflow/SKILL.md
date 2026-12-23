@@ -588,7 +588,9 @@ disagrees with this list, the list wins (PS54).
    verdict names it on its own line, as `QA: PASS <commit>`, `RE-TEST <commit>: PASS` or `VERDICT: PASS <commit>` (the first id of the
    first sentence), or, with none there, by a heading that names one commit (PS57). A `PASS` with no `QA:` opening the text under a QA
    heading counts for that heading's one commit, and a passing `RE-TEST` line under a `QA: FAIL` does not count (PS57). A record whose
-   latest QA or audit verdict for the commit is `FAIL` counts for nothing, a `FAIL` that names no commit included (PS57). The owner
+   latest QA or audit verdict for the commit is `FAIL` counts for nothing, a `FAIL` that names no commit included (PS57). A later
+   `QA: FAIL` in QA text or `VERDICT: FAIL` in audit text with words before it on its line, not in quotes or backticks, cancels every
+   earlier `PASS` of its kind in that record, whatever commit it names (PS57). The owner
    says ship anyway with `--ship-anyway "<the owner's words>"`, which prints the words and skips this check only (PS57).
 4. QA and audit judge one fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).
 5. Privacy, consent, deletion and access faults always fail; fix-round code is checked too (owner, 2026-12-24, PS54).
