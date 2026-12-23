@@ -32,7 +32,7 @@ export function Dashboard({ label, back, tiles, extra }: { label: string; back: 
   );
 }
 
-export function Tiles({ tiles }: { tiles: Tile[] }) {
+function Tiles({ tiles }: { tiles: Tile[] }) {
   return (
     <>
       <div className="pc-dash">

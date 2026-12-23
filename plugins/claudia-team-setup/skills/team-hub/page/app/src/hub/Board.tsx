@@ -1,5 +1,5 @@
 import { flagOf } from './flags';
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ExpandIcon, GearIcon } from '../components/icons';
 import { archivedOf, loadKeep } from './archive';
@@ -160,6 +160,14 @@ export function FlagTag({ flag }: { flag?: { kind: string; label: string } }) {
   return flag ? <span className="pc-flag" data-flag={flag.kind}>{flag.label}</span> : null;
 }
 export const FlagPill = ({ row }: { row: Row }) => <FlagTag flag={flagOf(row)} />;
+const DashLink = () => <a className="icon-btn" href="#tech-dashboard" aria-label="Dashboard"><GearIcon /></a>;
+export const NoBoard = ({ banner }: { banner?: ReactNode }) => (
+  <>
+    {banner}
+    <p>No task board found</p>
+    <p className="note">{"Claudia reads your project's task board. When it has one, its tasks show up here."}</p>
+  </>
+);
 export function Asking({ row, go }: { row: Row; go: () => void }) {
   const ask = row.col === 'done' ? null : row.asking;
   if (!ask) return null;
@@ -344,15 +352,7 @@ export function Board() {
     </div>
   );
   if (!doc) return banner || <p className="note" role="status">Loading the board…</p>;
-  if (doc.state === 'none') {
-    return (
-      <>
-        {banner}
-        <p>No task board found</p>
-        <p className="note">{"Claudia reads your project's task board. When it has one, its tasks show up here."}</p>
-      </>
-    );
-  }
+  if (doc.state === 'none') return <NoBoard banner={banner} />;
 
   const cards = withIds(doc.rows);
   const find = q.trim().toLowerCase();
@@ -387,7 +387,12 @@ export function Board() {
   return (
     <>
       {banner}
-      {doc.rows.length === 0 ? <p>No open tasks. Nice.</p> : (
+      {doc.rows.length === 0 ? (
+        <>
+          <p>No open tasks. Nice.</p>
+          <div className="pc-board-bar"><DashLink /></div>
+        </>
+      ) : (
         <>
           {unfinished.length === 0 ? <p>No open tasks. Nice.</p> : (
             <p className="note">{`${unfinished.length} open, ${heldCount} held. From your project's task board. Moving a card only updates the board. No session is told.`}</p>
@@ -401,7 +406,7 @@ export function Board() {
             <Choose label="Show" entries={entries} value={filter ?? ''} onPick={(v) => setFilter((v || undefined) as Choice | undefined)} />
             {group && <Chip pressed onToggle={() => toggleGroup(group)}>{`Group: ${group}`}</Chip>}
             <Filter rules={rules} set={setRules} options={options} />
-            <a className="icon-btn" href="#tech-dashboard" aria-label="Dashboard"><GearIcon /></a>
+            <DashLink />
           </div>
           <div className="pc-board-picker">
             {COLUMNS.map(([id, name]) => {

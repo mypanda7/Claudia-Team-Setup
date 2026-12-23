@@ -8,13 +8,14 @@ import { assign } from './Home';
 import { isPriority } from './filters';
 import { isRestarted } from './link';
 import { openLines } from './marks';
+import { keepOpener } from './opener';
 import { closePreview } from './Preview';
 
 let openId: string | undefined;
 let opener: HTMLElement | null = null;
 const listeners = new Set<() => void>();
 export function showCard(id: string | undefined) {
-  if (id && !openId && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) opener = document.activeElement;
+  if (id) opener = keepOpener(opener, document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null, !!document.querySelector('.pc-card-side')?.contains(document.activeElement));
   openId = id;
   if (id) closePreview();
   listeners.forEach((f) => f());

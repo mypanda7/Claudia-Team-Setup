@@ -105,6 +105,7 @@ app/src/hub/links.tsx
 app/src/hub/main.tsx
 app/src/hub/marks.ts
 app/src/hub/notices.ts
+app/src/hub/opener.ts
 app/src/hub/pages.ts
 app/src/hub/picture.ts
 app/src/hub/rooms.ts
