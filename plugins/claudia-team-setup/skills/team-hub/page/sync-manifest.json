@@ -1,5 +1,5 @@
 {
- "sourceCommit": "e3c56b165bfbf89f2ee942e02db0cc1feabca925",
+ "sourceCommit": "78dfdc3af920ab32a9a3dbdd6f79ada570e781ba",
  "pluginVersion": "0.11.666",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
@@ -441,8 +441,8 @@
    "clean": "1db3c110e45980d01c5297fea7d6f1d796c37a3e065c5540ca80e570871c8d47"
   },
   "app/src/hub/marks.ts": {
-   "source": "6fb20d09a7a3d62987789e68d807722cd9ade7fd6daf0e9b67294ae99ee1c92d",
-   "clean": "7c26e26896522b73a07d3194af8b3edb808b5d749d520001d3b991c482cbf67b"
+   "source": "56da9486d8948653724dbf679a11bbb1d60da9bee90c1d840213a61247bda2ab",
+   "clean": "e41765891643756365f1433334d7ce8430417f6cf0f2c26b92590473b8843571"
   },
   "app/src/hub/notices.ts": {
    "source": "e0935a0bfa3c124188ab23fa8c48ccff9fc963896c515d090c6fc9aea1331641",

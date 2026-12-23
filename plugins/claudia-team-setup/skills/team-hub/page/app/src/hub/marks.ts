@@ -39,7 +39,7 @@ export function openLines(row: Timed, f: Fmt = local): string[] {
   if (m.started) all.push([m.started, `${m.startedBy?.length ? `${m.startedBy.join(', ')} started` : 'Started'} ${f(m.started)}`]);
   const pauses = m.pauses ?? (m.paused ? [{ ...m.paused, resumed: m.resumed }] : []);
   for (const p of pauses) {
-    all.push([p.at ?? m.started ?? m.created ?? '', `${pausedAt(p.at, f)}${waitingFor(p.who) && ` (${waitingFor(p.who)})`}`]);
+    all.push([p.at ?? p.resumed ?? m.started ?? m.created ?? '', `${pausedAt(p.at, f)}${waitingFor(p.who) && ` (${waitingFor(p.who)})`}`]);
     if (p.resumed) all.push([p.resumed, `Resumed ${f(p.resumed)}`]);
   }
   if (m.done) all.push([m.done, `Done ${f(m.done)}`]);
