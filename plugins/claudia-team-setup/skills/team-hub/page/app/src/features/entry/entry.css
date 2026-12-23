@@ -95,7 +95,9 @@ fieldset.field { border: 0; }
 .pc-rail a { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 8px; border-radius: 12px; text-decoration: none; font-weight: 500; }
 .pc-rail a[aria-current="page"] { border: 1px solid transparent; }
 .pc-rail .pc-mine-row { min-height: 44px; }
-.pc-rail .pc-rail-more { width: 100%; min-height: 44px; margin: 6px 0; }
+.pc-rail .pc-rail-more { width: 100%; padding: 8px; border: 0; background: none; color: inherit; font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
+.pc-rail-more-n { width: 40px; height: 40px; font-size: .8rem; font-weight: 600; color: var(--muted); text-shadow: none; }
+.pc-rail-more[aria-expanded="true"] .pc-rail-more-n svg { rotate: -90deg; }
 .pc-rail h2.pc-fold { padding-inline: 0; }
 .pc-fold button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 8px; border: 0; border-radius: 12px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .pc-fold button:active { opacity: .85; }

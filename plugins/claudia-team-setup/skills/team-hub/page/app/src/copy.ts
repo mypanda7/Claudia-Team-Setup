@@ -93,6 +93,7 @@ export const copy = {
       rooms: 'Chat Rooms',
       contacts: 'Contacts',
       showAll: 'Show all ([n])',
+      showAllRow: 'Show all',
       showLess: 'Show less',
     },
     notFound: 'This room could not be found.',
