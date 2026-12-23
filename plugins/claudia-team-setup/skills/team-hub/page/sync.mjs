@@ -380,6 +380,16 @@ function installHook(from) {
   console.log(`hook installed: ${hook}`);
 }
 
+// Commits this folder when the sync changed it, and says so in one line; a sync that changed nothing prints nothing.
+function commitPage(from, page) {
+  git(page, 'add', '-A', '--', '.');
+  if (!git(page, 'status', '--porcelain', '--', '.')) return;
+  // The last commit's author, never this machine's own identity: the repo may be public.
+  const [name, email] = git(page, 'log', '-1', '--format=%an%n%ae').split('\n');
+  git(page, '-c', `user.name=${name}`, '-c', `user.email=${email}`, 'commit', '-m', `Claudia page: update from source ${git(from, 'rev-parse', '--short', 'HEAD')}`, '--', '.');
+  console.log('page sync committed: a push candidate that carries the page needs a new audit and a new dry run');
+}
+
 // After a source commit: sync when it touched something used, then commit only this folder, locally.
 async function hookRun(options) {
   const { from, page } = options;
@@ -391,12 +401,7 @@ async function hookRun(options) {
   try {
     for (const k of Object.keys(process.env)) if (k.startsWith('GIT_')) delete process.env[k];
     await sync(options);
-    git(page, 'add', '-A', '--', '.');
-    if (git(page, 'status', '--porcelain', '--', '.')) {
-      // The last commit's author, never this machine's own identity: the repo may be public.
-      const [name, email] = git(page, 'log', '-1', '--format=%an%n%ae').split('\n');
-      git(page, '-c', `user.name=${name}`, '-c', `user.email=${email}`, 'commit', '-m', `Claudia page: update from source ${git(from, 'rev-parse', '--short', 'HEAD')}`, '--', '.');
-    }
+    commitPage(from, page);
     rmSync(failed, { force: true });
   } catch (error) {
     mkdirSync(dirname(failed), { recursive: true });
@@ -439,6 +444,28 @@ async function selftest(from) {
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
+
+  const home = mkdtempSync(join(tmpdir(), 'claudia-commit-'));
+  const printed = [];
+  const realLog = console.log;
+  try {
+    mkdirSync(join(home, 'page'));
+    writeFileSync(join(home, 'page/a.txt'), '1');
+    git(home, 'init', '-q');
+    git(home, 'add', '-A');
+    git(home, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'one');
+    console.log = (line) => printed.push(line);
+    commitPage(home, join(home, 'page')); // nothing changed: no commit, no line
+    writeFileSync(join(home, 'page/a.txt'), '2');
+    commitPage(home, join(home, 'page'));
+    commitPage(home, join(home, 'page')); // the change is committed now: no second line
+  } finally {
+    console.log = realLog;
+    const count = git(home, 'rev-list', '--count', 'HEAD');
+    rmSync(home, { recursive: true, force: true });
+    assert.equal(count, '2');
+  }
+  assert.deepEqual(printed, ['page sync committed: a push candidate that carries the page needs a new audit and a new dry run']);
 
   const dir = mkdtempSync(join(tmpdir(), 'claudia-selftest-'));
   try {

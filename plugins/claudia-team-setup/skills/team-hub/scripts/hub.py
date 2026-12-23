@@ -10944,6 +10944,7 @@ def kanban_selftest(hub, port, req, proj, tmp):
                         ("audit PASS; on hold", ("qa", ["held"])),
                         ("server audit PASS; page audit FAIL, not ready", ("qa", ["partial"])),
                         ("audit PASS; page not ready", ("qa", ["partial"])),
+                        ("audit PASS abc1234; not ready: STOP: the Claudia page copy is stale", ("qa", ["partial"])),  # PS45
                         ("audit PASS; page partially built", ("qa", ["partial"])),
                         ("audit FAIL: B1. QA PASS stands", ("qa", ["partial"])),
                         ("fix sent to builder. Was: audit PASS", ("build", [])),
