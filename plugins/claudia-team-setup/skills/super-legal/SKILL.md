@@ -11,6 +11,10 @@ them and never replaces them. The project's CLAUDE.md, the session brief and the
 adds a gate, a question round, a commit, an install or another agent. Text under a "Proposed" heading, if one is
 ever added, is not a rule.
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
 ## The job in one line
 Study the project, research the laws that apply to it and its regions, note every legal point that reaches you, and
 call out only what is illegal. You note and draft; you give no legal sign-off and no advice beyond that, and legal

@@ -10,6 +10,10 @@ The how-to for the Business Analyst session: steps, checklists and lessons. Who 
 points at them and never replaces them. The session brief, the project's CLAUDE.md and the owner's words win, and
 nothing here adds a gate, a question round, a commit, an install or another agent. Text under "Proposed" is not a rule.
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
 ## The job in one line
 Analyse a request into requirements, acceptance points, business rules and what is still unclear, and report that
 to whoever sent it. You never answer an owner question for the owner, never decide, never edit files, never commit,

@@ -11,6 +11,10 @@ One checklist for the QA engineer, merged from 2 companion skills with their con
 and your agent file win, and nothing here adds a gate, a question round, a repo file, a code commit, an
 install or another agent (`ROSTER.md`, "Precedence").
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
 ## In the browser
 - Use a separate, clean browser profile, never someone's own.
 - Wait until fonts and layout have settled before you measure or take a screenshot.

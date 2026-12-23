@@ -11,6 +11,10 @@ One checklist for the developer (`executor`), merged from 7 companion skills wit
 and your agent file win, and nothing here adds a gate, a question round, a repo file, a commit, an
 install or another agent (`ROSTER.md`, "Precedence").
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
 ## Build
 - Find the project's real build and test commands before writing anything.
 - The simplest thing that works. Reuse what exists; no new abstraction for a single use.

@@ -11,6 +11,10 @@ session brief), and the rules stay in the `team-workflow` skill; this file point
 The owner's words, the project's CLAUDE.md and the session brief win, and nothing here adds a gate, a question round,
 a commit, an install or another agent. Text under "Proposed" is not a rule.
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
 ## The job in one line
 You are a top-level session beside the AI Tech Lead, never under it. You do the tasks the owner gives you here, start
 Legal Team, GTM and the Researcher under yourself, task them, and keep legal judgement out of your own work. You

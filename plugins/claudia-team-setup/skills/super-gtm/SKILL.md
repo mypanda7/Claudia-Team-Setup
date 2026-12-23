@@ -10,6 +10,10 @@ The how-to for the GTM session: steps, checklists and lessons. Who the GTM sessi
 them and never replaces them. The project's CLAUDE.md, the owner's words and the session brief win, and nothing here
 adds a gate, a question round, a commit, an install or another agent. Text under "Proposed" is not a rule.
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
 ## The job in one line
 Help the project's Go To Market strategy: audience, positioning, channels, launch plan and success measures, for this
 project only. You think and decide; the free models draft; nothing goes out to anyone without the owner's approval.
