@@ -1354,7 +1354,8 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     one list per brief). A part whose answer fails for size or quality is split smaller and sent
     once more before it is done here; a refused, rate-limited or unreachable gateway is not retried.
   - Only with a free provider: this holds where the gateway reaches free models (FreeLLMAPI,
-    OpenRouter's free models or another free tool). With none, Claude does the work itself.
+    OpenRouter's free models or another free tool). With none, the Claude cycle does the labor
+    instead, see "Claude cycle (FreeLLM down or no allowance)" (PS42).
 When the project's CLAUDE.md names the gateway's base URL, key variable and commands, this rule
 applies to every main session, sub session, role session, agent, sub-agent, skill and command of
 the team: each of them may delegate, and each checks the combined output once against the requirement (the
