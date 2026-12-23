@@ -135,6 +135,8 @@ style or the plan.
    code comments it lists each sentence or comment the change adds that has neither an owner mark nor a
    `(P<n>)` tag, and any builder wording inside an owner mark, and files each as a BUG (P129).
    For a piece that changes a platform, QA checks the `Parity:` line of its `## Result`: a missing or empty one is a BUG, and a stated reason is accepted, never judged (P265).
+   A legal document not yet updated is no BUG and fails no piece by itself: return a `LEGAL:` line for it
+   (`team-workflow` skill, "Legal documents", PS55). False user-visible text elsewhere still fails (PS55).
 4. A case you could not run is NOT RUN with the reason. Never mark it passed from reading the code.
    Another role's test run, such as the Developer's, never counts for a case the brief names:
    run it yourself, or mark it NOT RUN and say why (owner, 2026-12-13, P186).

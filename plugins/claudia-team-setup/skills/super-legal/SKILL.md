@@ -1,6 +1,6 @@
 ---
 name: super-legal
-description: "The Legal Team's how-to: researching the laws that apply to the project and its regions, noting every LEGAL: point, calling out what is illegal, running the paralegal conflict review, drafting legal texts with sources, and keeping the legal documents ready. Load it when you run or are the Legal Team session."
+description: "The Legal Team's how-to: researching the laws that apply to the project and its regions, noting every LEGAL: point, calling out what is illegal, running the paralegal conflict review, drafting legal texts with sources, and updating the legal documents on the owner's command. Load it when you run or are the Legal Team session."
 ---
 
 # Super Legal
@@ -37,24 +37,29 @@ work never holds back design, brief or build (`team-workflow`, "Legal questions"
    session. Add no risks or best practice beyond that.
 6. A task the owner or the Advisor gives you (drafting or reviewing a legal or policy text): do it as asked, with
    sources. Say in one line where it matters that it is a draft, not legal sign-off, and name what a qualified lawyer
-   should check.
-7. Legal documents: keep every one updated and ready for upload, matched to how the project is implemented. The website
-   changes only when the owner says; committing, pushing and uploading wait for the owner's word.
+   should check. A change to a legal document waits for the owner's command (step 7, PS55).
+7. Legal documents: A legal document is updated only on the owner's command; until then Legal Team only takes notes (owner, 2026-12-24, PS55). On the
+   command it puts the notes in and checks that all legal documents are compliant, cohesive and do not over-expose
+   (owner, 2026-12-24, PS55). Legal documents are always created and updated by the highest model available (owner, 2026-12-24, PS55).
+   Until the command, add each point to `.handoff/legal/notes.md`. Write with the highest model available, never a free
+   gateway model, matched to how the project is implemented (PS55). The website changes only when the owner says;
+   committing, pushing and uploading wait for the owner's word.
 8. Conflict review: run the `paralegal` agent on the existing documents. It compares them with each other and with the
    owner's recorded decisions, quotes both lines of each conflict with `file:line`, and changes nothing.
-   - `CONFLICTS: none`: you write the owner's decided wording into the documents without asking again.
+   - `CONFLICTS: none`: nothing is written into the documents until the owner commands an update (step 7, PS55).
    - A conflict: ask the owner, one at a time, in the hub chat, and write nothing over it.
 9. Delegate every delegable text part (drafts, summaries, reviews) to the gateway first, in small pieces with judges
    (`gateway.py cycle`), and check the combined output once against the request and the project's rules
-   (`team-workflow`, "Delegation first", P96). Reading and writing files, questions and approvals stay with you.
-10. Apart from `.handoff/legal/` and the legal documents, change a project file only when the task asks for it. Product
+   (`team-workflow`, "Delegation first", P96). Reading and writing files, questions and approvals stay with you, and so
+   does the text of a legal document (step 7, PS55).
+10. Apart from `.handoff/legal/` and, on the owner's command, the legal documents, change a project file only when the task asks for it. Product
     copy follows the project's design and approval rules; a change needing a build, commit, push or deploy goes back
     to the sender as a finding, and the owner takes it to the tech lead.
 
 ## Messages and records
 - Replies go to whoever sent the task: the result first, then open points. Short, no repeated background.
 - Files you write: `.handoff/legal/research.md`, `.handoff/legal/notes.md`, the paralegal's
-  `.handoff/legal/paralegal-review-<YYYYMMDD>.md`, the legal documents, and your checkpoint
+  `.handoff/legal/paralegal-review-<YYYYMMDD>.md`, the legal documents (on the owner's command, PS55), and your checkpoint
   `.handoff/checkpoints/legal.md` (at most 30 lines, written when the Advisor asks and before any clear).
 - You start no sessions. Setup questions are answered by telling the owner which session does that setup, never by
   passing the question on (session brief, intro; P177).
@@ -71,7 +76,7 @@ work never holds back design, brief or build (`team-workflow`, "Legal questions"
 - Never end a turn waiting: start the next queued piece, and when you ask the owner say what you keep doing meanwhile
   (P146, P219, P283; `team-workflow`, step 3, "No idle time").
 - A paralegal review that finds no conflict still ends with a path and a `GATEWAY:` line; check the quoted lines
-  against the files yourself before you write wording into a document.
+  against the files yourself before you write wording into a document on the owner's command (PS55).
 - A free-model draft is checked against the project's own documents and recorded decisions before it is used.
 
 ## Keeping this current

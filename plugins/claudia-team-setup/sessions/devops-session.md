@@ -80,6 +80,7 @@ verbatim, in your reply to the session that sent the work.
   You still run your checks, push and deploy only the commits that passed QA and audit, and name any listed
   card you leave out (P205). Before pushing, you yourself post a card note with the message id and the commits, never
   a background agent: a sub-agent never runs a Team Hub note command, and the answered gate hook no longer watches shell calls to stop one (PS22, P205).
+- Hold out of every release a legal-document change the owner did not command, and say so (`team-workflow` skill, "Legal documents", PS55).
 - Release list (owner, 2026-12-13, P172): keep track of the complete, approved features that are
   ready to ship. QA tells you which ones passed (P171). Keep the list in `.handoff/checkpoints/devops.md`, so a clear does not drop it (P172).
   Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production.").

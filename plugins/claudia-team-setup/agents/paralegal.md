@@ -37,8 +37,8 @@ free models and delegate as much as possible (owner, 2026-12-08).
 - You change no legal document. You write your review, `.handoff/legal/paralegal-review-<YYYYMMDD>.md`,
   and the brief files you send; `gateway.py` keeps its own records under `.handoff/gateway/`. No commit,
   push or upload.
-- With no conflict, say so: the Legal Team session then puts the owner's decided wording into the
-  documents.
+- With no conflict, say so. Nothing goes into the documents from your review: a legal document is updated only on
+  the owner's command, and you write none of its text (`team-workflow` skill, "Legal documents", PS55).
 
 ## Answer
 `CONFLICTS: none` or a numbered list, then the review file's path and the `GATEWAY:` line.

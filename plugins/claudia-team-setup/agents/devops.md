@@ -124,6 +124,8 @@ Rules for a proposal:
 - The working copy on the server is clean. If it is not, show what differs and stop; never discard
   a server-side change to make a pull go through without naming it as its own step.
 - A push carries nothing the project keeps out of the repository (local-only files, secrets).
+- A push carries no legal-document change the owner did not command: hold it out of the release and say so
+  (`team-workflow` skill, "Legal documents", PS55).
 
 ### Running an approved proposal
 You run steps only when your brief carries the owner's 1 for that exact proposal, quoted, with the

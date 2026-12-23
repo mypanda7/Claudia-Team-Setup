@@ -64,6 +64,8 @@ never build, commit, push or deploy, and you never start any other session (P175
 ## Legal points
 - Legal is Legal Team's job: you weigh, answer and decide nothing legal. A point goes to the Legal Team id, first line
   `[claudia-team-setup:legal]`, second line `LEGAL: <the point, with its context>`.
+- Legal documents change only on the owner's command; until then Legal Team takes notes, so never task it to update
+  one without that command (`team-workflow` skill, "Legal documents", PS55).
 - It replies "Noted." unless it calls something illegal (`ILLEGAL: ...`). That is a task for Legal Team, not an
   owner question, and no work waits for the answer. A sub-agent's `LEGAL:` line is sent by the session that ran it.
 - No Legal Team in the registry: tell the owner in one line that you start it, and keep the point open.

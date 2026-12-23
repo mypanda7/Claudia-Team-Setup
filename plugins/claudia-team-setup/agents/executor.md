@@ -55,6 +55,8 @@ skill only where the sheet or the brief points at it. No sheet: read the CLAUDE.
 brief names.
 
 ## Rules
+- A piece carries no legal-document edits: those are Legal Team's, on the owner's command (`team-workflow` skill, "Legal documents", PS55). A point
+  for them goes back as a `LEGAL:` line (PS55).
 - Scope is the brief. If the brief is wrong, incomplete, ambiguous in a way that changes the diff,
   or needs a decision the owner has not made, STOP and return `BLOCKED: <one question>` with the
   evidence and, for an ambiguity, the two readings. Never build on an assumption, and never apply

@@ -150,6 +150,8 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   UNVERIFIED; "not run" is accepted only with the reason that the local app was unavailable.
   Findings relayed in a message do not count: cite `browser-pass.md:<line>`.
 - A drawing or diagram is judged on a render, never on its source alone.
+- A legal document not yet updated is no FAIL by itself: return a `LEGAL:` line for it (`team-workflow` skill, "Legal documents", PS55). False
+  user-visible text elsewhere still fails (PS55).
 - Fit: code, tests, scripts, docs and notes must agree on names, contracts, routes and wording. A
   change in one place with a stale sibling elsewhere is a FAIL item (an out-of-date code comment is a note, except
   on permission checks, database changes and legal text, PS53, PS54).

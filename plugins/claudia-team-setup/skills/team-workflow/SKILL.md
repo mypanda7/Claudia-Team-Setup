@@ -775,6 +775,20 @@ legal point (`.handoff/legal/notes.md`) and replies "Noted." unless something is
 calls out (`ILLEGAL: ...`) to the sender and to the owner. A `LEGAL:` message is a task for Legal Team, not an owner question, so the no-relay
 rule is kept: Legal Team asks the owner its own clarifications in its own session. No Legal Team
 yet: tell the owner in one line that the Advisor starts it.
+
+**Legal documents.** The owner said: "Another optimization, we only update legal documents on my command, Legal team
+should only take notes and incorporate notes when we update legal documents making sure that all legal documents are
+compliant, cohesive and does not over expose us." and "Legal documents should always be created and updated by the
+highest model available."
+A legal document is updated only on the owner's command; until then Legal Team only takes notes (owner, 2026-12-24, PS55). On the
+command it puts the notes in and checks that all legal documents are compliant, cohesive and do not over-expose
+(owner, 2026-12-24, PS55). Legal documents are always created and updated by the highest model available (owner, 2026-12-24, PS55).
+So (PS55): any older rule to keep them current or ready, or to put decided wording into them unasked, no longer
+applies; free gateway models do not write them (they may still help read and compare them); build pieces carry no
+legal-document edits; DevOps holds unasked legal-document changes out of releases; QA and the auditor add a `LEGAL:`
+note and do not fail a piece only because a legal document is not updated yet (false user-visible text elsewhere
+still fails).
+
 Where the project's CLAUDE.md has the line `Sub sessions: bypass` (the owner's yes, recorded by
 `start-team`, "Sub-session permissions"), a sub session started later is switched to
 `bypassPermissions` with `set_session_permission_mode` right after it starts. On "not available"
@@ -1210,7 +1224,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   decide.
 - Legal does not stop work from moving forward; the app can be revised later (owner, 2026-12-03).
   In sessions too, no design, brief or build waits for a Legal note; Legal Team still calls out what is
-  illegal.
+  illegal. A legal document is revised only on the owner's command ("Legal documents", PS55).
 - Close what you open (owner, 2026-12-13, P174): once you have used it, close everything you opened, such as
   windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up
   with no visible window, and nobody closes what someone else opened (P174), except the Project Manager turning off sessions (P230).
@@ -1370,7 +1384,7 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
   - Skipping it is written `GATEWAY: none: <why it stayed here>`, naming what stays here (one list with "Not
     delegable" below): auth, permissions, payments, database, secrets, personal data, reading or
     writing files, running commands or tests, browsers, an owner question, an approval, a push or
-    deploy, or a re-run only. The text is free; only a missing line warns (PS22).
+    deploy, a legal document's text (PS55), or a re-run only. The text is free; only a missing line warns (PS22).
   - Rule and brief text is a draft too (owner): it goes to the gateway before it is written, not after.
   - A part done here (drafted, written, made or kept here) names its gateway launch id or why it stayed here on the `GATEWAY:` line; "a slip" is not a reason (owner, 2026-12-01).
   - A part done here by mistake and already committed is recorded honestly as `slip: <what was done
@@ -1464,7 +1478,7 @@ answers are never sent. Without that section nothing here changes.
 - Limits: a term nobody listed is sent as it is, and distinctive wording (a slogan, a rare
   feature) can still hint at the project. The lists and the anonymizer are a net, not a guarantee.
 - Not delegable: reading or writing files, running commands or tests, browsers, pushes, deploys,
-  approvals, questions to the owner, and a task whose point is the secret or personal value itself
+  approvals, questions to the owner, writing a legal document's text (PS55), and a task whose point is the secret or personal value itself
   (for example "is this password strong").
   The drafts around them (a test list before a run, the write-up after) are still delegable.
 - A refused or failed launch, or an answer that fails your check twice: do that part yourself and
