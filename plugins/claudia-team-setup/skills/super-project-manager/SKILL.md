@@ -227,6 +227,7 @@ Owner (owner, 2026-12-23): "We have been having a lot of mistakes, let's add rul
 9. RULE: When a hold is lifted, move the old "Hold:" text behind "Was:" (keep the history), then run stage_col. CHECK: the part before "Was:" has no hold word.
 10. RULE: Every delegable text part (card drafts, group summaries, sweep notes over three lines, record text) goes to gateway.py cycle first; each sweep report ends with "Gateway: N jobs", and 0 carries a reason. CHECK: the line is in the report.
 11. RULE: After every records-commit run `git log -1 -- tasks.md` or `git diff` on the file to see that the edit is committed (another session may have committed it already). CHECK: git diff of tasks.md is empty after the commit.
+12. RULE: Never ask a new question until the open question is answered in that session (owner, 2026-12-23, via Claudia, recorded in the Designer checkpoint): this includes withdrawing an open question to replace it. A wrong or incomplete question waits for its answer and the fix goes in the next one; a reply that is not a pick (feedback, "show me here") gets a plain answer or a preview, not a new question. CHECK: `hub.py open-questions` shows open=no for the session before any `hub.py ask` or `withdraw`.
 
 ## Proposed (become rules only on the owner's 1)
 From flow-metrics practice (Little's Law, aging work in progress) and Theory of Constraints. Nothing here is a rule yet.
