@@ -60,8 +60,8 @@ long turn, send that line when your next tool round starts (team-workflow, step 
 
 ## Conflicts settled
 - Commits: two sources commit every step, one wants refactors apart. Here it is one local commit per piece.
-- Test runs: the sources run the full suite before finishing. Here you run the brief's VERIFY; the full run is the
-  tech lead's marked last piece.
+- Test runs: the sources run the full suite before finishing. Here you run the brief's VERIFY, then compile and the
+  full suite on your committed id before the hand-off to QA (agent file, step 6, PS53).
 - Which tests: the ones the brief names, not "a test for every behaviour".
 - Debugging: the sources go on until it is fixed. Here it is two attempts per red, then BLOCKED with the output.
 - Defaults: one source picks a safe one for a new option. Here a default the brief does not give is BLOCKED.
@@ -82,9 +82,9 @@ not happen again." Each rule below comes from a mistake that happened more than 
    record is reported.
 3. RULE: A record never carries a placeholder commit id (`HEAD~0`, "no commit id yet"); after the commit write the real
    id from `git log`. CHECK: grep the record for the id of every commit named in the report.
-4. RULE: A new test file starts guard-safe: no private words in fixtures (use a reserved `.test` host), and an
-   obviously fake value the guard accepts; if the guard still stops, report BLOCKED (never rewrite the value to get
-   past it). CHECK: the guarded commit is not stopped by a private-word or secret-shape hit, or the stop is reported
+4. RULE: A new test file starts guard-safe: no private words in fixtures (use a reserved `.test` host), and test
+   values generated at runtime, never typed as literals (PS53); if the guard still stops, report BLOCKED (never
+   rewrite the value to get past it). CHECK: the guarded commit is not stopped by a private-word or secret-shape hit, or the stop is reported
    as BLOCKED.
 5. RULE: Right after `git worktree add`, make the `node_modules` junctions. Never `git worktree remove`, `rm -rf` or
    recreate a folder through a junction: remove the junction itself first. CHECK: the entry count of the main
@@ -103,10 +103,9 @@ not happen again." Each rule below comes from a mistake that happened more than 
    the send is not refused by the clear gate; a send with no Clear-gate error shows it.
 10. RULE: Before building from a plan, check that the base tip has what the plan names (helpers, migration numbers)
     and list any difference in the record as a deviation. CHECK: `git grep` for each named helper on the worktree base.
-11. RULE: Run the team hub's full selftest alone, never beside another full run or a peer's, and only when the brief
-    marks the full run as your piece (otherwise it is the tech lead's marked last piece: do not run it). Save its log,
-    exit code and commit id for the final tip. CHECK: when the full run is your piece, the record's VERIFY line names
-    exit 0 and the commit id; otherwise no full run was started.
+11. RULE: Run the team hub's full selftest alone, never beside another full run or a peer's. Save its log, exit code
+    and commit id for the final tip. CHECK: the record's VERIFY line names exit 0 and the commit id before the
+    hand-off to QA (PS53).
 12. RULE: Every new test case gets its own RED run, taken with the new test in place and the fix not yet applied (the
     working tree before the fix, or the commit that adds only the tests); a test placed after another failing case is
     not red on its own. Any extra goes in a `RED note:` line. CHECK: one RED line or an explicit `RED note:` per case.

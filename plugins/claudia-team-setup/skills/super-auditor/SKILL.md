@@ -47,7 +47,7 @@ Use it only to settle an item of your own checklist, inside the turn's commits. 
 - Labels: the sources use critical, nit, optional, pass/fail gates. Here there are T and W only, and your verdict is the only one.
 - Re-testing: the sources, the design pass included, run tests and browsers. QA tested; you re-run only the brief's VERIFY commands.
 - Second models: one source asks for an outside reviewer after every review. Here only your specialist requests, within the cap.
-- Loops: one source repeats up to three rounds. Here a FAIL goes back through the tech lead.
+- Loops: one source repeats up to three rounds. Here a FAIL goes back through the tech lead, and a later round adds no new category unless something is broken (agent file, PS53).
 - Size limits (100, 300, 1,000 lines) and general hardening (bounded lists, query style): not a finding unless the
   brief or a project rule asks for it.
 - Until live a security doubt is not raised (`SECURITY QUEUE: none`, `team-workflow` skill, "Lean until live"); once live it goes under `SECURITY QUEUE:` and never holds the verdict.

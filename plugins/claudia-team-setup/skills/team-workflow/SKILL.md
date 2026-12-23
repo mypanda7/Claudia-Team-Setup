@@ -70,7 +70,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    role: the current session runs the agent as before.
    Record each answer
    at once: `team.py memory add --kind owner-answer --source main --turn <turn> --evidence <id>
-   --text "<id> <question> -> <answer verbatim>"`, and append it under `## Owner words` of the record (P197).
+   --text "<id> <question> -> <answer verbatim>"`, and append it under `## Owner words` of the record (P197). Every session copies new owner words into that
+   piece's `## Owner words` the same turn: it is the piece's order block and the one home for owner words (PS53).
    Never a dead stop: each session asks the owner whether to proceed with the next step once it is
    done with its task (owner, 2026-12-03); it names that step in its `wrap_up` question (a top-level
    session: its question dialog) with "Yes, proceed" as the first button, and on yes starts it at once
@@ -196,6 +197,11 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    someone else opened (P174), except the Project Manager turning off sessions (P230).
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
+   A new requirement: use plan mode and ask all the questions before the design starts, one at a time, all in one
+   sitting (owner, 2026-12-24, PS53). How (PS53): the session that takes the requirement in (the Business Analyst where there
+   is one) lists every open point first and asks them in its own session, each next one as soon as the last is
+   answered; the Designer then raises only what the drawing itself brings up. Every session still asks only its own
+   questions, and no question passes between sessions (step 3).
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
    When the designer finalizes a build brief for an approved design, the main session forwards that brief straight to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece, with no proceed question and no second ask (owner, 2026-12-22, PS23); the owner's approval of the design is the 1, never assumed (P282); a piece that also needs a plan waits for the plan.
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
@@ -207,10 +213,16 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    without waiting for QA or asking (owner, 2026-12-03); git and production still wait for the owner.
    Every builder commits through the guarded commands below, never plain `git commit` (owner, 2026-12-09, P126);
    `commit-team` uses the previous commit's author. Never write git config.
+   Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53). How (PS53): after the
+   commit the builder runs both on that committed id, with no uncommitted work of its own and no hand-made backup
+   copies for red checks (through the project's test queue where it has one), and names the id on the record's VERIFY
+   line. A rule-text piece with no suite runs the selftests the change needs. A red is not handed to QA.
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
    project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with a line `SCREENSHOTS:` and each
    file name or id in backticks (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>` (P173).
-8. **QA.** A DEVIATION that differs from an owner answer or changes what users see goes to the owner
+8. **QA.** A hand-off with no compile and full-suite run on its committed id is not ready for QA (step 6, PS53).
+   A temporary tool is held to the lean bar (this step's 1 positive and 2 negative tests, no extra hardening)
+   unless the owner says full (PS53). A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
    builder's session asks each one (a question, an UNCLEAR, a NOT DONE) in its own session and marks it in the
    `## Result` section as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190, P197). QA checks
@@ -227,7 +239,11 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    itself (or by the session that ran the `qa` agent).
 9. **Deviation sweep.** Every DEVIATION that touches an owner answer goes to the owner before the audit.
 10. **Audit.** Records are not committed before the audit (PS22): the audit request names the record files, not a commit, and the auditor reads the working files; the one records commit is made at close (Step 12). Then `auditor` (the Tech Lead session when the project
-   has one, see Sessions), with the request, the decision block, the answers, the briefs, the results and the QA records. FAIL
+   has one, see Sessions), with the request, the decision block, the answers, the briefs, the results and the QA records.
+   Have the auditor give one complete fix list per piece, with no new categories in later rounds unless something is
+   broken (owner, 2026-12-24, PS53). How (PS53): the audit runs after QA passes, on the final tip; a later round checks
+   that list and adds no new category unless something is broken (the build, a test, the behaviour or the owner's
+   words); notes alone do not fail. Treat paperwork format as a note, not a failure (owner, 2026-12-24, PS53). FAIL
    items go back to the tech lead. The auditor fails only real product problems, and a paperwork slip is fixed on
    the spot (owner, 2026-12-14, P190): no FAIL for it, it is listed under `PAPERWORK` (P190). W items go to the
    owner as one list of 1/0 proposals. One audit per task: the
@@ -1432,6 +1448,7 @@ answers are never sent. Without that section nothing here changes.
   every FIX and COMMIT line and every id written anywhere else in the result whose commit is on no remote, except a base named only as `on top of <commit>` (P178). A change with no
   test writes `not applicable: <why>` (P152), never for a commit that adds tests (P178); a test of something that already worked may write `RED WITHOUT FIX: <commit>: none: <why>`
   (owner, 2026-12-13, P182), which the auditor judges and which never covers a commit a FIX line names, nor any commit where a FIX line names no commit (P182).
+  To QA and the audit a badly written proof line is a note, and a bug fix with no failing test still fails (owner, 2026-12-24, PS53).
 - The auditor lists a record with no `GATEWAY:` line, or a launch id with no `review` verdict, under `PAPERWORK` (PS22). A launch that failed with no answer (for example a 502 or a
   timeout) is recorded as `<launch id> failed <error class>` and needs no review verdict; the
   auditor accepts this form.

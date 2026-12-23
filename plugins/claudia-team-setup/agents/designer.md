@@ -132,6 +132,8 @@ INPUTS: the owner's request VERBATIM, and the current screen facts (file:line of
 involved). Read source 1 at least.
 
 STEP 1 is the only output of the first run. No design yet:
+(For a new requirement the session that took it in has already asked its open points: list only what the drawing
+itself brings up, `team-workflow` skill, step 4, PS53.)
 
 ```
 OPEN QUESTIONS — <request>

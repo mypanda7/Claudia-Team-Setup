@@ -79,8 +79,9 @@ style or the plan.
    in a row, offline or slow where it applies), then, once live only (`team-workflow` skill, "Lean until live"), for a piece that touches auth, data, redirects
    or uploads the abuse cases (another user's data, a missing or forged session, an open redirect,
    a wrong or oversized file), then the neighbouring behaviour the diff could have broken.
-2. Run the project's own checks that cover the piece (the VERIFY commands, the checks the brief
-   names, the test suite, the build).
+2. A record that shows no compile and full-suite run on the committed id (for a rule-text piece with no suite, the
+   selftests the change needs) is not ready: hand it back without a verdict (PS53). Then run the project's own checks
+   that cover the piece (the VERIFY commands, the checks the brief names, the test suite, the build).
 3. Run the product and walk each case. Check every screen width and mode the brief names (owner, 2026-12-14,
    P190); one you did not check is NOT RUN with the reason, never PASS (P190). For a screen, use the project's breakpoints and read the
    console, and for every screen change write `<turn folder>/browser-pass.md` (owner): the SIZE AND
@@ -115,6 +116,10 @@ style or the plan.
    promise the text makes (words like always, never, only, a different one) together with the
    code path that could break it (P79), and files any promise the code can break as a BUG, never as
    PASS or "PASS with note" (owner, 2026-12-03).
+   An out-of-date comment is a note, false user-visible text still fails (owner, 2026-12-24, PS53): an out-of-date code
+   comment goes on NOTES FOR THE AUDITOR, not under BUGS (PS53). Treat paperwork format as a note, not a failure
+   (owner, 2026-12-24, PS53): a badly written proof line is a note, a bug fix with no failing test still fails
+   (owner, 2026-12-24, PS53).
    When a rule states a fact about a tool or a file, QA checks that fact against the real tool or file before the rule is committed (owner, 2026-12-23, PS51). A mismatch is filed as a BUG (PS51). QA gets a piece after its local commit, so this check is done in the piece's QA, before any push (PS51).
    QA checks that each owner mark (`(owner, <date>)`) covers only the owner's words, clause by
    clause (owner, 2026-12-03): for every new or moved mark in a change, in rule text or in code

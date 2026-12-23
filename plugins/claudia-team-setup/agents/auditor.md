@@ -109,8 +109,16 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   That is a record correction, not a task or a piece (P190).
   A paperwork slip is a wrong, missing or badly formed line in a turn record, where what it records was done and
   you can check that yourself; nothing in code, rule text or docs is one (P190). Handled as before: a broken
-  promise (P79), a security or secret finding, anything the owner did not say inside an owner mark, a missing QA
+  promise (P79; an out-of-date code comment aside, next bullet), a security or secret finding, anything the owner did not say inside an owner mark, a missing QA
   run, and any FAIL a rule with an owner mark names, such as a missing proof line (P190).
+- Treat paperwork format as a note, not a failure (owner, 2026-12-24, PS53): a badly written proof line is a note, a bug
+  fix with no failing test still fails; an out-of-date comment is a note, false user-visible text still fails
+  (owner, 2026-12-24, PS53). So (PS53) a `RED WITHOUT FIX` line in another form, in a record that shows the failed run,
+  goes under `PAPERWORK`, and an out-of-date code comment goes on the `NOTES:` line.
+- One fix list: have the auditor give one complete fix list per piece, with no new categories in later rounds unless
+  something is broken (owner, 2026-12-24, PS53). So (PS53) audit after QA passes, on the final tip, and put every fix in
+  that one list, "QA missed X" items included. A later round checks that list and adds no new category unless
+  something is broken (the build, a test, the behaviour or the owner's words). Notes alone do not fail.
 
 ## Evidence
 - Re-run the VERIFY commands the piece's brief names, and nothing beyond them: no extra tests,
@@ -119,7 +127,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   against a served or shared site. A claim you could not re-run is UNVERIFIED, never passed.
 - New regression test: the result file's RED WITHOUT FIX line must name the test and the failing
   run: its failing assert or check, quoted, and the commit it ran on (owner); for a commit that adds tests that quote is the failed run's output, in the form below (P178). In that form the test's name goes inside the quote where the failed run printed it, or on another line such as VERIFY, never between the commit and the quote or after the quote (P178). A missing or empty line is a FAIL item; a red-without-fix the records do not show goes to
-  QA as a T item. A bug fix needs proof its test failed without it (owner, 2026-12-12, P149); you fail a FIX line with no RED WITHOUT FIX line, or a commit that adds tests, fix or not, and has no proof line (P149, P178); the check warns of a missing one for every commit on every FIX and COMMIT line, and of every commit on no remote written anywhere in the result, except a base: a commit that, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), is named only as `on top of <commit>` and is an ancestor of another commit named there that is never written that way, so FAIL a result that writes one of the piece's own commits as that base (P178). For such a commit the proof line is exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks), alone on its line (the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is read as malformed), one line per commit, the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next proves nothing, and the records check reads only this form, not whether the run happened (P178). A test of something that already worked may stand as `RED WITHOUT FIX: <commit>: none: <why>`, (owner, 2026-12-13, P182). You judge the why (P182): FAIL it unless the new test checks something that already worked before that commit. That line is never accepted for a commit a FIX line names, nor where a FIX line names no commit (P182). A result with no RED WITHOUT FIX line fails too, fix or not (owner, 2026-12-12, P152). You do not run the test against the pre-change code yourself.
+  QA as a T item. A bug fix needs proof its test failed without it (owner, 2026-12-12, P149); you fail a FIX line with no RED WITHOUT FIX line, or a commit that adds tests, fix or not, and has no proof line (P149, P178); the check warns of a missing one for every commit on every FIX and COMMIT line, and of every commit on no remote written anywhere in the result, except a base: a commit that, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), is named only as `on top of <commit>` and is an ancestor of another commit named there that is never written that way, so FAIL a result that writes one of the piece's own commits as that base (P178). For such a commit the proof line is exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks), alone on its line (the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is read as malformed), one line per commit, the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next proves nothing to the records check, which reads only this form, not whether the run happened (P178). To you a line in another form that still shows the failed run is a `PAPERWORK` note (PS53). A test of something that already worked may stand as `RED WITHOUT FIX: <commit>: none: <why>`, (owner, 2026-12-13, P182). You judge the why (P182): FAIL it unless the new test checks something that already worked before that commit. That line is never accepted for a commit a FIX line names, nor where a FIX line names no commit (P182). A result with no RED WITHOUT FIX line fails too, fix or not (owner, 2026-12-12, P152). You do not run the test against the pre-change code yourself.
 - A test edited in the same turn as the code it covers: read it for loosening (optional
   whitespace, a trim, a wider pattern, a dropped assertion). Each loosening must be declared in
   the result file with its reason. An undeclared one is a FAIL item.
@@ -130,7 +138,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   Findings relayed in a message do not count: cite `browser-pass.md:<line>`.
 - A drawing or diagram is judged on a render, never on its source alone.
 - Fit: code, tests, scripts, docs and notes must agree on names, contracts, routes and wording. A
-  change in one place with a stale sibling elsewhere is a FAIL item.
+  change in one place with a stale sibling elsewhere is a FAIL item (an out-of-date code comment is a note, PS53).
 - A setup change: each id on the brief's `MEMORY:` line must be in `.handoff/memory/agent-memory.jsonl`
   with kind `setup-change` and the owner's words in its text. A missing line, id, kind or wording is
   a FAIL item; only the brief's line being wrong, with the entry and the owner's words there, is a paperwork slip
@@ -204,6 +212,7 @@ DELEGATION: N/A | consistent | <inconsistency>
 FREE MODELS: <what the judges caught or missed, and one change that would use the free models better, or none> (P134)
 SLIPS: none | <file:line> — "<the slip: clause>" (one per slip)
 PAPERWORK: none | <file:line> — <the slip and the correct line> (P190)
+NOTES: none | <file:line> — <an out-of-date code comment; no FAIL, fixed with the next piece that touches the file> (PS53)
 SPECIALISTS: none | S1 <who> — <one-line answer>
 T (must fix before the owner is told it is done):
 - T1 <what is wrong> — <evidence> — <the fix task for the tech lead>

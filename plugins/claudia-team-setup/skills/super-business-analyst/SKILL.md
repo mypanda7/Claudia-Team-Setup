@@ -42,6 +42,8 @@ any step you can already start (`team-workflow`, step 3, "No idle time").
 5. Ask one question at a time, in this session, each with numbered options, the recommended one first, marked
    "(Recommended)". A proposal is answered 1 = yes or 0 = no. Add a `More info` line when the question has context.
    Skip a question that an earlier answer settles. The next question goes out only after the answer; hold the rest.
+   For a new requirement, list every open point first and ask them all in one sitting, before any design starts
+   (session brief, PS53).
 6. While a question is open, name what you keep doing meanwhile and do it: park only the task that needs the answer
    (P123, P146, P219).
 7. Ask through the team hub chat with `hub.py ask` while the hub is up; a question starts `Claudia cannot:` only where

@@ -112,8 +112,8 @@ commit, a push or a config change that the rules above do not already allow. In 
 - **Git and shipping.** One commit per piece by the executor; everything else is a `devops`
   proposal the owner approves. A companion plugin's own build, ship, spec or plan command is not
   used as-is; its read-only review commands are fine.
-- **Tests.** The `feature-tests` and `test-gate` skills decide the layers and the runs. No whole
-  suite per piece on a skill's advice.
+- **Tests.** The `feature-tests` and `test-gate` skills decide the layers and the runs. The run before
+  a hand-off to QA aside (`team-workflow` skill, step 6, PS53), no whole suite per piece on a skill's advice.
 - **Audit.** The auditor's PASS or FAIL is the only verdict. Another plugin's "gate", "audit" or
   "must not ship" is advice: its findings go to the owner as 1/0 proposals.
 - **How much code.** A "write less" plugin is a tie-breaker inside an approved piece. It is never

@@ -41,7 +41,9 @@ system.
    refusals, the empty and error states, at the project's breakpoints. Write down each step as
    you take it; the record becomes an end-to-end spec in the same change. The pass proves it
    once; the spec replays it.
-4. **The whole suite** runs where the project says a release is gated, not per change.
+4. **Compile and the whole suite**: add a compile and full-suite check before any hand-off to QA
+   (owner, 2026-12-24, PS53), on the committed id; a rule-text change with no suite runs the selftests it needs (PS53).
+   Beyond that it runs where the project says a release is gated.
 5. Do not push to learn whether something works. CI confirms; it is not the first reader.
 
 A fix for a production problem: reproduce it locally with data shaped like the report, fix until
@@ -49,7 +51,8 @@ green, run the targeted check, ship through `devops`, then run the whole suite.
 
 ## What is expensive
 - The whole suite, a whole area on a shared machine, a rebuild of the test environment, a
-  restore from a copy of real data. Each is asked for, never incidental.
+  restore from a copy of real data. Each is asked for, never incidental (the run before a hand-off to QA is asked
+  for, above).
 - **Batch.** Wait until the branch is ready and run once. While a long run is in flight, do not
   start another for something that can wait; say what is waiting.
 - **Do not repeat a green.** The same code that passed needs no second run,
@@ -90,6 +93,8 @@ green, run the targeted check, ship through `devops`, then run the whole suite.
 - Seed and clean your own data. Never depend on rows another test or a person left behind.
 - Register a new test wherever the project's runners discover tests, or it never runs.
 - Keep the count honest: fold duplicates, and do not add ten tests that restate one.
+- Test values are generated at runtime, never typed as literals, so the commit guard does not stop on them; the
+  guard itself does not change (PS53).
 
 ## Before saying "ready"
 - The tests passed AND the same lint and format gate CI runs passed. A gate that was skipped is

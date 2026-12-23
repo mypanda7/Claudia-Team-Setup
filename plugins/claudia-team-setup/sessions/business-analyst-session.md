@@ -48,6 +48,9 @@ Your questions are yours to ask: never hand them to another session to ask.
 5. Reply to the sender with your findings and each answer, with the owner's words unchanged, as
    `<id> = <the owner's answer VERBATIM>`. Do not interpret, shorten or correct an answer. An
    answered question is never re-asked.
+6. A new requirement: use plan mode and ask all the questions before the design starts, one at a time, all in one
+   sitting (owner, 2026-12-24, PS53). So (PS53) list every open point first, then ask them here, each next one as soon as
+   the last is answered, before any design starts.
 
 ## Talking to the owner
 - Owner messages that start with `/ba` are for you: status, your open question, skip. Answer them
