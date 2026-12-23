@@ -2772,8 +2772,9 @@ COMMIT_ID = re.compile(r"\b(?!20\d{6}\b)[0-9a-f]{7,40}\b")  # an 8-digit date is
 RANGE_BASE = re.compile(r"\b[0-9a-f]{7,40}\.\.\.?(?=[0-9a-f]{7})")  # "base..tip" judges the tip
 HEADING = re.compile(r"(#{1,6})[ \t]+(.*)")
 VERDICT = re.compile(r"[ \t*#>-]*(?:(QA|VERDICT|AUDIT[ \t:*]*VERDICT)\b[ \t:*]*|(RE-TEST)\b([^:\n]*):[ \t*]*)?(PASS|FAIL)\b")
-# a FAIL with words before it on its line, as in Round 2: VERDICT: FAIL; a quoted one (QUOTED) is no verdict (PS57)
-PREFIXED_FAIL = re.compile(r"(?<![\w-])(QA|VERDICT)[ \t*]*:[ \t*]*FAIL\b")
+# a FAIL with words before it on its line, as in Round 2: VERDICT: FAIL, or after the verdict the line is read as, as in
+# QA: PASS <id>, then QA: FAIL; one in double quotes or backticks (QUOTED) is no verdict, single quotes exempt nothing (PS57)
+PREFIXED_FAIL = re.compile(r"(?<![\w-])(?:(QA|VERDICT)[ \t*]*|RE-TEST\b[^:\n]*):[ \t*]*FAIL\b")
 
 
 def record_verdicts(text: str, name: str):
@@ -2802,26 +2803,26 @@ def record_verdicts(text: str, name: str):
         opening = first
         first = bool(head)  # a heading line leaves the next one the opening line
         word, retest, named, verdict = m.groups() if m else (None,) * 4
-        if not m or not (word or retest or opening) or kind != ("audit" if word and word != "QA" else "qa"):
-            late = PREFIXED_FAIL.search(QUOTED.sub(" ", line))
-            if late and kind == ("audit" if late[1] == "VERDICT" else "qa"):
-                run = "FAIL"
-                yield kind, "FAIL", None  # it cancels every earlier PASS of this kind in the record
-            continue
-        one = under if len(set(under)) == 1 else []
-        if retest:
-            if run == "FAIL" and verdict == "PASS":
-                continue  # a passing re-test line inside a failed run is no pass
-            ids = ids_in(named)
-        else:
-            run, rest = verdict, line[m.end():]
-            if verdict == "FAIL":
-                ids = ids_in(rest) + under
-            elif word:
-                ids = ids_in(re.split(r"\.(?:\s|$)|;", rest)[0])[:1] or one
+        read = bool(m and (word or retest or opening)) and kind == ("audit" if word and word != "QA" else "qa")
+        late = any(kind == ("audit" if w == "VERDICT" else "qa")  # RE-TEST gives "", a QA line
+                   for w in PREFIXED_FAIL.findall(QUOTED.sub(" ", line[m.end():] if read else line)))
+        # a passing re-test line inside a failed run is no pass
+        if read and not (retest and run == "FAIL" and verdict == "PASS"):
+            one = under if len(set(under)) == 1 else []
+            if retest:
+                ids = ids_in(named)
             else:
-                ids = one
-        yield kind, verdict, ids or (None if verdict == "FAIL" else [])
+                run, rest = verdict, line[m.end():]
+                if verdict == "FAIL":
+                    ids = ids_in(rest) + under
+                elif word:
+                    ids = ids_in(re.split(r"\.(?:\s|$)|;", rest)[0])[:1] or one
+                else:
+                    ids = one
+            yield kind, verdict, ids or (None if verdict == "FAIL" else [])
+        if late:
+            run = "FAIL"
+            yield kind, "FAIL", None  # it cancels every earlier PASS of this kind in the record, this line's too
 
 
 def judged_commits(repo: Path, base: str, sha: str, team: bool) -> list:
@@ -3339,6 +3340,17 @@ def push_gate_selftest() -> None:
                      rec(f"QA: PASS {sha}\nRound 2, after the fix: QA: FAIL\nRE-TEST {sha}: PASS", f"VERDICT: PASS {sha}")):
             records(c, record_p=late)
             assert stops(push()), "PS57: a later FAIL with words before it left an earlier PASS standing"
+        audit = f"VERDICT: PASS {sha}"
+        for late in (rec(f"QA: PASS {sha}, but on the second look QA: FAIL", audit),
+                     rec(f"RE-TEST {sha}: PASS, but on the second look QA: FAIL", audit),
+                     rec(f"QA: PASS {sha}; RE-TEST {sha}: FAIL", audit),
+                     rec(f"QA: PASS {sha} (the VERDICT: FAIL above is fixed), then QA: FAIL", audit),
+                     rec(f"QA: PASS {sha}", f"VERDICT: PASS {sha}, then VERDICT: FAIL"),
+                     rec(f"QA: PASS {sha}\nThe 'QA: FAIL' case.", audit)):
+            records(c, record_p=late)
+            assert stops(push()), ("PS57: a later FAIL on a PASS line, or in single quotes, left the PASS standing", late)
+        records(c, record_p=rec(f"QA: PASS {sha}, no \"QA: FAIL\" and no `RE-TEST {sha}: FAIL` left", audit + ", not `VERDICT: FAIL`"))
+        assert ready(push()), "PS57: a FAIL in double quotes or backticks on a PASS line does not cancel it"
         records(c, record_p=rec(f"Round 1: QA: FAIL\nQA: PASS {sha}", f"VERDICT: PASS {sha}\nA `VERDICT: FAIL` and an \"earlier VERDICT: FAIL\" are quoted."))
         assert ready(push()), "PS57: an earlier or quoted FAIL does not cancel a PASS"
         records(c, record_p=rec(f"QA: PASS {sha}\nQA: FAIL {sha}\nQA: PASS {sha}", f"VERDICT: PASS {sha}"))
