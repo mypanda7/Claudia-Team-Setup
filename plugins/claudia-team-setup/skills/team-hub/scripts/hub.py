@@ -8547,14 +8547,20 @@ def push_store_selftest():
             except PushStoreError:
                 continue
             raise AssertionError("no database did not raise the store error")
-        # cap: 5 real pushes a day, the 6th refused, the next day allowed, kept across a new object
+        # cap: set to none (owner, 2026-12-23): no number of pushes a day is refused; the code path still counts and, with a number set, refuses
+        assert PUSH_CAP is None, "the push cap is not none"
         for i in range(5):
             assert push_cap_ok(db, day + i), "push %d refused" % i
             push_digest_mark(db, "d%d" % i, day + i)
         db.close()
         db = Db(path)
-        assert not push_cap_ok(db, day + 9), "sixth push of the day allowed"
-        assert push_cap_ok(db, day + 86400), "next day refused"
+        assert push_cap_ok(db, day + 9), "a push was refused with the cap set to none"
+        globals()["PUSH_CAP"] = 5
+        try:
+            assert not push_cap_ok(db, day + 9), "sixth push of the day allowed with a cap of 5"
+            assert push_cap_ok(db, day + 86400), "next day refused"
+        finally:
+            globals()["PUSH_CAP"] = None
         # digest: single use across a restart, last 20 kept
         assert push_digest_used(db, "d0") and not push_digest_used(db, "other")
         for i in range(25):
@@ -9844,9 +9850,16 @@ def push_route_selftest():
             state["check"] = True
             n_runs = len(runs)
             # 9 cap, used digest, public repo
-            push_doc_put(db, "cap", {"day": push_day(now[0] + 4), "n": PUSH_CAP})
+            push_doc_put(db, "cap", {"day": push_day(now[0] + 4), "n": 5})
             unlocked()
-            assert press() == (429, {"error": "capped"}) and len(runs) == n_runs
+            assert press()[0] != 429 and len(runs) > n_runs, "a press was capped with the cap set to none"
+            n_runs = len(runs)
+            globals()["PUSH_CAP"] = 5  # the code path with a number set
+            try:
+                unlocked()
+                assert press() == (429, {"error": "capped"}) and len(runs) == n_runs
+            finally:
+                globals()["PUSH_CAP"] = None
             push_doc_put(db, "cap", {})
             push_digest_mark(db, state["rel"]["_digest"], now[0])
             push_doc_put(db, "cap", {})
@@ -9907,8 +9920,12 @@ def push_route_selftest():
             assert push_late(hub2, state["rel"], ["668"], "r2", now[0])[:2] == (409, {"error": "changed"})
             push_digest_mark(db, state["rel"]["_digest"], now[0])
             assert push_late(hub2, state["rel"], ["668"], "r1", now[0])[:2] == (409, {"error": "used"})
-            push_doc_put(db, "cap", {"day": push_day(now[0]), "n": PUSH_CAP})
-            assert push_late(hub2, state["rel"], ["668"], "r1", now[0])[:2] == (429, {"error": "capped"})
+            push_doc_put(db, "cap", {"day": push_day(now[0]), "n": 5})
+            globals()["PUSH_CAP"] = 5
+            try:
+                assert push_late(hub2, state["rel"], ["668"], "r1", now[0])[:2] == (429, {"error": "capped"})
+            finally:
+                globals()["PUSH_CAP"] = None
             push_doc_put(db, "cap", {})
             setmd("Push to Prod button: on\n")
             assert push_late(hub2, state["rel"], ["668"], "r1", now[0])[:2] == (409, {"error": "off"})
