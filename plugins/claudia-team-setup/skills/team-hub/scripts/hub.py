@@ -9688,6 +9688,13 @@ def pin_file_selftest():
                     UNLOCK["block"] = 0.0
                     cs.pw_watch()
                     assert UNLOCK["block"] > 0, "G2 a deleted PIN file started no block"
+                    if db_on:  # the database cannot be written: the memory block holds and the owner is still told
+                        cs.devices.gen = "2" * 16  # a PIN is set again, so the next change is not the first
+                        put("3" * 16)
+                        db.close()
+                        before, UNLOCK["block"] = len(notes(cs)), 0.0
+                        cs.pw_watch()
+                        assert UNLOCK["block"] > 0 and len(notes(cs)) == before + 1, "G2 with a closed database: block %s, notices %d -> %d" % (UNLOCK["block"], before, len(notes(cs)))
                 finally:
                     if db:
                         db.close()
