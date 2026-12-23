@@ -8212,6 +8212,21 @@ def done_selftest(tmp):
     assert broken.stamp([{"n": "1", "col": "done"}]) == {"1": "2030-01-01"} and broken.dirty  # a failed write keeps memory
 
 
+def marks_done_selftest():
+    """A hand-over on or into a Done card never resets `started`; an open card's hand-over still does."""
+    clock = ["2026-12-01T10:00Z"]
+    cm = CardMarks(None, lambda: clock[0])
+    cm.stamp([{"n": "0", "col": "qa"}])  # the baseline
+    at = lambda t, col, who: (clock.__setitem__(0, t), cm.stamp([{"n": "1", "col": col, "assigned": who}])["1"])[1]
+    at("2026-12-01T11:00Z", "build", ["Ann"])
+    assert at("2026-12-01T12:00Z", "qa", ["Bob"])["started"] == "2026-12-01T12:00Z"  # an open card's hand-over
+    assert at("2026-12-02T10:00Z", "done", ["Cy"])["started"] == "2026-12-01T12:00Z", "a hand-over into Done reset started"
+    assert at("2026-12-03T10:00Z", "done", ["Di"])["started"] == "2026-12-01T12:00Z", "a hand-over on a Done card reset started"
+    old = CardMarks(None, lambda: "2026-12-05T00:00Z")  # an old Done card: no started to invent
+    old.stamp([{"n": "9", "col": "done", "assigned": ["Ann"]}])
+    assert old.stamp([{"n": "9", "col": "done", "assigned": ["Cy"]}])["9"]["started"] is None, "an old Done card got a false started"
+
+
 def marks_selftest(tmp):
     """The card time marks: first sight, started, hand-over, hold and release, Done, the file, the cap."""
     clock, path = ["2026-12-01T10:00Z"], os.path.join(tmp, "m-marks.json")
@@ -8249,7 +8264,6 @@ def marks_selftest(tmp):
     v = at("2026-12-02T09:00Z", col="done")
     assert v["done"] == "2026-12-02T09:00Z" and len(v["pauses"]) == 2 and v["paused"]["at"] == "2026-12-01T15:00Z", v  # a Done card keeps them
     assert v["resumed"] == "2026-12-02T09:00Z", v
-    assert at("2026-12-02T10:00Z", col="done", assigned=["Cy"])["started"] == "2026-12-01T12:00Z"  # no hand-over reset on a Done card
     assert at("2026-12-03T09:00Z", col="qa")["done"] is None  # it left Done
     assert at("2026-12-04T09:00Z", col="done")["done"] == "2026-12-02T09:00Z"  # the first time is kept
     two = CardMarks(path, lambda: "2030-01-01T00:00Z")  # a restart reads the file
@@ -10596,6 +10610,7 @@ def run_selftest():
         open_questions_selftest(tmp)
         done_selftest(tmp)
         marks_selftest(tmp)
+        marks_done_selftest()
         priority_selftest(tmp)
         ensure_selftest(tmp)
         canon_selftest(tmp)
