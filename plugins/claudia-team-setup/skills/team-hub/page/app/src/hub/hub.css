@@ -270,7 +270,8 @@ html[data-hub-off] .pc-composer .pc-send { opacity: .5; cursor: default; }
 .pill.pc-prio { justify-self: start; color: var(--fg); border: 1.5px solid var(--fg); background: transparent; }
 .pc-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .pc-kbar .pc-search { flex: 1 1 100%; max-width: none; }
-.pc-choose { position: relative; flex: 1 1 0; min-width: 0; }
+.pc-choose { position: relative; flex: 1 1 9rem; min-width: 9rem; }
+.pc-kbar > .pc-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-choose-btn { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--fg); font: inherit; font-weight: 600; cursor: pointer; }
 .pc-choose-btn > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-choose-btn[data-chosen] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
