@@ -107,6 +107,7 @@ app/src/hub/rooms.ts
 app/src/hub/session.ts
 app/src/hub/teams.ts
 app/src/hub/tick.ts
+app/src/hub/tiles.ts
 app/src/hub/uploads.ts
 app/src/lib/api.ts
 app/src/lib/forgetDevice.ts

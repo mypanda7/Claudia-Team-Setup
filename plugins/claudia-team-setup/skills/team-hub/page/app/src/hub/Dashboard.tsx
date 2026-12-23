@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 
 export interface Tile {
   title: string;
-  number?: number;
+  number?: number | string;
   note?: string;
   bars?: [string, number][];
   rows?: { label: string; value?: string | number; go?: () => void }[];
@@ -26,6 +26,14 @@ export function Dashboard({ label, back, tiles }: { label: string; back: string;
         <a className="btn ghost small" href={back}>Back to the board</a>
         <h2 ref={head} tabIndex={-1} className="pc-dash-title">{label}</h2>
       </div>
+      <Tiles tiles={tiles} />
+    </>
+  );
+}
+
+export function Tiles({ tiles }: { tiles: Tile[] }) {
+  return (
+    <>
       <div className="pc-dash">
         {tiles.map((t) => {
           const most = Math.max(1, ...(t.bars ?? []).map(([, n]) => n));

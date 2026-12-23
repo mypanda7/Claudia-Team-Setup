@@ -1,0 +1,48 @@
+import { daysBetween, daysText, local, type Fmt, type Marks } from './marks.ts';
+import { UNASSIGNED } from './filters.ts';
+
+export interface Item { id: string; row: { n: string | null; piece: string; col: string; tags: string[]; assigned?: string[]; working?: string[]; marks?: Marks } }
+export interface BoardTile { title: string; number?: string; note?: string; rows?: { label: string; value?: string | number; go?: () => void }[]; empty?: string }
+
+const name = ({ row }: Item) => `${row.n ? `#${row.n} ` : ''}${row.piece}`;
+const agentsOf = ({ row }: Item) => [...new Set([...(row.assigned ?? []), ...(row.working ?? [])])];
+
+export function oldestOpen(items: Item[], now: string) {
+  let best: { item: Item; days: number } | undefined;
+  for (const item of items) {
+    const days = item.row.col === 'done' ? null : daysBetween(item.row.marks?.created, now);
+    if (days !== null && (!best || days > best.days)) best = { item, days };
+  }
+  return best;
+}
+
+export function longestFinish(items: Item[]) {
+  let best: { item: Item; days: number } | undefined;
+  for (const item of items) {
+    const days = item.row.col === 'done' ? daysBetween(item.row.marks?.created, item.row.marks?.done) : null;
+    if (days !== null && (!best || days > best.days)) best = { item, days };
+  }
+  return best;
+}
+
+export function heldPerAgent(items: Item[]): [string, number][] {
+  const agents = [...new Set(items.flatMap(agentsOf))].sort();
+  const held = items.filter(({ row }) => row.col !== 'done' && row.tags.includes('held'));
+  return [...agents, UNASSIGNED].map((a): [string, number] => [a, held.filter((i) => (a === UNASSIGNED ? agentsOf(i).length === 0 : agentsOf(i).includes(a))).length]);
+}
+
+export function boardTiles(items: Item[], open: (id: string) => void, now: string, f: Fmt = local): BoardTile[] {
+  const old = oldestOpen(items, now);
+  const long = longestFinish(items);
+  return [
+    {
+      title: 'Oldest open task', number: daysText(old?.days ?? 0), note: old ? `Created ${f(old.item.row.marks!.created!, true)}` : 'No open tasks.',
+      rows: old ? [{ label: name(old.item), go: () => open(old.item.id) }] : [],
+    },
+    {
+      title: 'Longest time to finish a task', number: daysText(long?.days ?? 0), note: long ? `Created ${f(long.item.row.marks!.created!, true)}, done ${f(long.item.row.marks!.done!, true)}` : 'No finished tasks yet.',
+      rows: long ? [{ label: name(long.item), go: () => open(long.item.id) }] : [],
+    },
+    { title: 'Held tasks per agent', rows: heldPerAgent(items).map(([label, value]) => ({ label, value })), empty: 'No agents yet.' },
+  ];
+}
