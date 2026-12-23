@@ -82,9 +82,10 @@ not happen again." Each rule below comes from a mistake that happened more than 
    record is reported.
 3. RULE: A record never carries a placeholder commit id (`HEAD~0`, "no commit id yet"); after the commit write the real
    id from `git log`. CHECK: grep the record for the id of every commit named in the report.
-4. RULE: A new test file starts guard-safe: no private words in fixtures (use a reserved `.test` host), and a
-   password-like fixture value built from parts, for example `['t', 'est'].join('')`. CHECK: the guarded commit is not
-   stopped by "private-word hit(s); secret shape".
+4. RULE: A new test file starts guard-safe: no private words in fixtures (use a reserved `.test` host), and an
+   obviously fake value the guard accepts; if the guard still stops, report BLOCKED (never rewrite the value to get
+   past it). CHECK: the guarded commit is not stopped by a private-word or secret-shape hit, or the stop is reported
+   as BLOCKED.
 5. RULE: Right after `git worktree add`, make the `node_modules` junctions. Never `git worktree remove`, `rm -rf` or
    recreate a folder through a junction: remove the junction itself first. CHECK: the entry count of the main
    checkout's `node_modules` is the same after any worktree clean-up.
