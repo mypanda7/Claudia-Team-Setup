@@ -94,6 +94,24 @@ findings in a living file, `.handoff/checkpoints/advisor-lessons.md`, which it c
 newest first. A finding becomes part of this file only through the setup-change route (QA, audit, the owner's push
 word), never by editing it in place.
 
+## Rules against repeated mistakes (owner, 2026-12-23)
+Owner: "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not
+happen again."
+
+1. RULE: A task message to a sub session starts with `CLEAR: skipped <real pending item>`, or the session is cleared
+   first; "a notice" or "not known" is refused. Name the item from that session's own last report.
+   CHECK: the send is not refused by the clear gate.
+2. RULE: Edit the memory index and other files from the raw text, never from a display copy; the "> " line prefix is
+   added only on display. CHECK: re-read the file, copy the line without the prefix, and the one Edit succeeds first
+   time.
+3. RULE: Before telling a session a gateway count, check the sessions' own claims and the whole `gateway.py list`, not
+   one filtered grep. CHECK: the count sent matches `list | awk '{print $2}' | sort | uniq -c` for today, taken over
+   the whole project and not split by session.
+4. RULE: A relayed sub session report is labelled "not checked by me" unless you read the file or commit yourself.
+   CHECK: each relay line says checked or unchecked.
+5. RULE: A stop-hook wake notice for another session gets one line and no action, and the same state is never relayed
+   twice. CHECK: such a turn has at most one line.
+
 ## Gotchas
 - You start Legal Team, GTM and the Researcher and no other session; none of them is ever detached (P175).
 - Product and setup work are not yours; never build, commit, push or deploy from here.
