@@ -6,9 +6,13 @@ export type Fmt = (at: string, day?: boolean) => string;
 export const local: Fmt = (at, day) => new Date(at).toLocaleString(undefined, day ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 const DAY = 86_400_000;
-export function daysBetween(from: string | null | undefined, to: string | null | undefined) {
+export function spanBetween(from: string | null | undefined, to: string | null | undefined) {
   const span = from && to ? Date.parse(to) - Date.parse(from) : NaN;
-  return Number.isNaN(span) ? null : Math.max(0, Math.round(span / DAY));
+  return Number.isNaN(span) ? null : Math.max(0, span);
+}
+export function daysBetween(from: string | null | undefined, to: string | null | undefined) {
+  const span = spanBetween(from, to);
+  return span === null ? null : Math.round(span / DAY);
 }
 export const daysText = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
 

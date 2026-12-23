@@ -1,4 +1,4 @@
-import { daysBetween, daysText, local, type Fmt, type Marks } from './marks.ts';
+import { daysBetween, daysText, spanBetween, local, type Fmt, type Marks } from './marks.ts';
 import { UNASSIGNED } from './filters.ts';
 
 export interface Item { id: string; row: { n: string | null; piece: string; col: string; tags: string[]; assigned?: string[]; working?: string[]; marks?: Marks } }
@@ -10,19 +10,19 @@ const agentsOf = ({ row }: Item) => [...new Set([...(row.assigned ?? []), ...(ro
 const unknown = (items: Item[], kind: (r: Item['row']) => boolean) => items.some((i) => kind(i.row));
 
 export function oldestOpen(items: Item[], now: string) {
-  let best: { item: Item; days: number } | undefined;
+  let best: { item: Item; days: number; span: number } | undefined;
   for (const item of items) {
-    const days = item.row.col === 'done' ? null : daysBetween(item.row.marks?.created, now);
-    if (days !== null && (!best || days > best.days)) best = { item, days };
+    const span = item.row.col === 'done' ? null : spanBetween(item.row.marks?.created, now);
+    if (span !== null && (!best || span > best.span)) best = { item, days: daysBetween(item.row.marks?.created, now)!, span };
   }
   return best;
 }
 
 export function longestFinish(items: Item[]) {
-  let best: { item: Item; days: number } | undefined;
+  let best: { item: Item; days: number; span: number } | undefined;
   for (const item of items) {
-    const days = item.row.col === 'done' ? daysBetween(item.row.marks?.created, item.row.marks?.done) : null;
-    if (days !== null && (!best || days > best.days)) best = { item, days };
+    const span = item.row.col === 'done' ? spanBetween(item.row.marks?.created, item.row.marks?.done) : null;
+    if (span !== null && (!best || span > best.span)) best = { item, days: daysBetween(item.row.marks?.created, item.row.marks?.done)!, span };
   }
   return best;
 }
