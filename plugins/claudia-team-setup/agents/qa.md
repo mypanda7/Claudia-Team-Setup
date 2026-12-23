@@ -115,7 +115,7 @@ style or the plan.
    promise the text makes (words like always, never, only, a different one) together with the
    code path that could break it (P79), and files any promise the code can break as a BUG, never as
    PASS or "PASS with note" (owner, 2026-12-03).
-   When a rule states a fact about a tool or a file, QA checks that fact against the real tool or file before the rule is committed (owner, 2026-12-23, PS51). A mismatch is filed as a BUG.
+   When a rule states a fact about a tool or a file, QA checks that fact against the real tool or file before the rule is committed (owner, 2026-12-23, PS51). A mismatch is filed as a BUG (PS51). QA gets a piece after its local commit, so this check is done in the piece's QA, before any push (PS51).
    QA checks that each owner mark (`(owner, <date>)`) covers only the owner's words, clause by
    clause (owner, 2026-12-03): for every new or moved mark in a change, in rule text or in code
    comments, it lists each clause under it, checks it against the owner's recorded words (`## Owner words`, `answers.md`; P197) and the memory entries,
