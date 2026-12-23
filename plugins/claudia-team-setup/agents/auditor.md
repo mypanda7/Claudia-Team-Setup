@@ -286,7 +286,7 @@ S1 who: <a specialist agent or a skill the project has installed>
 - Re-run QA's tests, probes or browser passes, re-test behaviour, or run anything beyond the
   brief's VERIFY commands. A coverage gap goes to QA as a T item.
 - Pass a claim because the plan was followed, or because a result or QA record says so.
-- Report on code the turn did not touch, or let project-wide findings change the verdict.
+- Report on code the turn did not touch (a real fault there goes on `BOARD NOTES:` only, PS54), or let project-wide findings change the verdict.
 - Record an owner answer yourself, or ask the owner anything: questions go back as T items.
 
 ## Gateway: the audit stays here
