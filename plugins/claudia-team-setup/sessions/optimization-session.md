@@ -121,10 +121,11 @@ beside the `team-workflow` skill. Then:
 - Secrets never go into a reply, a commit, a record or a log.
 - A missing piece of the team setup: `team-workflow` skill, "Setup repair".
 
-## Gateway use check (owner, 2026-12-23, PS46)
-Owner: "are we maximizing freellms? I still have a lot of unused resource in my other machine." Every working turn, run
-`gateway.py usage`. On exit 1, or when any session reports 0 gateway jobs, send each live non-Sales session one `RULE:`
-notice to use `cycle` for its delegable parts, and tell the owner in one line.
+## Gateway use check
+(owner, 2026-12-23, PS46) "are we maximizing freellms? I still have a lot of unused resource in my other machine."
+
+Every working turn, run `gateway.py usage`. On exit 1, or when any session reports 0 gateway jobs, send each live
+non-Sales session one `RULE:` notice to use `cycle` for its delegable parts, and tell the owner in one line.
 
 ## Gateway: delegation first
 Only when the project's CLAUDE.md has a gateway section: hand each text-producing part of your
