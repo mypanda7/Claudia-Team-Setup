@@ -205,7 +205,6 @@ html[data-hub-off] .pc-composer .pc-send { opacity: .5; cursor: default; }
 @supports (backdrop-filter: blur(1px)) { .card.pc-board-card[data-working] { background: var(--working-fill); backdrop-filter: blur(12px); } }
 [data-flag="you"] { --h: 24; }
 [data-flag="wait"] { --h: 55; }
-[data-flag="hold"] { --h: 92; }
 .card.pc-board-card[data-flag], :root .pc-hover-card.pc-board-hover[data-flag] { background: linear-gradient(180deg, oklch(var(--flag-fl) .06 var(--h) / var(--flag-fa)), oklch(var(--flag-fl) .045 var(--h) / var(--flag-fb))); border: 1px solid oklch(72% .13 var(--h) / .55); border-left: 4px solid oklch(72% .14 var(--h)); box-shadow: var(--card-hi), var(--card-shadow), 0 0 18px oklch(72% .14 var(--h) / var(--flag-glow)); }
 .pc-flag { justify-self: start; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; color: oklch(var(--flag-il) .10 var(--h)); border: 1px solid oklch(72% .12 var(--h) / .7); background: oklch(72% .13 var(--h) / .16); box-shadow: var(--card-hi), 0 0 8px oklch(72% .14 var(--h) / .25); }
 .card.pc-board-card[data-flag] .note { color: var(--fg); opacity: .75; }
