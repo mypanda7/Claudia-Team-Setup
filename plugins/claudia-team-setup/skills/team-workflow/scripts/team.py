@@ -2898,7 +2898,9 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
                          + ", ".join(new[:5]) + "; nothing pushed")
     stale = page_stale(sha, top, project)
     # PS45: a stale copy stops only a push that carries the page; no origin/main ref (any diff failure) counts as carrying it.
-    carries = subprocess.run(["git", "-C", str(top), "diff", "--quiet", "origin/main", sha, "--", PAGE], stderr=subprocess.DEVNULL).returncode != 0
+    # The sync tool itself (sync.mjs, .gitattributes) lives in the page folder but is not the copied page.
+    tool = [f":(exclude){PAGE}/sync.mjs", f":(exclude){PAGE}/.gitattributes"]
+    carries = subprocess.run(["git", "-C", str(top), "diff", "--quiet", "origin/main", sha, "--", PAGE] + tool, stderr=subprocess.DEVNULL).returncode != 0
     if stale and not carries:
         print(f"note: the Claudia page copy is {len(stale)} file(s) behind the project; this push does not carry the page")
     elif stale:
@@ -3011,6 +3013,25 @@ def page_gate_selftest() -> None:
         origin_here()
         other_commit("o2.txt")
         assert "app/d.ts" in stale(pr) and "not audited" in stale(pr), "an unaudited page file still stops a push that does not carry the page"
+
+        # PS45 fix: the sync tool files are not the page; anything else under the page folder still is
+        (r / ".handoff" / "page-approved.txt").write_text("app/a.ts\napp/c.ts\napp/d.ts\n", encoding="utf-8")
+        origin_here()
+        (r / PAGE / "sync.mjs").write_text("s", encoding="utf-8")
+        (r / PAGE / ".gitattributes").write_text("g", encoding="utf-8")
+        commit()
+        got, out = noted()
+        assert got == "" and "this push does not carry the page" in out, ("sync tool only", got, out)
+        origin_here()
+        (r / PAGE / "sync.mjs").write_text("s2", encoding="utf-8")
+        (r / PAGE / "app" / "c.ts").write_text("c2", encoding="utf-8")
+        commit()
+        assert "stale for 1 file(s)" in stale(pr), "sync tool plus an app file carries the page"
+        origin_here()
+        (r / PAGE / "overlay").mkdir()
+        (r / PAGE / "overlay" / "x").write_text("x", encoding="utf-8")
+        commit()
+        assert "stale for 1 file(s)" in stale(pr), "a new overlay file carries the page"
 
 
 def git_push_team(a) -> None:
