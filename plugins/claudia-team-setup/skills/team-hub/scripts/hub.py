@@ -2007,18 +2007,25 @@ HOLD_TAG = re.compile(r"\bHold:\s*(.*)", re.I)
 
 
 def hold_who(text):
-    """Who a card waits for, read from the fixed tag `Hold: owner | session <name> | outside <what>` (`;` also parts it): `owner` means
-    the owner, a session names that session, outside names that party, `none` names no one. Free words after Hold: name no one."""
+    """Who a card waits for, read from the fixed tag `Hold: owner | session <name> | outside <what>` (`;` also parts it), cut at
+    "Assigned:" or "Was:". `owner` (with or without a bracket) means the owner, `session X` names X, `outside Y` names Y; a bracket
+    after a name is dropped, a bracket alone after `session` names no one and after `outside` is the party; `none` names no one.
+    Free words after Hold: name no one."""
     m = HOLD_TAG.search(text or "")
+    body = re.split(r"\b(?:Assigned|Was):", m[1])[0] if m else ""
+    body = re.sub(r"\([^()]*\)", lambda b: b[0].replace("|", "\x00").replace(";", "\x01").replace(".", "\x02"), body)
     names = []
-    for part in re.split(r"\s*[|;]\s*", m[1]) if m else ():
+    for part in re.split(r"\s*[|;]\s*", body):
         part = re.split(r"\.(?:\s|$)", part.strip())[0].strip()
-        k = re.fullmatch(r"(session|outside)\s+(.+)", part, re.I)
-        if part.lower() == "owner":
+        if re.fullmatch(r"owner(?:\s*\(.*\))?", part, re.I):
             names.append("owner")
-        elif k and k[2].strip().lower() != "none":
-            names.append(k[2].strip())
-    return ", ".join(names)
+            continue
+        k = re.fullmatch(r"(session|outside)\b\s*([^(]*?)\s*(?:\((.*)\))?", part, re.I)
+        if k:
+            who = k[2] or ((k[3] or "") if k[1].lower() == "outside" else "")
+            if who.strip().lower() not in ("", "none"):
+                names.append(who.strip())
+    return re.sub(r"[\x00\x01\x02]", lambda c: {"\x00": "|", "\x01": ";", "\x02": "."}[c[0]], ", ".join(names))
 
 
 def parse_marks(raw):
@@ -8250,6 +8257,9 @@ def marks_selftest(tmp):
     assert v["resumed"] == "2026-12-01T14:00Z" and v["paused"]["at"] == "2026-12-01T13:00Z", v
     for text, who in (("Hold: owner | session none | outside none", "owner"), ("Hold: owner; session AI Tech Lead; outside none. Needs you: x", "owner, AI Tech Lead"),
                       ("Hold: session QA Engineer | outside Meta", "QA Engineer, Meta"), ("Hold: owner | session none | outside none", "owner"),
+                      ("Hold: owner (the push word)", "owner"), ("Hold: session (cause to confirm on the next sweep)", ""),
+                      ("Hold: outside (Apple review; 3 days)", "Apple review; 3 days"), ("Hold: session QA Engineer (waiting) | outside none Assigned: Bob", "QA Engineer"),
+                      ("Hold: owner Was: build", "owner"), ("Hold: session X (y). Needs you: z | outside none", "X"),
                       ("Hold: waiting on key", ""), ("no tag here", "")):
         hc = CardMarks(None, lambda: "2026-12-05T00:00Z")
         hc.stamp([{"n": "0", "col": "qa"}])
