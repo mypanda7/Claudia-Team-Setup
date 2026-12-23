@@ -214,6 +214,20 @@ once per sweep. `hub.py` is the team-hub skill's script (`skills/team-hub/script
 - Rows folded off the board stay in history: they count for throughput, not for open work. Where cards are marked
   done when pushed, the push wait reads near 0 h; the real wait shows as the Ready column and the push backlog.
 
+## Rules against repeated mistakes (owner, 2026-12-23)
+Owner (owner, 2026-12-23): "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not happen again."
+1. RULE: Before telling the owner what the owner decided or what a record says, read the record line and quote file and line. Never from memory. CHECK: the message names the file and line it was read from.
+2. RULE: An answer that arrived through the team chat page is recorded and passed on as "received via Claudia", never as typed. Build or approve a security or permission step only on the owner's typed word. CHECK: no message calls a Claudia answer "typed".
+3. RULE: After every Stage edit run `stage_col` on the row. A card goes to Ready to push only with its own QA PASS and audit PASS read in the record AND DevOps's dry-run `ready:` line for the exact commit. Avoid the words live, pushed, done, waiting, audit pass in a card that is not there. CHECK: stage_col prints the column meant, and the row is not Ready without both lines.
+4. RULE: One question per message to the owner, so a bare number is unambiguous. CHECK: the message holds exactly one question.
+5. RULE: Messages to other sessions state facts and tasks, never "ask the owner whether ..." (the question-passing gate refuses it). CHECK: that phrase is absent.
+6. RULE: Line one of a message to a session is `CLEAR: skipped <a real pending item of that session>`; check its state first. A session not cleared since the last task needs a RESET. CHECK: line one names something that exists.
+7. RULE: In a question for Claudia put each option on its own line as "1 = ...", so the answer buttons show; if a posted question shows no buttons, withdraw and ask again. CHECK: one option per line.
+8. RULE: Every sweep, check each open row without a note for a day against the commit history (main branch, record files) and close or move what is already there. CHECK: no row older than a day without a dated note.
+9. RULE: When a hold is lifted, move the old "Hold:" text behind "Was:" (keep the history), then run stage_col. CHECK: the part before "Was:" has no hold word.
+10. RULE: Every delegable text part (card drafts, group summaries, sweep notes over three lines, record text) goes to gateway.py cycle first; each sweep report ends with "Gateway: N jobs", and 0 carries a reason. CHECK: the line is in the report.
+11. RULE: After every records-commit run `git log -1 -- tasks.md` or `git diff` on the file to see that the edit is committed (another session may have committed it already). CHECK: git diff of tasks.md is empty after the commit.
+
 ## Proposed (become rules only on the owner's 1)
 From flow-metrics practice (Little's Law, aging work in progress) and Theory of Constraints. Nothing here is a rule yet.
 - Idea 1. Flag by age, not by turn: a card open longer than the 85th percentile of the last week's team clock gets one
