@@ -1977,6 +1977,43 @@ def fresh_agents(hub):
     return getattr(hub.fetch, "current", hub.fetch)()
 
 
+PRIORITY_FILE = ".handoff/priorities.md"
+PRIORITY_MAX = 64 * 1024
+_NAMED_LINE = re.compile(r"^[ \t]*named[ \t]*:(.*)$", re.I | re.M)
+_PRIO_OPT = re.compile(r"ai team optimization|\[setup\]", re.I)
+_PRIO_SKILL = re.compile(r"\bskills?\b.{0,40}\b(?:update|file|change)|\b(?:update|change)\w*\b.{0,40}\bskill\b", re.I)
+
+
+def priority_named(project):
+    """Card numbers on the `Named: 727, 728, 729` line of the priorities file, lower case. A missing, linked, oversized
+    or unreadable file is an empty set."""
+    try:
+        path = os.path.join(project, *PRIORITY_FILE.split("/"))
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > PRIORITY_MAX:
+            return set()
+        with open(path, "rb") as f:
+            text = f.read(PRIORITY_MAX + 1).decode("utf-8", "replace")
+    except (OSError, ValueError, TypeError):
+        return set()
+    return {t.lower() for m in _NAMED_LINE.finditer(text) for t in (x.strip() for x in m[1].split(",")) if NUM_RE.fullmatch(t)}
+
+
+def priority_for(row, named):
+    """{"on", "why"} for one board row: the first of three rules that matches; a Done card is never a priority."""
+    off = {"on": False, "why": ""}
+    if row.get("col") == "done":
+        return off
+    text = " ".join(str(row.get(k) or "") for k in ("piece", "stage", "next"))
+    if _PRIO_OPT.search(text) or any("ai team optimization" in a.lower() for a in row.get("assigned") or []):
+        return {"on": True, "why": "Every AI Team Optimization task is a priority task."}
+    if _PRIO_SKILL.search(" ".join(str(row.get(k) or "") for k in ("piece", "stage"))):
+        return {"on": True, "why": "Every skill update is a priority task."}
+    if str(row.get("n") or "").lower() in named:
+        return {"on": True, "why": "The owner named this card as a priority."}
+    return off
+
+
 def board_view(hub, doc):
     """doc with `asking` on a row an open question ties to, `working` on every row and `doneAt` on every Done row. Built per answer, outside the cached board and
     outside `rev`."""
@@ -1984,6 +2021,7 @@ def board_view(hub, doc):
         return doc
     marks = working_marks(hub.project, hub.fetch())
     days = hub.done.stamp(doc["rows"])
+    named = priority_named(hub.project)  # read once for every card
     reg = load_registry(hub.project) or {}  # read once for every card
     rows = team_rows(reg, fresh_agents(hub), hub.project)
     to = lambda n: target_view(hub, n, *comment_target(hub.project, n, reg=reg)[::2], rows=rows)
@@ -1995,7 +2033,7 @@ def board_view(hub, doc):
             return target_view(hub, n, *comment_target(hub.project, n, c["i"], reg=reg)[::2], rows=rows)
         except ValueError:  # the card's file changed since the board was read: no target, the board still answers
             return None
-    return dict(doc, rows=[dict(r, working=marks.get(r["n"], []), target=to(r["n"]),
+    return dict(doc, rows=[dict(r, working=marks.get(r["n"], []), target=to(r["n"]), priority=priority_for(r, named),
                                 comments=[dict(c, reply_to=reply(r["n"], c)) for c in r.get("comments", [])],
                                 **({"asking": asking[r["n"]]} if r["n"] in asking else {}),
                                 **({"doneAt": days[r["n"]]} if r["n"] in days else {}))
@@ -7994,6 +8032,52 @@ def done_selftest(tmp):
     assert broken.stamp([{"n": "1", "col": "done"}]) == {"1": "2030-01-01"} and broken.dirty  # a failed write keeps memory
 
 
+def priority_selftest(tmp):
+    """Computed Priority: three rules in order, a Done card never, the Named line of the file alone."""
+    pj = os.path.join(tmp, "prio")
+    os.makedirs(os.path.join(pj, ".handoff"))
+    path = os.path.join(pj, *PRIORITY_FILE.split("/"))
+    row = lambda **k: dict({"n": "9", "col": "build", "piece": "plain card", "stage": "built", "next": "none", "assigned": []}, **k)
+    assert priority_named(pj) == set()  # a missing file is no error
+    mk = lambda t: open(path, "wb").write(t.encode())
+    mk("Priorities, long prose: card 5 and 6 matter, Named: 8 is in the middle of it.\nnamed : 727, 728 ,729b, x1, 12345678\nNamed: 9\n")
+    assert priority_named(pj) == {"727", "728", "729b", "9"}, priority_named(pj)
+    named = priority_named(pj)
+    off = {"on": False, "why": ""}
+    assert priority_for(row(n="1"), named) == off and priority_for(row(n="8"), named) == off
+    opt = priority_for(row(n="1", assigned=["AI Team Optimization"]), named)
+    assert opt == {"on": True, "why": "Every AI Team Optimization task is a priority task."}, opt
+    assert priority_for(row(n="1", piece="[Setup] tidy"), named)["on"] and priority_for(row(n="1", next="ask ai team optimization"), named)["on"]
+    assert priority_for(row(n="1", col="done", assigned=["AI Team Optimization"]), named) == off
+    assert priority_for(row(n="1", piece="Update the hub skill file"), named)["why"] == "Every skill update is a priority task."
+    assert priority_for(row(n="1", piece="change how the skill reads"), named)["on"]
+    assert priority_for(row(n="1", piece="skilled workers"), named) == off
+    assert priority_for(row(n="729B"), named)["why"] == "The owner named this card as a priority."
+    assert priority_for(row(n="729"), named) == off and priority_for(row(n="9", col="done"), named) == off
+    assert all("/" not in priority_for(r, named)["why"] and "\\" not in priority_for(r, named)["why"] for r in (row(n="9"), row(piece="[Setup]")))
+    mk("x" * (PRIORITY_MAX + 1) + "\nNamed: 5")
+    assert priority_named(pj) == set()
+    os.remove(path)
+    real = os.path.join(tmp, "real-prio.md")
+    open(real, "w").write("Named: 5")
+    try:
+        os.symlink(real, path)
+        assert priority_named(pj) == set()  # a link is not read
+    except (OSError, NotImplementedError):
+        pass
+    # through board_view
+    tasks_dir = os.path.join(pj, ".handoff", "20260101-000000-tl")
+    os.makedirs(os.path.join(pj, ".handoff", "checkpoints"))
+    os.makedirs(tasks_dir)
+    open(os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"), "w").write("Turn folder: .handoff/20260101-000000-tl/\n")
+    with open(os.path.join(tasks_dir, "tasks.md"), "w", encoding="utf-8", newline="") as f:
+        f.write("| # | Piece | Stage | Next |\n|---|---|---|---|\n| 1 | [Setup] a | queued | none |\n| 2 | b | queued | none |\n")
+    hub = type("H", (), {"project": pj, "fetch": staticmethod(lambda: None)})()
+    hub.done = DoneDates(None)
+    v = board_view(hub, board_doc(pj))["rows"]
+    assert [r["priority"]["on"] for r in v] == [True, False], v
+
+
 def make_link(real, link):
     """(P267) A directory link `link` to `real` (a symlink, or a junction on Windows), True when made."""
     try:
@@ -10244,6 +10328,7 @@ def run_selftest():
         om1_selftest(tmp)
         open_questions_selftest(tmp)
         done_selftest(tmp)
+        priority_selftest(tmp)
         ensure_selftest(tmp)
         canon_selftest(tmp)
         exit_selftest(tmp)
