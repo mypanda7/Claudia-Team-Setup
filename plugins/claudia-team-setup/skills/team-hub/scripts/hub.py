@@ -2262,6 +2262,354 @@ def run_git(git, project, args, out=False):
     return p.returncode, o
 
 
+# Row 679 push runner: the fixed argument lists, one child at a time, fixed words out. Git's own text is read here and never leaves.
+PUSH_CALL, PUSH_TOTAL, PUSH_OUT = 180, 600, 8192  # seconds a call, seconds in all, characters of output kept (the tail)
+PUSH_SHA = re.compile(r"[0-9a-f]{40}")
+PUSH_HERE = os.path.dirname(os.path.realpath(__file__))  # a variable only so the selftest can point it elsewhere
+PUSH_URL = re.compile(r"(?:[a-z][a-z0-9+.-]*://)?(?:[^/@:\s]+(?::[^/@\s]*)?@)?([a-z0-9.-]+)(?::\d+)?[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?/?",
+                      re.I)
+# team.py's own words, first match wins; fixed word out. PUSH_MARKS must still occur in team.py (the selftest reads it).
+PUSH_STOPS = ((r"STOP: not a fast-forward", "not_ff"), (r"STOP: blocked file\(s\)", "blocked"),
+              (r"STOP: \d+ private-word hit\(s\)", "private"), (r"STOP: the Claudia page sync stopped", "page_sync"),
+              (r"STOP: \d+ Claudia page file\(s\) not audited", "page_audit"), (r"STOP: the Claudia page copy is stale", "page_stale"),
+              (r"STOP: words file not found", "words"), (r"git fetch\b.{0,80}? failed", "fetch"), (r"git push\b.{0,80}? failed", "push"))
+PUSH_MARKS = ("STOP: not a fast-forward", "STOP: blocked file(s)", "private-word hit(s)", "STOP: the Claudia page sync stopped",
+              "Claudia page file(s) not audited", "STOP: the Claudia page copy is stale", "STOP: words file not found", "failed: {(out.stderr")
+
+
+def run_push(argv, cwd, left):
+    """(exit code, output tail); (None, "") when nothing ran, it ran too long (then killed) or no time is left.
+    No stdin, no window, no GIT_* variables and no prompt, so a missing login fails and never hangs."""
+    t = min(PUSH_CALL, left)
+    if t <= 0:
+        return None, ""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env["GIT_TERMINAL_PROMPT"], env["GCM_INTERACTIVE"] = "0", "never"
+    kw = {"creationflags": 0x08000000} if WIN else {"start_new_session": True}
+    try:
+        p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, **kw)
+        try:
+            o = p.communicate(timeout=t)[0]
+        except subprocess.TimeoutExpired:
+            kill_tree(p)
+            return None, ""
+        except BaseException:
+            kill_tree(p)
+            raise
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+    return p.returncode, (o or b"")[-PUSH_OUT:].decode("utf-8", "replace")
+
+
+PUSH_RUNNER = run_push  # every push-side child goes through this name; the selftest swaps it
+
+
+def push_reason(text):
+    """A fixed word for team.py's output: the first line start in PUSH_STOPS that matches, else "error"."""
+    for pat, word in PUSH_STOPS:
+        if re.search("(?m)^" + pat, text or ""):
+            return word
+    return "error"
+
+
+def push_repo_dir(project, name):
+    return project if name == "project" else team_repo(project) if name == "team" else None
+
+
+def push_team_py(project):
+    """team.py of the plugin this hub runs from; refused when missing, a link or inside the project."""
+    p = os.path.normpath(os.path.join(PUSH_HERE, "..", "..", "team-workflow", "scripts", "team.py"))
+    try:
+        ok = stat.S_ISREG(os.lstat(p).st_mode) and not inside(os.path.realpath(p), os.path.realpath(project))
+    except OSError:
+        ok = False
+    if not ok:
+        raise ValueError("team.py")
+    return p
+
+
+def push_argv(project, repo, sha, dry):
+    """The fixed argument list of plan 4 for repo "project" or "team"; ValueError for anything else. Nothing from a request is in it."""
+    if not (isinstance(sha, str) and PUSH_SHA.fullmatch(sha)):
+        raise ValueError("sha")
+    py = os.path.join(os.path.dirname(sys.executable), "python.exe") if WIN else sys.executable  # pythonw would flash windows
+    d = push_repo_dir(project, repo)
+    if not (d and os.path.isfile(py)):
+        raise ValueError("repo")
+    words = os.path.join(project, ".handoff", "private-words.txt")
+    a = [py, "-I", "-B", push_team_py(project), "git"]
+    a += ["push-project", sha, "--repo", d, "--branch", "main", "--words", words] if repo == "project" else \
+         ["push-team", sha, "--repo", d, "--words", words]
+    return a + ["--dry-run"] if dry else a
+
+
+def push_remote_norm(url):
+    """`host/owner/repo` (lower case, no login, no .git) of an origin address, or None."""
+    m = PUSH_URL.fullmatch((url or "").strip())
+    return "/".join(m.groups()).lower() if m else None
+
+
+def push_remote_pinned(project, repo, stored):
+    """(ok, word): origin (fetch and push address) is the stored host/owner/repo and no insteadOf rewrite is set; read-only git."""
+    d, git = push_repo_dir(project, repo), git_exe(project)
+    if not (d and git and isinstance(stored, str) and stored):
+        return False, "remote"
+    base = [git, "--literal-pathspecs", "-C", d]
+    if PUSH_RUNNER(base + ["config", "--get-regexp", r"^url\..*insteadof$"], project, 30)[0] != 1:  # 1 = none set; 0 or an error = refuse
+        return False, "remote"
+    for extra in ([], ["--push"]):
+        code, text = PUSH_RUNNER(base + ["remote", "get-url"] + extra + ["origin"], project, 30)
+        if code != 0 or push_remote_norm(text) != stored:
+            return False, "remote"
+    return True, "ok"
+
+
+def push_remote_tip(project, name, sha, left):
+    """"pushed" | "not_pushed" | "unknown" from `git ls-remote origin refs/heads/main` (read-only)."""
+    git, d = git_exe(project), push_repo_dir(project, name)
+    if not (git and d):
+        return "unknown"
+    code, text = PUSH_RUNNER([git, "--literal-pathspecs", "-C", d, "ls-remote", "origin", "refs/heads/main"], project, left)
+    w = (text or "").split()[:2]
+    if code != 0 or len(w) < 2 or not PUSH_SHA.fullmatch(w[0]) or w[1] != "refs/heads/main":
+        return "unknown"
+    return "pushed" if w[0] == sha else "not_pushed"
+
+
+def push_release(project, release, say, again=None, stored=None):
+    """Push the repos of a cleared release: pin check of all, dry run of all (one STOP stops everything), then say(start line),
+    again() (False = the release changed), then the real pushes one by one, stopping at the first that is not clean.
+    stored: {name: "host/owner/repo"}. Returns {"state": pushed|stopped|part|unknown, "repos": {name: {"sha", "state", "word"}}}
+    with fixed words only; no git text is returned, said or kept. The caller turns no result into a retry."""
+    end = time.monotonic() + PUSH_TOTAL
+    left = lambda: end - time.monotonic()
+    try:
+        ents = [(e["name"], e["tip"], [c for c in e["cards"] if NUM_RE.fullmatch(c)]) for e in release["repos"]]
+        res = {"state": "stopped", "repos": {n: {"sha": s[:7], "state": "waiting", "word": "skipped"} for n, s, _ in ents}}
+        argv = {n: (push_argv(project, n, s, True), push_argv(project, n, s, False)) for n, s, _ in ents}
+        assert ents and len(res["repos"]) == len(ents)
+    except (KeyError, TypeError, ValueError, AssertionError, AttributeError):
+        return {"state": "stopped", "repos": {}}
+
+    def stop(name, state, word):
+        res["repos"][name].update(state=state, word=word)
+        return res
+
+    for n, _, _ in ents:
+        ok, word = push_remote_pinned(project, n, (stored or {}).get(n))
+        if not ok:
+            return stop(n, "stopped", word)
+    for n, _, _ in ents:  # nothing real runs until every repo passed its dry run
+        code, text = PUSH_RUNNER(argv[n][0], project, left())
+        if code != 0:
+            return stop(n, "stopped", "timeout" if code is None else push_reason(text))
+    say("Pushing cards %s (%s)." % (", ".join(c for _, _, cs in ents for c in cs) or "none", ", ".join("%s %s" % (n, s[:7]) for n, s, _ in ents)))
+    if again is not None and not again():
+        return stop(ents[0][0], "stopped", "changed")
+    for n, s, _ in ents:
+        code, text = PUSH_RUNNER(argv[n][1], project, left())
+        clean = code == 0 and re.search(r"(?m)^pushed %s .*; ls-remote %s\s*$" % (s[:7], s), text or "")
+        word = "ok" if clean else "timeout" if code is None else push_reason(text)
+        state = "pushed" if clean else push_remote_tip(project, n, s, left())
+        res["repos"][n].update(state=state, word=word)
+        if state != "pushed":
+            break
+    st = [r["state"] for r in res["repos"].values()]
+    res["state"] = "unknown" if "unknown" in st else "pushed" if all(x == "pushed" for x in st) else "part" if "pushed" in st else "stopped"
+    return res
+
+
+def push_run_selftest():
+    """Fakes only: PUSH_RUNNER, git_exe and PUSH_HERE are swapped and put back; the one real child is python itself."""
+    saved = PUSH_RUNNER, git_exe, PUSH_HERE
+    calls, script, said, g = [], {}, [], globals()
+    SP, ST, SO = "abc1234" + "0" * 33, "def5678" + "0" * 33, "1234567" + "f" * 33
+    JUNK = "https://acmeuser:tok@github.com/acme/proj.git zebrafish 246810"
+
+    def kind(a):
+        name = "team" if ("push-team" in a or os.path.join(tmp, "team") in a) else "project"
+        if "push-project" in a or "push-team" in a:
+            return ("dry" if "--dry-run" in a else "real"), name
+        k = "ls" if "ls-remote" in a else "cfg" if "config" in a else "urlpush" if "--push" in a else "url"
+        return k, name
+
+    def fake(a, cwd, left):
+        k = kind(a)
+        calls.append((k, a, cwd, left))
+        assert k in script, "no fake for " + repr(k)
+        v = script[k]
+        return v() if callable(v) else v
+
+    def pins(**kw):
+        d = {}
+        for n in ("project", "team"):
+            d[("cfg", n)] = (1, "")
+            d[("url", n)] = (0, "https://acmeuser:tok@github.com/acme/%s.git\n" % ("proj" if n == "project" else n))
+            d[("urlpush", n)] = (0, "git@github.com:acme/%s.git\n" % ("proj" if n == "project" else n))
+        return d
+
+    def case(**over):
+        script.clear()
+        script.update(pins())
+        script.update({("dry", "project"): (0, "ready: abc1234 (1 commit(s))"), ("dry", "team"): (0, "ready: def5678"),
+                       ("real", "project"): (0, "pushed abc1234 (1 commit(s)) to main; ls-remote " + SP),
+                       ("real", "team"): (0, "pushed def5678 (1 commit(s)) to main; ls-remote " + ST)})
+        script.update({tuple(k.split("_")): v for k, v in over.items()})
+        del calls[:], said[:]
+        return push_release(proj, rel, said.append, lambda: True, STORED)
+
+    def real_calls():
+        return [c[0] for c in calls if c[0][0] == "real"]
+
+    g["PUSH_RUNNER"] = lambda *a: (_ for _ in ()).throw(AssertionError("PUSH_RUNNER used with no fake set"))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = os.path.join(tmp, "proj")
+            os.makedirs(os.path.join(proj, ".handoff"))
+            os.makedirs(os.path.join(tmp, "team"))
+            pathlib.Path(proj, "CLAUDE.md").write_text("- TEAM REPO CLONE: %s\n" % os.path.join(tmp, "team"), encoding="utf-8")
+            STORED = {"project": "github.com/acme/proj", "team": "github.com/acme/team"}
+            rel = {"repos": [{"name": "project", "tip": SP, "commits": [SP], "cards": ["668"]},
+                             {"name": "team", "tip": ST, "commits": [ST], "cards": ["670"]}]}
+            g["git_exe"] = lambda p: "git"
+            # 1: exact argument lists
+            d = os.path.join(proj, ".handoff", "private-words.txt")
+            a, b, c = push_argv(proj, "project", SP, False), push_argv(proj, "team", ST, False), push_argv(proj, "project", SP, True)
+            assert a[1:3] == ["-I", "-B"] and a[3] == os.path.normpath(a[3]) and a[3].endswith("team.py") and a[4:] == [
+                "git", "push-project", SP, "--repo", proj, "--branch", "main", "--words", d], a
+            assert b[4:] == ["git", "push-team", ST, "--repo", os.path.join(tmp, "team"), "--words", d], b
+            assert c[:-1] == a and c[-1] == "--dry-run" and "--project" not in a + b and not any("force" in x for x in a + b)
+            for bad in (SP[:39], SP.upper(), SP + "0", "", None, "abc; rm"):
+                try:
+                    push_argv(proj, "project", bad, False)
+                    raise AssertionError("a bad sha was accepted: %r" % (bad,))
+                except ValueError:
+                    pass
+            for nm in ("other", "", None):
+                try:
+                    push_argv(proj, nm, SP, False)
+                    raise AssertionError("a bad repo name was accepted")
+                except ValueError:
+                    pass
+            # team.py missing, inside the project, a link
+            sc = os.path.join(tmp, "x", "skills", "team-workflow", "scripts")
+            os.makedirs(sc)
+            os.makedirs(os.path.join(tmp, "x", "skills", "team-hub", "scripts"))
+            g["PUSH_HERE"] = os.path.join(tmp, "x", "skills", "team-hub", "scripts")
+            for pr in (proj, os.path.join(tmp, "x")):
+                try:
+                    push_argv(pr, "project", SP, False)
+                    raise AssertionError("team.py accepted: missing or inside the project")
+                except ValueError:
+                    pass
+                pathlib.Path(sc, "team.py").write_text("x", encoding="utf-8") if pr == proj else None
+            assert push_argv(proj, "project", SP, False)[3] == os.path.join(sc, "team.py")
+            os.remove(os.path.join(sc, "team.py"))
+            try:
+                os.symlink(os.path.join(tmp, "x", "real.py"), os.path.join(sc, "team.py"))
+                pathlib.Path(tmp, "x", "real.py").write_text("x", encoding="utf-8")
+                try:
+                    push_argv(proj, "project", SP, False)
+                    raise AssertionError("a linked team.py was accepted")
+                except ValueError:
+                    pass
+            except (OSError, NotImplementedError):
+                pass  # this OS refuses links for this user: the link case is skipped
+            g["PUSH_HERE"] = saved[2]
+            g["PUSH_RUNNER"] = fake
+            # 2: both repos, in order: pins, dry runs, say, real pushes, no ls-remote
+            r = case()
+            assert r["state"] == "pushed" and r["repos"]["project"] == {"sha": "abc1234", "state": "pushed", "word": "ok"}, r
+            assert [c[0][0] for c in calls] == ["cfg", "url", "urlpush"] * 2 + ["dry", "dry", "real", "real"], calls
+            assert said == ["Pushing cards 668, 670 (project abc1234, team def5678)."], said
+            assert all(c[2] == proj and 0 < c[3] <= PUSH_TOTAL for c in calls)
+            # 3: the second dry run stops: nothing real, nothing said
+            r = case(dry_team=(1, "STOP: not a fast-forward of origin/main\n" + JUNK))
+            assert r["state"] == "stopped" and r["repos"]["team"]["word"] == "not_ff" and not real_calls() and not said, (r, calls)
+            # 4: the second real push fails and origin shows another sha: part
+            r = case(real_team=(1, "git push -q origin x failed: fatal\n" + JUNK), ls_team=(0, SO + "\trefs/heads/main\n"))
+            assert r["state"] == "part" and r["repos"]["project"]["state"] == "pushed", r
+            assert r["repos"]["team"] == {"sha": "def5678", "state": "not_pushed", "word": "push"}, r
+            # the first real push failing stops before the second
+            r = case(real_project=(1, "STOP: 3 private-word hit(s); nothing pushed"), ls_project=(0, SO + "\trefs/heads/main\n"))
+            assert r["state"] == "stopped" and r["repos"]["team"]["word"] == "skipped" and len(real_calls()) == 1, (r, calls)
+            # 5: every STOP and git failure in the table, and an unknown text
+            for text, word in (("STOP: not a fast-forward of origin/main", "not_ff"), ("STOP: blocked file(s) in the range: a", "blocked"),
+                               ("STOP: 2 private-word hit(s); nothing pushed", "private"),
+                               ("STOP: the Claudia page sync stopped (x); nothing pushed", "page_sync"),
+                               ("STOP: 4 Claudia page file(s) not audited (y): a", "page_audit"),
+                               ("STOP: the Claudia page copy is stale for 1 file(s)", "page_stale"),
+                               ("STOP: words file not found: w", "words"), ("git fetch -q origin main failed: nope", "fetch"),
+                               ("git push -q origin abc:refs/heads/main failed: no", "push"), ("something else " + JUNK, "error"), ("", "error")):
+                assert push_reason(text) == word, (text, push_reason(text))
+                assert push_reason("noise\n" + text) == word
+            assert push_reason("a STOP: not a fast-forward") == "error"  # only at a line start
+            tp = pathlib.Path(os.path.join(HERE, "..", "..", "team-workflow", "scripts", "team.py")).read_text(encoding="utf-8")
+            for m in PUSH_MARKS:
+                assert m in tp, "team.py no longer says: " + m
+            # 6: unknown error -> ls-remote silent -> unknown, the second repo never runs
+            r = case(real_project=(1, "boom " + JUNK), ls_project=(None, ""))
+            assert r["state"] == "unknown" and r["repos"]["project"]["word"] == "error" and len(real_calls()) == 1, r
+            # 7: a timeout: ls-remote same / other / silent
+            r = case(real_project=(None, ""), ls_project=(0, SP + "\trefs/heads/main\n"))
+            assert r["repos"]["project"] == {"sha": "abc1234", "state": "pushed", "word": "timeout"} and r["state"] == "pushed", r
+            r = case(real_project=(None, ""), ls_project=(0, SO + "\trefs/heads/main\n"))
+            assert r["state"] == "stopped" and r["repos"]["project"]["state"] == "not_pushed", r
+            r = case(real_project=(None, ""), ls_project=(None, ""))
+            assert r["state"] == "unknown", r
+            r = case(real_project=(None, ""), ls_project=(0, ""))
+            assert r["state"] == "unknown", r
+            # 8: exit 1 after the push went through (and exit 0 with no ls-remote line): ls-remote decides
+            r = case(real_project=(1, "git fetch failed: " + JUNK), ls_project=(0, SP + "\trefs/heads/main\n"))
+            assert r["state"] == "pushed" and r["repos"]["project"]["word"] == "fetch", r
+            r = case(real_project=(0, "done"), ls_project=(0, SP + "\trefs/heads/main\n"))
+            assert r["state"] == "pushed", r
+            # 9: nothing from the output, the address, a private word or a PIN is returned or said
+            for kw in ({"dry_team": (1, JUNK)}, {"real_team": (1, JUNK), "ls_team": (0, JUNK)}, {"real_project": (1, JUNK), "ls_project": (None, JUNK)}):
+                r = case(**kw)
+                blob = json.dumps(r) + " ".join(said)
+                for w in ("acmeuser", "tok@", "zebrafish", "246810", "github"):
+                    assert w not in blob, (w, blob)
+            # 10: the release changed after the dry run: nothing real
+            script.clear()
+            case()
+            del calls[:]
+            r = push_release(proj, rel, said.append, lambda: False, STORED)
+            assert r["state"] == "stopped" and r["repos"]["project"]["word"] == "changed" and not real_calls(), r
+            # 11: the remote pin: a stored difference, an insteadOf, a different push address, no stored value: no git push at all
+            for kw in ({"url_team": (0, "https://github.com/acme/other.git\n")}, {"urlpush_project": (0, "https://github.com/evil/proj\n")},
+                       {"cfg_project": (0, "url.x.insteadof y\n")}, {"cfg_team": (128, "")}, {"url_project": (None, "")}):
+                r = case(**kw)
+                assert r["state"] == "stopped" and "remote" in [x["word"] for x in r["repos"].values()] and not any(
+                    c[0][0] in ("dry", "real") for c in calls) and not said, (kw, r)
+            script.clear()
+            script.update(pins())
+            assert push_release(proj, rel, said.append, lambda: True, None)["repos"]["project"]["word"] == "remote"
+            for u, n in (("https://github.com/Acme/Proj.git", "github.com/acme/proj"), ("git@github.com:acme/proj.git\n", "github.com/acme/proj"),
+                         ("ssh://git@github.com:22/acme/proj", "github.com/acme/proj"), ("https://u:p@h.io/o/r/", "h.io/o/r"),
+                         ("/some/local/dir", None), ("https://h.io/o/r\nhttps://h.io/o/r", None), ("", None)):
+                assert push_remote_norm(u) == n, (u, push_remote_norm(u))
+            # a bad sha in the release: nothing runs
+            del calls[:]
+            assert push_release(proj, {"repos": [{"name": "project", "tip": "abc", "commits": ["abc"], "cards": []}]}, said.append, None, STORED) \
+                == {"state": "stopped", "repos": {}} and not calls
+            # 12: the real runner: no GIT_* in the child, its two fixed variables, a tail cap, a kill at the limit, no time left
+            g["PUSH_RUNNER"] = saved[0]
+            os.environ["GIT_FAKE_ONE"] = "x"
+            try:
+                code, text = run_push([sys.executable, "-I", "-c", "import os\nprint(sorted(k for k in os.environ if k.upper().startswith(('GIT_','GCM_'))))"], tmp, 30)
+            finally:
+                del os.environ["GIT_FAKE_ONE"]
+            assert code == 0 and "GIT_TERMINAL_PROMPT" in text and "GCM_INTERACTIVE" in text and "GIT_FAKE_ONE" not in text, (code, text)
+            code, text = run_push([sys.executable, "-I", "-c", "print('y' * 20000); print('end')"], tmp, 30)
+            assert code == 0 and len(text) <= PUSH_OUT and text.strip().endswith("end"), len(text)
+            t0 = time.monotonic()
+            assert run_push([sys.executable, "-I", "-c", "import time; time.sleep(60)"], tmp, 1) == (None, "") and time.monotonic() - t0 < 20
+            assert run_push([sys.executable, "-c", "pass"], tmp, 0) == (None, "") and run_push(["no-such-program-xyz"], tmp, 5) == (None, "")
+    finally:
+        g["PUSH_RUNNER"], g["git_exe"], g["PUSH_HERE"] = saved
+
+
 def git_saved(git, project, rel):
     """True when HEAD holds exactly the file's content: tracked, same blob hash, and no difference to HEAD."""
     c1, head = run_git(git, project, ["rev-parse", "--verify", "-q", "HEAD:" + rel], True)
@@ -8157,6 +8505,7 @@ def selftest():
     try:
         run_selftest()
         release_selftest()
+        push_run_selftest()
         assert not unasked, "a window would have opened"
     finally:
         ChatStore._confirmed = REAL_CONFIRMED
