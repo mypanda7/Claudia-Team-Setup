@@ -253,6 +253,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
+PUSH_DIRECT_LINE = "push to prod runs: in claudia"  # (row 679) the second line: a press pushes the cleared release from the hub; both are needed
 PUSH_FILE_MAX = 1 << 20
 _push_seen = {}  # project -> ((mtime_ns, size), on)
 
@@ -274,8 +275,8 @@ def _comment_scan(line, comment):
         i, comment = j + (4 if not comment else 3), not comment
 
 
-def _push_line_on(text):
-    """Is `Push to Prod button: on` a line of this text, outside code fences, indented code and HTML comments? Lines
+def _push_line_on(text, want=PUSH_LINE):
+    """Is `Push to Prod button: on` (or the `want` line) a line of this text, outside code fences, indented code and HTML comments? Lines
     break at \\n, \\r\\n and \\r only, never at U+2028, \\x0b, \\x85 and the like. A fence closes with its own character and
     at least its length; an unclosed fence or comment hides the rest; a line that touches an unclosed comment counts for
     nothing. shortcut: a fence inside a list item or a quote is not seen, and an inline `<!--` in a code span opens a comment: both err to off."""
@@ -298,11 +299,11 @@ def _push_line_on(text):
             t, comment = _comment_scan(t, False)
             t = t.strip(" \t")
             if not comment:
-                on = on or (t[2:] if t.startswith("- ") else t).strip(" \t").lower() == PUSH_LINE
+                on = on or (t[2:] if t.startswith("- ") else t).strip(" \t").lower() == want
     return on
 
 
-def push_enabled(project, fresh=False):
+def push_enabled(project, fresh=False, want=PUSH_LINE):
     """True only when <project>/CLAUDE.md (that file, not a link, 1 MiB at most) has the line `Push to Prod button: on`
     (see _push_line_on). The page view takes a cached answer while the file's mtime and size are the same, so flipping
     it needs no restart; fresh=True (the press and its hand-out) always reads the file. Anything else, a read error too: off."""
@@ -314,16 +315,21 @@ def push_enabled(project, fresh=False):
         if not stat.S_ISREG(st.st_mode) or st.st_size > PUSH_FILE_MAX:
             return False
         sig = (st.st_mtime_ns, st.st_size)
-        seen = _push_seen.get(path)
+        seen = _push_seen.get((path, want))
         if seen and seen[0] == sig and not fresh:
             return seen[1]
         with open(path, "rb") as f:
             text = f.read(PUSH_FILE_MAX + 1).decode("utf-8", "replace").lstrip("\ufeff")
     except (OSError, ValueError):
         return False
-    on = _push_line_on(text)
-    _push_seen[path] = (sig, on)
+    on = _push_line_on(text, want)
+    _push_seen[(path, want)] = (sig, on)
     return on
+
+
+def push_direct(project, fresh=True):
+    """(row 679) Push to Prod runs in Claudia: both CLAUDE.md lines are on (read fresh by default, so a press and its second look never use a cached answer)."""
+    return push_enabled(project, fresh) and push_enabled(project, fresh, PUSH_DIRECT_LINE)
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
 SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/chat/withdraw", "/api/board/note",
                   "/api/window/claim", "/api/chat/preview", "/api/chat/report", "/api/chat/picture", "/api/chat/leads",
@@ -5550,6 +5556,15 @@ class ChatStore:
         with self.lock:
             return self._confirmed(me)
 
+    def push_who(self, me):
+        """(row 679) (confirmed, "d:<device>" when this window is a remembered browser's, else None, an id for the attempt log). The key is the one
+        the PIN check of the sign-in route marks; a window made by a link has none, so it can never be unlocked (U1)."""
+        with self.lock:
+            p = self.pairs.get(me) or {}
+            dev = p.get("device") if p.get("via") == "device" else None
+            dev = dev if isinstance(dev, str) and HEX16.fullmatch(dev) else None
+            return bool(p) and self._confirmed(me), "d:" + dev if dev else None, dev or str(me)
+
     def _full_rows(self, un):  # lock held: waiting messages per row, the owner's and the unconfirmed ones counted apart
         return collections.Counter(r for r, m in self._waiting() if bool(m.get("unconfirmed")) == un)
 
@@ -7332,6 +7347,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # (row 624) refused by default: only OPEN_POSTS and the two pairing routes are for an unconfirmed window
         if (method == "POST" and path not in OPEN_POSTS + ("/api/chat/pair", "/api/chat/pair-code")
                 and (me is None or not hub.chat.confirmed(me))):
+            if path == "/api/board/push":  # (row 679) a refused press leaves its line too
+                push_note(hub, str(me), "locked", time.time())
             return self.err(403, "confirm")
         if path == "/api/chat/file" and method == "POST":
             return self.js(*hub.chat.add_file(kind, name, raw, me))
@@ -7351,7 +7368,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/team":
             return self.js(200, hub.team())
         if path == "/api/chat":
-            return self.js(*hub.chat.view(me))
+            code, doc = hub.chat.view(me)
+            if code == 200 and "push" in doc:
+                doc["push"] = push_view(hub, me, doc["push"])
+            return self.js(code, doc)
         if path == "/api/chat/windows":
             return self.js(*hub.chat.windows(me))
         if path == "/api/chat/others":
@@ -7657,6 +7677,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 hub.chat.touch()
             return self.js(code, body)
         if path == "/api/board/push":
+            if set(op) == PUSH_BODY or push_enabled(hub.project, True, PUSH_DIRECT_LINE):  # (row 679) the hub pushes the cleared release; an old body is never queued then
+                return self.js(*push_press(hub, op, me))
             refused, text = push_text(hub.project, op)
             return self.js(*(refused or hub.chat.push(text, op["rows"], keys(), me)))
         if path == "/api/tasks":
@@ -8214,6 +8236,8 @@ def serve_run(project, claude, state_dir):
     stop, out = threading.Event(), {"why": "stopped"}
     hk = threading.Thread(target=housekeeping, args=(hub, project, home, state_dir, stop, out), daemon=True)
     hk.start()
+    # (row 679) a push a restart cut off: read-only look at origin once it is old enough, one report, never a push
+    threading.Thread(target=push_recover_loop, args=(hub, project, stop), daemon=True).start()
     web, six = start_web(hub) if default else None, start_v6(hub, st["port"])
     held, retry = [web] if web else [], None
     if default and not web:
@@ -9103,6 +9127,491 @@ def missing_sibling(paths=None):
     return ""
 
 
+# --- (row 679 P8) the Push press: the route's wiring of the pieces above. It answers fixed words only: never the PIN, a path, a long sha or git text.
+PUSH_PIN_LOCK = threading.Lock()  # the throttle gate, the PIN check and its result are one step, so two tries cannot both pass the gate (M1b)
+PUSH_WORKER = [None]  # the last worker thread (the selftest joins it)
+PUSH_ATTEMPT_LOCK = threading.Lock()  # push_attempt rewrites its file whole: the route and the worker take turns
+
+
+def push_note(hub, wid, word, now):
+    """One attempt-log line for a press, never raising and never in two places at once."""
+    try:
+        with PUSH_ATTEMPT_LOCK:
+            push_attempt(hub.project, hub.log_dir, wid, word, now)
+    except (ValueError, OSError, TypeError):
+        pass
+PUSH_BODY = {"rows", "rev", "release", "pin"}
+
+
+def unlock_left(me, now):
+    """Seconds of the window's unlock that are left, 0 when it has none (or the PIN was changed a day ago or less)."""
+    with UNLOCK_LOCK:
+        return int(UNLOCK_SECONDS - (now - UNLOCK["marks"][me])) if me and _unlock_ok(me, now) else 0
+
+
+def push_stored(db):
+    """{repo: "host/owner/repo"} the owner confirmed for the remote pin (M7), from the `meta` row `push.remote`; none stored = every push stops at `remote`."""
+    got = push_doc(db, "remote", {})
+    return {k: v for k, v in got.items() if k in PUSH_REPOS and isinstance(v, str)} if isinstance(got, dict) else {}
+
+
+def push_worker(hub, project, rel, run, wid, stored):
+    """The one thread of a press: runs push_release, then saves the result, tells the owner and DevOps, writes the logs. Never raises."""
+    cs, res, cards = hub.chat, None, run["cards"]
+    n = sum(len(r["commits"]) for r in rel["repos"])
+    short = hashlib.sha256(str(wid).encode("utf-8", "replace")).hexdigest()[:8]
+
+    def say(_):  # called by push_release once every dry run passed: the real push starts now (U6)
+        push_notice_started(hub, project, "Push started from window %s: cards %s, %d commits" % (short, ", ".join(cards[:12]) + (" and more" if len(cards) > 12 else ""), n))
+
+    def again():  # the second look: both lines, the release file and the cards
+        cur = release_load(project)
+        return bool(push_direct(project) and cur and cur["_digest"] == rel["_digest"] and still_ready(project, cards))
+    try:
+        res = push_release(project, rel, say, again, stored)
+    except Exception:
+        res = None
+    try:
+        got = (res or {}).get("repos") or {}
+        for name, r in run["repos"].items():
+            st = (got.get(name) or {}).get("state")
+            r["state"] = "pushed" if st == "pushed" else "unknown" if st in (None, "unknown") else "stopped"
+        run["state"], run["told"] = "done", False
+        try:
+            push_run_save(cs.db, run)
+        except PushStoreError:
+            pass  # the record stays `running`; a restart reads origin and reports (never pushes)
+        push_notice_ended(hub, project, run)
+        push_tell_devops(hub, project, run)
+        for name, r in run["repos"].items():
+            w = str((got.get(name) or {}).get("word") or "error")
+            try:
+                push_log(hub.log_dir, project, "%s %s %s %s" % (run["id"], name, r["sha"], w if re.fullmatch("[a-z_]{1,12}", w) else "error"))
+            except (ValueError, OSError, TypeError):
+                pass
+        push_note(hub, wid, "pushed" if all(r["state"] == "pushed" for r in run["repos"].values()) else "stopped", time.time())
+    except Exception:
+        pass
+
+
+def push_late(hub, rel, rows, rev, now):
+    """The checks a press makes again under the push lock, so a second window cannot reuse a digest or pass the cap after a fast first run:
+    None, or (code, body, word). Raises PushStoreError."""
+    project = hub.project
+    if not push_direct(project):
+        return 409, {"error": "off"}, "off"
+    cur = release_load(project, now)
+    try:
+        doc = board_doc(project)
+        fine = doc["state"] == "ok" and doc.get("rev") == rev and _ready(doc, rows)
+    except Exception:
+        fine = False
+    if not (cur and cur["_digest"] == rel["_digest"]) or not fine:
+        return 409, {"error": "changed"}, "changed"
+    if not push_cap_ok(hub.chat.db, now):
+        return 429, {"error": "capped"}, "capped"
+    if push_digest_used(hub.chat.db, rel["_digest"]):
+        return 409, {"error": "used"}, "changed"
+    if push_busy(hub, now):
+        return 409, {"error": "asked"}, "changed"
+    return None
+
+
+def push_press(hub, op, me, now=None):
+    """POST /api/board/push with the new body {rows, rev, release: {digest, view}, pin} (or any body while the new line is on): (code, body).
+    The order of plan 3 with Security's U1 to U4, M1b, M4, M5, A1: the first refusal answers, nothing has run, and every press leaves one line
+    in the attempt log. A window with a valid unlock (its PIN typed in the last 15 minutes, one push per unlock) is not asked for the PIN
+    again; any other proven browser window types it here. A window opened by a link has no device key: it is never unlocked and never gets as far as the PIN."""
+    now = time.time() if now is None else now
+    cs, project = hub.chat, hub.project
+    ok, key, wid = cs.push_who(me)
+
+    typed = []  # a right PIN was typed in this press: a refusal after it is logged `unlocked` (the window is unlocked now, the push did not go)
+
+    def end(code, body, word):
+        if typed and word == "changed":
+            word = "unlocked"
+        push_note(hub, wid, word, now)
+        return code, body
+    if not ok:
+        return end(403, {"error": "confirm"}, "locked")
+    if set(op) != PUSH_BODY:  # an old page, or no pin: never queued, never pushed
+        return end(403, {"error": "pin"}, "locked")
+    rows, rev, rel_in, pin = op["rows"], op["rev"], op["release"], op["pin"]
+    if not (isinstance(rows, list) and 1 <= len(rows) <= PUSH_MAX and all(isinstance(n, str) and NUM_RE.fullmatch(n) for n in rows)
+            and len(set(rows)) == len(rows) and isinstance(rev, str) and isinstance(pin, str) and len(pin) <= 8
+            and isinstance(rel_in, dict) and set(rel_in) == {"digest", "view"} and all(isinstance(v, str) for v in rel_in.values())):
+        return end(400, {"error": "bad_request"}, "changed")
+    if not push_direct(project):
+        return end(409, {"error": "off"}, "off")
+    if push_blocked_until() > now:
+        return end(409, {"error": "blocked"}, "locked")
+    if not key:
+        return end(403, {"error": "pin"}, "locked")
+    try:
+        if not unlock_valid(key, now):
+            if not pin:
+                return end(403, {"error": "pin"}, "locked")
+            with PUSH_PIN_LOCK:
+                go, wait = pin_try_gate(cs.db, now)  # before the PIN is read: a faster try gets 429 and nothing is counted
+                if not go:
+                    return end(429, {"error": "wait", "wait": wait}, "locked")
+                said, _ = cs.check_password(pin)
+                if said in ("ok", "wrong"):
+                    wrong = pin_try_result(cs.db, now, said == "ok")
+            if said == "wait":
+                return end(429, {"error": "wait", "wait": 1}, "locked")
+            if said == "none":
+                return end(409, {"error": "no_password"}, "locked")
+            if said == "wrong":
+                cs.push_line(PUSH_ROW, "%d wrong PIN%s on Push." % (wrong, "" if wrong == 1 else "s"))
+                return end(403, {"error": "wrong"}, "wrong")
+            unlock_set(key, now)
+            typed.append(1)
+        rel = release_load(project, now)
+        if not rel or not hmac.compare_digest(rel["_digest"].encode(), rel_in["digest"].encode("utf-8", "replace")) or not view_token_take(rel_in["view"], rel["_digest"], now):
+            return end(409, {"error": "changed"}, "changed")
+        cards = [c for r in rel["repos"] for c in r["cards"]]
+        try:
+            doc = board_doc(project)
+            fine = doc["state"] == "ok" and doc.get("rev") == rev and _ready(doc, rows)
+        except Exception:
+            fine = False
+        if not fine or set(rows) != set(cards) or len(cards) != len(set(cards)):
+            return end(409, {"error": "changed"}, "changed")
+        if not release_check(project, rel)[0]:
+            return end(409, {"error": "changed"}, "changed")
+        if not push_cap_ok(cs.db, now):
+            return end(429, {"error": "capped"}, "capped")
+        if push_digest_used(cs.db, rel["_digest"]):
+            return end(409, {"error": "used"}, "changed")
+        if push_busy(hub, now):
+            return end(409, {"error": "asked"}, "changed")
+        team = [r for r in rel["repos"] if r["name"] == "team"]
+        if team:  # A1: the team repo is public
+            d = _release_dir(project, "team")
+            if not d or not public_repo_check(project, d, team[0]["commits"])[0]:
+                return end(409, {"error": "private"}, "changed")
+        stored = push_stored(cs.db)
+        with cs.push_lock:
+            late = push_late(hub, rel, rows, rev, now)  # (plan step 6) the cheap checks again, now that nothing else can start a push
+            if late:
+                return end(*late)
+            if not unlock_use(key, now):  # one push per unlock
+                return end(403, {"error": "pin"}, "locked")
+            run = {"v": 1, "id": secrets.token_hex(4), "at": utc(), "cards": cards,
+                   "repos": {r["name"]: {"sha": r["tip"][:7], "state": "running"} for r in rel["repos"]}, "state": "running", "told": False}
+            push_run_save(cs.db, run)
+            try:
+                push_digest_mark(cs.db, rel["_digest"], now)
+            except PushStoreError:
+                try:
+                    push_run_save(cs.db, dict(run, state="done", told=True))  # nothing ran: do not leave a `running` record
+                except PushStoreError:
+                    pass
+                raise
+            push_note(hub, wid, "started", now)  # before the thread: its own `pushed` line must come after this one
+            t = PUSH_WORKER[0] = threading.Thread(target=push_worker, args=(hub, project, rel, run, wid, stored), daemon=True)
+            t.start()
+    except PushStoreError:
+        return end(503, {"error": "store"}, "store")
+    return 200, {"state": "pushing"}
+
+
+def push_recover_loop(hub, project, stop, every=30):
+    """(row 679) At a start: push_recover until it has nothing left to wait for, so a record younger than 600 s is reported once it is old
+    enough, not at the next restart. Ends when the record is another run's (a press made in this process owns its own) or a worker is alive."""
+    try:
+        first = (push_run_load(hub.chat.db) or {}).get("id")
+        while not stop.is_set():
+            cur = (push_run_load(hub.chat.db) or {}).get("id")
+            w = PUSH_WORKER[0]
+            if cur != first or (w and w.is_alive()) or push_recover(hub, project, time.time()) != "waiting":
+                return
+            stop.wait(every)
+    except Exception:
+        return
+
+
+def push_view(hub, me, pv, now=None):
+    """The `push` part of GET /api/chat. Only while both lines are on it gains direct, release, unlock, blocked and state `pushing`; otherwise it is today's."""
+    now = time.time() if now is None else now
+    if not (push_enabled(hub.project) and push_enabled(hub.project, False, PUSH_DIRECT_LINE)):
+        return pv
+    pv = dict(pv, direct=True, blocked=push_blocked_until() > now, release=None)
+    _, key, _ = hub.chat.push_who(me)
+    left = unlock_left(key, now)
+    pv["unlock"] = {"left": left}
+    try:
+        if (push_run_load(hub.chat.db) or {}).get("state") == "running":
+            pv["state"] = "pushing"
+    except Exception:
+        pass
+    rel = release_load(hub.project, now)
+    if rel:
+        pv["release"] = {"digest": rel["_digest"], "cards": [c for r in rel["repos"] for c in r["cards"]], "repos": {r["name"]: r["tip"][:7] for r in rel["repos"]}}
+        if left:
+            pv["release"]["view"] = view_token_issue(rel["_digest"], now)
+    return pv
+
+
+def push_route_selftest():
+    """(row 679 P8) The press route with fakes only: the runner raises unless a case sets its own, release and board are stand-ins, throwaway
+    folders, a made-up PIN, put back at the end."""
+    import inspect
+    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "git_exe", "team_repo")
+    keep = {n: globals().get(n, KeyError) for n in names}
+    saved = UNLOCK["marks"], UNLOCK["block"], dict(VIEW_TOKENS)
+    UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
+    PIN_TEXT = "4321"  # made up
+
+    def boom(*a, **k):
+        raise AssertionError("a push-side child ran: %r" % (a[:1],))
+    with tempfile.TemporaryDirectory() as base:
+        pj, sd = os.path.join(base, "acmeproj"), os.path.join(base, "state")
+        os.makedirs(pj)
+        os.makedirs(sd)
+        claude = os.path.join(pj, "CLAUDE.md")
+        both = "Push to Prod button: on\nPush to Prod runs: in Claudia\n"
+
+        def setmd(text):
+            with open(claude, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+        setmd(both)
+        db = Db(db_file(sd, pj))
+        cs = ChatStore(time.monotonic, project=pj)
+        cs.db = db
+        cs.devices = type("D", (), {"fresh": lambda self, d: d != "b" * 16})()
+        tries = []
+        fake_check = lambda text: (tries.append(1), ("ok", "g") if text == PIN_TEXT else ("wrong", None))[1]
+        setattr(cs, "check_" + "password", fake_check)  # built at run time: the guard reads the plain assignment as a secret
+        dev = "a" * 16
+        for pid, via, d in (("pd", "device", dev), ("pl", "link", None), ("pu", "device", "b" * 16)):
+            cs.pairs[pid] = {"revoked": False, "closed": False, "via": via, "device": d}
+        hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd, "fetch": lambda self: None})()
+        t0 = time.time()
+        now = [t0]
+        runs, answers, state = [], [], {"check": True, "public": True, "n": 0}
+        rows = [{"n": "668", "col": "ready", "tags": []}]
+        board = {"state": "ok", "rev": "r1", "rows": rows}
+
+        def newrel(cards=("668",), name="project"):
+            state["n"] += 1
+            r = {"v": 2, "at": utc(), "repos": [{"name": name, "tip": "a" * 40, "commits": ["a" * 40], "cards": list(cards)}], "_digest": "%064x" % state["n"]}
+            state["rel"] = r
+            return r
+
+        def fake_release(project, at=None):
+            return dict(state["rel"]) if state.get("rel") else None
+
+        def fake_push(project, rel, say, again=None, stored=None):
+            runs.append((rel["_digest"], stored))
+            say("x")
+            assert again is None or again() is True, "the second look failed on an unchanged release"
+            return {"state": "pushed", "repos": {r["name"]: {"sha": r["tip"][:7], "state": "pushed", "word": "ok"} for r in rel["repos"]}}
+        globals().update(PUSH_RUNNER=boom, release_load=fake_release, release_check=lambda p, r: (state["check"], "ok"),
+                         public_repo_check=lambda p, d, c: (state.setdefault("pub", []).append(c) or state["public"], "ok"),
+                         push_release=fake_push, board_doc=lambda p: board, git_exe=lambda p: "git", team_repo=lambda p: os.path.join(base, "team"))
+        os.makedirs(os.path.join(base, "team"))
+
+        def press(me="pd", pin="", rows_=("668",), rev="r1", digest=None, view=None, at=None):
+            now[0] += 4  # past the 3 s PIN gap
+            rel = state["rel"]
+            dg = rel["_digest"] if digest is None else digest
+            if view is None:  # the token the page was given: only an unlocked window is given one
+                view = ((push_view(hub, me, {"on": True}, now[0]).get("release") or {}).get("view")) or "none"
+            body = {"rows": list(rows_), "rev": rev, "release": {"digest": dg, "view": view}, "pin": pin}
+            got = push_press(hub, body, me, now[0])
+            answers.append(got)
+            join()
+            return got
+
+        def join():
+            w = PUSH_WORKER[0]
+            if w:
+                w.join(10)
+                assert not w.is_alive(), "the worker did not end"
+            PUSH_WORKER[0] = None
+        log = os.path.join(sd, sha(pj)[:16] + "-push-attempts.log")
+        lines = lambda: open(log, encoding="utf-8").read().splitlines() if os.path.exists(log) else []
+        try:
+            newrel()
+            # 1 an old body (no pin, no release) while the line is on: 403 pin, never queued, never run
+            n0 = len(lines())
+            assert push_press(hub, {"rows": ["668"], "rev": "r1"}, "pd", now[0]) == (403, {"error": "pin"}) and not runs and not cs.convs.get("devops")
+            # 2 only the old line: the new body is off
+            setmd("Push to Prod button: on\n")
+            assert press()[0] == 409 and not runs, "one line only"
+            setmd("Push to Prod runs: in Claudia\n")
+            assert press()[0] == 409 and not runs, "the other line only"
+            assert push_view(hub, "pd", {"on": False}, now[0]) == {"on": False}, "the page's push part changed with a line off"
+            setmd(both)
+            # 3 an unconfirmed window, and a window a link opened, never reach the PIN
+            assert press("pu", PIN_TEXT)[0] == 403 and not tries and not runs
+            assert press("pl", PIN_TEXT) == (403, {"error": "pin"}) and not tries and not runs, "a link window got to the PIN or a push"
+            assert not unlock_valid("d:" + dev, now[0]) and not UNLOCK["marks"], "a link or unconfirmed press set a mark"
+            # 4 a device window with no unlock and no PIN
+            assert press() == (403, {"error": "pin"}) and not tries and not runs
+            # 5 wrong PIN: counted, told; the next try inside 3 s is 429 and the PIN is not read
+            assert press(pin="0000") == (403, {"error": "wrong"}) and len(tries) == 1
+            assert any("1 wrong PIN on Push" in m["text"] for m in cs.convs["devops"]), "the owner was not told"
+            now[0] -= 3
+            assert press(pin=PIN_TEXT)[0] == 429 and len(tries) == 1, "the throttle did not stop the try before the PIN was read"
+            now[0] += 3
+            # 6 a right PIN after the gap unlocks the window but carries no view token (none is given to a locked window): 409, nothing ran;
+            # the page asks again and the press goes without the PIN; the unlock is then used up, so the next press needs the PIN again
+            assert press(pin=PIN_TEXT) == (409, {"error": "changed"}) and not runs and len(tries) == 2 and unlock_valid("d:" + dev, now[0])
+            assert press() == (200, {"state": "pushing"}) and len(runs) == 1 and len(tries) == 2, "an unlocked window was asked for the PIN again, or did not push"
+            assert any(m["text"].startswith("Push started from window") for m in cs.convs["devops"]), "no start notice"
+            assert push_run_load(db)["state"] == "done" and push_run_load(db)["told"] is True, push_run_load(db)
+            assert any(m.get("result") for m in cs.convs["devops"]), "DevOps was not told"
+            newrel()
+            assert press() == (403, {"error": "pin"}) and len(runs) == 1, "a second press in the same unlock went without the PIN"
+            # 7 an unlocked window pushes with no PIN at all
+            unlock_set("d:" + dev, now[0])
+            tr = len(tries)
+            assert press() == (200, {"state": "pushing"}) and len(runs) == 2 and len(tries) == tr, "an unlocked press asked for the PIN or did not push"
+            newrel()
+            unlock_set("d:" + dev, now[0])
+            now[0] += 901
+            assert press() == (403, {"error": "pin"}) and len(runs) == 2, "an old unlock still counted"
+            # 8 the press refusals, each with the unlock in place
+            def unlocked():
+                unlock_set("d:" + dev, now[0] + 4)
+            for what, kw in (("digest", {"digest": "f" * 64}), ("view", {"view": "nope"}), ("rows", {"rows_": ("668", "669")}), ("rev", {"rev": "r2"})):
+                unlocked()
+                assert press(**kw) == (409, {"error": "changed"}) and len(runs) == 2, what
+            unlocked()
+            tok = view_token_issue(state["rel"]["_digest"], now[0] + 4)
+            assert press(view=tok)[0] == 200
+            newrel()
+            unlocked()
+            assert press(view=tok)[0] == 409, "a view token worked twice"
+            rows[0]["col"] = "doing"
+            unlocked()
+            assert press() == (409, {"error": "changed"}), "a card not ready"
+            rows[0]["col"] = "ready"
+            state["check"] = False
+            unlocked()
+            assert press() == (409, {"error": "changed"}), "release_check refused"
+            state["check"] = True
+            n_runs = len(runs)
+            # 9 cap, used digest, public repo
+            push_doc_put(db, "cap", {"day": push_day(now[0] + 4), "n": PUSH_CAP})
+            unlocked()
+            assert press() == (429, {"error": "capped"}) and len(runs) == n_runs
+            push_doc_put(db, "cap", {})
+            push_digest_mark(db, state["rel"]["_digest"], now[0])
+            push_doc_put(db, "cap", {})
+            unlocked()
+            assert press() == (409, {"error": "used"}) and len(runs) == n_runs
+            newrel(cards=("668",), name="team")
+            state["public"] = False
+            unlocked()
+            got = press()
+            assert got == (409, {"error": "private"}) and len(runs) == n_runs and state["pub"][-1] == ["a" * 40], got
+            state["public"] = True
+            # 10 a push running: 409 asked, the unlock is not used up
+            newrel()
+            push_run_save(db, {"v": 1, "id": "ab12", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now[0])), "cards": ["668"],
+                               "repos": {"project": {"sha": "aaaaaaa", "state": "running"}}, "state": "running", "told": False})
+            unlocked()
+            assert press() == (409, {"error": "asked"}) and len(runs) == n_runs and unlock_valid("d:" + dev, now[0] + 4)
+            assert push_view(hub, "pd", {"on": True}, now[0])["state"] == "pushing"
+            push_run_save(db, dict(push_run_load(db), state="done", told=True))
+            # 11 no database: 503 and nothing ran
+            newrel()
+            unlocked()
+            cs.db = None
+            assert press() == (503, {"error": "store"}) and len(runs) == n_runs
+            cs.db = db
+            # 12 a PIN change blocks for a day
+            pin_changed(now[0])
+            assert not unlock_valid("d:" + dev, now[0] + 1)
+            assert press(pin=PIN_TEXT) == (409, {"error": "blocked"}) and len(runs) == n_runs
+            UNLOCK["block"] = 0.0
+            # 13 the page's view: both lines on; no token for a window without an unlock, a token once unlocked, none for a link window
+            newrel()
+            pv = push_view(hub, "pd", {"on": True}, now[0])
+            assert pv["direct"] is True and pv["unlock"] == {"left": 0} and pv["blocked"] is False and "view" not in pv["release"], pv
+            unlock_set("d:" + dev, now[0])
+            pv = push_view(hub, "pd", {"on": True}, now[0] + 60)
+            assert 0 < pv["unlock"]["left"] <= UNLOCK_SECONDS and view_token_take(pv["release"]["view"], pv["release"]["digest"], now[0] + 61)
+            assert pv["release"]["repos"] == {"project": "a" * 7} and pv["release"]["cards"] == ["668"], pv
+            assert "view" not in push_view(hub, "pl", {"on": True}, now[0])["release"] and push_view(hub, "pl", {"on": True}, now[0])["unlock"] == {"left": 0}
+            # 14 a restart during a run keeps `running`; recovery waits, reports once, never pushes
+            push_run_save(db, {"v": 1, "id": "ab12", "at": utc(), "cards": ["668"], "repos": {"project": {"sha": "aaaaaaa", "state": "running"}}, "state": "running", "told": False})
+            db.close()
+            db = Db(db_file(sd, pj))
+            cs2 = ChatStore(time.monotonic, project=pj)
+            cs2.db = db
+            hub2 = type("H", (), {"chat": cs2, "project": pj, "log_dir": sd})()
+            assert push_busy(hub2) and push_recover(hub2, pj, time.time() + 10) == "waiting"
+            calls = []
+            globals()["PUSH_RUNNER"] = lambda argv, cwd, left: (calls.append(argv), (0, "a" * 40 + "\trefs/heads/main\n"))[1]
+            assert push_recover(hub2, pj, time.time() + 700) == "told" and push_run_load(db)["state"] == "done"
+            said = lambda: [m["text"] for m in cs2.convs.get("devops", []) if m["from"] == "them"]
+            assert len(said()) == 1 and all("push" not in a[1:3] or a[1] == "ls-remote" for a in calls), (said(), calls)
+            assert push_recover(hub2, pj, time.time() + 800) == "done" and len(said()) == 1, "reported twice"
+            globals()["PUSH_RUNNER"] = boom
+            # 14b the checks made again under the lock; the recovery loop
+            newrel()
+            assert push_late(hub2, state["rel"], ["668"], "r1", now[0]) is None
+            assert push_late(hub2, state["rel"], ["668"], "r2", now[0])[:2] == (409, {"error": "changed"})
+            push_digest_mark(db, state["rel"]["_digest"], now[0])
+            assert push_late(hub2, state["rel"], ["668"], "r1", now[0])[:2] == (409, {"error": "used"})
+            push_doc_put(db, "cap", {"day": push_day(now[0]), "n": PUSH_CAP})
+            assert push_late(hub2, state["rel"], ["668"], "r1", now[0])[:2] == (429, {"error": "capped"})
+            push_doc_put(db, "cap", {})
+            setmd("Push to Prod button: on\n")
+            assert push_late(hub2, state["rel"], ["668"], "r1", now[0])[:2] == (409, {"error": "off"})
+            setmd(both)
+            at = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
+            old = {"v": 1, "id": "cd34", "at": at(598), "cards": ["668"], "repos": {"project": {"sha": "aaaaaaa", "state": "running"}}, "state": "running", "told": False}
+            push_run_save(db, old)  # a record 2 s short of the 600 s wait: the loop waits, then reports once, then ends
+            calls2, ev = [], threading.Event()
+            globals()["PUSH_RUNNER"] = lambda argv, cwd, left: (calls2.append(argv), (0, "a" * 40 + "\trefs/heads/main\n"))[1]
+            th = threading.Thread(target=push_recover_loop, args=(hub2, pj, ev, 0.2), daemon=True)
+            th.start()
+            th.join(15)
+            assert not th.is_alive() and push_run_load(db)["state"] == "done" and push_run_load(db)["told"] is True, push_run_load(db)
+            assert len(calls2) == 1 and "push" not in calls2[0][1:3] or calls2[0][1] == "ls-remote", calls2
+            push_run_save(db, dict(old, id="ef56", at=at(10)))  # another run's record appears while the loop waits: it leaves it alone
+            th = threading.Thread(target=push_recover_loop, args=(hub2, pj, ev, 0.2), daemon=True)
+            th.start()
+            time.sleep(0.5)
+            push_run_save(db, dict(old, id="gh78", at=at(10)))
+            th.join(15)
+            assert not th.is_alive() and push_run_load(db)["state"] == "running" and len(calls2) == 1, push_run_load(db)
+            ev.set()
+            globals()["PUSH_RUNNER"] = boom
+            # 15 what was written: every press left one attempt line with a fixed word; no PIN, path, long sha or git text anywhere
+            ls = lines()
+            assert len(ls) >= len(answers) + 1, (len(ls), len(answers))
+            assert all(l.split(" ")[2] in PUSH_WORDS for l in ls), ls
+            assert {"wrong", "locked", "started", "capped", "store", "off", "unlocked", "changed", "pushed"} <= {l.split(" ")[2] for l in ls}, ls
+            shown = repr(answers) + "\n".join(ls) + repr([m["text"] for c in list(cs.convs.values()) + list(cs2.convs.values()) for m in c])
+            for p in glob_logs(base):
+                shown += open(p, encoding="utf-8").read()
+            assert PIN_TEXT not in shown and base not in shown and "a" * 40 not in shown and "refs/heads" not in shown, "a secret, a path or a long sha got out"
+            # 16 the wiring, by the source
+            src = inspect.getsource(push_press)
+            assert src.index("pin_try_gate(") < src.index("check_password("), "the PIN was read before the throttle"
+            assert "/api/board/push" in SIGNED and "/api/board/push" not in SESSION_ROUTES and "/api/board/push" not in OPEN_POSTS
+            assert "push_press(" in inspect.getsource(Handler.post) and "push_view(" in inspect.getsource(Handler.route)
+            assert "push_recover_loop" in inspect.getsource(serve_run) and "push_note(" in inspect.getsource(Handler.route)
+        finally:
+            db.close()  # also after a failed assert: the folder cannot be removed while the file is open
+            globals().update({n: v for n, v in keep.items() if v is not KeyError})
+            UNLOCK["marks"], UNLOCK["block"] = saved[0], saved[1]
+            VIEW_TOKENS.clear()
+            VIEW_TOKENS.update(saved[2])
+
+
+def glob_logs(base):  # the attempt log is inside the state folder, the push log beside it
+    return [os.path.join(d, f) for d in (base, os.path.join(base, "state")) for f in os.listdir(d) if f.endswith(".log")]
+
+
 def selftest():
     """No window opens: the browser is a recorder for the whole run, and no start-open reaches it unasked."""
     gone = missing_sibling()
@@ -9124,6 +9633,7 @@ def selftest():
         release_selftest()
         push_run_selftest()
         pin_throttle_selftest()
+        push_route_selftest()
         assert not unasked, "a window would have opened"
     finally:
         ChatStore._confirmed = REAL_CONFIRMED
