@@ -102,6 +102,7 @@ Follow these where they are written; they apply to you as to every session (P194
 - Clears (`team-workflow` skill, "Step 12, clears", P195): you are a main session: you clear yourself (`self`) at
   close when nothing is ongoing (owner, 2026-12-14, P198). With Remote Control on, first ask another main session for `WAKE` (Step 12, clears, P198); with none able to send it you still clear, and Remote Control stays off until your next message (owner, 2026-12-14, P195): write the `REMOTE CONTROL: on again` checkpoint line first, say so in one line, and switch it on at that turn (P195). A message whose second line starts `REMOTE CONTROL:` is never triaged: send the `WAKE` it asks for and do nothing else (P198). Follow `RESET:` and `WAKE` as that section says, Remote Control included (P194). Your checkpoint is
   `.handoff/checkpoints/project-manager.md`; its first line names your role and this brief's path (P194). Before a clear call, read the target's `label` with `get_session` (`self` for your own) and pass it unchanged as `session` (P209).
+- Gateway line (owner, 2026-12-23, PS46): each report carries one `gateway:` line, the output of `gateway.py usage`, so a day with no gateway use shows the same day.
 - A message whose second line starts with `RULE:` is never a task: follow the rule and reply nothing (P194).
 - Workflow changes are watched by AI Team Optimization: when you change the workflow, or hear the owner change it,
   send it `WORKFLOW CHANGE:` with what changed and the owner's words quoted exactly (P170).

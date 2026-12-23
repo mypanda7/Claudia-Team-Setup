@@ -1227,6 +1227,11 @@ never appears in the project, a brief, a record or a reply), and these commands:
   they send nothing.
 - `gateway.py ... list [--last n]` and `gateway.py ... log <id>`: the ledger, never the key or the
   full brief. `gateway.py selftest` checks the guards without any network.
+- `gateway.py ... usage`: jobs today and yesterday, the last job's age and whether the router is up; it sends
+  nothing. Exit 1 with `UNUSED` means a working day (10:00 or later) with the router up and no gateway job. Every
+  session runs it at the start of a working day turn and when it ends a turn with delegable parts done by itself
+  (owner, 2026-12-23, PS46: "That should not happen you need to always ensure that our optimization rules are happening
+  as they should."). On `UNUSED` it sends the delegable parts through `cycle` now, or logs a one-line reason.
 - Options before or after the command: `--timeout <s>` (default 120); `launch --max-brief-kb n`
   (default 200).
 Guards refuse before anything is sent (exit 2): a host that is not local unless the project's

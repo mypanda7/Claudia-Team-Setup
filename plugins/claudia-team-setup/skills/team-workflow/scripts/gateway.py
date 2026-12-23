@@ -7,6 +7,7 @@
   gateway.py pick --job <type>                       (sends nothing; prints one model name)
   gateway.py list [--last n]
   gateway.py log <id>
+  gateway.py usage                                   (sends nothing; jobs today, router state; exit 1 = UNUSED, PS46)
   gateway.py mask --brief <file> --out <file> [--terms <file>]      (sends nothing)
   gateway.py unmask --map <task id | file> --in <file> --out <file>  (sends nothing)
   gateway.py cycle --job <type> --text <requirements> | --brief <file> [--model <doer>] [--checker-model <m>[,<m>...], the first judges; the rest: the models with the best judging
@@ -1103,6 +1104,60 @@ def cmd_list(a) -> int:
     return 0
 
 
+def usage_counts(rows: list, now: float) -> tuple:
+    """(today, yesterday, judged today, last launch time or None) by local date; rows without a valid time are skipped."""
+    day = lambda t: time.strftime("%Y-%m-%d", time.localtime(t))
+    today, yesterday = day(now), day(now - 86400)
+    n = {today: 0, yesterday: 0}
+    judged, last = 0, None
+    for r in rows:
+        t = str(r.get("time") or "")
+        if epoch(t) is None:
+            continue
+        if r.get("kind") == "judged":
+            judged += t[:10] == today
+        elif not r.get("kind"):
+            n[t[:10]] = n.get(t[:10], 0) + 1
+            last = max(last or t, t)
+    return n[today], n[yesterday], judged, last
+
+
+def usage_verdict(today: int, router_up: bool, hour: int) -> tuple:
+    """(exit code, note line or None): a day with no gateway job while the router is up is UNUSED after 10:00 (PS46)."""
+    if today > 0:
+        return 0, None
+    if not router_up:
+        return 0, "note: router down, use the Claude cycle"
+    if hour < 10:
+        return 0, "note: early"
+    return 1, "UNUSED: router up, no gateway job today; send every delegable text part through cycle"
+
+
+def cmd_usage(a) -> int:
+    try:
+        check_host(a.base_url, a.allow_host)
+        key = get_key(a.key_env)
+    except Refused as e:
+        print(f"refused: {e}")
+        return 2
+    now = time.time()
+    today, yesterday, judged, last = usage_counts(read_ledger(Path(a.project)), now)
+    age = f"{(now - epoch(last)) / 3600:.1f}h" if epoch(last) else "none"
+    print(f"usage today={today} yesterday={yesterday} judged_today={judged} last={last or 'none'} age={age}")
+    heads = {}
+    try:
+        request(a.base_url, "/v1/models", key, timeout=a.timeout, headers_out=heads)
+        up = True
+    except Failed:
+        up = False
+    upstream = {k.lower(): v for k, v in heads.items()}.get("x-freellm-upstream") or "none"
+    print(f"router={'up' if up else 'down'} upstream={upstream}")
+    code, note = usage_verdict(today, up, time.localtime(now).tm_hour)
+    if note:
+        print(note)
+    return code
+
+
 def cmd_log(a) -> int:
     for r in read_ledger(Path(a.project)):
         if r.get("id") == a.id and not r.get("kind"):
@@ -1262,9 +1317,10 @@ def main(argv=None) -> int:
     li.add_argument("--last", type=int, default=20)
     lo = sub.add_parser("log")
     lo.add_argument("id")
+    us = sub.add_parser("usage", help="jobs today and router state; exit 1 = UNUSED (sends nothing)")
     sub.add_parser("selftest")
     # The common options may also come after the command.
-    for sp in (he, la, ak, cy, li, lo, ma, um, rv, sc, pk):
+    for sp in (he, la, ak, cy, li, lo, us, ma, um, rv, sc, pk):
         sp.add_argument("--base-url", dest="base_url_late")
         sp.add_argument("--key-env", dest="key_env_late")
         sp.add_argument("--allow-host", dest="allow_host_late")
@@ -1279,7 +1335,7 @@ def main(argv=None) -> int:
         return selftest()
     return {"health": cmd_health, "launch": cmd_launch_cli, "list": cmd_list, "log": cmd_log,
             "mask": cmd_mask, "unmask": cmd_unmask, "review": cmd_review, "scores": cmd_scores,
-            "pick": cmd_pick, "ask": cmd_ask, "cycle": cmd_cycle}[a.cmd](a)
+            "pick": cmd_pick, "ask": cmd_ask, "cycle": cmd_cycle, "usage": cmd_usage}[a.cmd](a)
 
 
 def run(argv=None) -> int:
@@ -1405,6 +1461,22 @@ def selftest() -> int:
         def gw(*args) -> int:
             with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
                 return run(list(args) + ["--project", str(project), "--key-env", env])
+
+        # usage (PS46): counts by local date, a row without kind, a bad time, the verdict, a down router; no real network
+        t0 = time.mktime((2026, 12, 23, 14, 0, 0, 0, 0, -1))
+        rows = [{"id": "a", "time": "2026-12-23 09:00:00"}, {"id": "b", "time": "2026-12-23 11:30:00", "kind": None},
+                {"id": "c", "time": "2026-12-22 23:59:59", "status": "done"}, {"kind": "judged", "time": "2026-12-23 10:00:00"},
+                {"kind": "review", "time": "2026-12-23 10:01:00"}, {"id": "d", "time": "garbage"}, {"id": "e"}]
+        assert usage_counts(rows, t0) == (2, 1, 1, "2026-12-23 11:30:00"), usage_counts(rows, t0)
+        assert usage_counts([], t0) == (0, 0, 0, None)
+        assert usage_verdict(1, True, 9) == (0, None) and usage_verdict(0, False, 15)[0] == 0
+        assert usage_verdict(0, True, 9) == (0, "note: early") and usage_verdict(0, True, 10)[0] == 1
+        assert usage_verdict(0, True, 10)[1].startswith("UNUSED: router up")
+        ledger_path(project).write_text(json.dumps(rows[0]) + "\nnot json\n", encoding="utf-8")
+        buf.seek(0), buf.truncate()
+        assert gw("usage", "--base-url", "http://127.0.0.1:9") == 0 and "router=down upstream=none" in buf.getvalue()
+        assert "usage today=" in buf.getvalue() and env not in buf.getvalue() and dummy not in buf.getvalue()
+        ledger_path(project).unlink()
 
         # private-words file: missing, empty, comments only (U1), BOM (B3)
         assert "must exist" in refused(check_brief, project, "a clean brief")
