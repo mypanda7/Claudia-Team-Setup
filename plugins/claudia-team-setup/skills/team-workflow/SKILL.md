@@ -202,13 +202,14 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    is one) lists every open point first and asks them in its own session, each next one as soon as the last is
    answered; the Designer then raises only what the drawing itself brings up. Every session still asks only its own
    questions, and no question passes between sessions (step 3, PS53).
-   Where the requirement will need a plan (step 5), the architect's requirement questions are gathered before the
-   design too: whoever does the architect's first pass asks them in its own session, and the design starts once they
-   are answered; a detail the drawing or the plan itself raises may still come later (PS53).
+   Where the requirement will need a plan (step 5), the architect's first pass (its questions) runs before the design
+   starts too, and its questions are asked the way step 5 says; the design starts once they are answered; a detail the
+   drawing or the plan itself raises may still come later (PS53).
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
    When the designer finalizes a build brief for an approved design, the main session forwards that brief straight to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece, with no proceed question and no second ask (owner, 2026-12-22, PS23); the owner's approval of the design is the 1, never assumed (P282); a piece that also needs a plan waits for the plan.
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
-   project has one, see Sessions). Its questions go to the owner; its plan is the executor's brief.
+   project has one, see Sessions). Its questions go to the owner, for a new
+   requirement before the design starts (step 4, PS53); its plan is the executor's brief.
 6. **Build.** One piece per `executor` run, with the model the decision block names. Every brief sent to the
    Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188). One local
    commit per piece. A BLOCKED piece waits for its answer, or for a small choice's go-ahead (step 3, P190); it is never built on an assumption.

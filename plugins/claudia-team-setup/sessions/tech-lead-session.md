@@ -258,7 +258,7 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   to the developer, with no proceed question (owner, 2026-12-22, PS23).
 - PLAN: a piece that adds or changes an API, a data model, a migration, auth or a background job.
   You plan it yourself before the build, by the `architect` method ("Planning and auditing"). A
-  frontend-only, tests-only or notes piece skips it. For a new requirement you ask the step 1 questions before the
+  frontend-only, tests-only or notes piece skips it. For a new requirement the step 1 questions come before the
   design starts (`team-workflow` skill, step 4, PS53).
 - HERE: built by `executor` from a brief. When the project has a Lead Developer sub session, the main
   session sends the piece there instead of opening an executor role session; name the agent
