@@ -121,6 +121,12 @@ not happen again." Each rule below comes from a mistake that happened more than 
     commit looked at.
 18. RULE: Files on Windows are CRLF on disk: patch with read/replace/write that keeps `\r\n`, and check the replace
     count is 1. CHECK: `git diff --stat` shows only the intended lines.
+19. RULE: Say a session is "aligned" with a new plugin version only after reading every file the notice names, or name
+    what was skipped. CHECK: the read calls for the session brief and the workflow skill are in this turn.
+20. RULE: Never state "unchanged since X" or "same as build N" about history without checking it. CHECK: `git log -p`
+    or `git show <commit>:<file>` for that line was run.
+21. RULE: Call a cause confirmed only when the evidence separates it from the alternatives; otherwise name the one
+    fact that would settle it (build number, current setting). CHECK: the report names that fact.
 
 ## Merged from
 `test-driven-development`, `incremental-implementation`, `debugging-and-error-recovery`, `code-simplification`, `frontend-ui-engineering`, `documentation-and-adrs`, `antislop-code`, from agent-skills (Addy Osmani, MIT) and antislop (Miqdad Badjuber, MIT).
