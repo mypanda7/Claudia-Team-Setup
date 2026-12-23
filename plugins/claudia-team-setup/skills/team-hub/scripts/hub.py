@@ -1650,8 +1650,8 @@ READY_HELD = re.compile(r"\bheld\b|\bon hold\b|\bHold:", re.I)
 PARTIAL = re.compile(r"\b(?:half|halves|part(?:ial(?:ly)?|ly)?|S[0-9]+|not yet built|not built|not run|pending|todo|building|not (?:yet )?started"
                      r"|not ready|fail(?:s|ed|ing|ures?)?)\b"
                      r"|\b(?:waiting for|open|left):", re.I)
-# an open dependency: a card naming one, in its current Stage part or its Next cell, is not Ready to push (owner, 2026-12-24, PS57);
-# the words are the builder's (PS57)
+# an open dependency keeps a card out of Ready to push (owner, 2026-12-24, PS57); reading it in the current Stage part
+# and the Next cell, and the words, are the builder's (PS57)
 DEPENDS = re.compile(r"\b(?:depend(?:s|ed|ing|ent)? on|blocked|rebas(?:e|es|ing)|pending)\b"
                      r"|\bfail(?:s|ed|ing)? dry[- ]?run\b|\bdry[- ]?run\b[^;.]{0,40}?\b(?:fail(?:s|ed|ing)?|stop(?:s|ped)?)\b", re.I)
 # a wait for the owner's push word alone is what Ready to push means, so it is neither held nor open: it is one of these forms and nothing

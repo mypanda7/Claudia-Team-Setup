@@ -2772,12 +2772,15 @@ COMMIT_ID = re.compile(r"\b(?!20\d{6}\b)[0-9a-f]{7,40}\b")  # an 8-digit date is
 RANGE_BASE = re.compile(r"\b[0-9a-f]{7,40}\.\.\.?(?=[0-9a-f]{7})")  # "base..tip" judges the tip
 HEADING = re.compile(r"(#{1,6})[ \t]+(.*)")
 VERDICT = re.compile(r"[ \t*#>-]*(?:(QA|VERDICT|AUDIT[ \t:*]*VERDICT)\b[ \t:*]*|(RE-TEST)\b([^:\n]*):[ \t*]*)?(PASS|FAIL)\b")
+# a FAIL with words before it on its line, as in Round 2: VERDICT: FAIL; a quoted one (QUOTED) is no verdict (PS57)
+PREFIXED_FAIL = re.compile(r"(?<![\w-])(QA|VERDICT)[ \t*]*:[ \t*]*FAIL\b")
 
 
 def record_verdicts(text: str, name: str):
     """(qa|audit, PASS|FAIL, ids) of each verdict line of a record, in file order (PS57). A PASS counts for the first id
     of its line's first sentence, else for the one id of its heading; a bare PASS, first under a QA heading, for that one
-    id only. A FAIL counts for every id of its line and heading; ids None is a FAIL that names none, so it fails any."""
+    id only. A FAIL counts for every id of its line and heading; ids None, a FAIL that names none or has words before it,
+    fails any."""
     ids_in = lambda t: COMMIT_ID.findall(RANGE_BASE.sub(" ", t))
     kind = "qa" if name.startswith("qa-") else "audit" if name.startswith("audit") else None
     fixed, top, under, first, run = kind is not None, [], [], False, None
@@ -2798,10 +2801,12 @@ def record_verdicts(text: str, name: str):
         m = VERDICT.match(line)
         opening = first
         first = bool(head)  # a heading line leaves the next one the opening line
-        if not m:
-            continue
-        word, retest, named, verdict = m.groups()
-        if not (word or retest or opening) or kind != ("audit" if word and word != "QA" else "qa"):
+        word, retest, named, verdict = m.groups() if m else (None,) * 4
+        if not m or not (word or retest or opening) or kind != ("audit" if word and word != "QA" else "qa"):
+            late = PREFIXED_FAIL.search(QUOTED.sub(" ", line))
+            if late and kind == ("audit" if late[1] == "VERDICT" else "qa"):
+                run = "FAIL"
+                yield kind, "FAIL", None  # it cancels every earlier PASS of this kind in the record
             continue
         one = under if len(set(under)) == 1 else []
         if retest:
@@ -3330,6 +3335,12 @@ def push_gate_selftest() -> None:
                         f"## QA ({sha})\nFAIL: one bug.\n## Audit ({sha})\nVERDICT: PASS\n"):
             records(c, record_p=failing)
             assert stops(push()), ("PS57: this record does not pass the commit", failing)
+        for late in (rec(f"QA: PASS {sha}", f"VERDICT: PASS {sha}\nRound 2 (auditor, second look): VERDICT: FAIL"),
+                     rec(f"QA: PASS {sha}\nRound 2, after the fix: QA: FAIL\nRE-TEST {sha}: PASS", f"VERDICT: PASS {sha}")):
+            records(c, record_p=late)
+            assert stops(push()), "PS57: a later FAIL with words before it left an earlier PASS standing"
+        records(c, record_p=rec(f"Round 1: QA: FAIL\nQA: PASS {sha}", f"VERDICT: PASS {sha}\nA `VERDICT: FAIL` and an \"earlier VERDICT: FAIL\" are quoted."))
+        assert ready(push()), "PS57: an earlier or quoted FAIL does not cancel a PASS"
         records(c, record_p=rec(f"QA: PASS {sha}\nQA: FAIL {sha}\nQA: PASS {sha}", f"VERDICT: PASS {sha}"))
         assert ready(push()), "PS57: the latest verdict counts"
         records(c, record_p=rec("QA: FAIL", f"VERDICT: PASS {sha}"), record_q=good)
