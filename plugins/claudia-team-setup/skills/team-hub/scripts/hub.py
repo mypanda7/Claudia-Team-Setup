@@ -2178,7 +2178,7 @@ class CardMarks:
 
     def stamp(self, rows, project=None):
         """{n: {created, started, startedBy, paused, resumed, pauses, done}} for the rows of the board; saves a change. A card filled from
-    history (created set, never seen by the hub) keeps an unknown started or done null until the hub sees it move. With a project
+        history (created set, never seen by the hub) keeps an unknown started or done null until the hub sees it move or it is handed to someone else. With a project
         folder, once per run the cards that were there before the hub looked (created null) are filled from the board file's git
         history (history_marks); what the history cannot show stays null."""
         try:
@@ -2201,7 +2201,7 @@ class CardMarks:
                     tags, col, prev = r.get("tags", []), r.get("col"), m["col"]
                     owner = "|".join(sorted(r.get("assigned", [])))[:400]
                     working = col not in ("backlog", "triage")
-                    # a card filled from history has a created and a col but no first sight: its unknown started stays null until a real move
+                    # a card filled from history has a created and a col but no first sight: its unknown started stays null until the hub sees it move or it is handed to someone else
                     if working and m["started"] is None and (prev in ("backlog", "triage") or (prev is None and m["created"] is not None)):
                         m["started"], m["startedBy"] = now, owner
                     elif owner and m["owner"] and owner != m["owner"] and (m["started"] or working) and col != "done":
