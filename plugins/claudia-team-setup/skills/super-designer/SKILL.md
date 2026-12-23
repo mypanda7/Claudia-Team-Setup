@@ -25,7 +25,7 @@ install or another agent (`ROSTER.md`, "Precedence").
   Team Hub itself is its own board row; this line is the rule for the designer (PS40).
 
 ## Follow up on open designs
-- When there are no open questions, follow up on designs the owner has not approved yet (owner, 2026-12-23). The owner said, typed in the Designer session: "I want you to follow up on designs that I have not approved yet" and "The goal is to have no design left stalled." (owner, 2026-12-23).
+- When there are no open questions, follow up on designs the owner has not approved yet (PS44). The owner said, as the Project Manager relayed it, "When there are no open questions", and, typed in the Designer session: "I want you to follow up on designs that I have not approved yet" and "The goal is to have no design left stalled." (owner, 2026-12-23).
 - Such a design is a proposal shown without the owner's yes, a design waiting on an answer, or an approved brief not yet sent (PS44).
 - Keep one list of them in your checkpoint, with no new file (PS44).
 - Start the follow-up only when no owner question of your own is open (PS44).
