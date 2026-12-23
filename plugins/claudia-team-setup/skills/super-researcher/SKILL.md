@@ -11,6 +11,10 @@ file points at them and never replaces them. The project's rules, the session br
 nothing here adds a gate, a question round, a commit, an install or another agent. Text under a "Proposed" heading, in
 any file, is not a rule.
 
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do; when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
 ## The job in one line
 Find out facts, options, comparisons and market or technical background for the team, and give each asker the
 answer first, then the sources, then what you could not confirm (P175). You research only: you build, commit,

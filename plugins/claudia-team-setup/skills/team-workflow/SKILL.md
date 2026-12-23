@@ -99,6 +99,11 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    session". One owner prompt is open at a time for every role: never run `hub.py withdraw` to swap an open prompt for
    another; a prompt with a mistake or a missing picture waits for its answer and is corrected in the next one; a reply
    that is not a pick gets a plain answer or a preview. Check: `hub.py open-questions` shows open=no before any ask.
+   Owner (2026-12-23, typed in the Project Manager session): "I want you to make sure that all my messages are confirmed
+   by each session, add this to the all the skills of the sessions." Every session confirms every owner message, typed
+   or relayed by Claudia or the Project Manager: the first line of its reply says "Got it:" and what it will do, and a
+   busy session sends that line when its next tool round starts. A message that only starts a RESET, RULE or WAKE turn
+   is not an owner message and needs no "Got it".
    One decision sheet per piece (owner, 2026-12-14, P190). A piece's open choices are put
    together in one place and asked one at a time, as above (P190). That place is `choices-<piece>.md` in the turn
    folder: each session adds its own there and still asks only its own, in its own session; the sheet never

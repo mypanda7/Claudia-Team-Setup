@@ -15,6 +15,10 @@ One owner prompt at a time (owner, 2026-12-23): never ask a new question until t
 the session, and never run `hub.py withdraw` to swap an open prompt for another; check
 `hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
 
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do; when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
 ## Build
 - Find the project's real build and test commands before writing anything.
 - The simplest thing that works. Reuse what exists; no new abstraction for a single use.
