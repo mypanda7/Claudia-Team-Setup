@@ -9635,6 +9635,54 @@ def pin_audit_selftest():
         UNLOCK["marks"], UNLOCK["block"] = saved
 
 
+def pin_file_selftest():
+    """(row 679, Security G2) A PIN file changed or deleted outside set_password (seen by pw_watch) starts the 24-hour block and tells the
+    owner once; the first password does not; no database still sets the memory block; a later end is never shortened. Fakes only."""
+    saved = UNLOCK["marks"], UNLOCK["block"]
+    forgot = []
+    try:
+        with tempfile.TemporaryDirectory() as base:
+            pj, sd = os.path.join(base, "acmeproj"), os.path.join(base, "state")
+            os.makedirs(pj)
+            os.makedirs(sd)
+            pfile = os.path.join(base, "pin.json")
+            put = lambda gen: write_state(pfile, dict(zip(("sa" + "lt", "ha" + "sh", "iter", "gen", "set"), (secrets.token_hex(16), secrets.token_hex(32), 1000, gen, utc()))))  # made up at run time
+            devs = lambda gen: type("D", (), {"gen": gen, "adopt": lambda self, g: setattr(self, "gen", g),
+                                              "forget": lambda self, g, k: (forgot.append(g), setattr(self, "gen", g))[1]})()
+            notes = lambda cs: [m for m in cs.convs.get("devops", []) if m["text"].startswith("The PIN was changed")]
+            for db_on in (True, False):
+                UNLOCK["marks"], UNLOCK["block"] = {"w": 1.0}, 0.0
+                db = Db(db_file(sd, pj)) if db_on else None
+                try:
+                    cs = ChatStore(time.monotonic, project=pj)
+                    cs.db, cs.pw_path, cs.rekey = db, pfile, lambda: None
+                    put("1" * 16)
+                    cs.devices = devs(None)
+                    cs.pw_watch()  # the first PIN keeps today's trust, no block
+                    assert UNLOCK["block"] == 0.0 and not notes(cs), "G2 the first password started a block"
+                    put("2" * 16)
+                    t0 = time.time()
+                    cs.pw_watch()  # a changed file
+                    assert UNLOCK["block"] >= t0 + UNLOCK_BLOCK - 5 and not UNLOCK["marks"], "G2 a changed PIN file started no block (db %s)" % db_on
+                    if db_on:
+                        assert push_blocked_until(db) >= t0 + UNLOCK_BLOCK - 5 and len(notes(cs)) == 1, "G2 block not kept or notice count %d" % len(notes(cs))
+                    cs.pw_watch()
+                    assert len(notes(cs)) == 1 and forgot[-1] == "2" * 16, "G2 a second look repeated the change"
+                    later = UNLOCK["block"] + 1000
+                    UNLOCK["block"] = later
+                    pin_changed(time.time(), None)
+                    assert UNLOCK["block"] == later, "G2 a later block end was shortened"
+                    os.remove(pfile)  # deleted
+                    UNLOCK["block"] = 0.0
+                    cs.pw_watch()
+                    assert UNLOCK["block"] > 0, "G2 a deleted PIN file started no block"
+                finally:
+                    if db:
+                        db.close()
+    finally:
+        UNLOCK["marks"], UNLOCK["block"] = saved
+
+
 def push_route_selftest():
     """(row 679 P8) The press route with fakes only: the runner raises unless a case sets its own, release and board are stand-ins, throwaway
     folders, a made-up PIN, put back at the end."""
@@ -9978,6 +10026,7 @@ def selftest():
         pin_throttle_selftest()
         pin_check_selftest()
         pin_audit_selftest()
+        pin_file_selftest()
         push_route_selftest()
         push_view_selftest()
         assert not unasked, "a window would have opened"
