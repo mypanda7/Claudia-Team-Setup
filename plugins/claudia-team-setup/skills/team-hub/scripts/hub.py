@@ -5638,6 +5638,95 @@ def open_questions(state_dir, project, now=None):
                for k, n in names]
 
 
+HELD_DUE_MIN, TAKEN_DUE_MIN = 3, 15  # (row 724) minutes after which `delivery-check` prints WAKE for a held message, ASK for a taken one with no reply
+
+
+def delivery_stores(state_dir, project, legacy=False):
+    """(held messages, {row: [history entry]}) read without writing or creating anything; raises when a store is not readable or is not
+    what the hub writes. Each store comes from the database, else (legacy: always) from its old JSON file."""
+    def old(path, limit, parse, empty):
+        try:
+            with open(path, "rb") as f:
+                return known(parse(f.read(limit + 1)))
+        except FileNotFoundError:
+            return empty
+
+    def known(got):
+        if got is None:
+            raise ValueError("not what the hub writes")
+        return got
+
+    os.listdir(state_dir)  # a missing state folder is no quiet "nothing due"
+    db, waiting, rows = os.path.abspath(db_file(state_dir, project)), None, None
+    if not legacy and (os.path.lexists(db) or os.path.lexists(db + ".bak")):  # a backup alone: the database is lost, never empty
+        # a plain read-only open of a WAL file nobody has open leaves -wal and -shm files behind; with no -wal the file holds everything
+        # shortcut: a hub that starts during this read can spoil it, run again; a lock on the file if that ever shows
+        how = "?mode=ro" if os.path.lexists(db + "-wal") else "?mode=ro&immutable=1"
+        c = sqlite3.connect(pathlib.Path(db).as_uri() + how, uri=True, isolation_level=None)
+        try:
+            c.execute("BEGIN")  # both stores as of one moment
+            if c.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise sqlite3.DatabaseError("integrity")
+            got = c.execute("SELECT body FROM docs WHERE name = 'waiting'").fetchone()
+            waiting = known(parse_waiting(bytes(got[0]))) if got else None
+            if c.execute("SELECT 1 FROM meta WHERE k = 'imported.history'").fetchone():
+                rows, marks = {}, {}
+                for row, body in c.execute("SELECT row, body FROM history ORDER BY row, seq"):
+                    e = json.loads(body)
+                    # the hub saves neither key today and parse_history refuses both: read apart, so a row that has one still counts
+                    marks[e.get("id")] = {k: e.pop(k) for k in ("state", "react") if k in e}
+                    rows.setdefault(row, []).append(e)
+                rows = known(parse_history(hist_doc(rows)))
+                for e in (e for conv in rows.values() for e in conv):
+                    e.update(marks[e["id"]])
+        finally:
+            c.close()
+    if waiting is None and rows is None and not any(map(os.path.lexists, (waiting_file(state_dir, project), history_file(state_dir, project)))):
+        raise FileNotFoundError  # no store at all, as with a wrong --project: said, never a quiet "nothing due"
+    if waiting is None:
+        waiting = old(waiting_file(state_dir, project), WAIT_FILE_MAX, parse_waiting, ([], []))
+    if rows is None:
+        rows = old(history_file(state_dir, project), HIST_FILE_MAX, parse_history, {})
+    return waiting[0], rows
+
+
+def delivery_check(state_dir, project, now=None):
+    """(exit code, lines), row 724. Read-only: writes, starts and sends nothing, and never returns a message's text, a file name or a path.
+    One line per row with an owner message: `<row> <state> age=<n>m id=<message id>`, of its oldest held message, else its newest one;
+    then `WAKE <row>` or `ASK <row>` for each row due (the caller decides and sends). A reaction owes no reply, and an unconfirmed
+    message is not known to be the owner's: both are left out. Exit 0 nothing due, 1 something due, 3 `db unreadable: <ExceptionType>`
+    (then the lines the old JSON files still give)."""
+    lines, due, bad, now = [], [], False, time.time() if now is None else now
+    try:
+        held, convs = delivery_stores(state_dir, project)
+    except Exception as e:
+        lines, bad = ["db unreadable: " + type(e).__name__], True
+        try:
+            held, convs = delivery_stores(state_dir, project, legacy=True)
+        except Exception:
+            return 3, lines
+    ids = {m["id"] for m in held}  # a held message is in the history too
+    for row in wake_rows({m["row"] for m in held} | set(convs)):  # any other key could forge a line
+        conv = [e for e in convs.get(row, []) if e["id"] not in ids and not e.get("react") and "unconfirmed" not in e]
+        mine = [n for n, e in enumerate(conv) if e["from"] == "me"]
+        waits = [m for m in held if m["row"] == row] + [conv[n] for n in mine if conv[n].get("state") == "queued"]
+        if waits:
+            m, state = min(waits, key=lambda m: m["at"]), "HELD"
+        elif mine:
+            m = conv[mine[-1]]
+            state = (m["state"].upper() if m.get("state") in ("expired", "undelivered")
+                     else "TAKEN-NO-REPLY" if m is conv[-1] else "TAKEN-ANSWERED")
+        else:
+            continue
+        age = max(0, now - saved_epoch(m["at"])) / 60
+        lines.append("%s %s age=%dm id=%s" % (row, state, age, m["id"]))
+        if state == "HELD" and age > HELD_DUE_MIN:
+            due.append("WAKE " + row)
+        elif state == "TAKEN-NO-REPLY" and age > TAKEN_DUE_MIN:
+            due.append("ASK " + row)
+    return 3 if bad else 1 if due else 0, lines + due
+
+
 def withdraw_hub(sid, host, project, state_dir):
     """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent (P258)."""
     st, why = client_hub(state_dir, project)
@@ -9471,6 +9560,97 @@ def open_questions_selftest(tmp):
     assert open_questions(os.path.join(sd, "none"), pj, now) == (2, ["state folder not readable"])
 
 
+def delivery_check_selftest(tmp):
+    """(row 724) `delivery-check` reads the hub's own database and the old files, writes nothing, prints no text, and names each row due."""
+    mark, now = "SECRETMARKER", 1800000000
+    stamp = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - ago * 60))
+    entry = lambda n, ago, who="me", **kw: dict({"id": "%016x" % n, "from": who, "text": mark, "at": stamp(ago), "files": []}, **kw)
+    wait = lambda n, row, ago: {"id": "%016x" % n, "row": row, "text": mark, "at": stamp(ago), "files": [], "q": None, "lost": False}
+    waiting = lambda *held: json.dumps({"v": 1, "messages": held, "questions": []}).encode("utf-8")
+
+    def env(name):
+        base = os.path.join(os.path.realpath(tmp), "delivery-" + name)
+        sd, pj = os.path.join(base, "state"), os.path.join(base, "proj")
+        os.makedirs(sd)
+        os.makedirs(os.path.join(pj, ".handoff"))
+        return sd, pj
+
+    def disk(sd):  # -shm holds only the locks of whoever has the file open
+        return {n: (os.stat(os.path.join(sd, n)).st_mtime_ns, pathlib.Path(sd, n).read_bytes()) if not n.endswith("-shm") else None
+                for n in sorted(os.listdir(sd))}
+
+    def run(sd, pj, at=now):  # every run leaves the folder as it was and prints no text
+        before = disk(sd)
+        got = delivery_check(sd, pj, at)
+        assert disk(sd) == before, "delivery-check changed the state folder"
+        assert mark not in "\n".join(got[1]) and tmp not in "\n".join(got[1]), "a message text or a path was printed"
+        return got
+
+    def base(name, rows, *held):  # a closed database holding these
+        sd, pj = env(name)
+        c = sqlite3.connect(db_file(sd, pj), isolation_level=None)
+        for s in DB_PRAGMAS + DB_SCHEMA:
+            c.execute(s).fetchall()
+        c.executemany("INSERT INTO meta (k, v) VALUES (?, ?)", [("imported." + s, utc()) for s in DB_STORES])
+        c.executemany(HIST_INSERT, hist_records(rows))
+        doc_put(c, "waiting", waiting(*held))
+        c.close()
+        return sd, pj
+
+    line = lambda row, state, age, n: "%s %s age=%dm id=%016x" % (row, state, age, n)
+    # one held and one answered message, as the hub itself stores them: with the hub running, then stopped, then by the command
+    sd, hpath, start, table, _ = hdb_env(os.path.realpath(tmp), "delivery")
+    pj = os.path.join(os.path.dirname(sd), "proj")
+    os.makedirs(os.path.join(pj, ".handoff"))
+    pathlib.Path(pj, ".handoff", "team-sessions.json").write_text("{}", encoding="utf-8")  # the command looks for the team's folder
+    cs = start()
+    w = cs.pair(cs.new_code("n")[1]["code"])[1]["pair"]
+    held, taken = (cs.send(row, mark, WDB_ROWS, w)[1]["msg"] for row in ("tech-lead", "developer"))
+    assert cs.listen("developer", "s", "a" * 32, set()) and cs.claim("developer", "a" * 32, True)[1] and cs.reply("developer", "s", mark)
+    later = saved_epoch(held["at"]) + 605
+    want = (1, ["developer TAKEN-ANSWERED age=10m id=" + taken["id"], "tech-lead HELD age=10m id=" + held["id"], "WAKE tech-lead"])
+    assert run(sd, pj, later) == want, "the running hub's held message was not named: %r" % (run(sd, pj, later),)
+    cs.close()
+    assert not os.path.exists(db_file(sd, pj) + "-wal")
+    assert run(sd, pj, later) == want, run(sd, pj, later)
+    before = disk(sd)
+    p = subprocess.run([sys.executable, os.path.abspath(__file__), "delivery-check", "--project", pj, "--state-dir", sd],
+                       capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0 and p.stderr == "" and disk(sd) == before, (p.returncode, p.stderr)
+    assert re.fullmatch(r"developer TAKEN-ANSWERED age=\d+m id=%s\ntech-lead HELD age=[0-3]m id=%s\n" % (taken["id"], held["id"]), p.stdout), p.stdout
+    # a damaged database: said once, never repaired; the old files still speak where they are there
+    sd, pj = env("damaged")
+    pathlib.Path(db_file(sd, pj)).write_bytes(b"not a database " * 400)
+    assert run(sd, pj) == (3, ["db unreadable: DatabaseError"]), run(sd, pj)
+    pathlib.Path(waiting_file(sd, pj)).write_bytes(waiting(wait(1, "qa", 10)))
+    assert run(sd, pj) == (3, ["db unreadable: DatabaseError", line("qa", "HELD", 10, 1), "WAKE qa"]), run(sd, pj)
+    os.replace(db_file(sd, pj), db_file(sd, pj) + ".bak")
+    assert run(sd, pj)[0] == 3, "a lost database with its backup beside it was read as an empty one"
+    # a reaction owes nothing and a fresh held message is not due yet
+    one = base("quiet", {"designer": [entry(1, 60, react=True)], "qa": [entry(2, 1)]}, wait(2, "qa", 1))
+    assert run(*one) == (0, [line("qa", "HELD", 1, 2)]), run(*one)
+    # taken with no reply: ASK alone, once the time is up; the older held message counts, and one the hub gave up on is not due
+    one = base("taken", {"designer": [entry(1, 40), entry(2, 39, "them"), entry(3, 16)], "developer": [entry(4, 14)],
+                         "devops": [entry(5, 60, state="expired")], "qa": [entry(6, 60, state="undelivered")],
+                         "security": [entry(7, 60, unconfirmed=True)]}, wait(8, "tech-lead", 1), wait(9, "tech-lead", 4))
+    assert run(*one) == (1, [line("designer", "TAKEN-NO-REPLY", 16, 3), line("developer", "TAKEN-NO-REPLY", 14, 4),
+                             line("devops", "EXPIRED", 60, 5), line("qa", "UNDELIVERED", 60, 6), line("tech-lead", "HELD", 4, 9),
+                             "ASK designer", "WAKE tech-lead"]), run(*one)
+    # a key that is not a plain row key could forge a line: nothing of it is printed
+    one = base("key", {"Bad Row": [entry(1, 60)]}, wait(2, "x\nWAKE qa", 60))
+    assert run(*one) == (0, []), run(*one)
+    # no database yet: the same report from the old files, and one that does not parse is unreadable
+    sd, pj = env("legacy")
+    assert run(sd, pj) == (3, ["db unreadable: FileNotFoundError"]), run(sd, pj)
+    pathlib.Path(waiting_file(sd, pj)).write_bytes(waiting(wait(1, "qa", 10)))
+    pathlib.Path(history_file(sd, pj)).write_bytes(hist_doc({"designer": [entry(2, 20), entry(3, 19, "them")], "developer": [entry(4, 20)], "qa": [entry(1, 10)]}))
+    want = (1, [line("designer", "TAKEN-ANSWERED", 20, 2), line("developer", "TAKEN-NO-REPLY", 20, 4), line("qa", "HELD", 10, 1), "ASK developer", "WAKE qa"])
+    assert run(sd, pj) == want, run(sd, pj)
+    pathlib.Path(history_file(sd, pj)).write_bytes(b"{")
+    assert run(sd, pj) == (3, ["db unreadable: ValueError"]), run(sd, pj)
+    assert delivery_check(os.path.join(sd, "none"), pj, now) == (3, ["db unreadable: FileNotFoundError"])
+
+
 def hdb_env(tmp, name):
     """(P266) One case's own state folder and project: (state dir, history file, start a hub's store on them, one column of
     the history table read without the hub, {name: bytes} of the old files' copies)."""
@@ -10243,6 +10423,7 @@ def run_selftest():
         assert "whole plugin folder" in missing_sibling((os.path.join(tmp, "none.py"),))
         om1_selftest(tmp)
         open_questions_selftest(tmp)
+        delivery_check_selftest(tmp)
         done_selftest(tmp)
         ensure_selftest(tmp)
         canon_selftest(tmp)
@@ -18119,6 +18300,9 @@ def main():
     p = sub.add_parser("open-questions")  # (row 677) read-only: which sessions have an open question, never its text
     p.add_argument("--project")
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
+    p = sub.add_parser("delivery-check")  # (row 724) read-only: held and taken owner messages, ids and row names, never text
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
     p = sub.add_parser("withdraw")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
@@ -18177,12 +18361,13 @@ def main():
         code, line = queue_ids(a.state_dir, project)
         print(line)
         sys.exit(code)
-    if a.cmd == "open-questions":
+    if a.cmd in ("open-questions", "delivery-check"):
         project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
         while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
             project = os.path.dirname(project)
-        code, lines = open_questions(a.state_dir, project)
-        print("\n".join(lines))
+        code, lines = (open_questions if a.cmd == "open-questions" else delivery_check)(a.state_dir, project)
+        if lines or a.cmd == "open-questions":
+            print("\n".join(lines))
         sys.exit(code)
     if a.cmd in ("ask", "note", "preview", "withdraw", "report", "picture", "lead", "group"):
         try:
