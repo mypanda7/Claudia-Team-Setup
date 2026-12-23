@@ -187,6 +187,7 @@ DEVWIN = 10
 SEEN, OPEN_GAP, AUTO_OPENS, OPENS_HOUR = 180, 60, 3, 3
 AGENTS_KEEP = 300  # how long the last good agents list stands in for a failed `claude agents`
 AGENTS_TIMEOUT = 15  # seconds one `claude agents --json` may take
+WEB_RETRY = 30  # (row 730) seconds between two tries at the web port while it is not held; a selftest lowers it
 HOUSEKEEP_EVERY, HOUSEKEEP_POLL = 60, 1  # (P245) the minute work runs off the accept thread; it looks at the clock every POLL seconds
 LISTEN_BACKLOG = 128  # (P245) the listen queue: the default 5 drops clients (CloseWait) when a burst arrives
 NONCE_CAP = 100000
@@ -6976,23 +6977,44 @@ def has_v6_loopback():
 
 def start_web(hub):
     """(P259) The web listeners on WEB_PORT, each served by its own thread, or None when the 127.0.0.1 bind fails (anything holds
-    the port, or the system does not allow it): quiet, no retry, the hub stays on its own port. When the PC may have an IPv6
+    the port, or the system does not allow it): the hub stays on its own port, hub.web_fail says the errno and the address family, and
+    keep_web tries again (row 730). When the PC may have an IPv6
     loopback (P260) ::1 must be held too; if it is not, the 127.0.0.1 listener is closed as well and None comes back, so a stranger
     on [::1] has nothing to relay to and `open` takes the numeric address (P263). `open` learns the rest from each address's proof."""
     try:
         servers = [WebServer(("127.0.0.1", WEB_PORT), Handler)]
-    except OSError:
+    except OSError as e:
+        hub.web_fail = "errno %s on IPv4" % e.errno
         return None
     if has_v6_loopback():
         try:
             servers.append(WebServer6(("::1", WEB_PORT), Handler))
-        except OSError:
+        except OSError as e:
+            hub.web_fail = "errno %s on IPv6" % e.errno
             servers[0].server_close()  # (P263) never served: no web address on one family only
             return None
     for web in servers:
         web.hub = hub
         threading.Thread(target=web.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
     return Web(servers)
+
+
+def keep_web(hub, state_dir, stop, held):
+    """(row 730) After a failed start_web: tries again every WEB_RETRY seconds until all web listeners are held or the hub stops, and
+    puts them in held. One log line for the failure and one when it works, never one per try."""
+    def say(text):
+        try:
+            ensure_log(state_dir, "web port", text)
+        except Exception:
+            pass
+
+    say("failed: " + hub.web_fail)
+    while not stop.wait(WEB_RETRY):
+        web = start_web(hub)
+        if web:
+            held.append(web)
+            say("held after a retry")
+            return
 
 
 # ---------- commands ----------
@@ -7176,14 +7198,19 @@ def serve_run(project, claude, state_dir):
     hub.chat.rekey, hub.chat.pw_path = rekey, password_file(state_dir, project)
     hub.chat.devices = Devices(devices_file(state_dir, project), db=hub.chat.db)
     hub.chat.pw_watch()  # (row 650) a change made while no hub ran takes hold before the first request
-    # a scratch state folder never opens a window by itself
-    if how != "open" and norm(os.path.abspath(state_dir)) == norm(DEFAULT_STATE_DIR):
+    # a scratch state folder never opens a window by itself, nor takes the web port (row 730)
+    default = norm(os.path.abspath(state_dir)) == norm(DEFAULT_STATE_DIR)
+    if how != "open" and default:
         threading.Thread(target=start_window, args=(hub, st["port"]), daemon=True).start()
     home = os.path.join(os.path.expanduser("~"), ".claude")
     stop, out = threading.Event(), {"why": "stopped"}
     hk = threading.Thread(target=housekeeping, args=(hub, project, home, state_dir, stop, out), daemon=True)
     hk.start()
-    web, six = start_web(hub), start_v6(hub, st["port"])
+    web, six = start_web(hub) if default else None, start_v6(hub, st["port"])
+    held, retry = [web] if web else [], None
+    if default and not web:
+        retry = threading.Thread(target=keep_web, args=(hub, state_dir, stop, held), daemon=True)
+        retry.start()
     try:
         while True:
             srv.handle_request()
@@ -7195,7 +7222,9 @@ def serve_run(project, claude, state_dir):
         stop.set()
         hk.join(3)  # (P245) a slow `claude` may still run: the thread is a daemon and ends with the process
         hub.chat.close()
-        for extra in (web, six):  # (P259) before the main port frees, so an upgrade's new hub finds port 80 free too
+        if retry:
+            retry.join()  # (row 730) a try under way ends first, so what it bound is closed below
+        for extra in held + [six]:  # (P259) before the main port frees, so an upgrade's new hub finds port 80 free too
             if extra:
                 extra.shutdown()
                 extra.server_close()
@@ -8686,12 +8715,12 @@ def housekeeping_selftest(tmp):
         swept.append(1)
         raise RuntimeError("sweep failed")
 
-    names = ("AGENTS_TIMEOUT", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed")
+    names = ("AGENTS_TIMEOUT", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "DEFAULT_STATE_DIR")
     real, real_sweep = {n: globals()[n] for n in names}, ChatStore.sweep
-    globals().update(AGENTS_TIMEOUT=3, HOUSEKEEP_EVERY=0.2, HOUSEKEEP_POLL=0.05, VERSION="9.9.9",
+    globals().update(AGENTS_TIMEOUT=3, HOUSEKEEP_EVERY=0.2, HOUSEKEEP_POLL=0.05, VERSION="9.9.9", DEFAULT_STATE_DIR=sd,
                      find_claude=lambda given: given, installed=lambda home, project: (ver[0], ""))
     ChatStore.sweep = boom
-    os.environ["TEAM_HUB_START"] = "auto"
+    os.environ["TEAM_HUB_START"] = "open"  # (row 730) the default folder holds the web port; "open" opens no window from here
 
     def serve_it():
         try:
@@ -8739,6 +8768,83 @@ def housekeeping_selftest(tmp):
         os.environ.pop("TEAM_HUB_START", None)
     log = open(os.path.abspath(sd) + "-ensure.log", encoding="utf-8").read()
     assert log.count("housekeeping failed: RuntimeError") == 1, "a failed sweep was not logged once by its type name: " + log
+
+
+def web_retry_selftest(tmp):
+    """(row 730) A stranger holds the web port at the start: the hub takes the port once it is let go, logs that once, binds it once
+    and frees it at the end. A hub with another state folder never tries the port."""
+    pj, v6 = os.path.join(tmp, "web proj"), has_v6_loopback()
+    os.makedirs(os.path.join(pj, ".handoff"))
+    names = ("WEB_RETRY", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "DEFAULT_STATE_DIR", "start_web")
+    real, tries, ver, res = {n: globals()[n] for n in names}, [], [""], {}
+
+    def counted(hub):
+        tries.append(real["start_web"](hub))
+        return tries[-1]
+
+    def until(ok, secs=10):
+        end = time.monotonic() + secs
+        while not ok() and time.monotonic() < end:
+            time.sleep(0.02)
+        return ok()
+
+    def hold(addr):
+        s = socket.socket(socket.AF_INET6 if ":" in addr else socket.AF_INET)
+        if WIN:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        s.bind((addr, WEB_PORT))
+        s.listen()
+        return s
+
+    def run(sd):
+        try:
+            res["why"] = serve_run(pj, "x", sd)
+        except BaseException as e:
+            res["why"] = type(e).__name__
+
+    globals().update(WEB_RETRY=0.3, HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", start_web=counted,
+                     find_claude=lambda given: given, installed=lambda home, project: (ver[0], ""))
+    try:
+        for name, addr, default in (("v4", "127.0.0.1", True), ("v6", "::1", True), ("scratch", "127.0.0.1", False)):
+            if addr == "::1" and not v6:
+                continue
+            sd = os.path.join(tmp, "web-" + name, "state")
+            globals()["DEFAULT_STATE_DIR"] = sd if default else real["DEFAULT_STATE_DIR"]
+            os.environ["TEAM_HUB_START"], ver[0] = "open", "9.9.9"  # "open": no window from here
+            del tries[:]
+            stranger = hold(addr)
+            t = threading.Thread(target=run, args=(sd,), daemon=True)
+            try:
+                t.start()
+                up = lambda: (lambda st: st and health(st["port"], st["key"], pj))(_read_state(state_file(sd, pj)))
+                assert until(up), "%s: the hub did not start beside a stranger on the web port: %s" % (name, res)
+                until(lambda: len(tries) >= 3, 3)
+                assert not any(tries), "%s: a port a stranger holds was taken" % name
+                stranger.close()
+                n, key = len(tries), _read_state(state_file(sd, pj))["key"]
+                if not default:
+                    time.sleep(1)
+                    assert not tries and not health(WEB_PORT, key, pj), "a hub with another state folder took the web port"
+                    continue
+                until(lambda: any(tries), 5)
+                for a in ["127.0.0.1"] + (["::1"] if v6 else []):
+                    assert health(WEB_PORT, key, pj, a), "%s: the web port was let go and the hub never took it on %s" % (name, a)
+                assert n >= 3 and len(tries) <= n + 2, "%s: not held within one retry interval: %d tries, then %d" % (name, n, len(tries))
+                n = len(tries)
+                time.sleep(1)
+                assert len(tries) == n and sum(map(bool, tries)) == 1, "%s: a held web port was bound again" % name
+                log = [l.split(" ", 1)[1] for l in open(sd + "-ensure.log", encoding="utf-8").read().splitlines() if " web port " in l]
+                assert len(log) == 2 and re.fullmatch(r"web port failed: errno \d+ on IP" + name, log[0]) and log[1] == "web port held after a retry", log
+            finally:
+                stranger.close()
+                ver[0] = "9.9.8"
+                t.join(20)
+            assert not t.is_alive() and res.get("why") == "version changed", (name, res)
+            for a in ["127.0.0.1"] + (["::1"] if v6 else []):  # the stop freed what the retry bound
+                hold(a).close()
+    finally:
+        globals().update(real)
+        os.environ.pop("TEAM_HUB_START", None)
 
 
 def exit_selftest(tmp):
@@ -10142,6 +10248,7 @@ def run_selftest():
         canon_selftest(tmp)
         exit_selftest(tmp)
         housekeeping_selftest(tmp)
+        web_retry_selftest(tmp)
         db_selftest(tmp)
         history_db_selftest(tmp)
         waiting_db_selftest(tmp)

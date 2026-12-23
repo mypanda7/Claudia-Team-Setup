@@ -183,4 +183,4 @@ through Team Hub, with numbered options and 1 = yes, before it runs `ensure-task
 owner's yes each time, and `open` never installs or asks by itself (P235). A session's own reopen uses `hub.py open --auto`: it never confirms a remembered browser; a link the owner opens himself does, and so does the owner's password (row 650) (P254). A hand-made task that already exists is left
 alone, and `--replace` is used only on the owner's word (P235). `ensure-task status` only reads: it prints `missing`,
 `ok`, `different: <reason>` or `unknown`, and `open` prints its line at most once a day when the marker file can be written (P235, P237).
-`hub.py address [--restart]` checks that http://claudia.localhost/ works for this project's hub and says what holds port 80 when it does not; only `--restart` stops anything, and only this project's own hub (P261).
+`hub.py address [--restart]` checks that http://claudia.localhost/ works for this project's hub and says what holds port 80 when it does not; only `--restart` stops anything, and only this project's own hub (P261). While the hub does not hold port 80 it tries again every 30 seconds (row 730).
