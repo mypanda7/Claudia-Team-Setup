@@ -2897,7 +2897,11 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
         raise SystemExit(f"STOP: {len(new)} Claudia page file(s) not audited (.handoff/page-approved.txt): "
                          + ", ".join(new[:5]) + "; nothing pushed")
     stale = page_stale(sha, top, project)
-    if stale:
+    # PS45: a stale copy stops only a push that carries the page; no origin/main ref (any diff failure) counts as carrying it.
+    carries = subprocess.run(["git", "-C", str(top), "diff", "--quiet", "origin/main", sha, "--", PAGE], stderr=subprocess.DEVNULL).returncode != 0
+    if stale and not carries:
+        print(f"note: the Claudia page copy is {len(stale)} file(s) behind the project; this push does not carry the page")
+    elif stale:
         raise SystemExit(f"STOP: the Claudia page copy is stale for {len(stale)} file(s) (first: {stale[0]}); "
                          "run the page sync (sync.mjs) and commit it; nothing pushed")
 
@@ -2973,6 +2977,40 @@ def page_gate_selftest() -> None:
         pcommit()
         assert "stale for 1 file(s) (first: app/s.ts)" in stale(pr), "a changed source file holds the push"
         assert stale(None) == "", "no project, no check"
+
+        # PS45: with origin/main a ref, a stale copy stops only a push that carries the page
+        import contextlib, io
+
+        def origin_here() -> None:
+            subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+
+        def other_commit(name: str) -> None:
+            (r / "plugins" / name).write_text(name, encoding="utf-8")
+            commit()
+
+        def noted() -> tuple:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                got = stale(pr)
+            return got, buf.getvalue()
+
+        origin_here()
+        (r / ".handoff" / "page-approved.txt").write_text("app/a.ts\napp/c.ts\n", encoding="utf-8")
+        (r / PAGE / "app" / "c.ts").write_text("c", encoding="utf-8")
+        commit()
+        assert "stale for 1 file(s) (first: app/s.ts)" in stale(pr), "a push that changes the page with a stale copy is stopped"
+        origin_here()
+        other_commit("o1.txt")
+        got, out = noted()
+        assert got == "" and "1 file(s) behind the project; this push does not carry the page" in out, (got, out)
+        words.with_name("claudia-sync-failed.txt").write_text("x", encoding="utf-8")
+        assert "sync stopped" in stale(pr), "a stopped sync still holds a push that does not carry the page"
+        words.with_name("claudia-sync-failed.txt").unlink()
+        (r / PAGE / "app" / "d.ts").write_text("d", encoding="utf-8")
+        commit()
+        origin_here()
+        other_commit("o2.txt")
+        assert "app/d.ts" in stale(pr) and "not audited" in stale(pr), "an unaudited page file still stops a push that does not carry the page"
 
 
 def git_push_team(a) -> None:
