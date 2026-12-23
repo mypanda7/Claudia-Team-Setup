@@ -52,7 +52,7 @@ work never holds back design, brief or build (`team-workflow`, "Legal questions"
    (`gateway.py cycle`), and check the combined output once against the request and the project's rules
    (`team-workflow`, "Delegation first", P96). Reading and writing files, questions and approvals stay with you, and so
    does the text of a legal document (step 7, PS55).
-10. Apart from `.handoff/legal/` and, on the owner's command, the legal documents, change a project file only when the task asks for it. Product
+10. Apart from `.handoff/legal/` and, on the owner's command, the legal documents (PS55), change a project file only when the task asks for it. Product
     copy follows the project's design and approval rules; a change needing a build, commit, push or deploy goes back
     to the sender as a finding, and the owner takes it to the tech lead.
 
