@@ -24,7 +24,7 @@ None of these ship with claudia-team-setup, and none of their content is copied 
 ("Roster") are condensed in our own words and name their sources. Each is its
 author's own work under its own licence. The claudia-team-setup marketplace lists each one with a link to
 its ORIGINAL repository, so installing or updating a companion fetches the author's latest version
-straight from there:
+straight from there (playwright is the exception: it is fetched through Anthropic's listing, not straight from its author's repository):
 
 ```bash
 claude plugin install humanizer@claudia-team-setup --scope local
@@ -41,7 +41,7 @@ before updating if you depend on its behaviour, and check this roster still name
 | `humanizer` | github.com/blader/humanizer | Plain, human wording for owner-facing and customer-facing copy |
 | `ponytail` | github.com/DietrichGebert/ponytail | A tie-breaker for how much code to write inside an approved piece |
 | `modern-web-guidance` | github.com/googlechrome/modern-web-guidance | The designer's modern web platform guidance (owner, 2026-12-09, P127) |
-| `playwright` | github.com/microsoft/playwright-mcp (listed in github.com/anthropics/claude-plugins-public) | Headless browser tools (MCP) for QA checks and website crawling; any session may use its tools, it brings no skill; it downloads a browser (about 150 MB) the first time it is used |
+| `playwright` | github.com/microsoft/playwright-mcp (listed in github.com/anthropics/claude-plugins-public) | Browser tools (MCP; opens a visible browser window by default) for QA checks and website crawling; any session may use its tools, it brings no skill; it may need a one-time browser install the first time it is used |
 
 A companion already installed from its author's own marketplace works just as well: the roster goes
 by the plugin's name, not by where it was installed from.

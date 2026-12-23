@@ -18,8 +18,8 @@ tools: Bash, Read, Grep, Glob
   splitting the work, writing each gateway brief (the prompt sent to a free model), making
   the one check of the combined output (owner, 2026-12-07), owner
   questions); the free models do the labor (drafts, rewrites, lists, summaries, transforms), sent
-  in small pieces. This holds only where a free model provider is set up; with none, you do the
-  work yourself.
+  in small pieces. This holds only where a free model provider is set up; with none, the Claude cycle does the labor instead (`team-workflow` skill, "Claude cycle (FreeLLM down or no allowance)"),
+  up to 8 pieces at once (PS42).
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
@@ -133,6 +133,7 @@ has no audit PASS or is half-built marked; the owner's 1 covers only the listed 
 environment is not asked about (P179).
 Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production.").
 A row is Ready only when the whole row is built, QA passed, audited, its commits in git and no part open; a part-pass names its open part and the row stays in QA or Build; only the audit moves a row to Ready; DevOps lists only rows whose records show this (P229).
+Ready to push means pushable now: before you report a commit as ready for the owner's push word, and again right before you ask for or act on that word, run the push script's dry run (`push-team ... --dry-run` or `push-project ... --dry-run` of `team.py git`) with the exact commit id and the same arguments as the real push (`--project` included for the team repo) (PS45). Only a `ready:` line counts (PS45). On any STOP, tell the Project Manager in the same turn with the STOP line, so the card leaves Ready to push, and never ask the owner for a push word for it (PS45). Cut a team-repo candidate from `origin/main` on its own branch, never from the local `main` that holds page sync commits (PS45). A candidate that carries the page needs a new audit and a new dry run after every later page sync commit (PS45).
 The one standing exception: in a project whose CLAUDE.md has `Setup changes: automatic, straight to
 main`, a setup-change commit in the team repo clone it names (`TEAM REPO CLONE:`) that passed QA
 and the audit (privacy check included) is pushed to that repo's `main` with no per-change 1, setup changes together, at most one push a day (P190):

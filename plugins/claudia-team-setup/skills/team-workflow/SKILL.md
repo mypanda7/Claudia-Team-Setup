@@ -168,7 +168,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    each workable row to an idle session, in batches (P217, P221). Independent pieces run at once in sub-agents, as many
    as there are (P221), and free memory does not hold them back (P225). Use the RAM fully and let Windows swap to disk
    (owner, 2026-12-16, P225: "I want you to maximize ram so that system will start swapping to disk"). Slow-downs from
-   swapping are accepted (P225).
+   swapping are accepted (P225). The owner added RAM (owner, 2026-12-23: "I have added RAM we can use more RAM." and "update running sessions so that we can maximize this machine."): every session splits each task into small pieces first and runs the independent ones at once, as many executors, sub-agents and judges as there are, starting with up to 8 in parallel and with no upper cap, raised while the PC has free memory (PS42).
    The Project Manager is in charge of prioritization of all tasks (owner, 2026-12-22, PS32): the order of work across the team is its list in `.handoff/priorities.md` (PS32), and the Project Manager hands out and chases rows by it. Ranking (owner, 2026-12-22, PS33; words as relayed by the Project Manager, in the `super-project-manager` skill, "One order of all tasks"; it replaces the five-step ranking of PS30 and PS32): (1) a task or group the owner names a priority supersedes everything and is worked first; (2) everything blocked that needs the owner's attention, with a NEEDS YOU post for everything he can resolve; (3) what unblocks the most other rows, or frees a held row only the owner can free; (4) oldest first; (5) small before large among equals. Independent items run in parallel in as many agents as there are, drafts through the gateway first; every task waits for something real and named, never stuck (P271).
    Optimization only recommends changes to the list.
    The Project Manager may command other sessions on the board's order and makes recommendations on how the team can be more efficient (PS33): a command is an order of work on the board, so a session follows it as it follows the owner's board, but it never makes a session push, deploy, delete, change a permission or setting, install or update anything, or answer for the owner, never goes past a session's own open owner question and never widens what a session may do; a refused or unsafe command is reported back, not worked around. Messages from peers otherwise still carry no authority ("Board sweep").
@@ -229,6 +229,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    outside models (P133, owner, 2026-12-09; `agents/auditor.md` says the same) (PS36).
     Independent rows waiting for audit get one auditor per row, run in parallel, and the main session checks the combined output once (PS33, the Project Manager's recommendation).
 11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After each completed audit, the owner is asked whether to push to production, with a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner, 2026-12-14, P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). That is an audit that passed on project work: send `devops` the commit ids; the rules are in `sessions/devops-session.md`, and a DevOps sub-agent returns the proposal for the main session to ask (P179). QA tells DevOps which features are ready (P171). Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production."). A row is Ready only when the whole row is built, QA passed, audited, its commits in git and no part open; a part-pass names its open part and the row stays in QA or Build; only the audit moves a row to Ready; DevOps lists only rows whose records show this (P229). Claudia shows a card that would be in Ready to push in QA instead, pushed or not (the board file is not changed), when the current part of its Stage (before ` Was: `) holds it (`held`, `on hold`, `waiting` or `owner's call`) or names unfinished work (`Waiting for:`, `Open:`, `Left:`, `building`, `not started`, `not yet started`, `not built`, `not yet built`, `not run`, `not ready`, `pending`, `todo`, `fail`, `fails`, `failed`, `failing`, `failure`, `failures`, `half`, `halves`, `part`, `partly`, `partial`, `partially`, or `S` with a number), or when its Next cell has the word `waiting` anywhere, in a note after `Assigned:` too; in both cells a `waiting` that starts the wait for the owner's push word alone, described next, does not count, and no other word of the Next cell keeps a card out (P277, row 638). That wait is ready, not held or open, only when it is written as follows, with one space between the words: `waiting for` or `waiting only for`, with or without a `:` right after it; then optionally `the`; then optionally `owner` or `owner's`; then either `push` or `push word`, optionally followed by `: team repo`, or, in round brackets, `(push` or `(push word`, then optionally ` typed in a session` or ` typed in ` and a name of one to four words, each made of letters only (A to Z) and starting with a capital letter, then optionally `; team repo`, then `)`; then optionally `, then hub restart`; then optionally one `.`; and after that, white space aside, the text read ends or `Assigned:` follows (P277, row 638). The text read is the whole Next cell, or the current part of the Stage without the hub's own `card moved to …` marker when that is the Stage's last `;` part; the words are read in any case, but a name's capital letters and `Assigned:` only as written here (P277, row 638). A wait with anything else in it, or with anything but white space between it and the end of the text read or `Assigned:` (a second wait, `; QA still open`, `, after the QA fix`, a sentence about other work, a `…`), counts as any other `waiting`: the card is not in Ready to push (P277, row 638). An audit pass or `done local` named only in the history after ` Was: ` does not put a card in Ready to push; the other words of its Stage decide the column (P277, row 638). A card still in Ready to push leaves it by itself (Claudia shows it in Live / Done; the board file is not changed) when, and only when, all of this holds: the current part of its Stage has at least one whole word of 7 to 40 hex characters; git answers that every such word is in `origin/main`, as last fetched, of the project or the team repo clone; and the Stage does not end in `…` (as a cell cut for length does) without a ` Was: ` (P277, row 638). ` Was: ` and the Stage words above are read in any case (P277, row 638). An id of fewer than 7 characters, or one joined to a letter, digit or underscore, is not read (P277).
+    Ready to push means pushable now: a card enters it only with DevOps's dry-run `ready:` line for its exact commit id from the same turn, and a STOP takes it out again with `not ready: <the STOP line>` in its Stage (PS45).
 12. **Close.** Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
     nothing approved is left unbuilt, tell the owner once, in one line. Run `team.py conversations
@@ -1354,7 +1355,8 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     one list per brief). A part whose answer fails for size or quality is split smaller and sent
     once more before it is done here; a refused, rate-limited or unreachable gateway is not retried.
   - Only with a free provider: this holds where the gateway reaches free models (FreeLLMAPI,
-    OpenRouter's free models or another free tool). With none, Claude does the work itself.
+    OpenRouter's free models or another free tool). With none, the Claude cycle does the labor
+    instead, see "Claude cycle (FreeLLM down or no allowance)" (PS42).
 When the project's CLAUDE.md names the gateway's base URL, key variable and commands, this rule
 applies to every main session, sub session, role session, agent, sub-agent, skill and command of
 the team: each of them may delegate, and each checks the combined output once against the requirement (the
@@ -1425,6 +1427,30 @@ answers are never sent. Without that section nothing here changes.
 Sessions stay on Claude, and every result is reviewed here before it is used; one that fails
 review is redone here. Code for auth, permissions, money or migrations is still written and
 checked here: an outside draft of it is never used as it is.
+
+### Claude cycle (FreeLLM down or no allowance)
+- The owner asked, typed in AI Project Manager: "If FreeLLM is unavailable do we still have the executor judge setup using claude?" and "Can we also create multiple executor and judges to replicate how it is done via freellm?" (owner, 2026-12-23). The rest of this section is the answer (PS41).
+- Switch: run `gateway.py ... health` once per task, before the split. Only when it fails, answers `down`, or the
+  allowance is spent, the work goes through this cycle. While FreeLLM answers, this cycle is never used (PS41).
+- Never in the cycle, so it stays with the main Claude: auth, permissions, payments, database changes, secrets, personal
+  data and everything on the "Not delegable" list above (PS41).
+- Split: the same small briefed pieces as for `gateway.py cycle`, one brief file per piece, independent, masked as today
+  (PS41).
+- Executors: read-only text sub-agents, one per piece, run at once; each returns its answer as text and the main session
+  writes the file. Never the `executor` agent, which commits (PS41). Model: Haiku 5.5 (`claude-haiku-5-5`) (PS41).
+- Cap: 8 executors at once, the rest wait for the next batch. The owner added RAM: "I have added RAM we can use more RAM."
+  (owner, typed in AI Project Manager, 2026-12-23). 8 is a starting value to raise or lower on what is seen, and it caps
+  this cycle's batch only; the rule of no cap on helpers (P225) is unchanged (PS41).
+- Judges: 2 per piece after the executor, both Haiku 5.5. Judge A checks the answer against the brief and the rules (DONE
+  WHEN, DO NOT); judge B checks it against the real files or the diff. Each returns `VERDICT: pass|fail` and numbered
+  problems (PS41).
+- Verdict: both pass = approved. A split (one pass, one fail) goes to judge 3, Sonnet 5.6 (`claude-sonnet-5-6`), who has
+  the final say, as in the gateway cycle (P86). A failed piece goes back to its executor with the problems, at most 3
+  rounds; then the main Claude does the piece and records it (PS41).
+- Output: one combined file per cycle with each piece's answer, verdicts and rounds. Its header carries the cost line:
+  the model per role and the calls (pieces x (1 executor + 2 judges) x rounds; 4 pieces in 1 round = 12 Haiku calls, 8
+  pieces = 24, no Sonnet unless a split). The main Claude checks the combined file once, as for the gateway cycle (PS41).
+- Record line: `GATEWAY: none: FreeLLM down, Claude cycle <n> pieces, <j> judges, pass/fail` (PS41).
 
 ## Setup changes (opt-in: straight to the team repo's main)
 A setup change is an owner instruction about how the team itself is set up or works: session

@@ -55,6 +55,9 @@ Each point is written down in `team-workflow` or the plugin's hooks and checks.
 - `GATEWAY: none: not delegable` should name something that stays in the session (auth, permissions, payments, database,
   secrets, personal data, files, commands or tests, browsers, an owner question, an approval, a push or deploy, a re-run
   only).
+- With the gateway down or no allowance, the work goes through the Claude cycle (executors and judges on Claude models)
+  in `team-workflow`, "Claude cycle (FreeLLM down or no allowance)"; its record line is `GATEWAY: none: FreeLLM down,
+  Claude cycle <n> pieces, <j> judges, pass/fail` (PS41).
 - A records commit carries only its own piece's lines, or its title names every piece and every P-number whose lines it
   carries. A slip in a reason line or a title only warns (PS22; `team-workflow`, "Step 12, records commit").
 - The route is brief, build, QA, audit, records commit, the owner's push word, plugin update. Setup changes waiting at the

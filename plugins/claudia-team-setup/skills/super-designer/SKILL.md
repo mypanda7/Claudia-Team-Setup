@@ -24,6 +24,15 @@ install or another agent (`ROSTER.md`, "Precedence").
 - Show it with `hub.py preview --name <title> <url>`; a plain static page with no scripts shows best. The button in the
   Team Hub itself is its own board row; this line is the rule for the designer (PS40).
 
+## Follow up on open designs
+- When there are no open questions, follow up on designs the owner has not approved yet (PS44). The owner said, as the Project Manager relayed it, "When there are no open questions", and, typed in the Designer session: "I want you to follow up on designs that I have not approved yet" and "The goal is to have no design left stalled." (owner, 2026-12-23).
+- Such a design is a proposal shown without the owner's yes, a design waiting on an answer, or an approved brief not yet sent (PS44).
+- Keep one list of them in your checkpoint, with no new file (PS44).
+- Start the follow-up only when no owner question of your own is open (PS44).
+- Ask the owner about ONE design at a time, through your usual question route, with the "Show me here" option; never ask another session to ask it (PS44).
+- Never build or send a design to the developer before the owner's yes, and never change an approved design or its copy (PS44).
+- Drop a design from the list once it is approved or the owner said to drop it (PS44).
+
 ## Start from the product
 - Name the subject, the audience and the one job of the screen. The project's identity leads; taste never redirects it.
 - Know the kind of screen. One that persuades may be bold; one people work in or read is precise and quiet.
