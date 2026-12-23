@@ -8481,6 +8481,84 @@ def push_store_selftest():
             raise AssertionError("a free line reached the push log")
 
 
+PIN_GAP_FAST = 3   # seconds between two PIN checks (Security M1b)
+PIN_GAP_SLOW = 30  # the gap once PIN_WRONG_RUN wrong tries came in a row; never more, never a lock
+PIN_QUIET = 900    # seconds since the last try after which the gap and the count fall back
+PIN_WRONG_RUN = 5
+
+
+def pin_state(db, now):
+    """(last try time or None, wrong tries in a row) from the `meta` row `push.pin`; the count is 0 after PIN_QUIET quiet seconds."""
+    st = push_doc(db, "pin", {})
+    last, wrong = (st.get("last"), st.get("wrong")) if isinstance(st, dict) else (None, None)
+    if not isinstance(last, (int, float)):
+        return None, 0
+    return last, (max(wrong, 0) if isinstance(wrong, int) and now - last < PIN_QUIET else 0)
+
+
+def pin_try_gate(db, now):
+    """(True, 0), or (False, seconds left) when the last try is younger than the gap. Hub-wide, sets nothing, never sees the PIN."""
+    last, wrong = pin_state(db, now)
+    gap = PIN_GAP_SLOW if wrong >= PIN_WRONG_RUN else PIN_GAP_FAST
+    if last is None or now - last >= gap:
+        return True, 0
+    return False, min(gap, int(math.ceil(gap - (now - last))))
+
+
+def pin_try_result(db, now, right):
+    """Records the time of this try; a right PIN resets the count. Returns the wrong tries in a row after this one."""
+    wrong = 0 if right else pin_state(db, now)[1] + 1
+    push_doc_put(db, "pin", {"last": now, "wrong": wrong})
+    return wrong
+
+
+def pin_throttle_selftest():
+    with tempfile.TemporaryDirectory() as base:
+        sd = os.path.join(base, "state")
+        os.makedirs(sd)
+        path, t = db_file(sd, os.path.join(base, "proj")), 1700000000.0
+        db = Db(path)
+        assert pin_try_gate(db, t) == (True, 0), "first try"
+        assert pin_try_result(db, t, False) == 1
+        assert pin_try_gate(db, t + 2) == (False, 1), "2 s later"
+        for i in range(1, 5):
+            assert pin_try_gate(db, t + 3 * i)[0], "fast gap %d" % i
+            assert pin_try_result(db, t + 3 * i, False) == i + 1
+        last = t + 12  # five wrong in a row: the gap is 30 s
+        assert pin_try_gate(db, last + 29) == (False, 1) and pin_try_gate(db, last + 1) == (False, 29)
+        assert pin_try_gate(db, last + 30) == (True, 0)
+        # a restart keeps the state
+        db.close()
+        db = Db(path)
+        assert pin_try_gate(db, last + 29)[0] is False, "restart reset the throttle"
+        assert pin_try_result(db, last + 30, True) == 0, "right PIN"
+        assert pin_try_gate(db, last + 32)[0] is False and pin_try_gate(db, last + 33)[0], "gap back to 3 s"
+        # 15 quiet minutes fall back
+        for i in range(5):
+            pin_try_result(db, last + 40 + 30 * i, False)
+        end = last + 40 + 120
+        assert pin_try_gate(db, end + 29)[0] is False
+        assert pin_try_result(db, end + PIN_QUIET, False) == 1, "count after quiet"
+        assert pin_try_gate(db, end + PIN_QUIET + 3)[0], "fast gap after quiet"
+        # 100 wrong tries never lock out: a right PIN after the gap is accepted
+        now = end + 5000
+        for i in range(100):
+            assert pin_try_gate(db, now)[0], "refused try %d" % i
+            pin_try_result(db, now, False)
+            now += PIN_GAP_SLOW
+        assert pin_try_gate(db, now) == (True, 0)
+        assert pin_try_result(db, now, True) == 0
+        got = push_doc(db, "pin", None)
+        assert sorted(got) == ["last", "wrong"] and all(isinstance(v, (int, float)) for v in got.values()), got
+        db.close()
+        for fn in (lambda: pin_try_gate(None, t), lambda: pin_try_result(None, t, True)):
+            try:
+                fn()
+            except PushStoreError:
+                continue
+            raise AssertionError("no database did not raise the store error")
+
+
 def process_cmdline(pid):
     """The command line of a process, or "" when it cannot be read."""
     try:
@@ -9045,6 +9123,7 @@ def selftest():
         run_selftest()
         release_selftest()
         push_run_selftest()
+        pin_throttle_selftest()
         assert not unasked, "a window would have opened"
     finally:
         ChatStore._confirmed = REAL_CONFIRMED
