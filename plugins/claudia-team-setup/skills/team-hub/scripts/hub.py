@@ -7308,6 +7308,171 @@ def ensure_log(state_dir, kind, reason, once=False, name="-ensure.log"):
         pass  # a log that cannot be written never stops the hub from starting
 
 
+# --- push from Claudia, store and logs (row 679 P4): fixed words, card numbers and short shas only; never a PIN, key, git text, address or path
+PUSH_WORDS = ("wrong", "locked", "changed", "off", "unlocked", "started", "pushed", "stopped", "capped", "store")
+PUSH_CAP = 5  # real pushes per UTC day, hub-wide (Security U5)
+PUSH_DIGESTS_KEEP = 20
+PUSH_ATTEMPT_DAYS = 90
+
+
+class PushStoreError(Exception):
+    """No database, or it could not be read or written: the caller answers 503 `store`."""
+
+
+def push_doc(db, name, default):
+    # `meta` rows `push.<name>`: the `docs` table only takes its four named rows (CHECK), and a new name there would be a schema change
+    got = None if db is None else db.read("SELECT v FROM meta WHERE k = ?", ("push." + name,))
+    if got is None:
+        raise PushStoreError("store")
+    try:
+        return json.loads(got[0][0]) if got else default
+    except ValueError:
+        return default
+
+
+def push_doc_put(db, name, body):
+    if db is None or not db.write(lambda c: push_meta_put(c, name, body)):
+        raise PushStoreError("store")
+
+
+def push_meta_put(c, name, body):
+    c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("push." + name, json.dumps(body, sort_keys=True)))
+
+
+def push_run_save(db, run):
+    """The run record {v, id, at, cards, repos: {name: {sha, state}}, state, told} in the `meta` row `push.run`."""
+    push_doc_put(db, "run", run)
+
+
+def push_run_load(db):
+    """The saved run record, None when there is none (or it is not a record); PushStoreError when the database fails."""
+    run = push_doc(db, "run", None)
+    return run if isinstance(run, dict) else None
+
+
+def push_day(now):
+    return datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
+
+
+def push_cap_ok(db, now):
+    """True while fewer than PUSH_CAP real pushes started today (UTC); the count is in the database, so a restart keeps it."""
+    cap = push_doc(db, "cap", {})
+    return not (isinstance(cap, dict) and cap.get("day") == push_day(now) and cap.get("n", 0) >= PUSH_CAP)
+
+
+def push_digest_used(db, digest):
+    seen = push_doc(db, "digests", [])
+    return isinstance(seen, list) and digest in seen
+
+
+def push_digest_mark(db, digest, now):
+    """Called when a real push starts: remembers the digest (single use, success or not) and counts the press for the day."""
+    seen, cap = push_doc(db, "digests", []), push_doc(db, "cap", {})
+    seen = [d for d in seen if isinstance(d, str)] if isinstance(seen, list) else []
+    n = cap.get("n", 0) if isinstance(cap, dict) and cap.get("day") == push_day(now) else 0
+    body = {"digests": (seen + [digest])[-PUSH_DIGESTS_KEEP:], "cap": {"day": push_day(now), "n": n + 1}}
+    if db is None or not db.write(lambda c: [push_meta_put(c, k, v) for k, v in body.items()]):  # one transaction for both
+        raise PushStoreError("store")
+
+
+def push_attempt(project, state_dir, device, word, now):
+    """One line `<UTC time> <8 hex of a hash of the device id> <word>` in `<state>/<project key>-push-attempts.log`; lines older
+    than 90 days go on every write. A word outside PUSH_WORDS is a ValueError and nothing is written."""
+    if word not in PUSH_WORDS:
+        raise ValueError("word")
+    path = os.path.join(state_dir, sha(project)[:16] + "-push-attempts.log")
+    line = "%s %s %s\n" % (datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                           hashlib.sha256(str(device).encode("utf-8", "replace")).hexdigest()[:8], word)
+    cut = datetime.fromtimestamp(now - PUSH_ATTEMPT_DAYS * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        try:
+            with open(path, encoding="utf-8") as f:
+                old = [l for l in f.read().splitlines(True) if l[:20] >= cut]
+        except FileNotFoundError:
+            old = []
+        tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines(old + [line])
+        os.replace(tmp, path)
+    except OSError:
+        pass  # a log that cannot be written never stops a press
+
+
+PUSH_LOG_LINE = re.compile(r"[0-9a-z]{1,16} (?:project|team) [0-9a-f]{7} [a-z_]{1,12}")
+
+
+def push_log(state_dir, project, line):
+    """`<run id> <repo name> <7-character sha> <result word>` through ensure_log into the project's own `-push.log`."""
+    if not PUSH_LOG_LINE.fullmatch(str(line)):
+        raise ValueError("line")
+    ensure_log(state_dir, "push", line, name="-%s-push.log" % sha(project)[:16])
+
+
+def push_store_selftest():
+    with tempfile.TemporaryDirectory() as base:
+        sd, pj = os.path.join(base, "state"), os.path.join(base, "proj")
+        os.makedirs(sd)
+        path, day = db_file(sd, pj), 1700000000.0
+        db = Db(path)
+        run = {"v": 1, "id": "abc1", "at": "2026-01-01T00:00:00Z", "cards": ["668"], "repos": {"project": {"sha": "abc1234", "state": "pushed"}},
+               "state": "running", "told": False}
+        assert push_run_load(db) is None
+        push_run_save(db, run)
+        assert push_run_load(db) == run, "round trip"
+        for fn in (lambda: push_run_save(None, run), lambda: push_run_load(None), lambda: push_cap_ok(None, day),
+                   lambda: push_digest_mark(None, "d", day), lambda: push_digest_used(None, "d")):
+            try:
+                fn()
+            except PushStoreError:
+                continue
+            raise AssertionError("no database did not raise the store error")
+        # cap: 5 real pushes a day, the 6th refused, the next day allowed, kept across a new object
+        for i in range(5):
+            assert push_cap_ok(db, day + i), "push %d refused" % i
+            push_digest_mark(db, "d%d" % i, day + i)
+        db.close()
+        db = Db(path)
+        assert not push_cap_ok(db, day + 9), "sixth push of the day allowed"
+        assert push_cap_ok(db, day + 86400), "next day refused"
+        # digest: single use across a restart, last 20 kept
+        assert push_digest_used(db, "d0") and not push_digest_used(db, "other")
+        for i in range(25):
+            push_digest_mark(db, "x%d" % i, day + 86400 * (i + 2))
+        assert not push_digest_used(db, "d0") and push_digest_used(db, "x24") and not push_digest_used(db, "x4")
+        assert len(push_doc(db, "digests", [])) == PUSH_DIGESTS_KEEP
+        db.close()
+        # attempt log: the device id, a made-up PIN, key, address, title and path never reach the file
+        junk = "pin 4711 key sk-test-abc https://user@host.example/r title /home/acme"
+        push_attempt(junk, sd, junk, "wrong", day)
+        for bad in (junk, "pushed 4711", ""):
+            try:
+                push_attempt(pj, sd, "dev", bad, day)
+            except ValueError:
+                continue
+            raise AssertionError("a word outside the list was written")
+        text = open(os.path.join(sd, sha(junk)[:16] + "-push-attempts.log"), encoding="utf-8").read()
+        assert re.fullmatch(r"2023-11-14T22:13:20Z [0-9a-f]{8} wrong\n", text), text
+        assert not any(w in text for w in ("4711", "sk-test", "host.example", "acme", "title")), "attempt log leaked"
+        # 90 days: an old line is pruned on the next write, a young one stays
+        push_attempt(pj, sd, "dev", "started", day)
+        push_attempt(pj, sd, "dev", "pushed", day + 89 * 86400)
+        lines = open(os.path.join(sd, sha(pj)[:16] + "-push-attempts.log"), encoding="utf-8").read().splitlines()
+        assert [l.split()[2] for l in lines] == ["started", "pushed"], lines
+        push_attempt(pj, sd, "dev", "stopped", day + 91 * 86400)
+        lines = open(os.path.join(sd, sha(pj)[:16] + "-push-attempts.log"), encoding="utf-8").read().splitlines()
+        assert [l.split()[2] for l in lines] == ["pushed", "stopped"], lines
+        # push.log: fixed shape only
+        push_log(sd, pj, "abc1 team abc1234 pushed")
+        got = open(os.path.abspath(sd) + "-%s-push.log" % sha(pj)[:16], encoding="utf-8").read()
+        assert got.rstrip().endswith("push abc1 team abc1234 pushed"), got
+        for bad in ("abc1 team abc1234 pushed https://u@h.example", "abc1 other abc1234 pushed", "abc1 team /home/acme pushed"):
+            try:
+                push_log(sd, pj, bad)
+            except ValueError:
+                continue
+            raise AssertionError("a free line reached the push log")
+
+
 def process_cmdline(pid):
     """The command line of a process, or "" when it cannot be read."""
     try:
@@ -7868,6 +8033,7 @@ def selftest():
     REAL_CONFIRMED = ChatStore._confirmed
     ChatStore._confirmed = lambda self, me: me is None or REAL_CONFIRMED(self, me)
     try:
+        push_store_selftest()
         run_selftest()
         assert not unasked, "a window would have opened"
     finally:
