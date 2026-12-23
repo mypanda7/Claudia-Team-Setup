@@ -19,18 +19,18 @@ const tookText = (m: Marks) => { const n = daysBetween(m.created, m.done); retur
 
 export function cardLine(row: Timed, f: Fmt = local): string | null {
   const m = row.marks;
-  if (!m?.created) return null;
+  if (!m) return null;
   if (row.col === 'done') return m.done ? `Done ${f(m.done)}${tookText(m)}` : null;
   if (m.paused && isPaused(m)) return `Paused ${f(m.paused.at)}${waitingFor(m.paused.who) && ` · ${waitingFor(m.paused.who)}`}`;
   if (m.started && m.resumed && m.resumed >= m.started) return `Resumed ${f(m.resumed)} · Started ${f(m.started, true)}`;
-  if (m.started) return `Started ${f(m.started)} · Created ${f(m.created, true)}`;
-  return `Created ${f(m.created, true)} · Not started yet`;
+  if (m.started) return `Started ${f(m.started)}${m.created ? ` · Created ${f(m.created, true)}` : ''}`;
+  return m.created ? `Created ${f(m.created, true)} · Not started yet` : null;
 }
 
 export function openLines(row: Timed, f: Fmt = local): string[] {
   const m = row.marks;
-  if (!m?.created) return [];
-  const all: [string, string][] = [[m.created, `Created ${f(m.created)}`]];
+  if (!m) return [];
+  const all: [string, string][] = m.created ? [[m.created, `Created ${f(m.created)}`]] : [];
   if (m.started) all.push([m.started, `${m.startedBy?.length ? `${m.startedBy.join(', ')} started` : 'Started'} ${f(m.started)}`]);
   const pauses = m.pauses ?? (m.paused ? [{ ...m.paused, resumed: m.resumed }] : []);
   for (const p of pauses) {
