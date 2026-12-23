@@ -2262,6 +2262,81 @@ def run_git(git, project, args, out=False):
     return p.returncode, o
 
 
+PUBLIC_ADDED_MAX = 2 * 1024 * 1024  # added text past this is refused unread (row 679 P6)
+
+
+def public_repo_check(project, repo_dir, commits):
+    """(ok, word) for the public team repo: no ADDED line of the cleared commits holds, in any case, a word of the
+    project's private-words file or the project folder's own name. Read-only, in memory; the word and the line are never
+    returned or located. Words: "ok", "private", "words", "large", "git". shortcut: the whole diff is read before the size check, so a huge one costs memory, upgrade with a streamed read."""
+    git = git_exe(project)
+    try:
+        st = os.lstat(os.path.join(project, ".handoff", "private-words.txt"))
+        if not stat.S_ISREG(st.st_mode) or st.st_size > PUSH_FILE_MAX:
+            return False, "words"
+        with open(os.path.join(project, ".handoff", "private-words.txt"), "rb") as f:
+            raw = f.read(PUSH_FILE_MAX).decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return False, "words"
+    words = {w.strip().lower() for w in raw.splitlines() if w.strip() and not w.strip().startswith("#")}
+    words.add(os.path.basename(os.path.realpath(project)).lower())
+    words.discard("")
+    if not git or not commits or any(not isinstance(c, str) or not re.fullmatch(r"[0-9a-f]{40}", c) for c in commits):
+        return False, "git"
+    size = 0
+    for c in commits:
+        code, out = run_git(git, repo_dir, ["show", "--format=", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", c], True)
+        if code != 0 or out is None:
+            return False, "git"
+        added = b"\n".join(l for l in out.split(b"\n") if l.startswith(b"+"))
+        size += len(added)
+        if size > PUBLIC_ADDED_MAX:
+            return False, "large"
+        low = added.decode("utf-8", "replace").lower()
+        if any(w in low for w in words):
+            return False, "private"
+    return True, "ok"
+
+
+def public_check_selftest():
+    """Throwaway repo pair of made-up names: clean ok, a made-up word added refused, the same word only removed ok, the folder name refused, no words file refused, nothing leaks."""
+    with tempfile.TemporaryDirectory() as tmp:
+        proj, team = os.path.join(tmp, "acmeproj"), os.path.join(tmp, "team")
+        os.makedirs(os.path.join(proj, ".handoff"))
+        os.makedirs(team)
+        words = os.path.join(proj, ".handoff", "private-words.txt")
+        pathlib.Path(words).write_text("# comment\n\nZorbQuux\n", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+
+        def g(*a):
+            r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                                "-C", team] + list(a), capture_output=True, env=env, stdin=subprocess.DEVNULL)
+            assert r.returncode == 0, "git setup failed"
+            return r.stdout.decode().strip()
+
+        def commit(text):
+            pathlib.Path(team, "f.txt").write_text(text, encoding="utf-8")
+            g("add", "f.txt")
+            g("commit", "-m", "c")
+            return g("rev-parse", "HEAD")
+
+        g("init", "-q")
+        clean = commit("hello\nworld\n")
+        bad = commit("hello\nworld\nthe ZORBquux is here\n")
+        gone = commit("hello\nworld\n")  # the line holding the word is only removed
+        named = commit("hello\nworld\nsee ACMEPROJ docs\n")
+        assert public_repo_check(proj, team, [clean]) == (True, "ok"), "a clean commit was refused"
+        assert public_repo_check(proj, team, [gone]) == (True, "ok"), "a word only in a removed line was refused"
+        got = public_repo_check(proj, team, [clean, bad])
+        assert got == (False, "private"), "a private word in an added line passed"
+        assert public_repo_check(proj, team, [named]) == (False, "private"), "the folder name in an added line passed"
+        assert public_repo_check(proj, team, ["abc1234"]) == (False, "git"), "a short sha was used"
+        for res in (got, public_repo_check(proj, team, [named])):
+            assert not any(w in str(res).lower() for w in ("zorb", "acmeproj", "the ")), "the result holds the word or the line"
+        os.remove(words)
+        assert public_repo_check(proj, team, [clean]) == (False, "words"), "a missing words file passed"
+
+
 def git_saved(git, project, rel):
     """True when HEAD holds exactly the file's content: tracked, same blob hash, and no difference to HEAD."""
     c1, head = run_git(git, project, ["rev-parse", "--verify", "-q", "HEAD:" + rel], True)
@@ -10242,6 +10317,7 @@ def run_selftest():
         assert missing_sibling() == "" and missing_sibling((os.path.join(tmp, "none.py"),)).startswith("selftest: ")
         assert "whole plugin folder" in missing_sibling((os.path.join(tmp, "none.py"),))
         om1_selftest(tmp)
+        public_check_selftest()
         open_questions_selftest(tmp)
         done_selftest(tmp)
         ensure_selftest(tmp)
