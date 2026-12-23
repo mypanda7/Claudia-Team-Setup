@@ -2289,6 +2289,293 @@ def team_repo(project):
     return os.path.join(project, m.group(1)) if m else None
 
 
+RELEASE_FILE = ".handoff/release-cleared.json"
+PUSH_REPOS = ("project", "team")
+RELEASE_MAX, RELEASE_MAX_COMMITS = 64 << 10, 40
+SHA40 = re.compile(r"[0-9a-f]{40}")
+RELEASE_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+RELEASE_RISKY = re.compile(
+    r"(^|/)(\.github|\.claude|hooks?)/|(^|/)(claude\.md|\.htaccess|package\.json|package-lock\.json|dockerfile|makefile)$"
+    r"|(^|/)[^/]*(build|deploy|release|publish)[^/]*\.(sh|bat|cmd|ps1|py|mjs|js)$|\.hook(\.[a-z]+)?$|(^|/)scripts/[^/]*(build|deploy)", re.I)
+VIEW_TOKENS, VIEW_TOKEN_LOCK, VIEW_TOKEN_TTL = {}, threading.Lock(), 600
+
+
+def _no_dups(pairs):
+    d = dict(pairs)
+    if len(d) != len(pairs):
+        raise ValueError("repeated key")
+    return d
+
+
+def _is_link(p):
+    st = os.lstat(p)
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)  # 0x400: a Windows junction or other reparse point
+
+
+def release_load(project, now=None):
+    """The release file DevOps cleared (row 679), as a dict with the sha256 of its bytes under `_digest`, or None on any doubt (never raises)."""
+    try:
+        root = os.path.realpath(project)
+        path = os.path.join(project, *RELEASE_FILE.split("/"))
+        if (_is_link(os.path.join(project, ".handoff")) or _is_link(path) or not stat.S_ISREG(os.lstat(path).st_mode)
+                or norm(os.path.realpath(path)) != norm(os.path.join(root, *RELEASE_FILE.split("/")))):
+            return None
+        with open(path, "rb") as f:
+            raw = f.read(RELEASE_MAX + 1)
+        if len(raw) > RELEASE_MAX:
+            return None
+        rel = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dups, parse_constant=lambda c: 1 / 0)
+        if (type(rel) is not dict or set(rel) != {"v", "at", "repos"} or type(rel["v"]) is not int or rel["v"] != 2
+                or type(rel["at"]) is not str or not RELEASE_AT.fullmatch(rel["at"])
+                or type(rel["repos"]) is not list or not 1 <= len(rel["repos"]) <= len(PUSH_REPOS)):
+            return None
+        at = datetime.strptime(rel["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        now = time.time() if now is None else now
+        if not now - 86400 <= at <= now + 300:
+            return None
+        names = set()
+        for r in rel["repos"]:
+            if type(r) is not dict or set(r) != {"name", "tip", "commits", "cards"} or type(r["name"]) is not str:
+                return None
+            if r["name"] not in PUSH_REPOS or r["name"] in names:
+                return None
+            names.add(r["name"])
+            c, cards = r["commits"], r["cards"]
+            if (type(c) is not list or not 1 <= len(c) <= 1000 or type(cards) is not list or len(cards) > 200
+                    or not all(type(x) is str and SHA40.fullmatch(x) for x in c) or len(set(c)) != len(c)
+                    or type(r["tip"]) is not str or r["tip"] != c[-1]
+                    or not all(type(x) is str and NUM_RE.fullmatch(x) for x in cards) or len(set(cards)) != len(cards)):
+                return None
+        rel["_digest"] = hashlib.sha256(raw).hexdigest()
+        return rel
+    except (OSError, ValueError, UnicodeError, ZeroDivisionError, RecursionError, TypeError, KeyError):
+        return None
+
+
+def release_digest(release):
+    return release["_digest"]
+
+
+def _release_dir(project, name):
+    d = project if name == "project" else team_repo(project)
+    return d if d and os.path.isdir(d) else None
+
+
+def release_check(project, release):
+    """(True, "ok") when git agrees with the file, else (False, word): missing, too_many, diverged, changed, list. Read-only; git's text is never kept."""
+    git = git_exe(project)
+    if not git:
+        return False, "missing"
+    for r in release["repos"]:
+        d = _release_dir(project, r["name"])
+        if not d:
+            return False, "missing"
+        if len(r["commits"]) > RELEASE_MAX_COMMITS:
+            return False, "too_many"
+        if any(run_git(git, d, ["cat-file", "-e", c + "^{commit}"])[0] != 0 for c in r["commits"]):
+            return False, "missing"
+        tip = r["tip"]
+        if run_git(git, d, ["merge-base", "--is-ancestor", "refs/remotes/origin/main", tip])[0] != 0:
+            return False, "diverged"
+        if run_git(git, d, ["merge-base", "--is-ancestor", tip, "refs/heads/main"])[0] != 0:
+            return False, "changed"
+        code, out = run_git(git, d, ["rev-list", "--reverse", "refs/remotes/origin/main.." + tip], True)
+        if code != 0 or out is None:
+            return False, "changed"
+        got = out.decode("ascii", "replace").split()
+        if len(got) > RELEASE_MAX_COMMITS:
+            return False, "too_many"
+        if got != r["commits"]:
+            return False, "list"
+    return True, "ok"
+
+
+def _clean(s, n):
+    s = "".join(ch for ch in s if ch.isprintable())
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def release_view(project, release):
+    """What the hub itself reads from git for the owner to look at: counts, short shas, subjects, changed paths, risky paths; plus cards, digest, at."""
+    git, repos = git_exe(project), []
+    for r in release["repos"]:
+        d, subjects, paths = _release_dir(project, r["name"]), [], []
+        if git and d:
+            code, out = run_git(git, d, ["log", "--reverse", "--format=%H %s", "refs/remotes/origin/main.." + r["tip"]], True)
+            for line in (out or b"").decode("utf-8", "replace").splitlines() if code == 0 else []:
+                sha, _, subj = line.partition(" ")
+                subjects.append({"sha": sha[:7], "subject": _clean(subj, 80)})
+            code, out = run_git(git, d, ["diff", "--name-only", "-z", "refs/remotes/origin/main", r["tip"]], True)
+            paths = [_clean(p, 300) for p in (out or b"").decode("utf-8", "replace").split("\0") if p] if code == 0 else []
+        repos.append({"name": r["name"], "count": len(r["commits"]), "commits": subjects, "paths": paths[:200],
+                      "more": max(0, len(paths) - 200), "risky": [p for p in paths if RELEASE_RISKY.search(p)][:200], "cards": list(r["cards"])})
+    return {"at": release["at"], "digest": release_digest(release), "repos": repos}
+
+
+def view_token_issue(digest, now):
+    """A single-use token bound to this digest, kept in memory for 10 minutes."""
+    tok = secrets.token_urlsafe(24)
+    with VIEW_TOKEN_LOCK:
+        for k in [k for k, v in VIEW_TOKENS.items() if v[1] < now]:
+            del VIEW_TOKENS[k]
+        while len(VIEW_TOKENS) >= 50:
+            del VIEW_TOKENS[next(iter(VIEW_TOKENS))]
+        VIEW_TOKENS[tok] = (digest, now + VIEW_TOKEN_TTL)
+    return tok
+
+
+def view_token_take(token, digest, now):
+    """True once, for the digest it was issued for, inside 10 minutes; the token is gone after any try."""
+    with VIEW_TOKEN_LOCK:
+        got = VIEW_TOKENS.pop(token, None) if type(token) is str else None
+    return bool(got) and got[1] >= now and hmac.compare_digest(got[0].encode(), str(digest).encode())
+
+
+def release_selftest():
+    """The release file and its git checks (row 679): fakes only, throwaway folders, a bare local origin."""
+    import copy
+    git_env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+
+    def g(cwd, *a):
+        r = subprocess.run(["git", "-C", cwd] + list(a), env=git_env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        assert r.returncode == 0, "FAIL git setup: " + " ".join(a)
+        return r.stdout.strip()
+
+    def commit(cwd, n):
+        pathlib.Path(cwd, "f%s.txt" % n).write_text("x")
+        g(cwd, "add", "."), g(cwd, "commit", "-q", "-m", "change %s" % n)
+        return g(cwd, "rev-parse", "HEAD")
+
+    def pair(base, name):
+        bare, work = os.path.join(base, name + ".git"), os.path.join(base, name)
+        g(base, "init", "-q", "--bare", "-b", "main", bare), g(base, "clone", "-q", bare, work), g(work, "checkout", "-q", "-B", "main")
+        c0 = commit(work, 0)
+        g(work, "push", "-q", "origin", "main")
+        return work, c0
+
+    def put(proj, obj, raw=None):
+        p = os.path.join(proj, ".handoff", "release-cleared.json")
+        pathlib.Path(p).write_bytes(raw if raw is not None else json.dumps(obj).encode())
+        return p
+
+    def entry(name, commits, cards=("668",)):
+        return {"name": name, "tip": commits[-1], "commits": list(commits), "cards": list(cards)}
+
+    with tempfile.TemporaryDirectory() as base:
+        proj, p0 = pair(base, "proj")
+        team, t0 = pair(base, "acme")
+        os.makedirs(os.path.join(proj, ".handoff"))
+        pathlib.Path(proj, "CLAUDE.md").write_text("- TEAM REPO CLONE: %s\n" % team)
+        now = time.time()
+        at = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        p1, p2 = commit(proj, 1), commit(proj, 2)
+        t1 = commit(team, 1)
+        good = {"v": 2, "at": at, "repos": [entry("project", [p1, p2]), entry("team", [t1], ["663"])]}
+
+        # the file
+        assert release_load(proj) is None, "FAIL a missing file gave a release"
+        put(proj, good)
+        rel = release_load(proj)
+        assert rel and rel["_digest"] == hashlib.sha256(json.dumps(good).encode()).hexdigest() == release_digest(rel), "FAIL good release not loaded"
+        assert release_check(proj, rel) == (True, "ok"), "FAIL good release did not check: %s" % (release_check(proj, rel),)
+        v = release_view(proj, rel)
+        assert v["digest"] == rel["_digest"] and v["at"] == at and v["repos"][0]["count"] == 2 and v["repos"][1]["cards"] == ["663"], "FAIL view"
+        assert [c["subject"] for c in v["repos"][0]["commits"]] == ["change 1", "change 2"] and v["repos"][0]["commits"][0]["sha"] == p1[:7], "FAIL view commits"
+        assert v["repos"][0]["paths"] == ["CLAUDE.md", "f1.txt", "f2.txt"] and v["repos"][0]["risky"] == ["CLAUDE.md"], "FAIL view paths"
+
+        def bad(why, obj=None, raw=None, now_=None):
+            put(proj, obj, raw)
+            assert release_load(proj, now_) is None, "FAIL loaded: " + why
+
+        bad("too big", raw=b" " * (RELEASE_MAX + 1)), bad("not json", raw=b"{"), bad("repeated key", raw=b'{"v":2,"v":2,"at":"%s","repos":[]}' % at.encode())
+        bad("NaN", raw=b'{"v":NaN}'), bad("array", obj=[])
+        for key in ("v", "at", "repos"):
+            o = copy.deepcopy(good)
+            del o[key]
+            bad("missing " + key, o)
+        for where, mut in (("top", lambda o: o.update(x=1)), ("repo", lambda o: o["repos"][0].update(path="/x")),
+                           ("v", lambda o: o.update(v=1)), ("v bool", lambda o: o.update(v=True)),
+                           ("short sha", lambda o: o["repos"][0].update(tip=p2[:39], commits=[p1, p2[:39]])),
+                           ("upper sha", lambda o: o["repos"][0].update(tip=p2.upper(), commits=[p1, p2.upper()])),
+                           ("repeated card", lambda o: o["repos"][0].update(cards=["668", "668"])),
+                           ("bad card", lambda o: o["repos"][0].update(cards=["../1"])),
+                           ("repeated commit", lambda o: o["repos"][0].update(commits=[p1, p1, p2])),
+                           ("tip not last", lambda o: o["repos"][0].update(tip=p1)),
+                           ("no commits", lambda o: o["repos"][0].update(commits=[])),
+                           ("unknown name", lambda o: o["repos"][0].update(name="other")),
+                           ("two of a name", lambda o: o["repos"].append(entry("project", [p1]))),
+                           ("no repos", lambda o: o.update(repos=[])),
+                           ("old at", lambda o: o.update(at="2020-01-01T00:00:00Z")),
+                           ("future at", lambda o: o.update(at=datetime.fromtimestamp(now + 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))),
+                           ("odd at", lambda o: o.update(at="2026-12-23 10:00:00"))):
+            o = copy.deepcopy(good)
+            mut(o)
+            bad(where, o)
+        put(proj, good)
+        assert release_load(proj, now + 23 * 3600) and release_load(proj, now + 25 * 3600) is None, "FAIL the 24 hour window"
+        # a link in place of the file
+        real = put(proj, good)
+        os.replace(real, real + ".real")
+        try:
+            os.symlink(real + ".real", real)
+            assert release_load(proj) is None, "FAIL a symlink was read"
+        except (OSError, NotImplementedError, AttributeError):
+            print("release_selftest: symlink case skipped, the OS refuses links")
+        else:
+            os.remove(real)
+        os.replace(real + ".real", real)
+
+        # git
+        def chk(name, repos, expect):
+            got = release_check(proj, {"repos": repos})
+            assert got == (False, expect), "FAIL %s: %s" % (name, got)
+
+        pr, tr = entry("project", [p1, p2]), entry("team", [t1], ["663"])
+        assert release_check(proj, {"repos": [pr, tr]}) == (True, "ok"), "FAIL good pair"
+        chk("list short", [entry("project", [p2])], "list")
+        chk("list long", [entry("project", [p0, p1, p2])], "list")
+        chk("missing commit", [entry("project", [p1, "a" * 40])], "missing")
+        g(proj, "checkout", "-q", "-b", "side", p2)
+        side = commit(proj, 3)
+        g(proj, "checkout", "-q", "main")
+        chk("tip not on main", [entry("project", [p1, p2, side])], "changed")
+        g(proj, "checkout", "-q", "-b", "old", p0)
+        old = commit(proj, 4)
+        g(proj, "checkout", "-q", "main")
+        g(proj, "update-ref", "refs/remotes/origin/main", p1)
+        chk("diverged", [entry("project", [old])], "diverged")
+        g(proj, "update-ref", "refs/remotes/origin/main", p0)
+        os.rename(os.path.join(team, ".git"), os.path.join(team, ".git.off"))
+        chk("team repo gone", [tr], "missing")
+        os.rename(os.path.join(team, ".git.off"), os.path.join(team, ".git"))
+        for n in range(10, 51):
+            g(proj, "commit", "-q", "--allow-empty", "-m", "e%d" % n)
+        many = g(proj, "rev-list", "--reverse", "refs/remotes/origin/main..main").split()
+        assert len(many) == 43, "FAIL setup count"
+        chk("41+ commits", [entry("project", many)], "too_many")
+        assert release_check(proj, {"repos": [entry("project", many[:40])]}) == (True, "ok"), "FAIL 40 commits are the limit and allowed"
+
+        # the view: risky paths, clipping, the 200 limit
+        for rel_path in (".github/workflows/x.yml", "CLAUDE.md", "sub/package.json", "deploy-now.sh", ".htaccess", "readme.md"):
+            os.makedirs(os.path.dirname(os.path.join(proj, rel_path)) or proj, exist_ok=True)
+            pathlib.Path(proj, rel_path).write_text("x")
+        g(proj, "add", "."), g(proj, "commit", "-q", "-m", "m" * 100)
+        tip = g(proj, "rev-parse", "HEAD")
+        v = release_view(proj, {"at": at, "_digest": "d", "repos": [entry("project", many + [tip])]})["repos"][0]
+        assert sorted(v["risky"]) == [".github/workflows/x.yml", ".htaccess", "CLAUDE.md", "deploy-now.sh", "sub/package.json"], "FAIL risky: %s" % v["risky"]
+        assert len(v["commits"][-1]["subject"]) == 80 and v["count"] == 44 and v["more"] == 0 and "readme.md" in v["paths"], "FAIL view clip"
+
+    # tokens, fake clock
+    t = view_token_issue("dig", 1000)
+    assert not view_token_take(t, "other", 1001), "FAIL a token for another digest worked"
+    assert not view_token_take(t, "dig", 1002), "FAIL the token lived after a wrong try"
+    t = view_token_issue("dig", 1000)
+    assert view_token_take(t, "dig", 1599) and not view_token_take(t, "dig", 1599), "FAIL a token was not single use"
+    t = view_token_issue("dig", 1000)
+    assert not view_token_take(t, "dig", 1601) and not view_token_take(t, "dig", 1001), "FAIL an expired token worked"
+    assert not view_token_take(None, "dig", 1000) and not view_token_take("nope", "dig", 1000), "FAIL a made-up token worked"
+
+
 def drop_pushed(project, rows):
     """A "ready" row (stage_col and parse_kanban leave none "ready" whose current Stage part has a held or unfinished word or whose Next cell has
     "waiting", the wait for the owner's push word alone aside) becomes "done" when its Stage (before " Was: ")
@@ -7869,6 +8156,7 @@ def selftest():
     ChatStore._confirmed = lambda self, me: me is None or REAL_CONFIRMED(self, me)
     try:
         run_selftest()
+        release_selftest()
         assert not unasked, "a window would have opened"
     finally:
         ChatStore._confirmed = REAL_CONFIRMED
