@@ -588,7 +588,10 @@ disagrees with this list, the list wins (PS54).
    verdict names it on its own line, as `QA: PASS <commit>`, `RE-TEST <commit>: PASS` or `VERDICT: PASS <commit>` (the first id of the
    first sentence), or, with none there, by a heading that names one commit (PS57). A `PASS` with no `QA:` opening the text under a QA
    heading counts for that heading's one commit, and a passing `RE-TEST` line under a `QA: FAIL` does not count (PS57). A record whose
-   latest QA or audit verdict for the commit is `FAIL` counts for nothing, a `FAIL` that names no commit included (PS57). A later
+   latest QA or audit verdict for the commit is `FAIL` counts for nothing, a `FAIL` that names no commit included (PS57). A `FAIL` that
+   names the commit, on its line or its heading, stops the push whatever other records pass, and the STOP names that record, until a
+   later `PASS` of its kind (QA or audit) for the commit in the same record; a `FAIL` that names no commit acts in its own record
+   only (PS57). A later
    `QA: FAIL` or `RE-TEST <commit>: FAIL` in QA text, or `VERDICT: FAIL` in audit text, with words before it on its line cancels every
    earlier `PASS` of its kind in that record, whatever commit it names (PS57). On a line read as a verdict, one after that verdict
    counts too and cancels that line's `PASS` as well, as in `QA: PASS <commit>, then QA: FAIL` (PS57). Only double quotes or

@@ -2781,7 +2781,8 @@ def record_verdicts(text: str, name: str):
     """(qa|audit, PASS|FAIL, ids) of each verdict line of a record, in file order (PS57). A PASS counts for the first id
     of its line's first sentence, else for the one id of its heading; a bare PASS, first under a QA heading, for that one
     id only. A FAIL counts for every id of its line and heading; ids None, a FAIL that names none or has words before it,
-    fails any."""
+    fails any. A FAIL with words before it, and a RE-TEST FAIL, is given once more with the ids of its line and heading,
+    if any."""
     ids_in = lambda t: COMMIT_ID.findall(RANGE_BASE.sub(" ", t))
     kind = "qa" if name.startswith("qa-") else "audit" if name.startswith("audit") else None
     fixed, top, under, first, run = kind is not None, [], [], False, None
@@ -2823,6 +2824,8 @@ def record_verdicts(text: str, name: str):
         if late:
             run = "FAIL"
             yield kind, "FAIL", None  # it cancels every earlier PASS of this kind in the record, this line's too
+        if (late or read and retest and verdict == "FAIL") and ids_in(line) + under:
+            yield kind, "FAIL", ids_in(line) + under  # the commit it names, which review_gate stops for
 
 
 def judged_commits(repo: Path, base: str, sha: str, team: bool) -> list:
@@ -2840,8 +2843,9 @@ def judged_commits(repo: Path, base: str, sha: str, team: bool) -> list:
 
 
 def review_gate(repo: Path, base: str, sha: str, project, anyway) -> None:
-    """STOP unless the project's records show a QA PASS and an audit VERDICT: PASS naming the commit (PS57). The records
-    are read from the pushed repo's checkout, and for the team repo from `project`."""
+    """STOP unless the project's records show a QA PASS and an audit VERDICT: PASS naming the commit, and none shows a
+    FAIL naming it with no later PASS of that kind in the same record (PS57). The records are read from the pushed repo's
+    checkout, and for the team repo from `project`."""
     if anyway is not None:
         if not anyway.strip():
             raise SystemExit("STOP: --ship-anyway needs the owner's words; nothing pushed")
@@ -2856,15 +2860,21 @@ def review_gate(repo: Path, base: str, sha: str, project, anyway) -> None:
         raise SystemExit("STOP: a team repo push reads QA and audit from the project's records: add --project <folder> "
                          "(push-team); nothing pushed")
     folder = Path(project) if team else top
-    passed = set()
+    passed, failed = set(), {}
     for f in (f for pattern in ("record-*.md", "qa-*.md", "audit*.md") for f in folder.glob(".handoff/*/" + pattern)):
-        last = {}
+        last, named = {}, set()  # named: the kinds with a FAIL naming the commit and no later PASS for it
         for kind, verdict, ids in record_verdicts(f.read_text(encoding="utf-8", errors="replace"), f.name):
-            if ids is None or any(c.startswith(i) for i in ids for c in commits):
+            hit = any(c.startswith(i) for i in ids or () for c in commits)
+            if hit:
+                (named.add if verdict == "FAIL" else named.discard)(kind)
+            if ids is None or hit:
                 last[kind] = verdict
+        for kind in named:
+            failed.setdefault(kind, []).append(f.relative_to(folder).as_posix())
         if "FAIL" not in last.values():  # a record whose latest verdict for the commit is a FAIL counts for nothing
             passed |= set(last)
-    missing = [words for kind, words in (("qa", "QA PASS"), ("audit", "audit VERDICT: PASS")) if kind not in passed]
+    missing = [words + (f" that stands (FAIL in {', '.join(sorted(failed[kind]))})" if kind in failed else "")
+               for kind, words in (("qa", "QA PASS"), ("audit", "audit VERDICT: PASS")) if kind in failed or kind not in passed]
     if missing:
         raise SystemExit(f"STOP: no {' and no '.join(missing)} naming {commits[-1][:7]} in {folder.as_posix()}/.handoff; "
                          "nothing pushed. The commit stands on the verdict line (QA: PASS <commit>, VERDICT: PASS <commit>); "
@@ -3357,6 +3367,23 @@ def push_gate_selftest() -> None:
         assert ready(push()), "PS57: the latest verdict counts"
         records(c, record_p=rec("QA: FAIL", f"VERDICT: PASS {sha}"), record_q=good)
         assert ready(push()), "PS57: a record with a FAIL counts for nothing and does not stop another one"
+
+        for bad in (rec(f"QA: FAIL {sha}", ""), rec("", f"VERDICT: FAIL {sha}"), rec(f"QA: FAIL {sha}\nQA: FAIL", ""),
+                    rec(f"Round 2: QA: FAIL {sha}", ""), rec(f"QA: PASS {sha}, but then QA: FAIL", ""),
+                    rec("", f"Round 2: VERDICT: FAIL {sha}"), f"## QA ({sha})\nFAIL: one bug.\n",
+                    rec(f"QA: FAIL {sha}", f"VERDICT: PASS {sha}"), rec(f"RE-TEST after the fix: FAIL on {sha}", ""),
+                    f"## QA\n### Re-test at {sha}\nRE-TEST {old}: FAIL\n"):
+            for failing, passing in (("record_p", "record_q"), ("record_q", "record_p")):
+                records(c, **{failing: bad, passing: good})
+                got = push()
+                assert stops(got) and f"/{failing.replace('_', '-')}.md" in got and f"/{passing.replace('_', '-')}.md" not in got, \
+                    ("PS57: a FAIL naming the commit in one record did not stop a pass in another", failing, bad, got)
+        got = push(anyway="ship it, the owner said")
+        assert ready(got), "PS57: ship anyway pushes past a FAIL naming the commit"
+        for cleared in (rec(f"QA: FAIL {sha}\nQA: PASS {sha}", ""), rec(f"QA: FAIL {old}", ""),
+                        rec(f"Round 2: QA: FAIL {sha}\nQA: PASS {sha}", f"VERDICT: FAIL {sha}\nVERDICT: PASS {sha}")):
+            records(c, record_p=good, record_q=cleared)
+            assert ready(push()), ("PS57: a later PASS in the failing record, or a FAIL of another commit, still stops", cleared)
 
         records(c, record_p=good)
         commit("design/d.md")
