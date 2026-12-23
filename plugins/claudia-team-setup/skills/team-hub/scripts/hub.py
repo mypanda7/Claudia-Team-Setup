@@ -8431,7 +8431,7 @@ def ensure_log(state_dir, kind, reason, once=False, name="-ensure.log"):
 
 # --- push from Claudia, store and logs (row 679 P4): fixed words, card numbers and short shas only; never a PIN, key, git text, address or path
 PUSH_WORDS = ("wrong", "locked", "changed", "off", "unlocked", "started", "pushed", "stopped", "capped", "store")
-PUSH_CAP = 5  # real pushes per UTC day, hub-wide (Security U5)
+PUSH_CAP = None  # real pushes per UTC day, hub-wide (Security U5); none since the owner chose no limits (2026-12-23), a number turns the cap back on
 PUSH_DIGESTS_KEEP = 20
 PUSH_ATTEMPT_DAYS = 90
 
@@ -8476,8 +8476,10 @@ def push_day(now):
 
 
 def push_cap_ok(db, now):
-    """True while fewer than PUSH_CAP real pushes started today (UTC); the count is in the database, so a restart keeps it."""
-    cap = push_doc(db, "cap", {})
+    """True while fewer than PUSH_CAP real pushes started today (UTC), always with PUSH_CAP none; the count is kept in the database either way."""
+    cap = push_doc(db, "cap", {})  # read first, so no database still stops the press
+    if PUSH_CAP is None:
+        return True
     return not (isinstance(cap, dict) and cap.get("day") == push_day(now) and cap.get("n", 0) >= PUSH_CAP)
 
 
