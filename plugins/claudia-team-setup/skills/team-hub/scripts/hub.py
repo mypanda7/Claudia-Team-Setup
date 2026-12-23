@@ -174,8 +174,8 @@ LEASE, MAXMADE = 240, 20
 # its own has spoken to the hub; every open one does each half minute); its last use is written at most once in DEVICE_TOUCH
 # seconds, well inside that; a device login's time may be DEVICE_SKEW seconds off the hub's clock
 DEVICE_IDLE, DEVICE_TOUCH, DEVICE_SKEW = 900, 60, 60
-# (row 650) the owner's password: its PBKDF2-HMAC-SHA256 iterations and the longest text one try may carry; wrong tries are not
-# counted and never lock it (row 650)
+# (row 650) the owner's password: its PBKDF2-HMAC-SHA256 iterations and the longest text one try may carry; wrong tries are slowed
+# by the hub-wide PIN gate (row 679, P9a: 3 s between tries, 30 s after 5 wrong in a row) and never lock it
 PW_ITER, PW_MAX = 600_000, 256
 # what a new one must be: a 4-digit PIN (owner, 2026-12-21); [0-9], as \d takes other scripts' digits too (row 650)
 PIN = re.compile(r"[0-9]{4}")
@@ -2854,7 +2854,8 @@ def release_view(project, release):
     git, repos = git_exe(project), []
     for r in release["repos"]:
         d, subjects, paths = _release_dir(project, r["name"]), [], []
-        if git and d:
+        big = len(r["commits"]) > RELEASE_MAX_COMMITS  # over the ceiling the poll runs no git at all and shows a fixed word
+        if git and d and not big:
             code, out = run_git(git, d, ["log", "--reverse", "--format=%H %s", "refs/remotes/origin/main.." + r["tip"]], True)
             for line in (out or b"").decode("utf-8", "replace").splitlines() if code == 0 else []:
                 sha, _, subj = line.partition(" ")
@@ -2862,7 +2863,8 @@ def release_view(project, release):
             code, out = run_git(git, d, ["diff", "--name-only", "-z", "refs/remotes/origin/main", r["tip"]], True)
             paths = [_clean(p, 300) for p in (out or b"").decode("utf-8", "replace").split("\0") if p] if code == 0 else []
         repos.append({"name": r["name"], "count": len(r["commits"]), "commits": subjects, "paths": paths[:200],
-                      "more": max(0, len(paths) - 200), "risky": [p for p in paths if RELEASE_RISKY.search(p)][:200], "cards": list(r["cards"])})
+                      "more": max(0, len(paths) - 200), "risky": [p for p in paths if RELEASE_RISKY.search(p)][:200], "cards": list(r["cards"]),
+                      **({"word": "too_many"} if big else {})})
     return {"at": release["at"], "digest": release_digest(release), "repos": repos}
 
 
@@ -3018,9 +3020,9 @@ def release_selftest():
             pathlib.Path(proj, rel_path).write_text("x")
         g(proj, "add", "."), g(proj, "commit", "-q", "-m", "m" * 100)
         tip = g(proj, "rev-parse", "HEAD")
-        v = release_view(proj, {"at": at, "_digest": "d", "repos": [entry("project", many + [tip])]})["repos"][0]
+        v = release_view(proj, {"at": at, "_digest": "d", "repos": [entry("project", many[:39] + [tip])]})["repos"][0]
         assert sorted(v["risky"]) == [".github/workflows/x.yml", ".htaccess", "CLAUDE.md", "deploy-now.sh", "sub/package.json"], "FAIL risky: %s" % v["risky"]
-        assert len(v["commits"][-1]["subject"]) == 80 and v["count"] == 44 and v["more"] == 0 and "readme.md" in v["paths"], "FAIL view clip"
+        assert len(v["commits"][-1]["subject"]) == 80 and v["count"] == 40 and v["more"] == 0 and "readme.md" in v["paths"], "FAIL view clip"
 
     # tokens, fake clock
     t = view_token_issue("dig", 1000)
@@ -3255,8 +3257,9 @@ def board_rows(project):
 # never sign again and its slot is free, but what it queued stays, until the owner removes it.
 # A revoked pairing can still read that list (GET /api/chat/windows), so a window cut off by another one sees it.
 # (row 650) The password route asks for a browser's headers, which any local program can forge: the password, a 4-digit PIN
-# with no further security (owner, 2026-12-21), is the whole boundary. Wrong tries are not counted and nothing locks or waits
-# after them, so nothing here protects it against a local program that guesses: there are only 10,000 PINs. A try costs only
+# (owner, 2026-12-21), is the whole boundary. Wrong tries are slowed, never locked (row 679, P9a): at most one try every 3 s hub-wide,
+# 30 s after 5 wrong in a row, kept in the database; with no database there is no gate. A local program that guesses slowly still has
+# only 10,000 PINs to go through, a try is answered 429 before the PIN is read, and each wrong try costs only
 # the salted hash of PW_ITER rounds, one is checked at a time (one that comes meanwhile is answered `wait`, unchecked) and the
 # listeners are on the loopback addresses only (row 650).
 # Whoever has it gets a remembered browser, by its sign-in the hub key, and with the key a link window of his own,
@@ -5547,14 +5550,15 @@ class ChatStore:
             first = devs.gen is None and read_password(path) == "off"
             salt, gen = secrets.token_bytes(16), secrets.token_hex(8)
             try:  # (row 679, U3, F2) the block first, so no moment has the new PIN and no block; one that cannot be kept refuses the change
-                pin_changed(time.time(), self)
+                until = pin_changed(time.time(), self, False)
             except PushStoreError:
                 return "store", None
-            try:
+            try:  # a file that cannot be written leaves the old PIN and the block (fail closed) but tells nobody the PIN changed
                 write_state(path, {"salt": salt.hex(), "iter": PW_ITER, "hash": pw_hash(text, salt, PW_ITER).hex(), "gen": gen,
                                    "set": utc()})
             except OSError:
                 return "store", None
+            pin_changed_tell(self, until)
             if first:
                 devs.adopt(gen)
                 return "ok", None
@@ -5562,7 +5566,7 @@ class ChatStore:
 
     def check_password(self, text):
         """(row 650) ("ok", the password generation it matched), or "wrong", "wait" (another try is being checked: one hash at a
-        time) or "none" (no password to check) with None. Wrong tries are not counted and nothing waits after them (row 650). The
+        time) or "none" (no password to check) with None. Wrong tries are counted and slowed by pin_check, the caller (row 679, P9a). The
         hash is made with no lock of the chat held."""
         if not self.pw_busy.acquire(blocking=False):
             return "wait", None
@@ -6798,18 +6802,26 @@ def unlock_clear_all():
         UNLOCK["marks"].clear()
 
 
-def pin_changed(now, cs=None):
+def pin_changed(now, cs=None, tell=True):
     """(row 679, U3, F2) Any PIN change clears every mark and blocks new ones for a day. With `cs` the block is also kept in the database
-    (`meta` row `push.block`, so a restart does not end it) and the owner is told; a database that cannot be written raises PushStoreError
-    (the caller refuses the change). Marks stay memory-only."""
+    (`meta` row `push.block`, so a restart does not end it) and, unless `tell` is False, the owner is told; no database or one that cannot be
+    written raises PushStoreError before anything changes (the caller refuses the change: no lasting block, no PIN change). Marks stay
+    memory-only. Returns the end of the block."""
     until = now + UNLOCK_BLOCK
+    if cs is not None and cs.db is None:
+        raise PushStoreError("no database")
     with UNLOCK_LOCK:
         UNLOCK["marks"].clear()
         UNLOCK["block"] = until
     if cs is not None:
-        if cs.db is not None:
-            push_doc_put(cs.db, "block", {"until": until})
-        cs.push_line(PUSH_ROW, "The PIN was changed; Push is off until %s." % time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(until)))
+        push_doc_put(cs.db, "block", {"until": until})
+        if tell:
+            pin_changed_tell(cs, until)
+    return until
+
+
+def pin_changed_tell(cs, until):
+    cs.push_line(PUSH_ROW, "The PIN was changed; Push is off until %s." % time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(until)))
 
 
 def push_blocked_until(db=None):
@@ -8580,7 +8592,7 @@ def pin_state(db, now):
     """(last try time or None, wrong tries in a row) from the `meta` row `push.pin`; the count is 0 after PIN_QUIET quiet seconds."""
     st = push_doc(db, "pin", {})
     last, wrong = (st.get("last"), st.get("wrong")) if isinstance(st, dict) else (None, None)
-    if not isinstance(last, (int, float)):
+    if not isinstance(last, (int, float)) or last > now:  # a last try in the future (clock set back) is no last try
         return None, 0
     return last, (max(wrong, 0) if isinstance(wrong, int) and now - last < PIN_QUIET else 0)
 
@@ -9562,7 +9574,7 @@ def release_detail(project, rel, now):
     team = [r for r in rel["repos"] if r["name"] == "team"]
     if team:
         td = _release_dir(project, "team")
-        d["public"] = {"commits": len(team[0]["commits"]), "check": public_repo_check(project, td, team[0]["commits"])[1] if td else "missing"}
+        d["public"] = {"commits": len(team[0]["commits"]), "check": ("too_many" if len(team[0]["commits"]) > RELEASE_MAX_COMMITS else public_repo_check(project, td, team[0]["commits"])[1]) if td else "missing"}
     with VIEW_TOKEN_LOCK:
         DETAIL_CACHE.clear()
         DETAIL_CACHE[rel["_digest"]] = (now + DETAIL_TTL, d)
@@ -14351,11 +14363,13 @@ def window_selftest(hub, port, req, proj, tmp):
 def password_selftest(hub, port, req, proj, tmp):
     """(row 650) The owner's password, set in a window a link opened and in no other, confirms a browser: a new remembered one, or
     its own with its proof. A change removes every other remembered browser, cuts every other window and changes the hub key (a
-    deleted file cuts them all); a failed read changes nothing; a wrong one and no page's headers are refused, wrong tries have no
-    limit, one try is checked at a time, and the hub holds its port on ::1 too."""
+    deleted file cuts them all); a failed read changes nothing; a wrong one and no page's headers are refused, wrong tries are slowed
+    (a try inside the 3 s gap is answered 429 unhashed; the gap is 0 here except in the throttle part) and never lock, one try is
+    checked at a time, and the hub holds its port on ::1 too."""
     was, was_key, now, real_hash, real_read = hub.chat, hub.key, [1000.0], pw_hash, Handler.read_body
     sd = os.path.join(tmp, "password-state")
     os.makedirs(sd)
+    dbh, gaps = Db(db_file(sd, proj)), (PIN_GAP_FAST, PIN_GAP_SLOW)  # a hub with its database: a PIN is set only with one (row 679, T1)
     dfile, pfile = devices_file(sd, proj), password_file(sd, proj)
     page = {"Content-Type": "application/json", "Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"}
     first, second = ("%04d" % n for n in secrets.SystemRandom().sample(range(10000), 2))  # two PINs, made up each run (row 650)
@@ -14367,7 +14381,7 @@ def password_selftest(hub, port, req, proj, tmp):
 
     def store():  # a hub's chat at its start (row 650)
         hub.chat = ChatStore(lambda: now[0])
-        hub.chat.devices, hub.chat.pw_path = Devices(dfile), pfile
+        hub.chat.devices, hub.chat.pw_path, hub.chat.db = Devices(dfile), pfile, dbh
 
         def rekey():
             hub.key = secrets.token_urlsafe(32)
@@ -14440,6 +14454,7 @@ def password_selftest(hub, port, req, proj, tmp):
         return json.loads(d)
 
     globals()["pw_hash"] = counted
+    globals().update(PIN_GAP_FAST=0, PIN_GAP_SLOW=0)  # the sign-in throttle is tested with its real gaps below; the rest of this test runs fast
     try:
         store()
         assert unlock(first) == (409, b'{"error":"no_password"}'), "no password is set"
@@ -14537,13 +14552,21 @@ def password_selftest(hub, port, req, proj, tmp):
         once = secrets.token_hex(16)
         assert unlock(first, n=once)[0] == 403 and unlock(second, n=once) == (403, b"forbidden"), "a replayed nonce"
         assert not hub.chat.devices.devs, "a wrong password added a browser"
-        # no limit on wrong tries: each one is hashed and answered wrong, nothing waits after them, and the right one is taken (row 650)
+        # with the gap at 0: 50 wrong tries are each hashed and answered wrong, no lock-out, and the right one is taken (row 650)
         del calls[:]
         for i in range(50):
             got = unlock(first)
-            assert got == (403, b'{"error":"wrong"}'), "wrong try %d of 50 answered %d: a limit on wrong tries (row 650)" % (i + 1, got[0])
+            assert got == (403, b'{"error":"wrong"}'), "wrong try %d of 50 answered %d: a lock on wrong tries (row 650)" % (i + 1, got[0])
         assert len(calls) == 50 and not hub.chat.devices.devs, "a wrong try was not hashed, or added a browser (row 650)"
         assert unlock(second)[0] == 200, "the right password after 50 wrong tries (row 650)"
+        # with a database and the real gap (row 679, P9a): a second wrong try inside 3 s is answered 429 `wait`, unhashed
+        globals().update(PIN_GAP_FAST=gaps[0], PIN_GAP_SLOW=gaps[1])
+        push_doc_put(dbh, "pin", {"last": 0, "wrong": 0})  # the try before was just now: start from a quiet gate
+        del calls[:]
+        got = [unlock(first) for _ in range(3)]
+        assert got[0] == (403, b'{"error":"wrong"}') and len(calls) == 1, "the first try after the gap: %s %d" % (got[0], len(calls))
+        assert all(g[0] == 429 and json.loads(g[1])["error"] == "wait" for g in got[1:]) and len(calls) == 1, "a fast wrong try was not slowed: %s" % (got,)
+        globals().update(PIN_GAP_FAST=0, PIN_GAP_SLOW=0)
         # one hash at a time: a try that comes while another is being checked is refused unhashed and adds no browser (row 650)
         del calls[:]
         hub.chat.pw_busy.acquire()
@@ -14567,6 +14590,8 @@ def password_selftest(hub, port, req, proj, tmp):
                     six.server_close()
     finally:
         globals()["pw_hash"] = real_hash
+        globals().update(PIN_GAP_FAST=gaps[0], PIN_GAP_SLOW=gaps[1])
+        dbh.close()
         Handler.read_body = real_read
         hub.chat, hub.key = was, was_key
 
