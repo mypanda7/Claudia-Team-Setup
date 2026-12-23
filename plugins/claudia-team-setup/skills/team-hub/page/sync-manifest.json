@@ -1,5 +1,5 @@
 {
- "sourceCommit": "f1f036eb628b7123620d217f4d8198466488cc65",
+ "sourceCommit": "8eb26662038396137db3e5dfe1b0638b8bb0cb0c",
  "pluginVersion": "0.11.666",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
@@ -345,8 +345,8 @@
    "clean": "afa31c5c3403096f5f7389005d891df85c80f7c4d0a2f528344deddfd26ae3d0"
   },
   "app/src/hub/Settings.tsx": {
-   "source": "51780003f93f229b246530515932ac7bc955f528661077bfab96ff6bcd4ffd7c",
-   "clean": "e5c584cab36ec09d2dadfc67ee076f994e312170a55e48a17c9dad3085e805cf"
+   "source": "12d0e8df3d30e1bd33857143e6971ed7883083d3bb400f227c57d356bbbb695b",
+   "clean": "dbc531c33372b16321a64b461e6a77c1cf35a797f399f007fcd1aabf84051c7f"
   },
   "app/src/hub/Switches.tsx": {
    "source": "4ebc1bbc002ca942bdbe472085114fbcd07dbfb94aad309871100cc7f9d3d7eb",
@@ -413,8 +413,8 @@
    "clean": "8258796687fa3ab396f1f333761953fbe38dfbad4fb33a900b6a96ffb7cc793c"
   },
   "app/src/hub/hub.css": {
-   "source": "135723940af59af94b315c0e0a6e5d24e282c437a46477acd632a4437ceb0a66",
-   "clean": "82c7cdbe4c44193ba41677552d6742df81fefb26705c38b9b02daf8c98cd2c6d"
+   "source": "fdd2acdbfa61a29bed7d6a6946f5d59d57bc6e2192a1deffcbab080cf24eb0a3",
+   "clean": "eec5069b7024a12cfea499eb3cc0e8d634f3e7a27d404930ee02cd9e315a8e6b"
   },
   "app/src/hub/leads.ts": {
    "source": "fc6d21568a388173dd0fde9e62736b5f43c0f69ac1c89f7bad8b2ac29ea1df09",

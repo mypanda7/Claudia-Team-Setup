@@ -263,7 +263,7 @@ html[data-hub-off] .pc-composer .pc-send { opacity: .5; cursor: default; }
 .pc-dash-track > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
 .pc-dash-rows li { display: flex; justify-content: space-between; gap: 8px; align-items: center; overflow-wrap: anywhere; }
 .pc-dash-rows li > strong { flex: none; white-space: nowrap; }
-.pc-board-bar > .icon-btn[href$="-dashboard"] { min-width: 48px; min-height: 48px; }
+.pc-board-bar > .icon-btn[href$="-dashboard"], .pc-board-bar > .icon-btn[href="#settings"] { min-width: 48px; min-height: 48px; }
 .pc-dash-go { min-height: 44px; padding: 0; background: none; border: 0; color: var(--accent-text); text-align: start; text-decoration: underline; cursor: pointer; font: inherit; }
 .pc-dash-go:active { color: var(--fg); }
 .pc-times { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }

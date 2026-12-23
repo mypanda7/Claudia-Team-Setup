@@ -18,7 +18,7 @@ export function Settings() {
   return (
     <>
       <div className="row">
-        <a className="icon-btn" href="#tech" aria-label="Back"><BackIcon size={20} /></a>
+        <a className="icon-btn" href="#tech-dashboard" aria-label="Back"><BackIcon size={20} /></a>
         <h1>Settings</h1>
       </div>
       <section className="card stack">
