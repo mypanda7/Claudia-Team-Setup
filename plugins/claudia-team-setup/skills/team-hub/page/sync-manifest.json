@@ -1,5 +1,5 @@
 {
- "sourceCommit": "58ae015f27721114b779805cf4d6390f7bc38c41",
+ "sourceCommit": "f5bb12f76206dad7a55caacaae9b2723aec578da",
  "pluginVersion": "0.11.666",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
@@ -265,16 +265,16 @@
    "clean": "9dff1beb038d8743eca1a428e3ce8696ce3b1de3cde2397d3157f3278fb18cb0"
   },
   "app/src/hub/Board.tsx": {
-   "source": "daddf2e95760fe9d00c74649309fa93d368675b8a4c4c3c9731ca6ff576903b9",
-   "clean": "797bd5dbbdc7d3dbe443ae214c9422239bcf5d945ec037d7ad1edd7ea4a82ae7"
+   "source": "f705d64688ec0de64e1efc867e1d76b13834e6c4576ae4362aac098ef2c965d7",
+   "clean": "b55a3bbdfe23d9d8226879e0185da186fab1a5cba72f3fe2ca039fa82ccf6030"
   },
   "app/src/hub/CardHover.tsx": {
    "source": "7f9824a39f4c8238984b8a8820e0fd902f0b43d14ef63220c042d22eaeb9f51b",
    "clean": "e4b4b2294d12b772d8dab84c5d9153c8b8089c1244fab77f3e7cfa70af7f780f"
   },
   "app/src/hub/CardPanel.tsx": {
-   "source": "78d3ee9e214bbfa89f3501036b0bb2f2a917b6e5c20d035ec72eb3c4462b1be5",
-   "clean": "e6ff1818b7af5896473994bc0c4bfbe7bacc05f9ef41868e3ef923725a5c3a7b"
+   "source": "836ec49709cb32bdc6a8be81e2c90dc7a972d305c59915beed10d604d73c9793",
+   "clean": "cd7025d3bf0fe959a196acd00b35db1a422514abee8f81668375141d11a7194f"
   },
   "app/src/hub/Choose.tsx": {
    "source": "05b690e55a389515bc78e2f6b560e42d4c7fe162604816f3ab8b939857f8e052",

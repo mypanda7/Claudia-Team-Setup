@@ -151,7 +151,8 @@ const line = (r: Row) => r.updates?.at(-1)?.i ?? 0;
 const order = (a: Row, b: Row) => +!!b.working?.length - +!!a.working?.length || latest(b).localeCompare(latest(a)) || line(b) - line(a) || +b.tags.includes('held') - +a.tags.includes('held') || num(b) - num(a);
 export const nextOf = (r: Row) => {
   const text = r.waiting ? r.next?.replace(/Waiting for:.*?(?=Assigned:|$)/, '').trim() : r.next;
-  return text && !/^(none|-)$/i.test(text) ? text : null;
+  const clean = r.col === 'done' ? text?.replace(/\s*Assigned:.*$/, '').trim() : text;
+  return clean && !/^(none|-)$/i.test(clean) ? clean : null;
 };
 export function flagOf(r: Row) {
   if (r.col === 'done') return undefined;
@@ -233,7 +234,7 @@ function Card({ row, id, show, drag, group, onGroup, quiet, since }: {
         <FlagPill row={row} />
         <span className="pc-board-piece">{row.piece}</span>
         <Who row={row} />
-        {time && <span className="note pc-board-one">{time}</span>}
+        {time && <span className="note">{time}</span>}
         {row.col !== 'done' && (row.asking || row.waiting || row.outside) && <span className="note pc-board-one">{row.asking ? `Asking: ${row.asking.name}` : row.waiting ? `Waiting for: ${row.waiting.who}` : `Outside: ${row.outside}`}</span>}
         {row.col !== 'done' && (row.asking?.line || row.waiting?.what) && <span className="note pc-board-one">{row.asking ? row.asking.line : row.waiting!.what}</span>}
         {next && <span className="note pc-board-one">Next: {next}</span>}

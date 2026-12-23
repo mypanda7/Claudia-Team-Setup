@@ -11,8 +11,10 @@ import { openLines } from './marks';
 import { closePreview } from './Preview';
 
 let openId: string | undefined;
+let opener: HTMLElement | null = null;
 const listeners = new Set<() => void>();
 export function showCard(id: string | undefined) {
+  if (id && !openId && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) opener = document.activeElement;
   openId = id;
   if (id) closePreview();
   listeners.forEach((f) => f());
@@ -22,6 +24,7 @@ function focusBack(id: string, col: Col) {
   setTimeout(() => {
     const button = document.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`);
     (button?.offsetParent ? button
+      : opener?.isConnected && opener.offsetParent ? opener
       : document.querySelector<HTMLElement>(`.pc-board-rail[data-col="${col}"]`) ?? document.querySelector<HTMLElement>('.pc-board-picker [aria-pressed="true"]'))?.focus();
   });
 }
