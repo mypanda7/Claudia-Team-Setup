@@ -2,9 +2,10 @@ import { pageOf } from './HubNav';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Sheet } from '../components/ui';
-import { Asking, COLUMNS, FlagPill, Who, colName, nextOf, tagsOf, pill, useBoard, useWide, withIds, type Col } from './Board';
+import { Asking, COLUMNS, FlagPill, PriorityPill, Who, colName, nextOf, tagsOf, pill, useBoard, useWide, withIds, type Col } from './Board';
 import { Comments } from './Comments';
 import { assign } from './Home';
+import { isPriority } from './filters';
 import { isRestarted } from './link';
 import { openLines } from './marks';
 import { closePreview } from './Preview';
@@ -77,6 +78,8 @@ function Panel({ id }: { id: string }) {
   const body = (
     <div className="pc-board-panel">
       <FlagPill row={row} />
+      <PriorityPill row={row} />
+      {isPriority(row) && <p className="note">{row.priority!.why}</p>}
       <Who row={row} all />
       <Asking row={row} go={() => showCard(undefined)} />
       <p>{row.piece}</p>

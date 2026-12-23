@@ -9,8 +9,9 @@ import { chats, isOpen as isAsking } from './chat';
 import { pushable, withHold } from './hold';
 import { showCard } from './CardPanel';
 import { Clear, clearRows } from './Clear';
+import { Choose, type Entry } from './Choose';
 import { Filter, type Options } from './Filter';
-import { NO_GROUP, UNASSIGNED, countRules, loadRules, passes, saveRules, type Rule } from './filters';
+import { CHOICES, NO_GROUP, UNASSIGNED, choiceCount, countRules, inChoice, isPriority, loadRules, passes, saveRules, type Choice, type Rule } from './filters';
 import { cardLine, type Marks } from './marks';
 import { Push } from './Push';
 import { Scroller } from './Scroller';
@@ -28,11 +29,10 @@ const OPEN_KEY = 'hub-board-open';
 
 const TAGS = { security: 'Security', legal: 'Legal', held: 'Held', unsorted: 'Unsorted', fixes: 'Fixes', partial: 'Partial' } as const;
 type Tag = keyof typeof TAGS;
-const FILTERS: Tag[] = ['held', 'security', 'legal', 'fixes'];
 
 export interface Comment { at: string; me: boolean; who: string; text: string; i: number; reply_to?: Target | null }
 export interface Target { name: string; how: 'last' | 'default' | 'reply'; running: boolean | null }
-export interface Row { marks?: Marks; subtasks?: { name: string; done: boolean }[]; line: number; n: string | null; piece: string; stage: string; next: string | null; col: Col; tags: Tag[]; doneAt?: string; group?: string | null; move: boolean; assigned?: string[]; working?: string[]; updates?: { at: string; who: string; text: string; i?: number }[]; comments?: Comment[]; target?: Target | null; waiting?: { who: string; what: string } | null; outside?: string; heldForPush?: boolean; asking?: { name: string; chat: number | null; line: string } | null }
+export interface Row { priority?: { on: boolean; why: string }; marks?: Marks; subtasks?: { name: string; done: boolean }[]; line: number; n: string | null; piece: string; stage: string; next: string | null; col: Col; tags: Tag[]; doneAt?: string; group?: string | null; move: boolean; assigned?: string[]; working?: string[]; updates?: { at: string; who: string; text: string; i?: number }[]; comments?: Comment[]; target?: Target | null; waiting?: { who: string; what: string } | null; outside?: string; heldForPush?: boolean; asking?: { name: string; chat: number | null; line: string } | null }
 interface Doc { state: 'ok' | 'none' | 'unreadable'; rev?: string; rows: Row[] }
 interface Held { id: string; row: Row; rev: string }
 
@@ -189,6 +189,7 @@ export function Who({ row, all }: { row: Row; all?: boolean }) {
   );
 }
 
+export const PriorityPill = ({ row }: { row: Row }) => (isPriority(row) ? <span className="pill pc-prio">★ Priority</span> : null);
 export const Working = () => <span className="pc-working"><i className="pc-working-dot" aria-hidden="true" />Working</span>;
 export const pill = (t: Tag) => <span key={t} className={t === 'held' ? 'pill pc-wait-pill' : 'pill'}>{TAGS[t]}</span>;
 
@@ -227,7 +228,7 @@ function Card({ row, id, show, drag, group, onGroup, quiet, since }: {
       <button type="button" className="pc-board-open" data-card={id} aria-haspopup="dialog" onClick={() => show(id)}>
         <span className="note pc-board-top">
           <span>{row.n && `#${row.n}`}{row.working?.length ? <Working /> : null}</span>
-          {tags.length > 0 && <span>{pill(tags[0]!)}{tags.length > 1 && <span className="pill">+{tags.length - 1}</span>}</span>}
+          {(tags.length > 0 || isPriority(row)) && <span className="pc-pills"><PriorityPill row={row} />{tags.length > 0 && pill(tags[0]!)}{tags.length > 1 && <span className="pill">+{tags.length - 1}</span>}</span>}
         </span>
         <FlagPill row={row} />
         <span className="pc-board-piece">{row.piece}</span>
@@ -326,7 +327,7 @@ export function Board() {
     refocus.current = on ? `[data-shut="${col}"]` : `.pc-board-rail[data-col="${col}"]`;
     return now;
   });
-  const [filter, setFilter] = useKept<Tag | undefined>('filter', undefined);
+  const [filter, setFilter] = useKept<Choice | undefined>('filter', undefined);
   const [rules, setRules0] = useState(loadRules);
   const setRules = (next: Rule[]) => (setRules0(next), saveRules(next));
   const group = rules.find((r) => r.field === 'group' && r.value && r.value !== NO_GROUP)?.value;
@@ -360,7 +361,7 @@ export function Board() {
   const find = q.trim().toLowerCase();
   const narrowed = !!filter || countRules(rules) > 0 || !!find;
   const hit = ({ row }: (typeof cards)[number]) =>
-    (!filter || row.tags.includes(filter)) && passes(row, rules) && found(row.n, `${row.piece} ${nextOf(row) ?? ''}`, find);
+    inChoice(row, filter) && passes(row, rules) && found(row.n, `${row.piece} ${nextOf(row) ?? ''}`, find);
   const old = archivedOf(doc.rows, loadKeep(), new Date().toISOString().slice(0, 10));
   const inCol = (col: Col) => cards.filter((c) => c.row.col === col && !(col === 'done' && c.row.n && old.has(c.row.n)));
   const oldCards = cards.filter((c) => c.row.col === 'done' && c.row.n && old.has(c.row.n) && hit(c));
@@ -372,7 +373,8 @@ export function Board() {
     group: [...[...new Set(doc.rows.flatMap((r) => (r.group ? [r.group] : [])))].sort().map((v): [string, string] => [v, v]), [NO_GROUP, NO_GROUP]],
   };
   const unfinished = doc.rows.filter((r) => r.col !== 'done');
-  const heldCount = unfinished.filter((r) => r.tags.includes('held')).length;
+  const heldCount = choiceCount(doc.rows, 'held');
+  const entries: Entry[] = [{ value: '', label: 'All', count: unfinished.length, short: `All · ${unfinished.length} open` }, ...CHOICES.map(([c, name]) => ({ value: c, label: name, count: choiceCount(doc.rows, c) }))];
   const at = numbered ?? picked ?? COLUMNS.find(([id]) => id !== 'done' && inCol(id).length)?.[0] ?? 'backlog';
   const holdOf = (c: (typeof cards)[number]): Held | undefined => (c.row.move && doc.rev && !isRestarted() ? { ...c, rev: doc.rev } : undefined);
   const drop = (id: Col) => ({
@@ -394,17 +396,14 @@ export function Board() {
             <p className="note">{`${unfinished.length} open, ${heldCount} held. From your project's task board. Moving a card only updates the board. No session is told.`}</p>
           )}
           <NeedsYou rows={cards} asks={asks} show={showCard} />
-          <div className="pc-board-bar">
-            <Chip pressed={!filter && !countRules(rules)} onToggle={() => (setFilter(undefined), setRules([]))}>{`All ${unfinished.length} open`}</Chip>
-            {FILTERS.map((t) => (
-              <Chip key={t} pressed={filter === t} onToggle={() => setFilter(t)}>{t === 'held' ? `Held ${heldCount}` : TAGS[t]}</Chip>
-            ))}
-            {group && <Chip pressed onToggle={() => toggleGroup(group)}>{`Group: ${group}`}</Chip>}
-            <Filter rules={rules} set={setRules} options={options} />
+          <div className="pc-board-bar pc-kbar">
             <div className="pc-search">
               <label htmlFor="board-q" className="visually-hidden">Search tasks</label>
               <input id="board-q" type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Search tasks" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
+            <Choose label="Show" entries={entries} value={filter ?? ''} onPick={(v) => setFilter((v || undefined) as Choice | undefined)} />
+            {group && <Chip pressed onToggle={() => toggleGroup(group)}>{`Group: ${group}`}</Chip>}
+            <Filter rules={rules} set={setRules} options={options} />
             <a className="icon-btn" href="#settings" aria-label="Board settings"><GearIcon /></a>
           </div>
           <div className="pc-board-picker">

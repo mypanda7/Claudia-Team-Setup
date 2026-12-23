@@ -63,6 +63,7 @@ app/src/features/entry/sideList.ts
 app/src/hub/Board.tsx
 app/src/hub/CardHover.tsx
 app/src/hub/CardPanel.tsx
+app/src/hub/Choose.tsx
 app/src/hub/Clear.tsx
 app/src/hub/Comments.tsx
 app/src/hub/Community.tsx
