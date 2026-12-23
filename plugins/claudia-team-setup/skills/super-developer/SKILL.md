@@ -145,7 +145,9 @@ not happen again." Each rule below comes from a mistake that happened more than 
     flag it in the build record and check any local flag the app reads on start. CHECK: grep the diff of the mobile
     config for `hostname` and note it in the record.
 26. RULE: Delete build worktrees and copied secret files (service keys) as soon as the build check ends, and list them
-    in the record. CHECK: `git worktree list` shows no build worktree and the build folders are gone.
+    in the record; remove a worktree only in the order rule 5 gives (the `node_modules` junction itself first, never
+    through it). CHECK: `git worktree list` shows no build worktree, the build folders are gone and the main checkout's
+    `node_modules` entry count is unchanged.
 27. RULE: Store-form work (data declarations) stops before the final Save or Send; list each answer changed with its
     evidence. CHECK: the record has an ALIGNED/OPEN list and the browser tab is left unsubmitted.
 
