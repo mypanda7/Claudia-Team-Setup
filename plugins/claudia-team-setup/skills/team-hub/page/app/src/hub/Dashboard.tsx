@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 export interface Tile {
   title: string;
@@ -17,7 +17,7 @@ export function countBy<R>(rows: R[], key: (r: R) => string): [string, number][]
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
-export function Dashboard({ label, back, tiles }: { label: string; back: string; tiles: Tile[] }) {
+export function Dashboard({ label, back, tiles, extra }: { label: string; back: string; tiles: Tile[]; extra?: ReactNode }) {
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => head.current?.focus(), []);
   return (
@@ -25,6 +25,7 @@ export function Dashboard({ label, back, tiles }: { label: string; back: string;
       <div className="pc-board-bar">
         <a className="btn ghost small" href={back}>Back to the board</a>
         <h2 ref={head} tabIndex={-1} className="pc-dash-title">{label}</h2>
+        {extra}
       </div>
       <Tiles tiles={tiles} />
     </>

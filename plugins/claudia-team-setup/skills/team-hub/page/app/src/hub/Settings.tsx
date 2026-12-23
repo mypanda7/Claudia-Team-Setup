@@ -1,15 +1,8 @@
 import { useState } from 'react';
 import { BackIcon } from '../components/icons';
-import { RetryButton } from '../components/ui';
 import { DAYS_MAX, LAST_MAX, loadKeep, saveKeep, validDays, validLast, type Keep } from './archive';
-import { useBoard, withIds } from './Board';
-import { showCard } from './CardPanel';
-import { Tiles } from './Dashboard';
-import { isRestarted } from './link';
-import { boardTiles } from './tiles';
 
 export function Settings() {
-  const { doc, down, load } = useBoard();
   const [keep, setKeep] = useState<Keep>(loadKeep);
   const [days, setDays] = useState(String(keep.mode === 'days' ? keep.days : 30));
   const [last, setLast] = useState(String(keep.mode === 'last' ? keep.last : 50));
@@ -45,15 +38,6 @@ export function Settings() {
         </fieldset>
         <p className="note">{"Older done tasks are archived. Nothing is deleted; they stay in your project's board file."}</p>
       </section>
-      { }
-      <h2 className="pc-dash-title">Dashboard</h2>
-      {down && (
-        <div className="pc-banner row spread wrap-row" role="alert">
-          <span>{down}</span>
-          {!isRestarted() && <RetryButton onClick={() => void load()} />}
-        </div>
-      )}
-      {doc ? <Tiles tiles={boardTiles(withIds(doc.rows), showCard, new Date().toISOString(), undefined, doc.agents)} /> : <p className="note" role="status">Loading the board…</p>}
     </>
   );
 }

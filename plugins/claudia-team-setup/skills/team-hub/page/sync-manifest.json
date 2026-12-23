@@ -1,5 +1,5 @@
 {
- "sourceCommit": "4de7cce32a4eea2329246b153bc2982c17d2297d",
+ "sourceCommit": "f1f036eb628b7123620d217f4d8198466488cc65",
  "pluginVersion": "0.11.666",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
@@ -265,8 +265,8 @@
    "clean": "9dff1beb038d8743eca1a428e3ce8696ce3b1de3cde2397d3157f3278fb18cb0"
   },
   "app/src/hub/Board.tsx": {
-   "source": "f705d64688ec0de64e1efc867e1d76b13834e6c4576ae4362aac098ef2c965d7",
-   "clean": "b55a3bbdfe23d9d8226879e0185da186fab1a5cba72f3fe2ca039fa82ccf6030"
+   "source": "171eef3db53a8ad0c1a9389f53710dbec91142359ab483c399e297122e253839",
+   "clean": "5aa87e1a05ed3bc6e68b3e4d2c10eaaef4867a4345a54e0c856a8c46dd3a30ff"
   },
   "app/src/hub/CardHover.tsx": {
    "source": "7f9824a39f4c8238984b8a8820e0fd902f0b43d14ef63220c042d22eaeb9f51b",
@@ -301,8 +301,8 @@
    "clean": "7ba468eb034fb099993b3b33e2a6b2d27b06e383651c712f2d62b111dcc5c070"
   },
   "app/src/hub/Dashboard.tsx": {
-   "source": "3810e7ba26d33e72c728c33da7cc5cf06dd2a062d39fffa466780a367e75192f",
-   "clean": "997be799aa87287c6cefda1527bc3d0145adcb913527282abb821279d018bde4"
+   "source": "5bdf8ac73bfda3a33737bf81c3eea36711999579f59b95d6e5c356ea366230c0",
+   "clean": "fcb398072b91a13b8d882bf822b6d90435ccb4fa12dbed6bb970249b0122534b"
   },
   "app/src/hub/Filter.tsx": {
    "source": "a002886e9e3f051190af53295a2da012356fabfcdccb5b3e20f6e184caea558d",
@@ -313,8 +313,8 @@
    "clean": "445562c4a0b6667cad2a4bc2586c057283242d79a38b7e54b6d6f429872fa927"
   },
   "app/src/hub/HubNav.tsx": {
-   "source": "3d6eb8e3ae62998786c915f7d2f9581375a2f03d3ab76c953e483c4d1a44c8fc",
-   "clean": "d037c26c5c98c7c32d4bd1eef0c5850a12110c5bd1f2e6cf0192231f9b6e0191"
+   "source": "ff465053f171b17e7561520a27fb716c182482010f735f7f984c8b29bc662b9b",
+   "clean": "96a5755ee4f6ed71dd89df62d52f4093c41691f30274e711ba556771f1c956b3"
   },
   "app/src/hub/Line.tsx": {
    "source": "2bcdaef66e5b79868b8d39c9d75070125253679c49ddcb92147a217044fc447f",
@@ -345,12 +345,16 @@
    "clean": "afa31c5c3403096f5f7389005d891df85c80f7c4d0a2f528344deddfd26ae3d0"
   },
   "app/src/hub/Settings.tsx": {
-   "source": "e4935f301a30cbf179f7c4c3a2d4fd8e96c94ee13d9e26f8b909ead96364c93f",
-   "clean": "91665607999817b93283b2d9099d8e0e441bf345aad94f7df3000bc5c4d9686d"
+   "source": "51780003f93f229b246530515932ac7bc955f528661077bfab96ff6bcd4ffd7c",
+   "clean": "e5c584cab36ec09d2dadfc67ee076f994e312170a55e48a17c9dad3085e805cf"
   },
   "app/src/hub/Switches.tsx": {
    "source": "4ebc1bbc002ca942bdbe472085114fbcd07dbfb94aad309871100cc7f9d3d7eb",
    "clean": "3e4b70977ecd6f8d4e87b248b66801b067d583c81152fb207e3c9f859cf770c9"
+  },
+  "app/src/hub/TechDashboard.tsx": {
+   "source": "7047c2d8575aabbae999d61c5aa80784f907dac8cf1640bdfd30859a33030871",
+   "clean": "3507ff825528a9c1ca433a9494b911dddb77456b9ba423f342bd3ff6b81e9606"
   },
   "app/src/hub/Under.tsx": {
    "source": "9dc3d1dfa816af46c71b755d7e193335c355bb0b3074415c93a7c600407e76ae",
@@ -435,6 +439,10 @@
   "app/src/hub/notices.ts": {
    "source": "7e942ee74338c3690079ebef86a31bbfff79fe1e1534f33008227df791bdb76e",
    "clean": "53cd852183a9259bea6b6f964733706948ac1a81216fa67844f08c0bb089f85f"
+  },
+  "app/src/hub/pages.ts": {
+   "source": "4c87a23c34df118c41b6ab2905ce33dce12f371411aa0fe0c28cc95b1452fb55",
+   "clean": "7cb53d40977f2b37083b7bd4cb4666004ba591f850bd38c98b4c21b077478807"
   },
   "app/src/hub/picture.ts": {
    "source": "5494488a1df0ab52b8a8571f43a1d46228013ba93bece7c53f7c6f16be71c8ed",

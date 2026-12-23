@@ -405,7 +405,7 @@ export function Board() {
             <Choose label="Show" entries={entries} value={filter ?? ''} onPick={(v) => setFilter((v || undefined) as Choice | undefined)} />
             {group && <Chip pressed onToggle={() => toggleGroup(group)}>{`Group: ${group}`}</Chip>}
             <Filter rules={rules} set={setRules} options={options} />
-            <a className="icon-btn" href="#settings" aria-label="Board settings"><GearIcon /></a>
+            <a className="icon-btn" href="#tech-dashboard" aria-label="Dashboard"><GearIcon /></a>
           </div>
           <div className="pc-board-picker">
             {COLUMNS.map(([id, name]) => {

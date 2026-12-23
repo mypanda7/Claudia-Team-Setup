@@ -82,6 +82,7 @@ app/src/hub/Sales.tsx
 app/src/hub/Scroller.tsx
 app/src/hub/Settings.tsx
 app/src/hub/Switches.tsx
+app/src/hub/TechDashboard.tsx
 app/src/hub/Under.tsx
 app/src/hub/Windows.tsx
 app/src/hub/api.ts
@@ -103,6 +104,7 @@ app/src/hub/links.tsx
 app/src/hub/main.tsx
 app/src/hub/marks.ts
 app/src/hub/notices.ts
+app/src/hub/pages.ts
 app/src/hub/picture.ts
 app/src/hub/rooms.ts
 app/src/hub/session.ts
