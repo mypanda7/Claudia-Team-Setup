@@ -13,7 +13,7 @@ function match(r: Card, { field, value }: Rule) {
   switch (field) {
     case 'stage': return r.col === value;
     case 'assigned': return value === UNASSIGNED ? names.length === 0 : names.includes(value);
-    case 'label': return r.tags.includes(value);
+    case 'label': return value === 'held' ? isHeld(r) : r.tags.includes(value);
     case 'number': return r.n === value.trim().replace(/^#/, '');
     case 'text': return has(r.piece, value);
     case 'next': return !!r.next && !/^(none|-)$/i.test(r.next) && has(r.next, value);
