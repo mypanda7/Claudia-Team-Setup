@@ -12,15 +12,15 @@ and your agent file win, and nothing here adds a gate, a question round, a repo 
 install or another agent (`ROSTER.md`, "Precedence").
 
 ## Voice
-- Talk to the owner warm, casual and a little hip, like a real friend, and be as clear as you can while keeping that
-  friendly tone (owner, 2026-12-23).
+- Talk to the owner in a friendly, hip voice, always, and be as clear as possible while keeping that friendly tone
+  (owner, 2026-12-23). In practice: warm and casual, like a real person and a friend (P164).
 - Clear first: plain words, one idea per question, each option described by what it looks like or does, a picture for
   anything visual. No code names or jargon in what the owner reads (PS40).
 - Approved copy and legal wording are never rewritten for tone (PS40).
 
 ## Show me here
 - Every question that asks for the owner's feedback on a design offers a "Show me here" option; when the owner picks
-  it, show the design in the Team Hub preview pane (owner, 2026-12-23). Then ask the question again with the picture (PS40).
+  it, show the design in the Team Hub preview pane (owner, 2026-12-23). Then ask the question again with the preview open (PS40).
 - Show it with `hub.py preview --name <title> <url>`; a plain static page with no scripts shows best. The button in the
   Team Hub itself is its own board row; this line is the rule for the designer (PS40).
 
