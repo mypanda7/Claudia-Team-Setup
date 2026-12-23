@@ -45,6 +45,6 @@ export function boardTiles(items: Item[], open: (id: string) => void, now: strin
       title: 'Longest time to finish a task', number: long ? daysText(long.days) : unknown(items, (r) => r.col === 'done') ? '—' : '0 days', note: long ? `Created ${f(long.item.row.marks!.created!, true)}, done ${f(long.item.row.marks!.done!, true)}` : unknown(items, (r) => r.col === 'done') ? undefined : 'No finished tasks yet.',
       rows: long ? [{ label: name(long.item), go: () => open(long.item.id) }] : [],
     },
-    { title: 'Held tasks per agent', rows: heldPerAgent(items, known).map(([label, value]) => ({ label, value })), empty: 'No agents yet.' },
+    { title: 'Held tasks per agent', rows: heldPerAgent(items, known).map(([label, value]) => ({ label, value })) },
   ];
 }
