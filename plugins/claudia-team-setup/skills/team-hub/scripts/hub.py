@@ -6819,10 +6819,10 @@ def pin_changed(now, cs=None, tell=True, need_db=True):
         UNLOCK["marks"].clear()
         until = UNLOCK["block"] = max(UNLOCK["block"], now + UNLOCK_BLOCK)
     if cs is not None:
+        if tell:  # before the row is written: the memory block already holds, so the notice is true even if the write then raises
+            pin_changed_tell(cs, until)
         if cs.db is not None:
             push_doc_put(cs.db, "block", {"until": until})
-        if tell:
-            pin_changed_tell(cs, until)
     return until
 
 
