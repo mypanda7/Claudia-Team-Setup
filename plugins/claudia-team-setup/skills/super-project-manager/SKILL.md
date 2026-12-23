@@ -25,7 +25,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
    list or only the registry. "All" means all (P270).
 3. Check every standing hold first (a pause, a parked row, a row held by a rule), then the owner's newest word (P282).
 4. Read the hub's queue for row names only (`hub.py queue`, its `rows`; `team-workflow`, "Waking a session",
-   P231). Send each session that is not live `[claudia-team-setup:<its name>]` then the bare `WAKE`, to its
+   P231). Send each session that is not live (and not covered by a standing hold, step 3) `[claudia-team-setup:<its name>]` then the bare `WAKE`, to its
    `local_` id from `.handoff/team-sessions.json`, and not again while one is queued or just delivered. Never read
    out, answer or act on a message meant for another session (P226).
 5. A session whose state is `needs_input` only ended its turn waiting for input; where the question sits is unknown until
@@ -204,7 +204,7 @@ tasks and start updating that file on what we identify to be best practices."). 
 once per sweep. `hub.py` is the team-hub skill's script (`skills/team-hub/scripts/hub.py`), which provides
 `stage_col`. Pass the idle-session and open-question counts from a fresh full session list. Keep the output file beside the checkpoint,
 `.handoff/checkpoints/pm-metrics.jsonl`; it gets one line per run.
-`python <skill folder>/scripts/pm_status.py <path to hub.py> <project dir> [--sessions <json from list_sessions>]` (PS52) runs rule 14(a)'s three reads and prints one timestamped verdict per session (IN CLAUDIA, IN OWN WINDOW, ANSWER HELD, HELD, SESSION OFF, UNCONFIRMED, CLEAR; the optional `"hold": "<reason>"` field per entry in the `--sessions` JSON marks a session a standing hold covers), also written to `.handoff/checkpoints/pm-status.stamp`; quote its lines in a status answer, never older ones.
+`python <skill folder>/scripts/pm_status.py <path to hub.py> <project dir> [--sessions <json from list_sessions>]` (PS52) runs rule 14(a)'s three reads and prints one timestamped verdict per session (IN CLAUDIA, IN OWN WINDOW, ANSWER HELD, "HELD, SESSION OFF", UNCONFIRMED, CLEAR; the optional `"hold": "<reason>"` field per entry in the `--sessions` JSON marks a session a standing hold covers), also written to `.handoff/checkpoints/pm-status.stamp`; quote its lines in a status answer, never older ones.
 - It reads the board's whole git history once and takes each row's column from the hub's own `stage_col`, never a
   second definition of "done". Two clocks, never one: (1) team clock, card made to Ready to push (build, QA, audit:
   what the team controls); (2) push wait, Ready to push to Live/Done (the owner's push word, not the team's speed).

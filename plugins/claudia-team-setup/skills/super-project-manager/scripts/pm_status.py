@@ -13,7 +13,7 @@ folder) and prints ONE line per session: `<UTC time> <name>: <VERDICT> (<detail>
   CLEAR          none of the above
 A session that is both IN CLAUDIA and held shows IN CLAUDIA; held beats needs_input (the held message explains it).
 Sessions: `--sessions` is a JSON list of {name, sessionId, state, isArchived, hold} (hold optional: the reason a standing
-hold covers the session, printed as given, cut at 80 characters) that the PM session writes from its own
+hold covers the session, printed on one line, cut at 80 characters; not a string = no hold) that the PM session writes from its own
 session list (archived ones are skipped); this script never calls the app. Without it the names come from
 open-questions and no state is known, so a session that would be CLEAR is UNCONFIRMED instead.
 The timestamp and the verdict lines are also written to the stamp file (default
@@ -49,12 +49,13 @@ def verdicts(sessions, oq, queue, dc, keys):
     out = []
     for s in sessions:
         n, st, k = s["name"], s.get("state"), keys.get(s["name"])
+        hold = " ".join(s["hold"].split())[:80] if isinstance(s.get("hold"), str) else ""  # one line; non-string = no hold
         if n not in names:
             out.append((n, "UNCONFIRMED", "not in open-questions"))
         elif names[n][0]:
             out.append((n, "IN CLAUDIA", "open=yes" + (" age=%sm" % names[n][1] if names[n][1] else "")))
-        elif k in held and s.get("hold"):
-            out.append((n, "HELD, SESSION OFF", "hold: " + s["hold"]))
+        elif k in held and hold:
+            out.append((n, "HELD, SESSION OFF", "hold: " + hold))
         elif k in held:
             out.append((n, "ANSWER HELD", "held in the hub queue"))
         elif why:
@@ -89,6 +90,10 @@ def selftest():
     got = {n: v for n, v, _ in verdicts(hs, oq, q, dc, keys)}
     assert got == dict(want, C="HELD, SESSION OFF"), got
     assert verdicts(hs, oq, q, dc, keys)[2][2] == "hold: paused"
+    h2 = [dict(x, hold="off\nsecond  line") for x in sess]  # a line break in a hold must not split the line
+    assert verdicts(h2, oq, q, dc, keys)[2][2] == "hold: off second line"
+    h3 = [dict(x, hold=5) for x in sess]  # a non-string hold is no hold
+    assert verdicts(h3, oq, q, dc, keys)[2][1] == "ANSWER HELD"
     for bad in ((2, "state folder not readable"), (0, "garbage"), None):  # unreadable open-questions: nobody is CLEAR
         assert {v for _, v, _ in verdicts(sess, bad, q, dc, keys)} == {"UNCONFIRMED"}
     got = {n: v for n, v, _ in verdicts(sess, oq, None, (3, "db unreadable: X"), keys)}  # queue and delivery unreadable
@@ -127,7 +132,7 @@ def main(argv):
     if sfile:
         try:
             with open(sfile, encoding="utf-8") as f:
-                sessions = [{"name": s["name"], "state": s.get("state"), "hold": str(s.get("hold") or "")[:80]}
+                sessions = [{"name": s["name"], "state": s.get("state"), "hold": s.get("hold")}
                             for s in json.load(f) if not s.get("isArchived")]
         except (OSError, ValueError, KeyError, TypeError):
             sessions = []
