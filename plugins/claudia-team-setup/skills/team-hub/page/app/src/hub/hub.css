@@ -161,6 +161,7 @@ body.pc-card-open { padding-right: 320px; }
 .pc-hub-windows { width: 100%; min-height: 44px; padding: 4px 8px; border: 0; border-radius: 12px; background: none; text-align: left; cursor: pointer; }
 .pc-hub-windows:active { background: var(--tint); }
 .pc-leftbar-rooms > .pc-leftbar-line + .pc-leftbar-line { display: none; }
+main.pc-list-main { align-content: start; }
 @media (min-width: 768px) {
   :is(.pc-layout, .pc-chat-layout) > .pc-rail:has(> .pc-hub-windows-box) { display: flex; flex-direction: column; scroll-padding-bottom: 190px; }
   :is(.pc-layout, .pc-chat-layout) > .pc-rail > * { flex-shrink: 0; }
