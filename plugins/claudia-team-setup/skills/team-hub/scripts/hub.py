@@ -8407,6 +8407,46 @@ def marks_history_selftest(tmp):
     assert all(v["created"] is None and v["done"] is None for v in got.values()), "a folder with no .git got dates"
 
 
+def marks_audit2_selftest(tmp):
+    """(row 727, second audit T1) A card filled from history keeps an unknown started or done null on the next answers and after a reload,
+    a later real move still stamps. Fakes only."""
+    hist = {"1": {"created": "2026-11-01T10:00Z", "started": None, "done": None, "hold": None},
+            "2": {"created": "2026-11-01T10:00Z", "started": None, "done": None, "hold": None},
+            "3": {"created": "2026-11-01T10:00Z", "started": None, "done": None, "hold": None}}
+    was = history_marks, board_path
+    path = os.path.join(tmp, "marks-audit2.json")
+    clock = ["2026-12-01T10:00Z"]
+    rows = lambda c1, c3: [{"n": "1", "col": c1}, {"n": "2", "col": "done"}, {"n": "3", "col": c3}]
+    try:
+        globals().update(history_marks=lambda project, p: hist, board_path=lambda project: "x")
+        cm = CardMarks(path, lambda: clock[0])
+        cm.stamp(rows("build", "backlog"), "proj")  # answer 1: the baseline; the history is read on a thread
+        cm.filler.join(60)
+        for answer in (2, 3):
+            clock[0] = "2026-12-0%dT10:00Z" % answer
+            got = cm.stamp(rows("build", "backlog"))
+            assert got["1"]["created"] == "2026-11-01T10:00Z" and got["1"]["started"] is None, "T1 answer %d: a build-born card got started %s" % (answer, got["1"])
+            assert got["2"]["done"] is None and got["2"]["started"] is None, "T1 answer %d: a Done card got done/started %s" % (answer, got["2"])
+        clock[0] = "2026-12-04T10:00Z"
+        again = CardMarks(path, lambda: clock[0]).stamp(rows("build", "backlog"))  # a restart: the marks come from the file
+        assert again["1"]["started"] is None and again["2"]["done"] is None, "T1 after a reload: %s" % (again,)
+        clock[0] = "2026-12-05T10:00Z"
+        later = CardMarks(path, lambda: clock[0]).stamp(rows("done", "build"))  # real moves still stamp
+        assert later["1"]["done"] == "2026-12-05T10:00Z" and later["3"]["started"] == "2026-12-05T10:00Z", "T1 a real move was not stamped: %s" % (later,)
+    finally:
+        globals().update(history_marks=was[0], board_path=was[1])
+
+
+def marks_whotag_selftest():
+    """(row 727, second audit T2) hold_who reads the tag from Stage and from Next alone, never across the two. Fakes only."""
+    for stage, nxt in (("approved in Claudia; Hold: owner", "x"), ("approved in Claudia; Hold: owner; session none; outside none", "Pushed with the release."),
+                       ("approved in Claudia; Hold: owner (x)", "Pushed")):
+        cm = CardMarks(None, lambda: "2026-12-01T10:00Z")
+        cm.stamp([{"n": "0", "col": "qa"}])
+        got = cm.stamp([{"n": "7", "col": "build", "tags": ["held"], "stage": stage, "next": nxt}])["7"]
+        assert got["paused"]["who"] == "owner", "T2 %r + %r gave who %r" % (stage, nxt, got["paused"]["who"])
+
+
 def marks_selftest(tmp):
     """The card time marks: first sight, started, hand-over, hold and release, Done, the file, the cap."""
     clock, path = ["2026-12-01T10:00Z"], os.path.join(tmp, "m-marks.json")
@@ -10796,6 +10836,8 @@ def run_selftest():
         marks_done_selftest()
         marks_pause_selftest(tmp)
         marks_history_selftest(tmp)
+        marks_audit2_selftest(tmp)
+        marks_whotag_selftest()
         priority_selftest(tmp)
         ensure_selftest(tmp)
         canon_selftest(tmp)
