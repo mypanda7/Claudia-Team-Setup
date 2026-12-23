@@ -134,6 +134,20 @@ not happen again." Each rule below comes from a mistake that happened more than 
 22. RULE: On the first real request after a start, open the conversation summary file itself and read it in full, not a
     truncated preview, then open the reply with the short "Read from summary" block. CHECK: the read of the summary
     file is in the same turn and the block opens the reply.
+23. RULE: Read the real application id from the device or the build output (`adb shell pm list packages | grep
+    <name>`) before any device command; never assume it equals the config's app id (a store build's package can
+    differ). CHECK: the first adb command in the log names a package taken from `pm list packages`, not typed from
+    memory.
+24. RULE: A device retest is a timed script for the owner (turn on, wait N minutes, close, send, wait), never "try it
+    now"; say what a pass looks like. CHECK: the owner's message has numbered steps with waits and one pass/fail
+    answer.
+25. RULE: A mobile config change that alters the app's web host (the server hostname) wipes the app's local storage;
+    flag it in the build record and check any local flag the app reads on start. CHECK: grep the diff of the mobile
+    config for `hostname` and note it in the record.
+26. RULE: Delete build worktrees and copied secret files (service keys) as soon as the build check ends, and list them
+    in the record. CHECK: `git worktree list` shows no build worktree and the build folders are gone.
+27. RULE: Store-form work (data declarations) stops before the final Save or Send; list each answer changed with its
+    evidence. CHECK: the record has an ALIGNED/OPEN list and the browser tab is left unsubmitted.
 
 ## Merged from
 `test-driven-development`, `incremental-implementation`, `debugging-and-error-recovery`, `code-simplification`, `frontend-ui-engineering`, `documentation-and-adrs`, `antislop-code`, from agent-skills (Addy Osmani, MIT) and antislop (Miqdad Badjuber, MIT).
