@@ -38,7 +38,7 @@ export interface SessionValue {
   setMe: (me: Me | null) => void;
   setAgeBand: (b: AgeBand) => void;
   ensure: (req: EntryRequest) => Promise<Me | null>;
-  logout: () => Promise<void>;
+  logout: (forget?: boolean) => Promise<void>;
   chooseAccount: () => void;
 }
 

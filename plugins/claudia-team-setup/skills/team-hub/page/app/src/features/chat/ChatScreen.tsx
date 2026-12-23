@@ -2,11 +2,11 @@ import { ChatFrame } from './ChatLayout';
 import { useTitle } from '../../lib/useTitle';
 import { markLeaving } from '../../lib/guestWatch';
 import { flushSync } from 'react-dom';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { still } from '../../lib/still';
 import { burst, glow } from '../../lib/motion';
-import { ROOM_CONSENT_VERSION, type MemberInfo, type MessageInfo } from '@app/shared';
+import { ROOM_CONSENT_VERSION, TAG_ALL, type MemberInfo, type MessageInfo } from '@app/shared';
 import { useSession } from '../../lib/sessionContext';
 import { api, ApiError } from '../../lib/api';
 import { onKeyboard } from '../../lib/keyboard';
@@ -29,7 +29,8 @@ import { AnonProfileSheet } from './AnonProfileSheet';
 import { SpeakingAnon } from './anonMessage';
 import { mineChanged, useOpenRoom } from '../entry/roomActivity';
 import { RoomForm } from '../entry/RoomForm';
-import { groupSends, groupUploads } from './bubbles';
+import { groupSends, groupUploads, uploadSlots } from './bubbles';
+import type { TagAt } from './LinkCard';
 import { EditVoteCard, editTitle, MessageBubble, PendingPart, PendingUpload, RejoinCard, SendBubble, SystemLine, useAnnouncer, useCountdown, VoteCard, VoteStrip } from './parts';
 import { AttachMenu } from './AttachMenu';
 import { useFileDrop } from './fileDrop';
@@ -45,6 +46,7 @@ import { useVoteFold } from './useVoteFold';
 import { PushAsk } from '../entry/Pushes';
 import { BackgroundCard, BackgroundItems, backgroundTitle, ChatBackground, Preview } from './Background';
 import { blockedCls, blockedProps, useBlocked } from './Decide';
+import { AdStrip } from '../ads/AdPlaces';
 import './chat.css';
 
 function reload() {
@@ -324,6 +326,7 @@ export interface DirectBits {
   note?: React.ReactNode;
   sheets: React.ReactNode;
   empty?: React.ReactNode;
+  declined?: boolean;
   noAttach?: string;
   mutedIds: number[];
   starterId?: number | null;
@@ -769,12 +772,35 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const tailMark = (groups.at(-1)?.at(-1)?.item as MessageItem | undefined)?.m?.send;
   const joining = tailMark && uploading[0]?.[0]!.send === tailMark ? uploading[0] : [];
   const waiting = joining.length ? uploading.slice(1) : uploading;
+  const groupTimes = groups.map((rows) => (rows[0]!.item.kind === 'message' ? Date.parse(rows[0]!.item.m.createdAt) : NaN));
+  const slots = uploadSlots(groupTimes, waiting.map((us) => us[0]!.at));
+  const pendingUpload = (us: (typeof waiting)[number]) => <PendingUpload key={us[0]!.key} us={us} onCancel={dropUpload} onRetry={retryText} />;
   const jumpTo = (mid: number) => {
     const row = document.getElementById(`m${mid}`);
     row?.scrollIntoView({ block: 'center' });
     if (row?.classList.contains('pc-tile-anchor')) row.click();
     glow(row?.querySelector('.pc-bubble') ?? row);
   };
+  const jump = (loc.state as { jump?: number } | null)?.jump;
+  const jumpTries = useRef(0);
+  const jumpBusy = useRef(false);
+  useEffect(() => {
+    if (!jump || direct || !chat.ready || chat.detail?.id !== groupId || jumpBusy.current) return;
+    const done = () => navigate(loc.pathname, { replace: true, state: null });
+    if (chat.items.some((x) => x.kind === 'message' && x.m.id === jump)) {
+      stick.current = false;
+      requestAnimationFrame(() => jumpTo(jump));
+      done();
+      return;
+    }
+    if (jumpTries.current >= 10 || !chat.hasOlder) {
+      done();
+      return;
+    }
+    jumpTries.current += 1;
+    jumpBusy.current = true;
+    void chat.loadOlder().finally(() => (jumpBusy.current = false));
+  }, [jump, chat.ready, chat.items, chat.hasOlder]);
   const author = (m: MessageInfo) => ({
     status: statusFor(chat.statuses, self?.id, m.userId, m.ai),
     avatarHover: { ...hover.trigger(() => members.find((x) => x.id === m.userId && !isMine(me, x.id))), onClick: hover.close },
@@ -784,9 +810,16 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const bubble = ({ item, first, last, showTime }: (typeof rendered)[number], shared?: { part: true; quoted?: number; fresh: boolean }) => {
     const it = item as MessageItem;
     const m = it.m;
+    const tags: TagAt[] = (m.tags ?? []).flatMap((t) => {
+      if (t.id === TAG_ALL) return [{ pos: t.pos, len: t.len }];
+      const who = members.find((x) => x.id === t.id);
+      return who ? [{ pos: t.pos, len: t.len, open: canView && !isMine(me, who.id) ? () => setProfile({ id: who.id, handle: who.handle, avatar: who.avatar, avatarUrl: who.avatarUrl, ai: who.ai }) : undefined }] : [];
+    });
     return (
       <MessageBubble
         {...shared}
+        tags={tags}
+        tagsMe={!isMine(me, m.userId) && (m.tags ?? []).some((t) => t.id === TAG_ALL || isMine(me, t.id))}
         m={m}
         mine={isMine(me, m.userId)}
         first={first}
@@ -828,7 +861,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
             <div className="pc-title-col">
               <h1>{d?.name}</h1>
               <p>
-                {teenGroup ? fill(copy.chat.countsTeen, { online: chat.counts.online }) : fill(copy.chat.counts, chat.counts)}
+                {teenGroup ? fill(copy.chat.countsTeen, { online: chat.counts.online }) : fill(chat.counts.members === 1 ? copy.chat.countsOne : copy.chat.counts, chat.counts)}
                 {teenGroup && <span className="pill pc-teen-chip">{copy.list.teenChip}</span>}
               </p>
             </div>
@@ -865,14 +898,16 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
                 <button className="icon-btn" aria-label={copy.inactive.dismiss} onClick={() => setBannerHidden(true)}><span aria-hidden="true">✕</span></button>
               </div>
             )}
-            {chat.items.length === 0 && (!__HUB__ || direct?.empty) && <><span className="pc-panda" aria-hidden="true">🐼</span><p className="pc-system">{__HUB__ ? direct?.empty : direct ? copy.direct.empty : copy.chat.empty}</p></>}
+            {chat.items.length === 0 && !direct?.declined && (!__HUB__ || direct?.empty) && <><span className="pc-panda" aria-hidden="true">🐼</span><p className="pc-system">{__HUB__ ? direct?.empty : direct ? copy.direct.empty : copy.chat.empty}</p></>}
             {groups.map((rows, g) => {
               const { item, first } = rows[0]!;
               if (item.kind === 'system') return <SystemLine key={item.id} flash={risen.has(item.id) && !item.quiet} text={fill(copy.system[item.key] ?? '', item.vars)} />;
               const m = item.m;
               const newRow = (i: Item) => i.kind === 'message' && risen.has(i.clientId ?? i.m.id);
               return (
-                <div key={item.clientId ?? m.id} className={newRow(item) ? 'pc-new' : undefined}>
+                <Fragment key={item.clientId ?? m.id}>
+                {waiting.filter((_, i) => slots[i] === g).map(pendingUpload)}
+                <div className={newRow(item) ? 'pc-new' : undefined}>
                   {unreadFrom != null && unreadFrom === m.id && <p className="pc-unread">{copy.chat.newMessages}</p>}
                   {m.send && !mutedOther(m) ? (
                     <SendBubble
@@ -890,9 +925,10 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
                     </SendBubble>
                   ) : bubble(rows[0]!)}
                 </div>
+                </Fragment>
               );
             })}
-            {waiting.map((us) => <PendingUpload key={us[0]!.key} us={us} onCancel={dropUpload} onRetry={retryText} />)}
+            {waiting.filter((_, i) => slots[i] < 0).map(pendingUpload)}
             {chat.requests.map((r) => <RejoinCard key={r.id} r={r} drop={risen.has(`req:${r.id}`)} tally={bumps(rise.current, `req:${r.id}`, { x: r.yes, y: r.no }, chat.quiet.current.has(`req:${r.id}`))} onChanged={() => void chat.sync()} myHandle={me?.handle} onReport={(part, id) => setReport({ join: { part, id } })} />)}
             {chat.cancelledRequests.map((h, i) => <SystemLine key={`c${i}`} flash={risen.has(`cancel:${i}`)} text={fill(copy.rejoin.cancelledBy, { handle: h })} />)}
             { }
@@ -933,6 +969,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
             </div>}
             {!direct && me && chat.myState === 'member' && <PushAsk id={me.id} />}
           </div>
+          {__ADS__ && <AdStrip key={groupId} inList />}
         </div>
         {!atBottom && unreadFrom != null && (
           <button className="pc-new-pill" aria-label={copy.chat.jump} onClick={jumpToUnread}>{copy.chat.newMessages} ↓</button>
@@ -985,6 +1022,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
             <button className="btn pc-send" aria-label={asAnon ? copy.anon.send : copy.chat.send} disabled={!text.trim() && !held.length}><SendIcon size={20} /><span className="pc-send-anon" hidden={!asAnon}><IncognitoIcon size={20} /></span></button>
           </div>
         </form>}
+        {__ADS__ && <AdStrip key={groupId} />}
       </main>
 
       {!direct && !panelOff && (
@@ -1073,7 +1111,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
         )}
         <button ref={stay} className="btn ghost block" disabled={leaveSending} onClick={() => setLeaving(null)}>{copy.chat.deleteCancel}</button>
       </Sheet>
-      <InviteSheet open={inviting === groupId} groupId={groupId} onClose={() => setInviting(null)} />
+      <InviteSheet open={inviting === groupId} groupId={groupId} confidential={chat.detail?.joinMode === 'confidential'} onClose={() => setInviting(null)} />
       {editing === groupId && d && <RoomForm key={groupId} room={d} alone={chat.counts.members <= 1} onClose={() => setEditing(null)} onSaved={() => void chat.sync()} />}
       <FilePickers
         onHold={hold}

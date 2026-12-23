@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from '../components/ui';
 import { copy } from '../copy';
-import { showPreview } from './Preview';
+import { shownPreview, showPreview, watchPreview } from './Preview';
 import { answerWith, discard, dismiss, isTaken, missed, onAnswering, pickAnswer, sendAgain, under } from './chat';
 
 export function Under() {
   const [at, setAt] = useState<{ n: number; el: HTMLElement }[]>([]);
   const [busy, setBusy] = useState<number>();
+  const opened = useSyncExternalStore(watchPreview, shownPreview);
   const [, redraw] = useState(0);
   useEffect(() => {
     const find = () => {
@@ -34,14 +35,18 @@ export function Under() {
     const press = (words: string, cls: string, what: () => Promise<void>) => (
       <button type="button" className={cls} disabled={busy === n} onClick={() => void run(n, what)}>{words}</button>
     );
-    const { row, again, drop, restored, discard: waiting, options, preview } = mark;
+    const { row, again, drop, restored, discard: waiting, options, preview, show } = mark;
+    const shows = show === undefined ? undefined : under.get(show)?.preview;
     const pick = (n: string, label: string) => {
       if (/\bsay (how|which)\b/i.test(label)) return void document.getElementById('composer')?.focus();
       void answerWith(row, drop!, n);
     };
     return createPortal(
       <>
-        {preview && <button type="button" className="btn ghost small pc-hub-dismiss" onClick={() => showPreview(n)}>Show preview</button>}
+        {preview && <button type="button" className="btn ghost small pc-hub-dismiss" onClick={() => showPreview(n)}>Show me here</button>}
+        {shows && drop && !isTaken(drop) && (
+          <button type="button" className="btn pc-hub-option" onClick={() => showPreview(show!)}>{opened?.n === show ? `Showing: ${shows.name}` : 'Show me here'}</button>
+        )}
         {restored && <span className="note pc-hub-restored">Restored after restart</span>}
         {waiting && press('Discard', 'btn ghost small pc-hub-dismiss', () => discard(waiting))}
         {again && press('Not delivered. Tap to send again.', 'note pc-hub-from', () => sendAgain(row, again))}

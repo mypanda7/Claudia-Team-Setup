@@ -13,6 +13,14 @@
   .pc-hub-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pc-hub-nav .pc-top-about { display: inline-flex; justify-content: center; padding: 0 4px; white-space: nowrap; }
 }
+.card.pc-needs { display: grid; gap: 8px; padding: 8px; }
+.pc-needs h2.pc-fold { display: flex; margin: 0; padding: 0; font-size: 1rem; color: inherit; }
+.pc-needs h2.pc-fold button { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 48px; padding: 0 8px; }
+.pc-needs p { margin: 0; }
+.pc-needs li.pc-board-card:has(> .pc-board-open) > :not(.pc-board-open) { margin-inline: 12px; }
+.pc-needs li.pc-board-card:has(> .pc-board-open) > :last-child { margin-bottom: 10px; display: block; }
+.pc-needs li.pc-board-card:not(:has(> .pc-board-open)) { padding: 10px 12px; display: grid; gap: 4px; }
+.pc-needs ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .pc-board-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pc-board-bar .pc-search { flex: 1 1 200px; max-width: 320px; }
 .pc-board { display: flex; align-items: stretch; gap: 8px; overflow-x: auto; padding-bottom: 8px; }
@@ -239,3 +247,21 @@ html[data-hub-off] .pc-composer .pc-send { opacity: .5; cursor: default; }
 .pc-saved ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .pc-saved select { min-height: 44px; }
 .pc-switch-row.btn { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 48px; }
+.pc-dash { display: grid; gap: 16px; grid-template-columns: 1fr; margin-top: 16px; }
+@media (min-width: 768px) { .pc-dash { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1280px) { .pc-dash { grid-template-columns: repeat(3, 1fr); } }
+.pc-dash-title { margin: 0; font-size: 1.25rem; }
+.pc-dash-title:focus { outline: none; }
+.pc-dash-tile { display: grid; gap: 8px; align-content: start; }
+.pc-dash-tile h3, .pc-dash-tile p { margin: 0; }
+.pc-dash-tile h3 { font-size: 1rem; }
+.pc-dash-number { font-size: 2rem; font-weight: 800; }
+.pc-dash-bars, .pc-dash-rows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.pc-dash-bars li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.pc-dash-bars li > span:first-child { overflow-wrap: anywhere; }
+.pc-dash-track { display: block; height: 10px; border-radius: 999px; background: var(--tint); overflow: hidden; }
+.pc-dash-track > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.pc-dash-rows li { display: flex; justify-content: space-between; gap: 8px; align-items: center; overflow-wrap: anywhere; }
+.pc-dash-rows li > strong { flex: none; white-space: nowrap; }
+.pc-board-bar > .icon-btn[href$="-dashboard"] { min-width: 48px; min-height: 48px; }
+.pc-dash-go { min-height: 44px; padding: 0; background: none; border: 0; color: var(--accent-text); text-align: start; text-decoration: underline; cursor: pointer; font: inherit; }

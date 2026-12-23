@@ -8,7 +8,7 @@ import { useTitle } from '../../lib/useTitle';
 import { copy, fill } from '../../copy';
 import { AppHeader } from '../entry/Shell';
 import { ImageViewer } from '../chat/sheets';
-import { DOORS, NOTE_MAX, declineBody, dropHeldIfOut, holdToken, reasonBody, takeHeld, tokenFromHash } from './emailInvite';
+import { DOORS, NOTE_MAX, afterAccept, declineBody, dropHeldIfOut, holdToken, reasonBody, takeHeld, tokenFromHash } from './emailInvite';
 import '../chat/chat.css';
 
 type Sender = { handle: string; avatar: string | null; photo: boolean };
@@ -106,7 +106,7 @@ export function EmailInviteCard() {
       const t = takeHeld(localStorage) ?? (kept ? null : link);
       if (!t) return;
       const r = await api.post<{ id?: number; code?: string; groupId?: number }>(DOORS.accept, { token: t });
-      navigate(r.code ? `/invite/${r.code}` : r.groupId ? `/g/${r.groupId}` : `/dm/${r.id}`);
+      navigate(afterAccept(r));
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setDead(true);
       else toast(copy.errors.generic);

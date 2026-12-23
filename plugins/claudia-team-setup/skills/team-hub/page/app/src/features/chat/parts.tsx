@@ -10,14 +10,14 @@ import { canReply, gridItems, isPulled, shownUrl, type ItemLook } from './bubble
 import { phoneWeb, useSwipeReply } from './swipeReply';
 import { useItemLook } from './reveal';
 import { Tiles, type TileProps } from './Tiles';
-import { LinkCard, linked } from './LinkCard';
+import { LinkCard, linked, type TagAt } from './LinkCard';
 import { hubLinked } from '../../hub/links';
 import type { Upload } from './uploads';
 import { VideoPlayer } from './VideoPlayer';
 import { AskQuestionSheet } from './AskQuestionSheet';
 import { DecideButtons, useBlocked, useDeciding } from './Decide';
 
-const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+export const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 export function SystemLine({ text, flash }: { text: string; flash?: boolean }) {
   return <p className={flash ? 'pc-system pc-flash' : 'pc-system'}>{text}</p>;
@@ -171,6 +171,8 @@ export function MessageBubble(props: {
   part?: boolean;
   quoted?: number;
   fresh?: boolean;
+  tags?: TagAt[];
+  tagsMe?: boolean;
 }) {
   const { m, mine } = props;
   const blocked = useBlocked();
@@ -292,7 +294,7 @@ export function MessageBubble(props: {
               <img src={mediaUrl} alt={alt} loading="lazy" />
             </button>
           )}
-          {m.body && <p className="pc-text">{__HUB__ ? hubLinked(m.body) : linked(m.body)}</p>}
+          {m.body && <p className="pc-text">{__HUB__ ? hubLinked(m.body) : linked(m.body, props.tags)}</p>}
           {!__HUB__ && m.preview && <LinkCard preview={m.preview} check={props.teenViewer && !mine} />}
         </>
       )}
@@ -321,7 +323,7 @@ export function MessageBubble(props: {
 );
   if (props.part) {
     return (
-      <div className={props.fresh ? 'pc-part pc-new' : 'pc-part'} id={`m${m.id}`} tabIndex={m.deleted ? -1 : undefined} {...touch} {...press}>
+      <div className={`${props.fresh ? 'pc-part pc-new' : 'pc-part'}${props.tagsMe ? ' pc-tags-me' : ''}`} id={`m${m.id}`} tabIndex={m.deleted ? -1 : undefined} {...touch} {...press}>
         {swipes && <span className="pc-swipe-icon" aria-hidden="true"><MenuIcon name="reply" /></span>}
         {content}
         {under}
@@ -343,7 +345,7 @@ export function MessageBubble(props: {
         <div className="pc-bubble-line">
           {!mine && props.last && <RunAvatar m={m} status={props.status} onProfile={props.onProfile} avatarHover={props.avatarHover} />}
           <div
-            className={`pc-bubble ${mine ? 'mine' : ''} ${m.isVoteReply ? 'vote-reply' : ''} ${isPulled(m) ? 'deleted' : m.deleted ? (wasLive.current ? 'deleted pc-softens' : 'deleted') : m.body && !m.media && !m.mediaHidden && !m.preview && !m.replyTo ? 'text' : ''}`}
+            className={`pc-bubble ${mine ? 'mine' : ''} ${props.tagsMe ? 'pc-tags-me' : ''} ${m.isVoteReply ? 'vote-reply' : ''} ${isPulled(m) ? 'deleted' : m.deleted ? (wasLive.current ? 'deleted pc-softens' : 'deleted') : m.body && !m.media && !m.mediaHidden && !m.preview && !m.replyTo ? 'text' : ''}`}
             {...press}
           >
             {swipes && <span className="pc-swipe-icon" aria-hidden="true"><MenuIcon name="reply" /></span>}
@@ -480,7 +482,7 @@ export function VoteCard({ vote, isTarget, onChanged, onReply, drop, tally }: { 
       ) : (
         <>
           {deciding && <DecideButtons url={`/api/votes/${vote.id}/decide`} onChanged={onChanged} />}
-          {!deciding && <div className="row">
+          {!deciding && vote.canVote !== false && <div className="row">
             {(['remove', 'keep'] as const).map((c) => (
               <button key={c} className={`btn ${vote.myChoice === c ? '' : 'ghost'} pc-vote-btn${blocked ? ' pc-blocked' : ''}`} aria-pressed={vote.myChoice === c} aria-disabled={blocked ? true : undefined} disabled={busy} onClick={blocked ?? (() => void cast(c))}>
                 {c === 'remove' ? copy.vote.remove : copy.vote.keep}
@@ -488,6 +490,7 @@ export function VoteCard({ vote, isTarget, onChanged, onReply, drop, tally }: { 
               </button>
             ))}
           </div>}
+          {!deciding && vote.canVote === false && <p className="note">{copy.vote.teensOnly}</p>}
           {vote.myChoice && <p className="note">{fill(copy.vote.voted, { choice: vote.myChoice })}</p>}
         </>
       )}

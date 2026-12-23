@@ -6,6 +6,7 @@ app/src/components/ui.css
 app/src/components/ui.tsx
 app/src/copy.ts
 app/src/features/admin/RemoveSheet.tsx
+app/src/features/ads/BesideChat.ts
 app/src/features/ai/notices.tsx
 app/src/features/chat/AnonProfileSheet.tsx
 app/src/features/chat/AskQuestionSheet.tsx
@@ -28,6 +29,8 @@ app/src/features/chat/fileDrop.ts
 app/src/features/chat/inviteText.ts
 app/src/features/chat/linkCard.css
 app/src/features/chat/parts.tsx
+app/src/features/chat/photoSave.ts
+app/src/features/chat/reconcile.ts
 app/src/features/chat/reveal.ts
 app/src/features/chat/rise.ts
 app/src/features/chat/sheets.tsx
@@ -35,6 +38,7 @@ app/src/features/chat/shrink.ts
 app/src/features/chat/status.ts
 app/src/features/chat/swipeReply.ts
 app/src/features/chat/useChat.ts
+app/src/features/chat/usePhotoSave.ts
 app/src/features/chat/useVoteFold.ts
 app/src/features/chat/waitText.ts
 app/src/features/direct/DirectScreen.tsx
@@ -64,6 +68,7 @@ app/src/hub/Comments.tsx
 app/src/hub/Community.tsx
 app/src/hub/Confirm.tsx
 app/src/hub/CopyCommand.tsx
+app/src/hub/Dashboard.tsx
 app/src/hub/Filter.tsx
 app/src/hub/Home.tsx
 app/src/hub/HubNav.tsx
@@ -89,6 +94,7 @@ app/src/hub/drafts.ts
 app/src/hub/filters.ts
 app/src/hub/find.ts
 app/src/hub/groups.ts
+app/src/hub/hold.ts
 app/src/hub/hub.css
 app/src/hub/leads.ts
 app/src/hub/link.ts
@@ -101,6 +107,7 @@ app/src/hub/teams.ts
 app/src/hub/tick.ts
 app/src/hub/uploads.ts
 app/src/lib/api.ts
+app/src/lib/forgetDevice.ts
 app/src/lib/formatBytes.ts
 app/src/lib/guestWatch.ts
 app/src/lib/held.ts
@@ -111,6 +118,7 @@ app/src/lib/native.ts
 app/src/lib/oauthApp.ts
 app/src/lib/pageHistory.ts
 app/src/lib/popups.ts
+app/src/lib/publicPages.ts
 app/src/lib/push.ts
 app/src/lib/pushNative.ts
 app/src/lib/roomActions.ts

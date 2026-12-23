@@ -12,6 +12,8 @@ export const DOORS = {
 
 export const NOTE_MAX = 300;
 
+export const afterAccept = (r: { id?: number; code?: string; groupId?: number }) => (r.code ? `/invite/${r.code}` : r.groupId ? `/g/${r.groupId}` : `/dm/${r.id}`);
+
 export const declineBody = (token: string, block?: boolean) => (block ? { token, block: true } : { token });
 
 export const reasonBody = (who: { token: string } | { chatId: number }, reason: DeclineReason, note: string) => {

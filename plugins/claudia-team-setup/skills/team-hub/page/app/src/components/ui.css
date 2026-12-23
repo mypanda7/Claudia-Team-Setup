@@ -94,6 +94,7 @@ body:has(> .pc-page) .pc-toast-region { visibility: visible; }
 @keyframes pc-float { 50% { translate: 0 -3px; } }
 .pc-chip:active { opacity: .85; }
 
+.pc-toast-region.pc-toast-middle { bottom: auto; top: 50%; translate: 0 -50%; }
 .pc-toast-region { position: fixed; left: 0; right: 0; bottom: calc(84px + env(safe-area-inset-bottom)); display: flex; justify-content: center; z-index: 60; pointer-events: none; padding: 0 16px; }
 .pc-toast { pointer-events: auto; display: flex; align-items: center; gap: 8px; color: var(--fg); border-radius: 20px; padding: 4px 4px 4px 16px; max-width: 520px; }
 .pc-toast .text-btn, .pc-toast .icon-btn { color: var(--fg); }
@@ -115,6 +116,11 @@ img.pc-avatar { object-fit: cover; }
 .pc-st-inactive { --st: var(--muted); }
 .pc-st-offline { --st: var(--status-offline); --st-edge: var(--status-offline-edge); }
 .pc-avatar.pc-st, .pc-avatar-btn.pc-st { border-color: var(--st); box-shadow: 0 0 0 1px var(--st), 0 0 0 2px var(--st-edge, transparent); }
+@keyframes pc-glow { from { box-shadow: 0 0 0 1px var(--st), 0 0 0 2px var(--unread-ring); } to { box-shadow: 0 0 0 1px var(--st), 0 0 0 var(--ring-out, 7px) transparent; } }
+:is(.pc-avatar, .pc-avatar-btn).pc-st-active:not(.pc-bounce:has(+ .pc-dot) *, .pc-dm-new *) { animation: pc-glow 3.2s ease-in-out infinite; }
+:root .pc-avatar-btn.pc-st-active.is-held { animation: none; }
+@media (hover: hover) and (pointer: fine) { :root .pc-avatar-btn.pc-st-active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover { animation: none; } }
+.pc-leftbar :is(.pc-avatar, .pc-avatar-btn).pc-st-active:not(.pc-bounce:has(+ .pc-dot) *) { animation-name: pc-radiate-out; --ring-out: 4px; }
 .pc-emoji-photo { padding: 4px; display: grid; place-items: center; }
 .pc-emoji-photo .pc-avatar-img { width: 40px; height: 40px; }
 @keyframes pc-breathe { 0%, 100% { box-shadow: 0 0 0 1px var(--st, transparent), 0 0 0 2px var(--st-edge, transparent), 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 1px var(--st, transparent), 0 0 0 2px var(--st-edge, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent); } }

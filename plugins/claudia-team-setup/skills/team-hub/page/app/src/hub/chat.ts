@@ -198,7 +198,7 @@ export const message = (m: HubMessage, them: Sender): MessageInfo => ({
   ai: null,
 });
 
-export interface Mark { row: string; again?: string; drop?: string; restored?: boolean; discard?: string; options?: Option[]; preview?: HubMessage['preview'] }
+export interface Mark { row: string; again?: string; drop?: string; restored?: boolean; discard?: string; options?: Option[]; preview?: HubMessage['preview']; show?: number }
 
 export interface Option { n: string; label: string }
 const MARKER = /(?:^[ \t]*(\d)(?:[ \t]*=[ \t]*|[.)][ \t]+)|(?<=[ \t(:,;])(\d)(?:[ \t]*=[ \t]*|\)[ \t]+))(?=\S)/g;
@@ -223,11 +223,13 @@ export const options = (text: string): Option[] => {
   const all = text.split(/\r?\n/).flatMap((l) => inLine(l).found);
   return all.filter((o, i) => all.findIndex((x) => x.n === o.n) === i);
 };
+export const previewName = (text: string) => /^[ \t]*Preview:[ \t]*(\S.*?)[ \t]*$/i.exec(text.trimEnd().split(/\r?\n/).pop()!)?.[1];
 export const isTaken = (q: string) => taken.has(q);
-const isOpen = (m: HubMessage, conv: HubMessage[]) => !!m.ask && !m.dropped && !m.closed && !conv.some((a) => a.answers === m.ask);
+export const isOpen = (m: HubMessage, conv: HubMessage[]) => !!m.ask && !m.dropped && !m.closed && !conv.some((a) => a.answers === m.ask);
 export function shownText(m: HubMessage, conv: HubMessage[]) {
   if (!isOpen(m, conv) || taken.has(m.ask!)) return plain(m.text);
-  return plain(m.text).split(/\r?\n/).filter((l) => !inLine(l).whole).join('\n').trim() || plain(m.text);
+  const last = previewName(m.text) ? plain(m.text).trimEnd().split(/\r?\n/).pop() : undefined;
+  return plain(m.text).split(/\r?\n/).filter((l, i, all) => !inLine(l).whole && !(l === last && i === all.length - 1)).join('\n').trim() || plain(m.text);
 }
 const tried = new Map<string, { row: string; n: string; clientId: string }>();
 const unsentPicks = new Set<string>();
@@ -254,6 +256,12 @@ function gone(n: number) {
   hidden.insertRule(`#m${n} { display: none !important; }`);
 }
 
+function target(q: HubMessage, conv: HubMessage[]) {
+  const all = conv.filter((x) => x.preview);
+  const name = previewName(q.text);
+  return all.findLast((x) => x.preview!.name === name) ?? all.at(-1);
+}
+
 export function marks(row: string, conv: HubMessage[]) {
   for (const [n, mark] of under) if (mark.row === row && mark.discard && !conv.some((m) => m.id === mark.discard)) gone(n);
   let moved = false;
@@ -270,6 +278,7 @@ export function marks(row: string, conv: HubMessage[]) {
       ...(m.restored && (m.from === 'me' || open) && { restored: true }),
       ...(m.restored && m.from === 'me' && m.state === 'queued' && { discard: m.id }),
       ...(m.preview && { preview: m.preview }),
+      ...(open && target(m, conv) && { show: num(target(m, conv)!.id) }),
     };
     if (m.preview && under.get(num(m.id))?.preview?.v !== m.preview.v) moved = true;
     if (Object.keys(mark).length > 1) under.set(num(m.id), mark);

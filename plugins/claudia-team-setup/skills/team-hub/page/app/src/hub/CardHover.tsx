@@ -101,6 +101,7 @@ export function CardHover() {
     ['Group', row.group],
     ['Assigned', who],
     ['Waiting for', waiting && [waiting.who, waiting.what].filter(Boolean).join(' — ')],
+    ['Outside', row.col !== 'done' && row.outside],
     ['Next', next],
     ['Subtasks', subs.length > 0 && `${subs.filter((s) => s.done).length} of ${subs.length} done`],
   ];

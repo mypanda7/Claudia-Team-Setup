@@ -1,15 +1,20 @@
-.pc-or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .85rem; }
+.pc-or { display: flex; align-items: center; gap: 12px; margin: 8px 0 -4px; color: var(--muted); font-size: .85rem; }
 .pc-or::before, .pc-or::after { content: ""; flex: 1; height: 8px; }
-.pc-providers { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
+.pc-providers { display: grid; gap: 8px; grid-template-columns: 1fr; }
 .pc-provider { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--provider-line); background: var(--glass); text-decoration: none; font-weight: 600; font-size: 1rem; text-align: center; }
 .pc-provider:active { opacity: .85; transform: translateY(1px); }
+.pc-provider[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.pc-provider[aria-disabled="true"]:active { opacity: .5; transform: none; }
 .pc-password { position: relative; }
 .pc-password input { padding-right: 52px; }
 .pc-eye { position: absolute; top: 50%; right: 2px; transform: translateY(-50%); display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; color: var(--muted); cursor: pointer; }
 .pc-eye:active { opacity: .85; transform: translateY(calc(-50% + 1px)); }
-.pc-signin-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pc-signin-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.pc-signin-form > .btn.block { margin-top: 4px; }
+.pc-guest-below { margin-top: 8px; }
+.pc-signin-form > .row { margin-top: -4px; }
 .pc-signin-row .btn { min-height: 48px; padding-left: 8px; padding-right: 8px; }
-.pc-signin-legal { margin: 0; text-align: center; font-size: .85rem; }
+.pc-signin-legal { margin: 8px 0 0; text-align: center; font-size: .85rem; }
 .pc-signin-legal .pc-legal-link { justify-content: center; }
 fieldset.field { border: 0; }
 
@@ -90,6 +95,7 @@ fieldset.field { border: 0; }
 .pc-rail a { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 8px; border-radius: 12px; text-decoration: none; font-weight: 500; }
 .pc-rail a[aria-current="page"] { border: 1px solid transparent; }
 .pc-rail .pc-mine-row { min-height: 44px; }
+.pc-rail .pc-rail-more { width: 100%; min-height: 44px; margin: 6px 0; }
 .pc-rail h2.pc-fold { padding-inline: 0; }
 .pc-fold button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 8px; border: 0; border-radius: 12px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .pc-fold button:active { opacity: .85; }

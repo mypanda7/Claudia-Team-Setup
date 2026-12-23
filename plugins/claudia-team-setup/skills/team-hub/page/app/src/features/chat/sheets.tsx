@@ -1,5 +1,6 @@
 import { DownloadIcon, MenuIcon } from '../../components/icons';
 import { useDownload } from './reveal';
+import { usePhotoSave } from './usePhotoSave';
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent } from 'react';
 import { useNavigate } from 'react-router';
 import type { InviteFound, InviteLookup, MemberInfo, RoomEmailInviteView, MessageInfo, ReportReason, UserStatus } from '@app/shared';
@@ -15,6 +16,7 @@ import { refreshDirect, useDirect } from '../entry/Shell';
 import { declineLine, inviteError, waitLine } from './inviteText';
 import { sendInOrder, type BoxText, type UploadError } from './uploads';
 import { shrinkPhoto } from './shrink';
+import { still } from '../../lib/still';
 import { type Shrinker, videoShrinker } from './videoShrink';
 import { publicBase } from '../../lib/native.ts';
 
@@ -114,6 +116,7 @@ export function MessageMenu(props: {
 }) {
   const m = props.m;
   const download = useDownload(m, { teen: props.teen, mine: props.mine, hold: false });
+  const photo = usePhotoSave();
   if (!m || !props.anchor) return null;
   const card = { key: m.id, anchor: props.anchor, mine: props.mine, label: m.handle ?? copy.chat.deletedMember, onClose: props.onClose };
   const handle = m.handle ?? copy.chat.deletedMember;
@@ -145,7 +148,7 @@ export function MessageMenu(props: {
           <button onClick={run(() => void navigator.clipboard.writeText(m.body ?? '').then(() => toast(copy.chat.copied)))}><MenuIcon name="copy" />{copy.chat.menu.copy}</button>
         )}
         {!__HUB__ && download && (
-          <a href={download.href} download={download.name} onClick={() => setTimeout(props.onClose)}><DownloadIcon size={20} />{copy.chat.download}</a>
+          <a href={download.href} download={download.name} aria-busy={download.photo && photo.busy ? true : undefined} onClick={(e) => { if (download.photo) photo.save(e, download.href, download.name); setTimeout(props.onClose); }}><DownloadIcon size={20} />{copy.chat.download}</a>
         )}
         {!__HUB__ && !props.mine && m.userId && (
           <>
@@ -316,8 +319,9 @@ export function MembersList(props: {
     return () => window.removeEventListener(ROOM_INVITES, again);
   }, [props.groupId]);
   const cancelInvite = async (id: number) => {
-    await api.del(`/api/groups/${props.groupId}/email-invites/${id}`).catch(() => undefined);
-    void loadInvited();
+    const gone = await api.del(`/api/groups/${props.groupId}/email-invites/${id}`).then(() => true, () => false);
+    if (gone) setInvited((rows) => rows.filter((r) => r.id !== id));
+    window.dispatchEvent(new CustomEvent(ROOM_INVITES, { detail: props.groupId }));
   };
   const toggleMute = async (m: MemberInfo) => {
     if (m.muted) await api.del(`/api/mutes/${m.id}`);
@@ -361,12 +365,12 @@ export function MembersList(props: {
       {invited.length > 0 && (
         <section aria-label={copy.chat.invitedGroup}>
           <h3>{copy.chat.invitedGroup}</h3>
-          <ul className="pc-members">
+          <ul className="pc-members pc-invited">
             {invited.map((v) => (
               <li key={v.id}>
-                <bdi>{v.email}</bdi>
-                <p className="note">{v.state === 'declined' ? [fill(copy.direct.inviteRejected, { name: v.email }), declineLine(v.reason, v.note)].filter(Boolean).join(' ') : copy.direct.waitingEmail}</p>
-                <button type="button" className="btn ghost small" onClick={() => void cancelInvite(v.id)}>{copy.chat.cancelInvite}</button>
+                {v.email ? <bdi>{v.email}</bdi> : <span className="note">{copy.direct.emailRemoved}</span>}
+                <p className="note">{v.state === 'declined' ? [v.email ? fill(copy.direct.inviteRejected, { name: v.email }) : copy.direct.inviteRejectedNoName, declineLine(v.reason, v.note)].filter(Boolean).join(' ') : copy.direct.waitingEmailShort}</p>
+                <button type="button" className="btn ghost small" onClick={() => void cancelInvite(v.id)}>{v.state === 'declined' ? copy.chat.removeInvite : copy.chat.cancelInvite}</button>
               </li>
             ))}
           </ul>
@@ -619,7 +623,7 @@ export function MemberPop({ who, meId, status, muted, blocked, onClose, onReport
   );
 }
 
-interface Gif { id: string; url: string; preview: string; alt: string; source: 'giphy' | 'tenor' }
+interface Gif { id: string; url: string; preview: string; still?: string; alt: string; source: 'giphy' | 'tenor' }
 
 function videoMeta(f: File): Promise<{ seconds: number; side: number }> {
   return new Promise((resolve) => {
@@ -681,48 +685,50 @@ export const FilePickers = forwardRef<Pickers, { onHold: (files: File[]) => void
 
 export function GifSheet({ open, chatId, onClose, onGif }: { open: boolean; chatId?: number; onClose: () => void; onGif: (g: Gif) => void }) {
   const [q, setQ] = useState('');
-  const [results, setResults] = useState<Gif[] | null>(null);
+  const [found, setFound] = useState<{ trend: boolean; list: Gif[] } | null>(null);
   const [sources, setSources] = useState<{ giphy: boolean; tenor: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const typed = q.trim();
   useEffect(() => {
     if (!open) {
-      setResults(null);
+      setFound(null);
       setError(null);
       return;
     }
-    api.get<{ sources: { giphy: boolean; tenor: boolean } }>('/api/gifs').then((r) => setSources(r.sources), () => undefined);
-  }, [open]);
-  useEffect(() => {
-    if (!open || !q.trim()) return;
+    let cancelled = false;
     const t = setTimeout(async () => {
       try {
-        const r = await api.get<{ results: Gif[]; sources: { giphy: boolean; tenor: boolean } }>(`/api/gifs?q=${encodeURIComponent(q.trim())}${chatId ? `&chat=${chatId}` : ''}`);
-        setResults(r.results);
+        const r = await api.get<{ results: Gif[]; sources: { giphy: boolean; tenor: boolean } }>(`/api/gifs?${[typed ? `q=${encodeURIComponent(typed)}` : '', chatId != null ? `chat=${chatId}` : ''].filter(Boolean).join('&')}`);
+        if (cancelled) return;
+        setFound({ trend: !typed, list: r.results });
         setSources(r.sources);
         setError(null);
       } catch {
-        setError(copy.chat.gifsFailed);
+        if (!cancelled) setError(copy.chat.gifsFailed);
       }
-    }, 350);
-    return () => clearTimeout(t);
-  }, [q, open, chatId]);
+    }, typed ? 350 : 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [typed, open, chatId]);
+  const results = found && found.trend === !typed ? found.list : null;
   return (
     <Sheet open={open} onClose={onClose} title={copy.chat.searchGifs}>
       <label htmlFor="gif-q" className="visually-hidden">{copy.chat.searchGifs}</label>
       <input id="gif-q" className="pc-member-search" type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={copy.chat.searchGifs} value={q} onChange={(e) => setQ(e.target.value)} />
+      {sources?.giphy && <p className="note">{copy.chat.poweredGiphy}</p>}
       {error && <p className="msg err" role="status">{error}</p>}
-      {sources && !sources.giphy && !sources.tenor && <p className="muted">{copy.chat.gifsNotSetUp}</p>}
-      {results && results.length === 0 && !error && (sources?.giphy || sources?.tenor) && <p className="muted">{copy.chat.noGifs}</p>}
+      {sources && !sources.giphy && <p className="muted">{copy.chat.gifsNotSetUp}</p>}
+      {results && results.length === 0 && !error && sources?.giphy && <p className="muted">{copy.chat.noGifs}</p>}
+      {!typed && results && results.length > 0 && <p className="note">{copy.chat.gifsTrending}</p>}
       <div className="pc-gif-grid">
         {results?.map((g) => (
           <button key={g.id} className="pc-gif" onClick={() => (onGif(g), onClose())} aria-label={g.alt}>
-            <img src={g.preview} alt="" loading="lazy" />
+            <img src={still() && g.still ? g.still : g.preview} alt="" loading="lazy" />
           </button>
         ))}
       </div>
-      <p className="note">
-        {[sources?.giphy && copy.chat.poweredGiphy, sources?.tenor && copy.chat.poweredTenor].filter(Boolean).join(' · ')}
-      </p>
     </Sheet>
   );
 }
@@ -796,10 +802,10 @@ export function ImageViewer({ src, fallback, alt, onClose }: { src: string | nul
   );
 }
 
-export function InviteSheet({ open, groupId, onClose }: { open: boolean; groupId: number; onClose: () => void }) {
+export function InviteSheet({ open, groupId, confidential, onClose }: { open: boolean; groupId: number; confidential?: boolean; onClose: () => void }) {
   return (
     <Sheet open={open} onClose={onClose} title={copy.chat.inviteTitle}>
-      <InviteBody groupId={groupId} onClose={onClose} />
+      <InviteBody groupId={groupId} confidential={confidential} onClose={onClose} />
     </Sheet>
   );
 }
@@ -884,6 +890,8 @@ function InviteByEmail({ onClose, groupId }: { onClose: () => void; groupId?: nu
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<InviteLookup | null>(null);
   const id = useId();
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const fail = (e: unknown) => toast(inviteError(e instanceof ApiError ? e.status : undefined));
   const invite = async (e: React.FormEvent) => {
@@ -892,6 +900,14 @@ function InviteByEmail({ onClose, groupId }: { onClose: () => void; groupId?: nu
     setResult(null);
     try {
       const r = await api.post<InviteLookup>(groupId == null ? '/api/invite' : `/api/groups/${groupId}/email-invites`, { email: email.trim() });
+      if (groupId == null && ('sent' in r || 'pending' in r) && r.chatId != null) {
+        refreshDirect();
+        toast('sent' in r ? copy.chat.inviteSent : copy.chat.invitePending, undefined, true);
+        if (!mounted.current) return;
+        onClose();
+        navigate(`/dm/${r.chatId}`, { state: { focusHead: true } });
+        return;
+      }
       setResult(r);
       if (groupId != null) window.dispatchEvent(new CustomEvent(ROOM_INVITES, { detail: groupId }));
       else if ('sent' in r) refreshDirect();
@@ -939,7 +955,7 @@ function InviteByEmail({ onClose, groupId }: { onClose: () => void; groupId?: nu
   );
 }
 
-function InviteBody({ groupId, onClose }: { groupId: number; onClose: () => void }) {
+function InviteBody({ groupId, confidential, onClose }: { groupId: number; confidential?: boolean; onClose: () => void }) {
   const { me } = useSession();
   const [people, setPeople] = useState<Invitable[] | null>(null);
   const [peopleErr, setPeopleErr] = useState(false);
@@ -990,7 +1006,7 @@ function InviteBody({ groupId, onClose }: { groupId: number; onClose: () => void
   return (
     <div className="stack">
       <InviteLinkRow groupId={groupId} />
-      {me && !me.isGuest && (
+      {me && !me.isGuest && !confidential && (
         <>
           <p className="pc-or">{copy.chat.or}</p>
           <InviteByEmail onClose={onClose} groupId={groupId} />

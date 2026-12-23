@@ -1,3 +1,4 @@
+import { pageOf } from './HubNav';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Sheet } from '../components/ui';
@@ -34,7 +35,7 @@ function Panel({ id }: { id: string }) {
   const { doc, move } = useBoard();
   const navigate = useNavigate();
   const { pathname, hash } = useLocation();
-  const chat = pathname.startsWith('/dm/') && hash !== '#tech' && hash !== '#sales' && hash !== '#community';
+  const chat = pathname.startsWith('/dm/') && pageOf(hash) === 'chat';
   const wide = useWide();
   const box = useRef<HTMLElement>(null);
   const card = doc ? withIds(doc.rows).find((c) => c.id === id) : undefined;
@@ -80,6 +81,7 @@ function Panel({ id }: { id: string }) {
       <p>{row.piece}</p>
       {tagsOf(row).length > 0 && <p className="row wrap-row">{tagsOf(row).map(pill)}</p>}
       {row.col !== 'done' && row.waiting && <p className="note">Waiting for: {[row.waiting.who, row.waiting.what].filter(Boolean).join(' — ')}</p>}
+      {row.col !== 'done' && row.outside && <p className="note">Outside: {row.outside}</p>}
       {next && <p className="note">Next: {next}</p>}
       {movable && (
         <details className="pc-board-move">

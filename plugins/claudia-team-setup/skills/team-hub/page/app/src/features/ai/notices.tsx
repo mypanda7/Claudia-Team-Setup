@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import type { AiNotice } from '@app/shared';
 import { api } from '../../lib/api';
@@ -49,14 +49,21 @@ function seen(id: number) {
 export function AiNoticeCards() {
   const notices = useAiNotices();
   const navigate = useNavigate();
+  const box = useRef<HTMLDivElement>(null);
+  const gone = useRef(false);
+  useEffect(() => {
+    if (!gone.current) return;
+    gone.current = false;
+    (box.current?.querySelector<HTMLElement>('button') ?? box.current)?.focus();
+  }, [notices.length]);
   return (
-    <div className="stack" role="status" style={notices.length ? undefined : { position: 'absolute' }}>
+    <div className="stack" role="status" ref={box} tabIndex={-1} style={notices.length ? { outline: 'none' } : { position: 'absolute', outline: 'none' }}>
       {notices.map((n) => (
         <div key={n.id} className="card stack" style={{ gap: 8 }}>
           <p style={{ overflowWrap: 'anywhere' }}>{fill(n.state === 'waiting' ? copy.ais.noticeAsked : copy.ais.noticeJoined, { name: n.ai, room: n.room })}</p>
           <div className="row wrap-row">
             <button className="btn small" onClick={() => (seen(n.id), navigate('/me/ais'))}>{copy.ais.checkIt}</button>
-            <button className="btn ghost small" onClick={() => seen(n.id)}>{copy.ais.gotIt}</button>
+            <button className="btn ghost small" onClick={() => ((gone.current = true), seen(n.id))}>{copy.ais.gotIt}</button>
           </div>
         </div>
       ))}

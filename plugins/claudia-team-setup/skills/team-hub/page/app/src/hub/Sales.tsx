@@ -1,11 +1,13 @@
+import { useLocation } from 'react-router';
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
-import { ExpandIcon } from '../components/icons';
+import { ExpandIcon, GearIcon } from '../components/icons';
+import { Dashboard, countBy, daysAgo, today, type Tile } from './Dashboard';
 import { Chip, RetryButton, Sheet, toast } from '../components/ui';
 import { ApiError } from './api';
-import { useWide } from './Board';
+import { FlagTag, useWide } from './Board';
 import { showCard } from './CardPanel';
 import { HELD, UnlockForm } from './Confirm';
-import { STAGES, byNext, matches, originName, postHref, stageName, type Lead, type Stage } from './leads';
+import { STAGES, byNext, flagOfLead, matches, originName, postHref, stageName, type Lead, type Stage } from './leads';
 import { downWords, hubPost, hubSigned, isRestarted } from './link';
 import { closePreview } from './Preview';
 import { Scroller } from './Scroller';
@@ -72,7 +74,6 @@ function useLeads() {
 }
 
 const typePill = (l: Lead) => <span className="pill">{l.type === 'partner' ? 'Partner' : 'User'}</span>;
-const dncPill = (l: Lead) => (l.dnc ? <span className="pill pc-wait-pill">Do not contact</span> : null);
 const nextStep = (l: Lead) => [l.next, l.nextDate].filter(Boolean).join(' · ');
 
 export function PostLink({ source, children }: { source: string; children?: string }) {
@@ -81,9 +82,24 @@ export function PostLink({ source, children }: { source: string; children?: stri
   return <a className="pc-post-link" href={href} target="_blank" rel="noopener noreferrer" draggable={false}>{children ?? source}</a>;
 }
 
+function salesTiles(rows: Lead[], open: (id: string) => void): Tile[] {
+  const week = daysAgo(7);
+  const due = rows.filter((l) => l.nextDate && l.nextDate <= today()).sort(byNext);
+  return [
+    { title: 'Total leads', number: rows.length },
+    { title: 'New this week', number: rows.filter((l) => l.added >= week).length },
+    { title: 'Contacted', number: rows.filter((l) => l.stage === 'contacted').length },
+    { title: 'Not Valid', number: rows.filter((l) => l.stage === 'invalid').length },
+    { title: 'Leads per stage', bars: rows.length ? STAGES.map(([s, name]) => [name, rows.filter((l) => l.stage === s).length]) : [], empty: 'No leads yet.' },
+    { title: 'By source', rows: countBy(rows, (l) => originName(l.origin) ?? 'Unknown').map(([label, value]) => ({ label, value })), empty: 'No leads yet.' },
+    { title: 'Next steps due', rows: due.map((l) => ({ label: l.name, value: l.nextDate, go: () => open(l.id) })), empty: 'Nothing due.' },
+  ];
+}
+
 export function Sales() {
   const { rows, down, locked, load, change } = useLeads();
   const wide = useWide();
+  const dashboard = useLocation().hash === '#sales-dashboard';
   const [openId, setOpenId] = useState<string>();
   const [picked, setPicked] = useState<Stage>();
   const [turned, setTurned] = useState(readTurned);
@@ -116,9 +132,12 @@ export function Sales() {
 
   if (locked) {
     return (
-      <div className="pc-pin-lock">
-        <UnlockForm bare onClose={() => undefined} unlocked="Unlocked." intro="Enter your PIN to open the leads" />
-      </div>
+      <>
+        <div className="pc-board-bar"><a className="icon-btn" href="#sales-dashboard" aria-label="CRM dashboard"><GearIcon /></a></div>
+        <div className="pc-pin-lock">
+          <UnlockForm bare onClose={() => undefined} unlocked="Unlocked." intro="Enter your PIN to open the leads" />
+        </div>
+      </>
     );
   }
   const banner = down && (
@@ -129,6 +148,14 @@ export function Sales() {
   );
   if (!rows) return banner || <p className="note" role="status">Loading the leads…</p>;
 
+  if (dashboard) {
+    return (
+      <>
+        {banner}
+        <Dashboard label="CRM dashboard" back="#sales" tiles={salesTiles(rows, (id) => (location.hash = '#sales', show(id)))} />
+      </>
+    );
+  }
   const find = q.trim().toLowerCase();
   const inStage = (s: Stage) => rows.filter((l) => l.stage === s);
   const at = picked ?? STAGES.find(([s]) => inStage(s).length)?.[0] ?? 'new';
@@ -151,6 +178,7 @@ export function Sales() {
           <label htmlFor="sales-q" className="visually-hidden">Search leads</label>
           <input id="sales-q" type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Search leads" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
+        <a className="icon-btn" href="#sales-dashboard" aria-label="CRM dashboard"><GearIcon /></a>
       </div>
       <div className="pc-board-picker">
         {STAGES.map(([s, name]) => <Chip key={s} pressed={at === s} onToggle={() => setPicked(s)}>{`${name} ${inStage(s).filter((l) => matches(l, find)).length}`}</Chip>)}
@@ -182,13 +210,15 @@ export function Sales() {
                       <li
                         key={l.id}
                         className="card pc-board-card"
+                        data-flag={flagOfLead(l)?.kind}
                         draggable={!isRestarted()}
                         onDragStart={(e) => (e.dataTransfer.setData('text/plain', l.name), (dragged.current = l))}
                         onDragEnd={() => (dragged.current = undefined)}
                       >
                         <button type="button" className="pc-board-open" data-lead={l.id} aria-haspopup="dialog" onClick={() => show(l.id)}>
+                          <FlagTag flag={flagOfLead(l)} />
                           <span className="pc-board-piece">{l.name}</span>
-                          <span>{typePill(l)} {dncPill(l)}</span>
+                          <span>{typePill(l)}</span>
                           {nextStep(l) && <span className="note pc-board-one">Next: {nextStep(l)}</span>}
                         </button>
                         { }
@@ -241,7 +271,7 @@ function LeadPanel({ lead, wide, close, change }: { lead: Lead; wide: boolean; c
   ];
   const body = (
     <div className="pc-board-panel">
-      {lead.dnc && <p>{dncPill(lead)}</p>}
+      <FlagTag flag={flagOfLead(lead)} />
       <dl className="pc-lead-fields">
         <dt>Name</dt><dd>{lead.name}</dd>
         <dt>Source</dt><dd>{originName(lead.origin) ?? '—'}</dd>

@@ -91,10 +91,10 @@ function Hub() {
     addEventListener('pc-hub-restarted', again);
     return () => removeEventListener('pc-hub-restarted', again);
   }, []);
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
   const navigate = useNavigate();
   const before = useRef('/');
-  if (at !== 'chat') before.current = `/#${at}`;
+  if (at !== 'chat') before.current = `/${hash}`;
   else if (pathname === '/') before.current = '/';
   return (
     <HubHead.Provider value={{ nav: <HubNav at={at} />, pill: <PandaMenu />, side: true, line, strips, empty, profile, teams }}>

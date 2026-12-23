@@ -28,3 +28,7 @@ export function postHref(source: string) {
 
 export const matches = (l: Lead, find: string) => `${l.name} ${l.source ?? ''} ${l.next ?? ''} ${l.campaign ?? ''}`.toLowerCase().includes(find);
 export const byNext = (a: Lead, b: Lead) => (a.nextDate || '9999').localeCompare(b.nextDate || '9999') || b.added.localeCompare(a.added);
+
+export function flagOfLead(l: Lead) {
+  return l.dnc ? { kind: 'hold', label: 'Do not contact' } : undefined;
+}

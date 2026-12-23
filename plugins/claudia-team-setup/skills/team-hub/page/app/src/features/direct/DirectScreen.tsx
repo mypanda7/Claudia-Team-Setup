@@ -1,12 +1,12 @@
 import { ChatFrame } from '../chat/ChatLayout';
 import { useTitle } from '../../lib/useTitle';
 import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import type { DirectView, FamilyView, UserStatus } from '@app/shared';
 import { useSession } from '../../lib/sessionContext';
 import { api, ApiError } from '../../lib/api';
 import { copy, fill } from '../../copy';
-import { declineLine, directName } from '../chat/inviteText';
+import { declineLine, directName, nameless } from '../chat/inviteText';
 import { WhyNotSheet } from './EmailInviteCard';
 import { DOORS, reasonBody } from './emailInvite';
 import { Avatar, Sheet, toast } from '../../components/ui';
@@ -32,7 +32,11 @@ function DirectPerson({ chatId }: { chatId: number }) {
   const [view, setView] = useState<DirectView | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
+  const shown = useRef(false);
+  const whyOpen = useRef(false);
+  whyOpen.current = why != null;
 
+  const home = () => (shown.current = false, refreshDirect(), void navigate('/', { replace: true }));
   const load = useCallback(async () => {
     try {
       if (chatId < 0) {
@@ -41,11 +45,16 @@ function DirectPerson({ chatId }: { chatId: number }) {
         const other = { id: null, handle: r.handle, avatar: r.avatar, avatarUrl: null, status: null, shoutOut: null, shortIntro: null };
         return setView({ id: chatId, family: r.id, other, state: 'incoming', unread: true, lastAt: '', muted: false, accepted: false, opened: false });
       }
-      setView(await api.get<DirectView>(`/api/direct/${chatId}`));
+      const v = await api.get<DirectView>(`/api/direct/${chatId}`);
+      if (v.state === 'none' && shown.current && !whyOpen.current) return home();
+      setView(v);
+      shown.current = v.state !== 'none';
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 400 || e.status === 404 || e.status === 422)) setNotFound(true);
+      if (!(e instanceof ApiError && (e.status === 400 || e.status === 404 || e.status === 422))) return;
+      if (shown.current && !whyOpen.current) return home();
+      setNotFound(true);
     }
-  }, [chatId]);
+  }, [chatId, navigate]);
 
   const wasIn = useRef(false);
   useEffect(() => {
@@ -79,12 +88,14 @@ function DirectPerson({ chatId }: { chatId: number }) {
   return <><DirectChat view={view} chatId={chatId} reload={load} askWhy={setWhy} />{sheet}</>;
 }
 
-function OpenChat({ chatId, reload, head, otherId, sheets, ...bits }: { chatId: number; reload: () => Promise<void>; head: (status: UserStatus | null) => React.ReactNode; otherId: number | null; foot: React.ReactNode | null; note?: React.ReactNode; noAttach?: string; sheets: (chat: ReturnType<typeof useChat>) => React.ReactNode; empty?: React.ReactNode; mutedIds: number[]; starterId: number | null; shoutOut: string | null; name: string; anon?: true }) {
+function OpenChat({ chatId, reload, head, otherId, sheets, ...bits }: { chatId: number; reload: () => Promise<void>; head: (status: UserStatus | null) => React.ReactNode; otherId: number | null; foot: React.ReactNode | null; note?: React.ReactNode; noAttach?: string; sheets: (chat: ReturnType<typeof useChat>) => React.ReactNode; empty?: React.ReactNode; declined?: boolean; mutedIds: number[]; starterId: number | null; shoutOut: string | null; name: string; anon?: true }) {
   const { me } = useSession();
   const chat = useChat(chatId, me?.id, reload);
   const status = (otherId != null && chat.statuses.get(otherId)) || null;
   return <Conversation groupId={chatId} chat={chat} direct={{ ...bits, sheets: sheets(chat), head: head(status), reload }} />;
 }
+
+const waitParts = (email: string) => { const [a = '', b = ''] = copy.direct.waitingEmail.split('[email]'); return <>{a}<bdi>{email}</bdi>{b}</>; };
 
 function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null; chatId: number; reload: () => Promise<void>; askWhy: (name: string) => void }) {
   const navigate = useNavigate();
@@ -99,7 +110,14 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
   const { acting, refresh } = useSession();
   const stateRef = useRef<HTMLDivElement>(null);
   const moveFocus = useRef(false);
-  const name = view ? directName(view.email, view.other.handle, copy.chat.deletedMember) : '';
+  const focusHead = useRef((useLocation().state as { focusHead?: true } | null)?.focusHead === true);
+  useEffect(() => {
+    if (!focusHead.current || !view) return;
+    focusHead.current = false;
+    document.querySelector<HTMLElement>('.pc-chat-header h1')?.focus();
+  }, [view]);
+  const noName = Boolean(view && nameless(view));
+  const name = view ? (nameless(view) ?? directName(view.email, view.other.handle, copy.chat.deletedMember)) : '';
   useTitle(name);
   const otherId = view?.other.id ?? null;
   const hubLine = __HUB__ ? useContext(HubHead)?.line?.(chatId) : undefined;
@@ -176,9 +194,9 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
   };
 
   const line =
-    state === 'waiting' ? (view?.email ? copy.direct.waitingEmail : fill(copy.direct.waiting, { name }))
+    state === 'waiting' ? (view?.email ? fill(copy.direct.waitingEmail, { email: name }) : fill(copy.direct.waiting, { name }))
     : state === 'incoming' ? (family ? fill(copy.family.incoming, { username: name }) : fill(copy.direct.incoming, { name }))
-    : state === 'declined' ? fill(view?.invite ? copy.direct.inviteRejected : copy.direct.requestRejected, { name })
+    : state === 'declined' ? (view && noName ? (view.invite || view.emailInvite ? copy.direct.inviteRejectedNoName : copy.direct.requestRejectedNoName) : fill(view?.invite ? copy.direct.inviteRejected : copy.direct.requestRejected, { name }))
     : state === 'blocked_by_me' ? fill(copy.direct.blocked, { name })
     : state === 'blocked_me' ? fill(copy.direct.blockedMe, { name })
     : state === 'open' ? copy.direct.empty
@@ -194,11 +212,11 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
           {view && <Avatar emoji={view.other.avatar} imageUrl={view.other.avatarUrl} size={40} status={status} card={family ? undefined : (view.other.handle ?? undefined)} person={family ? undefined : { id: view.other.id, chat: chatId }} />}
           {view && (view.other.shoutOut || view.other.shortIntro) ? (
             <div className="pc-title-col">
-              <h1>{view?.email ? <bdi>{name}</bdi> : name}</h1>
+              <h1 tabIndex={-1}>{view?.email ? <bdi>{name}</bdi> : name}</h1>
               <p className="pc-title-intro"><bdi>{view.other.shoutOut || view.other.shortIntro}</bdi></p>
             </div>
           ) : (
-            <h1>{view?.email ? <bdi>{name}</bdi> : name}</h1>
+            <h1 tabIndex={-1}>{view?.email ? <bdi>{name}</bdi> : name}</h1>
           )}
         </div>
         {__HUB__ ? (
@@ -236,7 +254,7 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
           </div>
         </section>
       ) : (
-        line && <p>{line}</p>
+        line && <p className={state === 'waiting' && view?.email ? 'pc-wait-email' : undefined}>{state === 'waiting' && view?.email ? waitParts(name) : line}</p>
       )}
       {state === 'declined' && declineLine(view?.reason, view?.note) && (
         <>
@@ -315,6 +333,7 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
         foot={state === 'open' || state === 'waiting' ? null : <div className="pc-composer">{stateBlock}</div>}
         noAttach={state === 'waiting' ? fill(copy.direct.requestNoAttach, { name }) : __HUB__ && (view as { room?: boolean }).room ? 'Files cannot go to a room.' : undefined}
         empty={hubEmpty}
+        declined={state === 'declined'}
         note={__HUB__ ? hubLine : state === 'waiting' ? <div className="pc-composer pc-dm-note">{stateBlock}</div> : undefined}
         sheets={sheets}
         name={name}

@@ -66,6 +66,7 @@ export interface Me {
   isStaff: boolean;
   email: string | null;
   familyAsks?: number;
+  age?: { lockedUntil: string | null; ask: 'waiting' | 'declined' | null };
   facebookEmail: string | null;
   hasPassword: boolean;
   interests: string[];
@@ -83,7 +84,7 @@ export interface InviteFound {
   ticket: string;
   contact?: true;
 }
-export type InviteLookup = InviteFound | { sent: true } | { pending: true } | { wait: { handle: string; days: number } };
+export type InviteLookup = InviteFound | { sent: true; chatId?: number } | { pending: true; chatId?: number } | { wait: { handle: string; days: number } };
 
 export type UserStatus = 'active' | 'inactive' | 'offline';
 
@@ -189,6 +190,7 @@ export interface FamilyRow {
   avatarUrl: string | null;
   email: string | null;
   notices?: string[];
+  ageAsk?: { to: AgeBand; from?: string; undated?: true };
 }
 
 export interface FamilyBlocked {
@@ -234,7 +236,10 @@ export interface ActingInfo {
   viewOnly: boolean;
 }
 
+export const TAG_ALL = 0;
+
 export interface MessageInfo {
+  tags?: { id: number; pos: number; len: number }[];
   byStaff?: true;
   id: number;
   userId: number | null;
@@ -270,6 +275,7 @@ export interface VoteInfo {
   myChoice: 'remove' | 'keep' | null;
   targetReplied: boolean;
   mine?: true;
+  canVote?: false;
   closed: boolean;
   outcome: 'removed' | 'kept' | null;
 }

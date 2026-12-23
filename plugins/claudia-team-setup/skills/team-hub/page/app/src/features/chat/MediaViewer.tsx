@@ -3,11 +3,13 @@ import type { MessageInfo } from '@app/shared';
 import { REACTIONS } from '@app/shared';
 import { BackIcon, CloseIcon, DownloadIcon, EyeOffIcon, FileIcon, MoreIcon, SmileIcon } from '../../components/icons';
 import { formatBytes } from '../../lib/formatBytes';
+import { still } from '../../lib/still';
 import { copy, fill } from '../../copy';
 import { nextOpen, shownUrl } from './bubbles';
 import { useBlocked } from './Decide';
 import { Covered } from './parts';
 import { useDownload, useItemLook, useMediaSrc, type Viewing } from './reveal';
+import { usePhotoSave } from './usePhotoSave';
 import { ViewerShell } from './sheets';
 import { VideoPlayer } from './VideoPlayer';
 
@@ -27,7 +29,6 @@ type Props = {
   onReport: (m: MessageInfo, child: boolean) => void;
 };
 
-const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const handleOf = (m: MessageInfo) => m.handle ?? copy.chat.deletedMember;
 const altOf = (m: MessageInfo) =>
   m.media?.alt || fill(m.media?.kind === 'video' || m.videoHidden ? copy.chat.videoFrom : copy.chat.photoFrom, { handle: handleOf(m) });
@@ -57,6 +58,7 @@ function Slides({ items, ids, id, ...props }: Props & { items: MessageInfo[]; id
   const many = items.length > 1;
   const view = (x: MessageInfo): Viewing => ({ teen: props.teen, mine: props.isMine(x), hold: props.hold });
   const download = useDownload(m, view(m), props.reader);
+  const photo = usePhotoSave();
   const close = () => props.setOpen(null);
   const slide = (i: number) => track.current?.children[i] as HTMLElement | undefined;
   const go = (i: number) => slide(i)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: still() ? 'instant' : 'smooth' });
@@ -109,7 +111,7 @@ function Slides({ items, ids, id, ...props }: Props & { items: MessageInfo[]; id
         {many && <span className="pc-car-count">{place(at)}</span>}
         <span className="pc-car-end">
           {download && (
-            <a className="pc-car-btn" href={download.href} download={download.name} aria-label={copy.chat.download}><DownloadIcon size={20} /></a>
+            <a className="pc-car-btn" href={download.href} download={download.name} aria-label={copy.chat.download} aria-busy={download.photo && photo.busy ? true : undefined} onClick={download.photo ? (e) => photo.save(e, download.href, download.name) : undefined}><DownloadIcon size={20} /></a>
           )}
           <button type="button" className="pc-car-btn" aria-label={copy.chat.close} onClick={close}><CloseIcon size={20} /></button>
         </span>

@@ -77,7 +77,9 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
   }, []);
 
   if (!me) return null;
-  const upgrade = () => void ensure({ title: copy.signIn.heading, accountOnly: true, direct: true, next: '/create' });
+  const upgrade = () => void ensure({ title: copy.signIn.heading, accountOnly: true, direct: true, next: '/create' }).then((m) => {
+    if (m) setTimeout(() => alive.current && document.activeElement === document.body && document.getElementById('g-name')?.focus(), 60);
+  });
   const audience = me.ageBand;
   const ready = fill(copy.create.readyName, { handle: me.handle });
 

@@ -13,4 +13,7 @@ export const declineLine = (reason?: DeclineReason, note?: string) => {
 
 export const directName = (email: string | null | undefined, handle: string | null | undefined, gone: string) => email || handle || gone;
 
+export const nameless = (d: { state: string; email?: string | null; other: { handle?: string | null }; invite?: boolean; emailInvite?: boolean }) =>
+  d.state === 'declined' && !d.email && !d.other.handle ? (d.invite || d.emailInvite ? copy.direct.inviteTitleNoName : copy.direct.requestTitleNoName) : null;
+
 export const acceptedKey = (payload: { invited?: unknown }) => (payload.invited ? 'inviteAccepted' : 'requestAccepted');

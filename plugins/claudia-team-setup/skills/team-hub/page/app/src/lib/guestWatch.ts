@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { api, ApiError } from './api';
 import { apiUrl } from './native.ts';
+import { PUBLIC_PAGE } from './publicPages.ts';
 
 
 const KEY = 'pc_tabs';
@@ -42,7 +43,7 @@ export function markLeaving() {
 }
 const onPurpose = (href: string) => {
   const path = new URL(href, location.href).pathname;
-  return path === '/about' || path.startsWith('/api/auth/oauth/');
+  return PUBLIC_PAGE.test(path) || path.startsWith('/api/auth/oauth/');
 };
 
 export function useGuestWatch(isGuest: boolean, onStayed: () => void, onDeleted: () => void) {

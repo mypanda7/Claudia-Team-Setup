@@ -34,10 +34,10 @@ export function useMediaSrc(media: { url: string; fullUrl?: string } | null | un
   return near ? viewerSrc(media, guarded, fullCheck) : media.url;
 }
 
-export function useDownload(m: MessageInfo | null, v: Viewing, reader = false, near = true): { href: string; name: string } | null {
+export function useDownload(m: MessageInfo | null, v: Viewing, reader = false, near = true): { href: string; name: string; photo: boolean } | null {
   const { look } = useItemLook(m, v);
   const src = useMediaSrc(m?.media, v.teen && !v.mine, near && look === 'ok');
   if (!m || !canDownload(m, look, reader)) return null;
   const href = shownUrl(src, v.hold);
-  return { href: m.media!.kind === 'video' ? `${href}${href.includes('?') ? '&' : '?'}download=1` : href, name: m.media!.name ?? '' };
+  return { href: m.media!.kind === 'video' ? `${href}${href.includes('?') ? '&' : '?'}download=1` : href, name: m.media!.name ?? '', photo: m.media!.kind === 'upload' };
 }

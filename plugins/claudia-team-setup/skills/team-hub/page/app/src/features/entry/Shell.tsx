@@ -1,17 +1,19 @@
 import { ShoutOutSheet } from './ShoutOut';
 import { InviteFriends } from '../chat/sheets';
-import { directName } from '../chat/inviteText';
+import { directName, nameless } from '../chat/inviteText';
+import { PUBLIC_PAGE } from '../../lib/publicPages.ts';
 import { still } from '../../lib/still';
 import { createContext, Fragment, useContext, useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { DirectSummary, GroupSummary } from '@app/shared';
 import { Avatar, RetryButton, RoomMark, Sheet, toast } from '../../components/ui';
-import { api, APP_BASE } from '../../lib/api';
+import { api, ApiError, APP_BASE } from '../../lib/api';
 import { useSession } from '../../lib/sessionContext';
 import { markLeaving } from '../../lib/guestWatch';
 import { dropPage } from '../../lib/pageHistory';
 import { useSaveMode } from '../../lib/saveMode';
 import { currentLook } from '../../lib/theme';
+import { forgetDevice } from '../../lib/forgetDevice';
 import { chime, directStep, setSounds, soundsOn } from '../../lib/sound';
 import { shows, usePopups } from '../../lib/popups';
 import { copy, fill } from '../../copy';
@@ -20,12 +22,13 @@ import { useAiNotices } from '../ai/notices';
 import { UpdateBanner } from './UpdateBanner';
 import { bounceSet } from './bounces';
 import { useActivityFeed, usePolls, useRoomBounce, useUnreadRooms } from './roomActivity';
-import { newestUnread, sideList, type Group, type Team, type Teams, type RoomsState, badge, unreadTotal } from './sideList';
+import { capRows, newestUnread, sideList, type Group, type Team, type Teams, type RoomsState, badge, unreadTotal } from './sideList';
 import { saveFolds, useFolds } from './railFolds';
 import { ActingBanner } from './ActingBanner';
 import { apiUrl } from '../../lib/native.ts';
 import { startProvider } from '../../lib/oauthApp.ts';
-import { DOORS, takeHeld } from '../direct/emailInvite.ts';
+import { DOORS, afterAccept, takeHeld } from '../direct/emailInvite.ts';
+import { SideAd } from '../ads/AdPlaces';
 import './header.css';
 
 export function panelShut(key: string) {
@@ -102,7 +105,13 @@ export function AppHeader({ currentId, room, search, page, leave, onSignIn, menu
       <div className="wrap">
         {home}
         { }
-        {__HUB__ ? hub?.nav : locked ? <span className="pc-top-about" aria-disabled="true">{copy.app.about}</span> : <a className="pc-top-about" href={apiUrl('/about')}>{copy.app.about}</a>}
+        { }
+        {__HUB__ ? hub?.nav : (
+          <span className="pc-top-links">
+            {locked ? <span className="pc-top-about" aria-disabled="true">{copy.app.about}</span> : <a className="pc-top-about" href={apiUrl('/about')}>{copy.app.about}</a>}
+            {(page === 'static' || !me) && (locked ? <span className="pc-top-about pc-top-guides" aria-disabled="true">{copy.app.guides}</span> : <a className="pc-top-about pc-top-guides" href={apiUrl('/guides')}>{copy.app.guides}</a>)}
+          </span>
+        )}
         { }
         {!__HUB__ && page && me && <span className="btn ghost small pc-signin-room" aria-hidden="true">{copy.list.signIn}</span>}
         {__HUB__ ? hub?.pill : me ? (
@@ -342,9 +351,10 @@ export function LeftBar({ currentId, search, asked, anyWidth, bare, loads, onOpe
 }
 
 function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () => void; locked: boolean }) {
-  const { me, logout, chooseAccount } = useSession();
+  const { me, acting, logout, chooseAccount } = useSession();
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [shouting, setShouting] = useState(false);
   const [inviting, setInviting] = useState(false);
   const loc = useLocation();
@@ -373,7 +383,14 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
     chip.current?.focus();
     setOpen(false);
     if (me.isGuest) return setConfirm(true);
-    logout().then(() => (leave ? leave() : page !== 'static' && (navigate('/'), chooseAccount())), () => toast(copy.errors.generic));
+    if (!__HUB__ && !acting) return setAsking(true);
+    signOut(false);
+  };
+  const signOut = (forget: boolean) => {
+    logout(forget).then(() => {
+      if (forget) (forgetDevice(), toast(copy.header.forgotten));
+      return leave ? leave() : page !== 'static' && (navigate('/'), chooseAccount());
+    }, () => toast(copy.errors.generic));
   };
   const dark = (currentLook() ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
   const link = (to: string, icon: 'admin' | 'profile' | 'family', label: string, extra?: ReactNode) => (
@@ -423,6 +440,15 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
         <button type="button" onClick={logOut}><MenuIcon name="leave" />{copy.header.logOut}</button>
       </div>
       <GuestSignOut open={confirm} onClose={() => setConfirm(false)} />
+      {!__HUB__ && (
+        <Sheet open={asking} onClose={() => setAsking(false)} title={copy.header.logOutTitle}>
+          <p>{copy.header.logOutBody}</p>
+          <button type="button" className="btn block" autoFocus onClick={() => (setAsking(false), signOut(false))}>{copy.header.logOut}</button>
+          <button type="button" className="btn ghost block" onClick={() => (setAsking(false), signOut(true))}>{copy.header.logOutForget}</button>
+          <button type="button" className="btn ghost block" onClick={() => setAsking(false)}>{copy.header.logOutCancel}</button>
+          <p className="note">{copy.header.logOutNote}</p>
+        </Sheet>
+      )}
       {shouting && <ShoutOutSheet onClose={() => setShouting(false)} />}
       {inviting && <InviteFriends onClose={() => setInviting(false)} />}
     </div>
@@ -479,7 +505,7 @@ function NoticeBar() {
     api.get<typeof items>('/api/notices').then((now) => setItems((had) => had.filter((i) => (i.kind !== 'room_vote' && i.kind !== 'direct_request') || now.some((n) => n.id === i.id))), () => undefined);
   }, [polls]);
   const { pathname } = useLocation();
-  const here = items.filter((i) => (i.kind === 'room_vote' && pathname === `/g/${i.payload.groupId}`) || (i.kind === 'direct_request' && pathname === `/dm/${i.payload.chatId}`));
+  const here = items.filter((i) => ((i.kind === 'room_vote' || i.kind === 'mention' || i.kind === 'mention_all') && pathname === `/g/${i.payload.groupId}`) || (i.kind === 'direct_request' && pathname === `/dm/${i.payload.chatId}`));
   const hereIds = here.map((i) => i.id).join();
   useEffect(() => {
     if (!hereIds) return;
@@ -514,6 +540,8 @@ function NoticeBar() {
           <Link className="pc-notice-hit" to={`/g/${first.payload.groupId}`} onClick={() => void read()}>
             {copy.notices.room_vote.split('[room]').flatMap((part, n) => (n ? [<strong key={n}>{first.payload.room}</strong>, part] : [part]))}
           </Link>
+        ) : first.kind === 'mention' || first.kind === 'mention_all' ? (
+          <Link className="pc-notice-hit" to={`/g/${first.payload.groupId}`} state={{ jump: Number(first.payload.messageId) }} onClick={() => void read()}>{text}</Link>
         ) : (
           <span>{text}</span>
         )}
@@ -664,7 +692,7 @@ export function useDirect(): DirectSummary[] {
 }
 
 function directWords(d: DirectSummary) {
-  const name = directName(d.email, d.other.handle, copy.chat.deletedMember);
+  const name = nameless(d) ?? directName(d.email, d.other.handle, copy.chat.deletedMember);
   const number = d.unread ? d.count : undefined;
   return { name, number, news: !d.unread ? null : d.state === 'incoming' ? fill(copy.direct.incoming, { name }) : newWords(number) };
 }
@@ -694,7 +722,7 @@ function DirectRow({ d }: { d: DirectSummary }) {
   const { name, news, number } = directWords(d);
   return (
     <Link className="pc-mine-row" to={`/dm/${d.id}`} aria-current={loc.pathname === `/dm/${d.id}` ? 'page' : undefined}>
-      <span className={bounce(dmBounce.has(d.id))}><Avatar emoji={d.other.avatar} imageUrl={d.other.avatarUrl} size={SIDE_PIC} status={d.other.status} card={d.family ? undefined : name} person={d.family ? undefined : { id: d.other.id, chat: d.id }} />{d.anon && <AnonMark />}</span> <span className="pc-mine-name">{d.email ? <><bdi>{name}</bdi>{d.state === 'waiting' && <span className="note">{copy.direct.waitingEmail}</span>}</> : name}</span>
+      <span className={bounce(dmBounce.has(d.id))}><Avatar emoji={d.other.avatar} imageUrl={d.other.avatarUrl} size={SIDE_PIC} status={d.other.status} card={d.family ? undefined : name} person={d.family ? undefined : { id: d.other.id, chat: d.id }} />{d.anon && <AnonMark />}</span> <span className="pc-mine-name">{d.email ? <><bdi>{name}</bdi>{d.state === 'waiting' && <span className="note">{copy.direct.waitingEmailShort}</span>}</> : name}</span>
       {d.anon && <span className="visually-hidden">{copy.anon.switch}</span>}
       {news && <NewDot words={news} n={number} />}
     </Link>
@@ -775,7 +803,8 @@ export function Rail({ currentId, drawer, bare, onPick, onShut, search, inputRef
       <input id={searchId} ref={inputRef} type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={label} value={q} onChange={(e) => (search ? search.setQ : setOwnQ)(e.target.value)} />
     </div>
   );
-  const rows = me ? sideList(mine, unreadAt, chats, (g) => matches(g.name, q), searching ? {} : folds, teams) : [];
+  const [more, setMore] = useState<{ rooms?: boolean; contacts?: boolean }>({});
+  const rows = me ? capRows(sideList(mine, unreadAt, chats, (g) => matches(g.name, q), searching ? {} : folds, teams), more, (x) => ('room' in x ? x.room.id === currentId : loc.pathname === `/dm/${x.chat.id}`), searching || Boolean(teams)) : [];
   if (shut) return (
     <div ref={column} className="pc-rail-col">
       <LeftBar currentId={currentId} search={search} bare={bare} onOpen={(toSearch) => shutRail(false, toSearch ? 'input[type=search]' : undefined)} />
@@ -802,6 +831,7 @@ export function Rail({ currentId, drawer, bare, onPick, onShut, search, inputRef
       {bare ? null : me ? (
         rows.map((x) =>
           'head' in x ? <FoldHead key={x.head} words={groupWords(x.head, teams)} open={x.open} dot={x.head === 'unread' && !x.open} n={msgs} acts={acts} unread={x.head === 'unread'} onClick={() => toggle(x.head, x.open)} />
+          : 'more' in x ? <button key={`more-${x.more}`} type="button" className="btn ghost pc-rail-more" aria-expanded={x.expanded} onClick={() => setMore((m) => ({ ...m, [x.more]: !x.expanded }))}>{x.expanded ? copy.list.rail.showLess : fill(copy.list.rail.showAll, { n: x.total })}</button>
           : 'state' in x ? (__HUB__ ? null : <RoomsNote key="note" state={x.state} retry={retry} />)
           : 'chat' in x ? <DirectRow key={`d${x.chat.id}`} d={x.chat} />
           : (
@@ -821,8 +851,10 @@ export function Rail({ currentId, drawer, bare, onPick, onShut, search, inputRef
       )}
       {drawer && Array.isArray(mine) && <span className="visually-hidden" role="status">{mine.find((g) => g.id === currentId)?.name}</span>}
       {drawer && !__HUB__ && <a href={apiUrl('/about')}>{copy.app.about}</a>}
+      {drawer && !__HUB__ && (!me || PUBLIC_PAGE.test(loc.pathname) || loc.pathname.endsWith('.html')) && <a href={apiUrl('/guides')}>{copy.app.guides}</a>}
       {!bare && !__HUB__ && <Link to="/create" state={{ background: loc }} className="btn small">{copy.list.rail.create}</Link>}
       </RailList>
+      {__ADS__ && !bare && <SideAd />}
       </>
     </nav>
   );
@@ -837,7 +869,15 @@ export function useHeldEmailInvite() {
     if (loading || !me || me.isGuest || acting) return;
     const token = takeHeld(localStorage);
     if (!token) return;
-    api.post<{ sender: { handle: string } }>(DOORS.card, { token }).then((r) => setAsk({ token, name: r.sender.handle }), () => undefined);
+    api.post<{ sender: { handle: string }; room?: unknown }>(DOORS.card, { token }).then(async (r) => {
+      if (!r.room) return setAsk({ token, name: r.sender.handle });
+      try {
+        navigate(afterAccept(await api.post<{ code?: string; groupId?: number }>(DOORS.accept, { token })));
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) navigate('/e');
+        else toast(copy.errors.generic);
+      }
+    }, () => undefined);
   }, [loading, me?.id, me?.isGuest, acting]);
   const accept = async () => {
     if (!ask) return;

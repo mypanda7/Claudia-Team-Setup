@@ -28,6 +28,9 @@ export function groupUploads<T extends { sendId?: string }>(list: readonly T[]):
   return out;
 }
 
+export const uploadSlots = (groupTimes: readonly number[], ats: readonly (number | undefined)[]): number[] =>
+  ats.map((at) => (at == null ? -1 : groupTimes.findIndex((t) => t > at)));
+
 export const isPulled = (m: MessageInfo) => m.id > 0 && !m.deleted && !m.body && !m.media && !m.mediaHidden && !m.preview;
 
 export const SWIPE_REPLY = 56;

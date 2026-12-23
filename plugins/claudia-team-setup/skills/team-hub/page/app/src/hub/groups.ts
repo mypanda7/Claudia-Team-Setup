@@ -6,6 +6,7 @@ export const stageName = (s: Stage) => STAGES.find(([id]) => id === s)![1];
 
 export interface Group {
   id: string; platform: string; name: string; url: string; members: string; stage: Stage; by: 'you' | 'community-manager'; added: string;
+  working?: boolean;
   notes: { at: string; who: string; text: string }[];
   ask?: { id: string; why: string; rejected: boolean; questions: { q: string; optional: boolean }[]; answers: string[] };
 }
@@ -36,3 +37,5 @@ export const platformName = (doc: Pick<GroupDoc, 'platforms'> | undefined, id: s
 export const matches = (g: Group, find: string, platforms?: [string, string][]) =>
   [platformName({ platforms: platforms ?? [] }, g.platform), g.name, g.url, g.members, byedName(g), g.ask?.why ?? '', ...g.notes.map((n) => n.text)].join(' ').toLowerCase().includes(find);
 export const byNewest = (a: Group, b: Group) => b.added.localeCompare(a.added);
+
+export const flagOfGroup = (g: Group) => (g.stage === 'attention' ? { kind: 'you', label: 'Needs your answers' } : g.stage === 'waiting' ? { kind: 'wait', label: 'Waiting for approval' } : undefined);

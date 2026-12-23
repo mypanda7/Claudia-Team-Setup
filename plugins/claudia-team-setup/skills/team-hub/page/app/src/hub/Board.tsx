@@ -4,7 +4,9 @@ import { ExpandIcon, GearIcon } from '../components/icons';
 import { archivedOf, loadKeep } from './archive';
 import { found, numberOf } from './find';
 import { Chip, RetryButton, toast } from '../components/ui';
-import { ApiError, initials } from './api';
+import { ApiError, contacts, initials } from './api';
+import { chats, isOpen as isAsking } from './chat';
+import { pushable, withHold } from './hold';
 import { showCard } from './CardPanel';
 import { Clear, clearRows } from './Clear';
 import { Filter, type Options } from './Filter';
@@ -29,11 +31,13 @@ const FILTERS: Tag[] = ['held', 'security', 'legal', 'fixes'];
 
 export interface Comment { at: string; me: boolean; who: string; text: string; i: number; reply_to?: Target | null }
 export interface Target { name: string; how: 'last' | 'default' | 'reply'; running: boolean | null }
-export interface Row { subtasks?: { name: string; done: boolean }[]; line: number; n: string | null; piece: string; stage: string; next: string | null; col: Col; tags: Tag[]; doneAt?: string; group?: string | null; move: boolean; assigned?: string[]; working?: string[]; updates?: { at: string; who: string; text: string; i?: number }[]; comments?: Comment[]; target?: Target | null; waiting?: { who: string; what: string } | null; asking?: { name: string; chat: number | null; line: string } | null }
+export interface Row { subtasks?: { name: string; done: boolean }[]; line: number; n: string | null; piece: string; stage: string; next: string | null; col: Col; tags: Tag[]; doneAt?: string; group?: string | null; move: boolean; assigned?: string[]; working?: string[]; updates?: { at: string; who: string; text: string; i?: number }[]; comments?: Comment[]; target?: Target | null; waiting?: { who: string; what: string } | null; outside?: string; heldForPush?: boolean; asking?: { name: string; chat: number | null; line: string } | null }
 interface Doc { state: 'ok' | 'none' | 'unreadable'; rev?: string; rows: Row[] }
 interface Held { id: string; row: Row; rev: string }
 
 const OUT_OF_DATE = "Can't reach Claudia. The board is out of date.";
+
+const norm = (d: Doc): Doc => (d.rows ? { ...d, rows: d.rows.map(withHold) } : d);
 
 let last: Doc | undefined;
 
@@ -42,7 +46,7 @@ const moved = new Set<(doc: Doc) => void>();
 export async function reloadBoard() {
   try {
     const got = await hubGet<Doc>('/api/board');
-    if (got.state === 'ok') (last = got, moved.forEach((f) => f(got)));
+    if (got.state === 'ok') (last = norm(got), moved.forEach((f) => f(last!)));
   } catch {
   }
 }
@@ -69,7 +73,7 @@ export function useBoard() {
       if (before !== moves.current) return;
       if (got.state !== 'unreadable') {
         const focused = (document.activeElement as HTMLElement | null)?.dataset.card;
-        setDoc((last = got));
+        setDoc((last = norm(got)));
         if (focused) requestAnimationFrame(() => document.activeElement === document.body && document.querySelector<HTMLElement>(`[data-card="${CSS.escape(focused)}"]`)?.focus());
       }
       setDown(got.state === 'unreadable' ? OUT_OF_DATE : '');
@@ -101,7 +105,7 @@ export function useBoard() {
       const got = await hubPost('/api/board', { op: 'move', rev, line: row.line, n: row.n, to });
       status = got.status;
       const next = got.body as Doc;
-      if (status === 200 && next.state === 'ok') (last = next, moved.forEach((f) => f(next)));
+      if (status === 200 && next.state === 'ok') (last = norm(next), moved.forEach((f) => f(last!)));
     } catch (e) {
       if (e instanceof ApiError && e.status === 403) status = 403;
     }
@@ -154,10 +158,10 @@ export function flagOf(r: Row) {
   if (r.tags.includes('held')) return { kind: 'hold', label: 'On hold' };
   return r.waiting ? { kind: 'wait', label: 'Waiting' } : undefined;
 }
-export function FlagPill({ row }: { row: Row }) {
-  const flag = flagOf(row);
+export function FlagTag({ flag }: { flag?: { kind: string; label: string } }) {
   return flag ? <span className="pc-flag" data-flag={flag.kind}>{flag.label}</span> : null;
 }
+export const FlagPill = ({ row }: { row: Row }) => <FlagTag flag={flagOf(row)} />;
 export function Asking({ row, go }: { row: Row; go: () => void }) {
   const ask = row.col === 'done' ? null : row.asking;
   if (!ask) return null;
@@ -183,7 +187,7 @@ export function Who({ row, all }: { row: Row; all?: boolean }) {
   );
 }
 
-const Working = () => <span className="pc-working"><i className="pc-working-dot" aria-hidden="true" />Working</span>;
+export const Working = () => <span className="pc-working"><i className="pc-working-dot" aria-hidden="true" />Working</span>;
 export const pill = (t: Tag) => <span key={t} className={t === 'held' ? 'pill pc-wait-pill' : 'pill'}>{TAGS[t]}</span>;
 
 export function withIds(rows: Row[]) {
@@ -198,7 +202,8 @@ export function withIds(rows: Row[]) {
 
 export const boardRow = (id: string) => (last ? withIds(last.rows).find((c) => c.id === id)?.row : undefined);
 
-function Card({ row, id, show, drag, group, onGroup, quiet }: {
+function Card({ row, id, show, drag, group, onGroup, quiet, since }: {
+  since?: string;
   quiet?: boolean;
   row: Row; id: string; show: (id: string) => void;
   group?: string; onGroup: (name: string) => void;
@@ -224,11 +229,71 @@ function Card({ row, id, show, drag, group, onGroup, quiet }: {
         <FlagPill row={row} />
         <span className="pc-board-piece">{row.piece}</span>
         <Who row={row} />
-        {row.col !== 'done' && (row.asking || row.waiting) && <span className="note pc-board-one">{row.asking ? `Asking: ${row.asking.name}` : `Waiting for: ${row.waiting!.who}`}</span>}
+        {row.col !== 'done' && (row.asking || row.waiting || row.outside) && <span className="note pc-board-one">{row.asking ? `Asking: ${row.asking.name}` : row.waiting ? `Waiting for: ${row.waiting.who}` : `Outside: ${row.outside}`}</span>}
+        {row.col !== 'done' && (row.asking?.line || row.waiting?.what) && <span className="note pc-board-one">{row.asking ? row.asking.line : row.waiting!.what}</span>}
         {next && <span className="note pc-board-one">Next: {next}</span>}
       </button>
+      {since !== undefined && <span className="note pc-board-one">{since ? `Waiting since ${since}` : 'Waiting since: not dated'}</span>}
+      {since !== undefined && <Asking row={row} go={() => undefined} />}
       {row.group && <button type="button" className="pill pc-group-chip" aria-pressed={group === row.group} onClick={() => onGroup(row.group!)}>{row.group}</button>}
     </li>
+  );
+}
+
+const NEEDS_KEY = 'hub-needs-open';
+interface Ask { name: string; chat: number; line: string; at: string }
+async function openAsks(): Promise<Ask[]> {
+  const [all, chat] = await Promise.all([contacts(), chats()]);
+  return all.flatMap((c) => {
+    if (c.room) return [];
+    const conv = chat.convs[c.key] ?? [];
+    return conv.filter((m) => isAsking(m, conv)).map((m) => ({ name: c.other.handle ?? 'A session', chat: c.id, line: m.text.trim().split('\n')[0]!, at: m.at }));
+  });
+}
+
+function NeedsYou({ rows, asks, show }: { rows: ReturnType<typeof withIds>; asks: Ask[]; show: (id: string) => void }) {
+  const mine = rows.filter((c) => flagOf(c.row)?.kind === 'you').sort((a, b) => (num(a.row) < 0 ? 1e9 : num(a.row)) - (num(b.row) < 0 ? 1e9 : num(b.row)));
+  const tied = new Set(rows.flatMap((c) => (c.row.asking?.chat != null ? [c.row.asking.chat] : [])));
+  const loose = asks.filter((a) => !tied.has(a.chat)).sort((a, b) => a.at.localeCompare(b.at));
+  const count = mine.length + loose.length;
+  const [pref, setPref] = useState(() => {
+    try {
+      return localStorage.getItem(NEEDS_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const open = pref == null ? count > 0 : pref === '1';
+  const flip = () => {
+    const next = open ? '0' : '1';
+    setPref(next);
+    try {
+      localStorage.setItem(NEEDS_KEY, next);
+    } catch {
+    }
+  };
+  return (
+    <section className="card pc-needs" aria-label="Needs you">
+      <h2 className="pc-fold">
+        <button type="button" aria-expanded={open} onClick={flip}>
+          <span>Needs you <span className="pill">{count}</span></span>
+          <span className="pc-fold-chevron" aria-hidden="true"><ExpandIcon size={16} stroke={3} /></span>
+        </button>
+      </h2>
+      {open && (count === 0 ? <p className="note">Nothing is waiting for you.</p> : (
+        <ul>
+          {mine.map((c) => <Card key={c.id} {...c} show={show} onGroup={() => undefined} since={(c.row.updates?.[0]?.at ?? '').slice(0, 10)} />)}
+          {loose.map((a) => (
+            <li key={`${a.chat}-${a.at}`} className="card pc-board-card" data-flag="you">
+              <FlagTag flag={{ kind: 'you', label: 'Waiting for you' }} />
+              <span className="pc-board-piece">{a.name} is asking you</span>
+              <span className="note pc-flag-line">{a.line}</span>
+              <Link className="btn small pc-flag-answer" to={`/dm/${a.chat}`}>{`Answer in ${a.name}'s chat`}</Link>
+            </li>
+          ))}
+        </ul>
+      ))}
+    </section>
   );
 }
 
@@ -264,6 +329,11 @@ export function Board() {
   const toggleGroup = (g: string) => setRules([...rules.filter((r) => r.field !== 'group'), ...(group === g ? [] : [{ field: 'group' as const, value: g }])]);
   const [showOld, setShowOld] = useState(false);
   const [q, setQ] = useKept('q', '');
+  const [asks, setAsks] = useState<Ask[]>([]);
+  const board = doc;
+  useEffect(() => {
+    if (board) void openAsks().then(setAsks, () => undefined);
+  }, [board]);
 
   const banner = down && (
     <div className="pc-banner row spread wrap-row" role="alert">
@@ -319,6 +389,7 @@ export function Board() {
           {unfinished.length === 0 ? <p>No open tasks. Nice.</p> : (
             <p className="note">{`${unfinished.length} open, ${heldCount} held. From your project's task board. Moving a card only updates the board. No session is told.`}</p>
           )}
+          <NeedsYou rows={cards} asks={asks} show={showCard} />
           <div className="pc-board-bar">
             <Chip pressed={!filter && !countRules(rules)} onToggle={() => (setFilter(undefined), setRules([]))}>{`All ${unfinished.length} open`}</Chip>
             {FILTERS.map((t) => (
@@ -367,7 +438,7 @@ export function Board() {
                   )}
                   { }
                   {id === 'ready' && doc.rev && !isRestarted() && (
-                    <Push wide={wide} rev={doc.rev} cards={all.flatMap(({ row }) => (row.n && !row.tags.includes('held') ? [{ n: row.n, piece: row.piece }] : []))} />
+                    <Push wide={wide} rev={doc.rev} cards={all.flatMap(({ row }) => (row.n && pushable(row) ? [{ n: row.n, piece: row.piece }] : []))} />
                   )}
                   { }
                   {id === 'done' && doc.rev && !isRestarted() && <Clear count={clearRows(doc.rows)} rev={doc.rev} wide={wide} />}

@@ -384,7 +384,7 @@ export function RetryButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-let toastListener: ((t: { text: string; action?: { label: string; run: () => void } }) => void) | null = null;
+let toastListener: ((t: { text: string; action?: { label: string; run: () => void }; middle?: boolean }) => void) | null = null;
 export function PasswordField({ id, label, value, onChange, isNew, error, hint, pin }: { id: string; label: string; value: string; onChange: (v: string) => void; isNew: boolean; error: string | null; hint?: string; pin?: number }) {
   const [show, setShow] = useState(false);
   return (
@@ -399,17 +399,18 @@ export function PasswordField({ id, label, value, onChange, isNew, error, hint, 
   );
 }
 
-export function toast(text: string, action?: { label: string; run: () => void }) {
-  toastListener?.({ text, action });
+export function toast(text: string, action?: { label: string; run: () => void }, middle?: boolean) {
+  toastListener?.({ text, action, middle });
 }
 
 export function ToastHost() {
-  const [t, setT] = useState<{ id: number; text: string; action?: { label: string; run: () => void } } | null>(null);
+  const [t, setT] = useState<{ id: number; text: string; action?: { label: string; run: () => void }; middle?: boolean } | null>(null);
   const [leaving, setLeaving] = useState(false);
   const count = useRef(0);
+  const [host, setHost] = useState<Element | null>(null);
   const leave = () => (still() ? setT(null) : setLeaving(true));
   useEffect(() => {
-    toastListener = (next) => (setLeaving(false), setT({ ...next, id: ++count.current }));
+    toastListener = (next) => (setHost(document.querySelector('dialog:modal')), setLeaving(false), setT({ ...next, id: ++count.current }));
     return () => {
       toastListener = null;
     };
@@ -419,8 +420,8 @@ export function ToastHost() {
     const h = setTimeout(leaving ? () => setT(null) : leave, leaving ? 160 : 4000);
     return () => clearTimeout(h);
   }, [t, leaving]);
-  return (
-    <div className="pc-toast-region" role="status" aria-live="polite">
+  const region = (
+    <div className={t?.middle ? 'pc-toast-region pc-toast-middle' : 'pc-toast-region'} role="status" aria-live="polite">
       {t && (
         <div key={t.id} className={['pc-toast', leaving && 'pc-leaving', t.action && 'pc-undo'].filter(Boolean).join(' ')}>
           <span>{t.text}</span>
@@ -444,6 +445,7 @@ export function ToastHost() {
       )}
     </div>
   );
+  return host?.isConnected ? createPortal(region, host) : region;
 }
 
 export async function toAvatarJpeg(file: File): Promise<Blob & { full?: Blob }> {

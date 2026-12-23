@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatEvent, GroupDetail, JoinRequestInfo, MessageInfo, RoomEditInfo, SyncResponse, UserStatus, VoteInfo } from '@app/shared';
 import { withLine } from '@app/shared';
 import { acceptedKey } from './inviteText';
+import { reconcilePlan } from './reconcile';
 import { api, ApiError, uuid } from '../../lib/api';
 import { useSession } from '../../lib/sessionContext';
 import { chime, othersActivity } from '../../lib/sound';
@@ -36,6 +37,8 @@ export function mergeItems(prev: Item[], msgs: MessageInfo[], hasOlder: boolean)
   return gone.size ? next.map((x) => (x.kind === 'message' && x.m.replyTo && gone.has(x.m.replyTo.id) ? { ...x, m: quoteDeleted(x.m) } : x)) : next;
 }
 
+const msgIds = (list: Item[]) => list.flatMap((x) => (x.kind === 'message' && x.m.id > 0 ? [x.m.id] : []));
+
 const POLL_MS = 2500;
 const HIDDEN_POLL_MS = 10000;
 
@@ -45,6 +48,8 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   const shownAnon = useRef<boolean | null>(null);
   shownAnon.current = detail ? Boolean(detail.anon) : null;
   const [items, setItems] = useState<Item[]>([]);
+  const itemsRef = useRef<Item[]>([]);
+  itemsRef.current = items;
   const [ready, setReady] = useState(false);
   const [roomRev, setRoomRev] = useState(0);
   const [synced, setSynced] = useState(false);
@@ -97,6 +102,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
         const p = e.payload as { key: string; vars?: Record<string, string> };
         sys.push({ at: e.createdAt, line: { kind: 'system', id: `e${e.id}`, key: p.key, vars: p.vars ?? {}, ...(e.from === 'muted' ? { quiet: true } : {}) } });
       }
+      if (e.type === 'age_changed') sys.push({ at: e.createdAt, line: { kind: 'system', id: `e${e.id}`, key: direct ? 'ageChangedChat' : 'ageChangedRoom', vars: { handle: String((e.payload as { handle?: string }).handle ?? '') } } });
       if (e.type === 'accepted') sys.push({ at: e.createdAt, line: { kind: 'system', id: `e${e.id}`, key: acceptedKey(e.payload as { invited?: unknown }), vars: { handle: String((e.payload as { handle?: string }).handle ?? '') } } });
       if ((e.payload as { decided?: string } | null)?.decided === 'staff') sys.push({ at: e.createdAt, line: { kind: 'system', id: `d${e.id}`, key: 'decidedByStaff', vars: {} } });
       if (e.type === 'vote_closed') setLastVoteResult(e.payload as { outcome: string; targetUserId: number });
@@ -104,7 +110,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     }
     const sentAt = (x: Item) => (x.kind === 'message' && x.m.id > 0 ? x.m.createdAt : undefined);
     if (sys.length) setItems((prev) => sys.reduce((list, s) => withLine(list, s.line, s.at, sentAt), prev));
-  }, []);
+  }, [direct]);
 
   const loadDetail = useCallback(async () => {
     if (direct) return direct();
@@ -117,6 +123,30 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     }
   }, [groupId, direct, sameVisit]);
 
+  const reloadHistory = useCallback(async () => {
+    try {
+      const h = await api.get<{ messages: MessageInfo[]; cursor: number; more?: boolean }>(`/api/groups/${groupId}/history`);
+      setItems(h.messages.map((m) => ({ kind: 'message', m })));
+      setHasOlder(h.more ?? h.messages.length === 50);
+      cursor.current = h.cursor;
+    } catch {
+    }
+  }, [groupId, setHasOlder]);
+
+  const latestRoom = useCallback(async () => {
+    const open = sameVisit();
+    const noted = new Set(msgIds(itemsRef.current));
+    try {
+      const h = await api.get<{ messages: MessageInfo[]; cursor: number; more?: boolean }>(`/api/groups/${groupId}/history`);
+      if (!open()) return;
+      const plan = reconcilePlan(msgIds(itemsRef.current), noted, h.messages);
+      if (plan.reload) return void reloadHistory();
+      const drop = new Set(plan.drop), put = h.messages.filter((m) => plan.put.includes(m.id));
+      if (drop.size || put.length) setItems((prev) => mergeItems(prev.filter((x) => !(x.kind === 'message' && drop.has(x.m.id))), put, false));
+    } catch {
+    }
+  }, [groupId, reloadHistory, sameVisit]);
+
   const typedAt = useRef(0);
   const [typing, setTyping] = useState(false);
   const noteTyping = useCallback(() => {
@@ -127,6 +157,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   const stopTyping = useCallback(() => { typedAt.current = 0; }, []);
   const syncRef = useRef<(() => Promise<void>) | null>(null);
   const asking = useRef(false);
+  const goneAsked = useRef(false);
   const sync = useCallback(async () => {
     const open = sameVisit();
     if (!open()) return;
@@ -135,6 +166,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
       const r = await api.get<SyncResponse>(`/api/groups/${groupId}/sync${qs && `?${qs}`}`);
       if (!open()) return;
       setOffline(false);
+      goneAsked.current = false;
       setMyState(r.myState);
       if (r.deletedByVote) setDeletedByVote(true);
       setMyRequest(r.myRequest);
@@ -159,7 +191,9 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
       mergeMessages(r.messages);
       applyEvents(r.events);
       const switched = !direct && shownAnon.current != null && Boolean(r.anon) !== shownAnon.current;
-      if (switched || r.events.some((e) => e.type === 'room')) (setRoomRev((n) => n + 1), void loadDetail());
+      const roomEvent = r.events.some((e) => e.type === 'room');
+      if (switched || roomEvent) (setRoomRev((n) => n + 1), void loadDetail());
+      if (roomEvent && !direct) void latestRoom();
       setVote(r.vote);
       setEdit(r.edit);
       setBackground(r.background ?? null);
@@ -178,19 +212,10 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
       else if (e instanceof ApiError && e.status === 404) {
         setMyState('not_member');
         if (asking.current) (asking.current = false, setMyRequest(null), void loadDetail());
+        else if (direct && !goneAsked.current) (goneAsked.current = true, void loadDetail());
       }
     }
-  }, [groupId, direct, mergeMessages, applyEvents, refresh, loadDetail, sameVisit]);
-
-  const reloadHistory = useCallback(async () => {
-    try {
-      const h = await api.get<{ messages: MessageInfo[]; cursor: number; more?: boolean }>(`/api/groups/${groupId}/history`);
-      setItems(h.messages.map((m) => ({ kind: 'message', m })));
-      setHasOlder(h.more ?? h.messages.length === 50);
-      cursor.current = h.cursor;
-    } catch {
-    }
-  }, [groupId, setHasOlder]);
+  }, [groupId, direct, mergeMessages, applyEvents, refresh, loadDetail, latestRoom, sameVisit]);
 
   useEffect(() => {
     if (!meId) return;

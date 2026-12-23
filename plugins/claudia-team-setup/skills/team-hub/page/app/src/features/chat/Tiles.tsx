@@ -4,6 +4,7 @@ import { EyeOffIcon, FileIcon } from '../../components/icons';
 import { formatBytes } from '../../lib/formatBytes';
 import { copy, fill } from '../../copy';
 import { canReply, shownUrl } from './bubbles';
+import { time } from './parts';
 import { useItemLook } from './reveal';
 import { phoneWeb, useSwipeReply } from './swipeReply';
 
@@ -53,7 +54,7 @@ function Tile({ m, ids, rest, mine, teen, hold, onMenu, onReply, onOpen }: Omit<
       type="button"
       className={`pc-media pc-tile${covered ? ' pc-media-hidden' : file ? ' pc-tile-file' : ''}`}
       id={`m${m.id}`}
-      title={new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+      title={time(m.createdAt)}
       aria-label={[covered ?? (file ? media.name : alt), rest.length ? fill(copy.chat.moreTiles, { n: rest.length }) : null].filter(Boolean).join(', ')}
       onClick={() => onOpen(ids, m.id)}
       onPointerDown={(e) => {

@@ -1,11 +1,13 @@
+import { useLocation } from 'react-router';
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
-import { ExpandIcon } from '../components/icons';
+import { ExpandIcon, GearIcon } from '../components/icons';
+import { Dashboard, countBy, daysAgo, type Tile } from './Dashboard';
 import { Chip, RetryButton, Sheet, toast } from '../components/ui';
 import { ApiError } from './api';
-import { useWide } from './Board';
+import { FlagTag, Working, useWide } from './Board';
 import { showCard } from './CardPanel';
 import { Confirm, HELD, UnlockForm } from './Confirm';
-import { EVERY, SEARCH_MS, STAGES, byNewest, byedName, draftFor, matches, platformName, searchState, stageName, title, unanswered, wantsBox, type Ask, type Every, type Group, type GroupDoc, type Stage } from './groups';
+import { EVERY, SEARCH_MS, STAGES, byNewest, byedName, draftFor, flagOfGroup, matches, platformName, searchState, stageName, title, unanswered, wantsBox, type Ask, type Every, type Group, type GroupDoc, type Stage } from './groups';
 import { postHref } from './leads';
 import { downWords, hubPost, hubSigned, isRestarted } from './link';
 import { closePreview } from './Preview';
@@ -89,17 +91,37 @@ function useGroups(hold: { current: boolean }) {
 
 const platformPill = (doc: GroupDoc, g: Group) => <span className="pill">{platformName(doc, g.platform)}</span>;
 const byPill = (g: Group) => <span className="pill">{byedName(g)}</span>;
-const answersPill = (g: Group) => (g.stage === 'attention' ? <span className="pill pc-wait-pill">Needs your answers</span> : null);
 const readable = (iso: string) => {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8)) : new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 };
 const movable = (g: Group) => g.stage !== 'attention';
 
+function communityTiles(doc: GroupDoc, now: number): Tile[] {
+  const rows = doc.rows;
+  const n = (s: Stage) => rows.filter((g) => g.stage === s).length;
+  const rejected = rows.filter((g) => g.stage === 'attention' && g.ask?.rejected).length;
+  const state = searchState(doc.search, now);
+  const saved = doc.saved?.length ?? 0;
+  return [
+    { title: 'Total groups', number: rows.length },
+    { title: 'New this week', number: rows.filter((g) => g.added >= daysAgo(7)).length },
+    { title: 'Waiting for approval', number: n('waiting') },
+    { title: 'Needs Attention', number: n('attention'), note: rejected ? `${rejected} rejected` : undefined },
+    { title: 'Joined', number: n('joined') },
+    { title: 'No Valid', number: n('invalid') },
+    { title: 'Groups per stage', bars: rows.length ? STAGES.map(([s, name]) => [name, n(s)]) : [], empty: 'No groups yet.' },
+    { title: 'By platform', rows: countBy(rows, (g) => platformName(doc, g.platform)).map(([label, value]) => ({ label, value })), empty: 'No groups yet.' },
+    { title: 'Found by', rows: countBy(rows, (g) => (g.by === 'you' ? 'You' : 'Community Manager')).map(([label, value]) => ({ label, value })), empty: 'No groups yet.' },
+    { title: 'Search', note: `${saved} saved · ${state === 'running' ? 'Searching' : state === 'late' ? 'The last search did not finish' : state === 'cannot' ? "Can't search that platform" : 'No search running'}` },
+  ];
+}
+
 export function Community() {
   const hold = useRef(false);
   const { doc, down, locked, load, change } = useGroups(hold);
   const wide = useWide();
+  const dashboard = useLocation().hash === '#community-dashboard';
   const [openId, setOpenId] = useState<string>();
   const [picked, setPicked] = useState<Stage>();
   const [turned, setTurned] = useState(readTurned);
@@ -157,9 +179,12 @@ export function Community() {
 
   if (locked) {
     return (
-      <div className="pc-pin-lock">
-        <UnlockForm bare onClose={() => undefined} unlocked="Unlocked." intro="Enter your PIN to open the groups" />
-      </div>
+      <>
+        <div className="pc-board-bar"><a className="icon-btn" href="#community-dashboard" aria-label="Community dashboard"><GearIcon /></a></div>
+        <div className="pc-pin-lock">
+          <UnlockForm bare onClose={() => undefined} unlocked="Unlocked." intro="Enter your PIN to open the groups" />
+        </div>
+      </>
     );
   }
   const banner = down && (
@@ -171,6 +196,14 @@ export function Community() {
   if (!doc) return banner || <p className="note" role="status">Loading the groups…</p>;
 
   const rows = doc.rows;
+  if (dashboard) {
+    return (
+      <>
+        {banner}
+        <Dashboard label="Community dashboard" back="#community" tiles={communityTiles(doc, now)} />
+      </>
+    );
+  }
   const find = q.trim().toLowerCase();
   const inStage = (s: Stage) => rows.filter((g) => g.stage === s);
   const at = picked ?? STAGES.find(([s]) => inStage(s).length)?.[0] ?? 'for-review';
@@ -203,6 +236,7 @@ export function Community() {
         {!isRestarted() && doc.search !== undefined && (
           <button type="button" className={`btn ghost small${running ? ' pc-searching' : ''}`} aria-haspopup="dialog" disabled={running} aria-busy={running} onClick={() => setSearching(true)}>{running ? 'Searching...' : 'Search groups'}</button>
         )}
+        <a className="icon-btn" href="#community-dashboard" aria-label="Community dashboard"><GearIcon /></a>
       </div>
       <p className="visually-hidden" role="status">{running ? 'Searching' : ''}</p>
       {searchNote && <p className="note">{searchNote}</p>}
@@ -237,13 +271,17 @@ export function Community() {
                       <li
                         key={g.id}
                         className="card pc-board-card"
+                        data-flag={flagOfGroup(g)?.kind}
+                        data-working={g.working ? '' : undefined}
                         draggable={!isRestarted() && movable(g)}
                         onDragStart={(e) => (e.dataTransfer.setData('text/plain', title(g)), (dragged.current = g))}
                         onDragEnd={() => (dragged.current = undefined)}
                       >
                         <button type="button" className="pc-board-open" data-group={g.id} aria-haspopup="dialog" onClick={() => show(g.id)}>
+                          <FlagTag flag={flagOfGroup(g)} />
+                          {g.working && <Working />}
                           <span className="pc-board-piece">{title(g)}</span>
-                          <span>{platformPill(doc, g)} {answersPill(g)}</span>
+                          <span>{platformPill(doc, g)}</span>
                           {g.members && <span className="note pc-board-one">{g.members}</span>}
                           <span>{byPill(g)}</span>
                         </button>
@@ -343,7 +381,7 @@ function GroupPanel({ doc, group, wide, close, change, answers, type, submit }: 
   const fields: [string, string | undefined][] = [['Platform', platformName(doc, group.platform)], ['Members', group.members], ['Stage', stageName(group.stage)], ['Added by', group.by === 'you' ? 'You' : 'Community Manager'], ['Date added', readable(group.added)]];
   const body = (
     <div className="pc-board-panel">
-      {answersPill(group) && <p>{answersPill(group)}</p>}
+      <FlagTag flag={flagOfGroup(group)} />
       {group.ask && answers && <AnswerForm group={{ ...group, ask: group.ask }} answers={answers} type={type} submit={submit} />}
       <dl className="pc-lead-fields">
         <dt>Group Name</dt><dd>{group.name || '—'}</dd>

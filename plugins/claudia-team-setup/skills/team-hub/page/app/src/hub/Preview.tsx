@@ -17,6 +17,8 @@ const draw = () => watchers.forEach((f) => f());
 export function closePreview() {
   if (open) ((open = undefined), draw());
 }
+export const shownPreview = () => open;
+export const watchPreview = (f: () => void) => (watchers.add(f), () => void watchers.delete(f));
 export function showPreview(n: number) {
   const p = under.get(n)?.preview;
   if (!p) return;
