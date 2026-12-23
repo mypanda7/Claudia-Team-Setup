@@ -2049,7 +2049,8 @@ def parse_marks(raw):
     return got["marks"] if ok else None
 
 
-BACKFILL_MAX = 8 * 1024 * 1024
+BACKFILL_MAX = 64 * 1024 * 1024
+BACKFILL_TIMEOUT = 120
 _HIST_HEAD = re.compile(r"@@([0-9a-f]{40}) (\S+)")
 
 
@@ -2074,7 +2075,7 @@ def history_marks(project, path):
         if not git or not rel or rel.startswith("..") or not os.path.exists(os.path.join(project, ".git")):
             return {}
         code, out = run_git(git, project, ["-c", "core.quotepath=off", "log", "--reverse", "--no-color", "--no-renames",
-                                           "--format=@@%H %cI", "-p", "-U0", "--", rel], True)
+                                           "--format=@@%H %cI", "-p", "-U0", "--", rel], True, BACKFILL_TIMEOUT)
         if code != 0 or not out or len(out) > BACKFILL_MAX:
             return {}
         commits = []
@@ -2131,7 +2132,7 @@ class CardMarks:
 
     def __init__(self, path=None, now=lambda: utc("%Y-%m-%dT%H:%MZ")):
         self.path, self.now, self.lock = path, now, threading.Lock()
-        self.marks, self.loaded, self.locked, self.dirty, self.filled = {}, False, False, False, False
+        self.marks, self.loaded, self.locked, self.dirty, self.filled, self.filler = {}, False, False, False, False, None
 
     def _load(self):  # lock held
         self.loaded = True
@@ -2146,6 +2147,33 @@ class CardMarks:
             pass
         except OSError:
             self.locked = True
+
+    def _save(self):  # lock held
+        if self.dirty and self.path and not self.locked:
+            data = json.dumps({"v": 2, "marks": self.marks}).encode("utf-8")
+            if replace_file(self.path, data, "%s.%s.tmp" % (self.path, secrets.token_hex(4))):
+                self.dirty = False
+
+    def _fill(self, project, cards):
+        """Fills the old cards (created null) from the board file's git history, then saves. Never raises."""
+        try:
+            hist = history_marks(project, board_path(project))
+            with self.lock:
+                for n, col in cards:
+                    m, h = self.marks.get(n), hist.get(n)
+                    if m and h and m["created"] is None:
+                        m["created"] = h["created"]
+                        if m["started"] is None and col not in ("backlog", "triage"):
+                            m["started"] = h["started"]
+                        if m["doneTime"] is None and col == "done":
+                            m["doneTime"] = h["done"]
+                        self.dirty = True
+                    if m and h and m["pauses"] and m["pauses"][-1]["at"] is None and m["pauses"][-1]["resumed"] is None and h["hold"]:
+                        m["pauses"][-1]["at"] = h["hold"]
+                        self.dirty = True
+                self._save()
+        except Exception:
+            pass
 
     def stamp(self, rows, project=None):
         """{n: {created, started, startedBy, paused, resumed, pauses, done}} for the rows of the board; saves a change. With a project
@@ -2197,27 +2225,13 @@ class CardMarks:
                     m["col"] = col
                     self.dirty = self.dirty or json.dumps(m, sort_keys=True) != before
                 if project and rows and not self.filled:
-                    self.filled = True
-                    hist = history_marks(project, board_path(project)) if any(
-                        (self.marks.get(r.get("n")) or {}).get("created", 1) is None for r in rows) else {}
-                    for r in rows:
-                        m, h = self.marks.get(r.get("n")), hist.get(r.get("n"))
-                        if m and h and m["created"] is None:
-                            m["created"] = h["created"]
-                            if m["started"] is None and r.get("col") not in ("backlog", "triage"):
-                                m["started"] = h["started"]
-                            if m["doneTime"] is None and r.get("col") == "done":
-                                m["doneTime"] = h["done"]
-                            self.dirty = True
-                        if m and h and m["pauses"] and m["pauses"][-1]["at"] is None and m["pauses"][-1]["resumed"] is None and h["hold"]:
-                            m["pauses"][-1]["at"] = h["hold"]
-                            self.dirty = True
+                    self.filled = True  # git is read on its own thread: the first answers have null, the next ones the dates found
+                    if any((self.marks.get(r.get("n")) or {}).get("created", 1) is None for r in rows):
+                        self.filler = threading.Thread(target=self._fill, args=(project, [(r.get("n"), r.get("col")) for r in rows]), daemon=True)
+                        self.filler.start()
                 while len(self.marks) > DONE_KEEP:
                     del self.marks[next(iter(self.marks))]
-                if self.dirty and self.path and not self.locked:
-                    data = json.dumps({"v": 2, "marks": self.marks}).encode("utf-8")
-                    if replace_file(self.path, data, "%s.%s.tmp" % (self.path, secrets.token_hex(4))):
-                        self.dirty = False
+                self._save()
                 out = {}
                 for r in rows:
                     m = self.marks.get(r.get("n"))
@@ -2544,13 +2558,13 @@ def git_exe(project):
     return g
 
 
-def run_git(git, project, args, out=False):
+def run_git(git, project, args, out=False, timeout=None):
     """(exit code, stdout or None); (None, None) when git did not run or ran too long. Fixed argv, no shell, no GIT_*
     variables, no prompt, no stdin; stderr is dropped and stdout is read only when out is set, never logged or returned."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
     kw = {"creationflags": 0x08000000} if WIN else {"start_new_session": True}
-    left = GIT_TIMEOUT
+    left = timeout or GIT_TIMEOUT
     if CLEAR_END[0] is not None:  # one overall deadline: each call gets what is left, none starts after it
         left = min(left, CLEAR_END[0] - time.monotonic())
         if left <= 0:
@@ -8371,7 +8385,9 @@ def marks_history_selftest(tmp):
     rows = [{"n": "1", "col": "done"}, {"n": "2", "col": "backlog"}, {"n": "4", "col": "backlog"}, {"n": "5", "col": "backlog"},
             {"n": "6", "col": "build", "tags": ["held"], "stage": "approved in Claudia; Hold: owner"}]
     cm = CardMarks(None, lambda: "2026-12-01T00:00Z")
-    got = cm.stamp(rows, repo)
+    cm.stamp(rows, repo)
+    cm.filler.join(60)  # git is read on a thread
+    got = cm.stamp(rows)
     assert got["1"]["created"] == "2026-11-01T10:00Z" and got["1"]["started"] == "2026-11-02T10:00Z" and got["1"]["done"] == "2026-11-03T10:00Z", got["1"]
     assert got["2"]["created"] == "2026-11-01T10:00Z" and got["2"]["started"] is None and got["2"]["done"] is None, got["2"]
     assert got["4"]["created"] is None and got["4"]["started"] is None, "a card with no history got a date"
@@ -8384,7 +8400,10 @@ def marks_history_selftest(tmp):
     for name in ("checkpoints/tech-lead.md", "20260101-000000-tl/tasks.md"):
         with open(os.path.join(plain, ".handoff", *name.split("/")), "wb") as f, open(os.path.join(repo, ".handoff", *name.split("/")), "rb") as src:
             f.write(src.read())
-    got = CardMarks(None, lambda: "2026-12-01T00:00Z").stamp(rows, plain)
+    cm = CardMarks(None, lambda: "2026-12-01T00:00Z")
+    cm.stamp(rows, plain)
+    cm.filler.join(60)
+    got = cm.stamp(rows)
     assert all(v["created"] is None and v["done"] is None for v in got.values()), "a folder with no .git got dates"
 
 
