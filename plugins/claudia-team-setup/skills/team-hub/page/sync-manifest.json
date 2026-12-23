@@ -1,5 +1,5 @@
 {
- "sourceCommit": "cfafa61c3d1eed321280c555de034874ba1674d6",
+ "sourceCommit": "578cca1d6288d8f164acfb50f48a903c795a1512",
  "pluginVersion": "0.11.666",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
@@ -433,16 +433,16 @@
    "clean": "987354b5dc3142335d79bdd1e0c6f4512c02e321001954d3c208167e82d1dba1"
   },
   "app/src/hub/main.tsx": {
-   "source": "a0f68e2fb4f2ffca5f604d6783d9c56126fd1136968f854f769e40c6609b1a83",
-   "clean": "4b1d77167544b21747312341d08d4ad64820d165c788fc965149aecad1f9a4c5"
+   "source": "b3dbad19639b46a5ef37913dd77147fdac6426f57a10c60e4cd497051bc58099",
+   "clean": "1db3c110e45980d01c5297fea7d6f1d796c37a3e065c5540ca80e570871c8d47"
   },
   "app/src/hub/marks.ts": {
    "source": "568dbc1fa5b7d8d4d95eaa0634f194e2b27db9f305dcef0d0d6d66d72f634290",
    "clean": "688b3346441b99f40adf7c6f46963e322bd6dbae24be523fd3c8c6a67772fd06"
   },
   "app/src/hub/notices.ts": {
-   "source": "7e942ee74338c3690079ebef86a31bbfff79fe1e1534f33008227df791bdb76e",
-   "clean": "53cd852183a9259bea6b6f964733706948ac1a81216fa67844f08c0bb089f85f"
+   "source": "e0935a0bfa3c124188ab23fa8c48ccff9fc963896c515d090c6fc9aea1331641",
+   "clean": "ac625e35dbf7bb0c980e46843812d4eb1185a119f1378143d2df4bec70b16557"
   },
   "app/src/hub/pages.ts": {
    "source": "4c87a23c34df118c41b6ab2905ce33dce12f371411aa0fe0c28cc95b1452fb55",
