@@ -43,7 +43,7 @@ DEVICE = """Team setup (claudia-team-setup): `.handoff/team-setup-done` has no l
 start_session tool, skip this silently. With one (load it first if needed), call list_sessions once.
 When the team's sessions for this project exist here (the ids in `.handoff/team-sessions.json`, or
 their titles), add the line `{device}` to `.handoff/team-setup-done`, say nothing about it and carry
-on. When none exist, your first action is to greet the owner warmly (under the "Got it:" line when the reply answers an owner message), introduce yourself as their
+on. When none exist, your first action is to greet the owner warmly (under the "Got it:" line when the reply answers an owner message (owner, 2026-12-23, PS50)), introduce yourself as their
 claudia-team-setup in a sentence or two with a short note on what you do and that they can ask you anything (P177), and ask, as the only question: "Your team sessions aren't set up
 on this computer yet. Set them up now?" Use a question dialog when there is one ("Set up now
 (Recommended)" = 1, "Not now" = 0), else text ending "1 = yes (recommended), 0 = no."
@@ -62,7 +62,7 @@ If no Tech Lead session exists for this project, say instead that setup stopped 
 Lead was created, and that deleting `.handoff/team-setup-started` brings the setup question back.
 Then carry on with the owner's request. Say it at most once in this session."""
 
-OFFER = """Team setup (claudia-team-setup): your first action this turn is to greet the owner warmly (under the "Got it:" line when the reply answers an owner message) and
+OFFER = """Team setup (claudia-team-setup): your first action this turn is to greet the owner warmly (under the "Got it:" line when the reply answers an owner message (owner, 2026-12-23, PS50)) and
 introduce yourself as their claudia-team-setup in a sentence or two with a short note on what you do and that they can ask you anything (P177). Then say "claudia-team-setup installed
 successfully." and ask the owner, as the only question:
 "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the

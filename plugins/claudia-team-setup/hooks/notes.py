@@ -141,7 +141,7 @@ def record_start(root: str, session_id: str) -> None:
 
 SUMMARY_LINE = ("Past context: read .handoff/conversations/SUMMARY.md first; open its sub files only when "
                 "the task needs them. On the first turn after a start, a clear or a restart that carries a real request (never one a RESET, RULE or WAKE message started: those stay silent), start your reply with a "
-                "short `Read from summary:` block (at most 5 lines: the last task, its state, anything open), under the \"Got it:\" line when the reply answers an owner message. "
+                "short `Read from summary:` block (at most 5 lines: the last task, its state, anything open), under the \"Got it:\" line when the reply answers an owner message (owner, 2026-12-23, PS50). "
                 "Then check for pending tasks (the summary's open items, your checkpoint, the open task boards): when there are any, name each in one short line and ask the owner once, at the end of that turn, whether they want more information on them (owner, 2026-11-27). While Claudia is up ask it with `hub.py ask`, never in the dialog or the `wrap_up` box (P274); else a top-level session uses the question dialog, only when no other task can go on (P146), and a sub session its `wrap_up` question; none: say so in one line. Then carry on.")
 
 
