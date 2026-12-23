@@ -24,7 +24,7 @@ the session, and never run `hub.py withdraw` to swap an open prompt for another;
 
 ## Show me here
 - Every question that asks for the owner's feedback on a design offers a "Show me here" option; when the owner picks
-  it, show the design in the Team Hub preview pane (owner, 2026-12-23). Then ask the question again with the preview open (PS40).
+  it, show the design in the Team Hub preview pane (owner, 2026-12-23). The same question stays open with the preview showing; no new question goes out until the owner answers it (owner, 2026-12-23, PS48).
 - Show it with `hub.py preview --name <title> <url>`; a plain static page with no scripts shows best. The button in the
   Team Hub itself is its own board row; this line is the rule for the designer (PS40).
 
