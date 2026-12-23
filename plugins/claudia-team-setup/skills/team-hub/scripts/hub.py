@@ -8450,6 +8450,24 @@ def marks_whotag_selftest():
         assert got["paused"]["who"] == "owner", "T2 %r + %r gave who %r" % (stage, nxt, got["paused"]["who"])
 
 
+def marks_backfill_limits_selftest(tmp):
+    """(row 727) The history read passes its own timeout to git and gives nothing when git's answer is over the size cap. Fakes only."""
+    pj = os.path.join(tmp, "limits proj")
+    os.makedirs(os.path.join(pj, ".git"))
+    board = os.path.join(pj, ".handoff", "20260101-000000-tl", "tasks.md")
+    seen = []
+    good = b"@@" + b"0" * 40 + b" 2026-11-01T10:00:00+00:00\n+| 1 | alpha build | queued | x |\n"
+    was = {n: globals()[n] for n in ("run_git", "BACKFILL_MAX", "BACKFILL_TIMEOUT")}
+    try:
+        globals().update(run_git=lambda git, d, args, out=False, timeout=None: (seen.append(timeout), (0, good))[1], BACKFILL_MAX=10 ** 6, BACKFILL_TIMEOUT=7)
+        got = history_marks(pj, board)
+        assert seen == [7] and "1" in got, "the history read did not pass its own timeout, or read nothing: %s %s" % (seen, got)
+        globals()["BACKFILL_MAX"] = len(good) - 1  # one byte over the cap
+        assert history_marks(pj, board) == {}, "an answer over the cap was read"
+    finally:
+        globals().update(was)
+
+
 def marks_selftest(tmp):
     """The card time marks: first sight, started, hand-over, hold and release, Done, the file, the cap."""
     clock, path = ["2026-12-01T10:00Z"], os.path.join(tmp, "m-marks.json")
@@ -10844,6 +10862,7 @@ def run_selftest():
         marks_history_selftest(tmp)
         marks_audit2_selftest(tmp)
         marks_whotag_selftest()
+        marks_backfill_limits_selftest(tmp)
         priority_selftest(tmp)
         ensure_selftest(tmp)
         canon_selftest(tmp)
