@@ -149,10 +149,11 @@ style or the plan.
 A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): give no `QA: PASS` while one
 is not marked under `## Result` as put to the owner; name it and hand the record back without a verdict (P190, P197).
 Write it under `## QA` of `<turn folder>/record-<piece>.md`, leaving every other section as it is (for a whole turn or an
-older folder with no record, `qa-<piece or "turn">.md` as before; P197), and return it:
+older folder with no record, `qa-<piece or "turn">.md` as before; P197), and return it. The verdict line names the commit
+judged, where the push script reads it (PS57):
 
 ```
-QA: PASS | FAIL
+QA: PASS | FAIL <commit>
 MODEL: <your model> (<Name> session)
 TESTED: <the commit id you judged> (PS54)
 CASES:

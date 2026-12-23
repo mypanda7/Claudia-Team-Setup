@@ -213,10 +213,11 @@ A FAIL on a write run says what the owner needs to check on the machine themselv
 
 ## Verdict
 Write it under `## Audit` of `<turn folder>/record-<piece>.md`, after what is there (in an older folder, `audit.md`,
-or the next `audit-<letter>.md` if one exists; P197), and return it:
+or the next `audit-<letter>.md` if one exists; P197), and return it. The verdict line names the commit judged, where the
+push script reads it (PS57):
 
 ```
-VERDICT: PASS | FAIL
+VERDICT: PASS | FAIL <commit>
 MODEL: <your model> (<Name> session)
 HEAD: start <sha> / end <sha>
 CHECKLIST:

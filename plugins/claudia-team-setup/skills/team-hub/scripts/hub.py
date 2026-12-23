@@ -1650,6 +1650,10 @@ READY_HELD = re.compile(r"\bheld\b|\bon hold\b|\bHold:", re.I)
 PARTIAL = re.compile(r"\b(?:half|halves|part(?:ial(?:ly)?|ly)?|S[0-9]+|not yet built|not built|not run|pending|todo|building|not (?:yet )?started"
                      r"|not ready|fail(?:s|ed|ing|ures?)?)\b"
                      r"|\b(?:waiting for|open|left):", re.I)
+# an open dependency: a card naming one, in its current Stage part or its Next cell, is not Ready to push (owner, 2026-12-24, PS57);
+# the words are the builder's (PS57)
+DEPENDS = re.compile(r"\b(?:depend(?:s|ed|ing|ent)? on|blocked|rebas(?:e|es|ing)|pending)\b"
+                     r"|\bfail(?:s|ed|ing)? dry[- ]?run\b|\bdry[- ]?run\b[^;.]{0,40}?\b(?:fail(?:s|ed|ing)?|stop(?:s|ped)?)\b", re.I)
 # a wait for the owner's push word alone is what Ready to push means, so it is neither held nor open: it is one of these forms and nothing
 # more, up to the end of the text read or to "Assigned:"; a wait with anything else in or after it is left in the text and keeps the card out (P277, row 638)
 PUSH_WAIT = re.compile(r"\bwaiting(?: only)? for:? (?:the )?(?:owner(?:'s)? )?"
@@ -1660,8 +1664,8 @@ PUSH_WAIT = re.compile(r"\bwaiting(?: only)? for:? (?:the )?(?:owner(?:'s)? )?"
 
 def stage_col(stage):
     """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides the column, but a card whose
-    current part (before " Was: ") has one of the held or unfinished words, the wait for the owner's push word alone aside,
-    is never Ready to push (P277, row 638)."""
+    current part (before " Was: ") has one of the held, unfinished or dependency words, the wait for the owner's push word
+    alone aside, is never Ready to push (P277, row 638; PS57)."""
     m = MARK.fullmatch(stage.split(";")[-1].strip())
     # the history after "Was:" is ignored, and the hub's own move marker is no word of the card after a wait (P277, row 638)
     now = PUSH_WAIT.sub(" ", re.split(r" was: ", stage.rpartition(";")[0] if m else stage, 1, re.I)[0])
@@ -1679,7 +1683,7 @@ def stage_col(stage):
     if col == "ready":  # pushed or not: this runs before drop_pushed, so a card with one of these words never reaches Live / Done by it (P277, row 638)
         if not tags and READY_HELD.search(now):
             tags = ["held"]
-        unfinished = PARTIAL.search(now)
+        unfinished = PARTIAL.search(now) or DEPENDS.search(now)
         if unfinished or tags:
             return "qa", tags + (["partial"] if unfinished else [])
     return col, tags
@@ -1719,8 +1723,10 @@ def parse_kanban(text):
         who, _, what = flat(wm[1] if wm else "").partition(" - ")
         who = who.strip(" .")
         waiting = {"waiting": {"who": _cut(who, 120), "what": _cut(what.strip(" ."), 300)}} if who else {}
-        # any "waiting" in the Next cell, notes after "Assigned:" too, that is not the wait for the owner's push word alone (P277, row 638)
-        if col == "ready" and re.search(r"\bwaiting\b", PUSH_WAIT.sub(" ", cell("next") or ""), re.I):
+        # any "waiting" in the Next cell, notes after "Assigned:" too, that is not the wait for the owner's push word alone
+        # (P277, row 638), or any dependency word there (PS57)
+        nxt = PUSH_WAIT.sub(" ", cell("next") or "")
+        if col == "ready" and (re.search(r"\bwaiting\b", nxt, re.I) or DEPENDS.search(nxt)):
             col = "qa"
         out.append({**waiting, "line": i, "n": n if n and re.fullmatch(r"[0-9]{1,6}[a-z]?", n) else None,
                     "piece": show(piece, 2000), "stage": show(stage, 6000), "next": show(cell("next"), 2000),
@@ -2613,8 +2619,8 @@ def team_repo(project):
 
 
 def drop_pushed(project, rows):
-    """A "ready" row (stage_col and parse_kanban leave none "ready" whose current Stage part has a held or unfinished word or whose Next cell has
-    "waiting", the wait for the owner's push word alone aside) becomes "done" when its Stage (before " Was: ")
+    """A "ready" row (stage_col and parse_kanban leave none "ready" whose current Stage part has a held, unfinished or dependency word or whose
+    Next cell has "waiting" or a dependency word, the wait for the owner's push word alone aside) becomes "done" when its Stage (before " Was: ")
     names commits all in origin/main of the project or the team clone; on any doubt, git failures too, it stays; never fetches (P277, row 638)."""
     git = tips = None
     for r in rows:
@@ -11651,6 +11657,16 @@ def kanban_selftest(hub, port, req, proj, tmp):
     for row in ("| %d | p | audit PASS. %s | none |", "| %d | p | audit PASS | %s Assigned: DevOps |"):
         got = [r["col"] for r in board(said, row)]
         assert got == ["qa"] * len(said), ("words after a wait for the push word left a card Ready", row, got)
+    # (PS57) a card naming an open dependency, in its current Stage part or its Next cell, is not Ready to push
+    for dep in ("depends on row 5", "depending on the server piece", "dependent on D2", "blocked by the server piece",
+                "needs a rebase", "rebasing", "pending one OK", "the dry run fails", "dry run: STOP", "a failing dry run"):
+        assert stage_col("audit PASS; " + dep)[0] == "qa", "PS57: an open dependency in the Stage left a card Ready"
+        got = board([dep + ". Assigned: DevOps"], "| %d | p | audit PASS | %s |")[0]["col"]
+        assert got == "qa", "PS57: an open dependency in the Next cell left a card Ready"
+    for fine in ("rebased on main", "dry run ready: abc1234", "waiting for the owner's push word",
+                 "no open dependency"):
+        assert board([fine], "| %d | p | audit PASS | %s |")[0]["col"] == "ready", ("PS57: not a dependency", fine)
+    assert stage_col("audit PASS. Was: blocked, needs a rebase") == ("ready", []), "PS57: history holds nothing"
 
     # groups: the "[Group: name]" tag leaves the piece text and becomes the row's group (None when ungrouped)
     gtext = "\n".join(("| # | Piece | Stage |", "|---|---|---|",
