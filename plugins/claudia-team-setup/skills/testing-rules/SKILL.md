@@ -43,7 +43,7 @@ system.
    once; the spec replays it.
 4. **Compile and the whole suite**: add a compile and full-suite check before any hand-off to QA
    (owner, 2026-12-24, PS53), on the committed id; a rule-text change with no suite runs the selftests it needs (PS53).
-   Beyond that it runs where the project says a release is gated.
+   Beyond that it runs where the project says a release is gated (PS53).
 5. Do not push to learn whether something works. CI confirms; it is not the first reader.
 
 A fix for a production problem: reproduce it locally with data shaped like the report, fix until
@@ -52,7 +52,7 @@ green, run the targeted check, ship through `devops`, then run the whole suite.
 ## What is expensive
 - The whole suite, a whole area on a shared machine, a rebuild of the test environment, a
   restore from a copy of real data. Each is asked for, never incidental (the run before a hand-off to QA is asked
-  for, above).
+  for, above, PS53).
 - **Batch.** Wait until the branch is ready and run once. While a long run is in flight, do not
   start another for something that can wait; say what is waiting.
 - **Do not repeat a green.** The same code that passed needs no second run,

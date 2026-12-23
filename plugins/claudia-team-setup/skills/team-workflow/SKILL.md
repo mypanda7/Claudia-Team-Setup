@@ -201,7 +201,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    sitting (owner, 2026-12-24, PS53). How (PS53): the session that takes the requirement in (the Business Analyst where there
    is one) lists every open point first and asks them in its own session, each next one as soon as the last is
    answered; the Designer then raises only what the drawing itself brings up. Every session still asks only its own
-   questions, and no question passes between sessions (step 3).
+   questions, and no question passes between sessions (step 3, PS53).
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
    When the designer finalizes a build brief for an approved design, the main session forwards that brief straight to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece, with no proceed question and no second ask (owner, 2026-12-22, PS23); the owner's approval of the design is the 1, never assumed (P282); a piece that also needs a plan waits for the plan.
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
@@ -216,7 +216,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53). How (PS53): after the
    commit the builder runs both on that committed id, with no uncommitted work of its own and no hand-made backup
    copies for red checks (through the project's test queue where it has one), and names the id on the record's VERIFY
-   line. A rule-text piece with no suite runs the selftests the change needs. A red is not handed to QA.
+   line. A rule-text piece with no suite runs the selftests the change needs (PS53). A red is not handed to QA (PS53).
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
    project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with a line `SCREENSHOTS:` and each
    file name or id in backticks (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>` (P173).
@@ -1448,7 +1448,8 @@ answers are never sent. Without that section nothing here changes.
   every FIX and COMMIT line and every id written anywhere else in the result whose commit is on no remote, except a base named only as `on top of <commit>` (P178). A change with no
   test writes `not applicable: <why>` (P152), never for a commit that adds tests (P178); a test of something that already worked may write `RED WITHOUT FIX: <commit>: none: <why>`
   (owner, 2026-12-13, P182), which the auditor judges and which never covers a commit a FIX line names, nor any commit where a FIX line names no commit (P182).
-  To QA and the audit a badly written proof line is a note, and a bug fix with no failing test still fails (owner, 2026-12-24, PS53).
+  Here that means QA and the audit (PS53): a badly written proof line is a note, a bug fix with no failing test still
+  fails (owner, 2026-12-24, PS53).
 - The auditor lists a record with no `GATEWAY:` line, or a launch id with no `review` verdict, under `PAPERWORK` (PS22). A launch that failed with no answer (for example a 502 or a
   timeout) is recorded as `<launch id> failed <error class>` and needs no review verdict; the
   auditor accepts this form.

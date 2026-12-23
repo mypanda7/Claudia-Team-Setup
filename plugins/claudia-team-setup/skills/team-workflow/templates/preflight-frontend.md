@@ -32,7 +32,7 @@ variant.>
 
 ## Tests
 - Per piece: <the command that runs only what this change reaches>
-- Before each hand-off to QA: <the compile and full-suite commands>
+- Before each hand-off to QA: <the compile and full-suite commands (PS53)>
 - Never: <the invocation that can silently match nothing or rewrite unrelated files>
 - Environment: <runtime version, the folder to run from, where a new test file must be registered>
 - What a green run does NOT prove: <what the test setup stubs out, and who does the real-browser

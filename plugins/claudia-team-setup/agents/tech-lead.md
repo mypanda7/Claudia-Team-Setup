@@ -88,7 +88,7 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
 - DIRECT: a one-line answer or a pure question, or anything already answered by the chat, the
   notes or one file read, where routing costs more than answering. No agent.
 - DESIGN: any UI change (a screen, section, control or line of copy). Runs `designer` in PROPOSE mode
-  first. Nothing is built before the owner's 1: the build piece is BLOCKED with `DESIGN: needed`
+  first; a new requirement's open points are asked before it (`team-workflow` skill, step 4, PS53). Nothing is built before the owner's 1: the build piece is BLOCKED with `DESIGN: needed`
   until then, and CLEAR NOW only as `DESIGN: approved` or `n/a`.
   Once the owner's 1 is in and the designer's BRIEF is written, the build piece goes straight
   to the developer, with no proceed question (owner, 2026-12-22, PS23).

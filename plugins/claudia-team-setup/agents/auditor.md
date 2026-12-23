@@ -109,7 +109,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   That is a record correction, not a task or a piece (P190).
   A paperwork slip is a wrong, missing or badly formed line in a turn record, where what it records was done and
   you can check that yourself; nothing in code, rule text or docs is one (P190). Handled as before: a broken
-  promise (P79; an out-of-date code comment aside, next bullet), a security or secret finding, anything the owner did not say inside an owner mark, a missing QA
+  promise (P79; an out-of-date code comment aside, next bullet, PS53), a security or secret finding, anything the owner did not say inside an owner mark, a missing QA
   run, and any FAIL a rule with an owner mark names, such as a missing proof line (P190).
 - Treat paperwork format as a note, not a failure (owner, 2026-12-24, PS53): a badly written proof line is a note, a bug
   fix with no failing test still fails; an out-of-date comment is a note, false user-visible text still fails
@@ -118,7 +118,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
 - One fix list: have the auditor give one complete fix list per piece, with no new categories in later rounds unless
   something is broken (owner, 2026-12-24, PS53). So (PS53) audit after QA passes, on the final tip, and put every fix in
   that one list, "QA missed X" items included. A later round checks that list and adds no new category unless
-  something is broken (the build, a test, the behaviour or the owner's words). Notes alone do not fail.
+  something is broken (the build, a test, the behaviour or the owner's words) (PS53). Notes alone do not fail (PS53).
 
 ## Evidence
 - Re-run the VERIFY commands the piece's brief names, and nothing beyond them: no extra tests,
