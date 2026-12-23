@@ -21,7 +21,7 @@ export function cardLine(row: Timed, f: Fmt = local): string | null {
   if (!m?.created) return null;
   if (row.col === 'done') return m.done ? `Done ${f(m.done)}${tookText(m)}` : null;
   if (m.paused && isPaused(m)) return `Paused ${f(m.paused.at)}${waitingFor(m.paused.why) && ` · ${waitingFor(m.paused.why)}`}`;
-  if (m.started && m.resumed) return `Resumed ${f(m.resumed)} · Started ${f(m.started, true)}`;
+  if (m.started && m.resumed && m.resumed >= m.started) return `Resumed ${f(m.resumed)} · Started ${f(m.started, true)}`;
   if (m.started) return `Started ${f(m.started)} · Created ${f(m.created, true)}`;
   return `Created ${f(m.created, true)} · Not started yet`;
 }

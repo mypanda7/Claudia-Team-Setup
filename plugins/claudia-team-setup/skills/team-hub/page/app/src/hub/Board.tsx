@@ -178,7 +178,7 @@ export const tagsOf = (r: Row) => (r.col === 'done' ? r.tags : r.tags.filter((t)
 export function Who({ row, all }: { row: Row; all?: boolean }) {
   if (row.col === 'done') return null;
   const on = row.working ?? [];
-  const names =[...on.filter((w) => !row.assigned?.includes(w)), ...(row.assigned ?? [])];
+  const names = [...on.filter((w) => !row.assigned?.includes(w)), ...(row.assigned ?? [])];
   if (names.length === 0) return null;
   const shown = (all ? names : names.slice(0, 2)).map((n) => (on.includes(n) ? `${n} · Working` : n));
   return (

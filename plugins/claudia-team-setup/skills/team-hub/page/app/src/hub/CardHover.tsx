@@ -91,7 +91,7 @@ export function CardHover() {
   }, [shown]);
   if (!shown) return null;
   const { row } = shown;
-  const who = [...new Set([...(row.working ?? []), ...(row.assigned ?? [])])].join(', ') || assigned(row);
+  const who = row.col === 'done' ? '' : [...new Set([...(row.working ?? []), ...(row.assigned ?? [])])].join(', ') || assigned(row);
   const waiting = row.col === 'done' ? null : row.waiting;
   const next = nextOf(row);
   const subs = row.subtasks ?? [];
