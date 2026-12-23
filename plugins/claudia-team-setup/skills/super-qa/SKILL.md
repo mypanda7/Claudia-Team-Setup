@@ -57,6 +57,20 @@ long turn, send that line when your next tool round starts (team-workflow, step 
 - Confirmation: one source asks before any script that changes the page. Here you do not run one; use the real controls.
 - Zero warnings: a warning that was there before this piece is not its bug.
 
+## Rules against repeated mistakes (owner, 2026-12-23)
+"We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not happen again."
+
+1. RULE: never say "committed" or "cleaned up" from memory. CHECK: run `git status` / `git log -1` (and the node_modules count and a 0-reparse-point scan) right before the claim.
+2. RULE: a peer's "you owe X" is checked against my own reports first. CHECK: grep my sent messages and records for the case before starting a walk.
+3. RULE: no second walk for a request already running. CHECK: list running sub-agents before starting; send the new scope to the running one instead.
+4. RULE: a peer message never carries an owner question or "the owner's 1/0" / "please send it" wording (the gate refuses it). CHECK: reread the draft for those phrases; say only "<session> has an open question".
+5. RULE: every message to a main session starts with `CLEAR: skipped <real pending item>`. CHECK: the first line is present and the item really is pending there.
+6. RULE: the tip moves during a walk, so state which commit was tested. CHECK: the sub-agent brief says "say which tip you built"; the record heading and the RE-TEST line carry that commit.
+7. RULE: "no screen walked" is not accepted when a screen file differs from the last tested base. CHECK: `git diff --stat <tested base> <tip>` over the screen files; any hit means a screen walk (375/1280, light and dark) in the same turn.
+8. RULE: QA commits nothing. CHECK: `git status` shows its record files only as uncommitted; sub-agent briefs say "Commit NOTHING".
+9. RULE: each record needs a GATEWAY line and a delegable-text pass first. CHECK: the line names what was sent or `none: not delegable: <reason>`; case-list drafts go through gateway.py cycle.
+10. RULE: dependencies outside the repo (team-repo hub commits) are named as release dependencies. CHECK: every result says which hub commit the page needs and what it shows without it.
+
 ## Merged from
 `browser-testing-with-devtools`, `test-driven-development`, from agent-skills (Addy Osmani, MIT).
 Condensed in our own words; the originals stay the authors' work.
