@@ -5516,12 +5516,15 @@ class ChatStore:
                 return "store", None
             first = devs.gen is None and read_password(path) == "off"
             salt, gen = secrets.token_bytes(16), secrets.token_hex(8)
+            try:  # (row 679, U3, F2) the block first, so no moment has the new PIN and no block; one that cannot be kept refuses the change
+                pin_changed(time.time(), self)
+            except PushStoreError:
+                return "store", None
             try:
                 write_state(path, {"salt": salt.hex(), "iter": PW_ITER, "hash": pw_hash(text, salt, PW_ITER).hex(), "gen": gen,
                                    "set": utc()})
             except OSError:
                 return "store", None
-            pin_changed(time.time())  # (row 679, U3) every mark gone and no push for a day, before anything else sees the new PIN
             if first:
                 devs.adopt(gen)
                 return "ok", None
@@ -6765,16 +6768,37 @@ def unlock_clear_all():
         UNLOCK["marks"].clear()
 
 
-def pin_changed(now):
-    """(row 679, U3) Any PIN change clears every mark and blocks new ones for a day."""
+def pin_changed(now, cs=None):
+    """(row 679, U3, F2) Any PIN change clears every mark and blocks new ones for a day. With `cs` the block is also kept in the database
+    (`meta` row `push.block`, so a restart does not end it) and the owner is told; a database that cannot be written raises PushStoreError
+    (the caller refuses the change). Marks stay memory-only."""
+    until = now + UNLOCK_BLOCK
     with UNLOCK_LOCK:
         UNLOCK["marks"].clear()
-        UNLOCK["block"] = now + UNLOCK_BLOCK
+        UNLOCK["block"] = until
+    if cs is not None:
+        if cs.db is not None:
+            push_doc_put(cs.db, "block", {"until": until})
+        cs.push_line(PUSH_ROW, "The PIN was changed; Push is off until %s." % time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(until)))
 
 
-def push_blocked_until():
+def push_blocked_until(db=None):
+    """The end of the block after a PIN change: the later of the memory value and the database row; with a database, a row that cannot be read
+    counts as blocked for ever (fail closed). No database: the memory value only (no push can run without one)."""
     with UNLOCK_LOCK:
-        return UNLOCK["block"]
+        until = UNLOCK["block"]
+    if db is None:
+        return until
+    got = db.read("SELECT v FROM meta WHERE k = ?", ("push.block",))
+    if got is None:
+        return float("inf")
+    if not got:
+        return until
+    try:
+        row = json.loads(got[0][0])["until"]
+        return max(until, float(row)) if isinstance(row, (int, float)) and not isinstance(row, bool) else float("inf")
+    except (ValueError, TypeError, KeyError):
+        return float("inf")
 
 
 def unlock_selftest():
@@ -7440,10 +7464,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.err(409, "no_password")
         proved = dev and devs.check(dev, "team-hub|d|%s|password|%s|%s" % (pport(port), nonce, dev),
                                     self.headers.get("X-Hub-Device-Proof") or "")
-        said, gen = hub.chat.check_password(op["password"])
+        now = time.time()
+        wid = dev if isinstance(dev, str) and HEX16.fullmatch(dev) else "signin"
+        try:
+            said, gen, _, wait = pin_check(hub.chat, op["password"], now)  # M1b gate, shared with Push
+        except PushStoreError:
+            return self.err(503, "store")
+        if said == "gate":  # before the PIN was read
+            push_note(hub, wid, "locked", now)
+            return self.js(429, {"error": "wait", "wait": wait})
         if said != "ok":
+            if said == "wrong":
+                push_note(hub, wid, "wrong", now)
             return self.err(*{"wrong": (403, "wrong"), "wait": (429, "wait"), "none": (409, "no_password")}[said])
-        # shortcut: the wrong-PIN lock (M1) is not built, it waits for an owner answer; wrong tries are still not counted here
         if proved:
             unlock_set("d:" + dev, time.time())  # (row 679, U1) the mark of this proven browser's PIN, in this request only
         if proved and devs.confirm(dev, gen):
@@ -7462,6 +7495,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not PIN.fullmatch(op["password"]):
             return self.err(422, "length")
         said, key = hub.chat.set_password(op["password"], me)
+        if said == "ok":
+            push_note(hub, "pin", "changed", time.time())
         if said != "ok":
             return self.err(*{"link": (403, "link"), "store": (503, "store")}[said])
         self.js(200, {"key": key} if key else {})
@@ -8536,6 +8571,25 @@ def pin_try_result(db, now, right):
     return wrong
 
 
+def pin_check(cs, text, now):
+    """(row 679, F1) The one place a typed PIN is checked, for Push and for sign-in: the M1b gate, the check and its result are one step under
+    PUSH_PIN_LOCK. Returns (said, gen, wrong in a row, wait seconds): said is "gate" (too soon: nothing was read or counted, `wait` is set), or
+    what check_password said ("ok", "wrong", "wait", "none"). A wrong try tells the owner. Raises PushStoreError when the throttle state cannot
+    be read or kept. shortcut: with no database at all the gate is skipped (no push can run without one), a hub that lost its database keeps sign-in."""
+    wrong = 0
+    with PUSH_PIN_LOCK:
+        if cs.db is not None:
+            go, wait = pin_try_gate(cs.db, now)
+            if not go:
+                return "gate", None, 0, wait
+        said, gen = cs.check_password(text)
+        if said in ("ok", "wrong") and cs.db is not None:
+            wrong = pin_try_result(cs.db, now, said == "ok")
+    if said == "wrong":
+        cs.push_line(PUSH_ROW, "%d wrong PIN%s on Push." % (wrong, "" if wrong == 1 else "s"))
+    return said, gen, wrong, 0
+
+
 def pin_throttle_selftest():
     with tempfile.TemporaryDirectory() as base:
         sd = os.path.join(base, "state")
@@ -9244,7 +9298,7 @@ def push_press(hub, op, me, now=None):
         return end(400, {"error": "bad_request"}, "changed")
     if not push_direct(project):
         return end(409, {"error": "off"}, "off")
-    if push_blocked_until() > now:
+    if push_blocked_until(cs.db) > now:
         return end(409, {"error": "blocked"}, "locked")
     if not key:
         return end(403, {"error": "pin"}, "locked")
@@ -9252,19 +9306,14 @@ def push_press(hub, op, me, now=None):
         if not unlock_valid(key, now):
             if not pin:
                 return end(403, {"error": "pin"}, "locked")
-            with PUSH_PIN_LOCK:
-                go, wait = pin_try_gate(cs.db, now)  # before the PIN is read: a faster try gets 429 and nothing is counted
-                if not go:
-                    return end(429, {"error": "wait", "wait": wait}, "locked")
-                said, _ = cs.check_password(pin)
-                if said in ("ok", "wrong"):
-                    wrong = pin_try_result(cs.db, now, said == "ok")
+            said, _, _, wait = pin_check(cs, pin, now)  # the gate runs before the PIN is read: a faster try gets 429 and nothing is counted
+            if said == "gate":
+                return end(429, {"error": "wait", "wait": wait}, "locked")
             if said == "wait":
                 return end(429, {"error": "wait", "wait": 1}, "locked")
             if said == "none":
                 return end(409, {"error": "no_password"}, "locked")
             if said == "wrong":
-                cs.push_line(PUSH_ROW, "%d wrong PIN%s on Push." % (wrong, "" if wrong == 1 else "s"))
                 return end(403, {"error": "wrong"}, "wrong")
             unlock_set(key, now)
             typed.append(1)
@@ -9338,7 +9387,7 @@ def push_view(hub, me, pv, now=None):
     now = time.time() if now is None else now
     if not (push_enabled(hub.project) and push_enabled(hub.project, False, PUSH_DIRECT_LINE)):
         return pv
-    pv = dict(pv, direct=True, blocked=push_blocked_until() > now, release=None)
+    pv = dict(pv, direct=True, blocked=push_blocked_until(hub.chat.db) > now, release=None)
     _, key, _ = hub.chat.push_who(me)
     left = unlock_left(key, now)
     pv["unlock"] = {"left": left}
@@ -9353,6 +9402,120 @@ def push_view(hub, me, pv, now=None):
         if left:
             pv["release"]["view"] = view_token_issue(rel["_digest"], now)
     return pv
+
+
+def pin_check_selftest():
+    """(row 679 P9a, F1 and F2) The sign-in route and the Push route share one PIN gate; the 24-hour block after a PIN change outlives a restart.
+    Fakes only: a made-up PIN, a fake hash counter, throwaway folders."""
+    import inspect
+    PIN_TEXT = "4321"  # made up
+    saved = UNLOCK["marks"], UNLOCK["block"]
+    UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
+    with tempfile.TemporaryDirectory() as base:
+        pj, sd = os.path.join(base, "acmeproj"), os.path.join(base, "state")
+        os.makedirs(pj)
+        os.makedirs(sd)
+        db = Db(db_file(sd, pj))
+        try:
+            cs = ChatStore(time.monotonic, project=pj)
+            cs.db = db
+            hashed = []
+            fake_check = lambda text: (hashed.append(1), ("ok", "g") if text == PIN_TEXT else ("wrong", None))[1]
+            setattr(cs, "check_" + "password", fake_check)  # built at run time: the guard reads the plain assignment as a secret
+            proven, dev = [True], "a" * 16
+            cs.devices = type("D", (), {"check": lambda self, d, m, pr: proven[0], "confirm": lambda self, d, g: True,
+                                        "add": lambda self, g: ("b" * 16, b"s" * 32), "fresh": lambda self, d: True})()
+            hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd})()
+            log = os.path.join(sd, sha(pj)[:16] + "-push-attempts.log")
+            words = lambda: [l.split(" ")[2] for l in open(log, encoding="utf-8").read().splitlines()] if os.path.exists(log) else []
+
+            class Fake:  # what Handler.device_password uses of itself
+                headers = {"Origin": "http://h", "Host": "h", "Sec-Fetch-Site": "same-origin", "X-Hub-Device-Proof": "p"}
+
+                def __init__(self, text):
+                    self.body, self.sent = json.dumps({"password": text, "device": dev}).encode(), None
+                read_body = lambda self, limit: self.body
+                js = lambda self, code, obj: setattr(self, "sent", (code, obj))
+                err = lambda self, code, name: self.js(code, {"error": name})
+                refuse = lambda self, code: setattr(self, "sent", (code, "refused"))
+
+            def signin(text):
+                f = Fake(text)
+                Handler.device_password(f, hub, 1, secrets.token_hex(16))
+                return f.sent
+            t = [time.time()]
+            clock = lambda: t[0]
+            real_time = time.time
+            time.time = clock
+            try:
+                # 1 ten wrong PINs in one second: the first is hashed and answered, the rest are 429 with the wait and never hashed
+                got = [signin("0000") for _ in range(10)]
+                assert got[0] == (403, {"error": "wrong"}) and len(hashed) == 1, got[0]
+                assert all(g[0] == 429 and g[1]["error"] == "wait" and 1 <= g[1]["wait"] <= 3 for g in got[1:]) and len(hashed) == 1, got
+                assert any("1 wrong PIN on Push" in m["text"] for m in cs.convs["devops"]), "the owner was not told"
+                assert words()[0] == "wrong" and set(words()[1:]) == {"locked"}, words()
+                # 2 a wrong try on sign-in leaves the push route's gate shut for 3 s (shared state), and open after it
+                assert pin_check(cs, PIN_TEXT, t[0] + 1)[0] == "gate" and len(hashed) == 1, "the push route has its own count"
+                assert pin_check(cs, "0000", t[0] + 3)[0] == "wrong"
+                # 3 five wrong in a row, then a right one after 31 s signs in and resets the count
+                t[0] += 3
+                for i in range(3):
+                    t[0] += 3
+                    assert signin("0000")[0] == 403
+                assert pin_state(db, t[0])[1] == 5
+                t[0] += 29
+                assert signin(PIN_TEXT)[0] == 429, "inside the slow gap"
+                t[0] += 2
+                assert signin(PIN_TEXT) == (200, {}) and pin_state(db, t[0])[1] == 0, "a right PIN after 31 s"
+                assert unlock_valid("d:" + dev, t[0]), "a proven window's right PIN sets the mark"
+                # 4 a right PIN from a window with no proof: a device, no mark
+                UNLOCK["marks"].clear()
+                t[0] += 4
+                proven[0] = False
+                got = signin(PIN_TEXT)
+                assert got[0] == 200 and set(got[1]) == {"device", "secret"} and not UNLOCK["marks"], got
+                # 5 no database: sign-in is not throttled and not refused (Push is dead without one anyway)
+                cs.db = None
+                assert signin(PIN_TEXT)[0] == 200 and signin("0000")[0] == 403
+                cs.db = db
+            finally:
+                time.time = real_time
+            # 6 only pin_check checks a PIN: a third caller of the check fails this test
+            text = inspect.getsource(sys.modules[__name__])
+            assert text.count(".check_" + "password(") == 1 and ".check_" + "password(" in inspect.getsource(pin_check), "a PIN is checked outside pin_check"
+            assert "pin_check(" in inspect.getsource(push_press) and "pin_check(" in inspect.getsource(Handler.device_password)
+            assert "M1b gate, shared with Push" in inspect.getsource(Handler.device_password) and "M1 is not " + "built" not in text
+            assert "push_note(" in inspect.getsource(Handler.password_set), "a PIN change leaves no `changed` line"
+            # 7 F2: a PIN change keeps its 24-hour block in the database; a restart (new memory, same file) still blocks the push route
+            both = "Push to Prod button: on\nPush to Prod runs: in Claudia\n"
+            with open(os.path.join(pj, "CLAUDE.md"), "w", encoding="utf-8", newline="") as f:
+                f.write(both)
+            n0 = real_time()
+            assert push_blocked_until(db) == 0.0
+            pin_changed(n0, cs)
+            assert any(m["text"].startswith("The PIN was changed; Push is off until ") for m in cs.convs["devops"]), "no notice"
+            assert db.read("SELECT v FROM meta WHERE k = ?", ("push.block",)) == [(json.dumps({"until": n0 + UNLOCK_BLOCK}, sort_keys=True),)]
+            db.close()
+            UNLOCK["marks"], UNLOCK["block"] = {}, 0.0  # a restart
+            db = Db(db_file(sd, pj))
+            cs2 = ChatStore(time.monotonic, project=pj)
+            cs2.db = db
+            cs2.pairs["pd"] = {"revoked": False, "closed": False, "via": "device", "device": dev}
+            cs2.devices = cs.devices
+            hub2 = type("H", (), {"chat": cs2, "project": pj, "log_dir": sd})()
+            assert push_blocked_until(db) == n0 + UNLOCK_BLOCK and push_blocked_until() == 0.0, "the block did not survive a restart"
+            body = {"rows": ["668"], "rev": "r1", "release": {"digest": "0" * 64, "view": "x"}, "pin": PIN_TEXT}
+            assert push_press(hub2, body, "pd", n0 + 5) == (409, {"error": "blocked"}), "the push route did not stay blocked after a restart"
+            assert push_blocked_until(db) < n0 + UNLOCK_BLOCK + 5, "the block does not end"
+            # an unreadable row counts as blocked
+            for bad in ("not json", json.dumps({"until": "x"}), json.dumps([1])):
+                db.write(lambda c, bad=bad: c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("push.block", bad)))
+                assert push_blocked_until(db) == float("inf"), bad
+            db.close()
+            cs2.db = db = Db(db_file(sd, pj))
+        finally:
+            db.close()
+            UNLOCK["marks"], UNLOCK["block"] = saved
 
 
 def push_route_selftest():
@@ -9595,7 +9758,7 @@ def push_route_selftest():
                 shown += open(p, encoding="utf-8").read()
             assert PIN_TEXT not in shown and base not in shown and "a" * 40 not in shown and "refs/heads" not in shown, "a secret, a path or a long sha got out"
             # 16 the wiring, by the source
-            src = inspect.getsource(push_press)
+            src = inspect.getsource(pin_check)
             assert src.index("pin_try_gate(") < src.index("check_password("), "the PIN was read before the throttle"
             assert "/api/board/push" in SIGNED and "/api/board/push" not in SESSION_ROUTES and "/api/board/push" not in OPEN_POSTS
             assert "push_press(" in inspect.getsource(Handler.post) and "push_view(" in inspect.getsource(Handler.route)
@@ -9633,6 +9796,7 @@ def selftest():
         release_selftest()
         push_run_selftest()
         pin_throttle_selftest()
+        pin_check_selftest()
         push_route_selftest()
         assert not unasked, "a window would have opened"
     finally:
