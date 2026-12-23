@@ -1,5 +1,5 @@
 {
- "sourceCommit": "00910a63fff7453e8743e889185bfb6cd9dfe5d5",
+ "sourceCommit": "a93831d19ffc5bee6346a299c3ddb74761a5a118",
  "pluginVersion": "0.11.666",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
@@ -35,8 +35,8 @@
    "clean": "0453f744d4bfabe9152cc7e09890bd32eb08aaa610afabcfc2b691bfcf5fc1d9"
   },
   "app/src/copy.ts": {
-   "source": "b4df814ad763f170d0f94086500dd61e8fbc4c3944955d37fa84f6d9a4c9d6cc",
-   "clean": "650aa2cfb1757c5b3ef7b4d99a3ab37021a5f314cd20b94ea574add5f9bc2fb1"
+   "source": "e2e3eb3925979a5ca0e0ec655d6b81d2d2c091b26ec8de876c8a0824c85d2252",
+   "clean": "50d79d135eb400ae9a67376001440fdc5355f0af695416fe16d6a767931af953"
   },
   "app/src/features/admin/RemoveSheet.tsx": {
    "source": "58f94800ae468e3819f10d25400a581f5611d35255434881b56d7701e2def05f",
