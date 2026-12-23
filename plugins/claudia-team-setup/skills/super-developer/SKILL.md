@@ -103,7 +103,7 @@ not happen again." Each rule below comes from a mistake that happened more than 
    the send is not refused by the clear gate; a send with no Clear-gate error shows it.
 10. RULE: Before building from a plan, check that the base tip has what the plan names (helpers, migration numbers)
     and list any difference in the record as a deviation. CHECK: `git grep` for each named helper on the worktree base.
-11. RULE: Run the team hub's full selftest alone, never beside another full run or a peer's. Save its log, exit code
+11. RULE: A piece that touches the team hub runs the team hub's full selftest alone, never beside another full run or a peer's. Save its log, exit code
     and commit id for the final tip. CHECK: the record's VERIFY line names exit 0 and the commit id before the
     hand-off to QA (PS53).
 12. RULE: Every new test case gets its own RED run, taken with the new test in place and the fix not yet applied (the

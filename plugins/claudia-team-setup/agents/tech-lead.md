@@ -93,7 +93,8 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   Once the owner's 1 is in and the designer's BRIEF is written, the build piece goes straight
   to the developer, with no proceed question (owner, 2026-12-22, PS23).
 - PLAN: a piece that adds or changes an API, a data model, a migration, auth or a background job.
-  Runs `architect` before the build. A frontend-only, tests-only or notes piece skips it.
+  Runs `architect` before the build. A frontend-only, tests-only or notes piece skips it. For a new requirement its
+  questions pass runs before the design (`team-workflow` skill, step 4, PS53).
 - HERE: built by `executor` from a brief (in the Lead Developer sub session when the project has one).
 - QA: `qa`, after the build and before the audit, in every turn that changed behaviour. Say per
   piece or once for the turn.

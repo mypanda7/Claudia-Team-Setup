@@ -202,6 +202,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    is one) lists every open point first and asks them in its own session, each next one as soon as the last is
    answered; the Designer then raises only what the drawing itself brings up. Every session still asks only its own
    questions, and no question passes between sessions (step 3, PS53).
+   Where the requirement will need a plan (step 5), the architect's requirement questions are gathered before the
+   design too: whoever does the architect's first pass asks them in its own session, and the design starts once they
+   are answered; a detail the drawing or the plan itself raises may still come later (PS53).
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
    When the designer finalizes a build brief for an approved design, the main session forwards that brief straight to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece, with no proceed question and no second ask (owner, 2026-12-22, PS23); the owner's approval of the design is the 1, never assumed (P282); a piece that also needs a plan waits for the plan.
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
@@ -307,7 +310,7 @@ These add to the numbered steps above.
   final wording. To reach the owner on a channel outside the app that the project's CLAUDE.md
   names, the `messenger` agent carries one question at a time; give it the ANSWERED-CHECK line.
 - **Step 5, plan.** The architect works in two passes: questions first (to the owner, one at a
-  time), then `plan-<piece>.md`, which ends in GREEN LIGHT NEEDED. Nothing is built before the
+  time; for a new requirement this first pass runs before the design, step 4, PS53), then `plan-<piece>.md`, which ends in GREEN LIGHT NEEDED. Nothing is built before the
   owner's 1 on the plan. The executor's brief names the plan's path.
 - **Step 6, build.** Run pieces in the block's order; pieces marked `PARALLEL: yes` whose TOUCHES
   share nothing may run side by side when they do not write source. The brief carries OWNER,
