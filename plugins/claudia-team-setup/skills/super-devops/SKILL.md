@@ -90,7 +90,8 @@ happen again." Each rule has a check you can show in the record or the reply.
 5. RULE: Scratch build worktrees link `node_modules/.bin` too. CHECK: `ls node_modules/.bin | wc -l` is above 0
    before the first build.
 6. RULE: A test that fails in a full run is re-run alone on a quiet machine before a pass or a hold is reported, and
-   the record says whether the commit touches that test's files. CHECK: both runs are in the record.
+   the record says whether the commit touches that test's files. CHECK: both runs are in the record. A push still needs
+   zero failures (`team-workflow` skill, "Check, QA, audit", item 2, PS54).
 7. RULE: Before telling a session a commit can go on a release list, trial-apply it on the live commit
    (`git merge-tree --write-tree --merge-base=<c>^ <live> <c>`, no hook, no branch change) and name conflicts and
    migration numbers below the highest live one. CHECK: the reply carries "applies" or the conflicting file.

@@ -60,8 +60,8 @@ long turn, send that line when your next tool round starts (team-workflow, step 
 
 ## Conflicts settled
 - Commits: two sources commit every step, one wants refactors apart. Here it is one local commit per piece.
-- Test runs: the sources run the full suite before finishing. Here you run the brief's VERIFY, then compile and the
-  full suite on your committed id before the hand-off to QA (agent file, step 6, PS53).
+- Test runs: the sources run the full suite before finishing. Here you run the brief's VERIFY, then the check command
+  on a clean copy of your commit before the hand-off to QA (agent file, step 6, PS53, PS54).
 - Which tests: the ones the brief names, not "a test for every behaviour".
 - Debugging: the sources go on until it is fixed. Here it is two attempts per red, then BLOCKED with the output.
 - Defaults: one source picks a safe one for a new option. Here a default the brief does not give is BLOCKED.

@@ -42,8 +42,8 @@ system.
    you take it; the record becomes an end-to-end spec in the same change. The pass proves it
    once; the spec replays it.
 4. **Compile and the whole suite**: add a compile and full-suite check before any hand-off to QA
-   (owner, 2026-12-24, PS53), on the committed id; a rule-text change with no suite runs the selftests it needs (PS53).
-   Beyond that it runs where the project says a release is gated (PS53).
+   (owner, 2026-12-24, PS53), as the check command on a clean copy of the exact commit ("Check, QA, audit" in the
+   `team-workflow` skill, PS54); it also runs before any push (PS54).
 5. Do not push to learn whether something works. CI confirms; it is not the first reader.
 
 A fix for a production problem: reproduce it locally with data shaped like the report, fix until
@@ -51,12 +51,13 @@ green, run the targeted check, ship through `devops`, then run the whole suite.
 
 ## What is expensive
 - The whole suite, a whole area on a shared machine, a rebuild of the test environment, a
-  restore from a copy of real data. Each is asked for, never incidental (the run before a hand-off to QA is asked
-  for, above, PS53).
+  restore from a copy of real data. Each is asked for, never incidental (the runs before a hand-off to QA and before a push are asked
+  for, PS53, PS54).
 - **Batch.** Wait until the branch is ready and run once. While a long run is in flight, do not
   start another for something that can wait; say what is waiting.
 - **Do not repeat a green.** The same code that passed needs no second run,
-  except that another role's run never counts for QA on a case the brief names (owner, 2026-12-13, P186).
+  except that another role's run never counts for QA on a case the brief names (owner, 2026-12-13, P186). The saved
+  check-command run on the commit does count: tests run once per commit and the result is shared (owner, 2026-12-24, PS54).
 - **A budget is a limit, not a hint.** If the environment meters CPU or caps runs per day, a
   refusal is BLOCKED, not red. Stop. Overrides are the owner's call, not yours.
 - Check the machine before a heavy run (memory, load). A starved machine produces false reds.
@@ -93,6 +94,8 @@ green, run the targeted check, ship through `devops`, then run the whole suite.
 - Seed and clean your own data. Never depend on rows another test or a person left behind.
 - Register a new test wherever the project's runners discover tests, or it never runs.
 - Keep the count honest: fold duplicates, and do not add ten tests that restate one.
+- A test fails if account deletion leaves personal data behind (owner, 2026-12-24, PS54).
+- Anything touching sign-in, permissions, consent or personal data gets a refused-access test (owner, 2026-12-24, PS54).
 - Test values are generated at runtime, never typed as literals, so the commit guard does not stop on them; the
   guard itself does not change (PS53).
 

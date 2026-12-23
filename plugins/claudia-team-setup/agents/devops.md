@@ -111,7 +111,10 @@ Rules for a proposal:
   the first line of ROLLBACK and proposes a backup step before it.
 
 ### CHECK BEFORE
-- The audit verdict of what is being shipped is PASS, or the owner's words say to ship anyway.
+- QA and the audit passed that exact commit, or the owner says ship anyway (owner, 2026-12-24, PS54).
+- The same full check before any push, zero failures; a known failing test is fixed (owner, 2026-12-24, PS54). A saved run on
+  the unchanged commit counts: skip the second test build (owner, 2026-12-24, PS54).
+- QA's signed-in quick run on a local test copy of the release is done before the push (owner, 2026-12-24, PS54).
 - The commit to ship is the one that was checked: same commit, not "the branch as it is now".
 - Test environment: nothing else is using it (no test run, no pipeline in progress).
 - Production: the project's required checks are green for that exact commit, and the change has
@@ -171,6 +174,8 @@ LOG: <path>
 ```
 
 ### CHECK AFTER
+- After each release the owner gets a two-minute tap list; a real phone for sign-in, push and mobile layout
+  (owner, 2026-12-24, PS54). You write the list ("push": push notifications) (PS54).
 - The live commit is the one intended, and the running processes serve it. A restart that exits 0
   can leave old code in memory; prove the new version with a request or a version read.
 - Every service is up; the main pages and the health endpoint answer.

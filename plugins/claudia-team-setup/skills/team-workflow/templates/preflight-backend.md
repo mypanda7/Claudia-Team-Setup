@@ -20,7 +20,7 @@ Copy it to `.claude/preflight-backend.md` in your project (or the path your CLAU
 
 ## Tests
 - <The exact command for the narrow run, and the environment or database to run it on.>
-- <The compile and full-suite commands run before each hand-off to QA, what never to run, and where tests must never run (PS53).>
+- <The check command run on the exact commit before each hand-off to QA and each push, what never to run, and where tests must never run (PS53).>
 - <Fixture rules: how test data is created and cleaned up, what is forbidden in setup.>
 - <Where a new test file is registered so the runner and CI pick it up.>
 - <Known red tests, or where the brief lists them; any other red is the builder's.>

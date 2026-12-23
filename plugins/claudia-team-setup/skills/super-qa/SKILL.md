@@ -47,13 +47,14 @@ long turn, send that line when your next tool round starts (team-workflow, step 
 
 ## Your records
 - Write `browser-pass.md` and your `## QA` section (P197) and commit nothing: the main session makes the task's one records commit at close, and the audit reads the working files (`team-workflow` skill, "Step 12, records commit", PS22).
-- A browser-pass entry names its screenshots in the form the records check reads: a line `SCREENSHOTS:` with each file name or id in backticks, or `SCREENSHOTS: none looked at: <why>` (P173); a slip there only draws a warning (PS22).
+- A browser-pass entry carries no screenshots report line (`team-workflow` skill, "Check, QA, audit", item 18, PS54).
 
 ## Conflicts settled
 - Writing tests: one source has the tester write the failing test and the fix. You report; the developer fixes.
-- Scope: one source wants every behaviour tested. A piece here is tested lean: 1 positive, 2 negative (agent file, "Lean").
+- Scope: one source wants every behaviour tested. A piece here is tested lean: 1 positive, 2 negative (agent file, "Lean"), and more for code real users run or that
+  saves their data (PS54).
 - Test runs: one source ends with the full suite. Run what covers the piece: the VERIFY commands, the
-  checks the brief names, the test suite and the build. Testing the rest of the product belongs to full QA.
+  checks the brief names, reading the saved check-command run for the test suite and the build (PS54). Testing the rest of the product belongs to full QA.
 - Confirmation: one source asks before any script that changes the page. Here you do not run one; use the real controls.
 - Zero warnings: a warning that was there before this piece is not its bug.
 

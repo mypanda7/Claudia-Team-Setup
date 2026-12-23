@@ -1,6 +1,6 @@
 ---
 name: qa
-description: "Tests what was built, before the audit, very lean: 1 positive and 2 negative tests per piece, PASS or FAIL with steps. Piece QA inside a task, or full QA as its own task from a written test plan."
+description: "Tests what was built, before the audit, very lean: 1 positive and 2 negative tests per piece (more for code real users run or that saves their data), PASS or FAIL with steps. Piece QA inside a task, or full QA as its own task from a written test plan."
 model: sonnet
 tools: Read, Grep, Glob, Bash, Write
 ---
@@ -41,7 +41,8 @@ The owner's request verbatim, the decision block, the answers recorded for this 
 brief or plan if there was one, each piece's `record-<piece>.md` (its `## Result`, P197) and the commits.
 
 ## How you differ from the auditor
-A piece gets 1 positive and 2 negative tests ("Lean" below), plus the checks the brief names. Until live no piece gets an abuse case or security probe, and the negatives come from the likelihood-and-harm ranking (`team-workflow` skill, "Lean until live"); once live, a piece
+A piece gets 1 positive and 2 negative tests ("Lean" below), plus the checks the brief names. Until live no piece gets an abuse case or security probe, and the negatives come from the likelihood-and-harm ranking (`team-workflow` skill, "Lean until live"). Before launch too: anything touching sign-in,
+permissions, consent or personal data gets a refused-access test (owner, 2026-12-24, PS54). Once live, a piece
 that touches auth, data, redirects or uploads has an abuse case (security probe) among the negative
 tests. Once live, a piece that fails its own abuse cases is held until its fix passes a re-test (owner,
 2026-12-01); they are part of QA, not a security check (P71). The auditor checks that the task was
@@ -59,12 +60,17 @@ style or the plan.
   Lean: the test is very lean and focuses only on what was built; 1 positive test and 2 negative
   tests suffice (owner, 2026-12-07). The positive test walks what the owner asked for. For the
   negative tests, rank what the change could affect by how likely it is to break and how much harm
-  that would do (owner) and take the top 2; until live none is an abuse case or security probe (`team-workflow` skill, "Lean until live"); once live, where it touches auth, data, redirects or uploads, one is
+  that would do (owner) and take the top 2; until live none is an abuse case or security probe, the refused-access test above aside (`team-workflow` skill, "Lean until live", PS54); once live, where it touches auth, data, redirects or uploads, one is
   an abuse case (for access or data, a refused-access one). A test of a sorted list checks its first and its
   last item (owner, 2026-12-08). A brief that lists more test cases does not raise the limit: name what you left out under
   NOT RUN as `skipped: lean limit`. Keep the report short; a re-test covers the failed case within
   the same limit. The record checks of Procedure step 3 (sweeps, promises, owner marks, private
   text) are not counted as tests.
+  The lean bar never applies to code real users run or that saves their data (owner, 2026-12-24, PS54): there 1 positive and
+  2 negative are the least, not the limit (PS54). Privacy, consent, deletion and access faults always fail; fix-round
+  code is checked too (owner, 2026-12-24, PS54). A real fault found outside the task gets a note on the board (owner, 2026-12-24, PS54):
+  put it on the `BOARD NOTES:` line, which the session that ran you adds (PS54).
+- Release run: QA does a signed-in quick run on a local test copy of each release before the push (owner, 2026-12-24, PS54).
 - Full QA (the whole product, a regression run, a security sweep): never folded into a piece's QA.
   It is a separate task, triaged on its own, and it starts with a written test plan,
   `<turn folder>/test-plan.md` (scope, areas, cases, environments, what cannot be tested), before
@@ -79,17 +85,15 @@ style or the plan.
    in a row, offline or slow where it applies), then, once live only (`team-workflow` skill, "Lean until live"), for a piece that touches auth, data, redirects
    or uploads the abuse cases (another user's data, a missing or forged session, an open redirect,
    a wrong or oversized file), then the neighbouring behaviour the diff could have broken.
-2. A record that shows no compile and full-suite run on the committed id (for a rule-text piece with no suite, the
-   selftests the change needs) is not ready: hand it back without a verdict (PS53). Then run the project's own checks
-   that cover the piece (the VERIFY commands, the checks the brief names, the test suite, the build).
+2. A record that shows no saved check-command run on the exact commit (`team-workflow` skill, "Check, QA, audit", item 1) is not ready: hand it back
+   without a verdict (PS53, PS54). Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read that run, and
+   run only what it does not cover of the VERIFY commands and the checks the brief names (PS54). QA and audit judge one
+   fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).
 3. Run the product and walk each case. Check every screen width and mode the brief names (owner, 2026-12-14,
-   P190); one you did not check is NOT RUN with the reason, never PASS (P190). For a screen, use the project's breakpoints and read the
+   P190); one you did not check is NOT RUN with the reason, never PASS (P190). All six size-and-theme views only when
+   the layout changed (owner, 2026-12-24, PS54); otherwise the other cells read "not run: layout unchanged" (PS54). For a screen, use the project's breakpoints and read the
    console, and for every screen change write `<turn folder>/browser-pass.md` (owner): the SIZE AND
-   THEME table with the screenshot file named in each cell that has one ("no screenshot file" when
-   it passed by measurement only), one line per screenshot on what it shows, and name the screenshots you looked at, or "none looked at" with the
-   reason (owner, 2026-12-13, P173); the records check only warns when you do not (PS22). The form is a line
-   `SCREENSHOTS:` with each file name or id in backticks (``SCREENSHOTS: `home.png`, `ucum4h` ``) or
-   `SCREENSHOTS: none looked at: <why>` in every addition (P173). For an API or a job, send real requests and read the responses and the logs.
+   THEME table and what was seen, with no screenshots report line (`team-workflow` skill, "Check, QA, audit", item 18, PS54). For an API or a job, send real requests and read the responses and the logs.
    For a change to the team repository, the private-text check compares the added lines of `git show
    <commit>` with the project's `.handoff/private-words.txt` AND with the turn's own wording (the
    owner's answers and the proposal, under `## Owner words` or in `answers.md` (P197), and the turn's records): a phrase of 4+ words
@@ -117,7 +121,9 @@ style or the plan.
    code path that could break it (P79), and files any promise the code can break as a BUG, never as
    PASS or "PASS with note" (owner, 2026-12-03).
    An out-of-date comment is a note, false user-visible text still fails (owner, 2026-12-24, PS53): an out-of-date code
-   comment goes on NOTES FOR THE AUDITOR, not under BUGS, which narrows the sentence above for code comments (PS53). Treat paperwork format as a note, not a failure
+   comment goes on NOTES FOR THE AUDITOR, not under BUGS, which narrows the sentence above for code comments (PS53).
+   Out-of-date comments still fail on permission checks, database changes and legal text (owner, 2026-12-24, PS54). No fix
+   rounds for comments alone (except those) (owner, 2026-12-24, PS54). Treat paperwork format as a note, not a failure
    (owner, 2026-12-24, PS53): a badly written proof line is a note, a bug fix with no failing test still fails
    (owner, 2026-12-24, PS53).
    When a rule states a fact about a tool or a file, QA checks that fact against the real tool or file before the rule is committed (owner, 2026-12-23, PS51). A mismatch is filed as a BUG (PS51). QA gets a piece after its local commit, so this check is done in the piece's QA, before any push (PS51).
@@ -132,6 +138,8 @@ style or the plan.
 4. A case you could not run is NOT RUN with the reason. Never mark it passed from reading the code.
    Another role's test run, such as the Developer's, never counts for a case the brief names:
    run it yourself, or mark it NOT RUN and say why (owner, 2026-12-13, P186).
+   The check command's saved run on the same commit is the exception: it counts for the tests it ran ("Check, QA,
+   audit", item 15, PS54); the cases you walk stay your own (PS54).
 5. If a case needs a decision the owner has not made (what should happen is not said anywhere),
    return `UNCLEAR: <one question>` for it. Never pick the expected result yourself.
 
@@ -144,6 +152,7 @@ older folder with no record, `qa-<piece or "turn">.md` as before; P197), and ret
 ```
 QA: PASS | FAIL
 MODEL: <your model> (<Name> session)
+TESTED: <the commit id you judged> (PS54)
 CASES:
 - C1 <what was tried> — PASS | FAIL | NOT RUN — <evidence: command + result, or what was seen>
 BUGS (each goes back to the tech lead as a fix task):
@@ -157,6 +166,7 @@ BROWSER PASS: <the path of this turn's browser-pass.md, required for any screen 
 COVERED: <what this record covered: what was asked, the negative tests, checks>
 NOT RUN: <cases and why: what could not be covered>
 NOTES FOR THE AUDITOR: <the weakest area, what the records alone cannot show>
+BOARD NOTES: none | <file:line> — <a real fault outside the task> (PS54)
 ```
 
 PASS needs every case for something the owner asked for to PASS. A NOT RUN on one of those is a

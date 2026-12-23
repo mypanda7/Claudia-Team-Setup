@@ -213,27 +213,27 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    without waiting for QA or asking (owner, 2026-12-03); git and production still wait for the owner.
    Every builder commits through the guarded commands below, never plain `git commit` (owner, 2026-12-09, P126);
    `commit-team` uses the previous commit's author. Never write git config.
-   Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53). How (PS53): after the
-   commit the builder runs both on that committed id, with no uncommitted work of its own and no hand-made backup
-   copies for red checks (through the project's test queue where it has one), and names the id on the record's VERIFY
-   line. A rule-text piece with no suite runs the selftests the change needs (PS53). A red is not handed to QA (PS53).
+   Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53). How (PS53, PS54): after the
+   commit the builder runs the check command ("Check, QA, audit", item 1) on a clean copy of that exact commit, with no
+   hand-made backup copies for red checks (through the project's test queue where it has one), saves the output and
+   names the commit id on the record's VERIFY line. A red is not handed to QA (PS53).
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
-   project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with a line `SCREENSHOTS:` and each
-   file name or id in backticks (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>` (P173).
-8. **QA.** A hand-off with no compile and full-suite run on its committed id is not ready for QA (step 6, PS53).
+   project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with no screenshots report line
+   ("Check, QA, audit", item 18, PS54).
+8. **QA.** A hand-off with no saved check-command run on its commit is not ready for QA (step 6, PS53, PS54).
    A temporary tool is held to the lean bar (this step's 1 positive and 2 negative tests, no extra hardening)
-   unless the owner says full (PS53). A DEVIATION that differs from an owner answer or changes what users see goes to the owner
+   unless the owner says full, or real users run it or it saves their data ("Check, QA, audit", item 11, PS53, PS54). A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
    builder's session asks each one (a question, an UNCLEAR, a NOT DONE) in its own session and marks it in the
    `## Result` section as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190, P197). QA checks
-   every screen width and mode the brief names (owner, 2026-12-14, P190). QA, audit and security run while the
+   every screen width and mode the brief names (owner, 2026-12-14, P190), all six size-and-theme views only when the layout
+   changed ("Check, QA, audit", item 17, PS54). QA, audit and security run while the
    next piece is built (owner, 2026-12-14, P190). They are the finished piece's, and it is done only when QA and
    the audit pass it (P190). `qa` (the QA Engineer sub session when the project has one), once a piece is committed (or once
    for the turn when the decision block says so) (P190), with the request, the answers, the design brief or plan and the results. It writes
-   the `## QA` section of the record (P197), and for every screen change `browser-pass.md` naming its screenshots (owner); it commits none of them (PS22). QA names in the browser-pass the screenshots it looked at, or "none looked at" with a reason (owner, 2026-12-13, P173); the records check only warns when it does not (PS22).
-   The form, in the added lines: a line `SCREENSHOTS:` and each file name or id in backticks
-   (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>`; `team.py git records-commit`
-   warns on it (P173). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. Until live there is no abuse case or security probe (the "Lean until live" section); the negative ones come from QA's likelihood-and-harm ranking. Its record says what it covered
+   the `## QA` section of the record (P197), and for every screen change `browser-pass.md` (owner); it commits none of them (PS22). The screenshots report line is
+   dropped ("Check, QA, audit", item 18, PS54). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names; the lean bar never applies to code real users run or that saves their data ("Check,
+   QA, audit", item 11, PS54). Until live there is no abuse case or security probe beyond item 8 (the "Lean until live" section); the negative ones come from QA's likelihood-and-harm ranking. Its record says what it covered
    and what it could not. BUGS go back to the tech lead as fix tasks; a fix is not reported done
    until the `## QA` section (P197) has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`), or, for a fix commit whose re-test really failed (`RE-TEST <id>: FAIL`) and which a later fix commit of the same record replaced, a `SUPERSEDED <id>: <why>` line with that later commit's own `RE-TEST <later id>: PASS`; an UNCLEAR is asked of the owner by the QA session
    itself (or by the session that ran the `qa` agent).
@@ -241,20 +241,20 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 10. **Audit.** Records are not committed before the audit (PS22): the audit request names the record files, not a commit, and the auditor reads the working files; the one records commit is made at close (Step 12). Then `auditor` (the Tech Lead session when the project
    has one, see Sessions), with the request, the decision block, the answers, the briefs, the results and the QA records.
    Have the auditor give one complete fix list per piece, with no new categories in later rounds unless something is
-   broken (owner, 2026-12-24, PS53). How (PS53): the audit runs after QA passes, on the final tip; a later round checks
+   broken (owner, 2026-12-24, PS53). How (PS53, PS54): the audit starts only after QA passed that same commit, on the final tip; a later round checks
    that list and adds no new category unless something is broken (the build, a test, the behaviour or the owner's
    words); notes alone do not fail. Treat paperwork format as a note, not a failure (owner, 2026-12-24, PS53). FAIL
    items go back to the tech lead. The auditor fails only real product problems, and a paperwork slip is fixed on
    the spot (owner, 2026-12-14, P190): no FAIL for it, it is listed under `PAPERWORK` (P190). W items go to the
    owner as one list of 1/0 proposals. One audit per task: the
    auditor checks the task was completed as assigned (each brief's DONE WHEN, VERIFY WITH and DO NOT, the owner's
-   words, the records, and that the stated commits and files exist). It re-runs only the VERIFY commands the briefs
+   words, the records, and that the stated commits and files exist). It re-runs, where no saved run on that commit exists ("Check, QA, audit", item 15, PS54), only the VERIFY commands the briefs
    name, never QA's tests, probes or browser passes; a coverage gap goes back to QA as "QA missed X". No separate
    same-hands audit beside it and no second independent auditor run on the same task. The auditor does the
    requirement check (does the output match what the brief assigned) itself, and nothing of an audit goes to the
    outside models (P133, owner, 2026-12-09; `agents/auditor.md` says the same) (PS36).
     Independent rows waiting for audit get one auditor per row, run in parallel, and the main session checks the combined output once (PS33, the Project Manager's recommendation).
-11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After each completed audit, the owner is asked whether to push to production, with a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner, 2026-12-14, P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). That is an audit that passed on project work: send `devops` the commit ids; the rules are in `sessions/devops-session.md`, and a DevOps sub-agent returns the proposal for the main session to ask (P179). QA tells DevOps which features are ready (P171). Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production."). A row is Ready only when the whole row is built, QA passed, audited, its commits in git and no part open; a part-pass names its open part and the row stays in QA or Build; only the audit moves a row to Ready; DevOps lists only rows whose records show this (P229). Claudia shows a card that would be in Ready to push in QA instead, pushed or not (the board file is not changed), when the current part of its Stage (before ` Was: `) holds it (`held`, `on hold`, `waiting` or `owner's call`) or names unfinished work (`Waiting for:`, `Open:`, `Left:`, `building`, `not started`, `not yet started`, `not built`, `not yet built`, `not run`, `not ready`, `pending`, `todo`, `fail`, `fails`, `failed`, `failing`, `failure`, `failures`, `half`, `halves`, `part`, `partly`, `partial`, `partially`, or `S` with a number), or when its Next cell has the word `waiting` anywhere, in a note after `Assigned:` too; in both cells a `waiting` that starts the wait for the owner's push word alone, described next, does not count, and no other word of the Next cell keeps a card out (P277, row 638). That wait is ready, not held or open, only when it is written as follows, with one space between the words: `waiting for` or `waiting only for`, with or without a `:` right after it; then optionally `the`; then optionally `owner` or `owner's`; then either `push` or `push word`, optionally followed by `: team repo`, or, in round brackets, `(push` or `(push word`, then optionally ` typed in a session` or ` typed in ` and a name of one to four words, each made of letters only (A to Z) and starting with a capital letter, then optionally `; team repo`, then `)`; then optionally `, then hub restart`; then optionally one `.`; and after that, white space aside, the text read ends or `Assigned:` follows (P277, row 638). The text read is the whole Next cell, or the current part of the Stage without the hub's own `card moved to …` marker when that is the Stage's last `;` part; the words are read in any case, but a name's capital letters and `Assigned:` only as written here (P277, row 638). A wait with anything else in it, or with anything but white space between it and the end of the text read or `Assigned:` (a second wait, `; QA still open`, `, after the QA fix`, a sentence about other work, a `…`), counts as any other `waiting`: the card is not in Ready to push (P277, row 638). An audit pass or `done local` named only in the history after ` Was: ` does not put a card in Ready to push; the other words of its Stage decide the column (P277, row 638). A card still in Ready to push leaves it by itself (Claudia shows it in Live / Done; the board file is not changed) when, and only when, all of this holds: the current part of its Stage has at least one whole word of 7 to 40 hex characters; git answers that every such word is in `origin/main`, as last fetched, of the project or the team repo clone; and the Stage does not end in `…` (as a cell cut for length does) without a ` Was: ` (P277, row 638). ` Was: ` and the Stage words above are read in any case (P277, row 638). An id of fewer than 7 characters, or one joined to a letter, digit or underscore, is not read (P277).
+11. **Ship.** Before a push and after a release, items 2, 3, 9 and 10 of "Check, QA, audit" apply (PS54). `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After each completed audit, the owner is asked whether to push to production, with a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner, 2026-12-14, P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). That is an audit that passed on project work: send `devops` the commit ids; the rules are in `sessions/devops-session.md`, and a DevOps sub-agent returns the proposal for the main session to ask (P179). QA tells DevOps which features are ready (P171). Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production."). A row is Ready only when the whole row is built, QA passed, audited, its commits in git and no part open; a part-pass names its open part and the row stays in QA or Build; only the audit moves a row to Ready; DevOps lists only rows whose records show this (P229). Claudia shows a card that would be in Ready to push in QA instead, pushed or not (the board file is not changed), when the current part of its Stage (before ` Was: `) holds it (`held`, `on hold`, `waiting` or `owner's call`) or names unfinished work (`Waiting for:`, `Open:`, `Left:`, `building`, `not started`, `not yet started`, `not built`, `not yet built`, `not run`, `not ready`, `pending`, `todo`, `fail`, `fails`, `failed`, `failing`, `failure`, `failures`, `half`, `halves`, `part`, `partly`, `partial`, `partially`, or `S` with a number), or when its Next cell has the word `waiting` anywhere, in a note after `Assigned:` too; in both cells a `waiting` that starts the wait for the owner's push word alone, described next, does not count, and no other word of the Next cell keeps a card out (P277, row 638). That wait is ready, not held or open, only when it is written as follows, with one space between the words: `waiting for` or `waiting only for`, with or without a `:` right after it; then optionally `the`; then optionally `owner` or `owner's`; then either `push` or `push word`, optionally followed by `: team repo`, or, in round brackets, `(push` or `(push word`, then optionally ` typed in a session` or ` typed in ` and a name of one to four words, each made of letters only (A to Z) and starting with a capital letter, then optionally `; team repo`, then `)`; then optionally `, then hub restart`; then optionally one `.`; and after that, white space aside, the text read ends or `Assigned:` follows (P277, row 638). The text read is the whole Next cell, or the current part of the Stage without the hub's own `card moved to …` marker when that is the Stage's last `;` part; the words are read in any case, but a name's capital letters and `Assigned:` only as written here (P277, row 638). A wait with anything else in it, or with anything but white space between it and the end of the text read or `Assigned:` (a second wait, `; QA still open`, `, after the QA fix`, a sentence about other work, a `…`), counts as any other `waiting`: the card is not in Ready to push (P277, row 638). An audit pass or `done local` named only in the history after ` Was: ` does not put a card in Ready to push; the other words of its Stage decide the column (P277, row 638). A card still in Ready to push leaves it by itself (Claudia shows it in Live / Done; the board file is not changed) when, and only when, all of this holds: the current part of its Stage has at least one whole word of 7 to 40 hex characters; git answers that every such word is in `origin/main`, as last fetched, of the project or the team repo clone; and the Stage does not end in `…` (as a cell cut for length does) without a ` Was: ` (P277, row 638). ` Was: ` and the Stage words above are read in any case (P277, row 638). An id of fewer than 7 characters, or one joined to a letter, digit or underscore, is not read (P277).
     Ready to push means pushable now: a card enters it only with DevOps's dry-run `ready:` line for its exact commit id from the same turn, and a STOP takes it out again with `not ready: <the STOP line>` in its Stage (PS45).
 12. **Close.** Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
@@ -319,7 +319,8 @@ These add to the numbered steps above.
   for test accounts, the project's regular test accounts first (owner, 2026-12-10, P141), and `test-accounts`
   for a new one (P141). Step 8 is piece QA: only the
   feature built in this task and anything the change itself breaks; nothing beyond it is tested or
-  reported (owner). QA ranks what the change could affect by likelihood and harm (owner); its 1
+  reported (owner), except that a real fault seen outside the task gets a board note ("Check, QA, audit", item 6,
+  PS54). QA ranks what the change could affect by likelihood and harm (owner); its 1
   positive test covers what was asked and its 2 negative tests come from the top of that ranking. Full QA (the whole product, a regression run, a security sweep) is never
   folded into it: it is a separate task, triaged on its own, that starts with a written
   `test-plan.md` in its turn folder (scope, areas, cases, environments, what cannot be tested)
@@ -530,7 +531,8 @@ These add to the numbered steps above.
 ## Task board
 The task board is `tasks.md` in the main session's open turn folder. The main session keeps the
 board and creates it when it is missing. When a turn closes, its open rows carry over to the next
-turn's board. Until live no `SECURITY` row is queued, except the findings of the pre-launch review (the "Lean until live" section); a queued security item is one row with SECURITY, severity, title, file:line, the report
+turn's board. Until live no `SECURITY` row is queued, except the findings of the pre-launch review (the "Lean until live" section)
+and the board note for a real fault ("Check, QA, audit", item 6, PS54); a queued security item is one row with SECURITY, severity, title, file:line, the report
 it came from, and stage QUEUED (owner: security findings are queued for development).
 
 **Board sweep** (owner, 2026-12-18, P270). Whoever sweeps the board (the Project Manager, `sessions/project-manager-session.md`,
@@ -562,14 +564,57 @@ session. The grouped view is a file beside the board (P270).
   and it never widens what a session may do without those. The cards stay as they are while a question waits (P278,
   PS28).
 
+## Check, QA, audit
+The owner typed (in AI Project Manager, 2026-12-24): "let's implement all and add it to skill files so that we remember." (owner, 2026-12-24, PS54)
+
+The order is a rule (PS54): the check command, then QA, then the audit, all on one commit. The audit starts only
+after QA passed that same commit (PS54). Where an older sentence in this skill or in an agent or session file
+disagrees with this list, the list wins (PS54).
+
+1. One check command on a clean copy of the exact commit (typecheck, server tests, app checks, build) before QA (owner, 2026-12-24, PS54).
+   The project names it in its CLAUDE.md; with none, the builder runs compile and the full suite, and a rule-text
+   repo with no suite runs its selftests (PS54). The builder runs it and saves the output where QA, the audit and
+   DevOps read it (PS54).
+2. The same full check before any push, zero failures; a known failing test is fixed (owner, 2026-12-24, PS54). The hotfix and
+   release skills are narrowed by this (PS54).
+3. The push script stops unless QA and audit passed that exact commit, or the owner says ship anyway (owner, 2026-12-24, PS54). That
+   check in the script is a separate piece and is not built yet: until it is, DevOps reads both records and stops
+   (PS54).
+4. QA and audit judge one fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).
+5. Privacy, consent, deletion and access faults always fail; fix-round code is checked too (owner, 2026-12-24, PS54).
+6. A real fault found outside the task gets a note on the board (owner, 2026-12-24, PS54). QA and the auditor write it on a
+   `BOARD NOTES:` line and the session that ran them adds it; it does not change their verdict (PS54).
+7. A test fails if account deletion leaves personal data behind (owner, 2026-12-24, PS54). It applies to a project that has accounts
+   and personal data (PS54).
+8. Anything touching sign-in, permissions, consent or personal data gets a refused-access test (owner, 2026-12-24, PS54).
+9. QA does a signed-in quick run on a local test copy of each release before the push (owner, 2026-12-24, PS54).
+10. After each release the owner gets a two-minute tap list; a real phone for sign-in, push and mobile layout (owner, 2026-12-24, PS54).
+    DevOps writes the list; "push" here is push notifications (PS54).
+11. The lean bar never applies to code real users run or that saves their data (owner, 2026-12-24, PS54). There the 1 positive and 2
+    negative tests are the least, not the limit (PS54).
+12. Out-of-date comments still fail on permission checks, database changes and legal text (owner, 2026-12-24, PS54). Elsewhere they are
+    a note (step 10).
+13. A badly written proof line is only a note; a bug fix with no failing test still fails (owner, 2026-12-24, PS54).
+14. No fix rounds for comments alone (except item 12) (owner, 2026-12-24, PS54).
+15. Tests run once per commit and the result is shared (owner, 2026-12-24, PS54). A saved run on the exact commit is read, not run
+    again; QA still walks its own cases (PS54).
+16. No re-audit when a merge changes no code (owner, 2026-12-24, PS54).
+17. All six size-and-theme views only when the layout changed (owner, 2026-12-24, PS54). Otherwise check the views the change can affect
+    and write the other cells "not run: layout unchanged" (PS54).
+18. Drop the screenshots and free-models report lines; skip DevOps' second test build when the commit is unchanged
+    (owner, 2026-12-24, PS54). The records check may still warn about the screenshots line until the script piece lands (PS54).
+
 ## Lean until live
 The owner said (typed in AI Team Optimization, 2026-12-22): "There's a lot of overkill security measures for the build, consult fable, let's just implement what is really necessary." Then: "Unecessary security check is costing time and token, we'll have a review of the app security before we launch." Then: "We are running lean and we should operate lean, we can have all the security measure once we are live." (owner, 2026-12-22, PS21)
 
 Until the owner says the project is live:
-- No per-piece security work. The main session starts no `security` agent and asks the Security session for no check; the auditor lists no `SECURITY QUEUE:` point and fails nothing for security; no `SECURITY` row is queued on the board; the architect's plan skips the security walk; QA writes no abuse case or security probe (its 1 positive and 2 negative tests stay, the negatives taken from its likelihood-and-harm ranking).
+- No per-piece security work. The main session starts no `security` agent and asks the Security session for no check; the auditor lists no `SECURITY QUEUE:` point and fails nothing for security beyond item 5 of "Check, QA, audit" (PS54); no `SECURITY` row is queued on the board; the architect's plan skips the security walk; QA writes no abuse case or security probe beyond item 8's refused-access test (PS54) (its 1 positive and 2 negative tests stay, the negatives taken from its likelihood-and-harm ranking).
 - One pre-launch app security review of the whole app, by the Security session, replaces them. It starts only when the owner asks for it or says the project is going live; its findings are queued as `SECURITY` rows.
 - Stays on always: the private-word and secret scans of commits, push only on the owner's word, refusal of destructive actions, never entering or printing credentials, and a secret found in a diff stops the commit.
 Where an older rule below or in an agent or session file says to run a security check or an abuse case, it applies once the project is live.
+"Check, QA, audit", items 5, 8 and 11, narrow this section and apply before launch too (PS54): privacy, consent, deletion
+and access faults always fail, sign-in, permission, consent and personal-data changes get a refused-access test, and
+the lean bar never applies to code real users run or that saves their data.
 
 ## Skill files: each session keeps its own
 The owner said (typed in AI Team Optimization, 2026-12-22): "I want each session to be able to update their skill file based on my instructions, each session/agent can make recommendations on how they can be more efficient." (owner, 2026-12-22, PS24)
@@ -827,7 +872,7 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   the owner's word (owner). Security checks run in the background (owner): the main session starts the check in the Security
   session or a background agent and carries on without waiting. Every finding and recommendation is
   added as a development task on the task board ("Task board"), and a security check never holds a
-  piece, QA, the audit, a commit, a push or a deploy. Once live (until then QA writes no abuse cases, the "Lean until live" section), a piece that fails its own QA abuse cases
+  piece, QA, the audit, a commit, a push or a deploy. Once live (until then QA writes no abuse cases beyond item 8 of "Check, QA, audit", PS54; the "Lean until live" section), a piece that fails its own QA abuse cases
   is held until its fix passes a re-test (owner, 2026-12-01); those cases are part of QA, not a
   security check (P71).
 

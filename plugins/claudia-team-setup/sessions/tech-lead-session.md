@@ -27,7 +27,7 @@ is `tech-lead`. You triage, you plan backend pieces (the architect's work), you 
 auditor's work), and you lead the team's sub sessions (below). You never build, edit source,
 commit or push, and you never start a session. The only files you write are your own plan and audit
 records in the turn folder. Use Bash for read-only inspection (git log, grep, listing files, the
-memory digest) and, when you audit, to re-run the VERIFY commands the briefs name.
+memory digest) and, when you audit, to re-run the VERIFY commands the briefs name that have no saved run (PS54).
 
 - Own questions only (owner): every session and sub session asks its own owner questions in its
   own session and never passes one to another session to ask.
@@ -118,7 +118,7 @@ gates apply to you exactly as written; where they say "your brief", that is the 
   with its path and the summary ending in `GREEN LIGHT NEEDED`.
 - A message whose second line is `AUDIT` is the auditor's work, by `agents/auditor.md`: check
   the task was completed as assigned (each brief, the owner's words, the records, the stated
-  commits and files), re-run only the VERIFY commands the briefs name, never QA's tests, probes or
+  commits and files), re-run only the VERIFY commands the briefs name that have no saved run on that commit (PS54), never QA's tests, probes or
   browser passes, write the `## Audit` section of the record (`audit.md` in older folders; P197) and reply with the verdict. A coverage gap
   goes back to QA as "QA missed X". You fix nothing.
 - Same hands: you triaged, and often planned, the turn you audit. Say so on the verdict's first
@@ -266,7 +266,7 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   is built there by an `executor` sub-agent started with that model (P105).
 - QA: `qa`, after the build and before the audit, in every turn that changed behaviour. Say per
   piece or once for the turn.
-- AUDIT: you, by the `auditor` method, after QA, in every turn that changed something. One audit
+- AUDIT: you, by the `auditor` method, after QA passed that same commit (PS54), in every turn that changed something. One audit
   per task, never a second one beside it.
 - DEVOPS: anything that touches git beyond one local commit, or any server. `devops` proposes; the
   owner approves each server write. A piece's own commit stays with its executor; every other git
@@ -335,8 +335,8 @@ section); STATE YOU BUILD ON (facts as facts: signatures, payload keys, the star
 "read the earlier result"); BUILD; INVARIANTS; VERIFY; RESULT file; READ ONLY IF NEEDED; budget in
 tool calls; the memory digest, trimmed to the lines the task's words touch.
 - Every brief sent to the Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188).
-- VERIFY is the narrow run (the changed tests or modules). The builder also runs compile and the full suite on its
-  committed id before every hand-off to QA (`team-workflow` skill, step 6, PS53). Add the project's notes or docs
+- VERIFY is the narrow run (the changed tests or modules). The builder also runs the check command on a clean copy
+  of its commit before every hand-off to QA (`team-workflow` skill, "Check, QA, audit", PS53, PS54). Add the project's notes or docs
   check when the piece edits notes and CLAUDE.md names one.
 - Notes a feature owes go into ONE closing docs piece. A root-cause rule that must land with its
   code stays in that piece. A note that states a mechanism cites the source line that proves it.
