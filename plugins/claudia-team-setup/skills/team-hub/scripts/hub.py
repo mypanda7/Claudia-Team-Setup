@@ -1971,7 +1971,9 @@ class DoneDates:
             return {}
 
 
-MARK_KEYS = {"created", "started", "paused", "resumed", "owner", "doneTime"}
+MARK_KEYS = {"created", "started", "startedBy", "pauses", "owner", "doneTime", "col"}
+PAUSE_KEYS = {"at", "why", "who", "resumed"}
+PAUSE_KEEP = 20
 MARK_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\dZ")
 HOLD_WHY = re.compile(r"(?:hold:|held until)\s*(.*)", re.I)
 
@@ -1983,20 +1985,27 @@ def parse_marks(raw):
     except (ValueError, RecursionError):
         return None
     when = lambda t, none=True: (t is None and none) or (isinstance(t, str) and MARK_TIME.fullmatch(t) is not None)
-    pause = lambda p: p is None or (isinstance(p, dict) and set(p) == {"at", "why"} and when(p["at"], False) and isinstance(p["why"], str))
-    ok = (isinstance(got, dict) and set(got) == {"v", "marks"} and got["v"] == 1 and isinstance(got["marks"], dict)
+    pause = lambda p: (isinstance(p, dict) and set(p) == PAUSE_KEYS and when(p["at"], False) and when(p["resumed"])
+                       and isinstance(p["why"], str) and isinstance(p["who"], str))
+    if isinstance(got, dict) and set(got) == {"v", "marks"} and got["v"] == 1 and isinstance(got["marks"], dict):
+        return {}  # the first format took every card's first sight for its real date: those dates are dropped
+    ok = (isinstance(got, dict) and set(got) == {"v", "marks"} and got["v"] == 2 and isinstance(got["marks"], dict)
           and len(got["marks"]) <= DONE_KEEP
-          and all(isinstance(k, str) and isinstance(v, dict) and set(v) == MARK_KEYS and when(v["created"], False)
-                  and when(v["started"]) and when(v["resumed"]) and when(v["doneTime"]) and pause(v["paused"])
-                  and isinstance(v["owner"], str) for k, v in got["marks"].items()))
+          and all(isinstance(k, str) and isinstance(v, dict) and set(v) == MARK_KEYS and when(v["created"])
+                  and when(v["started"]) and when(v["doneTime"]) and isinstance(v["startedBy"], str)
+                  and isinstance(v["owner"], str) and (v["col"] is None or isinstance(v["col"], str))
+                  and isinstance(v["pauses"], list) and len(v["pauses"]) <= PAUSE_KEEP and all(pause(x) for x in v["pauses"])
+                  for k, v in got["marks"].items()))
     return got["marks"] if ok else None
 
 
 class CardMarks:
-    """Per card, the times the hub saw it change, in <sha16>-marks.json ({"v":1,"marks":{n: {created, started, paused {at, why},
-    resumed, owner, doneTime}}}, ISO UTC minutes); path None = memory only. Between two board answers: first sight = created;
-    leaving Backlog and Triage = started (reset when the assigned set changes to another non-empty one); a held tag = paused,
-    its going = resumed. Never raises: a file that cannot be read or is not what the hub writes is left alone and the marks stay in
+    """Per card, the times the hub saw it change, in <sha16>-marks.json ({"v":2,"marks":{n: {created, started, startedBy, pauses
+    [{at, why, who, resumed}], owner, doneTime, col}}}, ISO UTC minutes); path None = memory only. The first board answer of an
+    empty store is the baseline: its cards are old, so their created, started and done stay unknown (null) until the hub sees them
+    change. Later: a new card's first sight = created; leaving Backlog and Triage = started, by the cards' assigned names (reset
+    when the assigned set changes to another non-empty one); a held tag = a new pause (every pause is kept, the last 20), its
+    going = that pause's resume; first sight in Done, or the move into it = done. Never raises: a file that cannot be read or is not what the hub writes is left alone and the marks stay in
     memory; a failed write is tried again at the next change. At most DONE_KEEP cards, the oldest drop."""
     # shortcut: file store; it moves to the database when the docs table allows a `marks` row
 
@@ -2019,56 +2028,66 @@ class CardMarks:
             self.locked = True
 
     def stamp(self, rows):
-        """{n: {created, started, paused, resumed, done}} for the rows of the board; saves a change."""
+        """{n: {created, started, startedBy, paused, resumed, pauses, done}} for the rows of the board; saves a change."""
         try:
             with self.lock:
                 if not self.loaded and self.path:
                     self._load()
                 now = self.now()
+                baseline = not self.marks
                 for r in rows:
                     n = r.get("n")
                     if n is None:
                         continue
                     m = self.marks.get(n)
                     if m is None:
-                        m = self.marks[n] = {"created": now, "started": None, "paused": None, "resumed": None, "owner": "", "doneTime": None}
+                        m = self.marks[n] = {"created": None if baseline else now, "started": None, "startedBy": "", "pauses": [],
+                                             "owner": "", "doneTime": None, "col": None}
                         self.dirty = True
                     before = json.dumps(m, sort_keys=True)
-                    tags, col = r.get("tags", []), r.get("col")
+                    tags, col, prev = r.get("tags", []), r.get("col"), m["col"]
                     owner = "|".join(sorted(r.get("assigned", [])))[:400]
-                    if col not in ("backlog", "triage") and m["started"] is None:
-                        m["started"] = now
-                    elif owner and m["owner"] and owner != m["owner"] and m["started"]:
-                        m["started"] = now  # a hand-over
+                    working = col not in ("backlog", "triage")
+                    if working and m["started"] is None and (m["created"] is not None or prev in ("backlog", "triage")):
+                        m["started"], m["startedBy"] = now, owner
+                    elif owner and m["owner"] and owner != m["owner"] and (m["started"] or working):
+                        m["started"], m["startedBy"] = now, owner  # a hand-over
                     if owner:
                         m["owner"] = owner
-                    open_hold = m["paused"] is not None and m["resumed"] is None
+                    pz = m["pauses"]
+                    open_hold = bool(pz) and pz[-1]["resumed"] is None
                     if "held" in tags and not open_hold:
-                        w = r.get("waiting", {})
-                        why = w.get("what") or w.get("who") or ""
+                        w = r.get("waiting")
+                        w = w if isinstance(w, dict) else {}
+                        why = w.get("what") or ""
                         if not why:
                             hit = HOLD_WHY.search(" ".join(str(r.get(k) or "") for k in ("stage", "next")))
                             why = hit[1] if hit else ""
-                        m["paused"] = {"at": now, "why": SECRET_LIKE.sub("[hidden]", flat(why))[:120]}
-                        m["resumed"] = None
+                        pz.append({"at": now, "why": SECRET_LIKE.sub("[hidden]", flat(why))[:120],
+                                   "who": SECRET_LIKE.sub("[hidden]", flat(w.get("who") or ""))[:60], "resumed": None})
+                        del pz[:-PAUSE_KEEP]
                     elif "held" not in tags and open_hold:
-                        m["resumed"] = now
-                    if col == "done" and m["doneTime"] is None:
+                        pz[-1]["resumed"] = now
+                    if col == "done" and m["doneTime"] is None and (m["created"] is not None or prev not in (None, "done")):
                         m["doneTime"] = now
+                    m["col"] = col
                     self.dirty = self.dirty or json.dumps(m, sort_keys=True) != before
                 while len(self.marks) > DONE_KEEP:
                     del self.marks[next(iter(self.marks))]
                 if self.dirty and self.path and not self.locked:
-                    data = json.dumps({"v": 1, "marks": self.marks}).encode("utf-8")
+                    data = json.dumps({"v": 2, "marks": self.marks}).encode("utf-8")
                     if replace_file(self.path, data, "%s.%s.tmp" % (self.path, secrets.token_hex(4))):
                         self.dirty = False
                 out = {}
                 for r in rows:
                     m = self.marks.get(r.get("n"))
                     if m:
-                        done = r.get("col") == "done"  # a finished card shows no pause
-                        out[r["n"]] = {"created": m["created"], "started": m["started"], "paused": None if done else m["paused"],
-                                       "resumed": None if done else m["resumed"], "done": m["doneTime"] if done else None}
+                        pz, last = m["pauses"], (m["pauses"] or [None])[-1]
+                        out[r["n"]] = {"created": m["created"], "started": m["started"],
+                                       "startedBy": [x for x in m["startedBy"].split("|") if x],
+                                       "paused": {k: last[k] for k in ("at", "why", "who")} if last else None,
+                                       "resumed": last["resumed"] if last else None, "pauses": [dict(x) for x in pz],
+                                       "done": m["doneTime"] if r.get("col") == "done" else None}
                 return out
         except Exception:
             return {}
@@ -2126,7 +2145,7 @@ def board_view(hub, doc):
     days = hub.done.stamp(doc["rows"])
     times = getattr(hub, "marks", None)
     times = times.stamp(doc["rows"]) if times else {}
-    none = {"created": None, "started": None, "paused": None, "resumed": None, "done": None}
+    none = {"created": None, "started": None, "startedBy": [], "paused": None, "resumed": None, "pauses": [], "done": None}
     named = priority_named(hub.project)  # read once for every card
     reg = load_registry(hub.project) or {}  # read once for every card
     rows = team_rows(reg, fresh_agents(hub), hub.project)
@@ -8147,41 +8166,61 @@ def marks_selftest(tmp):
     """The card time marks: first sight, started, hand-over, hold and release, Done, the file, the cap."""
     clock, path = ["2026-12-01T10:00Z"], os.path.join(tmp, "m-marks.json")
     cm = CardMarks(path, lambda: clock[0])
+    cm.stamp([{"n": "0", "col": "qa"}])  # the first board answer is the baseline: its cards are old
     row = lambda col="backlog", tags=(), assigned=(), **more: dict({"n": "1", "col": col, "tags": list(tags), "assigned": list(assigned)}, **more)
     at = lambda t, **kw: (clock.__setitem__(0, t), cm.stamp([row(**kw)])["1"])[1]
     v = at("2026-12-01T10:00Z")
-    assert v == {"created": "2026-12-01T10:00Z", "started": None, "paused": None, "resumed": None, "done": None}, v
+    assert v == {"created": "2026-12-01T10:00Z", "started": None, "startedBy": [], "paused": None, "resumed": None, "pauses": [], "done": None}, v
     v = at("2026-12-01T11:00Z", col="build", assigned=["Ann"])
-    assert v["created"] == "2026-12-01T10:00Z" and v["started"] == "2026-12-01T11:00Z", v
+    assert v["created"] == "2026-12-01T10:00Z" and v["started"] == "2026-12-01T11:00Z" and v["startedBy"] == ["Ann"], v
     assert at("2026-12-01T11:30Z", col="qa", assigned=["Ann"])["started"] == "2026-12-01T11:00Z"
-    assert at("2026-12-01T12:00Z", col="qa", assigned=["Bob"])["started"] == "2026-12-01T12:00Z"  # a hand-over
+    v = at("2026-12-01T12:00Z", col="qa", assigned=["Bob"])
+    assert v["started"] == "2026-12-01T12:00Z" and v["startedBy"] == ["Bob"], v  # a hand-over
     assert at("2026-12-01T12:10Z", col="qa")["started"] == "2026-12-01T12:00Z"  # no one named: no reset
     v = at("2026-12-01T13:00Z", col="qa", tags=["held"], assigned=["Bob"], waiting={"who": "Cy", "what": "the push word"})
-    assert v["paused"] == {"at": "2026-12-01T13:00Z", "why": "the push word"} and v["resumed"] is None, v
+    assert v["paused"] == {"at": "2026-12-01T13:00Z", "why": "the push word", "who": "Cy"} and v["resumed"] is None, v
+    assert v["pauses"] == [{"at": "2026-12-01T13:00Z", "why": "the push word", "who": "Cy", "resumed": None}], v
     assert at("2026-12-01T13:05Z", col="qa", tags=["held"], assigned=["Bob"])["paused"]["at"] == "2026-12-01T13:00Z"
     v = at("2026-12-01T14:00Z", col="qa", assigned=["Bob"])
     assert v["resumed"] == "2026-12-01T14:00Z" and v["paused"]["at"] == "2026-12-01T13:00Z", v
     fake = "sk" + "-" + "a" * 20  # built here so no secret shape sits in the source
     v = at("2026-12-01T15:00Z", col="qa", tags=["held"], stage="Hold: waiting on key %s today" % fake)
     assert v["resumed"] is None and fake not in v["paused"]["why"] and "[hidden]" in v["paused"]["why"], v
+    assert len(v["pauses"]) == 2 and v["pauses"][0]["resumed"] == "2026-12-01T14:00Z" and v["pauses"][0]["who"] == "Cy", v  # every pause stays
     v = at("2026-12-02T09:00Z", col="done")
-    assert v["done"] == "2026-12-02T09:00Z" and v["paused"] is None and v["resumed"] is None, v
+    assert v["done"] == "2026-12-02T09:00Z" and len(v["pauses"]) == 2 and v["paused"]["at"] == "2026-12-01T15:00Z", v  # a Done card keeps them
+    assert v["resumed"] == "2026-12-02T09:00Z", v
     assert at("2026-12-03T09:00Z", col="qa")["done"] is None  # it left Done
     assert at("2026-12-04T09:00Z", col="done")["done"] == "2026-12-02T09:00Z"  # the first time is kept
     two = CardMarks(path, lambda: "2030-01-01T00:00Z")  # a restart reads the file
     assert two.stamp([row("done")])["1"]["created"] == "2026-12-01T10:00Z"
-    for bad in (b"{not json", b'{"v":2,"marks":{}}', b'{"v":1,"marks":{"1":{"created":"x"}}}', b" " * (MAXFILE + 1)):
+    for bad in (b"{not json", b'{"v":2,"marks":[]}', b'{"v":2,"marks":{"1":{"created":"x"}}}', b'{"v":3,"marks":{}}', b" " * (MAXFILE + 1)):
         with open(path, "wb") as f:
             f.write(bad)
         keep = CardMarks(path, lambda: "2030-01-01T00:00Z")
-        assert keep.stamp([row()])["1"]["created"] == "2030-01-01T00:00Z"  # the board still answers
+        assert keep.stamp([row()])["1"]["created"] is None  # the board still answers; nothing known of a card
         with open(path, "rb") as f:
             assert f.read() == bad  # an unreadable file is left alone
+    with open(path, "wb") as f:  # the first format (v1) held first-sight dates as real ones: dropped, the file moves to v2
+        f.write(b'{"v":1,"marks":{"1":{"created":"2026-12-01T10:00Z"}}}')
+    assert CardMarks(path, lambda: "2030-01-01T00:00Z").stamp([row("done")])["1"]["created"] is None
+    with open(path, "rb") as f:
+        assert json.loads(f.read())["v"] == 2
+    old = CardMarks(None, lambda: "2030-01-01T00:00Z")  # cards that were there before the hub looked: no invented dates
+    t = old.stamp([{"n": "7", "col": "done", "assigned": ["Ann"]}, {"n": "8", "col": "build", "assigned": ["Ann"]}, {"n": "9", "col": "backlog"}])
+    assert t["7"]["created"] is None and t["7"]["done"] is None and t["8"]["created"] is None and t["8"]["started"] is None, t
+    old.now = lambda: "2030-01-02T00:00Z"
+    t = old.stamp([{"n": "8", "col": "qa", "assigned": ["Ann"]}, {"n": "9", "col": "build", "assigned": ["Cy"]},
+                   {"n": "10", "col": "done"}, {"n": "7", "col": "done"}])
+    assert t["8"]["started"] is None and t["9"]["created"] is None, t
+    assert t["9"]["started"] == "2030-01-02T00:00Z" and t["9"]["startedBy"] == ["Cy"], t  # a move the hub saw
+    assert t["10"]["created"] == "2030-01-02T00:00Z" and t["10"]["done"] == "2030-01-02T00:00Z" and t["7"]["done"] is None, t
+    assert old.stamp([{"n": "8", "col": "done", "assigned": ["Ann"]}])["8"]["done"] == "2030-01-02T00:00Z"
     cap = CardMarks(None, lambda: "2030-01-01T00:00Z")
     cap.stamp([{"n": str(i), "col": "backlog"} for i in range(DONE_KEEP + 3)])
     assert len(cap.marks) == DONE_KEEP and "0" not in cap.marks and str(DONE_KEEP + 2) in cap.marks
     broken = CardMarks(os.path.join(tmp, "no-such-folder", "m-marks.json"), lambda: "2030-01-01T00:00Z")
-    assert broken.stamp([row()])["1"]["created"] == "2030-01-01T00:00Z" and broken.dirty  # a failed write keeps memory
+    assert broken.stamp([row()])["1"]["created"] is None and broken.dirty  # a failed write keeps memory
     # board_view: marks on every row, no assigned names on a Done row
     pj = os.path.join(tmp, "m727")
     folder = os.path.join(pj, ".handoff", "20260101-000000-tl")
@@ -8193,6 +8232,7 @@ def marks_selftest(tmp):
         f.write("| # | Piece | Stage | Next |\n|---|---|---|---|\n| 1 | p1 | pushed | Assigned: Ann |\n| 2 | p2 | queued | Assigned: Ann |\n")
     hub = type("H", (), {"project": pj, "fetch": staticmethod(lambda: None)})()
     hub.done, hub.marks = DoneDates(), CardMarks(None, lambda: "2030-01-01T00:00Z")
+    hub.marks.stamp([{"n": "0", "col": "backlog"}])  # the baseline
     one, two = board_view(hub, board_doc(pj))["rows"]
     assert one["assigned"] == [] and two["assigned"] == ["Ann"], (one["assigned"], two["assigned"])
     assert one["marks"]["done"] == "2030-01-01T00:00Z" and two["marks"]["done"] is None and two["marks"]["created"], (one["marks"], two["marks"])
