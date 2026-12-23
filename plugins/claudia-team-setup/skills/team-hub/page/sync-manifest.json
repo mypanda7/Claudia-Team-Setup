@@ -1,5 +1,5 @@
 {
- "sourceCommit": "49c6e389f382d5385fd540557dc8935bc31324ab",
+ "sourceCommit": "f18569f3ccdbcf679760fc848a7fb931ff823990",
  "pluginVersion": "0.11.666",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
@@ -265,8 +265,8 @@
    "clean": "9dff1beb038d8743eca1a428e3ce8696ce3b1de3cde2397d3157f3278fb18cb0"
   },
   "app/src/hub/Board.tsx": {
-   "source": "8b191fc275ceeeb77612fb9a22d3ee468fec3256323df33b5e85a0ad2e038aef",
-   "clean": "d1db062c0c8e7bc65c4ccc0d2b5b5cfe8d955f68bf39326415aeacf36eb16bd7"
+   "source": "4bc91940aca77bac7cfe7e45721c61f61e89b54286477691dd164c628d2c0fc7",
+   "clean": "c3ca12f42d752ea5b84c709f4ed27d6a51e4134ba1a7b6639273796248c0c1d0"
   },
   "app/src/hub/CardHover.tsx": {
    "source": "40bb76e8876d2ca90e7b375df731a935174d24038f6127e57bcc2c6c32b4d49f",
@@ -345,8 +345,8 @@
    "clean": "afa31c5c3403096f5f7389005d891df85c80f7c4d0a2f528344deddfd26ae3d0"
   },
   "app/src/hub/Settings.tsx": {
-   "source": "69d3bb2c7d6f218671a2aae210ffafa419061b67a9f1ddc64be0d1e0e1c2f8e0",
-   "clean": "b4b2098266c7ab58c28950cecbc6fa815401c02454f64ee2c1b1031a3bd5ad72"
+   "source": "e4935f301a30cbf179f7c4c3a2d4fd8e96c94ee13d9e26f8b909ead96364c93f",
+   "clean": "91665607999817b93283b2d9099d8e0e441bf345aad94f7df3000bc5c4d9686d"
   },
   "app/src/hub/Switches.tsx": {
    "source": "4ebc1bbc002ca942bdbe472085114fbcd07dbfb94aad309871100cc7f9d3d7eb",
@@ -409,8 +409,8 @@
    "clean": "8258796687fa3ab396f1f333761953fbe38dfbad4fb33a900b6a96ffb7cc793c"
   },
   "app/src/hub/hub.css": {
-   "source": "8700a44b62006a5378374853f411988e8f136653a884ab1b204c21f6942931ad",
-   "clean": "8bcb7e2f6f93ebe567bc2b833a8ccdef35ffe053b945dc0d0ecd6f7df23cce88"
+   "source": "a9599e4be450133be6f1dfe0c9051c328aadbd094192429e7f7c8ad857319e4c",
+   "clean": "d2d6957d9c35132daadf0bb42489e8e1f11dfa2ea0949f60552ead75688a7d2b"
   },
   "app/src/hub/leads.ts": {
    "source": "fc6d21568a388173dd0fde9e62736b5f43c0f69ac1c89f7bad8b2ac29ea1df09",
@@ -457,8 +457,8 @@
    "clean": "471df793222d3490b6130c47fccdfc33ce1ca49fa6ee27b70e66904a9ba6c52a"
   },
   "app/src/hub/tiles.ts": {
-   "source": "d263b3552361e2019918552f9de4d0e9edcf5267742f2fa4ea8aca673879b63c",
-   "clean": "1e2992318fd91a305350d75211003e059b68966ab2014ea955ec3bda5c80ab89"
+   "source": "d839c65a836c4332d0cffd50fb1521e1cdeefd08a9280da2833b449eeb185650",
+   "clean": "4846e15c31eb87499dbbf4fd8119e153977fa56dc4615ff1dbfbed7b680e9576"
   },
   "app/src/hub/uploads.ts": {
    "source": "7795b862edced8459634e9102c21ffa42ffc911f107f5c0bcb301d777a8907dd",

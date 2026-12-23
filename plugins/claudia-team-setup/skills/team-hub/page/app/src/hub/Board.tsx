@@ -33,7 +33,7 @@ type Tag = keyof typeof TAGS;
 export interface Comment { at: string; me: boolean; who: string; text: string; i: number; reply_to?: Target | null }
 export interface Target { name: string; how: 'last' | 'default' | 'reply'; running: boolean | null }
 export interface Row { priority?: { on: boolean; why: string }; marks?: Marks; subtasks?: { name: string; done: boolean }[]; line: number; n: string | null; piece: string; stage: string; next: string | null; col: Col; tags: Tag[]; doneAt?: string; group?: string | null; move: boolean; assigned?: string[]; working?: string[]; updates?: { at: string; who: string; text: string; i?: number }[]; comments?: Comment[]; target?: Target | null; waiting?: { who: string; what: string } | null; outside?: string; heldForPush?: boolean; asking?: { name: string; chat: number | null; line: string } | null }
-interface Doc { state: 'ok' | 'none' | 'unreadable'; rev?: string; rows: Row[] }
+interface Doc { state: 'ok' | 'none' | 'unreadable'; rev?: string; rows: Row[]; agents?: string[] }
 interface Held { id: string; row: Row; rev: string }
 
 const OUT_OF_DATE = "Can't reach Claudia. The board is out of date.";

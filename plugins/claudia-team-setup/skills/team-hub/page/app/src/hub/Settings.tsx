@@ -53,7 +53,7 @@ export function Settings() {
           {!isRestarted() && <RetryButton onClick={() => void load()} />}
         </div>
       )}
-      {doc || down ? <Tiles tiles={boardTiles(withIds(doc?.rows ?? []), showCard, new Date().toISOString())} /> : <p className="note" role="status">Loading the board…</p>}
+      {doc ? <Tiles tiles={boardTiles(withIds(doc.rows), showCard, new Date().toISOString(), undefined, doc.agents)} /> : <p className="note" role="status">Loading the board…</p>}
     </>
   );
 }

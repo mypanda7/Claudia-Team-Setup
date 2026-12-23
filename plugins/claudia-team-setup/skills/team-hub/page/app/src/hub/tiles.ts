@@ -25,13 +25,13 @@ export function longestFinish(items: Item[]) {
   return best;
 }
 
-export function heldPerAgent(items: Item[]): [string, number][] {
-  const agents = [...new Set(items.flatMap(agentsOf))].sort();
+export function heldPerAgent(items: Item[], known: string[] = []): [string, number][] {
+  const agents = [...new Set([...known, ...items.flatMap(agentsOf)])].sort();
   const held = items.filter(({ row }) => row.col !== 'done' && row.tags.includes('held'));
   return [...agents, UNASSIGNED].map((a): [string, number] => [a, held.filter((i) => (a === UNASSIGNED ? agentsOf(i).length === 0 : agentsOf(i).includes(a))).length]);
 }
 
-export function boardTiles(items: Item[], open: (id: string) => void, now: string, f: Fmt = local): BoardTile[] {
+export function boardTiles(items: Item[], open: (id: string) => void, now: string, f: Fmt = local, known: string[] = []): BoardTile[] {
   const old = oldestOpen(items, now);
   const long = longestFinish(items);
   return [
@@ -43,6 +43,6 @@ export function boardTiles(items: Item[], open: (id: string) => void, now: strin
       title: 'Longest time to finish a task', number: daysText(long?.days ?? 0), note: long ? `Created ${f(long.item.row.marks!.created!, true)}, done ${f(long.item.row.marks!.done!, true)}` : 'No finished tasks yet.',
       rows: long ? [{ label: name(long.item), go: () => open(long.item.id) }] : [],
     },
-    { title: 'Held tasks per agent', rows: heldPerAgent(items).map(([label, value]) => ({ label, value })), empty: 'No agents yet.' },
+    { title: 'Held tasks per agent', rows: heldPerAgent(items, known).map(([label, value]) => ({ label, value })), empty: 'No agents yet.' },
   ];
 }
