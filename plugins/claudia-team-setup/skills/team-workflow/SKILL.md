@@ -102,8 +102,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Owner (2026-12-23, typed in the Project Manager session): "I want you to make sure that all my messages are confirmed
    by each session, add this to the all the skills of the sessions." Every session confirms every owner message, typed
    or relayed by Claudia or the Project Manager: the first line of its reply says "Got it:" and what it will do, and a
-   busy session sends that line when its next tool round starts. A message that only starts a RESET, RULE or WAKE turn
-   is not an owner message and needs no "Got it".
+   busy session sends that line when its next tool round starts. The "Got it:" line comes first: a "Read from summary:"
+   block, a hello or an introduction goes underneath it (owner, 2026-12-23). A message that only starts a RESET, RULE or
+   WAKE turn is not an owner message and needs no "Got it".
    One decision sheet per piece (owner, 2026-12-14, P190). A piece's open choices are put
    together in one place and asked one at a time, as above (P190). That place is `choices-<piece>.md` in the turn
    folder: each session adds its own there and still asks only its own, in its own session; the sheet never
@@ -612,7 +613,8 @@ the summary from a template only when it is missing; it never changes it otherwi
 - On its first turn after a start, a clear or a restart that carries a real request (never one a
   RESET, RULE or WAKE message started: those stay silent), a session starts its visible reply with a
   short block `Read from summary:` (at most 5 lines: the last task, its state, anything open), taken
-  from the summary and its checkpoint. Pending tasks (owner, 2026-11-27): it then checks for pending
+  from the summary and its checkpoint (under the "Got it:" line when the reply answers an owner message).
+  Pending tasks (owner, 2026-11-27): it then checks for pending
   tasks (the summary's open items, its checkpoint, the open task boards); when there are any, it names
   each in one short line and asks the owner once, at the end of that turn, whether they want more
   information on them (a top-level session: the question dialog, only when no other task can go on (P146); a sub session: its `wrap_up`
