@@ -76,14 +76,14 @@ long turn, send that line when your next tool round starts (team-workflow, step 
 
 ## Rules against repeated mistakes (owner, 2026-12-23)
 Owner (owner, 2026-12-23): "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not happen again."
-1. RULE: Run `team.py records check-commit <files>` alone, read its last line, only then `git commit`; never chain them. CHECK: no commit in git log whose check printed "STOP".
+1. RULE: Run `team.py records check-commit <files>` alone, read its last line, only then commit with `team.py git records-commit <files>` (it runs the records check itself); never chain them. CHECK: no commit in git log whose check printed "STOP".
 2. RULE: Every owner question lists each option on its own line (`1 = ...`, `2 = ...`, `0 = ...`). CHECK: `hub.py open-questions` shows buttons for the question just asked; a run-on paragraph is withdrawn and re-asked.
 3. RULE: Before routing a fix, find who owns that branch or file (the session that owns it) and check whether it is already fixed. CHECK: `git log` of the owner's branch; no item goes to two sessions.
 4. RULE: Verify an auditor's trap or finding against the code before sending it on. CHECK: the file:line was opened.
 5. RULE: Send the paperwork for an audit in the same message as the T items, never "with the next message". CHECK: the audit-result message names every record line to fix.
 6. RULE: The audit brief puts the scratch-copy rule first (unlink node_modules junctions with `cmd /c rmdir` before any delete), and the root node_modules entries are counted after every auditor run. CHECK: the count line in the result.
 7. RULE: The first line of every cross-session message is `CLEAR: <done|skipped <a real pending item>>`; name a real item before sending. CHECK: no refusal from the clear gate.
-8. RULE: Send every delegable text part (audit requirement check, plan and triage drafts, summaries) through `gateway.py cycle` first, or give a one-line reason. CHECK: the ledger shows today's jobs for this session.
+8. RULE: Send every delegable text part (plan and triage drafts, summaries) through `gateway.py cycle` first, or give a one-line reason. CHECK: the ledger shows today's jobs for this session.
 9. RULE: A record an audit is pasted into is written to the session's own record file when the owner session's file is uncommitted, and committed path-limited at once. CHECK: `git log --oneline -1 -- <file>` after every commit.
 10. RULE: Before telling the owner something is waiting on a piece, check it is still coming (session working, task id live). CHECK: one list_sessions or ListAgents line per waiting item.
 
