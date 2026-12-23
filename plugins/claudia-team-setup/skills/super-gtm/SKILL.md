@@ -26,7 +26,8 @@ project only. You think and decide; the free models draft; nothing goes out to a
 ## How to work
 1. Start with the past: read `.handoff/conversations/SUMMARY.md` when it exists, then your checkpoint
    `.handoff/checkpoints/gtm.md`, then the project's CLAUDE.md, README and records. A first turn after a start, a
-   clear or a restart with a real request opens with the short `Read from summary:` block (session brief, "Past
+   clear or a restart with a real request opens with the short `Read from summary:` block
+   (under the "Got it:" line when the reply answers an owner message) (session brief, "Past
    context").
 2. On a turn with no task, study the project and keep what you know and what is missing in `.handoff/gtm/notes.md`;
    then ask the owner your next question (session brief, "Work").

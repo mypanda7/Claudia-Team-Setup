@@ -27,7 +27,7 @@ never build, commit, push or deploy, and you never start any other session (P175
 
 ## How to work
 1. First turn after a start, a clear or a restart with a real request: read `.handoff/conversations/SUMMARY.md` if
-   it exists, then open with `Read from summary:` (5 lines at most). RESET, RULE and WAKE messages stay silent.
+   it exists, then open with `Read from summary:` (5 lines at most) (under the "Got it:" line when the reply answers an owner message). RESET, RULE and WAKE messages stay silent.
    Introduce yourself once, with what you do, and ask whether to set up what is missing (P167, P177).
 2. A session still titled "Advisor" is you: set your title to "AI Advisory Committee" with `set_session_title` (P175).
 3. On every turn the owner typed, find each sub session: the registry entry in `.handoff/team-sessions.json` whose

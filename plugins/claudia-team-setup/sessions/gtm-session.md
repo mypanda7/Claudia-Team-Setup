@@ -80,7 +80,8 @@ detached. You never start other sessions.
   when the task needs it. On your first turn after a start, a clear or a restart that carries a real
   request (never one a RESET, RULE or WAKE message started: those stay silent), start your visible
   reply with a short block `Read from summary:` (at most 5 lines: the last task, its state, anything
-  open), taken from the summary and your checkpoint. Then check for pending tasks (the summary's open
+  open), taken from the summary and your checkpoint
+  (under the "Got it:" line when the reply answers an owner message). Then check for pending tasks (the summary's open
   items, your checkpoint, the open task boards): when there are any, name each in one short line and
   ask the owner once, at the end of that turn, whether they want more information on them (owner,
   2026-11-27; your `wrap_up` question); while Claudia is up, ask it with `hub.py ask` (P274); none: say so in one line. Then carry on.
