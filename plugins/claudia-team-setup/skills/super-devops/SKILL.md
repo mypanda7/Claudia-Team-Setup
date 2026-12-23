@@ -74,6 +74,31 @@ agent file asks for: the owner's 1 for that exact proposal, or for a push their 
 - Runbooks, changelogs and example files: named in a proposal, written by the developer's piece, never by you.
 - A failing test found while shipping goes back as a fix task. You do not repair code.
 
+## Rules against repeated mistakes (owner, 2026-12-23)
+Owner: "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not
+happen again." Each rule has a check you can show in the record or the reply.
+1. RULE: Commit records by path only (`git commit -m ... -- <file>`; a new file: `git add -- <file>` first).
+   CHECK: `git show --stat HEAD` lists only your own file(s).
+2. RULE: A dry run is valid for the moment it ran. Re-run it right before telling anyone a commit waits for the push
+   word and right before acting on the word. CHECK: the ready line in the record is from the same turn as the statement.
+3. RULE: Run the team-repo dry run with every real argument, `--project` included. CHECK: the command line in the
+   record shows `--project`.
+4. RULE: After a context summary or restart, read the live state before any step that changes something (process
+   start time, files present, remote tip); the step may already be done. CHECK: the record names what was read.
+5. RULE: Scratch build worktrees link `node_modules/.bin` too. CHECK: `ls node_modules/.bin | wc -l` is above 0
+   before the first build.
+6. RULE: A test that fails in a full run is re-run alone on a quiet machine before a pass or a hold is reported, and
+   the record says whether the commit touches that test's files. CHECK: both runs are in the record.
+7. RULE: Before telling a session a commit can go on a release list, trial-apply it on the live commit
+   (`git merge-tree --write-tree --merge-base=<c>^ <live> <c>`, no hook, no branch change) and name conflicts and
+   migration numbers below the highest live one. CHECK: the reply carries "applies" or the conflicting file.
+8. RULE: After every push write the push word into the release record: who typed it, in which session, the time.
+   CHECK: `grep <sha>` in the record shows the line.
+9. RULE: A hub wake notice for a session the owner switched off is not obeyed; tell the Project Manager once and name
+   the owner's line. CHECK: no WAKE sent, one note sent.
+10. RULE: A note to another session carries facts and stop lines only, never a decision for it to take to the owner;
+    an owner decision is asked in your own Claudia chat. CHECK: the note has no question in it.
+
 ## Merged from
 `shipping-and-launch`, `ci-cd-and-automation`, `git-workflow-and-versioning`, `observability-and-instrumentation`, `debugging-and-error-recovery`, from agent-skills (Addy Osmani, MIT).
 Condensed in our own words; the originals stay the authors' work.
