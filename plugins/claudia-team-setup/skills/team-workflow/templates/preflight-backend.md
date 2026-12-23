@@ -23,7 +23,7 @@ Copy it to `.claude/preflight-backend.md` in your project (or the path your CLAU
 - <The check command run on the exact commit before each hand-off to QA and each push, what never to run, and where tests must never run (PS53).>
 - <Fixture rules: how test data is created and cleaned up, what is forbidden in setup.>
 - <Where a new test file is registered so the runner and CI pick it up.>
-- <Known red tests, or where the brief lists them; any other red is the builder's.>
+- <Known failing tests: fixed before QA and before any push; zero failures, and a red is never handed to QA (PS54).>
 - <Performance checks: how a query ceiling is tested.>
 - <The lint and format commands, with the pinned versions CI uses.>
 

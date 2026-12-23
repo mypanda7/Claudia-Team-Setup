@@ -22,6 +22,9 @@ test run goes through `devops` PROPOSE and the owner's 1.
 - `release`: the integration branch's tip, before the release. The full suite.
 - `plan <mode>`: print the plan, run nothing.
 
+Before any push every mode also needs the full check green on the exact commit, zero failures; a saved run on that
+commit counts, and a known failing test is fixed (`team-workflow` skill, "Check, QA, audit", items 2 and 15, PS54).
+
 ## The project must say (in its CLAUDE.md)
 - The test commands per layer, and how to run a subset by module or group.
 - Where each kind of run may execute (local, a test host, CI), and where it must never run.
@@ -69,9 +72,9 @@ Always, with the version CI pins. A skipped tool is not a pass.
 - A hotfix has two legs: your fast run for the early signal, and the pull request's own CI, which
   is the gate the merge waits for. Wait for both.
 - **Red?** Isolate before judging. Run the failing test alone, with its group, and on the base
-  without the change. Fails on the base: pre-existing (but a branch cut from that base inherits
-  it). Passes alone, fails together: ordering or shared state. Cannot tell: treat it as yours.
-  Any red not proven pre-existing is NO-GO.
+  without the change. Fails on the base: pre-existing, and it is still fixed before any push
+  (PS54). Passes alone, fails together: ordering or shared state. Cannot tell: treat it as yours.
+  Any red is NO-GO (PS54).
 - Flaky and real are different findings. Flaky: the error sits in set-up or tear-down, is a
   lock or deadlock, or moves between runs. Real: the feature's own assertion fails the same way
   alone, more than once. One green re-run proves neither.
@@ -82,6 +85,7 @@ Always, with the version CI pins. A skipped tool is not a pass.
 ```
 TEST GATE - <mode> - <branch> @ <commit>   (plan: <scope>, <N> changed files)
   lint:      PASS | FAIL (<what>)
+  check:     PASS <the saved full run on this commit> | FAIL <tests>
   targeted:  PASS <where it ran> ran=<N> | SKIPPED already green (<record>) | NONE | FAIL <tests>
   guards:    PASS <sweeps> | NONE DEFINED | FAIL <sweeps>
   CI:        PASS <check> | PENDING | FAIL | REFUSED | n/a

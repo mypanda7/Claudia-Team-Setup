@@ -46,6 +46,8 @@ qualifies, say so: a silent omission and a considered one look the same afterwar
   commit.
 - Never open the pull request from the integration branch itself: if the session's commits sit on
   it locally, move them to a named branch first.
+- Before the push the full check runs on the last commit, with zero failures; a known failing test is fixed
+  (`team-workflow` skill, "Check, QA, audit", item 2, PS54).
 - Run the pinned lint gate AFTER the last commit. A pass from before late files were added proves
   nothing about them.
 
@@ -60,12 +62,12 @@ covered). Name the notes it updates.
   state: the pull request reads merged and the integration branch contains the commit.
 - Leave the feature branch alive unless nothing is stacked on it.
 - **Say what green proves here.** If the integration branch is a fast lane (lint and unit checks
-  only, the full suite kept for the release), report it in those words. Never "CI is green, ready
+  only), report it in those words: the full check before the push is separate evidence (PS54). Never "CI is green, ready
   to release" on evidence that was never collected.
 - A branch stacked on another feature branch may have had no checks: say so in the report.
 - A red check: verify it in isolation before claiming or disclaiming it. Re-run the failing test
   alone, then with its neighbours, and against the base without your change. Fails on the base too:
-  pre-existing. Passes alone, fails in the suite: shared state or ordering. Report both kinds.
+  pre-existing, and still fixed before any push (PS54). Passes alone, fails in the suite: shared state or ordering. Report both kinds.
 
 ## 5. Several open pull requests from the session
 A wrap that leaves a train of green pull requests open is not wrapped: they rot and conflict.

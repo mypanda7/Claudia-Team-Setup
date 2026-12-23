@@ -116,8 +116,8 @@ claude plugin update claudia-team-setup@claudia-team-setup
 | `agents/designer` | PROPOSE, BRIEF and REVIEW modes. No UI is built before the owner's 1. |
 | `agents/architect` | Plans API, data model, auth and job pieces before the build. |
 | `agents/executor` | Builds one piece from a brief. One local commit. Never pushes. |
-| `agents/qa` | Runs the product and tests what was built, lean: 1 positive and 2 negative tests. PASS or FAIL with steps to reproduce. Never fixes. |
-| `agents/auditor` | PASS or FAIL against the owner's request, with evidence it re-ran itself. |
+| `agents/qa` | Runs the product and tests what was built, lean: 1 positive and 2 negative tests (the least, not the limit, for code real users run or that saves their data). PASS or FAIL with steps to reproduce. Never fixes. |
+| `agents/auditor` | PASS or FAIL against the owner's request, with evidence: a saved run on that commit, or its own where none is saved. |
 | `agents/devops` | Read-only analysis, and proposals for every push, deploy or server change. |
 | `agents/security` | Security analysis of the owner's own project. Findings only, no fixes. |
 | `agents/paralegal` | Reads the project's legal documents for conflicts and writes a review. Changes no legal document. |

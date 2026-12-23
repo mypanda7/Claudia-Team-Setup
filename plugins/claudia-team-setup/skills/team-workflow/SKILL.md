@@ -595,8 +595,8 @@ disagrees with this list, the list wins (PS54).
     DevOps writes the list; "push" here is push notifications (PS54).
 11. The lean bar never applies to code real users run or that saves their data (owner, 2026-12-24, PS54). There the 1 positive and 2
     negative tests are the least, not the limit (PS54).
-12. Out-of-date comments still fail on permission checks, database changes and legal text (owner, 2026-12-24, PS54). Elsewhere they are
-    a note (step 10).
+12. Out-of-date comments still fail on permission checks, database changes and legal text (owner, 2026-12-24, PS54). Elsewhere an out-of-date
+    comment is a note, not a failure (PS54).
 13. A badly written proof line is only a note; a bug fix with no failing test still fails (owner, 2026-12-24, PS54).
 14. No fix rounds for comments alone (except item 12) (owner, 2026-12-24, PS54).
 15. Tests run once per commit and the result is shared (owner, 2026-12-24, PS54). A saved run on the exact commit is read, not run

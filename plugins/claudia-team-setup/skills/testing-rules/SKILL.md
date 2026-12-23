@@ -47,7 +47,7 @@ system.
 5. Do not push to learn whether something works. CI confirms; it is not the first reader.
 
 A fix for a production problem: reproduce it locally with data shaped like the report, fix until
-green, run the targeted check, ship through `devops`, then run the whole suite.
+green, run the targeted check, then the full check with zero failures, and only then ship through `devops` (PS54).
 
 ## What is expensive
 - The whole suite, a whole area on a shared machine, a rebuild of the test environment, a
