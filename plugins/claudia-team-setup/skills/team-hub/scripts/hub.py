@@ -2003,6 +2003,22 @@ PAUSE_KEYS = {"at", "why", "who", "resumed"}
 PAUSE_KEEP = 20
 MARK_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\dZ")
 HOLD_WHY = re.compile(r"(?:hold:|held until)\s*(.*)", re.I)
+HOLD_TAG = re.compile(r"\bHold:\s*(.*)", re.I)
+
+
+def hold_who(text):
+    """Who a card waits for, read from the fixed tag `Hold: owner | session <name> | outside <what>` (`;` also parts it): `owner` means
+    the owner, a session names that session, outside names that party, `none` names no one. Free words after Hold: name no one."""
+    m = HOLD_TAG.search(text or "")
+    names = []
+    for part in re.split(r"\s*[|;]\s*", m[1]) if m else ():
+        part = re.split(r"\.(?:\s|$)", part.strip())[0].strip()
+        k = re.fullmatch(r"(session|outside)\s+(.+)", part, re.I)
+        if part.lower() == "owner":
+            names.append("owner")
+        elif k and k[2].strip().lower() != "none":
+            names.append(k[2].strip())
+    return ", ".join(names)
 
 
 def parse_marks(raw):
@@ -2077,7 +2093,7 @@ class CardMarks:
                     working = col not in ("backlog", "triage")
                     if working and m["started"] is None and (m["created"] is not None or prev in ("backlog", "triage")):
                         m["started"], m["startedBy"] = now, owner
-                    elif owner and m["owner"] and owner != m["owner"] and (m["started"] or working):
+                    elif owner and m["owner"] and owner != m["owner"] and (m["started"] or working) and col != "done":
                         m["started"], m["startedBy"] = now, owner  # a hand-over
                     if owner:
                         m["owner"] = owner
@@ -2090,8 +2106,9 @@ class CardMarks:
                         if not why:
                             hit = HOLD_WHY.search(" ".join(str(r.get(k) or "") for k in ("stage", "next")))
                             why = hit[1] if hit else ""
+                        who = w.get("who") or hold_who(" ".join(str(r.get(k) or "") for k in ("stage", "next")))
                         pz.append({"at": now, "why": SECRET_LIKE.sub("[hidden]", flat(why))[:120],
-                                   "who": SECRET_LIKE.sub("[hidden]", flat(w.get("who") or ""))[:60], "resumed": None})
+                                   "who": SECRET_LIKE.sub("[hidden]", flat(who))[:60], "resumed": None})
                         del pz[:-PAUSE_KEEP]
                     elif "held" not in tags and open_hold:
                         pz[-1]["resumed"] = now
@@ -8216,6 +8233,15 @@ def marks_selftest(tmp):
     assert at("2026-12-01T13:05Z", col="qa", tags=["held"], assigned=["Bob"])["paused"]["at"] == "2026-12-01T13:00Z"
     v = at("2026-12-01T14:00Z", col="qa", assigned=["Bob"])
     assert v["resumed"] == "2026-12-01T14:00Z" and v["paused"]["at"] == "2026-12-01T13:00Z", v
+    for text, who in (("Hold: owner | session none | outside none", "owner"), ("Hold: owner; session AI Tech Lead; outside none. Needs you: x", "owner, AI Tech Lead"),
+                      ("Hold: session QA Engineer | outside Meta", "QA Engineer, Meta"), ("Hold: owner | session none | outside none", "owner"),
+                      ("Hold: waiting on key", ""), ("no tag here", "")):
+        hc = CardMarks(None, lambda: "2026-12-05T00:00Z")
+        hc.stamp([{"n": "0", "col": "qa"}])
+        got = hc.stamp([{"n": "5", "col": "qa", "tags": ["held"], "stage": text}])["5"]["paused"]
+        assert got and got["who"] == who, (text, got)
+    hc.stamp([{"n": "6", "col": "qa", "tags": ["held"], "stage": "Hold: owner", "waiting": {"who": "Cy", "what": "x"}}])
+    assert hc.stamp([{"n": "6", "col": "qa", "tags": ["held"]}])["6"]["paused"]["who"] == "Cy"  # the waiting line wins
     fake = "sk" + "-" + "a" * 20  # built here so no secret shape sits in the source
     v = at("2026-12-01T15:00Z", col="qa", tags=["held"], stage="Hold: waiting on key %s today" % fake)
     assert v["resumed"] is None and fake not in v["paused"]["why"] and "[hidden]" in v["paused"]["why"], v
@@ -8223,6 +8249,7 @@ def marks_selftest(tmp):
     v = at("2026-12-02T09:00Z", col="done")
     assert v["done"] == "2026-12-02T09:00Z" and len(v["pauses"]) == 2 and v["paused"]["at"] == "2026-12-01T15:00Z", v  # a Done card keeps them
     assert v["resumed"] == "2026-12-02T09:00Z", v
+    assert at("2026-12-02T10:00Z", col="done", assigned=["Cy"])["started"] == "2026-12-01T12:00Z"  # no hand-over reset on a Done card
     assert at("2026-12-03T09:00Z", col="qa")["done"] is None  # it left Done
     assert at("2026-12-04T09:00Z", col="done")["done"] == "2026-12-02T09:00Z"  # the first time is kept
     two = CardMarks(path, lambda: "2030-01-01T00:00Z")  # a restart reads the file
