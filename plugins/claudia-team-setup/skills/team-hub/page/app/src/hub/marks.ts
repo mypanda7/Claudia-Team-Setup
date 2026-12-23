@@ -1,5 +1,6 @@
-export interface Marks { created: string | null; started: string | null; paused: { at: string; why: string } | null; resumed: string | null; done: string | null }
-export interface Timed { col: string; marks?: Marks; waiting?: { who: string } | null; asking?: unknown }
+export interface Pause { at: string; why: string; who: string; resumed: string | null }
+export interface Marks { created: string | null; started: string | null; startedBy?: string[]; paused: { at: string; why: string; who?: string } | null; resumed: string | null; pauses?: Pause[]; done: string | null }
+export interface Timed { col: string; marks?: Marks }
 export type Fmt = (at: string, day?: boolean) => string;
 
 export const local: Fmt = (at, day) => new Date(at).toLocaleString(undefined, day ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -13,14 +14,14 @@ export const daysText = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
 
 export const isPaused = (m: Marks) => !!m.paused && (!m.resumed || m.resumed < m.paused.at);
 
-const waitingFor = (r: Timed) => (r.asking || /(^|,)\s*owner\b/i.test(r.waiting?.who ?? '') ? 'waiting for you' : r.waiting?.who.trim() ? `waiting for ${r.waiting.who.trim()}` : '');
+const waitingFor = (who?: string) => (/(^|,)\s*owner\b/i.test(who ?? '') ? 'waiting for you' : who?.trim() ? `waiting for ${who.trim()}` : '');
 const tookText = (m: Marks) => { const n = daysBetween(m.created, m.done); return n === null ? '' : ` · took ${n === 0 ? 'under a day' : daysText(n)}`; };
 
 export function cardLine(row: Timed, f: Fmt = local): string | null {
   const m = row.marks;
   if (!m?.created) return null;
   if (row.col === 'done') return m.done ? `Done ${f(m.done)}${tookText(m)}` : null;
-  if (m.paused && isPaused(m)) return `Paused ${f(m.paused.at)}${waitingFor(row) && ` · ${waitingFor(row)}`}`;
+  if (m.paused && isPaused(m)) return `Paused ${f(m.paused.at)}${waitingFor(m.paused.who) && ` · ${waitingFor(m.paused.who)}`}`;
   if (m.started && m.resumed && m.resumed >= m.started) return `Resumed ${f(m.resumed)} · Started ${f(m.started, true)}`;
   if (m.started) return `Started ${f(m.started)} · Created ${f(m.created, true)}`;
   return `Created ${f(m.created, true)} · Not started yet`;
@@ -30,9 +31,12 @@ export function openLines(row: Timed, f: Fmt = local): string[] {
   const m = row.marks;
   if (!m?.created) return [];
   const all: [string, string][] = [[m.created, `Created ${f(m.created)}`]];
-  if (m.started) all.push([m.started, `Started ${f(m.started)}`]);
-  if (m.paused) all.push([m.paused.at, `Paused ${f(m.paused.at)}${waitingFor(row) && ` (${waitingFor(row)})`}`]);
-  if (m.resumed) all.push([m.resumed, `Resumed ${f(m.resumed)}`]);
+  if (m.started) all.push([m.started, `${m.startedBy?.length ? `${m.startedBy.join(', ')} started` : 'Started'} ${f(m.started)}`]);
+  const pauses = m.pauses ?? (m.paused ? [{ ...m.paused, resumed: m.resumed }] : []);
+  for (const p of pauses) {
+    all.push([p.at, `Paused ${f(p.at)}${waitingFor(p.who) && ` (${waitingFor(p.who)})`}`]);
+    if (p.resumed) all.push([p.resumed, `Resumed ${f(p.resumed)}`]);
+  }
   if (m.done) all.push([m.done, `Done ${f(m.done)}`]);
   return all.sort((a, b) => a[0].localeCompare(b[0])).map(([, text]) => text);
 }
