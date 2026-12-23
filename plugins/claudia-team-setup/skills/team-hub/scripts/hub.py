@@ -130,6 +130,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import unicodedata
 import webbrowser
 import xml.parsers.expat
@@ -2176,7 +2177,8 @@ class CardMarks:
             pass
 
     def stamp(self, rows, project=None):
-        """{n: {created, started, startedBy, paused, resumed, pauses, done}} for the rows of the board; saves a change. With a project
+        """{n: {created, started, startedBy, paused, resumed, pauses, done}} for the rows of the board; saves a change. A card filled from
+    history (created set, never seen by the hub) keeps an unknown started or done null until the hub sees it move. With a project
         folder, once per run the cards that were there before the hub looked (created null) are filled from the board file's git
         history (history_marks); what the history cannot show stays null."""
         try:
@@ -2199,7 +2201,8 @@ class CardMarks:
                     tags, col, prev = r.get("tags", []), r.get("col"), m["col"]
                     owner = "|".join(sorted(r.get("assigned", [])))[:400]
                     working = col not in ("backlog", "triage")
-                    if working and m["started"] is None and (m["created"] is not None or prev in ("backlog", "triage")):
+                    # a card filled from history has a created and a col but no first sight: its unknown started stays null until a real move
+                    if working and m["started"] is None and (prev in ("backlog", "triage") or (prev is None and m["created"] is not None)):
                         m["started"], m["startedBy"] = now, owner
                     elif owner and m["owner"] and owner != m["owner"] and (m["started"] or working) and col != "done":
                         m["started"], m["startedBy"] = now, owner  # a hand-over
@@ -2214,13 +2217,13 @@ class CardMarks:
                         if not why:
                             hit = HOLD_WHY.search(" ".join(str(r.get(k) or "") for k in ("stage", "next")))
                             why = hit[1] if hit else ""
-                        who = w.get("who") or hold_who(" ".join(str(r.get(k) or "") for k in ("stage", "next")))
+                        who = w.get("who") or hold_who(str(r.get("stage") or "")) or hold_who(str(r.get("next") or ""))  # each field alone: a tag never runs on into the next
                         pz.append({"at": None if unknown else now, "why": SECRET_LIKE.sub("[hidden]", flat(why))[:120],
                                    "who": SECRET_LIKE.sub("[hidden]", flat(who))[:60], "resumed": None})
                         del pz[:-PAUSE_KEEP]
                     elif "held" not in tags and open_hold:
                         pz[-1]["resumed"] = now
-                    if col == "done" and m["doneTime"] is None and (m["created"] is not None or prev not in (None, "done")):
+                    if col == "done" and m["doneTime"] is None and (prev not in (None, "done") or (prev is None and m["created"] is not None)):
                         m["doneTime"] = now
                     m["col"] = col
                     self.dirty = self.dirty or json.dumps(m, sort_keys=True) != before
@@ -9363,7 +9366,7 @@ def web_retry_selftest(tmp):
     and frees it at the end. A hub with another state folder never tries the port."""
     pj, v6 = os.path.join(tmp, "web proj"), has_v6_loopback()
     os.makedirs(os.path.join(pj, ".handoff"))
-    names = ("WEB_RETRY", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "DEFAULT_STATE_DIR", "start_web")
+    names = ("WEB_RETRY", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "DEFAULT_STATE_DIR", "start_web", "WEB_PORT")
     real, tries, ver, res = {n: globals()[n] for n in names}, [], [""], {}
 
     def counted(hub):
@@ -9387,10 +9390,13 @@ def web_retry_selftest(tmp):
     def run(sd):
         try:
             res["why"] = serve_run(pj, "x", sd)
-        except BaseException as e:
-            res["why"] = type(e).__name__
+        except BaseException as e:  # the message and the traceback, not only the name: a PermissionError here once said nothing more
+            res["why"] = "%s: %s\n%s" % (type(e).__name__, e, "".join(traceback.format_exception(type(e), e, e.__traceback__))[-1500:])
 
-    globals().update(WEB_RETRY=0.3, HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", start_web=counted,
+    with socket.socket() as probe:  # its own free port for this test, so a port another run or program took since the run began cannot fail it
+        probe.bind(("127.0.0.1", 0))
+        free = probe.getsockname()[1]
+    globals().update(WEB_PORT=free, WEB_RETRY=0.3, HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", start_web=counted,
                      find_claude=lambda given: given, installed=lambda home, project: (ver[0], ""))
     try:
         for name, addr, default in (("v4", "127.0.0.1", True), ("v6", "::1", True), ("scratch", "127.0.0.1", False)):
