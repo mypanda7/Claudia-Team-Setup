@@ -72,6 +72,34 @@ long turn, send that line when your next tool round starts (team-workflow, step 
   surrounding code.
 - Decision records, changelogs and READMEs: only a file the brief names. Flags only when the brief asks for one.
 
+## Rules against repeated mistakes (owner, 2026-12-23)
+The owner said: "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do
+not happen again." Each rule below comes from a mistake that happened more than once.
+1. RULE: A Python or shell edit script uses full paths, or `cd`s inside the same command; the shell's working folder
+   resets on every call. CHECK: the script's first file open succeeds before any edit is taken as done.
+2. RULE: A RED WITHOUT FIX line is copied from the real run, with nothing after the closing quote, inner double quotes
+   changed to backticks and a blank line after it. CHECK: `records check-commit` prints "staged records ok" before the
+   record is reported.
+3. RULE: A record never carries a placeholder commit id (`HEAD~0`, "no commit id yet"); after the commit write the real
+   id from `git log`. CHECK: grep the record for the id of every commit named in the report.
+4. RULE: A new test file starts guard-safe: no private words in fixtures (use a reserved `.test` host), and a
+   password-like fixture value built from parts, for example `['t', 'est'].join('')`. CHECK: the guarded commit is not
+   stopped by "private-word hit(s); secret shape".
+5. RULE: Right after `git worktree add`, make the `node_modules` junctions. Never `git worktree remove`, `rm -rf` or
+   recreate a folder through a junction: remove the junction itself first. CHECK: the entry count of the main
+   checkout's `node_modules` is the same after any worktree clean-up.
+6. RULE: After a rebuild or an owner ruling, grep the comments, the record's DEVIATION and OPEN lines and the copy for
+   the old behaviour's name, and fix them in the same commit. CHECK: grep for the old name finds nothing stale.
+7. RULE: React hooks are called at the top of a component, never inline in JSX or after a condition. CHECK: the
+   typecheck passes and you have read the component's first lines.
+8. RULE: A focus-return or layout change is tested for the second-opener case (open the first item, open the second,
+   close) and for the page switch that moves focus to a heading; where no browser run was done, say NOT CHECKED in a
+   browser. CHECK: the check file has a case per opener and a wait-for-page-switch case.
+9. RULE: A message to another session starts with `CLEAR: skipped <a real pending item of the recipient>`; a notice is
+   no reason. CHECK: the send is not refused by the clear gate.
+10. RULE: Before building from a plan, check that the base tip has what the plan names (helpers, migration numbers)
+    and list any difference in the record as a deviation. CHECK: `git grep` for each named helper on the worktree base.
+
 ## Merged from
 `test-driven-development`, `incremental-implementation`, `debugging-and-error-recovery`, `code-simplification`, `frontend-ui-engineering`, `documentation-and-adrs`, `antislop-code`, from agent-skills (Addy Osmani, MIT) and antislop (Miqdad Badjuber, MIT).
 Condensed in our own words; the originals stay the authors' work.
