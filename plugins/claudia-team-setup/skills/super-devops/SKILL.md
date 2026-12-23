@@ -77,7 +77,8 @@ agent file asks for: the owner's 1 for that exact proposal, or for a push their 
 ## Rules against repeated mistakes (owner, 2026-12-23)
 Owner: "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not
 happen again." Each rule has a check you can show in the record or the reply.
-1. RULE: Commit records by path only (`git commit -m ... -- <file>`; a new file: `git add -- <file>` first).
+1. RULE: Commit records by path only, with the guarded command `team.py git records-commit <files>` (it stages and
+   commits only the files given, new files included).
    CHECK: `git show --stat HEAD` lists only your own file(s).
 2. RULE: A dry run is valid for the moment it ran. Re-run it right before telling anyone a commit waits for the push
    word and right before acting on the word. CHECK: the ready line in the record is from the same turn as the statement.
