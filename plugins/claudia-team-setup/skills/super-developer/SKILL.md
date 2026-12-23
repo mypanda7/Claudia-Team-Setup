@@ -100,6 +100,22 @@ not happen again." Each rule below comes from a mistake that happened more than 
    no reason. CHECK: the send is not refused by the clear gate.
 10. RULE: Before building from a plan, check that the base tip has what the plan names (helpers, migration numbers)
     and list any difference in the record as a deviation. CHECK: `git grep` for each named helper on the worktree base.
+11. RULE: Run the team hub's full selftest alone, never beside another full run or a peer's, and save its log, exit code
+    and commit id for the final tip. CHECK: the record's VERIFY line names exit 0 and the commit id.
+12. RULE: Every new test case gets its own RED run; a test placed after another failing case is not red on its own.
+    CHECK: one RED line or an explicit RED note per case.
+13. RULE: A mark or stamp filled from history (backfill) must never be read by a later rule as "no value yet" (a filled
+    stamp must not start anything). CHECK: a selftest case for the answers given twice and a reload.
+14. RULE: Never read a tag across a joined field (Stage + Next); parse each field alone. CHECK: a case with the tag last
+    in Stage and text in Next.
+15. RULE: Test fixtures are built from the real board shape (a real copy of the board file, read-only) before QA does it.
+    CHECK: the record names the real-data run or says it was not run.
+16. RULE: Check every record's LIMITS and GATEWAY line before reporting: each commit gets its own COMMIT, RED and GATEWAY
+    line. CHECK: the records check passes.
+17. RULE: Before routing a peer's fix, read `git log` for it; a fix may already be in. CHECK: the message names the
+    commit looked at.
+18. RULE: Windows files are CRLF: patch with read/replace/write that keeps `\r\n`, and check the replace count is 1.
+    CHECK: `git diff --stat` shows only the intended lines.
 
 ## Merged from
 `test-driven-development`, `incremental-implementation`, `debugging-and-error-recovery`, `code-simplification`, `frontend-ui-engineering`, `documentation-and-adrs`, `antislop-code`, from agent-skills (Addy Osmani, MIT) and antislop (Miqdad Badjuber, MIT).
