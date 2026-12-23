@@ -66,6 +66,7 @@ export interface Me {
   isStaff: boolean;
   email: string | null;
   familyAsks?: number;
+  aiMembers: boolean;
   age?: { lockedUntil: string | null; ask: 'waiting' | 'declined' | null };
   facebookEmail: string | null;
   hasPassword: boolean;

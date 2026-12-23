@@ -1,5 +1,5 @@
 {
- "sourceCommit": "3b6ead760bc3bfe53b996b98de1f9c9e39d18f76",
+ "sourceCommit": "00910a63fff7453e8743e889185bfb6cd9dfe5d5",
  "pluginVersion": "0.11.666",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
@@ -47,8 +47,8 @@
    "clean": "1f1e75c34728c4b032e1ea9ef95ffe83faa300402d269f6023237c94207a4b7d"
   },
   "app/src/features/ai/notices.tsx": {
-   "source": "27387629a4d82ef4d186784597b8dae07fbf394838fd97b4e16dd23a271cf97a",
-   "clean": "7493ec49258a5e46fa1968edb706cb80bb189c4aefd1190832e54f0509564415"
+   "source": "12f14830ed99d58d993cb6ec60026dcdc2a8f6b2e068d5bca776451194cd941e",
+   "clean": "518632564aaef3b6d8f50b049db1d4ec013762c1aea65267e3ef95c7b29efd37"
   },
   "app/src/features/chat/AnonProfileSheet.tsx": {
    "source": "484e4e1f1688d3c6fab08e83c520169e50a6a0f80cdf9ee5bb67ab9bdcdf1c40",
@@ -616,8 +616,8 @@
    "clean": "6e8c2b795ad6bf8946d484876574f8dfb33748c698a752838a40c8ccbbeffde1"
   },
   "shared/src/index.ts": {
-   "source": "06fdffeecb6b6372eeebb9e94b5988c8ba92d47d31b4744d82c2a0dcb0ab330b",
-   "clean": "559f9dd983d5cc4038b6d19a841e9a174396c300632fae634610f5d2b499f7c9"
+   "source": "b3238cc7a92f32e882250d1d7e599797c410b7f533f48a66c0e1b9cbb73a6f97",
+   "clean": "b1c4521dd22d7ca1b04fb9163b870b7f267c8142f97a10e7f1816e88792998aa"
   }
  }
 }
