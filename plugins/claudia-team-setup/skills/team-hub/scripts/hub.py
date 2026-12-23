@@ -2083,7 +2083,7 @@ def fresh_agents(hub):
 PRIORITY_FILE = ".handoff/priorities.md"
 PRIORITY_MAX = 64 * 1024
 _NAMED_LINE = re.compile(r"^[ \t]*named[ \t]*:(.*)$", re.I | re.M)
-_PRIO_OPT = re.compile(r"ai team optimization|\[setup\]", re.I)
+_PRIO_OPT = re.compile(r"\[setup\]", re.I)  # the card's own tag, in its Piece only: a mention of the team elsewhere in the text does not count
 _PRIO_SKILL = re.compile(r"\bskills?\b.{0,40}\b(?:update|file|change)|\b(?:update|change)\w*\b.{0,40}\bskill\b", re.I)
 
 
@@ -2108,7 +2108,7 @@ def priority_for(row, named):
     if row.get("col") == "done":
         return off
     text = " ".join(str(row.get(k) or "") for k in ("piece", "stage", "next"))
-    if _PRIO_OPT.search(text) or any("ai team optimization" in a.lower() for a in row.get("assigned") or []):
+    if _PRIO_OPT.search(str(row.get("piece") or "")) or any("ai team optimization" in a.lower() for a in row.get("assigned") or []):
         return {"on": True, "why": "Every AI Team Optimization task is a priority task."}
     if _PRIO_SKILL.search(" ".join(str(row.get(k) or "") for k in ("piece", "stage"))):
         return {"on": True, "why": "Every skill update is a priority task."}
@@ -8211,7 +8211,7 @@ def priority_selftest(tmp):
     assert priority_for(row(n="1"), named) == off and priority_for(row(n="8"), named) == off
     opt = priority_for(row(n="1", assigned=["AI Team Optimization"]), named)
     assert opt == {"on": True, "why": "Every AI Team Optimization task is a priority task."}, opt
-    assert priority_for(row(n="1", piece="[Setup] tidy"), named)["on"] and priority_for(row(n="1", next="ask ai team optimization"), named)["on"]
+    assert priority_for(row(n="1", piece="[Setup] tidy"), named)["on"] and priority_for(row(n="1", next="ask ai team optimization"), named) == off and priority_for(row(n="1", piece="ask AI Team Optimization to look", stage="AI Team Optimization built it"), named) == off  # a mention in the text is not the card's owner
     assert priority_for(row(n="1", col="done", assigned=["AI Team Optimization"]), named) == off
     assert priority_for(row(n="1", piece="Update the hub skill file"), named)["why"] == "Every skill update is a priority task."
     assert priority_for(row(n="1", piece="change how the skill reads"), named)["on"]
