@@ -7,11 +7,13 @@ Runs the hub's read-only `open-questions`, `queue` and `delivery-check` (each wi
 folder) and prints ONE line per session: `<UTC time> <name>: <VERDICT> (<detail>)`. VERDICT is exactly one of:
   IN CLAUDIA     open-questions shows open=yes for it
   ANSWER HELD    a message is held for it in the hub queue (queue rows, or HELD in delivery-check), not picked up
+  HELD, SESSION OFF  as ANSWER HELD, and its --sessions entry has a non-empty "hold" (a standing hold covers it: no WAKE)
   IN OWN WINDOW  its state is needs_input and open-questions shows open=no
   UNCONFIRMED    a check could not run, its output could not be read, or the session's state is not known: never a guess
   CLEAR          none of the above
 A session that is both IN CLAUDIA and held shows IN CLAUDIA; held beats needs_input (the held message explains it).
-Sessions: `--sessions` is a JSON list of {name, sessionId, state, isArchived} that the PM session writes from its own
+Sessions: `--sessions` is a JSON list of {name, sessionId, state, isArchived, hold} (hold optional: the reason a standing
+hold covers the session, printed as given, cut at 80 characters) that the PM session writes from its own
 session list (archived ones are skipped); this script never calls the app. Without it the names come from
 open-questions and no state is known, so a session that would be CLEAR is UNCONFIRMED instead.
 The timestamp and the verdict lines are also written to the stamp file (default
@@ -23,7 +25,7 @@ import datetime as dt, json, os, re, subprocess, sys
 
 
 def verdicts(sessions, oq, queue, dc, keys):
-    """sessions: [{name, state}]; oq/queue/dc: (exit code, text) or None when the call could not run;
+    """sessions: [{name, state, hold}]; oq/queue/dc: (exit code, text) or None when the call could not run;
     keys: {session name: hub row key}. Returns [(name, verdict, detail)]."""
     names = {}
     if oq and oq[0] == 0:
@@ -51,6 +53,8 @@ def verdicts(sessions, oq, queue, dc, keys):
             out.append((n, "UNCONFIRMED", "not in open-questions"))
         elif names[n][0]:
             out.append((n, "IN CLAUDIA", "open=yes" + (" age=%sm" % names[n][1] if names[n][1] else "")))
+        elif k in held and s.get("hold"):
+            out.append((n, "HELD, SESSION OFF", "hold: " + s["hold"]))
         elif k in held:
             out.append((n, "ANSWER HELD", "held in the hub queue"))
         elif why:
@@ -81,6 +85,10 @@ def selftest():
     got = {n: v for n, v, _ in verdicts(sess, oq, q, dc, keys)}
     want = {"A": "IN CLAUDIA", "B": "IN OWN WINDOW", "C": "ANSWER HELD", "D": "CLEAR", "E": "UNCONFIRMED", "F": "UNCONFIRMED"}
     assert got == want, got
+    hs = [dict(x, hold="paused") for x in sess]  # a hold changes only a held answer; open=yes still wins
+    got = {n: v for n, v, _ in verdicts(hs, oq, q, dc, keys)}
+    assert got == dict(want, C="HELD, SESSION OFF"), got
+    assert verdicts(hs, oq, q, dc, keys)[2][2] == "hold: paused"
     for bad in ((2, "state folder not readable"), (0, "garbage"), None):  # unreadable open-questions: nobody is CLEAR
         assert {v for _, v, _ in verdicts(sess, bad, q, dc, keys)} == {"UNCONFIRMED"}
     got = {n: v for n, v, _ in verdicts(sess, oq, None, (3, "db unreadable: X"), keys)}  # queue and delivery unreadable
@@ -119,7 +127,8 @@ def main(argv):
     if sfile:
         try:
             with open(sfile, encoding="utf-8") as f:
-                sessions = [{"name": s["name"], "state": s.get("state")} for s in json.load(f) if not s.get("isArchived")]
+                sessions = [{"name": s["name"], "state": s.get("state"), "hold": str(s.get("hold") or "")[:80]}
+                            for s in json.load(f) if not s.get("isArchived")]
         except (OSError, ValueError, KeyError, TypeError):
             sessions = []
     if sessions is None:
