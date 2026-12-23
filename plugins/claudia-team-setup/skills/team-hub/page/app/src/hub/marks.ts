@@ -22,14 +22,20 @@ const pausedAt = (at: string | null, f: Fmt) => (at ? `Paused ${f(at)}` : 'Pause
 const waitingFor = (who?: string) => (/(^|,)\s*owner\b/i.test(who ?? '') ? 'waiting for you' : who?.trim() ? `waiting for ${who.trim()}` : '');
 const tookText = (m: Marks) => { const n = daysBetween(m.created, m.done); return n === null ? '' : ` · took ${n === 0 ? 'under a day' : daysText(n)}`; };
 
-export function cardLine(row: Timed, f: Fmt = local): string | null {
+function ageText(from: string, now: string) {
+  const day = (at: string) => { const d = new Date(at); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); };
+  const n = Math.max(0, Math.round((day(now) - day(from)) / DAY));
+  return n === 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`;
+}
+
+export function cardLine(row: Timed, f: Fmt = local, now = new Date().toISOString()): string | null {
   const m = row.marks;
   if (!m) return null;
   if (row.col === 'done') return m.done ? `Done ${f(m.done)}${tookText(m)}` : null;
   if (m.paused && isPaused(m)) return `${pausedAt(m.paused.at, f)}${waitingFor(m.paused.who) && ` · ${waitingFor(m.paused.who)}`}`;
   if (m.started && m.resumed && m.resumed >= m.started) return `Resumed ${f(m.resumed)} · Started ${f(m.started, true)}`;
   if (m.started) return `Started ${f(m.started)}${m.created ? ` · Created ${f(m.created, true)}` : ''}`;
-  return m.created ? `Created ${f(m.created, true)} · Not started yet` : null;
+  return m.created ? `Created ${f(m.created, true)} · ${row.col === 'backlog' || row.col === 'triage' ? 'Not started yet' : ageText(m.created, now)}` : null;
 }
 
 export function openLines(row: Timed, f: Fmt = local): string[] {
