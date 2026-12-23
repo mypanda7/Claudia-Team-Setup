@@ -2839,15 +2839,18 @@ def release_view(project, release):
     return {"at": release["at"], "digest": release_digest(release), "repos": repos}
 
 
-def view_token_issue(digest, now):
-    """A single-use token bound to this digest, kept in memory for 10 minutes."""
-    tok = secrets.token_urlsafe(24)
+def view_token_issue(digest, now, key=""):
+    """A single-use token bound to this digest, kept in memory for 10 minutes; one window key and digest share one live token, so a polling page cannot evict the token it needs."""
     with VIEW_TOKEN_LOCK:
         for k in [k for k, v in VIEW_TOKENS.items() if v[1] < now]:
             del VIEW_TOKENS[k]
+        for k, v in VIEW_TOKENS.items():
+            if v[0] == digest and v[2] == key:
+                return k
+        tok = secrets.token_urlsafe(24)
         while len(VIEW_TOKENS) >= 50:
             del VIEW_TOKENS[next(iter(VIEW_TOKENS))]
-        VIEW_TOKENS[tok] = (digest, now + VIEW_TOKEN_TTL)
+        VIEW_TOKENS[tok] = (digest, now + VIEW_TOKEN_TTL, key)
     return tok
 
 
@@ -9350,16 +9353,37 @@ def push_view(hub, me, pv, now=None):
     rel = release_load(hub.project, now)
     if rel:
         pv["release"] = {"digest": rel["_digest"], "cards": [c for r in rel["repos"] for c in r["cards"]], "repos": {r["name"]: r["tip"][:7] for r in rel["repos"]}}
-        if left:
-            pv["release"]["view"] = view_token_issue(rel["_digest"], now)
+        if left:  # never for a locked window: no detail, no token
+            pv["release"]["view"] = view_token_issue(rel["_digest"], now, key)
+            pv["release"]["view_detail"] = release_detail(hub.project, rel, now)
     return pv
+
+
+DETAIL_CACHE, DETAIL_TTL = {}, 60
+
+
+def release_detail(project, rel, now):
+    """(F4) release_view plus, for the public team repo, {commits, check word}; cached per digest for 60 s so a polling page runs git once a minute."""
+    with VIEW_TOKEN_LOCK:
+        got = DETAIL_CACHE.get(rel["_digest"])
+    if got and got[0] > now:
+        return got[1]
+    d = release_view(project, rel)
+    team = [r for r in rel["repos"] if r["name"] == "team"]
+    if team:
+        td = _release_dir(project, "team")
+        d["public"] = {"commits": len(team[0]["commits"]), "check": public_repo_check(project, td, team[0]["commits"])[1] if td else "missing"}
+    with VIEW_TOKEN_LOCK:
+        DETAIL_CACHE.clear()
+        DETAIL_CACHE[rel["_digest"]] = (now + DETAIL_TTL, d)
+    return d
 
 
 def push_route_selftest():
     """(row 679 P8) The press route with fakes only: the runner raises unless a case sets its own, release and board are stand-ins, throwaway
     folders, a made-up PIN, put back at the end."""
     import inspect
-    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "git_exe", "team_repo")
+    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "git_exe", "team_repo", "release_view")
     keep = {n: globals().get(n, KeyError) for n in names}
     saved = UNLOCK["marks"], UNLOCK["block"], dict(VIEW_TOKENS)
     UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
@@ -9411,7 +9435,7 @@ def push_route_selftest():
             return {"state": "pushed", "repos": {r["name"]: {"sha": r["tip"][:7], "state": "pushed", "word": "ok"} for r in rel["repos"]}}
         globals().update(PUSH_RUNNER=boom, release_load=fake_release, release_check=lambda p, r: (state["check"], "ok"),
                          public_repo_check=lambda p, d, c: (state.setdefault("pub", []).append(c) or state["public"], "ok"),
-                         push_release=fake_push, board_doc=lambda p: board, git_exe=lambda p: "git", team_repo=lambda p: os.path.join(base, "team"))
+                         release_view=lambda p, r: {"fake": 1}, push_release=fake_push, board_doc=lambda p: board, git_exe=lambda p: "git", team_repo=lambda p: os.path.join(base, "team"))
         os.makedirs(os.path.join(base, "team"))
 
         def press(me="pd", pin="", rows_=("668",), rev="r1", digest=None, view=None, at=None):
@@ -9606,6 +9630,69 @@ def push_route_selftest():
             UNLOCK["marks"], UNLOCK["block"] = saved[0], saved[1]
             VIEW_TOKENS.clear()
             VIEW_TOKENS.update(saved[2])
+            DETAIL_CACHE.clear()
+
+
+def push_view_selftest():
+    """(row 679 P9b, F4 and F6) The sheet's detail for an unlocked window only, cached 60 s, and one view token per window and digest. Fakes only."""
+    names = ("push_enabled", "release_load", "run_git", "git_exe", "_release_dir", "public_repo_check")
+    keep = {n: globals()[n] for n in names}
+    saved = UNLOCK["marks"], UNLOCK["block"], dict(VIEW_TOKENS)
+    UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
+    VIEW_TOKENS.clear()
+    DETAIL_CACHE.clear()
+    calls, pubs = [], []
+    sha = "a" * 40
+    rel = {"v": 2, "at": "x", "_digest": "d1", "repos": [
+        {"name": "project", "tip": sha, "commits": [sha], "cards": ["668"]},
+        {"name": "team", "tip": "b" * 40, "commits": ["b" * 40, "c" * 40], "cards": ["669"]}]}
+
+    def fake_git(git, d, args, cap=False):
+        calls.append(args[0])
+        if args[0] == "log":
+            return 0, (("%s Fix the thing\n" % sha) if d == "p" else ("%s One\n%s Two\n" % ("b" * 40, "c" * 40))).encode()
+        return 0, b".github/x.yml\0src/a.py\0"
+    cs = type("C", (), {"push_who": lambda self, me: (None, "d:" + me, None), "db": None})()
+    hub = type("H", (), {"chat": cs, "project": "pj"})()
+    try:
+        globals().update(push_enabled=lambda *a, **k: True, release_load=lambda p, at=None: dict(rel), run_git=fake_git, git_exe=lambda p: "git",
+                         _release_dir=lambda p, n: "p" if n == "project" else "t",
+                         public_repo_check=lambda p, d, c: (pubs.append(1), (True, "ok"))[1])
+        t = 1000.0
+        pv = push_view(hub, "w1", {"on": True}, t)  # locked: nothing
+        assert "view" not in pv["release"] and "view_detail" not in pv["release"] and not calls and not pubs, "FAIL a locked window got a token or ran git"
+        unlock_set("d:w1", t)
+        pv = push_view(hub, "w1", {"on": True}, t + 1)
+        det = pv["release"]["view_detail"]
+        pr, tm = det["repos"]
+        assert pr["count"] == 1 and pr["commits"] == [{"sha": "aaaaaaa", "subject": "Fix the thing"}] and pr["paths"] == [".github/x.yml", "src/a.py"], det
+        assert pr["risky"] == [".github/x.yml"] and tm["count"] == 2 and [c["subject"] for c in tm["commits"]] == ["One", "Two"], det
+        assert det["public"] == {"commits": 2, "check": "ok"}, "FAIL the public line data: %r" % (det.get("public"),)
+        blob = repr(pv)
+        assert sha not in blob and "pj" not in blob and "1234" not in blob and "refs/" not in blob, "FAIL the answer held a long sha or a path"
+        n = len(calls)
+        push_view(hub, "w1", {"on": True}, t + 30)
+        assert len(calls) == n and len(pubs) == 1, "FAIL the detail was not cached for 60 s"
+        push_view(hub, "w1", {"on": True}, t + 62)
+        assert len(calls) > n and len(pubs) == 2, "FAIL the detail was not recomputed after 60 s"
+        # F6 one token per window and digest
+        toks = {push_view(hub, "w1", {"on": True}, t + 63 + i)["release"]["view"] for i in range(10)}
+        assert len(toks) == 1, "FAIL ten polls gave %d tokens" % len(toks)
+        tok = toks.pop()
+        assert view_token_take(tok, "d1", t + 80) and not view_token_take(tok, "d1", t + 81), "FAIL the token was not single use"
+        new = push_view(hub, "w1", {"on": True}, t + 82)["release"]["view"]
+        assert new != tok, "FAIL a used token was issued again"
+        unlock_set("d:w2", t + 82)
+        other = push_view(hub, "w2", {"on": True}, t + 83)["release"]["view"]
+        assert other != new and view_token_take(other, "d1", t + 84) and view_token_take(new, "d1", t + 84), "FAIL a second window shared a token"
+        a = view_token_issue("d1", t, "k")
+        assert not view_token_take(a, "d2", t + 1) and view_token_issue("d1", t + 700, "k") != a, "FAIL a token was not bound to its digest or did not expire"
+    finally:
+        globals().update(keep)
+        UNLOCK["marks"], UNLOCK["block"] = saved[0], saved[1]
+        VIEW_TOKENS.clear()
+        VIEW_TOKENS.update(saved[2])
+        DETAIL_CACHE.clear()
 
 
 def glob_logs(base):  # the attempt log is inside the state folder, the push log beside it
@@ -9634,6 +9721,7 @@ def selftest():
         push_run_selftest()
         pin_throttle_selftest()
         push_route_selftest()
+        push_view_selftest()
         assert not unasked, "a window would have opened"
     finally:
         ChatStore._confirmed = REAL_CONFIRMED
