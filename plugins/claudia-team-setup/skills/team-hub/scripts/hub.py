@@ -130,6 +130,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import unicodedata
 import webbrowser
 import xml.parsers.expat
@@ -249,7 +250,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
-         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups")
+         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -337,7 +338,7 @@ UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F
 # other routes are signed when X-Hub-Pair is sent
 SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
-          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set")
+          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set", "/api/notices")
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
 # answers and questions still fit beside them
 QUEUE_MAX = 100
@@ -703,6 +704,33 @@ def lead_rows(db):
         if at:
             row["notes"].append({"at": at, "who": who, "text": text})
     return list(rows.values())
+
+
+NOTICE_KEY = re.compile(r"[a-z][a-z0-9-]{0,31}")
+NOTICE_MAX = 20
+
+
+def notice_do(db, op):
+    """(row 735) The one-time notices the owner pressed, kept in `meta` rows `notice.<key>` so every browser stays quiet once one
+    was accepted. op None lists them ({"seen": [keys]}); {"key": name} adds one (adding it twice changes nothing) and lists. A key is a
+    short lower case word; at most NOTICE_MAX are kept."""
+    gone = (503, {"error": "no_store"})
+    if db is None:
+        return gone
+    if op is not None:
+        key = op.get("key") if set(op) == {"key"} else None
+        if not (isinstance(key, str) and NOTICE_KEY.fullmatch(key)):
+            return 400, {"error": "bad_request"}
+        have = db.read("SELECT k FROM meta WHERE k LIKE 'notice.%'")
+        if have is None:
+            return gone
+        if ("notice." + key,) not in have:
+            if len(have) >= NOTICE_MAX:
+                return 400, {"error": "too_many"}
+            if not db.write(lambda c: c.execute("INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)", ("notice." + key, utc()))):
+                return gone
+    rows = db.read("SELECT k FROM meta WHERE k LIKE 'notice.%' ORDER BY k")
+    return gone if rows is None else (200, {"seen": [k[7:] for (k,) in rows]})
 
 
 def lead_do(db, op, who):
@@ -1971,10 +1999,298 @@ class DoneDates:
             return {}
 
 
+MARK_KEYS = {"created", "started", "startedBy", "pauses", "owner", "doneTime", "col"}
+PAUSE_KEYS = {"at", "why", "who", "resumed"}
+PAUSE_KEEP = 20
+MARK_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\dZ")
+HOLD_WHY = re.compile(r"(?:hold:|held until)\s*(.*)", re.I)
+HOLD_TAG = re.compile(r"\bHold:\s*(.*)", re.I)
+
+
+def hold_who(text):
+    """Who a card waits for, read from the fixed tag `Hold: owner | session <name> | outside <what>` (`;` also parts it), cut at
+    "Assigned:" or "Was:". `owner` (with or without a bracket) means the owner, `session X` names X, `outside Y` names Y; a bracket
+    after a name is dropped, a bracket alone after `session` names no one and after `outside` is the party; `none` names no one.
+    Free words after Hold: name no one."""
+    m = HOLD_TAG.search(text or "")
+    body = re.split(r"\b(?:Assigned|Was):", m[1])[0] if m else ""
+    body = re.sub(r"\([^()]*\)", lambda b: b[0].replace("|", "\x00").replace(";", "\x01").replace(".", "\x02"), body)
+    names = []
+    for part in re.split(r"\s*[|;]\s*", body):
+        part = re.split(r"\.(?:\s|$)", part.strip())[0].strip()
+        if re.fullmatch(r"owner(?:\s*\(.*\))?", part, re.I):
+            names.append("owner")
+            continue
+        k = re.fullmatch(r"(session|outside)\b\s*([^(]*?)\s*(?:\((.*)\))?", part, re.I)
+        if k:
+            who = k[2] or ((k[3] or "") if k[1].lower() == "outside" else "")
+            if who.strip().lower() not in ("", "none"):
+                names.append(who.strip())
+    return re.sub(r"[\x00\x01\x02]", lambda c: {"\x00": "|", "\x01": ";", "\x02": "."}[c[0]], ", ".join(names))
+
+
+def parse_marks(raw):
+    """{card number: marks} of a marks document ({"v":1,"marks":{...}}), or None when it is not exactly what the hub writes."""
+    try:
+        got = json.loads(raw.decode("utf-8")) if len(raw) <= MAXFILE else None
+    except (ValueError, RecursionError):
+        return None
+    when = lambda t, none=True: (t is None and none) or (isinstance(t, str) and MARK_TIME.fullmatch(t) is not None)
+    pause = lambda p: (isinstance(p, dict) and set(p) == PAUSE_KEYS and when(p["at"]) and when(p["resumed"])
+                       and isinstance(p["why"], str) and isinstance(p["who"], str))
+    if isinstance(got, dict) and set(got) == {"v", "marks"} and got["v"] == 1 and isinstance(got["marks"], dict):
+        return {}  # the first format took every card's first sight for its real date: those dates are dropped
+    ok = (isinstance(got, dict) and set(got) == {"v", "marks"} and got["v"] == 2 and isinstance(got["marks"], dict)
+          and len(got["marks"]) <= DONE_KEEP
+          and all(isinstance(k, str) and isinstance(v, dict) and set(v) == MARK_KEYS and when(v["created"])
+                  and when(v["started"]) and when(v["doneTime"]) and isinstance(v["startedBy"], str)
+                  and isinstance(v["owner"], str) and (v["col"] is None or isinstance(v["col"], str))
+                  and isinstance(v["pauses"], list) and len(v["pauses"]) <= PAUSE_KEEP and all(pause(x) for x in v["pauses"])
+                  for k, v in got["marks"].items()))
+    return got["marks"] if ok else None
+
+
+BACKFILL_MAX = 64 * 1024 * 1024
+BACKFILL_TIMEOUT = 120
+_HIST_HEAD = re.compile(r"@@([0-9a-f]{40}) (\S+)")
+
+
+def _hist_row(line):
+    """(card number, cells) of a diff line that is one table row of the board, else None."""
+    body = line[1:].strip()
+    if not body.startswith("|"):
+        return None
+    cells = [c.strip() for c in body.strip("|").split("|")]
+    return (cells[0], cells) if len(cells) >= 3 and NUM_RE.fullmatch(cells[0]) else None
+
+
+def history_marks(project, path):
+    """{card number: {created, started, done, hold}} (ISO UTC minutes or None) from the git history of the board file: the first commit
+    that adds a row is its created, the first that moves it into Done its done, the first that moves it out of Backlog and Triage
+    into another column its started, the commit where the hold it is in now began its hold. Read-only (`git log -p` of that one file); {} when the folder has no .git, git does not run or
+    its answer is too big. A row is left out when the history doubts it: removed, added again, added twice in one commit, edited
+    with no earlier add (born before this history), or its Piece text shares no word with the one before (renumbered)."""
+    try:
+        git = git_exe(project)
+        rel = os.path.relpath(path, project).replace(os.sep, "/") if path else ""
+        if not git or not rel or rel.startswith("..") or not os.path.exists(os.path.join(project, ".git")):
+            return {}
+        code, out = run_git(git, project, ["-c", "core.quotepath=off", "log", "--reverse", "--no-color", "--no-renames",
+                                           "--format=@@%H %cI", "-p", "-U0", "--", rel], True, BACKFILL_TIMEOUT)
+        if code != 0 or not out or len(out) > BACKFILL_MAX:
+            return {}
+        commits = []
+        for line in out.decode("utf-8", "replace").split("\n"):
+            head = _HIST_HEAD.fullmatch(line.rstrip("\r"))
+            if head:
+                when = datetime.fromisoformat(head[2]).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+                commits.append((when, {}, {}))
+            elif commits and line[:1] in "+-" and line[:3] not in ("+++", "---"):
+                row = _hist_row(line.rstrip("\r"))
+                if row:
+                    (commits[-1][2] if line[0] == "+" else commits[-1][1]).setdefault(row[0], []).append(row[1])
+        state, doubt = {}, set()
+        words = lambda cells: {w for w in re.findall(r"[a-z]{4,}", cells[1].lower())}
+        for when, minus, plus in commits:
+            doubt.update(n for n in minus if n not in plus)
+            for n, rows in plus.items():
+                if len(rows) != 1 or n in doubt or len(minus.get(n, [])) > 1:
+                    doubt.add(n)
+                    continue
+                cells = rows[0]
+                col = stage_col(cells[2])[0]
+                if n not in state:
+                    if n in minus:
+                        doubt.add(n)
+                    else:
+                        state[n] = {"created": when, "started": None, "done": None, "hold": when if "held" in stage_col(cells[2])[1] else None, "col": col, "words": words(cells)}
+                    continue
+                s = state[n]
+                if n not in minus or (words(cells) and s["words"] and not words(cells) & s["words"]):
+                    doubt.add(n)
+                    continue
+                if col == "done" and s["done"] is None:
+                    s["done"] = when
+                if col not in ("backlog", "triage", "done") and s["col"] in ("backlog", "triage") and s["started"] is None:
+                    s["started"] = when
+                held = "held" in stage_col(cells[2])[1]
+                s["hold"] = (s["hold"] or when) if held else None  # when the hold the card is in now began
+                s["col"], s["words"] = col, s["words"] | words(cells)
+        return {n: {k: s[k] for k in ("created", "started", "done", "hold")} for n, s in state.items() if n not in doubt}
+    except (OSError, ValueError, TypeError, IndexError):
+        return {}
+
+
+class CardMarks:
+    """Per card, the times the hub saw it change, in <sha16>-marks.json ({"v":2,"marks":{n: {created, started, startedBy, pauses
+    [{at, why, who, resumed}], owner, doneTime, col}}}, ISO UTC minutes); path None = memory only. The first board answer of an
+    empty store is the baseline: its cards are old, so their created, started and done stay unknown (null) until the hub sees them
+    change. Later: a new card's first sight = created; leaving Backlog and Triage = started, by the cards' assigned names (reset
+    when the assigned set changes to another non-empty one); a held tag = a new pause (every pause is kept, the last 20), its
+    going = that pause's resume; first sight in Done, or the move into it = done. Never raises: a file that cannot be read or is not what the hub writes is left alone and the marks stay in
+    memory; a failed write is tried again at the next change. At most DONE_KEEP cards, the oldest drop."""
+    # shortcut: file store; it moves to the database when the docs table allows a `marks` row
+
+    def __init__(self, path=None, now=lambda: utc("%Y-%m-%dT%H:%MZ")):
+        self.path, self.now, self.lock = path, now, threading.Lock()
+        self.marks, self.loaded, self.locked, self.dirty, self.filled, self.filler = {}, False, False, False, False, None
+
+    def _load(self):  # lock held
+        self.loaded = True
+        try:
+            with open(self.path, "rb") as f:
+                got = parse_marks(f.read(MAXFILE + 1))
+            if got is None:
+                self.locked = True
+            else:
+                self.marks = got
+        except FileNotFoundError:
+            pass
+        except OSError:
+            self.locked = True
+
+    def _save(self):  # lock held
+        if self.dirty and self.path and not self.locked:
+            data = json.dumps({"v": 2, "marks": self.marks}).encode("utf-8")
+            if replace_file(self.path, data, "%s.%s.tmp" % (self.path, secrets.token_hex(4))):
+                self.dirty = False
+
+    def _fill(self, project, cards):
+        """Fills the old cards (created null) from the board file's git history, then saves. Never raises."""
+        try:
+            hist = history_marks(project, board_path(project))
+            with self.lock:
+                for n, col in cards:
+                    m, h = self.marks.get(n), hist.get(n)
+                    if m and h and m["created"] is None:
+                        m["created"] = h["created"]
+                        if m["started"] is None and col not in ("backlog", "triage"):
+                            m["started"] = h["started"]
+                        if m["doneTime"] is None and col == "done":
+                            m["doneTime"] = h["done"]
+                        self.dirty = True
+                    if m and h and m["pauses"] and m["pauses"][-1]["at"] is None and m["pauses"][-1]["resumed"] is None and h["hold"]:
+                        m["pauses"][-1]["at"] = h["hold"]
+                        self.dirty = True
+                self._save()
+        except Exception:
+            pass
+
+    def stamp(self, rows, project=None):
+        """{n: {created, started, startedBy, paused, resumed, pauses, done}} for the rows of the board; saves a change. A card filled from
+        history (created set, never seen by the hub) keeps an unknown started or done null until the hub sees it move or it is handed to someone else. With a project
+        folder, once per run the cards that were there before the hub looked (created null) are filled from the board file's git
+        history (history_marks); what the history cannot show stays null."""
+        try:
+            with self.lock:
+                if not self.loaded and self.path:
+                    self._load()
+                now = self.now()
+                baseline = not self.marks
+                for r in rows:
+                    n = r.get("n")
+                    if n is None:
+                        continue
+                    m = self.marks.get(n)
+                    unknown = m is None and baseline  # a card that was there before the hub looked: its hold has no known time
+                    if m is None:
+                        m = self.marks[n] = {"created": None if baseline else now, "started": None, "startedBy": "", "pauses": [],
+                                             "owner": "", "doneTime": None, "col": None}
+                        self.dirty = True
+                    before = json.dumps(m, sort_keys=True)
+                    tags, col, prev = r.get("tags", []), r.get("col"), m["col"]
+                    owner = "|".join(sorted(r.get("assigned", [])))[:400]
+                    working = col not in ("backlog", "triage")
+                    # a card filled from history has a created and a col but no first sight: its unknown started stays null until the hub sees it move or it is handed to someone else
+                    if working and m["started"] is None and (prev in ("backlog", "triage") or (prev is None and m["created"] is not None)):
+                        m["started"], m["startedBy"] = now, owner
+                    elif owner and m["owner"] and owner != m["owner"] and (m["started"] or working) and col != "done":
+                        m["started"], m["startedBy"] = now, owner  # a hand-over
+                    if owner:
+                        m["owner"] = owner
+                    pz = m["pauses"]
+                    open_hold = bool(pz) and pz[-1]["resumed"] is None
+                    if "held" in tags and not open_hold:
+                        w = r.get("waiting")
+                        w = w if isinstance(w, dict) else {}
+                        why = w.get("what") or ""
+                        if not why:
+                            hit = HOLD_WHY.search(" ".join(str(r.get(k) or "") for k in ("stage", "next")))
+                            why = hit[1] if hit else ""
+                        who = w.get("who") or hold_who(str(r.get("stage") or "")) or hold_who(str(r.get("next") or ""))  # each field alone: a tag never runs on into the next
+                        pz.append({"at": None if unknown else now, "why": SECRET_LIKE.sub("[hidden]", flat(why))[:120],
+                                   "who": SECRET_LIKE.sub("[hidden]", flat(who))[:60], "resumed": None})
+                        del pz[:-PAUSE_KEEP]
+                    elif "held" not in tags and open_hold:
+                        pz[-1]["resumed"] = now
+                    if col == "done" and m["doneTime"] is None and (prev not in (None, "done") or (prev is None and m["created"] is not None)):
+                        m["doneTime"] = now
+                    m["col"] = col
+                    self.dirty = self.dirty or json.dumps(m, sort_keys=True) != before
+                if project and rows and not self.filled:
+                    self.filled = True  # git is read on its own thread: the first answers have null, the next ones the dates found
+                    if any((self.marks.get(r.get("n")) or {}).get("created", 1) is None for r in rows):
+                        self.filler = threading.Thread(target=self._fill, args=(project, [(r.get("n"), r.get("col")) for r in rows]), daemon=True)
+                        self.filler.start()
+                while len(self.marks) > DONE_KEEP:
+                    del self.marks[next(iter(self.marks))]
+                self._save()
+                out = {}
+                for r in rows:
+                    m = self.marks.get(r.get("n"))
+                    if m:
+                        pz, last = m["pauses"], (m["pauses"] or [None])[-1]
+                        out[r["n"]] = {"created": m["created"], "started": m["started"],
+                                       "startedBy": [x for x in m["startedBy"].split("|") if x],
+                                       "paused": {k: last[k] for k in ("at", "why", "who")} if last else None,
+                                       "resumed": last["resumed"] if last else None, "pauses": [dict(x) for x in pz],
+                                       "done": m["doneTime"] if r.get("col") == "done" else None}
+                return out
+        except Exception:
+            return {}
+
+
 def fresh_agents(hub):
     """The agents list only when the last run gave it (never the one kept after a failure): for what says a session
     is running or busy. The kept list stays for the Working marks and the listening check."""
     return getattr(hub.fetch, "current", hub.fetch)()
+
+
+PRIORITY_FILE = ".handoff/priorities.md"
+PRIORITY_MAX = 64 * 1024
+_NAMED_LINE = re.compile(r"^[ \t]*named[ \t]*:(.*)$", re.I | re.M)
+_PRIO_OPT = re.compile(r"\[setup\]", re.I)  # the card's own tag, in its Piece only: a mention of the team elsewhere in the text does not count
+_PRIO_SKILL = re.compile(r"\bskills?\b.{0,40}\b(?:update|file|change)|\b(?:update|change)\w*\b.{0,40}\bskill\b", re.I)
+
+
+def priority_named(project):
+    """Card numbers on the `Named: 727, 728, 729` line of the priorities file, lower case. A missing, linked, oversized
+    or unreadable file is an empty set."""
+    try:
+        path = os.path.join(project, *PRIORITY_FILE.split("/"))
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > PRIORITY_MAX:
+            return set()
+        with open(path, "rb") as f:
+            text = f.read(PRIORITY_MAX + 1).decode("utf-8", "replace")
+    except (OSError, ValueError, TypeError):
+        return set()
+    return {t.lower() for m in _NAMED_LINE.finditer(text) for t in (x.strip() for x in m[1].split(",")) if NUM_RE.fullmatch(t)}
+
+
+def priority_for(row, named):
+    """{"on", "why"} for one board row: the first of three rules that matches; a Done card is never a priority."""
+    off = {"on": False, "why": ""}
+    if row.get("col") == "done":
+        return off
+    text = " ".join(str(row.get(k) or "") for k in ("piece", "stage", "next"))
+    if _PRIO_OPT.search(str(row.get("piece") or "")) or any("ai team optimization" in a.lower() for a in row.get("assigned") or []):
+        return {"on": True, "why": "Every AI Team Optimization task is a priority task."}
+    if _PRIO_SKILL.search(" ".join(str(row.get(k) or "") for k in ("piece", "stage"))):
+        return {"on": True, "why": "Every skill update is a priority task."}
+    if str(row.get("n") or "").lower() in named:
+        return {"on": True, "why": "The owner named this card as a priority."}
+    return off
 
 
 def board_view(hub, doc):
@@ -1984,6 +2300,10 @@ def board_view(hub, doc):
         return doc
     marks = working_marks(hub.project, hub.fetch())
     days = hub.done.stamp(doc["rows"])
+    times = getattr(hub, "marks", None)
+    times = times.stamp(doc["rows"], hub.project) if times else {}
+    none = {"created": None, "started": None, "startedBy": [], "paused": None, "resumed": None, "pauses": [], "done": None}
+    named = priority_named(hub.project)  # read once for every card
     reg = load_registry(hub.project) or {}  # read once for every card
     rows = team_rows(reg, fresh_agents(hub), hub.project)
     to = lambda n: target_view(hub, n, *comment_target(hub.project, n, reg=reg)[::2], rows=rows)
@@ -1995,9 +2315,12 @@ def board_view(hub, doc):
             return target_view(hub, n, *comment_target(hub.project, n, c["i"], reg=reg)[::2], rows=rows)
         except ValueError:  # the card's file changed since the board was read: no target, the board still answers
             return None
-    return dict(doc, rows=[dict(r, working=marks.get(r["n"], []), target=to(r["n"]),
+    # the team's session names, for the per-agent tiles (every agent shows, 0s included)
+    return dict(doc, agents=[t["name"] for t in rows], rows=[dict(r, working=marks.get(r["n"], []), target=to(r["n"]), priority=priority_for(r, named),
                                 comments=[dict(c, reply_to=reply(r["n"], c)) for c in r.get("comments", [])],
                                 **({"asking": asking[r["n"]]} if r["n"] in asking else {}),
+                                marks=times.get(r["n"], none),
+                                **({"assigned": []} if r.get("col") == "done" else {}),
                                 **({"doneAt": days[r["n"]]} if r["n"] in days else {}))
                            for r in doc["rows"]])
 
@@ -2238,13 +2561,13 @@ def git_exe(project):
     return g
 
 
-def run_git(git, project, args, out=False):
+def run_git(git, project, args, out=False, timeout=None):
     """(exit code, stdout or None); (None, None) when git did not run or ran too long. Fixed argv, no shell, no GIT_*
     variables, no prompt, no stdin; stderr is dropped and stdout is read only when out is set, never logged or returned."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
     kw = {"creationflags": 0x08000000} if WIN else {"start_new_session": True}
-    left = GIT_TIMEOUT
+    left = timeout or GIT_TIMEOUT
     if CLEAR_END[0] is not None:  # one overall deadline: each call gets what is left, none starts after it
         left = min(left, CLEAR_END[0] - time.monotonic())
         if left <= 0:
@@ -6156,6 +6479,7 @@ class Hub:
         self.index_path, self.index, self.csp = os.path.join(HERE, "index.html"), None, None
         self.chat = ChatStore(folder=files, project=project)
         self.done = DoneDates()  # serve() gives it a file
+        self.marks = CardMarks()  # likewise
         self.notes = collections.deque()  # times of the card updates of the last minute
         self.run, self.hold, self.tick = secrets.token_hex(8), WAIT_HOLD, 0.5  # run: new for every serve
         # (row 625) serve sets these: the record file, the claude it may start and the folder of the role files
@@ -6433,7 +6757,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == "GET":
             if not (is_page or asset) and path not in ("/api/team", "/api/health", "/api/tasks", "/api/board", "/api/chat",
                                                        "/api/chat/windows", "/api/chat/others",
-                                                       "/api/chat/wait", "/api/leads", "/api/groups"):
+                                                       "/api/chat/wait", "/api/leads", "/api/groups", "/api/notices"):
                 return self.refuse(404)
         elif method != "POST" or path not in POSTS:
             return self.refuse(405)
@@ -6539,6 +6863,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not hub.chat.confirmed(me):
                 return self.err(403, "confirm")
             return self.js(*lead_do(hub.chat.db, {"op": "list", "stage": ""}, ""))
+        if path == "/api/notices":  # (row 735) the one-time notices already pressed: a confirmed window alone
+            if not hub.chat.confirmed(me):
+                return self.err(403, "confirm")
+            return self.js(*notice_do(hub.chat.db, None))
         if path == "/api/groups":  # a confirmed window alone, as the leads
             if not hub.chat.confirmed(me):
                 return self.err(403, "confirm")
@@ -6799,6 +7127,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         strings = lambda *names: set(op) == set(names) and all(isinstance(op[n], str) for n in names)
         if path == "/api/session/start":
             return self.js(*hub.start(op.get("row"), me))
+        if path == "/api/notices":  # (row 735) a confirmed window (the gate before this) marks one notice pressed
+            return self.js(*notice_do(hub.chat.db, op))
         if path == "/api/leads":  # (row 649) a window moves, notes and deletes; `add` and `set` are taken by the session route
             if not lead_op(op, LEAD_WINDOW_OPS):
                 return self.err(400, "bad_request")
@@ -7145,6 +7475,7 @@ def serve_run(project, claude, state_dir):
     tasks = TaskStore(state_dir, sha(project)[:16])
     hub = Hub(project, st["key"], tasks, Fetcher(find_claude(claude)), ui_dir(state_dir, project), files_dir(state_dir, project))
     hub.done = done = DoneDates(os.path.join(state_dir, sha(project)[:16] + "-done.json"))
+    hub.marks = CardMarks(os.path.join(state_dir, sha(project)[:16] + "-marks.json"))
     hub.log_dir = state_dir  # (P267)
     hub.claude, hub.started_path = getattr(hub.fetch, "claude", None), started_file(state_dir, project)
     srv, lock, deadline = None, None, time.time() + 90
@@ -7994,6 +8325,284 @@ def done_selftest(tmp):
     assert broken.stamp([{"n": "1", "col": "done"}]) == {"1": "2030-01-01"} and broken.dirty  # a failed write keeps memory
 
 
+def marks_pause_selftest(tmp):
+    """A card already held at the hub's first look has a pause with no known time (null `at`); one held later has the time."""
+    hb = CardMarks(None, lambda: "2026-12-05T00:00Z")
+    first = hb.stamp([{"n": "1", "col": "qa", "tags": ["held"], "stage": "Hold: owner"}])["1"]
+    assert first["paused"]["at"] is None and first["pauses"][0]["at"] is None and first["pauses"][0]["resumed"] is None, first
+    hb.now = lambda: "2026-12-06T00:00Z"
+    both = hb.stamp([{"n": "1", "col": "qa"}, {"n": "2", "col": "qa", "tags": ["held"], "stage": "Hold: owner"}])
+    assert both["1"]["pauses"][0]["at"] is None and both["1"]["resumed"] == "2026-12-06T00:00Z", both["1"]
+    assert both["2"]["paused"]["at"] == "2026-12-06T00:00Z", both["2"]
+    with open(os.path.join(tmp, "hb-marks.json"), "wb") as f:
+        f.write(json.dumps({"v": 2, "marks": hb.marks}).encode("utf-8"))
+    assert CardMarks(os.path.join(tmp, "hb-marks.json")).stamp([{"n": "1", "col": "qa"}])["1"]["pauses"][0]["at"] is None  # the file takes a null at
+
+
+def marks_done_selftest():
+    """A hand-over on or into a Done card never resets `started`; an open card's hand-over still does."""
+    clock = ["2026-12-01T10:00Z"]
+    cm = CardMarks(None, lambda: clock[0])
+    cm.stamp([{"n": "0", "col": "qa"}])  # the baseline
+    at = lambda t, col, who: (clock.__setitem__(0, t), cm.stamp([{"n": "1", "col": col, "assigned": who}])["1"])[1]
+    at("2026-12-01T11:00Z", "build", ["Ann"])
+    assert at("2026-12-01T12:00Z", "qa", ["Bob"])["started"] == "2026-12-01T12:00Z"  # an open card's hand-over
+    assert at("2026-12-02T10:00Z", "done", ["Cy"])["started"] == "2026-12-01T12:00Z", "a hand-over into Done reset started"
+    assert at("2026-12-03T10:00Z", "done", ["Di"])["started"] == "2026-12-01T12:00Z", "a hand-over on a Done card reset started"
+    old = CardMarks(None, lambda: "2026-12-05T00:00Z")  # an old Done card: no started to invent
+    old.stamp([{"n": "9", "col": "done", "assigned": ["Ann"]}])
+    assert old.stamp([{"n": "9", "col": "done", "assigned": ["Cy"]}])["9"]["started"] is None, "an old Done card got a false started"
+
+
+def marks_history_selftest(tmp):
+    """Old cards filled from the board file's git history in a throwaway repo: a card with a real history gets its real dates, one with
+    none stays null, a removed and re-added one stays null, and a folder with no .git changes nothing. The repo is only read."""
+    git = git_exe(tmp)
+    if not git:
+        return
+    repo = os.path.join(tmp, "bf")
+    folder = os.path.join(repo, ".handoff", "20260101-000000-tl")
+    os.makedirs(os.path.join(repo, ".handoff", "checkpoints"))
+    os.makedirs(folder)
+    with open(os.path.join(repo, ".handoff", "checkpoints", "tech-lead.md"), "w") as f:
+        f.write("Turn folder: .handoff/20260101-000000-tl/\n")
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+    g = lambda *a: subprocess.run([git, "-C", repo, "-c", "commit.gpgsign=false"] + list(a), env=env, capture_output=True, check=True)
+    head = "| # | Piece | Stage | Next |\n|---|---|---|---|\n"
+    row = lambda n, piece, stage: "| %s | %s | %s | x |\n" % (n, piece, stage)
+    tasks = os.path.join(folder, "tasks.md")
+
+    def commit(day, *rows):
+        with open(tasks, "w", encoding="utf-8", newline="") as f:
+            f.write(head + "".join(rows))
+        g("add", "-A")
+        env.update(GIT_AUTHOR_DATE="2026-11-%02dT10:00:00+00:00" % day, GIT_COMMITTER_DATE="2026-11-%02dT10:00:00+00:00" % day)
+        g("commit", "-m", "day %d" % day)
+
+    g("init", "-q")
+    commit(1, row(1, "alpha build", "queued"), row(2, "bravo build", "queued"), row(5, "gamma thing", "queued"), row(6, "delta task", "queued"))
+    commit(2, row(1, "alpha build", "approved in Claudia"), row(2, "bravo build", "queued"), row(6, "delta task", "approved in Claudia"))  # 5 is removed
+    commit(3, row(1, "alpha build", "pushed"), row(2, "bravo build", "queued"), row(5, "gamma thing", "queued"),
+           row(6, "delta task", "approved in Claudia; Hold: owner"))  # 5 comes back; 6 is held
+    before = g("status", "--porcelain").stdout
+    rows = [{"n": "1", "col": "done"}, {"n": "2", "col": "backlog"}, {"n": "4", "col": "backlog"}, {"n": "5", "col": "backlog"},
+            {"n": "6", "col": "build", "tags": ["held"], "stage": "approved in Claudia; Hold: owner"}]
+    cm = CardMarks(None, lambda: "2026-12-01T00:00Z")
+    cm.stamp(rows, repo)
+    cm.filler.join(60)  # git is read on a thread
+    got = cm.stamp(rows)
+    assert got["1"]["created"] == "2026-11-01T10:00Z" and got["1"]["started"] == "2026-11-02T10:00Z" and got["1"]["done"] == "2026-11-03T10:00Z", got["1"]
+    assert got["2"]["created"] == "2026-11-01T10:00Z" and got["2"]["started"] is None and got["2"]["done"] is None, got["2"]
+    assert got["4"]["created"] is None and got["4"]["started"] is None, "a card with no history got a date"
+    assert got["5"]["created"] is None, "a removed and re-added card got a date"
+    assert got["6"]["paused"]["at"] == "2026-11-03T10:00Z" and got["6"]["started"] == "2026-11-02T10:00Z", got["6"]  # the hold's real day
+    assert g("status", "--porcelain").stdout == before, "the repo was changed"
+    plain = os.path.join(tmp, "nogit")
+    os.makedirs(os.path.join(plain, ".handoff", "checkpoints"))
+    os.makedirs(os.path.join(plain, ".handoff", "20260101-000000-tl"))
+    for name in ("checkpoints/tech-lead.md", "20260101-000000-tl/tasks.md"):
+        with open(os.path.join(plain, ".handoff", *name.split("/")), "wb") as f, open(os.path.join(repo, ".handoff", *name.split("/")), "rb") as src:
+            f.write(src.read())
+    cm = CardMarks(None, lambda: "2026-12-01T00:00Z")
+    cm.stamp(rows, plain)
+    cm.filler.join(60)
+    got = cm.stamp(rows)
+    assert all(v["created"] is None and v["done"] is None for v in got.values()), "a folder with no .git got dates"
+
+
+def marks_audit2_selftest(tmp):
+    """(row 727, second audit T1) A card filled from history keeps an unknown started or done null on the next answers and after a reload,
+    a later real move still stamps. Fakes only."""
+    hist = {"1": {"created": "2026-11-01T10:00Z", "started": None, "done": None, "hold": None},
+            "2": {"created": "2026-11-01T10:00Z", "started": None, "done": None, "hold": None},
+            "3": {"created": "2026-11-01T10:00Z", "started": None, "done": None, "hold": None}}
+    was = history_marks, board_path
+    path = os.path.join(tmp, "marks-audit2.json")
+    clock = ["2026-12-01T10:00Z"]
+    rows = lambda c1, c3: [{"n": "1", "col": c1}, {"n": "2", "col": "done"}, {"n": "3", "col": c3}]
+    try:
+        globals().update(history_marks=lambda project, p: hist, board_path=lambda project: "x")
+        cm = CardMarks(path, lambda: clock[0])
+        cm.stamp(rows("build", "backlog"), "proj")  # answer 1: the baseline; the history is read on a thread
+        cm.filler.join(60)
+        for answer in (2, 3):
+            clock[0] = "2026-12-0%dT10:00Z" % answer
+            got = cm.stamp(rows("build", "backlog"))
+            assert got["1"]["created"] == "2026-11-01T10:00Z" and got["1"]["started"] is None, "T1 answer %d: a build-born card got started %s" % (answer, got["1"])
+            assert got["2"]["done"] is None and got["2"]["started"] is None, "T1 answer %d: a Done card got done/started %s" % (answer, got["2"])
+        clock[0] = "2026-12-04T10:00Z"
+        again = CardMarks(path, lambda: clock[0]).stamp(rows("build", "backlog"))  # a restart: the marks come from the file
+        assert again["1"]["started"] is None and again["2"]["done"] is None, "T1 after a reload: %s" % (again,)
+        clock[0] = "2026-12-05T10:00Z"
+        later = CardMarks(path, lambda: clock[0]).stamp(rows("done", "build"))  # real moves still stamp
+        assert later["1"]["done"] == "2026-12-05T10:00Z" and later["3"]["started"] == "2026-12-05T10:00Z", "T1 a real move was not stamped: %s" % (later,)
+    finally:
+        globals().update(history_marks=was[0], board_path=was[1])
+
+
+def marks_whotag_selftest():
+    """(row 727, second audit T2) hold_who reads the tag from Stage and from Next alone, never across the two. Fakes only."""
+    for stage, nxt in (("approved in Claudia; Hold: owner", "x"), ("approved in Claudia; Hold: owner; session none; outside none", "Pushed with the release."),
+                       ("approved in Claudia; Hold: owner (x)", "Pushed")):
+        cm = CardMarks(None, lambda: "2026-12-01T10:00Z")
+        cm.stamp([{"n": "0", "col": "qa"}])
+        got = cm.stamp([{"n": "7", "col": "build", "tags": ["held"], "stage": stage, "next": nxt}])["7"]
+        assert got["paused"]["who"] == "owner", "T2 %r + %r gave who %r" % (stage, nxt, got["paused"]["who"])
+
+
+def marks_backfill_limits_selftest(tmp):
+    """(row 727) The history read passes its own timeout to git and gives nothing when git's answer is over the size cap. Fakes only."""
+    pj = os.path.join(tmp, "limits proj")
+    os.makedirs(os.path.join(pj, ".git"))
+    board = os.path.join(pj, ".handoff", "20260101-000000-tl", "tasks.md")
+    seen = []
+    good = b"@@" + b"0" * 40 + b" 2026-11-01T10:00:00+00:00\n+| 1 | alpha build | queued | x |\n"
+    was = {n: globals()[n] for n in ("run_git", "BACKFILL_MAX", "BACKFILL_TIMEOUT")}
+    try:
+        globals().update(run_git=lambda git, d, args, out=False, timeout=None: (seen.append(timeout), (0, good))[1], BACKFILL_MAX=10 ** 6, BACKFILL_TIMEOUT=7)
+        got = history_marks(pj, board)
+        assert seen == [7] and "1" in got, "the history read did not pass its own timeout, or read nothing: %s %s" % (seen, got)
+        globals()["BACKFILL_MAX"] = len(good) - 1  # one byte over the cap
+        assert history_marks(pj, board) == {}, "an answer over the cap was read"
+    finally:
+        globals().update(was)
+
+
+def marks_selftest(tmp):
+    """The card time marks: first sight, started, hand-over, hold and release, Done, the file, the cap."""
+    clock, path = ["2026-12-01T10:00Z"], os.path.join(tmp, "m-marks.json")
+    cm = CardMarks(path, lambda: clock[0])
+    cm.stamp([{"n": "0", "col": "qa"}])  # the first board answer is the baseline: its cards are old
+    row = lambda col="backlog", tags=(), assigned=(), **more: dict({"n": "1", "col": col, "tags": list(tags), "assigned": list(assigned)}, **more)
+    at = lambda t, **kw: (clock.__setitem__(0, t), cm.stamp([row(**kw)])["1"])[1]
+    v = at("2026-12-01T10:00Z")
+    assert v == {"created": "2026-12-01T10:00Z", "started": None, "startedBy": [], "paused": None, "resumed": None, "pauses": [], "done": None}, v
+    v = at("2026-12-01T11:00Z", col="build", assigned=["Ann"])
+    assert v["created"] == "2026-12-01T10:00Z" and v["started"] == "2026-12-01T11:00Z" and v["startedBy"] == ["Ann"], v
+    assert at("2026-12-01T11:30Z", col="qa", assigned=["Ann"])["started"] == "2026-12-01T11:00Z"
+    v = at("2026-12-01T12:00Z", col="qa", assigned=["Bob"])
+    assert v["started"] == "2026-12-01T12:00Z" and v["startedBy"] == ["Bob"], v  # a hand-over
+    assert at("2026-12-01T12:10Z", col="qa")["started"] == "2026-12-01T12:00Z"  # no one named: no reset
+    v = at("2026-12-01T13:00Z", col="qa", tags=["held"], assigned=["Bob"], waiting={"who": "Cy", "what": "the push word"})
+    assert v["paused"] == {"at": "2026-12-01T13:00Z", "why": "the push word", "who": "Cy"} and v["resumed"] is None, v
+    assert v["pauses"] == [{"at": "2026-12-01T13:00Z", "why": "the push word", "who": "Cy", "resumed": None}], v
+    assert at("2026-12-01T13:05Z", col="qa", tags=["held"], assigned=["Bob"])["paused"]["at"] == "2026-12-01T13:00Z"
+    v = at("2026-12-01T14:00Z", col="qa", assigned=["Bob"])
+    assert v["resumed"] == "2026-12-01T14:00Z" and v["paused"]["at"] == "2026-12-01T13:00Z", v
+    for text, who in (("Hold: owner | session none | outside none", "owner"), ("Hold: owner; session AI Tech Lead; outside none. Needs you: x", "owner, AI Tech Lead"),
+                      ("Hold: session QA Engineer | outside Meta", "QA Engineer, Meta"), ("Hold: owner | session none | outside none", "owner"),
+                      ("Hold: owner (the push word)", "owner"), ("Hold: session (cause to confirm on the next sweep)", ""),
+                      ("Hold: outside (Apple review; 3 days)", "Apple review; 3 days"), ("Hold: session QA Engineer (waiting) | outside none Assigned: Bob", "QA Engineer"),
+                      ("Hold: owner Was: build", "owner"), ("Hold: session X (y). Needs you: z | outside none", "X"),
+                      ("Hold: waiting on key", ""), ("no tag here", "")):
+        hc = CardMarks(None, lambda: "2026-12-05T00:00Z")
+        hc.stamp([{"n": "0", "col": "qa"}])
+        got = hc.stamp([{"n": "5", "col": "qa", "tags": ["held"], "stage": text}])["5"]["paused"]
+        assert got and got["who"] == who, (text, got)
+    hc.stamp([{"n": "6", "col": "qa", "tags": ["held"], "stage": "Hold: owner", "waiting": {"who": "Cy", "what": "x"}}])
+    assert hc.stamp([{"n": "6", "col": "qa", "tags": ["held"]}])["6"]["paused"]["who"] == "Cy"  # the waiting line wins
+    fake = "sk" + "-" + "a" * 20  # built here so no secret shape sits in the source
+    v = at("2026-12-01T15:00Z", col="qa", tags=["held"], stage="Hold: waiting on key %s today" % fake)
+    assert v["resumed"] is None and fake not in v["paused"]["why"] and "[hidden]" in v["paused"]["why"], v
+    assert len(v["pauses"]) == 2 and v["pauses"][0]["resumed"] == "2026-12-01T14:00Z" and v["pauses"][0]["who"] == "Cy", v  # every pause stays
+    v = at("2026-12-02T09:00Z", col="done")
+    assert v["done"] == "2026-12-02T09:00Z" and len(v["pauses"]) == 2 and v["paused"]["at"] == "2026-12-01T15:00Z", v  # a Done card keeps them
+    assert v["resumed"] == "2026-12-02T09:00Z", v
+    assert at("2026-12-03T09:00Z", col="qa")["done"] is None  # it left Done
+    assert at("2026-12-04T09:00Z", col="done")["done"] == "2026-12-02T09:00Z"  # the first time is kept
+    two = CardMarks(path, lambda: "2030-01-01T00:00Z")  # a restart reads the file
+    assert two.stamp([row("done")])["1"]["created"] == "2026-12-01T10:00Z"
+    for bad in (b"{not json", b'{"v":2,"marks":[]}', b'{"v":2,"marks":{"1":{"created":"x"}}}', b'{"v":3,"marks":{}}', b" " * (MAXFILE + 1)):
+        with open(path, "wb") as f:
+            f.write(bad)
+        keep = CardMarks(path, lambda: "2030-01-01T00:00Z")
+        assert keep.stamp([row()])["1"]["created"] is None  # the board still answers; nothing known of a card
+        with open(path, "rb") as f:
+            assert f.read() == bad  # an unreadable file is left alone
+    with open(path, "wb") as f:  # the first format (v1) held first-sight dates as real ones: dropped, the file moves to v2
+        f.write(b'{"v":1,"marks":{"1":{"created":"2026-12-01T10:00Z"}}}')
+    assert CardMarks(path, lambda: "2030-01-01T00:00Z").stamp([row("done")])["1"]["created"] is None
+    with open(path, "rb") as f:
+        assert json.loads(f.read())["v"] == 2
+    old = CardMarks(None, lambda: "2030-01-01T00:00Z")  # cards that were there before the hub looked: no invented dates
+    t = old.stamp([{"n": "7", "col": "done", "assigned": ["Ann"]}, {"n": "8", "col": "build", "assigned": ["Ann"]}, {"n": "9", "col": "backlog"}])
+    assert t["7"]["created"] is None and t["7"]["done"] is None and t["8"]["created"] is None and t["8"]["started"] is None, t
+    old.now = lambda: "2030-01-02T00:00Z"
+    t = old.stamp([{"n": "8", "col": "qa", "assigned": ["Ann"]}, {"n": "9", "col": "build", "assigned": ["Cy"]},
+                   {"n": "10", "col": "done"}, {"n": "7", "col": "done"}])
+    assert t["8"]["started"] is None and t["9"]["created"] is None, t
+    assert t["9"]["started"] == "2030-01-02T00:00Z" and t["9"]["startedBy"] == ["Cy"], t  # a move the hub saw
+    assert t["10"]["created"] == "2030-01-02T00:00Z" and t["10"]["done"] == "2030-01-02T00:00Z" and t["7"]["done"] is None, t
+    assert old.stamp([{"n": "8", "col": "done", "assigned": ["Ann"]}])["8"]["done"] == "2030-01-02T00:00Z"
+    cap = CardMarks(None, lambda: "2030-01-01T00:00Z")
+    cap.stamp([{"n": str(i), "col": "backlog"} for i in range(DONE_KEEP + 3)])
+    assert len(cap.marks) == DONE_KEEP and "0" not in cap.marks and str(DONE_KEEP + 2) in cap.marks
+    broken = CardMarks(os.path.join(tmp, "no-such-folder", "m-marks.json"), lambda: "2030-01-01T00:00Z")
+    assert broken.stamp([row()])["1"]["created"] is None and broken.dirty  # a failed write keeps memory
+    # board_view: marks on every row, no assigned names on a Done row
+    pj = os.path.join(tmp, "m727")
+    folder = os.path.join(pj, ".handoff", "20260101-000000-tl")
+    os.makedirs(folder)
+    os.makedirs(os.path.join(pj, ".handoff", "checkpoints"), exist_ok=True)
+    with open(os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"), "w") as f:
+        f.write("Turn folder: .handoff/20260101-000000-tl/\n")
+    with open(os.path.join(folder, "tasks.md"), "w", encoding="utf-8", newline="") as f:
+        f.write("| # | Piece | Stage | Next |\n|---|---|---|---|\n| 1 | p1 | pushed | Assigned: Ann |\n| 2 | p2 | queued | Assigned: Ann |\n")
+    hub = type("H", (), {"project": pj, "fetch": staticmethod(lambda: None)})()
+    hub.done, hub.marks = DoneDates(), CardMarks(None, lambda: "2030-01-01T00:00Z")
+    hub.marks.stamp([{"n": "0", "col": "backlog"}])  # the baseline
+    one, two = board_view(hub, board_doc(pj))["rows"]
+    assert one["assigned"] == [] and two["assigned"] == ["Ann"], (one["assigned"], two["assigned"])
+    assert one["marks"]["done"] == "2030-01-01T00:00Z" and two["marks"]["done"] is None and two["marks"]["created"], (one["marks"], two["marks"])
+def priority_selftest(tmp):
+    """Computed Priority: three rules in order, a Done card never, the Named line of the file alone."""
+    pj = os.path.join(tmp, "prio")
+    os.makedirs(os.path.join(pj, ".handoff"))
+    path = os.path.join(pj, *PRIORITY_FILE.split("/"))
+    row = lambda **k: dict({"n": "9", "col": "build", "piece": "plain card", "stage": "built", "next": "none", "assigned": []}, **k)
+    assert priority_named(pj) == set()  # a missing file is no error
+    mk = lambda t: open(path, "wb").write(t.encode())
+    mk("Priorities, long prose: card 5 and 6 matter, Named: 8 is in the middle of it.\nnamed : 727, 728 ,729b, x1, 12345678\nNamed: 9\n")
+    assert priority_named(pj) == {"727", "728", "729b", "9"}, priority_named(pj)
+    named = priority_named(pj)
+    off = {"on": False, "why": ""}
+    assert priority_for(row(n="1"), named) == off and priority_for(row(n="8"), named) == off
+    opt = priority_for(row(n="1", assigned=["AI Team Optimization"]), named)
+    assert opt == {"on": True, "why": "Every AI Team Optimization task is a priority task."}, opt
+    assert priority_for(row(n="1", piece="[Setup] tidy"), named)["on"] and priority_for(row(n="1", next="ask ai team optimization"), named) == off and priority_for(row(n="1", piece="ask AI Team Optimization to look", stage="AI Team Optimization built it"), named) == off  # a mention in the text is not the card's owner
+    assert priority_for(row(n="1", col="done", assigned=["AI Team Optimization"]), named) == off
+    assert priority_for(row(n="1", piece="Update the hub skill file"), named)["why"] == "Every skill update is a priority task."
+    assert priority_for(row(n="1", piece="change how the skill reads"), named)["on"]
+    assert priority_for(row(n="1", piece="skilled workers"), named) == off
+    assert priority_for(row(n="729B"), named)["why"] == "The owner named this card as a priority."
+    assert priority_for(row(n="729"), named) == off and priority_for(row(n="9", col="done"), named) == off
+    assert all("/" not in priority_for(r, named)["why"] and "\\" not in priority_for(r, named)["why"] for r in (row(n="9"), row(piece="[Setup]")))
+    # the line the PM keeps at the top of the file, with the note under it
+    mk("Named: 617, 679, 724, 727, 728, 729, 730, 731, 732, 86, 159, 661, 664, 665\n(cards the owner named as priority in his own words: the release 617, push from Claudia 679)\n\n")
+    assert priority_named(pj) == {"617", "679", "724", "727", "728", "729", "730", "731", "732", "86", "159", "661", "664", "665"}, priority_named(pj)
+    mk("x" * (PRIORITY_MAX + 1) + "\nNamed: 5")
+    assert priority_named(pj) == set()
+    os.remove(path)
+    real = os.path.join(tmp, "real-prio.md")
+    open(real, "w").write("Named: 5")
+    try:
+        os.symlink(real, path)
+        assert priority_named(pj) == set()  # a link is not read
+    except (OSError, NotImplementedError):
+        pass
+    # through board_view
+    tasks_dir = os.path.join(pj, ".handoff", "20260101-000000-tl")
+    os.makedirs(os.path.join(pj, ".handoff", "checkpoints"))
+    os.makedirs(tasks_dir)
+    open(os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"), "w").write("Turn folder: .handoff/20260101-000000-tl/\n")
+    with open(os.path.join(tasks_dir, "tasks.md"), "w", encoding="utf-8", newline="") as f:
+        f.write("| # | Piece | Stage | Next |\n|---|---|---|---|\n| 1 | [Setup] a | queued | none |\n| 2 | b | queued | none |\n")
+    hub = type("H", (), {"project": pj, "fetch": staticmethod(lambda: None)})()
+    hub.done = DoneDates(None)
+    v = board_view(hub, board_doc(pj))["rows"]
+    assert [r["priority"]["on"] for r in v] == [True, False], v
+
+
 def make_link(real, link):
     """(P267) A directory link `link` to `real` (a symlink, or a junction on Windows), True when made."""
     try:
@@ -8775,7 +9384,7 @@ def web_retry_selftest(tmp):
     and frees it at the end. A hub with another state folder never tries the port."""
     pj, v6 = os.path.join(tmp, "web proj"), has_v6_loopback()
     os.makedirs(os.path.join(pj, ".handoff"))
-    names = ("WEB_RETRY", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "DEFAULT_STATE_DIR", "start_web")
+    names = ("WEB_RETRY", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "DEFAULT_STATE_DIR", "start_web", "WEB_PORT")
     real, tries, ver, res = {n: globals()[n] for n in names}, [], [""], {}
 
     def counted(hub):
@@ -8799,10 +9408,13 @@ def web_retry_selftest(tmp):
     def run(sd):
         try:
             res["why"] = serve_run(pj, "x", sd)
-        except BaseException as e:
-            res["why"] = type(e).__name__
+        except BaseException as e:  # the message and the traceback, not only the name: a PermissionError here once said nothing more
+            res["why"] = "%s: %s\n%s" % (type(e).__name__, e, "".join(traceback.format_exception(type(e), e, e.__traceback__))[-1500:])
 
-    globals().update(WEB_RETRY=0.3, HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", start_web=counted,
+    with socket.socket() as probe:  # its own free port for this test, so a port another run or program took since the run began cannot fail it
+        probe.bind(("127.0.0.1", 0))
+        free = probe.getsockname()[1]
+    globals().update(WEB_PORT=free, WEB_RETRY=0.3, HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", start_web=counted,
                      find_claude=lambda given: given, installed=lambda home, project: (ver[0], ""))
     try:
         for name, addr, default in (("v4", "127.0.0.1", True), ("v6", "::1", True), ("scratch", "127.0.0.1", False)):
@@ -10244,6 +10856,14 @@ def run_selftest():
         om1_selftest(tmp)
         open_questions_selftest(tmp)
         done_selftest(tmp)
+        marks_selftest(tmp)
+        marks_done_selftest()
+        marks_pause_selftest(tmp)
+        marks_history_selftest(tmp)
+        marks_audit2_selftest(tmp)
+        marks_whotag_selftest()
+        marks_backfill_limits_selftest(tmp)
+        priority_selftest(tmp)
         ensure_selftest(tmp)
         canon_selftest(tmp)
         exit_selftest(tmp)
@@ -10605,6 +11225,7 @@ def run_selftest():
             question_selftest(hub, port, req, proj, tmp)
             picture_selftest(hub, port, req, proj, tmp)
             leads_selftest(hub, port, req, proj, tmp)
+            notices_selftest(hub, port, req, proj, tmp)
             groups_selftest(hub, port, req, proj, tmp)
             group_ask_selftest(hub, port, req, proj, tmp)
             group_search_selftest(hub, port, req, proj, tmp)
@@ -10916,7 +11537,7 @@ def kanban_selftest(hub, port, req, proj, tmp):
         n = "cd" * 16
         c, d, h = req("GET", "/api/board", dict(S, **{"X-Hub-Nonce": n}))
         j = json.loads(d)
-        assert c == 200 and set(j) == {"state", "rev", "rows"} and j["state"] == "ok"
+        assert c == 200 and set(j) == {"state", "rev", "rows", "agents"} and j["state"] == "ok"
         assert j["rev"] == hashlib.sha256(open(good, "rb").read()).hexdigest()
         assert h["x-hub-body-proof"] == body_proof(hub.key.encode("utf-8"), port, n, d)
         for bad in (json.dumps(tmp)[1:-1], "tasks.md", "20260101-000000"):
@@ -15370,6 +15991,47 @@ def group_wake_selftest(hub, port, req, proj, tmp):
         close()
 
 
+def notices_selftest(hub, port, req, proj, tmp):
+    """(row 735) One-time notices kept in the hub: a confirmed window lists and marks them; an unpaired, key-only or unconfirmed
+    window is refused; a bad key, a body with more in it and a 21st key are refused; marking twice changes nothing."""
+    db = Db(os.path.join(tmp, "notices.db"))
+    was = hub.chat
+    hub.chat = ChatStore()
+    hub.chat.db = db
+
+    def window(op=None, **hd):
+        method, body = ("GET", None) if op is None else ("POST", json.dumps(op).encode("utf-8"))
+        hd.setdefault("Test-Confirmed", "1")
+        c, d, _ = req(method, "/api/notices", dict(hd, **{"Test-Signer": hub.key, "Content-Type": "application/json"}), body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    try:
+        assert window() == (200, {"seen": []}), window()
+        assert window({"key": "remembered"}) == (200, {"seen": ["remembered"]}), "a notice was not kept"
+        assert window({"key": "kept-here"}) == (200, {"seen": ["kept-here", "remembered"]})
+        assert window({"key": "remembered"}) == (200, {"seen": ["kept-here", "remembered"]}), "marking twice changed the list"
+        assert db.read("SELECT count(*) FROM meta WHERE k LIKE 'notice.%'") == [(2,)], "not in the database"
+        for bad in ({"key": "Bad Key"}, {"key": ""}, {"key": "x" * 33}, {"key": 5}, {"key": "ok", "more": 1}, {}, {"key": "1st"}):
+            assert window(bad) == (400, {"error": "bad_request"}), bad
+        for i in range(NOTICE_MAX - 2):
+            assert window({"key": "n%02d" % i})[0] == 200
+        assert window({"key": "one-more"}) == (400, {"error": "too_many"}) and window({"key": "remembered"})[0] == 200
+        assert req("GET", "/api/notices", {"Sec-Fetch-Site": "same-origin"})[0] == 403, "read with no pairing"
+        assert req("GET", "/api/notices", {"Test-Signer": hub.key})[0] == 403, "read with the key and no pairing"
+        assert req("POST", "/api/notices", {"Test-Signer": hub.key, "Content-Type": "application/json"}, b'{"key":"zz"}')[0] == 403, "marked with no pairing"
+        pairing = hub.chat.pair(hub.chat.new_code("notices")[1]["code"])[1]
+        hub.chat.pairs[pairing["pair"]]["via"] = "device"  # a remembered browser no link confirmed
+        n = secrets.token_hex(16)
+        sig = sign_request(bytes.fromhex(pairing["seal"]), "GET", "/api/notices", port, pairing["pair"], "1", n, b"")
+        assert req("GET", "/api/notices", {"Test-Signer": hub.key, "X-Hub-Pair": pairing["pair"], "X-Hub-Seq": "1", "X-Hub-Nonce": n,
+                                           "X-Hub-Sig": sig})[0] == 403, "read by an unconfirmed window"
+        hub.chat.db = None
+        assert window() == (503, {"error": "no_store"}) and window({"key": "zz"})[0] == 503, "no database: the page keeps its own copy"
+    finally:
+        hub.chat = was
+        db.close()
+
+
 def leads_selftest(hub, port, req, proj, tmp):
     """(row 649) Sales leads in the database: an older file keeps its data, a session bound to a Sales Team row adds and changes
     but its route has no delete, a session bound to another row or to none is refused, and of the windows these requests use a
@@ -16944,6 +17606,8 @@ def kc2_selftest(hub, port, req, proj, tmp):
             key, _, how = comment_target(pj, r["n"])
             assert r["target"] == {"name": reg[key]["title"], "how": how, "running": key == "tech-lead"}, r
         assert {r["n"]: r["target"]["how"] for r in board_view(hub, board_doc(pj))["rows"]}["1"] == "last"
+        agents = board_view(hub, board_doc(pj))["agents"]
+        assert all(isinstance(a, str) for a in agents) and {v["title"] for k, v in reg.items() if k not in ROOMS} <= set(agents), agents
         # every comment carries reply_to, what a Reply on that comment would reach (display name only)
         said = {r["n"]: r["comments"] for r in board_view(hub, board_doc(pj))["rows"]}
         want = lambda k, how: {"name": reg[k]["title"], "how": how, "running": k == "tech-lead"}
