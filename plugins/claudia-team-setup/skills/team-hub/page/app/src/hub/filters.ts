@@ -5,7 +5,7 @@ export const NO_GROUP = 'No group';
 export const UNASSIGNED = 'Unassigned';
 const KEY = 'hub-board-filters';
 
-interface Card { n: string | null; col: string; tags: string[]; assigned?: string[]; working?: string[]; group?: string | null; piece: string; next: string | null }
+interface Card { priority?: { on: boolean; why: string }; n: string | null; col: string; tags: string[]; assigned?: string[]; working?: string[]; group?: string | null; piece: string; next: string | null }
 const has = (text: string, value: string) => text.toLowerCase().includes(value.trim().toLowerCase());
 
 function match(r: Card, { field, value }: Rule) {
@@ -48,3 +48,9 @@ export const saveRules = (rules: Rule[]) => {
   } catch {
   }
 };
+
+export const CHOICES = [['priority', '\u2605 Priority tasks'], ['held', 'Held'], ['security', 'Security'], ['legal', 'Legal'], ['fixes', 'Fixes']] as const;
+export type Choice = (typeof CHOICES)[number][0];
+export const isPriority = (r: Pick<Card, 'priority' | 'col'>) => !!r.priority?.on && r.col !== 'done';
+export const inChoice = (r: Card, choice?: Choice) => !choice || (choice === 'priority' ? isPriority(r) : r.tags.includes(choice));
+export const choiceCount = (rows: Card[], choice?: Choice) => rows.filter((r) => r.col !== 'done' && inChoice(r, choice)).length;

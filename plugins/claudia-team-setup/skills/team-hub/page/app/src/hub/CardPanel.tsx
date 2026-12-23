@@ -2,15 +2,20 @@ import { pageOf } from './HubNav';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Sheet } from '../components/ui';
-import { Asking, COLUMNS, FlagPill, Who, colName, nextOf, tagsOf, pill, useBoard, useWide, withIds, type Col } from './Board';
+import { Asking, COLUMNS, FlagPill, PriorityPill, Who, colName, nextOf, tagsOf, pill, useBoard, useWide, withIds, type Col } from './Board';
 import { Comments } from './Comments';
 import { assign } from './Home';
+import { isPriority } from './filters';
 import { isRestarted } from './link';
+import { openLines } from './marks';
+import { keepOpener } from './opener';
 import { closePreview } from './Preview';
 
 let openId: string | undefined;
+let opener: HTMLElement | null = null;
 const listeners = new Set<() => void>();
 export function showCard(id: string | undefined) {
+  if (id) opener = keepOpener(opener, document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null, !!document.querySelector('.pc-card-side')?.contains(document.activeElement));
   openId = id;
   if (id) closePreview();
   listeners.forEach((f) => f());
@@ -20,6 +25,7 @@ function focusBack(id: string, col: Col) {
   setTimeout(() => {
     const button = document.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`);
     (button?.offsetParent ? button
+      : opener?.isConnected && opener.offsetParent ? opener
       : document.querySelector<HTMLElement>(`.pc-board-rail[data-col="${col}"]`) ?? document.querySelector<HTMLElement>('.pc-board-picker [aria-pressed="true"]'))?.focus();
   });
 }
@@ -76,10 +82,13 @@ function Panel({ id }: { id: string }) {
   const body = (
     <div className="pc-board-panel">
       <FlagPill row={row} />
+      <PriorityPill row={row} />
+      {isPriority(row) && <p className="note">{row.priority!.why}</p>}
       <Who row={row} all />
       <Asking row={row} go={() => showCard(undefined)} />
       <p>{row.piece}</p>
       {tagsOf(row).length > 0 && <p className="row wrap-row">{tagsOf(row).map(pill)}</p>}
+      {openLines(row).length > 0 && <ul className="pc-times">{openLines(row).map((t) => <li key={t} className="note">{t}</li>)}</ul>}
       {row.col !== 'done' && row.waiting && <p className="note">Waiting for: {[row.waiting.who, row.waiting.what].filter(Boolean).join(' — ')}</p>}
       {row.col !== 'done' && row.outside && <p className="note">Outside: {row.outside}</p>}
       {next && <p className="note">Next: {next}</p>}

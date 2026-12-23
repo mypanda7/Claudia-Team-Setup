@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { flagOf } from './flags';
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ExpandIcon, GearIcon } from '../components/icons';
 import { archivedOf, loadKeep } from './archive';
@@ -9,8 +10,10 @@ import { chats, isOpen as isAsking } from './chat';
 import { pushable, withHold } from './hold';
 import { showCard } from './CardPanel';
 import { Clear, clearRows } from './Clear';
+import { Choose, type Entry } from './Choose';
 import { Filter, type Options } from './Filter';
-import { NO_GROUP, UNASSIGNED, countRules, loadRules, passes, saveRules, type Rule } from './filters';
+import { CHOICES, NO_GROUP, UNASSIGNED, choiceCount, countRules, inChoice, isPriority, loadRules, passes, saveRules, type Choice, type Rule } from './filters';
+import { cardLine, type Marks } from './marks';
 import { Push } from './Push';
 import { Scroller } from './Scroller';
 import { downWords, hubGet, hubPost, isRestarted } from './link';
@@ -27,12 +30,11 @@ const OPEN_KEY = 'hub-board-open';
 
 const TAGS = { security: 'Security', legal: 'Legal', held: 'Held', unsorted: 'Unsorted', fixes: 'Fixes', partial: 'Partial' } as const;
 type Tag = keyof typeof TAGS;
-const FILTERS: Tag[] = ['held', 'security', 'legal', 'fixes'];
 
 export interface Comment { at: string; me: boolean; who: string; text: string; i: number; reply_to?: Target | null }
 export interface Target { name: string; how: 'last' | 'default' | 'reply'; running: boolean | null }
-export interface Row { subtasks?: { name: string; done: boolean }[]; line: number; n: string | null; piece: string; stage: string; next: string | null; col: Col; tags: Tag[]; doneAt?: string; group?: string | null; move: boolean; assigned?: string[]; working?: string[]; updates?: { at: string; who: string; text: string; i?: number }[]; comments?: Comment[]; target?: Target | null; waiting?: { who: string; what: string } | null; outside?: string; heldForPush?: boolean; asking?: { name: string; chat: number | null; line: string } | null }
-interface Doc { state: 'ok' | 'none' | 'unreadable'; rev?: string; rows: Row[] }
+export interface Row { priority?: { on: boolean; why: string }; marks?: Marks; subtasks?: { name: string; done: boolean }[]; line: number; n: string | null; piece: string; stage: string; next: string | null; col: Col; tags: Tag[]; doneAt?: string; group?: string | null; move: boolean; assigned?: string[]; working?: string[]; updates?: { at: string; who: string; text: string; i?: number }[]; comments?: Comment[]; target?: Target | null; waiting?: { who: string; what: string } | null; outside?: string; heldForPush?: boolean; asking?: { name: string; chat: number | null; line: string } | null }
+interface Doc { state: 'ok' | 'none' | 'unreadable'; rev?: string; rows: Row[]; agents?: string[] }
 interface Held { id: string; row: Row; rev: string }
 
 const OUT_OF_DATE = "Can't reach Claudia. The board is out of date.";
@@ -150,18 +152,22 @@ const line = (r: Row) => r.updates?.at(-1)?.i ?? 0;
 const order = (a: Row, b: Row) => +!!b.working?.length - +!!a.working?.length || latest(b).localeCompare(latest(a)) || line(b) - line(a) || +b.tags.includes('held') - +a.tags.includes('held') || num(b) - num(a);
 export const nextOf = (r: Row) => {
   const text = r.waiting ? r.next?.replace(/Waiting for:.*?(?=Assigned:|$)/, '').trim() : r.next;
-  return text && !/^(none|-)$/i.test(text) ? text : null;
+  const clean = r.col === 'done' ? text?.replace(/\s*Assigned:.*$/, '').trim() : text;
+  return clean && !/^(none|-)$/i.test(clean) ? clean : null;
 };
-export function flagOf(r: Row) {
-  if (r.col === 'done') return undefined;
-  if (r.asking || /(^|,)\s*owner\b/i.test(r.waiting?.who ?? '')) return { kind: 'you', label: 'Waiting for you' };
-  if (r.tags.includes('held')) return { kind: 'hold', label: 'On hold' };
-  return r.waiting ? { kind: 'wait', label: 'Waiting' } : undefined;
-}
+export { flagOf };
 export function FlagTag({ flag }: { flag?: { kind: string; label: string } }) {
   return flag ? <span className="pc-flag" data-flag={flag.kind}>{flag.label}</span> : null;
 }
 export const FlagPill = ({ row }: { row: Row }) => <FlagTag flag={flagOf(row)} />;
+const DashLink = () => <a className="icon-btn" href="#tech-dashboard" aria-label="Dashboard"><GearIcon /></a>;
+export const NoBoard = ({ banner }: { banner?: ReactNode }) => (
+  <>
+    {banner}
+    <p>No task board found</p>
+    <p className="note">{"Claudia reads your project's task board. When it has one, its tasks show up here."}</p>
+  </>
+);
 export function Asking({ row, go }: { row: Row; go: () => void }) {
   const ask = row.col === 'done' ? null : row.asking;
   if (!ask) return null;
@@ -175,6 +181,7 @@ export function Asking({ row, go }: { row: Row; go: () => void }) {
 }
 export const tagsOf = (r: Row) => (r.col === 'done' ? r.tags : r.tags.filter((t) => t !== 'held'));
 export function Who({ row, all }: { row: Row; all?: boolean }) {
+  if (row.col === 'done') return null;
   const on = row.working ?? [];
   const names = [...on.filter((w) => !row.assigned?.includes(w)), ...(row.assigned ?? [])];
   if (names.length === 0) return null;
@@ -187,6 +194,7 @@ export function Who({ row, all }: { row: Row; all?: boolean }) {
   );
 }
 
+export const PriorityPill = ({ row }: { row: Row }) => (isPriority(row) ? <span className="pill pc-prio">★ Priority</span> : null);
 export const Working = () => <span className="pc-working"><i className="pc-working-dot" aria-hidden="true" />Working</span>;
 export const pill = (t: Tag) => <span key={t} className={t === 'held' ? 'pill pc-wait-pill' : 'pill'}>{TAGS[t]}</span>;
 
@@ -212,6 +220,7 @@ function Card({ row, id, show, drag, group, onGroup, quiet, since }: {
   const next = nextOf(row);
   const tags = tagsOf(row);
   const flag = flagOf(row);
+  const time = cardLine(row);
   return (
     <li
       className={quiet ? 'card pc-board-card pc-board-quiet' : 'card pc-board-card'}
@@ -224,11 +233,12 @@ function Card({ row, id, show, drag, group, onGroup, quiet, since }: {
       <button type="button" className="pc-board-open" data-card={id} aria-haspopup="dialog" onClick={() => show(id)}>
         <span className="note pc-board-top">
           <span>{row.n && `#${row.n}`}{row.working?.length ? <Working /> : null}</span>
-          {tags.length > 0 && <span>{pill(tags[0]!)}{tags.length > 1 && <span className="pill">+{tags.length - 1}</span>}</span>}
+          {(tags.length > 0 || isPriority(row)) && <span className="pc-pills"><PriorityPill row={row} />{tags.length > 0 && pill(tags[0]!)}{tags.length > 1 && <span className="pill">+{tags.length - 1}</span>}</span>}
         </span>
         <FlagPill row={row} />
         <span className="pc-board-piece">{row.piece}</span>
         <Who row={row} />
+        {time && <span className="note">{time}</span>}
         {row.col !== 'done' && (row.asking || row.waiting || row.outside) && <span className="note pc-board-one">{row.asking ? `Asking: ${row.asking.name}` : row.waiting ? `Waiting for: ${row.waiting.who}` : `Outside: ${row.outside}`}</span>}
         {row.col !== 'done' && (row.asking?.line || row.waiting?.what) && <span className="note pc-board-one">{row.asking ? row.asking.line : row.waiting!.what}</span>}
         {next && <span className="note pc-board-one">Next: {next}</span>}
@@ -322,7 +332,7 @@ export function Board() {
     refocus.current = on ? `[data-shut="${col}"]` : `.pc-board-rail[data-col="${col}"]`;
     return now;
   });
-  const [filter, setFilter] = useKept<Tag | undefined>('filter', undefined);
+  const [filter, setFilter] = useKept<Choice | undefined>('filter', undefined);
   const [rules, setRules0] = useState(loadRules);
   const setRules = (next: Rule[]) => (setRules0(next), saveRules(next));
   const group = rules.find((r) => r.field === 'group' && r.value && r.value !== NO_GROUP)?.value;
@@ -342,21 +352,13 @@ export function Board() {
     </div>
   );
   if (!doc) return banner || <p className="note" role="status">Loading the board…</p>;
-  if (doc.state === 'none') {
-    return (
-      <>
-        {banner}
-        <p>No task board found</p>
-        <p className="note">{"Claudia reads your project's task board. When it has one, its tasks show up here."}</p>
-      </>
-    );
-  }
+  if (doc.state === 'none') return <NoBoard banner={banner} />;
 
   const cards = withIds(doc.rows);
   const find = q.trim().toLowerCase();
   const narrowed = !!filter || countRules(rules) > 0 || !!find;
   const hit = ({ row }: (typeof cards)[number]) =>
-    (!filter || row.tags.includes(filter)) && passes(row, rules) && found(row.n, `${row.piece} ${nextOf(row) ?? ''}`, find);
+    inChoice(row, filter) && passes(row, rules) && found(row.n, `${row.piece} ${nextOf(row) ?? ''}`, find);
   const old = archivedOf(doc.rows, loadKeep(), new Date().toISOString().slice(0, 10));
   const inCol = (col: Col) => cards.filter((c) => c.row.col === col && !(col === 'done' && c.row.n && old.has(c.row.n)));
   const oldCards = cards.filter((c) => c.row.col === 'done' && c.row.n && old.has(c.row.n) && hit(c));
@@ -368,7 +370,8 @@ export function Board() {
     group: [...[...new Set(doc.rows.flatMap((r) => (r.group ? [r.group] : [])))].sort().map((v): [string, string] => [v, v]), [NO_GROUP, NO_GROUP]],
   };
   const unfinished = doc.rows.filter((r) => r.col !== 'done');
-  const heldCount = unfinished.filter((r) => r.tags.includes('held')).length;
+  const heldCount = choiceCount(doc.rows, 'held');
+  const entries: Entry[] = [{ value: '', label: 'All', count: unfinished.length, short: `All · ${unfinished.length} open` }, ...CHOICES.map(([c, name]) => ({ value: c, label: name, count: choiceCount(doc.rows, c) }))];
   const at = numbered ?? picked ?? COLUMNS.find(([id]) => id !== 'done' && inCol(id).length)?.[0] ?? 'backlog';
   const holdOf = (c: (typeof cards)[number]): Held | undefined => (c.row.move && doc.rev && !isRestarted() ? { ...c, rev: doc.rev } : undefined);
   const drop = (id: Col) => ({
@@ -384,24 +387,26 @@ export function Board() {
   return (
     <>
       {banner}
-      {doc.rows.length === 0 ? <p>No open tasks. Nice.</p> : (
+      {doc.rows.length === 0 ? (
+        <>
+          <p>No open tasks. Nice.</p>
+          <div className="pc-board-bar"><DashLink /></div>
+        </>
+      ) : (
         <>
           {unfinished.length === 0 ? <p>No open tasks. Nice.</p> : (
             <p className="note">{`${unfinished.length} open, ${heldCount} held. From your project's task board. Moving a card only updates the board. No session is told.`}</p>
           )}
           <NeedsYou rows={cards} asks={asks} show={showCard} />
-          <div className="pc-board-bar">
-            <Chip pressed={!filter && !countRules(rules)} onToggle={() => (setFilter(undefined), setRules([]))}>{`All ${unfinished.length} open`}</Chip>
-            {FILTERS.map((t) => (
-              <Chip key={t} pressed={filter === t} onToggle={() => setFilter(t)}>{t === 'held' ? `Held ${heldCount}` : TAGS[t]}</Chip>
-            ))}
-            {group && <Chip pressed onToggle={() => toggleGroup(group)}>{`Group: ${group}`}</Chip>}
-            <Filter rules={rules} set={setRules} options={options} />
+          <div className="pc-board-bar pc-kbar">
             <div className="pc-search">
               <label htmlFor="board-q" className="visually-hidden">Search tasks</label>
               <input id="board-q" type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Search tasks" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
-            <a className="icon-btn" href="#settings" aria-label="Board settings"><GearIcon /></a>
+            <Choose label="Show" entries={entries} value={filter ?? ''} onPick={(v) => setFilter((v || undefined) as Choice | undefined)} />
+            {group && <Chip pressed onToggle={() => toggleGroup(group)}>{`Group: ${group}`}</Chip>}
+            <Filter rules={rules} set={setRules} options={options} />
+            <DashLink />
           </div>
           <div className="pc-board-picker">
             {COLUMNS.map(([id, name]) => {

@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { focusControl } from './focusBack';
 
 export interface Tile {
   title: string;
-  number?: number;
+  number?: number | string;
   note?: string;
   bars?: [string, number][];
   rows?: { label: string; value?: string | number; go?: () => void }[];
@@ -17,15 +18,24 @@ export function countBy<R>(rows: R[], key: (r: R) => string): [string, number][]
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
-export function Dashboard({ label, back, tiles }: { label: string; back: string; tiles: Tile[] }) {
+export function Dashboard({ label, back, tiles, extra }: { label: string; back: string; tiles: Tile[]; extra?: ReactNode }) {
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => head.current?.focus(), []);
   return (
     <>
       <div className="pc-board-bar">
-        <a className="btn ghost small" href={back}>Back to the board</a>
+        <a className="btn ghost small" href={back} onClick={() => focusControl(`.pc-board-bar > .icon-btn[href="${back}-dashboard"]`)}>Back to the board</a>
         <h2 ref={head} tabIndex={-1} className="pc-dash-title">{label}</h2>
+        {extra}
       </div>
+      <Tiles tiles={tiles} />
+    </>
+  );
+}
+
+function Tiles({ tiles }: { tiles: Tile[] }) {
+  return (
+    <>
       <div className="pc-dash">
         {tiles.map((t) => {
           const most = Math.max(1, ...(t.bars ?? []).map(([, n]) => n));

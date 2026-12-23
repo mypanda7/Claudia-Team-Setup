@@ -63,6 +63,7 @@ app/src/features/entry/sideList.ts
 app/src/hub/Board.tsx
 app/src/hub/CardHover.tsx
 app/src/hub/CardPanel.tsx
+app/src/hub/Choose.tsx
 app/src/hub/Clear.tsx
 app/src/hub/Comments.tsx
 app/src/hub/Community.tsx
@@ -81,6 +82,7 @@ app/src/hub/Sales.tsx
 app/src/hub/Scroller.tsx
 app/src/hub/Settings.tsx
 app/src/hub/Switches.tsx
+app/src/hub/TechDashboard.tsx
 app/src/hub/Under.tsx
 app/src/hub/Windows.tsx
 app/src/hub/api.ts
@@ -93,6 +95,8 @@ app/src/hub/device.ts
 app/src/hub/drafts.ts
 app/src/hub/filters.ts
 app/src/hub/find.ts
+app/src/hub/flags.ts
+app/src/hub/focusBack.ts
 app/src/hub/groups.ts
 app/src/hub/hold.ts
 app/src/hub/hub.css
@@ -100,11 +104,16 @@ app/src/hub/leads.ts
 app/src/hub/link.ts
 app/src/hub/links.tsx
 app/src/hub/main.tsx
+app/src/hub/marks.ts
+app/src/hub/notices.ts
+app/src/hub/opener.ts
+app/src/hub/pages.ts
 app/src/hub/picture.ts
 app/src/hub/rooms.ts
 app/src/hub/session.ts
 app/src/hub/teams.ts
 app/src/hub/tick.ts
+app/src/hub/tiles.ts
 app/src/hub/uploads.ts
 app/src/lib/api.ts
 app/src/lib/forgetDevice.ts

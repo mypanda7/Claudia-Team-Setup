@@ -5,15 +5,11 @@ import { Board } from './Board';
 import { Community } from './Community';
 import { Sales } from './Sales';
 import { Settings } from './Settings';
+import { pageOf, pages, type Page } from './pages';
+import { TechDashboard } from './TechDashboard';
 
-const pages = { tech: 'Tech Team', sales: 'Sales Team', community: 'Community' } as const;
-export type Page = 'chat' | 'settings' | keyof typeof pages;
-
-export function pageOf(hash: string): Page {
-  const at = hash.slice(1);
-  const named = at === 'sales-dashboard' ? 'sales' : at === 'community-dashboard' ? 'community' : at;
-  return named === 'tech' || named === 'sales' || named === 'community' || named === 'settings' ? named : 'chat';
-}
+export { pageOf };
+export type { Page };
 
 export function usePage(): Page {
   const { hash } = useLocation();
@@ -42,6 +38,7 @@ export function HubNav({ at }: { at: Page }) {
 }
 
 export function HubPage({ at }: { at: keyof typeof pages | 'settings' }) {
+  const dash = useLocation().hash === '#tech-dashboard';
   return (
     <>
       <AppHeader />
@@ -62,7 +59,7 @@ export function HubPage({ at }: { at: keyof typeof pages | 'settings' }) {
           ) : (
             <>
               <h1 className="visually-hidden">{pages[at]}</h1>
-              <Board />
+              {dash ? <TechDashboard /> : <Board />}
             </>
           )}
         </main>

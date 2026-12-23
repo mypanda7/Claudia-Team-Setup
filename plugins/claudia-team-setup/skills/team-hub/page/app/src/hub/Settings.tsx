@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { BackIcon } from '../components/icons';
+import { focusControl } from './focusBack';
 import { DAYS_MAX, LAST_MAX, loadKeep, saveKeep, validDays, validLast, type Keep } from './archive';
 
 export function Settings() {
@@ -18,7 +19,7 @@ export function Settings() {
   return (
     <>
       <div className="row">
-        <a className="icon-btn" href="#tech" aria-label="Back"><BackIcon size={20} /></a>
+        <a className="icon-btn" href="#tech-dashboard" aria-label="Back" onClick={() => focusControl('.pc-board-bar > .icon-btn[href="#settings"]')}><BackIcon size={20} /></a>
         <h1>Settings</h1>
       </div>
       <section className="card stack">

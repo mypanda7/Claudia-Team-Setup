@@ -12,7 +12,8 @@ import '../lib/longHover';
 import '../styles/base.css';
 import '../styles/motion.css';
 import '../lib/motion';
-import { downWords, forgetBanner, remembered, signIn } from './link';
+import { downWords, forgetBanner, hubPost, hubSigned, remembered, signIn } from './link';
+import { notices } from './notices';
 import { HowToConfirm } from './Confirm';
 import { ToastHost } from '../components/ui';
 import { ChatFrame, ChatLayout } from '../features/chat/ChatLayout';
@@ -64,10 +65,13 @@ const hold = (e: Event) => (e.preventDefault(), e.stopPropagation());
 document.addEventListener('submit', (e) => void (off() && (e.target as Element).matches('.pc-composer') && hold(e)), true);
 document.addEventListener('keydown', (e) => void (off() && e.key === 'Enter' && !e.shiftKey && (e.target as Element).id === 'composer' && hold(e)), true);
 
+notices.onMark = (name) => void hubPost('/api/notices', { key: name }).catch(() => {});
+const pullNotices = () => hubSigned<{ seen: string[] }>('/api/notices').then((r) => notices.adopt(r.seen), () => {});
+
 function Remembered() {
   const [now, setNow] = useState<'new'>();
   useEffect(() => {
-    const read = () => void remembered().then(setNow);
+    const read = () => void pullNotices().then(remembered).then((v) => (v && notices.seen('remembered') ? (setNow(undefined), void forgetBanner()) : setNow(v)));
     read();
     addEventListener('pc-hub-remembered', read);
     return () => removeEventListener('pc-hub-remembered', read);
@@ -76,7 +80,7 @@ function Remembered() {
   return (
     <div className="pc-banner row spread wrap-row" role="status">
       <span>This browser is remembered. Remove it any time in Chat windows.</span>
-      <button type="button" className="btn ghost small" onClick={() => (setNow(undefined), void forgetBanner())}>OK</button>
+      <button type="button" className="btn ghost small" onClick={() => (notices.mark('remembered'), setNow(undefined), void forgetBanner())}>OK</button>
     </div>
   );
 }
