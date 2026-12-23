@@ -249,7 +249,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
-         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups")
+         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -337,7 +337,7 @@ UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F
 # other routes are signed when X-Hub-Pair is sent
 SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
-          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set")
+          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set", "/api/notices")
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
 # answers and questions still fit beside them
 QUEUE_MAX = 100
@@ -703,6 +703,33 @@ def lead_rows(db):
         if at:
             row["notes"].append({"at": at, "who": who, "text": text})
     return list(rows.values())
+
+
+NOTICE_KEY = re.compile(r"[a-z][a-z0-9-]{0,31}")
+NOTICE_MAX = 20
+
+
+def notice_do(db, op):
+    """(row 735) The one-time notices the owner pressed, kept in `meta` rows `notice.<key>` so every browser stays quiet once one
+    was accepted. op None lists them ({"seen": [keys]}); {"key": name} adds one (adding it twice changes nothing) and lists. A key is a
+    short lower case word; at most NOTICE_MAX are kept."""
+    gone = (503, {"error": "no_store"})
+    if db is None:
+        return gone
+    if op is not None:
+        key = op.get("key") if set(op) == {"key"} else None
+        if not (isinstance(key, str) and NOTICE_KEY.fullmatch(key)):
+            return 400, {"error": "bad_request"}
+        have = db.read("SELECT k FROM meta WHERE k LIKE 'notice.%'")
+        if have is None:
+            return gone
+        if ("notice." + key,) not in have:
+            if len(have) >= NOTICE_MAX:
+                return 400, {"error": "too_many"}
+            if not db.write(lambda c: c.execute("INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)", ("notice." + key, utc()))):
+                return gone
+    rows = db.read("SELECT k FROM meta WHERE k LIKE 'notice.%' ORDER BY k")
+    return gone if rows is None else (200, {"seen": [k[7:] for (k,) in rows]})
 
 
 def lead_do(db, op, who):
@@ -6600,7 +6627,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == "GET":
             if not (is_page or asset) and path not in ("/api/team", "/api/health", "/api/tasks", "/api/board", "/api/chat",
                                                        "/api/chat/windows", "/api/chat/others",
-                                                       "/api/chat/wait", "/api/leads", "/api/groups"):
+                                                       "/api/chat/wait", "/api/leads", "/api/groups", "/api/notices"):
                 return self.refuse(404)
         elif method != "POST" or path not in POSTS:
             return self.refuse(405)
@@ -6706,6 +6733,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not hub.chat.confirmed(me):
                 return self.err(403, "confirm")
             return self.js(*lead_do(hub.chat.db, {"op": "list", "stage": ""}, ""))
+        if path == "/api/notices":  # (row 735) the one-time notices already pressed: a confirmed window alone
+            if not hub.chat.confirmed(me):
+                return self.err(403, "confirm")
+            return self.js(*notice_do(hub.chat.db, None))
         if path == "/api/groups":  # a confirmed window alone, as the leads
             if not hub.chat.confirmed(me):
                 return self.err(403, "confirm")
@@ -6966,6 +6997,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         strings = lambda *names: set(op) == set(names) and all(isinstance(op[n], str) for n in names)
         if path == "/api/session/start":
             return self.js(*hub.start(op.get("row"), me))
+        if path == "/api/notices":  # (row 735) a confirmed window (the gate before this) marks one notice pressed
+            return self.js(*notice_do(hub.chat.db, op))
         if path == "/api/leads":  # (row 649) a window moves, notes and deletes; `add` and `set` are taken by the session route
             if not lead_op(op, LEAD_WINDOW_OPS):
                 return self.err(400, "bad_request")
@@ -10898,6 +10931,7 @@ def run_selftest():
             question_selftest(hub, port, req, proj, tmp)
             picture_selftest(hub, port, req, proj, tmp)
             leads_selftest(hub, port, req, proj, tmp)
+            notices_selftest(hub, port, req, proj, tmp)
             groups_selftest(hub, port, req, proj, tmp)
             group_ask_selftest(hub, port, req, proj, tmp)
             group_search_selftest(hub, port, req, proj, tmp)
@@ -15661,6 +15695,47 @@ def group_wake_selftest(hub, port, req, proj, tmp):
     finally:
         hub.hold, hub.tick = saved_hold
         close()
+
+
+def notices_selftest(hub, port, req, proj, tmp):
+    """(row 735) One-time notices kept in the hub: a confirmed window lists and marks them; an unpaired, key-only or unconfirmed
+    window is refused; a bad key, a body with more in it and a 21st key are refused; marking twice changes nothing."""
+    db = Db(os.path.join(tmp, "notices.db"))
+    was = hub.chat
+    hub.chat = ChatStore()
+    hub.chat.db = db
+
+    def window(op=None, **hd):
+        method, body = ("GET", None) if op is None else ("POST", json.dumps(op).encode("utf-8"))
+        hd.setdefault("Test-Confirmed", "1")
+        c, d, _ = req(method, "/api/notices", dict(hd, **{"Test-Signer": hub.key, "Content-Type": "application/json"}), body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    try:
+        assert window() == (200, {"seen": []}), window()
+        assert window({"key": "remembered"}) == (200, {"seen": ["remembered"]}), "a notice was not kept"
+        assert window({"key": "kept-here"}) == (200, {"seen": ["kept-here", "remembered"]})
+        assert window({"key": "remembered"}) == (200, {"seen": ["kept-here", "remembered"]}), "marking twice changed the list"
+        assert db.read("SELECT count(*) FROM meta WHERE k LIKE 'notice.%'") == [(2,)], "not in the database"
+        for bad in ({"key": "Bad Key"}, {"key": ""}, {"key": "x" * 33}, {"key": 5}, {"key": "ok", "more": 1}, {}, {"key": "1st"}):
+            assert window(bad) == (400, {"error": "bad_request"}), bad
+        for i in range(NOTICE_MAX - 2):
+            assert window({"key": "n%02d" % i})[0] == 200
+        assert window({"key": "one-more"}) == (400, {"error": "too_many"}) and window({"key": "remembered"})[0] == 200
+        assert req("GET", "/api/notices", {"Sec-Fetch-Site": "same-origin"})[0] == 403, "read with no pairing"
+        assert req("GET", "/api/notices", {"Test-Signer": hub.key})[0] == 403, "read with the key and no pairing"
+        assert req("POST", "/api/notices", {"Test-Signer": hub.key, "Content-Type": "application/json"}, b'{"key":"zz"}')[0] == 403, "marked with no pairing"
+        pairing = hub.chat.pair(hub.chat.new_code("notices")[1]["code"])[1]
+        hub.chat.pairs[pairing["pair"]]["via"] = "device"  # a remembered browser no link confirmed
+        n = secrets.token_hex(16)
+        sig = sign_request(bytes.fromhex(pairing["seal"]), "GET", "/api/notices", port, pairing["pair"], "1", n, b"")
+        assert req("GET", "/api/notices", {"Test-Signer": hub.key, "X-Hub-Pair": pairing["pair"], "X-Hub-Seq": "1", "X-Hub-Nonce": n,
+                                           "X-Hub-Sig": sig})[0] == 403, "read by an unconfirmed window"
+        hub.chat.db = None
+        assert window() == (503, {"error": "no_store"}) and window({"key": "zz"})[0] == 503, "no database: the page keeps its own copy"
+    finally:
+        hub.chat = was
+        db.close()
 
 
 def leads_selftest(hub, port, req, proj, tmp):
