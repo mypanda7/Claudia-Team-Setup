@@ -6291,20 +6291,25 @@ def _read_state(path):
     return None
 
 
+def replace_held(tmp, path):
+    """os.replace, tried again for a moment: Windows refuses it while a reader or a scanner has a file open."""
+    for i in range(5):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if i == 4:
+                raise
+            time.sleep(0.1)
+
+
 def write_state(path, st):
     tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(json.dumps(st).encode("utf-8"))
-        for i in range(5):
-            try:
-                os.replace(tmp, path)
-                break
-            except PermissionError:  # Windows refuses it while a reader (a hook, a client) has the file open
-                if i == 4:
-                    raise
-                time.sleep(0.1)
+        replace_held(tmp, path)
     except BaseException:  # a failed write leaves no temporary file holding what it was writing (P244)
         try:
             os.remove(tmp)
@@ -7727,18 +7732,21 @@ def ensure_log(state_dir, kind, reason, once=False, name="-ensure.log"):
     if once and (last == new or (last in PORT_HELD and new in PORT_HELD)):
         return
     line = "%s %s %s\n" % (utc(), kind, reason)
+    tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
     try:
         try:
             with open(path, encoding="utf-8") as f:
                 lines = f.readlines()
         except FileNotFoundError:
             lines = []
-        tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
         with open(tmp, "w", encoding="utf-8") as f:
             f.writelines((lines + [line])[-ENSURE_LOG_KEEP:])
-        os.replace(tmp, path)
-    except OSError:
-        pass  # a log that cannot be written never stops the hub from starting
+        replace_held(tmp, path)
+    except OSError:  # a log that cannot be written never stops the hub from starting
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 def process_cmdline(pid):
@@ -9482,13 +9490,16 @@ def housekeeping_selftest(tmp):
 
 
 def write_state_selftest(tmp):
-    """`write_state` gets past a replace refused for a moment (a reader has the file open) and still fails on one that stays refused."""
+    """`write_state` and `ensure_log` get past a replace refused for a moment (a reader has the file open); one that stays refused
+    fails `write_state`, is dropped by `ensure_log`, and neither leaves a temporary file."""
     d = os.path.join(tmp, "write-state")
     os.makedirs(d)
     path, real, left = os.path.join(d, "s.json"), os.replace, [2]
+    sd = os.path.join(d, "state")
+    log = os.path.abspath(sd) + "-ensure.log"
 
     def replace(a, b, *x, **k):
-        if b == path and left[0]:
+        if b in (path, log) and left[0]:
             left[0] -= 1
             raise PermissionError(errno.EACCES, "held by a reader")
         return real(a, b, *x, **k)
@@ -9505,11 +9516,17 @@ def write_state_selftest(tmp):
         assert written({"a": 1}), "write_state gave up on a replace refused for a moment"
         left[0] = 99
         assert not written({"a": 2}), "a replace that stays refused must raise"
+        left[0] = 2
+        ensure_log(sd, "web port", "first")
+        assert ensure_last(sd) == "web port first", "ensure_log dropped a line on a replace refused for a moment"
+        left[0] = 99
+        ensure_log(sd, "web port", "second")  # never raises: a log does not stop the hub
     finally:
         os.replace = real
     with open(path, encoding="utf-8") as f:
         kept = json.load(f)
-    assert os.listdir(d) == ["s.json"] and kept == {"a": 1}, ("a refused write left something behind", os.listdir(d), kept)
+    assert sorted(os.listdir(d)) == ["s.json", "state-ensure.log"] and kept == {"a": 1} and ensure_last(sd) == "web port first", (
+        "a refused write left something behind", os.listdir(d), kept, ensure_last(sd))
 
 
 def web_retry_selftest(tmp):
