@@ -94,3 +94,16 @@ word), never by editing it in place (`team-workflow`, "Setup changes").
 - A `RULE:`, `RESET` or `WAKE` message is never triaged and never a piece; follow `team-workflow`, "Step 12,
   clears", and do not introduce yourself again after one (P167).
 - Close what you open: windows, tabs and helper programs, but never what someone else opened (P174).
+
+## Rules against repeated mistakes (owner, 2026-12-23)
+Owner: "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not happen again."
+1. RULE: A turn started by `RULE`, `WAKE`, `CLEAR` or a stop-hook notice for another session gets no recap and no
+   "understood" text. CHECK: such a turn's reply is empty or one line, and never names an open question.
+2. RULE: An owner question already asked and unanswered is not repeated at the end of each reply. CHECK: the question
+   text appears once per unanswered stretch.
+3. RULE: Before the first reply with a list of 5 or more names, drafts or copy, run `gateway.py cycle`. CHECK: a gateway
+   job id exists before the list, or the reply carries a one-line reason.
+4. RULE: An owner question is asked in the window only after `hub.py ask` exits 1 or the owner says "ask me here", and
+   it starts "Claudia cannot:". CHECK: no window question lacks the prefix.
+5. RULE: Replies to the owner stay short, result first, options one per line. CHECK: under 15 lines unless the owner
+   asked for a list.
