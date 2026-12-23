@@ -109,6 +109,8 @@ is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_I
 
 `hub.py queue` (row 617) also only reads, and prints one JSON line of ids and row names, never a text: `questions` (the ids of the open questions), `answers` (the question ids of answers held and not yet taken) and `rows` (the rows holding a message in the database or a notice; a Push button press is named through its notice alone, because a press is never saved and a restart drops it). A question id in neither list is gone, taken or set aside (P271). The exported waiting file holds the notices alone, so no rule reads questions or messages from it. It exits 2 when the queue exists and cannot be read.
 
+`hub.py delivery-check` (row 724) only reads: it prints one line per owner message not yet answered, `<row-key> <HELD|TAKEN-ANSWERED|TAKEN-NO-REPLY|EXPIRED|UNDELIVERED> age=<n>m id=<message id>`, never the message text; then `WAKE <row-key>` for each row holding a message older than 3 minutes, and `ASK <row-key>` for a taken message with no reply after 15 minutes (never for a reaction or tell). It exits 0 when nothing is due, 1 when something is due, and 3 with `db unreadable: <ExceptionType>` (it reads the legacy files when there is no database yet). It sends and writes nothing, so a caller decides.
+
 ## Following the project
 
 No update goes from Claudia to the project's product: Claudia follows the product, and a change in the product is
