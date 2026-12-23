@@ -319,7 +319,7 @@ and are their authors' own work; none ships with this plugin and none of their c
 here.
 
 This repository's marketplace lists each companion with a link to its original repository, so an
-install or update fetches the author's latest version from there:
+install or update fetches the author's latest version from there (playwright is the exception: it is fetched through Anthropic's listing, not straight from its author's repository):
 
 ```bash
 claude plugin install humanizer@claudia-team-setup --scope local

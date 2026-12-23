@@ -63,7 +63,7 @@
         "path": "external_plugins/playwright",
         "ref": "main"
       },
-      "description": "Companion (optional, Microsoft's Playwright MCP server, listed by Anthropic and tracked from its original repository): headless browser automation for QA checks and website crawling.",
+      "description": "Companion (optional, Microsoft's Playwright MCP server, fetched through Anthropic's listing of it): browser automation for QA checks and website crawling (opens a visible browser window by default).",
       "homepage": "https://github.com/microsoft/playwright-mcp",
       "category": "companion",
       "license": "Apache-2.0"
