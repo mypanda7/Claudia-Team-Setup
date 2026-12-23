@@ -8218,6 +8218,9 @@ def priority_selftest(tmp):
     assert priority_for(row(n="729B"), named)["why"] == "The owner named this card as a priority."
     assert priority_for(row(n="729"), named) == off and priority_for(row(n="9", col="done"), named) == off
     assert all("/" not in priority_for(r, named)["why"] and "\\" not in priority_for(r, named)["why"] for r in (row(n="9"), row(piece="[Setup]")))
+    # the line the PM keeps at the top of the file, with the note under it
+    mk("Named: 617, 679, 724, 727, 728, 729, 730, 731, 732, 86, 159, 661, 664, 665\n(cards the owner named as priority in his own words: the release 617, push from Claudia 679)\n\n")
+    assert priority_named(pj) == {"617", "679", "724", "727", "728", "729", "730", "731", "732", "86", "159", "661", "664", "665"}, priority_named(pj)
     mk("x" * (PRIORITY_MAX + 1) + "\nNamed: 5")
     assert priority_named(pj) == set()
     os.remove(path)
