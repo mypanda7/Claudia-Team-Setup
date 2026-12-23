@@ -1,5 +1,5 @@
 {
- "sourceCommit": "de840c9a61843f2e36309e10e91a1a0f75c0695f",
+ "sourceCommit": "c4129a9a94ede9afdda99d2e0440f72e3dfd4330",
  "pluginVersion": "0.11.666",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
@@ -265,16 +265,16 @@
    "clean": "9dff1beb038d8743eca1a428e3ce8696ce3b1de3cde2397d3157f3278fb18cb0"
   },
   "app/src/hub/Board.tsx": {
-   "source": "42a9d0a02d351dcf01ade1b4ee6a9568174babc3651b3fb6f5cb507927d90d78",
-   "clean": "80b3879928c9b952a2b1a3453fc2509fc050f0a744e3d011011cb708e912ed3b"
+   "source": "3ef68965f8b566e7e8373b8d76778a7cede1d6e226a2503a02d54d25ae0ac5c6",
+   "clean": "e6aa12b4782e24a4b3a72c5186b7d08c592124b3033ddfdddb691a029046b2e8"
   },
   "app/src/hub/CardHover.tsx": {
    "source": "40bb76e8876d2ca90e7b375df731a935174d24038f6127e57bcc2c6c32b4d49f",
    "clean": "5ebdd50641dac64e57670f0ff0eee37071d9b5e23e1c771741f7803896febe1b"
   },
   "app/src/hub/CardPanel.tsx": {
-   "source": "21726668e825a3ceffc84bda4b1ac53de937999b7309379bfb6d5c07bc0c02ef",
-   "clean": "5c07882a3fbd81c1f57116fca9151c6ea61ebdc2db82a4609860d6e5194a2650"
+   "source": "22985a3019add814e5c88b518a813f596c410daf3b6b6318b0e385ac259e1a3a",
+   "clean": "f02367d365c12855add4a2884686259c053073a2fd951bdcb732abf321f60081"
   },
   "app/src/hub/Clear.tsx": {
    "source": "31fef56cc0df4d432e5bdd1c85c28d73fdb9c9fac6e24200cce7199713568087",
@@ -405,8 +405,8 @@
    "clean": "8258796687fa3ab396f1f333761953fbe38dfbad4fb33a900b6a96ffb7cc793c"
   },
   "app/src/hub/hub.css": {
-   "source": "d8c26b474889688176b45fc8e8d51208001028cbfc134254d9a7a47e34f755cb",
-   "clean": "9310cb07207cfc80cd4387839064f27cd3d43771a595832b9bda3d5880bdd08c"
+   "source": "9b100e5a1275f95e73c30f2da653698be407efc0f7547e09f677120bd576e4c4",
+   "clean": "e908bac264ea47d3defefa1c7323a865b1802832b25bfd111a717686887373bd"
   },
   "app/src/hub/leads.ts": {
    "source": "fc6d21568a388173dd0fde9e62736b5f43c0f69ac1c89f7bad8b2ac29ea1df09",
@@ -423,6 +423,10 @@
   "app/src/hub/main.tsx": {
    "source": "a0f68e2fb4f2ffca5f604d6783d9c56126fd1136968f854f769e40c6609b1a83",
    "clean": "4b1d77167544b21747312341d08d4ad64820d165c788fc965149aecad1f9a4c5"
+  },
+  "app/src/hub/marks.ts": {
+   "source": "27f8f2c980af8d89f76f59d12086c987adf899bf733dc3e16470cad4ad04c6d5",
+   "clean": "0c13d96ef3d92876d61cb7c0b8b34d0dd2159c3994fcd958ec6b1085b4efffda"
   },
   "app/src/hub/notices.ts": {
    "source": "7e942ee74338c3690079ebef86a31bbfff79fe1e1534f33008227df791bdb76e",

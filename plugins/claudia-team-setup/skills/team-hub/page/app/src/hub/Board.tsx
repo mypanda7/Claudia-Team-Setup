@@ -11,6 +11,7 @@ import { showCard } from './CardPanel';
 import { Clear, clearRows } from './Clear';
 import { Filter, type Options } from './Filter';
 import { NO_GROUP, UNASSIGNED, countRules, loadRules, passes, saveRules, type Rule } from './filters';
+import { cardLine, type Marks } from './marks';
 import { Push } from './Push';
 import { Scroller } from './Scroller';
 import { downWords, hubGet, hubPost, isRestarted } from './link';
@@ -31,7 +32,7 @@ const FILTERS: Tag[] = ['held', 'security', 'legal', 'fixes'];
 
 export interface Comment { at: string; me: boolean; who: string; text: string; i: number; reply_to?: Target | null }
 export interface Target { name: string; how: 'last' | 'default' | 'reply'; running: boolean | null }
-export interface Row { subtasks?: { name: string; done: boolean }[]; line: number; n: string | null; piece: string; stage: string; next: string | null; col: Col; tags: Tag[]; doneAt?: string; group?: string | null; move: boolean; assigned?: string[]; working?: string[]; updates?: { at: string; who: string; text: string; i?: number }[]; comments?: Comment[]; target?: Target | null; waiting?: { who: string; what: string } | null; outside?: string; heldForPush?: boolean; asking?: { name: string; chat: number | null; line: string } | null }
+export interface Row { marks?: Marks; subtasks?: { name: string; done: boolean }[]; line: number; n: string | null; piece: string; stage: string; next: string | null; col: Col; tags: Tag[]; doneAt?: string; group?: string | null; move: boolean; assigned?: string[]; working?: string[]; updates?: { at: string; who: string; text: string; i?: number }[]; comments?: Comment[]; target?: Target | null; waiting?: { who: string; what: string } | null; outside?: string; heldForPush?: boolean; asking?: { name: string; chat: number | null; line: string } | null }
 interface Doc { state: 'ok' | 'none' | 'unreadable'; rev?: string; rows: Row[] }
 interface Held { id: string; row: Row; rev: string }
 
@@ -175,8 +176,9 @@ export function Asking({ row, go }: { row: Row; go: () => void }) {
 }
 export const tagsOf = (r: Row) => (r.col === 'done' ? r.tags : r.tags.filter((t) => t !== 'held'));
 export function Who({ row, all }: { row: Row; all?: boolean }) {
+  if (row.col === 'done') return null;
   const on = row.working ?? [];
-  const names = [...on.filter((w) => !row.assigned?.includes(w)), ...(row.assigned ?? [])];
+  const names =[...on.filter((w) => !row.assigned?.includes(w)), ...(row.assigned ?? [])];
   if (names.length === 0) return null;
   const shown = (all ? names : names.slice(0, 2)).map((n) => (on.includes(n) ? `${n} · Working` : n));
   return (
@@ -212,6 +214,7 @@ function Card({ row, id, show, drag, group, onGroup, quiet, since }: {
   const next = nextOf(row);
   const tags = tagsOf(row);
   const flag = flagOf(row);
+  const time = cardLine(row);
   return (
     <li
       className={quiet ? 'card pc-board-card pc-board-quiet' : 'card pc-board-card'}
@@ -229,6 +232,7 @@ function Card({ row, id, show, drag, group, onGroup, quiet, since }: {
         <FlagPill row={row} />
         <span className="pc-board-piece">{row.piece}</span>
         <Who row={row} />
+        {time && <span className="note pc-board-one">{time}</span>}
         {row.col !== 'done' && (row.asking || row.waiting || row.outside) && <span className="note pc-board-one">{row.asking ? `Asking: ${row.asking.name}` : row.waiting ? `Waiting for: ${row.waiting.who}` : `Outside: ${row.outside}`}</span>}
         {row.col !== 'done' && (row.asking?.line || row.waiting?.what) && <span className="note pc-board-one">{row.asking ? row.asking.line : row.waiting!.what}</span>}
         {next && <span className="note pc-board-one">Next: {next}</span>}

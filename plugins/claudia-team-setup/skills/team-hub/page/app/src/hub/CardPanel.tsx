@@ -6,6 +6,7 @@ import { Asking, COLUMNS, FlagPill, Who, colName, nextOf, tagsOf, pill, useBoard
 import { Comments } from './Comments';
 import { assign } from './Home';
 import { isRestarted } from './link';
+import { openLines } from './marks';
 import { closePreview } from './Preview';
 
 let openId: string | undefined;
@@ -80,6 +81,7 @@ function Panel({ id }: { id: string }) {
       <Asking row={row} go={() => showCard(undefined)} />
       <p>{row.piece}</p>
       {tagsOf(row).length > 0 && <p className="row wrap-row">{tagsOf(row).map(pill)}</p>}
+      {openLines(row).length > 0 && <ul className="pc-times">{openLines(row).map((t) => <li key={t} className="note">{t}</li>)}</ul>}
       {row.col !== 'done' && row.waiting && <p className="note">Waiting for: {[row.waiting.who, row.waiting.what].filter(Boolean).join(' — ')}</p>}
       {row.col !== 'done' && row.outside && <p className="note">Outside: {row.outside}</p>}
       {next && <p className="note">Next: {next}</p>}
