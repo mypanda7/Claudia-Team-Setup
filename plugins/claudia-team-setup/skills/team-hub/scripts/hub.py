@@ -2618,7 +2618,7 @@ PUBLIC_ADDED_MAX = 2 * 1024 * 1024  # added text past this is refused unread (ro
 
 
 def public_repo_check(project, repo_dir, commits):
-    """(ok, word) for the public team repo: no ADDED line of the cleared commits holds, in any case, a word of the
+    """(ok, word) for the public team repo: no ADDED line, message or changed path of the cleared commits holds, in any case, a word of the
     project's private-words file or the project folder's own name. Read-only, in memory; the word and the line are never
     returned or located. Words: "ok", "private", "words", "large", "git". shortcut: the whole diff is read before the size check, so a huge one costs memory, upgrade with a streamed read."""
     git = git_exe(project)
@@ -2644,7 +2644,14 @@ def public_repo_check(project, repo_dir, commits):
         size += len(added)
         if size > PUBLIC_ADDED_MAX:
             return False, "large"
-        low = added.decode("utf-8", "replace").lower()
+        # F5: the message and the changed paths are public too (a rename shows only its new path)
+        code, meta = run_git(git, repo_dir, ["show", "--format=%B", "--name-only", "--no-color", "--no-ext-diff", "--no-textconv", c], True)
+        if code != 0 or meta is None:
+            return False, "git"
+        size += len(meta)
+        if size > PUBLIC_ADDED_MAX:
+            return False, "large"
+        low = (added + b"\n" + meta).decode("utf-8", "replace").lower()
         if any(w in low for w in words):
             return False, "private"
     return True, "ok"
@@ -2666,10 +2673,10 @@ def public_check_selftest():
             assert r.returncode == 0, "git setup failed"
             return r.stdout.decode().strip()
 
-        def commit(text):
-            pathlib.Path(team, "f.txt").write_text(text, encoding="utf-8")
-            g("add", "f.txt")
-            g("commit", "-m", "c")
+        def commit(text, msg="c", name="f.txt"):
+            pathlib.Path(team, name).write_text(text, encoding="utf-8")
+            g("add", name)
+            g("commit", "-m", msg)
             return g("rev-parse", "HEAD")
 
         g("init", "-q")
@@ -2687,6 +2694,26 @@ def public_check_selftest():
             assert not any(w in str(res).lower() for w in ("zorb", "acmeproj", "the ")), "the result holds the word or the line"
         os.remove(words)
         assert public_repo_check(proj, team, [clean]) == (False, "words"), "a missing words file passed"
+        pathlib.Path(words).write_text("ZorbQuux\n", encoding="utf-8")
+        subj = commit("same\n", "fix the zorbQUUX thing", "s.txt")
+        body = commit("same2\n", "fine\n\nbody mentions Zorbquux here", "b.txt")
+        path = commit("same3\n", "fine", "zorbquux-notes.txt")
+        g("mv", "zorbquux-notes.txt", "plain-notes.txt")
+        g("commit", "-m", "rename")
+        renamed = g("rev-parse", "HEAD")  # the word is only in the OLD path
+        ok2 = commit("same4\n", "fine", "other.txt")
+        for sha, what in ((subj, "subject"), (body, "body"), (path, "path")):
+            res = public_repo_check(proj, team, [sha])
+            assert res == (False, "private"), "a private word only in a commit " + what + " passed"
+            assert not any(w in str(res).lower() for w in ("zorb", "quux", "notes", "fix the")), "the result holds the word, path or message"
+        assert public_repo_check(proj, team, [renamed]) == (True, "ok"), "a renamed-away old path was refused"
+        assert public_repo_check(proj, team, [ok2]) == (True, "ok"), "a clean commit with a clean message was refused"
+        real = globals()["run_git"]
+        globals()["run_git"] = lambda git, cwd, args, cap=False: (0, b"+" + b"x" * (PUBLIC_ADDED_MAX + 1) if "-U0" in args else b"m")
+        try:
+            assert public_repo_check(proj, team, [clean]) == (False, "large"), "more than 2 MiB of added text passed"
+        finally:
+            globals()["run_git"] = real
 
 
 def git_saved(git, project, rel):
