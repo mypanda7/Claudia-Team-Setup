@@ -11169,7 +11169,7 @@ def kanban_selftest(hub, port, req, proj, tmp):
         n = "cd" * 16
         c, d, h = req("GET", "/api/board", dict(S, **{"X-Hub-Nonce": n}))
         j = json.loads(d)
-        assert c == 200 and set(j) == {"state", "rev", "rows"} and j["state"] == "ok"
+        assert c == 200 and set(j) == {"state", "rev", "rows", "agents"} and j["state"] == "ok"
         assert j["rev"] == hashlib.sha256(open(good, "rb").read()).hexdigest()
         assert h["x-hub-body-proof"] == body_proof(hub.key.encode("utf-8"), port, n, d)
         for bad in (json.dumps(tmp)[1:-1], "tasks.md", "20260101-000000"):
