@@ -100,6 +100,7 @@ app/src/hub/leads.ts
 app/src/hub/link.ts
 app/src/hub/links.tsx
 app/src/hub/main.tsx
+app/src/hub/notices.ts
 app/src/hub/picture.ts
 app/src/hub/rooms.ts
 app/src/hub/session.ts

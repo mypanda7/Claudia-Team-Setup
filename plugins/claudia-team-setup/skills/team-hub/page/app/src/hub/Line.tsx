@@ -6,6 +6,7 @@ import { roomId, staleTeam } from './api';
 import { CopyCommand } from './CopyCommand';
 import { hubPost, isRestarted } from './link';
 import { Confirm, HELD, useConfirmed } from './Confirm';
+import { notices } from './notices';
 import { answering, cancelAnswer, clearAll, onAnswering, type Chats, type HubMessage } from './chat';
 
 interface State { name: string; status: string; link?: string; readable: boolean; row?: string; canStart?: boolean; attach?: string; last?: Pick<HubMessage, 'id' | 'from' | 'state'>; history?: Chats['history']; restoreFailed?: true }
@@ -117,7 +118,6 @@ function useConfirm(chatId: number) {
   };
 }
 
-let firstUseDismissed = false;
 let asideDismissed = false;
 let restoreDismissed = false;
 const savingDismissed = { write_failed: false, blocked: false };
@@ -160,7 +160,7 @@ export function Strips({ chatId }: { chatId: number }) {
   const [, again] = useState(0);
   const dismiss = (f: () => void) => () => (f(), again((n) => n + 1));
   const notSaved = now?.history === 'write_failed' || now?.history === 'blocked' ? now.history : null;
-  const banners = bannersFor(now?.history, !!now?.readable, { aside: asideDismissed, notSaved: !!notSaved && savingDismissed[notSaved], first: firstUseDismissed, restore: restoreDismissed }, now?.restoreFailed);
+  const banners = bannersFor(now?.history, !!now?.readable, { aside: asideDismissed, notSaved: !!notSaved && savingDismissed[notSaved], first: notices.seen('kept-here'), restore: restoreDismissed }, now?.restoreFailed);
   return (
     <>
       {banners.restore && (
@@ -172,7 +172,7 @@ export function Strips({ chatId }: { chatId: number }) {
       )}
       {banners.notSaved && <Banner words={KEEP_WORDS[notSaved!]} dismiss={dismiss(() => (savingDismissed[notSaved!] = true))} />}
       {banners.first && (
-        <Banner words="Messages are kept on this PC until you clear them. Clear them from the gear." dismiss={dismiss(() => (firstUseDismissed = true))} />
+        <Banner words="Messages are kept on this PC until you clear them. Clear them from the gear." dismiss={dismiss(() => notices.mark('kept-here'))} />
       )}
     </>
   );
