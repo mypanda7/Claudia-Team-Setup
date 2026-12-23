@@ -28,16 +28,17 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
    P231). Send each session that is not live `[claudia-team-setup:<its name>]` then the bare `WAKE`, to its
    `local_` id from `.handoff/team-sessions.json`, and not again while one is queued or just delivered. Never read
    out, answer or act on a message meant for another session (P226).
-5. A session whose state is `needs_input` has an owner question in its own window: while the hub is up it is stuck, so
-   send it one line to move the question to the hub chat, never the question itself. The questions the rules keep in
-   the session are excepted (P271, P205). `unread` or `idle` on a session that finished a turn is not stuck by itself:
-   check the board before nudging.
+5. A session whose state is `needs_input` only ended its turn waiting for input; where the question sits is unknown until
+   `hub.py open-questions` is read (rule 14). With `open=no` after that fresh read, while the hub is up the session is
+   stuck, so send it one line to move the question to the hub chat, never the question itself. The questions the rules
+   keep in the session are excepted (P271, P205). `unread` or `idle` on a session that finished a turn is not stuck by
+   itself: check the board before nudging.
 5a. Pending questions, every sweep (owner, 2026-12-22, row 675, relayed by AI Project Manager: "Include in the skill that the project manager should check if there are pending question from the sessions and if claudia has an open questions in it's chatbox for the respective session. You need to make sure that questions are raised as soon as possible still following 1 question per session at a time.")
-    - Per session, compare its state in the session list (`needs_input` means a question sits in its own window, and it
-      also fires for a permission prompt) with `hub.py open-questions` (read-only: one line per session, `open=yes age=<n>m`
+    - Per session, compare its state in the session list (`needs_input` only means the turn ended waiting for input, a
+      question or a permission prompt: rule 14) with `hub.py open-questions` (read-only: one line per session, `open=yes age=<n>m`
       or `open=no`, never the question; it reads the queue `ask` keeps and falls back to the history file only when that
       queue is missing or unreadable).
-    - A session that is `needs_input` with `open=no` in Claudia gets one line to move its own question to Claudia now, with
+    - A session that is `needs_input` with `open=no` in Claudia (read fresh in this turn) gets one line to move its own question to Claudia now, with
       `hub.py ask` (one open per session; exit 3 means one is still open: hold the question and carry on with other work;
       a session asks the moment a question arises). The nudge may be wasted when the prompt was a permission prompt. The
       exception is a question the rules keep in the session (the list in P205) or one the owner asked for in the session,
@@ -67,7 +68,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
       only he can do, a key or password. A refusal is never a question with "1 = yes": state the action instead.
     - Detect them every sweep by reading the latest events of the session that owns each row that did not move, never its
       list state: search for refused, denied, blocked, permission, classifier, "needs approval", "waiting for", "only the
-      owner". `needs_input` alone proves nothing: report it as "session idle, cause unchecked" and check it in the same sweep. Only
+      owner". `needs_input` alone proves nothing (rule 14(f)): report it as "session idle, cause unchecked" and check it in the same sweep. Only
       "open question" with a chat post id may be reported as an open question.
     - Post ONE message per item in the owner's chat (the hub's `ask` with the card, as 5a), in this shape: `NEEDS YOU [N-<n>] <what is blocked
       and why>` / `Do: open the "<exact session name>" session and type, in your own words, for example: "<sentence>"` / `Or: <second
@@ -229,6 +230,7 @@ Owner (owner, 2026-12-23): "We have been having a lot of mistakes, let's add rul
 11. RULE: After every records-commit run `git log -1 -- tasks.md` or `git diff` on the file to see that the edit is committed (another session may have committed it already). CHECK: git diff of tasks.md is empty after the commit.
 12. RULE: Never ask a new question until the open question is answered in that session (owner, 2026-12-23, via Claudia, recorded in the Designer checkpoint): this includes withdrawing an open question to replace it. A wrong or incomplete question waits for its answer and the fix goes in the next one; a reply that is not a pick (feedback, "show me here") gets a plain answer or a preview, not a new question. CHECK: `hub.py open-questions` shows open=no for the session before any `hub.py ask` or `withdraw`.
 13. RULE: Every owner message is confirmed by the session it reaches (owner, typed in the PM session, 2026-12-23: "I want you to make sure that all my messages are confirmed by each session, add this to the all the skills of the sessions."): the first line of that session's reply says "Got it:" and what it will do, whether the message was typed in its own window or relayed by Claudia or the PM, and a busy session sends that line when its next tool round starts. That line comes before any other first line; a "Read from summary:" block or a hello goes underneath it (owner, 2026-12-23). A message the PM relays is confirmed back to the PM in the first reply; each sweep the PM names any session that has not confirmed (the delivery check shows which messages reached a session) and sends it the message again with its CLEAR line, as a message to act on and never as approval of a step the app refused (step 5e). CHECK: the reply starts with "Got it:"; the sweep report lists no unconfirmed message.
+14. RULE: Status answers to the owner use only a fresh read (owner, via Claudia 2026-12-23: "once again we had a miss, consult fable on what to do to ensure this does not happen again"; plan 2026-12-23, PS52). (a) FRESH-READ: before any line to the owner about another session's question, wait, held answer or push state, run hub.py open-questions, hub.py queue and hub.py delivery-check in that same turn; board text and earlier readings are leads, never the source. CHECK: the three calls are in the turn before the reply. (b) ONLY-WHAT-HE-CAN-SEE: say "<session> has an open question" only when open-questions shows open=yes for it now; with open=no and state needs_input say "<session> has a question in its own window, not in Claudia yet; I've told it to move it". CHECK: no open-question line for a session that reads open=no. (c) FIX-BEFORE-ANSWER: for needs_input with open=no send the one move-it-to-Claudia line first; for answers held in queue send the bare WAKE first and say how many answers are not picked up; then answer. CHECK: the send comes before the reply. (d) HOLDER LINE: every status answer ends with "Next step is with: <who>" and, if it is the owner, exactly where he sees it (Claudia, or the named session window); if he cannot see it anywhere it is the team's, not his. (e) UNCHECKED WORDING: a check that could not run is written "not checked just now; last reading <time>: ...", never in the present tense. (f) needs_input means only that the turn ended waiting for input; where the question sits is unknown until open-questions is read. Not added on purpose: re-verifying everything before every message, evidence dumps in owner replies, extra confirmation pings, a periodic open-questions digest.
 
 ## Proposed (become rules only on the owner's 1)
 From flow-metrics practice (Little's Law, aging work in progress) and Theory of Constraints. Nothing here is a rule yet.
