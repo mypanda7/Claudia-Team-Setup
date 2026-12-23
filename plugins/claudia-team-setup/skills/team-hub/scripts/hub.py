@@ -2139,7 +2139,8 @@ def board_view(hub, doc):
             return target_view(hub, n, *comment_target(hub.project, n, c["i"], reg=reg)[::2], rows=rows)
         except ValueError:  # the card's file changed since the board was read: no target, the board still answers
             return None
-    return dict(doc, rows=[dict(r, working=marks.get(r["n"], []), target=to(r["n"]), priority=priority_for(r, named),
+    # the team's session names, for the per-agent tiles (every agent shows, 0s included)
+    return dict(doc, agents=[t["name"] for t in rows], rows=[dict(r, working=marks.get(r["n"], []), target=to(r["n"]), priority=priority_for(r, named),
                                 comments=[dict(c, reply_to=reply(r["n"], c)) for c in r.get("comments", [])],
                                 **({"asking": asking[r["n"]]} if r["n"] in asking else {}),
                                 marks=times.get(r["n"], none),
@@ -17196,6 +17197,8 @@ def kc2_selftest(hub, port, req, proj, tmp):
             key, _, how = comment_target(pj, r["n"])
             assert r["target"] == {"name": reg[key]["title"], "how": how, "running": key == "tech-lead"}, r
         assert {r["n"]: r["target"]["how"] for r in board_view(hub, board_doc(pj))["rows"]}["1"] == "last"
+        agents = board_view(hub, board_doc(pj))["agents"]
+        assert all(isinstance(a, str) for a in agents) and {v["title"] for k, v in reg.items() if k not in ROOMS} <= set(agents), agents
         # every comment carries reply_to, what a Reply on that comment would reach (display name only)
         said = {r["n"]: r["comments"] for r in board_view(hub, board_doc(pj))["rows"]}
         want = lambda k, how: {"name": reg[k]["title"], "how": how, "running": k == "tech-lead"}
