@@ -2750,7 +2750,7 @@ RELEASE_MAX, RELEASE_MAX_COMMITS = 64 << 10, 40
 SHA40 = re.compile(r"[0-9a-f]{40}")
 RELEASE_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 RELEASE_RISKY = re.compile(
-    r"(^|/)(\.github|\.claude|hooks?)/|(^|/)(claude\.md|\.htaccess|package\.json|package-lock\.json|dockerfile|makefile)$"
+    r"(^|/)(\.github|\.claude|hooks?|migrations?)/|(^|/)(claude\.md|\.htaccess|package\.json|package-lock\.json|dockerfile|makefile)$"
     r"|(^|/)[^/]*(build|deploy|release|publish)[^/]*\.(sh|bat|cmd|ps1|py|mjs|js)$|\.hook(\.[a-z]+)?$|(^|/)scripts/[^/]*(build|deploy)", re.I)
 VIEW_TOKENS, VIEW_TOKEN_LOCK, VIEW_TOKEN_TTL = {}, threading.Lock(), 600
 
@@ -7336,6 +7336,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def route(self, method):
         hub, port = self.server.hub, self.server.server_address[1]
         if not host_ok(self.headers.get("Host"), port, self.server.web):
+            try:  # a small body the refusal never reads is dropped first: closing with it unread can reset the connection before the 403 arrives (Windows)
+                n = int(self.headers.get("Content-Length") or 0)
+                if 0 < n <= 65536:
+                    self.rfile.read(n)
+            except (ValueError, OSError):
+                pass
             return self.refuse(403)
         path = urlsplit(self.path).path
         is_page, asset = path == "/" or DM_RE.fullmatch(path), ASSET_RE.fullmatch(path)
