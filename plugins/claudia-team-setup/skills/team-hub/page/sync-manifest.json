@@ -1,5 +1,5 @@
 {
- "sourceCommit": "8eb26662038396137db3e5dfe1b0638b8bb0cb0c",
+ "sourceCommit": "cfafa61c3d1eed321280c555de034874ba1674d6",
  "pluginVersion": "0.11.666",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
@@ -265,8 +265,8 @@
    "clean": "9dff1beb038d8743eca1a428e3ce8696ce3b1de3cde2397d3157f3278fb18cb0"
   },
   "app/src/hub/Board.tsx": {
-   "source": "171eef3db53a8ad0c1a9389f53710dbec91142359ab483c399e297122e253839",
-   "clean": "5aa87e1a05ed3bc6e68b3e4d2c10eaaef4867a4345a54e0c856a8c46dd3a30ff"
+   "source": "61d1810e712d7a8f6190973df3b0eb61f667c15ad534a03a69e1a4bd3dfdce81",
+   "clean": "b8b927a96900efbcc09795265e6f1dc822a23322b83f23d2e35f0d96d0c681de"
   },
   "app/src/hub/CardHover.tsx": {
    "source": "7f9824a39f4c8238984b8a8820e0fd902f0b43d14ef63220c042d22eaeb9f51b",
@@ -403,6 +403,10 @@
   "app/src/hub/find.ts": {
    "source": "cdd196c97646ae686aeed42e83375b3774cb54b1f36e31ce49dda09e504af59f",
    "clean": "1aeb84c10d9226317e2540dd0a14d9f50ec0ffc9829b80f4f68b9b7ec03ab363"
+  },
+  "app/src/hub/flags.ts": {
+   "source": "f43b098341596d1c83e0ae2811cb0da5ed1a63939cc767a6f6ac666e6ec2dfa9",
+   "clean": "ffb240768b9aafbed5dc5345cc9e54e10de96ec192a8c1f73149428aff98509d"
   },
   "app/src/hub/groups.ts": {
    "source": "a12f25a7891a7384e7526ce788ea9a000c3ecdd304eff537f935a8d7d566d74d",

@@ -1,3 +1,4 @@
+import { flagOf } from './flags';
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { Link } from 'react-router';
 import { ExpandIcon, GearIcon } from '../components/icons';
@@ -154,12 +155,7 @@ export const nextOf = (r: Row) => {
   const clean = r.col === 'done' ? text?.replace(/\s*Assigned:.*$/, '').trim() : text;
   return clean && !/^(none|-)$/i.test(clean) ? clean : null;
 };
-export function flagOf(r: Row) {
-  if (r.col === 'done') return undefined;
-  if (r.asking || /(^|,)\s*owner\b/i.test(r.waiting?.who ?? '')) return { kind: 'you', label: 'Waiting for you' };
-  if (r.tags.includes('held')) return { kind: 'hold', label: 'On hold' };
-  return r.waiting ? { kind: 'wait', label: 'Waiting' } : undefined;
-}
+export { flagOf };
 export function FlagTag({ flag }: { flag?: { kind: string; label: string } }) {
   return flag ? <span className="pc-flag" data-flag={flag.kind}>{flag.label}</span> : null;
 }

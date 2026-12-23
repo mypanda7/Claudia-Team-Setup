@@ -95,6 +95,7 @@ app/src/hub/device.ts
 app/src/hub/drafts.ts
 app/src/hub/filters.ts
 app/src/hub/find.ts
+app/src/hub/flags.ts
 app/src/hub/groups.ts
 app/src/hub/hold.ts
 app/src/hub/hub.css
