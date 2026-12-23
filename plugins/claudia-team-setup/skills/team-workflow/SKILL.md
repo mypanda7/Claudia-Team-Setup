@@ -95,6 +95,10 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    for (P219). No question uses the question dialog while another task can go on, whatever another line says; a
    background `sleep 900` times the 15 minutes of a small choice (P146, P190). Only the stopped task waits: nothing is
    guessed (a small choice's go-ahead aside, next, P190), and what needs the owner's 1 still waits for it (P123).
+   Owner (2026-12-23, typed in the team chat page): "never ask a new question until the open question is answered in the
+   session". One owner prompt is open at a time for every role: never run `hub.py withdraw` to swap an open prompt for
+   another; a prompt with a mistake or a missing picture waits for its answer and is corrected in the next one; a reply
+   that is not a pick gets a plain answer or a preview. Check: `hub.py open-questions` shows open=no before any ask.
    One decision sheet per piece (owner, 2026-12-14, P190). A piece's open choices are put
    together in one place and asked one at a time, as above (P190). That place is `choices-<piece>.md` in the turn
    folder: each session adds its own there and still asks only its own, in its own session; the sheet never
