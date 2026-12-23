@@ -130,6 +130,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import unicodedata
 import webbrowser
 import xml.parsers.expat
@@ -5522,6 +5523,10 @@ class ChatStore:
                 if devs.gen is None:
                     devs.adopt(gen)
                 else:
+                    try:  # (Security G2) a PIN file changed or deleted outside set_password starts the same 24-hour block; the memory block is set before the database is written
+                        pin_changed(time.time(), self, True, False)
+                    except PushStoreError:
+                        pass
                     self._reset(gen)
             return p
 
@@ -6802,19 +6807,20 @@ def unlock_clear_all():
         UNLOCK["marks"].clear()
 
 
-def pin_changed(now, cs=None, tell=True):
+def pin_changed(now, cs=None, tell=True, need_db=True):
     """(row 679, U3, F2) Any PIN change clears every mark and blocks new ones for a day. With `cs` the block is also kept in the database
     (`meta` row `push.block`, so a restart does not end it) and, unless `tell` is False, the owner is told; no database or one that cannot be
     written raises PushStoreError before anything changes (the caller refuses the change: no lasting block, no PIN change). Marks stay
-    memory-only. Returns the end of the block."""
-    until = now + UNLOCK_BLOCK
-    if cs is not None and cs.db is None:
+    memory-only. A later end already set is never shortened. `need_db` False (a PIN file changed outside set_password, G2) sets the memory block
+    even with no database. Returns the end of the block."""
+    if cs is not None and cs.db is None and need_db:
         raise PushStoreError("no database")
     with UNLOCK_LOCK:
         UNLOCK["marks"].clear()
-        UNLOCK["block"] = until
+        until = UNLOCK["block"] = max(UNLOCK["block"], now + UNLOCK_BLOCK)
     if cs is not None:
-        push_doc_put(cs.db, "block", {"until": until})
+        if cs.db is not None:
+            push_doc_put(cs.db, "block", {"until": until})
         if tell:
             pin_changed_tell(cs, until)
     return until
@@ -10935,7 +10941,7 @@ def web_retry_selftest(tmp):
     and frees it at the end. A hub with another state folder never tries the port."""
     pj, v6 = os.path.join(tmp, "web proj"), has_v6_loopback()
     os.makedirs(os.path.join(pj, ".handoff"))
-    names = ("WEB_RETRY", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "DEFAULT_STATE_DIR", "start_web")
+    names = ("WEB_RETRY", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "DEFAULT_STATE_DIR", "start_web", "WEB_PORT")
     real, tries, ver, res = {n: globals()[n] for n in names}, [], [""], {}
 
     def counted(hub):
@@ -10959,10 +10965,13 @@ def web_retry_selftest(tmp):
     def run(sd):
         try:
             res["why"] = serve_run(pj, "x", sd)
-        except BaseException as e:
-            res["why"] = type(e).__name__
+        except BaseException as e:  # the message and the traceback, not only the name: a PermissionError here once said nothing more
+            res["why"] = "%s: %s\n%s" % (type(e).__name__, e, "".join(traceback.format_exception(type(e), e, e.__traceback__))[-1500:])
 
-    globals().update(WEB_RETRY=0.3, HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", start_web=counted,
+    with socket.socket() as probe:  # its own free port for this test, so a port another run or program took since the run began cannot fail it
+        probe.bind(("127.0.0.1", 0))
+        free = probe.getsockname()[1]
+    globals().update(WEB_PORT=free, WEB_RETRY=0.3, HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", start_web=counted,
                      find_claude=lambda given: given, installed=lambda home, project: (ver[0], ""))
     try:
         for name, addr, default in (("v4", "127.0.0.1", True), ("v6", "::1", True), ("scratch", "127.0.0.1", False)):
