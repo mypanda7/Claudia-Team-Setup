@@ -3016,13 +3016,13 @@ def release_selftest():
         assert release_check(proj, {"repos": [entry("project", many[:40])]}) == (True, "ok"), "FAIL 40 commits are the limit and allowed"
 
         # the view: risky paths, clipping, the 200 limit
-        for rel_path in (".github/workflows/x.yml", "CLAUDE.md", "sub/package.json", "deploy-now.sh", ".htaccess", "readme.md"):
+        for rel_path in (".github/workflows/x.yml", "CLAUDE.md", "sub/package.json", "deploy-now.sh", ".htaccess", "readme.md", "server/src/db/migrations/0001.sql"):
             os.makedirs(os.path.dirname(os.path.join(proj, rel_path)) or proj, exist_ok=True)
             pathlib.Path(proj, rel_path).write_text("x")
         g(proj, "add", "."), g(proj, "commit", "-q", "-m", "m" * 100)
         tip = g(proj, "rev-parse", "HEAD")
         v = release_view(proj, {"at": at, "_digest": "d", "repos": [entry("project", many[:39] + [tip])]})["repos"][0]
-        assert sorted(v["risky"]) == [".github/workflows/x.yml", ".htaccess", "CLAUDE.md", "deploy-now.sh", "sub/package.json"], "FAIL risky: %s" % v["risky"]
+        assert sorted(v["risky"]) == [".github/workflows/x.yml", ".htaccess", "CLAUDE.md", "deploy-now.sh", "server/src/db/migrations/0001.sql", "sub/package.json"], "FAIL risky: %s" % v["risky"]
         assert len(v["commits"][-1]["subject"]) == 80 and v["count"] == 40 and v["more"] == 0 and "readme.md" in v["paths"], "FAIL view clip"
 
     # tokens, fake clock
