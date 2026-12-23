@@ -1,7 +1,7 @@
 import { daysBetween, daysText, spanBetween, local, type Fmt, type Marks } from './marks.ts';
-import { UNASSIGNED } from './filters.ts';
+import { UNASSIGNED, isHeld } from './filters.ts';
 
-export interface Item { id: string; row: { n: string | null; piece: string; col: string; tags: string[]; assigned?: string[]; working?: string[]; marks?: Marks } }
+export interface Item { id: string; row: { n: string | null; piece: string; col: string; tags: string[]; assigned?: string[]; working?: string[]; heldForPush?: boolean; marks?: Marks } }
 export interface BoardTile { title: string; number?: string; note?: string; rows?: { label: string; value?: string | number; go?: () => void }[]; empty?: string }
 
 const name = ({ row }: Item) => `${row.n ? `#${row.n} ` : ''}${row.piece}`;
@@ -29,7 +29,7 @@ export function longestFinish(items: Item[]) {
 
 export function heldPerAgent(items: Item[], known: string[] = []): [string, number][] {
   const agents = [...new Set([...known, ...items.flatMap(agentsOf)])].sort();
-  const held = items.filter(({ row }) => row.col !== 'done' && row.tags.includes('held'));
+  const held = items.filter(({ row }) => row.col !== 'done' && isHeld(row));
   return [...agents, UNASSIGNED].map((a): [string, number] => [a, held.filter((i) => (a === UNASSIGNED ? agentsOf(i).length === 0 : agentsOf(i).includes(a))).length]);
 }
 
