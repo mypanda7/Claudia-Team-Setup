@@ -97,16 +97,17 @@ not happen again." Each rule below comes from a mistake that happened more than 
    close) and for the page switch that moves focus to a heading; where no browser run was done, say NOT CHECKED in a
    browser. CHECK: the check file has a case per opener and a wait-for-page-switch case.
 9. RULE: A message to another session starts with `CLEAR: skipped <a real pending item of the recipient>`; a notice is
-   no reason. CHECK: the send is not refused by the clear gate.
+   no reason. When the session has no pending item, clear it first and send nothing else until it is cleared. CHECK:
+   the send is not refused by the clear gate; a send with no Clear-gate error shows it.
 10. RULE: Before building from a plan, check that the base tip has what the plan names (helpers, migration numbers)
     and list any difference in the record as a deviation. CHECK: `git grep` for each named helper on the worktree base.
 11. RULE: Run the team hub's full selftest alone, never beside another full run or a peer's, and only when the brief
     marks the full run as your piece (otherwise it is the tech lead's marked last piece: do not run it). Save its log,
     exit code and commit id for the final tip. CHECK: when the full run is your piece, the record's VERIFY line names
     exit 0 and the commit id; otherwise no full run was started.
-12. RULE: Every new test case gets its own RED run, taken on the commit that adds the tests, before the fix; a test
-    placed after another failing case is not red on its own. Any extra goes in a `RED note:` line. CHECK: one RED line
-    or an explicit `RED note:` per case.
+12. RULE: Every new test case gets its own RED run, taken with the new test in place and the fix not yet applied (the
+    working tree before the fix, or the commit that adds only the tests); a test placed after another failing case is
+    not red on its own. Any extra goes in a `RED note:` line. CHECK: one RED line or an explicit `RED note:` per case.
 13. RULE: A mark or stamp filled from history (backfill) must never be read by a later rule as "no value yet" (a filled
     stamp must not start anything). CHECK: a selftest case for the answers given twice and a reload.
 14. RULE: Never read a tag across a joined field (Stage + Next); parse each field alone. CHECK: a case with the tag last
@@ -127,6 +128,9 @@ not happen again." Each rule below comes from a mistake that happened more than 
     or `git show <commit>:<file>` for that line was run.
 21. RULE: Call a cause confirmed only when the evidence separates it from the alternatives; otherwise name the one
     fact that would settle it (build number, current setting). CHECK: the report names that fact.
+22. RULE: On the first real request after a start, open the conversation summary file itself and read it in full, not a
+    truncated preview, then open the reply with the short "Read from summary" block. CHECK: the read of the summary
+    file is in the same turn and the block opens the reply.
 
 ## Merged from
 `test-driven-development`, `incremental-implementation`, `debugging-and-error-recovery`, `code-simplification`, `frontend-ui-engineering`, `documentation-and-adrs`, `antislop-code`, from agent-skills (Addy Osmani, MIT) and antislop (Miqdad Badjuber, MIT).
