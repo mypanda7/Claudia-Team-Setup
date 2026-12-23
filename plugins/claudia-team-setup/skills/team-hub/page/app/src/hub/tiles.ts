@@ -7,6 +7,8 @@ export interface BoardTile { title: string; number?: string; note?: string; rows
 const name = ({ row }: Item) => `${row.n ? `#${row.n} ` : ''}${row.piece}`;
 const agentsOf = ({ row }: Item) => [...new Set([...(row.assigned ?? []), ...(row.working ?? [])])];
 
+const unknown = (items: Item[], kind: (r: Item['row']) => boolean) => items.some((i) => kind(i.row));
+
 export function oldestOpen(items: Item[], now: string) {
   let best: { item: Item; days: number } | undefined;
   for (const item of items) {
@@ -36,11 +38,11 @@ export function boardTiles(items: Item[], open: (id: string) => void, now: strin
   const long = longestFinish(items);
   return [
     {
-      title: 'Oldest open task', number: daysText(old?.days ?? 0), note: old ? `Created ${f(old.item.row.marks!.created!, true)}` : 'No open tasks.',
+      title: 'Oldest open task', number: old ? daysText(old.days) : unknown(items, (r) => r.col !== 'done') ? '—' : '0 days', note: old ? `Created ${f(old.item.row.marks!.created!, true)}` : unknown(items, (r) => r.col !== 'done') ? undefined : 'No open tasks.',
       rows: old ? [{ label: name(old.item), go: () => open(old.item.id) }] : [],
     },
     {
-      title: 'Longest time to finish a task', number: daysText(long?.days ?? 0), note: long ? `Created ${f(long.item.row.marks!.created!, true)}, done ${f(long.item.row.marks!.done!, true)}` : 'No finished tasks yet.',
+      title: 'Longest time to finish a task', number: long ? daysText(long.days) : unknown(items, (r) => r.col === 'done') ? '—' : '0 days', note: long ? `Created ${f(long.item.row.marks!.created!, true)}, done ${f(long.item.row.marks!.done!, true)}` : unknown(items, (r) => r.col === 'done') ? undefined : 'No finished tasks yet.',
       rows: long ? [{ label: name(long.item), go: () => open(long.item.id) }] : [],
     },
     { title: 'Held tasks per agent', rows: heldPerAgent(items, known).map(([label, value]) => ({ label, value })), empty: 'No agents yet.' },
