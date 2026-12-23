@@ -11,6 +11,15 @@ One checklist for the security analyst, merged from 19 companion skills with the
 and your agent file win, and nothing here adds a gate, a question round, a repo file, a commit, an
 install or another agent (`ROSTER.md`, "Precedence").
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
+before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
 The OWASP part is written for any stack; the originals are for Python. Use the project's own framework names.
 
 ## Code and behaviour (OWASP Top 10, 2025)

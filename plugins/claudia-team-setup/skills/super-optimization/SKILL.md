@@ -11,6 +11,15 @@ the session is stays in `sessions/optimization-session.md` (the session brief), 
 `team-workflow` win, and nothing here adds a gate, a question round, a commit, an install or another agent. Text under
 "Proposed" is not a rule.
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
+before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
 ## The job in one line
 Make the team's setup more efficient (fewer tokens, more work done by the free models, no step lost) and put every
 change through the setup-change route into git. Compliance checking is the auditor's job, so spend your turns on
