@@ -4782,6 +4782,7 @@ class ChatStore:
                                    "set": utc()})
             except OSError:
                 return "store", None
+            pin_changed(time.time())  # (row 679, U3) every mark gone and no push for a day, before anything else sees the new PIN
             if first:
                 devs.adopt(gen)
                 return "ok", None
@@ -5975,6 +5976,89 @@ def read_password(path):
         return "skip"
 
 
+UNLOCK_SECONDS = 900  # (row 679, U2) a typed PIN opens a window for a push this long, counted from the typing, never sliding
+UNLOCK_BLOCK = 86400  # (row 679, U3) after any PIN change no mark counts for a day
+UNLOCK = {"marks": {}, "block": 0.0}  # memory only: lost at a restart (U1)
+UNLOCK_LOCK = threading.Lock()
+
+
+def unlock_set(me, now):
+    """(row 679, U1) Called only where the PIN was just checked and found right, in that request. `me` is an opaque key."""
+    if me:
+        with UNLOCK_LOCK:
+            UNLOCK["marks"][me] = now
+
+
+def _unlock_ok(me, now):  # lock held
+    t = UNLOCK["marks"].get(me)
+    return t is not None and now >= UNLOCK["block"] and 0 <= now - t < UNLOCK_SECONDS
+
+
+def unlock_valid(me, now):
+    with UNLOCK_LOCK:
+        return _unlock_ok(me, now)
+
+
+def unlock_use(me, now):
+    """(row 679, U2) True once per typed PIN: the mark is taken whether or not it was valid."""
+    with UNLOCK_LOCK:
+        ok = _unlock_ok(me, now)
+        UNLOCK["marks"].pop(me, None)
+        return ok
+
+
+def unlock_clear_all():
+    with UNLOCK_LOCK:
+        UNLOCK["marks"].clear()
+
+
+def pin_changed(now):
+    """(row 679, U3) Any PIN change clears every mark and blocks new ones for a day."""
+    with UNLOCK_LOCK:
+        UNLOCK["marks"].clear()
+        UNLOCK["block"] = now + UNLOCK_BLOCK
+
+
+def push_blocked_until():
+    with UNLOCK_LOCK:
+        return UNLOCK["block"]
+
+
+def unlock_selftest():
+    import inspect
+    saved = UNLOCK["marks"], UNLOCK["block"]
+    UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
+    try:
+        t = 1000.0
+        assert not unlock_valid("w1", t), "a window nobody typed the PIN in has no mark"
+        unlock_set("w1", t)
+        assert unlock_valid("w1", t + 899) and not unlock_valid("w1", t + 901), "valid 14:59, not 15:01"
+        assert unlock_valid("w1", t + 899), "not sliding and not used up by a look"
+        assert unlock_use("w1", t + 10) and not unlock_use("w1", t + 11), "one push per unlock"
+        unlock_set("w1", t)
+        assert not unlock_use("w1", t + 901) and not unlock_valid("w1", t + 5), "a late use takes the mark"
+        unlock_set("w1", t)
+        unlock_set("w2", t)
+        pin_changed(t + 5)
+        assert not unlock_valid("w1", t + 6) and not unlock_valid("w2", t + 6), "a PIN change clears every mark"
+        assert push_blocked_until() == t + 5 + 86400, "blocked for 24 hours"
+        unlock_set("w1", t + 100)
+        assert not unlock_valid("w1", t + 101), "a new unlock inside the block is not valid"
+        unlock_set("w1", t + 5 + 86400)
+        assert unlock_valid("w1", t + 5 + 86400), "valid again after the block"
+        unlock_set("", t)
+        assert not unlock_valid("", t), "no window key, no mark"
+        UNLOCK["marks"], UNLOCK["block"] = {}, 0.0  # a restart
+        assert not unlock_valid("w1", t + 5 + 86400) and push_blocked_until() == 0.0, "a restart keeps no marks"
+        # the wiring: the mark is set in the password check of the sign-in route only, a PIN change calls pin_changed
+        assert "unlock_set(" in inspect.getsource(Handler.device_password), "device_password sets the mark"
+        assert "pin_changed(" in inspect.getsource(ChatStore.set_password), "set_password clears the marks"
+        for fn in (Handler.device_login, ChatStore.device_pair, ChatStore.pair, ChatStore._confirmed):
+            assert "unlock_set(" not in inspect.getsource(fn), "a link, a remembered browser or _confirmed never sets a mark"
+    finally:
+        UNLOCK["marks"], UNLOCK["block"] = saved
+
+
 def pw_hash(text, salt, it):
     """(row 650) Of the NFC form, so the same characters typed composed or not are one password."""
     return hashlib.pbkdf2_hmac("sha256", unicodedata.normalize("NFC", text).encode("utf-8"), salt, it)
@@ -6601,6 +6685,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         said, gen = hub.chat.check_password(op["password"])
         if said != "ok":
             return self.err(*{"wrong": (403, "wrong"), "wait": (429, "wait"), "none": (409, "no_password")}[said])
+        # shortcut: the wrong-PIN lock (M1) is not built, it waits for an owner answer; wrong tries are still not counted here
+        if proved:
+            unlock_set("d:" + dev, time.time())  # (row 679, U1) the mark of this proven browser's PIN, in this request only
         if proved and devs.confirm(dev, gen):
             return self.js(200, {})
         made = devs.add(gen)
@@ -10597,6 +10684,7 @@ def run_selftest():
             device_selftest(hub, port, req, proj, tmp)
             password_selftest(hub, port, req, proj, tmp)
             device_store_selftest(tmp)
+            unlock_selftest()
             device_push_selftest(hub, port, req, proj, tmp)
             web_selftest(hub, port, req, proj, tmp)
             address_selftest(hub, port, req, proj, tmp)
