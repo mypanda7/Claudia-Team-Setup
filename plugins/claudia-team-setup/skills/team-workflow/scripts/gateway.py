@@ -80,6 +80,7 @@ import threading
 import tempfile
 import threading
 import time
+import unittest.mock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1105,7 +1106,8 @@ def cmd_list(a) -> int:
 
 
 def usage_counts(rows: list, now: float) -> tuple:
-    """(today, yesterday, judged today, last launch time or None) by local date; rows without a valid time are skipped."""
+    """(today, yesterday, judged today, last launch time or None) by local date; rows without a valid time are skipped.
+    A refused launch sent nothing, so it is no job."""
     day = lambda t: time.strftime("%Y-%m-%d", time.localtime(t))
     today, yesterday = day(now), day(now - 86400)
     n = {today: 0, yesterday: 0}
@@ -1116,20 +1118,23 @@ def usage_counts(rows: list, now: float) -> tuple:
             continue
         if r.get("kind") == "judged":
             judged += t[:10] == today
-        elif not r.get("kind"):
+        elif not r.get("kind") and r.get("status") != "refused":
             n[t[:10]] = n.get(t[:10], 0) + 1
             last = max(last or t, t)
     return n[today], n[yesterday], judged, last
 
 
-def usage_verdict(today: int, router_up: bool, hour: int) -> tuple:
-    """(exit code, note line or None): a day with no gateway job while the router is up is UNUSED after 10:00 (PS46)."""
+def usage_verdict(today: int, router: str, hour: int) -> tuple:
+    """(exit code, note line or None): a day with no gateway job while the router answers is UNUSED after 10:00 (PS46).
+    router is "up", "down" (no answer at all) or "error" (it answered, but with an error)."""
     if today > 0:
         return 0, None
-    if not router_up:
+    if router == "down":
         return 0, "note: router down, use the Claude cycle"
     if hour < 10:
         return 0, "note: early"
+    if router == "error":
+        return 1, "UNUSED: router answered with an error and no gateway job ran today; fix the router, then send every delegable text part through cycle"
     return 1, "UNUSED: router up, no gateway job today; send every delegable text part through cycle"
 
 
@@ -1147,12 +1152,12 @@ def cmd_usage(a) -> int:
     heads = {}
     try:
         request(a.base_url, "/v1/models", key, timeout=a.timeout, headers_out=heads)
-        up = True
-    except Failed:
-        up = False
+        state = "up"
+    except Failed as e:  # no answer (down, timeout) is down; an answer with an error is not
+        state = "error " + e.error_class if e.error_class in ("auth", "rate-limit", "worker", "model") else "down"
     upstream = {k.lower(): v for k, v in heads.items()}.get("x-freellm-upstream") or "none"
-    print(f"router={'up' if up else 'down'} upstream={upstream}")
-    code, note = usage_verdict(today, up, time.localtime(now).tm_hour)
+    print(f"router={state} upstream={upstream}")
+    code, note = usage_verdict(today, state.split()[0], time.localtime(now).tm_hour)
     if note:
         print(note)
     return code
@@ -1469,13 +1474,35 @@ def selftest() -> int:
                 {"kind": "review", "time": "2026-12-23 10:01:00"}, {"id": "d", "time": "garbage"}, {"id": "e"}]
         assert usage_counts(rows, t0) == (2, 1, 1, "2026-12-23 11:30:00"), usage_counts(rows, t0)
         assert usage_counts([], t0) == (0, 0, 0, None)
-        assert usage_verdict(1, True, 9) == (0, None) and usage_verdict(0, False, 15)[0] == 0
-        assert usage_verdict(0, True, 9) == (0, "note: early") and usage_verdict(0, True, 10)[0] == 1
-        assert usage_verdict(0, True, 10)[1].startswith("UNUSED: router up")
+        assert usage_verdict(1, "up", 9) == (0, None) and usage_verdict(0, "down", 15)[0] == 0
+        assert usage_verdict(0, "up", 9) == (0, "note: early") and usage_verdict(0, "up", 10)[0] == 1
+        assert usage_verdict(0, "up", 10)[1].startswith("UNUSED: router up")
+        # a refused launch sent nothing: no job, not even as `last`; a ledger of only that is a zero day (T1)
+        refused_row = {"id": "r", "time": "2026-12-23 12:00:00", "status": "refused"}
+        assert usage_counts(rows + [refused_row], t0) == (2, 1, 1, "2026-12-23 11:30:00")
+        assert usage_counts([refused_row], t0) == (0, 0, 0, None), usage_counts([refused_row], t0)
+        assert usage_verdict(0, "up", 10)[0] == 1 and usage_verdict(0, "up", 10)[1].startswith("UNUSED")
+        # a router that answered with an error is not down (T2)
+        assert usage_verdict(0, "error", 10)[0] == 1 and usage_verdict(0, "error", 9)[0] == 0
+        assert usage_verdict(0, "error", 10)[1].startswith("UNUSED: router answered with an error")
+        assert usage_verdict(1, "error", 10) == (0, None)
         ledger_path(project).write_text(json.dumps(rows[0]) + "\nnot json\n", encoding="utf-8")
         buf.seek(0), buf.truncate()
         assert gw("usage", "--base-url", "http://127.0.0.1:9") == 0 and "router=down upstream=none" in buf.getvalue()
         assert "usage today=" in buf.getvalue() and env not in buf.getvalue() and dummy not in buf.getvalue()
+        ledger_path(project).unlink()
+        # exit codes at 14:00 on a stub that answers 429: zero day = 1, a day with a job = 0; a dead port stays 0
+        lim, lport, _ = _stub({"kind": "limited"})
+        servers.append(lim)
+        with unittest.mock.patch.object(time, "time", lambda: t0):
+            buf.seek(0), buf.truncate()
+            assert gw("usage", "--base-url", f"http://127.0.0.1:{lport}") == 1, buf.getvalue()
+            assert "router=error rate-limit" in buf.getvalue() and "UNUSED: router answered with an error" in buf.getvalue()
+            buf.seek(0), buf.truncate()
+            assert gw("usage", "--base-url", "http://127.0.0.1:9") == 0 and "router=down" in buf.getvalue()
+            assert "router down, use the Claude cycle" in buf.getvalue() and "UNUSED" not in buf.getvalue()
+            ledger_path(project).write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
+            assert gw("usage", "--base-url", f"http://127.0.0.1:{lport}") == 0
         ledger_path(project).unlink()
 
         # private-words file: missing, empty, comments only (U1), BOM (B3)
