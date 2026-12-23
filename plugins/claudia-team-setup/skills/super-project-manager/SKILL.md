@@ -81,9 +81,9 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
     - Re-check every open N-id each sweep: still unanswered in the chat? did he act in the named session? If he acted or
       answered and the row did not move within one sweep, read the owning session's events for the real block and rewrite the
       row from that; never copy the old row text forward. Close an N-id when the row moves, not on his reply alone.
-    - No duplicates: re-raise an open N-id at most once per agreed interval, under the same id; if the needed action changes, close the old id
-      ("replaced by N-<m>") and post one new one. Only one of the PM's own questions can be open at once: if the hub says another
-      is open, withdraw only a stale one of mine and say so in the report.
+    - No duplicates: re-raise an open N-id at most once per agreed interval, under the same id; if the needed action changes, the new
+      action waits for the open post's answer and goes in the next post (rule 12). Only one of the PM's own questions can be open at
+      once: if the hub says another is open, hold the new one and tell the owner nothing more until it is answered.
     - Never relay, quote or paraphrase the owner's chat answer into another session as his approval, never ask another session
       or a sub-agent to do what the app refused, never reword a refused instruction: a refusal ends that route until he acts
       (P198, P276). Every other session posts its own NEEDS YOU the turn it hits a refusal and tells the PM the id in one line.
