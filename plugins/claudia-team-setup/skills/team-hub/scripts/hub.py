@@ -6297,7 +6297,14 @@ def write_state(path, st):
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(json.dumps(st).encode("utf-8"))
-        os.replace(tmp, path)
+        for i in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:  # Windows refuses it while a reader (a hook, a client) has the file open
+                if i == 4:
+                    raise
+                time.sleep(0.1)
     except BaseException:  # a failed write leaves no temporary file holding what it was writing (P244)
         try:
             os.remove(tmp)
@@ -9474,6 +9481,37 @@ def housekeeping_selftest(tmp):
     assert log.count("housekeeping failed: RuntimeError") == 1, "a failed sweep was not logged once by its type name: " + log
 
 
+def write_state_selftest(tmp):
+    """`write_state` gets past a replace refused for a moment (a reader has the file open) and still fails on one that stays refused."""
+    d = os.path.join(tmp, "write-state")
+    os.makedirs(d)
+    path, real, left = os.path.join(d, "s.json"), os.replace, [2]
+
+    def replace(a, b, *x, **k):
+        if b == path and left[0]:
+            left[0] -= 1
+            raise PermissionError(errno.EACCES, "held by a reader")
+        return real(a, b, *x, **k)
+
+    def written(st):
+        try:
+            write_state(path, st)
+            return True
+        except PermissionError:
+            return False
+
+    os.replace = replace
+    try:
+        assert written({"a": 1}), "write_state gave up on a replace refused for a moment"
+        left[0] = 99
+        assert not written({"a": 2}), "a replace that stays refused must raise"
+    finally:
+        os.replace = real
+    with open(path, encoding="utf-8") as f:
+        kept = json.load(f)
+    assert os.listdir(d) == ["s.json"] and kept == {"a": 1}, ("a refused write left something behind", os.listdir(d), kept)
+
+
 def web_retry_selftest(tmp):
     """(row 730) A stranger holds the web port at the start: the hub takes the port once it is let go, logs that once, binds it once
     and frees it at the end. A hub with another state folder never tries the port."""
@@ -11055,6 +11093,7 @@ def run_selftest():
         canon_selftest(tmp)
         exit_selftest(tmp)
         housekeeping_selftest(tmp)
+        write_state_selftest(tmp)
         web_retry_selftest(tmp)
         db_selftest(tmp)
         history_db_selftest(tmp)
