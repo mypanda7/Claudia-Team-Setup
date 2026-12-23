@@ -4,9 +4,10 @@
 Python 3.9+, standard library only, plus the secret shapes of the plugin's own team-workflow/scripts/gateway.py (P202)
 (loaded by `ask`, `note` and `reply` only). One hub per project, bound to 127.0.0.1 and guarded by a random key (P202).
 The rows come from <project>/.handoff/team-sessions.json; the status comes from `claude agents --json`.
-The hub writes only attached files (below), its own task list, its own state file (port and key) in its state folder (default
-~/.claude/team-hub), a devices file beside it (remembered browsers: secret, made, last used; 0600; a link remembers the browser
-until it has been idle 15 minutes (row 650), and a remembered browser signs in by itself) (P241) and, on a card move, one appended marker in the Stage cell of the project's task board; a session's card note or
+The hub writes only attached files (below), its own state file (port and key) in its state folder (default
+~/.claude/team-hub) and, in its database there (row 617), its own task list and the remembered browsers (secret, made, last
+used; a link remembers the browser until it has been idle 15 minutes (row 650), and a remembered browser signs in by itself)
+(P241); a task list file and a devices file (0600) beside it are used only in a run with no usable database; and, on a card move, one appended marker in the Stage cell of the project's task board; a session's card note or
 question, the owner's answer to a card's question and the owner's comment-box reply, go to card-updates.md beside that board (display only; nothing acts on it).
 A new key on every start, so a hub that has just started opens a window itself (default state folder only, not when
 `open` started it). Automatic opens: one a minute, 3 per run and 3 an hour across runs, never in an SSH or cloud session.
@@ -26,13 +27,23 @@ A session can also queue a question for the owner (`ask`), only while a built pa
 view). Every open question shows in its own chat, one per session (P249); the owner's signed
 message naming it is the answer, held until that session takes it. A typed message has no time limit; only a Push button
 message expires undelivered.
-Messages not yet handed to their session and open questions are also kept in <state-dir>/<first 16 hex>-waiting.json, so
-they come back after a restart (P264). A Push button message and a relayed message are never written to that file (P264).
-When the hub loads the file it drops one by one an entry whose row is gone, that has nothing left to show, is dated in the future or repeats a row's question (P264); the file is then saved without it (P264).
-A file that is a link or lies in the project folder is not loaded and is left as it is, and so is a file that cannot be read (P264).
-A file that is not what the hub writes is not loaded either, but it is then rewritten with what the hub holds, which is nothing at first (P264).
-A message or question that is handed out leaves the file before it is handed out, and no delivered history is written to that file (P264)
-(the conversation itself is kept in <state-dir>/<first 16 hex>-history.json) (P202).
+Messages not yet handed to their session and open questions are also kept in the database, <state-dir>/<first 16 hex>-claudia.db
+(the `docs` row `waiting`), so they come back after a restart (P264, P266). A Push button message and a relayed message are never written there (P264).
+When the hub loads them it drops one by one an entry whose row is gone, that has nothing left to show, is dated in the future or repeats a row's question (P264); the row is then saved without it (P264).
+The file <state-dir>/<first 16 hex>-waiting.json keeps only the notices the Project Manager reads (row names and counts, no message text),
+written when they change (P266). An older such file that holds messages is imported at the first start that can, then renamed
+<name>.imported-<time>-<hex> and deleted once a backup taken after that holds its digest; until then it stays. One the hub would not
+write is set aside as <name>.bad-<time>-<hex> (P266). A waiting file that is a link or lies in the project folder is not written, and the queue
+still loads from the database (P266). A run that has no usable database uses that file as before: a link, a file in the project folder
+or a file that cannot be read is not loaded and is left as it is, and one that is not what the hub writes is rewritten with what the hub holds (P264).
+A message or question that is handed out leaves the queue before it is handed out, and no delivered history is written there (P264)
+(the conversation itself is kept in the same database, one row per message) (P202, P266).
+An older <first 16 hex>-history.json is imported into the database at the first start that can (a database built new after
+damage counts it as imported); it is then renamed <name>.imported-<time>-<hex> and deleted once a backup taken after that
+holds every message of it, and until then it stays. One the hub would not write is set aside as <name>.bad-<time>-<hex>.
+A run that could not import it, or has no open database, goes on with that file; where the database cannot be opened but
+it or its backup is there and no file is, that run saves no history and keeps every attachment copy. A history in the
+database that the hub would not write is left as it is and that run saves none (P266).
 Attached files are in <state-dir>-files/<first 16 hex of sha(project)>/, beside the state folder and never in it. They are
 wiped when the hub starts and stops, but for those of a waiting message; a copy also goes with its message. Only a
 picture or video of a conversation's message is returned, and only to a paired window (POST /api/chat/media).
@@ -55,7 +66,7 @@ Subcommands:
                                            (exit 0 works, 1 does not, 4 no hub running); --restart first restarts this project's own hub
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
-                                           session hook: wait for a message; exit 2 with it, or with a wake notice (P272), on stderr. Any other end in a (P202)
+                                           session hook: wait for a message; exit 2 with it, with a wake notice (P272) or with the Community notice, on stderr. Any other end in a (P202)
                                            team session without --no-retry: exit 1 and a line saying to run it again, (P202)
                                            after a "Last failure:" line when one ended it; or, when this session's (P202)
                                            first wait still listens, one line not to start another; else exit 0 (P202).
@@ -63,7 +74,7 @@ Subcommands:
                                            in a row, or at once when the hub restarted or this session's other wait (P202)
                                            took the row (P202).
                                            Retries for the hub up to an hour; --no-retry: no failure is retried (P272), and every end (P202)
-                                           without a message or wake notice is exit 0 with nothing said (P202, P272). A flag it does not (P202)
+                                           without a message, a wake notice or the Community notice is exit 0 with nothing said (P202, P272). A flag it does not (P202)
                                            know: exit 1 (P202)
   reply   [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
                                            with each email and each secret shape the check knows shown as [hidden] (P202)
@@ -123,7 +134,7 @@ import unicodedata
 import webbrowser
 import xml.parsers.expat
 from datetime import datetime, timezone
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WIN = os.name == "nt"
@@ -237,7 +248,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
-         "/api/leads", "/api/chat/leads")
+         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -314,7 +325,8 @@ def push_enabled(project, fresh=False):
     return on
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
 SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/chat/withdraw", "/api/board/note",
-                  "/api/window/claim", "/api/chat/preview", "/api/chat/report", "/api/chat/picture", "/api/chat/leads")
+                  "/api/window/claim", "/api/chat/preview", "/api/chat/report", "/api/chat/picture", "/api/chat/leads",
+                  "/api/chat/groups")
 # (row 624) what a browser no link has confirmed may POST; every GET the page reads is open to it too (but /api/chat/others)
 OPEN_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows")
 OPEN_POSTS = ("/api/session/start", "/api/chat/send", "/api/chat/file", "/api/chat/read", "/api/chat/react", "/api/chat/media", "/api/chat/history")
@@ -324,7 +336,7 @@ UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F
 # other routes are signed when X-Hub-Pair is sent
 SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
-          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/device/password/set")
+          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set")
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
 # answers and questions still fit beside them
 QUEUE_MAX = 100
@@ -367,8 +379,8 @@ def norm(p):
 
 def canon(p):
     """(P267) The one spelling of a project folder: its real path (junctions, links, substituted drives), then norm. The state file
-    name, the start lock, the port and the health proof go through it, so every spelling of one folder reaches one hub. A path
-    that does not exist stays as given."""
+    name, the start lock, the port and the health proof go through it, so every spelling of one folder reaches one hub. The
+    missing part of a path that does not exist stays as given; its existing parent is resolved."""
     try:
         return norm(os.path.realpath(p))
     except (OSError, ValueError):
@@ -633,10 +645,10 @@ class LeadRefused(Exception):
     """(row 649) (status, answer). The answer names a field at most, never a value."""
 
 
-def lead_op(op, allowed):
-    """(row 649) True when op is one of `allowed` with exactly its keys."""
+def lead_op(op, allowed, table=LEAD_OPS):
+    """(row 649) True when op is one of `allowed` with exactly its keys in `table`."""
     kind = op.get("op") if isinstance(op, dict) else None
-    return isinstance(kind, str) and kind in allowed and set(op) == LEAD_OPS[kind] | {"op"}
+    return isinstance(kind, str) and kind in allowed and set(op) == table[kind] | {"op"}
 
 
 def lead_value(field, v):
@@ -749,6 +761,359 @@ def lead_do(db, op, who):
             db.backup()
             db.read("PRAGMA wal_checkpoint(TRUNCATE)")
         return 200, {"rows": lead_rows(db)}
+    except LeadRefused as e:
+        return e.args
+
+
+# ---------- community groups ----------
+# Group names, links and notes come from the web and may be personal: kept in the database and its backups, never in a log, an
+# error or a card; `hub.py group list`, `group answers` and `group searches` print them, to the console of the session that ran it.
+
+# the only list of platforms: growing it is one line here (the page reads it from GET /api/groups)
+GROUP_PLATFORMS = (("facebook", "Facebook"), ("linkedin", "LinkedIn"))
+GROUP_STAGES = ("for-review", "joining", "attention", "waiting", "joined", "invalid")
+GROUP_TEXT = {"name": 200, "url": 2000, "members": 100}
+GROUP_NOTE_MAX, GROUPS_MAX, GROUP_NOTES_MAX = 4000, 2000, 200
+# the keys each operation takes besides "op"; the window route takes the eight it lists, the session route the nine it lists, from
+# the `community-manager` row alone
+GROUP_OPS = {"list": {"stage"}, "add": {"group"}, "move": {"id", "to"}, "note": {"id", "text"}, "delete": {"id"},
+             "ask": {"id", "ask"}, "reject": {"id", "ask"}, "submit": {"id", "ask", "answers"}, "answers": set(), "sent": {"id"},
+             "search": {"platform", "keywords", "every"}, "every": {"id", "every"}, "unsave": {"id"}, "searches": set(),
+             "done": {"run"}, "cannot": {"run"}}
+GROUP_WINDOW_OPS = ("add", "move", "note", "delete", "submit", "search", "every", "unsave")
+GROUP_SESSION_OPS = ("add", "list", "ask", "reject", "answers", "sent", "searches", "done", "cannot")
+GROUP_SEARCH_OPS = ("search", "every", "unsave", "searches", "done", "cannot")
+GROUP_EVERY = {"6h": 21600, "daily": 86400, "weekly": 604800}  # seconds between two runs of a saved search
+GROUP_KEYWORDS, GROUP_SAVED_MAX, GROUP_LATE = 300, 20, 1800  # a hand search with no answer is late after GROUP_LATE seconds
+GROUP_ASK = {"questions": 10, "q": 500, "why": 1000, "answer": 1000}  # entry questions of a group in Needs Attention
+GROUP_ROW = "community-manager"
+GROUP_NOISE = re.compile(r"utm_.*|fbclid|mibextid|ref", re.I)
+
+
+def group_key(url):
+    """The normalised link that makes two links one group, or None for a link that is not an http(s) link with a host. Known limit:
+    a group's number link and its custom-name link, or a share link and the /groups/ link, are two keys (telling needs the link opened)."""
+    if not isinstance(url, str) or not 1 <= len(url.strip()) <= GROUP_TEXT["url"]:
+        return None
+    t = url.strip()
+    if any(c <= " " or "\x7f" <= c <= "\x9f" or "\ud800" <= c <= "\udfff" for c in t):
+        return None
+    try:
+        p = urlsplit(t)
+        host, port = p.hostname, p.port
+    except ValueError:
+        return None
+    if p.scheme.lower() not in ("http", "https") or not host or "@" in p.netloc:
+        return None
+    host = host.lower()
+    for main, alias in (("facebook.com", ("fb.com",)), ("linkedin.com", ())):
+        if host == main or host in alias or host.endswith("." + main):
+            host = main
+            break
+    else:
+        host = re.sub(r"^(www\.|m\.)", "", host, count=1)
+    if port not in (None, 80, 443):
+        host += ":%d" % port
+    path = p.path.rstrip("/")
+    m = re.match(r"/groups/([^/]+)", path, re.I)
+    if m:
+        return (host + "/groups/" + m.group(1)).casefold()
+    if host == "facebook.com" and path.lower().startswith("/share/"):
+        return host + path
+    query = urlencode([(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if not GROUP_NOISE.fullmatch(k)])
+    return host + path + ("?" + query if query else "")
+
+
+def group_value(field, v):
+    """The value to store: the platform key, the link as typed (trimmed), or the trimmed name or members ("" when empty)."""
+    got = None
+    if field == "platform":
+        got = v if isinstance(v, str) and v in dict(GROUP_PLATFORMS) else None
+    elif field == "url":
+        got = v.strip() if group_key(v) else None
+    elif field in ("name", "members") and isinstance(v, str) and not any("\ud800" <= c <= "\udfff" for c in v):
+        t = v.strip()
+        got = t if not t or (clean_text(t, GROUP_TEXT[field]) and "\n" not in t and "\t" not in t) else None
+    if got is None:
+        raise LeadRefused(400, {"error": "bad_value", "field": field if field in ("platform", "url", "name", "members") else "unknown"})
+    return got
+
+
+def group_new(given):
+    """(the body to store, its link key); a key the object may not have (a stage, a by, an id) is a bad value."""
+    if not isinstance(given, dict):
+        raise LeadRefused(400, {"error": "bad_request"})
+    group = {"name": "", "members": ""}
+    group.update((k, group_value(k, v)) for k, v in given.items())
+    for k in ("platform", "url"):
+        if k not in group:
+            raise LeadRefused(400, {"error": "bad_value", "field": k})
+    return dict(group, stage="for-review", added=time.strftime("%Y-%m-%d")), group_key(group["url"])
+
+
+def group_rows(db):
+    """Every group with its notes, oldest first."""
+    got = db and db.read('SELECT g.id, g.body, n.at, n.who, n.text FROM "groups" g LEFT JOIN group_notes n ON n.grp = g.id '
+                         "ORDER BY g.rowid, n.rowid")
+    if got is None:
+        raise LeadRefused(503, {"error": "unavailable"})
+    rows = {}
+    for i, body, at, who, text in got:
+        row = rows.get(i)
+        if row is None:
+            body = json.loads(body)
+            ask = body.pop("ask", None)  # only a card in Needs Attention shows its questions, never `sent` or `at`
+            row = rows[i] = dict(body, id=i, notes=[])
+            if ask and body["stage"] == "attention":
+                row["ask"] = {k: ask[k] for k in ("id", "why", "rejected", "questions", "answers")}
+        if at:
+            row["notes"].append({"at": at, "who": who, "text": text})
+    return list(rows.values())
+
+
+def group_late(s, now):
+    """A hand search nobody answered for GROUP_LATE seconds."""
+    return s["hand"] and s["state"] in ("waiting", "taken") and now - s["asked"] >= GROUP_LATE
+
+
+def group_doc(db, now=None):
+    """The answer of GET /api/groups. `search` is the newest hand search: waiting or taken shows as running, or as late after
+    GROUP_LATE seconds; worked out at each read, never stored. A repeat is never shown there."""
+    now = time.time() if now is None else now
+    got = db and db.read("SELECT id, body FROM group_searches ORDER BY rowid")
+    if got is None:
+        raise LeadRefused(503, {"error": "unavailable"})
+    saved, search = [], None
+    for i, raw in got:
+        s = json.loads(raw)
+        if s["every"]:
+            saved.append({"id": i, "platform": s["platform"], "keywords": s["keywords"], "every": s["every"]})
+        if s["hand"]:
+            state = ("late" if group_late(s, now) else "running") if s["state"] in ("waiting", "taken") else s["state"]
+            search = {"state": state, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(s["asked"]))}
+    return {"rows": group_rows(db), "platforms": [list(p) for p in GROUP_PLATFORMS], "saved": saved, "search": search}
+
+
+def group_search_change(c, op, now):
+    """One transaction of a search operation (`c` is its connection); the list `searches` hands to the session."""
+    kind = op["op"]
+    rows = [(i, json.loads(b)) for i, b in c.execute("SELECT id, body FROM group_searches ORDER BY rowid").fetchall()]
+    put = lambda i, s: c.execute("UPDATE group_searches SET body = ? WHERE id = ?", (json.dumps(s), i))
+    bad = lambda field: LeadRefused(400, {"error": "bad_value", "field": field})
+    if kind == "search":
+        platform, every, words = op["platform"], op["every"], group_text(op["keywords"], GROUP_KEYWORDS)
+        if not (isinstance(platform, str) and platform in dict(GROUP_PLATFORMS)):
+            raise bad("platform")
+        if not words:
+            raise bad("keywords")
+        if not (isinstance(every, str) and (not every or every in GROUP_EVERY)):
+            raise bad("every")
+        if any(s["hand"] and s["state"] in ("waiting", "taken") and not group_late(s, now) for _, s in rows):
+            raise LeadRefused(409, {"error": "busy"})
+        for i, s in rows:  # the earlier one-off goes, a saved search stops being the hand search
+            if not s["every"]:
+                c.execute("DELETE FROM group_searches WHERE id = ?", (i,))
+            elif s["hand"]:
+                put(i, dict(s, hand=False))
+        norm = lambda t: " ".join(t.casefold().split())
+        saved = [(i, s) for i, s in rows if s["every"]]
+        same = next((i for i, s in saved if every and s["platform"] == platform and norm(s["keywords"]) == norm(words)), None)
+        if every and same is None and len(saved) >= GROUP_SAVED_MAX:
+            raise LeadRefused(409, {"error": "full"})
+        s = {"platform": platform, "keywords": words, "every": every, "next": now + GROUP_EVERY[every] if every else None,
+             "run": secrets.token_hex(8), "asked": now, "state": "waiting", "hand": True}
+        if same:
+            put(same, s)
+        else:
+            c.execute("INSERT INTO group_searches (id, body) VALUES (?, ?)", (secrets.token_hex(8), json.dumps(s)))
+    elif kind in ("every", "unsave"):
+        if not (isinstance(op["id"], str) and TID_RE.fullmatch(op["id"])):
+            raise bad("id")
+        hit = next(((i, s) for i, s in rows if i == op["id"] and s["every"]), None)
+        if kind == "every" and not (isinstance(op["every"], str) and op["every"] in GROUP_EVERY):
+            raise bad("every")
+        if not hit:
+            raise LeadRefused(404, {"error": "gone"})
+        i, s = hit
+        if kind == "every":
+            put(i, dict(s, every=op["every"], next=s["asked"] + GROUP_EVERY[op["every"]]))
+        elif s["hand"] and s["state"] in ("waiting", "taken") and not group_late(s, now):
+            put(i, dict(s, every="", next=None))  # still being searched: it ends as a one-off, so its run can be closed
+        else:
+            c.execute("DELETE FROM group_searches WHERE id = ?", (i,))
+    elif kind == "searches":
+        out = []
+        for i, s in rows:
+            if s["state"] == "waiting" and not group_late(s, now):
+                out.append({"run": s["run"], "platform": s["platform"], "keywords": s["keywords"]})
+                put(i, dict(s, state="taken"))
+        return out
+    else:  # done, cannot
+        if not (isinstance(op["run"], str) and TID_RE.fullmatch(op["run"])):
+            raise bad("run")
+        hit = next(((i, s) for i, s in rows if s["run"] == op["run"]), None)
+        if not hit or not group_late(hit[1], now) and hit[1]["state"] != "taken":
+            raise LeadRefused(404, {"error": "gone"})
+        if not group_late(hit[1], now):  # a late hand search stays late, so the page keeps its not-finished note
+            put(hit[0], dict(hit[1], state="done" if kind == "done" else "cannot"))
+    return []
+
+
+def group_text(v, limit, line=True):
+    """The text to store, or None: a string within `limit`, no hidden control or lone surrogate and, for a `line`, no line break."""
+    t = clean_text(v, limit) if isinstance(v, str) and not any("\ud800" <= c <= "\udfff" for c in v) else None
+    return t if t and not (line and ("\n" in t or "\t" in t)) else None
+
+
+def group_ask_new(given, old, rejected):
+    """The new `ask` of a group in Needs Attention: `why` and the entry questions as the session gave them (a rejection may leave
+    the questions out and keeps the old ones), the old answers kept wherever the same question comes back, `sent` cleared."""
+    bad = lambda field: LeadRefused(400, {"error": "bad_value", "field": field})
+    if not isinstance(given, dict) or not set(given) <= {"why", "questions"}:
+        raise LeadRefused(400, {"error": "bad_request"})
+    why = group_text(given.get("why"), GROUP_ASK["why"], False)
+    if not why:
+        raise bad("why")
+    old = old or {"questions": [], "answers": []}
+    if "questions" in given:
+        asked = given["questions"]
+        if not isinstance(asked, list) or len(asked) > GROUP_ASK["questions"] or not (asked or rejected):
+            raise bad("questions")
+        questions = []
+        for q in asked:
+            text = group_text(q.get("q"), GROUP_ASK["q"]) if isinstance(q, dict) and set(q) <= {"q", "optional"} else None
+            if not text or type(q.get("optional", False)) is not bool:
+                raise bad("questions")
+            questions.append({"q": text, "optional": q.get("optional", False)})
+    elif rejected:
+        questions = old["questions"]
+    else:
+        raise bad("questions")
+    kept = {}
+    for q, a in zip(old["questions"], old["answers"]):  # equal question texts pair in order
+        kept.setdefault(q["q"], []).append(a)
+    return {"id": secrets.token_hex(8), "why": why, "rejected": rejected, "questions": questions,
+            "answers": [kept[q["q"]].pop(0) if kept.get(q["q"]) else "" for q in questions], "sent": "", "at": 0}
+
+
+def group_do(db, op, by, who="Community Manager", now=None):
+    """(status, answer) of one operation whose keys the route has checked. `by` is "you" for the window and GROUP_ROW for a
+    session; it, the stage and every time come from the hub. `who` is the session's title, the author of its notes."""
+    try:
+        kind, window = op["op"], by == "you"
+        now = time.time() if now is None else now
+        if kind == "list":
+            stage = op["stage"]
+            if stage and stage not in GROUP_STAGES:
+                raise LeadRefused(400, {"error": "bad_value", "field": "stage"})
+            keep = ("id", "platform", "name", "url", "members", "stage")
+            return 200, {"rows": [{k: r[k] for k in keep} for r in group_rows(db) if not stage or r["stage"] == stage]}
+        if kind in GROUP_SEARCH_OPS:
+            listed = []
+            if not (db and db.write(lambda c: listed.extend(group_search_change(c, op, now)))):
+                raise LeadRefused(503, {"error": "not_saved"})
+            return (200, group_doc(db, now)) if window else (200, {"rows": listed} if kind == "searches" else {"run": op.get("run")})
+        new = gid = None
+        if kind == "add":
+            group, key = group_new(op["group"])
+            group["by"], new = by, secrets.token_hex(8)
+        elif "id" in GROUP_OPS[kind]:
+            gid = op["id"]
+            if not (isinstance(gid, str) and TID_RE.fullmatch(gid)):
+                raise LeadRefused(400, {"error": "bad_value", "field": "id"})
+        if kind == "move":
+            to = op["to"]
+            if not (isinstance(to, str) and to in GROUP_STAGES):
+                raise LeadRefused(400, {"error": "bad_value", "field": "to"})
+        elif kind == "note":
+            text = op["text"]
+            text = clean_text(text, GROUP_NOTE_MAX) if isinstance(text, str) else None
+            if not text or any("\ud800" <= c <= "\udfff" for c in text):
+                raise LeadRefused(400, {"error": "bad_value", "field": "text"})
+        elif kind == "submit":
+            ask_id, answers = op["ask"], op["answers"]
+            if not (isinstance(ask_id, str) and TID_RE.fullmatch(ask_id)):
+                raise LeadRefused(400, {"error": "bad_value", "field": "ask"})
+            if not isinstance(answers, list):
+                raise LeadRefused(400, {"error": "bad_value", "field": "answers"})
+        skipped, listed = [], []
+
+        def change(c):  # one transaction
+            if kind == "add":
+                if c.execute('SELECT 1 FROM "groups" WHERE url_key = ?', (key,)).fetchone():
+                    if window:
+                        raise LeadRefused(409, {"error": "duplicate"})
+                    return skipped.append("board")
+                if c.execute("SELECT 1 FROM group_gone WHERE url_key = ?", (key,)).fetchone():
+                    if not window:
+                        return skipped.append("deleted")
+                    c.execute("DELETE FROM group_gone WHERE url_key = ?", (key,))  # the owner's own hand may bring it back
+                if c.execute('SELECT count(*) FROM "groups"').fetchone()[0] >= GROUPS_MAX:
+                    raise LeadRefused(409, {"error": "full"})
+                c.execute('INSERT INTO "groups" (id, url_key, body) VALUES (?, ?, ?)', (new, key, json.dumps(group)))
+                return
+            if kind == "answers":  # only a card in Waiting for approval, so a card the owner moved out is not handed over
+                for i, raw in c.execute('SELECT id, body FROM "groups" ORDER BY rowid').fetchall():
+                    b = json.loads(raw)
+                    a = b.get("ask")
+                    if b["stage"] == "waiting" and a and a["sent"]:
+                        listed.append(dict({k: b[k] for k in ("platform", "name", "url")}, id=i, questions=a["questions"], answers=a["answers"]))
+                        if a["sent"] == "waiting":
+                            c.execute('UPDATE "groups" SET body = ? WHERE id = ?', (json.dumps(dict(b, ask=dict(a, sent="taken"))), i))
+                return
+            got = c.execute('SELECT url_key, body FROM "groups" WHERE id = ?', (gid,)).fetchone()
+            if not got:
+                raise LeadRefused(404, {"error": "gone"})
+            body = json.loads(got[1])
+            ask = body.get("ask")
+            save = lambda **more: c.execute('UPDATE "groups" SET body = ? WHERE id = ?', (json.dumps(dict(body, **more)), gid))
+            if kind == "delete":
+                c.execute("INSERT OR REPLACE INTO group_gone (url_key, at) VALUES (?, ?)", (got[0], utc()))
+                c.execute("DELETE FROM group_notes WHERE grp = ?", (gid,))
+                c.execute('DELETE FROM "groups" WHERE id = ?', (gid,))
+            elif kind == "note":
+                if c.execute("SELECT count(*) FROM group_notes WHERE grp = ?", (gid,)).fetchone()[0] >= GROUP_NOTES_MAX:
+                    raise LeadRefused(409, {"error": "full"})
+                c.execute("INSERT INTO group_notes (grp, at, who, text) VALUES (?, ?, ?, ?)", (gid, utc(), "You", text))
+            elif kind == "move":  # Needs Attention is entered and left by the Community Manager and by Submit alone; `sent` stays
+                if "attention" in (body["stage"], to):
+                    raise LeadRefused(409, {"error": "attention"})
+                save(stage=to)
+            elif kind in ("ask", "reject"):
+                if body["stage"] not in (("joining", "attention") if kind == "ask" else ("joining", "waiting")):
+                    raise LeadRefused(409, {"error": "stage"})
+                new_ask = group_ask_new(op["ask"], ask, kind == "reject")
+                save(stage="attention", ask=new_ask)
+                c.execute("INSERT INTO group_notes (grp, at, who, text) VALUES (?, ?, ?, ?)", (gid, utc(), who, new_ask["why"]))  # outside the note limit
+            elif kind == "submit":
+                if body["stage"] != "attention" or not ask or ask["id"] != ask_id:
+                    raise LeadRefused(409, {"error": "changed"})
+                if len(answers) != len(ask["questions"]):
+                    raise LeadRefused(400, {"error": "bad_value", "field": "answers"})
+                given = []
+                for q, t in zip(ask["questions"], answers):
+                    t = (group_text(t, GROUP_ASK["answer"], False) if t.strip() else "") if isinstance(t, str) else None
+                    if t is None or not (t or q["optional"]):
+                        raise LeadRefused(400, {"error": "bad_value", "field": "answers"})
+                    given.append(t)
+                save(stage="waiting", ask=dict(ask, answers=given, sent="waiting", at=now))
+                said = "\n\n".join("%s\n%s" % (q["q"], t or "-") for q, t in zip(ask["questions"], given)) or "Submitted with no questions."
+                c.execute("INSERT INTO group_notes (grp, at, who, text) VALUES (?, ?, ?, ?)", (gid, utc(), "You", said))  # may pass the note limits
+            else:  # sent: the answers are with the group
+                if not ask:
+                    raise LeadRefused(404, {"error": "gone"})
+                save(ask=dict(ask, sent=""))
+
+        if not (db and db.write(change)):
+            raise LeadRefused(503, {"error": "not_saved"})
+        if kind == "delete":  # for good: the backup and the write-ahead file still hold it until these
+            db.backup()
+            db.read("PRAGMA wal_checkpoint(TRUNCATE)")
+        if not window:
+            if kind == "answers":
+                return 200, {"rows": listed}
+            return 200, {"skipped": skipped[0]} if skipped else {"id": new or gid}
+        return 200, group_doc(db, now)
     except LeadRefused as e:
         return e.args
 
@@ -1077,13 +1442,32 @@ def replace_file(path, data, tmp, like=None, still=None):
 
 
 class TaskStore:
+    """The hub task list. With a database (`attach`, P266) it is the `docs` row `tasks`, imported once from <h>.tasks.json; a row the hub
+    would not write is refused with 503 `tasks_unreadable` and left as it is. Without one it is that file, as before."""
+
     def __init__(self, folder, h):
         self.folder, self.h = folder, h
         self.path = os.path.join(folder, h + ".tasks.json")
-        self.lock, self.tasks = threading.Lock(), None
+        self.lock, self.tasks, self.db, self.indb = threading.Lock(), None, None, False
+
+    def attach(self, db):
+        """(P266) The database is the store from here, and the old file is imported at once (None: nothing changes)."""
+        if db:
+            with self.lock:
+                self.db = db
+                self._load()
 
     def _load(self):  # lock held; False = unreadable (nothing is written then)
         if self.tasks is not None:
+            return True
+        if self.db and not self.indb:
+            self.indb = doc_start(self.db, "tasks", self.path, MAXFILE, parse_tasks)[0]
+        if self.indb:
+            got = doc_read(self.db, "tasks")
+            ts = None if got is None else parse_tasks(got[0]) if got else []
+            if ts is None:  # unreadable, or a body the hub would not write: refused, and the row stays as it is
+                return False
+            self.tasks = ts
             return True
         try:
             with open(self.path, "rb") as f:
@@ -1106,6 +1490,8 @@ class TaskStore:
 
     def _save(self, tasks):
         data = json.dumps({"v": 1, "tasks": tasks}, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+        if self.indb:
+            return self.db.write(lambda c: doc_put(c, "tasks", data))
         tmp = "%s.%s.tmp" % (self.path, secrets.token_hex(4))
         try:
             os.makedirs(self.folder, mode=0o700, exist_ok=True)
@@ -1499,34 +1885,68 @@ def working_marks(project, agents):
 DONE_KEEP, DAY_RE = 5000, re.compile(r"\d{4}-\d\d-\d\d")
 
 
+def parse_done(raw):
+    """(P266) {card number: day} of a done document ({"v":1,"done":{...}}), or None when it is not exactly what the hub writes."""
+    try:
+        got = json.loads(raw.decode("utf-8")) if len(raw) <= MAXFILE else None
+    except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
+        return None
+    ok = (isinstance(got, dict) and got.get("v") == 1 and isinstance(got.get("done"), dict)
+          and all(isinstance(k, str) and isinstance(v, str) and DAY_RE.fullmatch(v) for k, v in got["done"].items()))
+    return got["done"] if ok else None
+
+
 class DoneDates:
-    """{card number: the UTC day (YYYY-MM-DD) the hub first saw the card in Done}, kept in the state folder
-    (<sha16>-done.json, {"v":1,"done":{...}}); path None = memory only. A card that leaves Done and returns keeps its
-    first day; cards gone from the board stay (the oldest drop past DONE_KEEP). Never raises: a file that cannot be
-    read, or is too big or of another shape, is left alone and the dates stay in memory; a failed write is tried again
-    at the next change."""
+    """{card number: the UTC day (YYYY-MM-DD) the hub first saw the card in Done}, kept in the database's `docs` row `done`
+    once `attach` gave it one (P266), else in the state folder (<sha16>-done.json, {"v":1,"done":{...}}); path None = memory only.
+    A card that leaves Done and returns keeps its first day; cards gone from the board stay (the oldest drop past DONE_KEEP). Never
+    raises: a row or file that cannot be read, or is too big or of another shape, is left alone and the dates stay in memory; a
+    failed write is tried again at the next change."""
 
     def __init__(self, path=None, today=lambda: utc("%Y-%m-%d")):
         self.path, self.today, self.lock = path, today, threading.Lock()
-        self.dates, self.loaded, self.locked, self.dirty = {}, False, False, False
+        self.dates, self.loaded, self.locked, self.dirty, self.db, self.indb = {}, False, False, False, None, False
+
+    def attach(self, db):
+        """(P266) The database is the store from here; the old file is imported at once (None: nothing changes)."""
+        if db and self.path:
+            with self.lock:
+                self.db = db
+                if not self.loaded:
+                    self._load()
+
+    def _load_db(self):  # lock held. (P266) True: the database is the store of this run
+        if not doc_start(self.db, "done", self.path, MAXFILE, parse_done)[0]:
+            return False
+        got = doc_read(self.db, "done")
+        if got is None:
+            return False
+        self.indb = True
+        if got:
+            dates = parse_done(got[0])
+            if dates is None:
+                self.locked = True  # not what the hub writes: left alone, the dates stay in memory
+            else:
+                self.dates = dates
+        return True
 
     def _load(self):  # lock held
         self.loaded = True
         if not self.path:
             return
+        if self.db and self._load_db():
+            return
         try:
             with open(self.path, "rb") as f:
                 raw = f.read(MAXFILE + 1)
-            got = json.loads(raw.decode("utf-8")) if len(raw) <= MAXFILE else None
-            ok = (isinstance(got, dict) and got.get("v") == 1 and isinstance(got.get("done"), dict)
-                  and all(isinstance(k, str) and isinstance(v, str) and DAY_RE.fullmatch(v) for k, v in got["done"].items()))
-            if ok:
-                self.dates = got["done"]
-            else:
+            dates = parse_done(raw)
+            if dates is None:
                 self.locked = True
+            else:
+                self.dates = dates
         except FileNotFoundError:
             pass
-        except (OSError, ValueError, RecursionError):
+        except OSError:
             self.locked = True
 
     def stamp(self, rows):
@@ -1542,7 +1962,8 @@ class DoneDates:
                     del self.dates[next(iter(self.dates))]
                 if self.dirty and self.path and not self.locked:
                     data = json.dumps({"v": 1, "done": self.dates}).encode("utf-8")
-                    if replace_file(self.path, data, "%s.%s.tmp" % (self.path, secrets.token_hex(4))):
+                    if (self.db.write(lambda c: doc_put(c, "done", data)) if self.indb
+                            else replace_file(self.path, data, "%s.%s.tmp" % (self.path, secrets.token_hex(4)))):
                         self.dirty = False
                 return {r["n"]: self.dates[r["n"]] for r in rows if r.get("col") == "done" and r["n"] in self.dates}
         except Exception:
@@ -2314,17 +2735,61 @@ def parse_history(raw):
         return None
 
 
+HIST_INSERT = "INSERT OR REPLACE INTO history (id, row, seq, body) VALUES (?, ?, ?, ?)"
+
+
+def hist_doc(rows):
+    """The history of {row: [entry]} as one document: what the file holds and what parse_history reads (P266)."""
+    return json.dumps({"v": 1, "rows": rows}, ensure_ascii=False).encode("utf-8")
+
+
+def hist_records(rows):
+    return [(e["id"], row, n, json.dumps(e, ensure_ascii=False)) for row, conv in rows.items() for n, e in enumerate(conv)]  # (P266)
+
+
+def hist_rows(got):
+    """(P266) ({row: [entry]}, its document) of the database's (row, body) records, or None when parse_history refuses it,
+    so an edited database is refused as an edited file is."""
+    try:
+        rows = {}
+        for row, body in got:
+            rows.setdefault(row, []).append(json.loads(body))
+        raw = hist_doc(rows)
+    except (TypeError, ValueError, RecursionError, UnicodeError):
+        return None
+    saved = parse_history(raw)
+    return None if saved is None else (saved, raw)
+
+
+def parse_devdoc(raw):
+    """(P266) The document of the remembered browsers ({"devices": {...}, "gen": ...}), or None when it is not JSON with a `devices`
+    object. Its entries are checked one by one by Devices."""
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
+        return None
+    return d if isinstance(d, dict) and isinstance(d.get("devices"), dict) else None
+
+
 class Devices:
     """Remembered browsers (P241): id -> {secret (hex), made, last (epoch seconds), fresh}, and gen, the password generation they
-    were last checked against (row 650), in a 0600 file that a hub start or
+    were last checked against (row 650), in the database's `docs` row `devices` (P266; given as `db`, with the old 0600 file imported
+    once and then deleted), or without a database in that file, which a hub start or
     stop leaves alone. (row 650) Any number of them; one idle DEVICE_IDLE seconds is gone: never honoured or listed again, and
-    left out of the next write. Nothing here logs or prints, and check() answers the same None for unknown, lapsed and wrongly signed."""
+    left out of the next write. Nothing here logs or prints, and check() answers the same None for unknown, lapsed and wrongly signed.
+    A database that was restored from its backup or built new after damage holds no remembered browser: each is linked again and a
+    fresh backup follows (Security M1, P266); so does a backup after a browser is removed or all are."""
 
-    def __init__(self, path, clock=time.time):
+    def __init__(self, path, clock=time.time, db=None):
         self.path, self.clock, self.lock, self.saved, self.dirty = path, clock, threading.Lock(), 0, False
+        self.db = db or None
+        doc = self._from_db() if self.db else None
+        if doc is None:
+            self.db = None  # the old file is the store of this run
         try:
-            with open(path, encoding="utf-8") as f:
-                doc = json.load(f)
+            if doc is None:
+                with open(path, encoding="utf-8") as f:
+                    doc = json.load(f)
             raw = doc["devices"]
         except Exception:  # a file that cannot be read or parsed (deep nesting too) counts as empty and stays on disk until the next save (P244)
             doc, raw = {}, {}
@@ -2344,6 +2809,30 @@ class Devices:
         if len(self.devs) != len(raw):
             self._save()
 
+    def _from_db(self):  # (P266) the stored document ({} when none), the old file imported once; None: the old file is the store of this run
+        db, (folder, base) = self.db, os.path.split(self.path)
+        names = os.listdir(folder)
+        for n in names:  # a write cut off half way leaves browser secrets behind
+            if n.startswith(base + ".") and n.endswith(".tmp"):
+                remove_copy(os.path.join(folder, n))
+        if db.restored:  # Security M1: nothing a backup holds is trusted; the old file is not read either (a new file counts it as imported)
+            def drop(c):
+                c.execute("DELETE FROM docs WHERE name = ?", ("devices",))
+                c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("imported.devices", utc()))
+            if db.write(drop):
+                for n in names:
+                    if n == base or n.startswith(base + ".imported-"):
+                        remove_copy(os.path.join(folder, n))
+                if db.restored_done():  # the hold of the restore was applied by the chat store's restore()
+                    db.backup()  # the backup taken at the open still holds the old browsers
+            return {}
+        if not doc_start(db, "devices", self.path, MAXFILE, parse_devdoc, purge=True)[0]:
+            return None
+        got = doc_read(db, "devices")
+        if got is None:
+            return None
+        return (parse_devdoc(got[0]) or {}) if got else {}
+
     def _known(self, dev):  # lock held: the browser's entry, unless it has been idle too long (row 650)
         d = self.devs.get(dev)
         return d if d and self.clock() - d["last"] <= DEVICE_IDLE else None
@@ -2351,7 +2840,12 @@ class Devices:
     def _save(self):  # lock held (P241)
         self.devs = {i: d for i, d in self.devs.items() if self._known(i)}
         try:
-            write_state(self.path, {"devices": self.devs, "gen": self.gen})
+            if self.db:  # (P266)
+                body = json.dumps({"devices": self.devs, "gen": self.gen}).encode("utf-8")
+                if not self.db.write(lambda c: doc_put(c, "devices", body)):
+                    return False
+            else:
+                write_state(self.path, {"devices": self.devs, "gen": self.gen})
         except OSError:
             return False
         self.saved, self.dirty = self.clock(), False
@@ -2418,6 +2912,7 @@ class Devices:
         with self.lock:
             self.devs, self.gen = {i: d for i, d in self.devs.items() if i == keep}, gen
             self._save()
+            self._scrub()
 
     def fresh(self, dev):
         with self.lock:
@@ -2429,7 +2924,12 @@ class Devices:
             gone = self.devs.pop(dev, None) is not None
             if gone:
                 self._save()
+                self._scrub()
             return gone
+
+    def _scrub(self):  # lock held. (P266) Security M1: a removed browser's secret does not stay in the backup
+        if self.db:
+            self.db.backup()
 
     def rows(self):
         """[{device, made, last (a date)}] of the browsers that have not lapsed: no secret (P241)."""
@@ -2451,7 +2951,14 @@ DB_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS lead_notes (lead TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE, at TEXT NOT NULL, "
     "who TEXT NOT NULL, text TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS lead_notes_lead ON lead_notes (lead)",
-    "PRAGMA user_version = 2")
+    # version 3: the community groups, their notes, the links of deleted ones and the saved searches (empty until searches exist)
+    'CREATE TABLE IF NOT EXISTS "groups" (id TEXT PRIMARY KEY, url_key TEXT NOT NULL UNIQUE, body TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS group_notes (grp TEXT NOT NULL REFERENCES "groups"(id) ON DELETE CASCADE, at TEXT NOT NULL, '
+    "who TEXT NOT NULL, text TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS group_notes_grp ON group_notes (grp)",
+    "CREATE TABLE IF NOT EXISTS group_gone (url_key TEXT PRIMARY KEY, at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS group_searches (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
+    "PRAGMA user_version = 3")
 DB_STORES = ("history", "waiting", "devices", "done", "tasks")  # (P266) each has a meta row `imported.<store>` once its old file is dealt with
 DB_BACKUP_DAY = 86400
 
@@ -2477,14 +2984,18 @@ def no_odd_file(path):
 
 
 class Db:
-    """(P266) Claudia's one SQLite file in the state folder (row 617). P1 opens, checks and backs it up: only `meta` rows
-    (`backup.at` at every backup, `imported.<store>` in a file built new while `restored`, pictures) and the sales leads
-    (row 649) are written so far, no chat data yet.
+    """(P266) Claudia's one SQLite file in the state folder (row 617). It is opened, checked and backed up here; it holds `meta`
+    rows (`backup.at` at every backup, `imported.<store>` once the old file of a store was dealt with (all of them in a file built new
+    while `restored`), `sum.<store>` the sha256 of the bytes a store's old file held when it was imported (P3), pictures), the sales
+    leads (row 649), the chat history, one `history` row per message (P2), and the `docs` rows of the small stores (P3).
     One connection and one lock per hub run; every statement is parameterised. After the open no sqlite3 error escapes `write`,
     `read` or `backup`; `write` re-raises what `fn` itself raises (after the rollback) and `read` raises OverflowError for an
     integer argument above 64 bits. No log line carries a path, a statement or a value: only `db <step> failed: <ExceptionType>`, or at the open
-    (`db open failed: <word>`) one of the words `link`, `special` or `project` in place of the type.
-    A db of None must never become an empty chat plus wipe() once the JSON files are deleted (P266, for P2).
+    (`db open failed: <word>`) one of the words `link`, `special` or `project` in place of the type; the history adds
+    `db history check failed: kept` for an old file that stays and `db checkpoint failed: busy` after a clear (P266).
+    A db of None does not become an empty chat plus wipe() over an imported history: where the database or its backup is
+    there, that start keeps every attachment copy, and with no history file it saves no history (`ChatStore._open_history`,
+    P266).
     `restored` is True when the file came from its backup or was built new in place of a damaged file or of a backup that could not be
     used (P266): the remembered browsers are then dropped (Security M1, P4).
     A restore carries the meta row `restored.pending` from the moment its file lands: it is written into the 0600 tmp copy before `os.replace`
@@ -2639,7 +3150,7 @@ class Db:
             raise sqlite3.DatabaseError("new file failed its check")
 
     def _schema(self):
-        if self.conn.execute("PRAGMA user_version").fetchone()[0] < 2:  # (row 649) every statement is IF NOT EXISTS: an older file keeps its rows
+        if self.conn.execute("PRAGMA user_version").fetchone()[0] < 3:  # (row 649) every statement is IF NOT EXISTS: an older file keeps its rows
             self._tx(lambda c: [c.execute(s) for s in DB_SCHEMA])
 
     def _tx(self, fn):  # (P266) one transaction; raises what fn or SQLite raises, after the rollback
@@ -2715,6 +3226,23 @@ class Db:
         self.write(lambda c: c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("backup.at", now)))
         return True
 
+    def backed_up(self, sql, args=()):
+        """(P266) A backup taken now and read back from its own file: the first column of `sql` (parameterised by `args`) as a set,
+        or None when no backup was taken, or it cannot be read or does not pass integrity_check."""
+        if not self.backup():
+            return None
+        try:
+            c = sqlite3.connect(pathlib.Path(os.path.abspath(self.bak)).as_uri() + "?mode=ro&immutable=1", uri=True)
+            try:
+                if c.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    return None
+                return {r[0] for r in c.execute(sql, args)}
+            finally:
+                c.close()
+        except (OSError, sqlite3.Error, ValueError) as e:
+            self._log("check failed: " + type(e).__name__)  # (P266)
+            return None
+
     def daily(self):  # (P266) the minute work calls this: a backup when none was taken for a day
         r = self.read("SELECT v FROM meta WHERE k = ?", ("backup.at",))
         try:
@@ -2725,8 +3253,8 @@ class Db:
         return self.backup()
 
     def restored_done(self):
-        """(P266) Runs the DELETE of the `restored.pending` row: True when it committed. The hold step of a later piece (P4) calls it after
-        it applied the hold; nothing calls it yet. `restored` is then False on this object too, and at the next open once the row is
+        """(P266) Runs the DELETE of the `restored.pending` row: True when it committed. The hold step (`Devices`, P4) calls it after
+        it dropped the remembered browsers, which comes after the chat store's restore() applied the hold. `restored` is then False on this object too, and at the next open once the row is
         gone; a trigger on the `meta` of a hand-made backup can keep the row, and that next open is restored again (P266)."""
         if self.write(lambda c: c.execute("DELETE FROM meta WHERE k = ?", ("restored.pending",))):
             self.restored = False
@@ -2747,6 +3275,7 @@ def open_db(chat, state_dir, project):
     """(P266) The hub's one database, set on the chat store; the hub that lost the lock or the port never calls this. A failure
     to open (disk, permission) logs `db open failed: <ExceptionType>` (or, for a
     link, a socket, FIFO or device, or a state folder inside the project, the word `link`, `special` or `project`) and leaves chat.db None: the JSON files go on as before.
+    Once imported the history file is no longer at its name: what a start without the database then does is in ChatStore._open_history (P266).
     A file restored from its backup (or new after damage) may lack the last day's messages, so this start keeps the attachment copies."""
     def log(why):
         try:
@@ -2766,6 +3295,84 @@ def open_db(chat, state_dir, project):
         return
     if chat.db.restored:
         chat.hist_note, chat.hist_hold = "aside", True
+    try:
+        chat.group_tick(True)  # once at the start: a saved search that came due while the hub was down runs once
+    except Exception:
+        log("group tick failed")
+
+
+def doc_put(c, name, body):  # (P266) one `docs` row, inside a transaction
+    c.execute("INSERT OR REPLACE INTO docs (name, body, at) VALUES (?, ?, ?)", (name, body, utc()))
+
+
+def doc_read(db, name):
+    """(P266) [] when the `docs` row is not there, [its bytes] when it is, None when the database could not be read."""
+    got = db.read("SELECT body FROM docs WHERE name = ?", (name,))
+    return None if got is None else [bytes(b) for (b,) in got]
+
+
+def doc_start(db, name, path, limit, parse, plain=None, purge=False):
+    """(P266) One small store's old file at a hub start, against its `docs` row (row 617 P3, P4). Returns (ok, bad, kept).
+    ok False: the old file stays the store of this run (the database could not be read or written, or the file could not be moved).
+    bad: the file was not what the hub writes (`parse` gave None, or it is over `limit` bytes) and was set aside as `.bad-<UTC>-<hex4>`.
+    kept: a copy of the old file stays on disk that the database may not hold, so the attachment copies it names must stay.
+    Once per store (`meta` row `imported.<name>`, written in the same transaction as the row and the sha256 of the file's bytes under
+    `sum.<name>`) the file is read and imported; a file missing or set aside counts as imported with no row. A file still at its name
+    is then renamed `<name>.imported-<UTC>-<hex4>` and never read into the database again, unless `plain(parsed)` says it only
+    holds what the export keeps (the waiting file's notices). Every `.imported-*` copy is deleted only when a backup taken now, read
+    back and integrity-checked, holds the digest of its bytes (Security M2); a copy the digest does not name (an older hub wrote it)
+    stays, is logged as `<name> check failed: kept` and sets `kept`, unless `purge` (the remembered browsers' file, Security L1): once a
+    sound backup was read, a copy it does not name is removed too, since a browser only has to be linked again."""
+    done = db.read("SELECT 1 FROM meta WHERE k = ?", ("imported." + name,))
+    if done is None:
+        return False, False, False
+    done = bool(done)
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(limit + 1)
+    except FileNotFoundError:
+        raw = None
+    except OSError:  # unreadable just now: left as it is
+        return done, False, True
+    parsed = None if raw is None or len(raw) > limit else parse(raw)
+    bad = raw is not None and parsed is None
+    stamp = "%s-%s" % (utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(2))
+    if bad:
+        try:
+            os.replace(path, "%s.bad-%s" % (path, stamp))
+            os.utime("%s.bad-%s" % (path, stamp))  # its age counts from now
+        except OSError:
+            return False, True, True
+        raw = None
+    if not done:
+        def put(c):
+            if raw is not None:
+                doc_put(c, name, raw)
+                c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("sum." + name, hashlib.sha256(raw).hexdigest()))
+            c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("imported." + name, utc()))
+        if not db.write(put):  # rolled back: the file is untouched and the next start tries again
+            return False, bad, False
+    if raw is not None and not (plain and plain(parsed)):
+        try:
+            os.replace(path, "%s.imported-%s" % (path, stamp))
+        except OSError:
+            return False, bad, True
+    folder, base = os.path.split(path)
+    olds = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(base + ".imported-")]
+    kept = False
+    held = db.backed_up("SELECT v FROM meta WHERE k = ?", ("sum." + name,)) if olds else None
+    for p in olds:
+        try:
+            with open(p, "rb") as f:
+                same = held is not None and hashlib.sha256(f.read(limit + 1)).hexdigest() in held
+            if same or purge and held is not None:
+                os.remove(p)
+                continue
+        except OSError:
+            pass
+        kept = True
+        db._log(name + " check failed: kept")  # (P266)
+    return True, bad, kept
 
 
 class ChatStore:
@@ -2781,6 +3388,8 @@ class ChatStore:
         self.pw_path, self.rekey = None, None
         self.pw_busy, self.pw_lock = threading.Lock(), threading.Lock()
         self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
+        self.group_task = None  # {"id", "at"} of the newest group work waiting for the Community Manager (a search, or submitted answers), or None
+        self.group_told = (None, -1e9, 0)  # memory only: id of the work last told to the Community Manager's own listener, when, how often
         # when a page last asked anything, when a window was last opened, automatic opens of this run and their file
         self.window_at, self.opened_at, self.auto_opens, self.opens_file = None, None, 0, None
         self.files, self.added = {}, collections.deque()  # file id -> one held or sent copy
@@ -2795,7 +3404,7 @@ class ChatStore:
         # delivery: message id -> (queued at, pairing, file paths, question it answers), row -> its one waiter,
         # row -> (session, message, handed out at) owed an answer; polling: waiter ids with a long-poll open
         self.meta, self.waiters, self.awaiting, self.polling = {}, {}, {}, set()
-        # memory only (P272): row -> notice, which only a save that runs _notices_gc writes to the waiting file; when notices were made (hourly cap); when a row's notice was last made or moved by a send;
+        # memory only (P272): row -> notice, which only a save that runs _notices_gc writes to the notices export (P266); when notices were made (hourly cap); when a row's notice was last made or moved by a send;
         # how often _notice has returned at the hourly cap; _notices_gc sets it back to 0 before its own _notice calls (P272)
         self.notices, self.notice_log, self.notice_at, self.dropped = {}, collections.deque(), {}, 0
         # the last Push button message until DevOps answers it; push_lock makes "one at a time" hold for two presses
@@ -2809,20 +3418,62 @@ class ChatStore:
         self.uhour = collections.deque()  # (row 624) unconfirmed sends and reactions, the last hour
         self.usent, self.uadded = collections.deque(), collections.deque()  # unconfirmed sends and uploads, the last minute
         self.ursent, self.urhour = collections.deque(), collections.deque()  # (row 624 F2) unconfirmed room sends, their own count
-        # the waiting file: set by restore() alone, so only the hub that holds the port reads or writes it
+        # the waiting queue: set by restore() alone, so only the hub that holds the port reads or writes it. keep: the waiting file's path (the
+        # queue's file, or with wdb the notices export, P266); wdb: the Db that holds the queue's `docs` row, None while the file is the store;
+        # noexport: the export file is not written (a link, or in the project); exported: the bytes of the export last written
         self.keep, self.kept, self.closed, self.restore_failed = None, None, False, False
+        self.wdb, self.noexport, self.exported = None, False, None
         # the history file: set by restore() alone. hist: row -> every message of it, oldest first, whole;
         # hpaths: kept message id -> its attachment copies; hist_note: None, "aside", "blocked", "full" or "write_failed"
         self.hist_path, self.hist_kept, self.hist, self.hpaths, self.hist_note, self.hist_hold = None, None, {}, {}, None, False
-        self.hist_at, self.hist_dirty = None, False  # when the file was last written (monotonic), and whether a write waits
+        self.hist_at, self.hist_dirty = None, False  # when the history was last written (monotonic), and whether a write waits
+        # (P266) hist_db: the Db the history is in, None while the file is the store; hist_size: the document's bytes as
+        # stored, never less than what the database's rows make
+        self.hist_db, self.hist_size = None, 0
+
+    def group_tick(self, due=False, now=None):
+        """Sets `group_task` from the database: the NEWEST of the searches waiting (not a late hand search; id its run) and of the
+        submitted answers of a card in Waiting for approval whose `sent` is "waiting" (id its ask id). Newest, because an unread repeat
+        would else hide every later hand search; `group searches` and `group answers` take all that wait anyway. With `due`
+        each saved search that has come due gets one new run, never a backlog (hub down for days: one run), and a `next` set
+        further off than one interval (the clock went back) is pulled in. Under the store's lock; the database comes after it."""
+        now = time.time() if now is None else now
+        with self.lock:
+            if not self.db:
+                self.group_task = None
+                return
+            found = []
+
+            def work(c):
+                for i, raw in c.execute("SELECT id, body FROM group_searches ORDER BY rowid").fetchall():
+                    s = json.loads(raw)
+                    if due and s["every"]:
+                        gap, new = GROUP_EVERY[s["every"]], s
+                        if s["next"] is None or s["next"] > now + gap:
+                            new = dict(s, next=now + gap)
+                        elif s["next"] <= now and not (s["hand"] and s["state"] in ("waiting", "taken") and not group_late(s, now)):
+                            new = dict(s, hand=False, state="waiting", asked=now, next=now + gap, run=secrets.token_hex(8))
+                        if new is not s:
+                            c.execute("UPDATE group_searches SET body = ? WHERE id = ?", (json.dumps(new), i))
+                            s = new
+                    if s["state"] == "waiting" and not group_late(s, now):
+                        found.append((s["asked"], s["run"]))
+                for (raw,) in c.execute('SELECT body FROM "groups" WHERE body LIKE ?', ('%"sent": "waiting"%',)).fetchall():
+                    b = json.loads(raw)
+                    if b["stage"] == "waiting" and b.get("ask") and b["ask"]["sent"] == "waiting":
+                        found.append((b["ask"]["at"], b["ask"]["id"]))
+
+            if self.db.write(work):
+                self.group_task = dict(zip(("at", "id"), max(found))) if found else None
 
     def restore(self, path, rows, hist=None):
         """At hub start: what was waiting comes back, then every attachment copy it does not name goes. No rows means the
         registry could not be read: nothing is dropped for its row."""
         with self.lock:
             folder = os.path.realpath(os.path.dirname(path))
-            if not (os.path.islink(path) or self.project and inside(folder, os.path.realpath(self.project))):
-                self._load(path, rows)
+            blocked = os.path.islink(path) or bool(self.project and inside(folder, os.path.realpath(self.project)))
+            if self.db or not blocked:  # (P266) the queue is in the database whatever the file's name stands behind
+                self._load(path, rows, blocked)
             if hist:
                 self._open_history(hist)
         self.wipe()
@@ -2839,20 +3490,49 @@ class ChatStore:
         if self.db:
             self.db.close()  # (P266) after the flushes
 
-    def _load(self, path, rows):  # lock held
-        for name in os.listdir(os.path.dirname(path)):  # a write cut off half way leaves message text behind
+    def _sweep_tmp(self, path):  # a write cut off half way leaves message text behind; never called for a blocked name
+        for name in os.listdir(os.path.dirname(path)):
             if name.startswith(os.path.basename(path) + ".") and name.endswith(".tmp"):
                 remove_copy(os.path.join(os.path.dirname(path), name))
-        try:
-            with open(path, "rb") as f:
-                raw = f.read(WAIT_FILE_MAX + 1)
-        except FileNotFoundError:
-            self.keep = path
-            return
-        except OSError:  # unreadable just now: left as it is for the next start, never written over
+
+    def _waiting_db(self, path, blocked):  # lock held. (P266) ("db", body or None): the queue is in the database; ("file", None): the old file is the store of this run; ("stop", None): unreadable, nothing is loaded or saved
+        if not blocked:
+            self._sweep_tmp(path)  # (row 617 T2) as with the file as the store
+            ok, bad, kept = doc_start(self.db, "waiting", path, WAIT_FILE_MAX, parse_waiting, lambda p: not p[0] and not p[1])
+            if bad:
+                self.restore_failed = True
+            self.hist_hold = self.hist_hold or bad or kept  # a copy that stays may name attachment copies
+            if not ok:
+                return "file", None
+        got = doc_read(self.db, "waiting")
+        if got is None:
             self.restore_failed = True
+            return "stop", None
+        self.wdb, self.keep, self.noexport = self.db, path, blocked
+        return "db", got[0] if got else None
+
+    def _load(self, path, rows, blocked=False):  # lock held
+        how, raw = "file", None
+        if self.db:
+            how, raw = self._waiting_db(path, blocked)
+            if how == "stop":
+                return
+        if how == "file":
+            if blocked:
+                return
+            self._sweep_tmp(path)
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read(WAIT_FILE_MAX + 1)
+            except FileNotFoundError:
+                self.keep = path
+                return
+            except OSError:  # unreadable just now: left as it is for the next start, never written over
+                self.restore_failed = True
+                return
+            self.keep = path
+        elif raw is None:
             return
-        self.keep = path
         saved = parse_waiting(raw)
         if saved is None:
             self.restore_failed = True
@@ -2884,11 +3564,22 @@ class ChatStore:
     def _open_history(self, path):  # lock held. Display only: nothing here makes a queue record, question, owed reply or window
         base = os.path.dirname(path)
         want = os.path.join(os.path.realpath(os.path.dirname(base)), os.path.basename(base))
+        db = path[:-len("-history.json")] + "-claudia.db" if path.endswith("-history.json") else None
+        database = bool(self.db or db and (os.path.lexists(db) or os.path.lexists(db + ".bak")))  # (P266)
         if (os.path.islink(path) or norm(os.path.realpath(base)) != norm(want)
                 or self.project and inside(os.path.realpath(base), os.path.realpath(self.project))):
             self.hist_note = "blocked"  # in the project or behind a link: nothing is written
+            self.hist_hold = self.hist_hold or database  # (P266) copies that only the database's rows name stay
             return
         history_leftovers(path, True)
+        if self.db:
+            if self._history_from_db(path):
+                return
+        elif database:  # (P266) no database this run: it must not become an empty chat plus wipe()
+            self.hist_hold = True  # copies that only the database's rows name stay
+            if not os.path.lexists(path):
+                self.hist_note = "blocked"  # the chat is in the database: nothing is read or written
+                return
         raw = None
         try:
             with open(path, "rb") as f:
@@ -2909,7 +3600,73 @@ class ChatStore:
                 self.hist_note, self.hist_hold = "blocked", True
                 return
             self.hist_note, self.hist_hold, saved, raw = "aside", True, {}, None
-        self.hist_path, self.hist_kept = path, raw
+        self._take_history(path, saved, raw)
+
+    def _history_from_db(self, path):  # lock held. (P266) False: the old file stays the store of this run; True otherwise
+        done = self.db.read("SELECT 1 FROM meta WHERE k = ?", ("imported.history",))
+        if done == [] and not self._import_history(path):
+            return False
+        if done is not None and os.path.lexists(path):  # imported: a file at the old name is never read into the database again
+            try:
+                os.replace(path, "%s.imported-%s-%s" % (path, utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(2)))
+            except OSError:
+                pass  # the next start tries again
+        got = None if done is None else self.db.read("SELECT row, body FROM history ORDER BY row, seq")
+        kept = None if got is None else hist_rows(got)
+        if kept is None:  # unreadable, or not what the hub writes: the rows stay as they are and nothing is written
+            self.hist_note, self.hist_hold = "blocked", True
+            return True
+        self.hist_db = self.db
+        self._check_old_history(path)
+        self._take_history(path, *kept)
+        return True
+
+    def _import_history(self, path):  # lock held. (P266) True: the old file's messages are committed, or it had none to give
+        try:
+            with open(path, "rb") as f:
+                raw = f.read(HIST_FILE_MAX + 1)
+        except FileNotFoundError:
+            raw = None
+        except OSError:
+            return False
+        saved = {} if raw is None else parse_history(raw)
+        if saved is None:  # not what the hub writes: set aside under its own name, and the store counts as imported
+            bad = "%s.bad-%s-%s" % (path, utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(2))
+            try:
+                os.replace(path, bad)
+                os.utime(bad)  # its age counts from now
+            except OSError:
+                return False
+            self.hist_note, self.hist_hold, saved = "aside", True, {}
+        try:
+            if len(hist_doc(saved)) > HIST_FILE_MAX:  # it would be refused when read back
+                return False
+            recs, mark = hist_records(saved), ("imported.history", utc())
+            return self.db.write(lambda c: (c.executemany(HIST_INSERT, recs),
+                                            c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", mark)))
+        except Exception:  # rolled back: the file is untouched and the next start tries again
+            return False
+
+    def _check_old_history(self, path):  # lock held. (P266) An old copy goes only once a backup taken now holds every message of it
+        folder, base = os.path.split(path)
+        olds = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(base + ".imported-")]
+        if not olds:
+            return
+        held = self.db.backed_up("SELECT id FROM history")
+        for p in olds:
+            try:
+                with open(p, "rb") as f:
+                    saved = parse_history(f.read(HIST_FILE_MAX + 1))
+                if held is not None and saved is not None and {e["id"] for c in saved.values() for e in c} <= held:
+                    os.remove(p)
+                    continue
+            except OSError:
+                pass
+            self.hist_hold = True  # a copy that stays may name attachments
+            self.db._log("history check failed: kept")
+
+    def _take_history(self, path, saved, raw):  # lock held. saved goes into the chats; raw is what is stored
+        self.hist_path, self.hist_kept, self.hist_size = path, raw, len(raw or b"")
         asked = {q["q"] for q in self.questions}  # a question restored as open is shown again, once, by _show
         for row, entries in saved.items():
             live = {m["id"]: m for m in self.convs.get(row, [])}
@@ -2947,10 +3704,51 @@ class ChatStore:
     def _paths(self, mid):  # lock held
         return self.meta[mid][2] if mid in self.meta else self.hpaths.get(mid, [])
 
-    def _keep(self, row, m):  # lock held. The message joins the whole conversation, and the file is written again
+    def _keep(self, row, m):  # lock held. The message joins the whole conversation, and what is stored is brought up to date
         if self.hist_path:
             self.hist.setdefault(row, []).append(m)
+            if self.hist_db and not self.closed:
+                self._hinsert(row, m)
             self._hsave()
+
+    def _hentry(self, m):  # lock held. One message as it is stored
+        return dict({"id": m["id"], "from": m["from"], "text": m["text"], "at": m["at"],
+                     "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], self._paths(m["id"]))
+                               if os.path.isfile(p)]},
+                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed") if m.get(k)})
+
+    def _hinsert(self, row, m):  # lock held. (P266) A new message's own row, at once. Never raises
+        if "via" in m:
+            return
+        try:
+            body = json.dumps(self._hentry(m), ensure_ascii=False)
+            more = len(body.encode("utf-8")) + len(json.dumps(row, ensure_ascii=False).encode("utf-8")) + 8  # at least what the document grows
+            if self.hist_size + more > HIST_FILE_MAX:
+                return  # never more than can be read back: _hsave works out whether it is full
+            ok = self.hist_db.write(lambda c: c.execute(
+                "INSERT OR REPLACE INTO history (id, row, seq, body) VALUES (?, ?, (SELECT COALESCE(MAX(seq), -1) + 1 FROM history WHERE row = ?), ?)",
+                (m["id"], row, row, body)))
+        except Exception:
+            ok = False
+        if ok:
+            self.hist_size += more
+            self.hist_kept = None  # the rows are no longer what was last written whole
+        else:
+            self.hist_note, self.hist_dirty = "write_failed", True
+
+    def _hwrite(self, rows):  # lock held. (P266) Every history row anew in one transaction; False: the rows are as they were
+        recs = hist_records(rows)
+        return self.hist_db.write(lambda c: (c.execute("DELETE FROM history"), c.executemany(HIST_INSERT, recs)))
+
+    def _hscrub(self):  # lock held, after a clear. (P266) Empties the write-ahead file, takes a new backup and drops the `.bad-*` copies; a failure is logged and the clear stands
+        got = self.hist_db.read("PRAGMA wal_checkpoint(TRUNCATE)")
+        if got and got[0][0]:
+            self.hist_db._log("checkpoint failed: busy")
+        self.hist_db.backup()  # one that fails is logged, and the older backup stays
+        folder, base = os.path.split(self.hist_db.path)
+        for n in os.listdir(folder):
+            if n.startswith(base + ".bad-"):
+                remove_copy(os.path.join(folder, n))
 
     def _hflush(self, force=False):  # lock held. Writes what the throttle held back, once the gap has passed (or at close)
         if self.hist_dirty and (force or time.monotonic() - self.hist_at >= HSAVE_GAP):
@@ -2959,18 +3757,14 @@ class ChatStore:
     def _hsave(self, now=False):  # lock held. Never raises and never blocks or repeats a delivery
         if not self.hist_path or self.closed:
             return
-        # shortcut: the whole file is still rewritten, but at most once per HSAVE_GAP; a crash loses up to that long; upgrade to an append-only log if it grows slow
+        # shortcut: every row (without a database: the whole file) is still rewritten, at most once per HSAVE_GAP; a crash loses up
+        # to that long of changes (a new message's row is inserted at once, P266); upgrade to per-row updates if it grows slow
         if not now and self.hist_at is not None and time.monotonic() - self.hist_at < HSAVE_GAP:
             self.hist_dirty = True
             return
         self.hist_at, self.hist_dirty = time.monotonic(), False
         try:
-            rows = {}
-            for row, conv in self.hist.items():
-                rows[row] = [dict({"id": m["id"], "from": m["from"], "text": m["text"], "at": m["at"],
-                                   "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], self._paths(m["id"]))
-                                             if os.path.isfile(p)]},
-                                  **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed") if m.get(k)}) for m in conv if "via" not in m]
+            rows = {row: [self._hentry(m) for m in conv if "via" not in m] for row, conv in self.hist.items()}
             # (row 624 F3) past its share the oldest unconfirmed ones stay out of the file, so they never fill it for the owner
             left, out = UNCONF_HIST_MAX, set()
             for e in reversed(sorted((e for c in rows.values() for e in c if "unconfirmed" in e), key=lambda e: e["at"])):
@@ -2979,18 +3773,22 @@ class ChatStore:
                     out.add(id(e))
             if out:  # (row 624 F6) rebuilt once, not once per dropped entry
                 rows = {r: [x for x in c if id(x) not in out] for r, c in rows.items()}
-            data = json.dumps({"v": 1, "rows": rows}, ensure_ascii=False).encode("utf-8")
+            data = hist_doc(rows)
             if len(data) > HIST_FILE_MAX:
                 self.hist_note = "full"  # nothing old is dropped: the page asks for a cleanup
             elif data != self.hist_kept:
-                if replace_file(self.hist_path, data, "%s.%s.tmp" % (self.hist_path, secrets.token_hex(4))) is not True:
+                if self.hist_db:
+                    if not self._hwrite(rows):
+                        self.hist_note, self.hist_dirty = "write_failed", True  # (P266) tried again
+                        return
+                elif replace_file(self.hist_path, data, "%s.%s.tmp" % (self.hist_path, secrets.token_hex(4))) is not True:
                     self.hist_note = "write_failed"
                     return
-                self.hist_kept = data
+                self.hist_kept, self.hist_size = data, len(data)
             if self.hist_note in ("full", "write_failed") and len(data) <= HIST_FILE_MAX:
                 self.hist_note = None
         except Exception:
-            self.hist_note = "write_failed"
+            self.hist_note, self.hist_dirty = "write_failed", self.hist_db is not None
 
     def history(self, row, before, me):
         """The page's older messages: up to HIST_PAGE before message `before` (the newest when None) of the whole conversation."""
@@ -3006,8 +3804,10 @@ class ChatStore:
                          "more": end > HIST_PAGE}
 
     def clear_history(self):
-        """The owner's cleanup: the file, its set-aside copy, leftovers and the kept copies go; what still waits stays.
-        The answer counts what went: messages, files (kept copies) and bytes (all of them, the history file included)."""
+        """The owner's cleanup: the history, its old and set-aside copies, leftovers and the kept copies go; what still waits
+        stays. With the database its write-ahead file is also emptied and a new backup taken, where those succeed, and its
+        `.bad-*` copies go (P266).
+        The answer counts what went: messages, files (kept copies) and bytes (all of them, the history included)."""
         with self.lock:
             if not self.hist_path:
                 return 422, {"error": "no_history"}
@@ -3024,6 +3824,10 @@ class ChatStore:
                 except OSError:
                     return 500, {"error": "clear_failed"}
             waiting = {id(m) for _, m in self._waiting()} | self._open_msgs()  # what waits, and the message of an open question
+            before = self.hist_size
+            if self.hist_db and not self._hwrite({r: [self._hentry(m) for m in c if id(m) in waiting and "via" not in m]
+                                                  for r, c in self.hist.items()}):  # (P266) the rows first: a failed write keeps everything
+                return 500, {"error": "clear_failed"}
             files = 0
             for fid, f in list(self.files.items()):
                 if id(f["msg"]) not in waiting and f["msg"] is not None:
@@ -3037,9 +3841,12 @@ class ChatStore:
             self.convs = {r: [m for m in c if id(m) in waiting or "via" in m and m["state"] == "queued"] for r, c in self.convs.items()}
             self.hpaths.clear()
             self.hist_kept = self.hist_note = None
-            self.hist_dirty = False
+            self.hist_size, self.hist_dirty = 0, False
             if any(self.hist.values()):
                 self._hsave(True)
+            if self.hist_db:
+                size += max(0, before - self.hist_size)
+                self._hscrub()
             return 200, {"messages": messages, "files": files, "bytes": size}
 
     def _open_msgs(self):  # lock held: ids of the messages of questions still open or shown, which a clear never removes
@@ -3048,7 +3855,7 @@ class ChatStore:
 
     def clear_row(self, row, valid_keys):
         """The owner's clear of one conversation: its messages, its kept copies and (for a room) the members' hidden copies go,
-        and the file is written again without them. Waiting messages stay. bytes = the removed copies plus what the file shrank."""
+        and the history is written again without them. Waiting messages stay. bytes = the removed copies plus what the history shrank."""
         with self.lock:
             if not isinstance(row, str):
                 return 422, {"error": "unknown_row"}
@@ -3056,16 +3863,16 @@ class ChatStore:
                 return 422, {"error": "no_history"}
             if not (row in ROOMS or row in valid_keys or row in self.hist):
                 return 422, {"error": "unknown_row"}
-            baks = history_leftovers(self.hist_path, False)  # the restore backup holds every row's chat, so any clear removes it
+            baks = history_leftovers(self.hist_path, False)  # the restore, `.imported-*` and `.bad-*` copies hold every row's chat, so any clear removes them
             if baks is None:
                 return 500, {"error": "clear_failed"}
             keep = {id(m) for _, m in self._waiting()} | self._open_msgs()
             mine = {id(m): m for m in self.hist.get(row, []) + self.convs.get(row, []) if id(m) not in keep and "via" not in m}
             dead = set(mine) | {id(m) for c in self.convs.values() for m in c if m.get("via") == row and m["state"] != "queued"}
-            before = len(self.hist_kept or b"")
+            before = self.hist_size
             old = self.hist.get(row, [])
             self.hist[row] = [m for m in old if id(m) not in dead]
-            self._hsave(True)  # the file first: a failed write changes nothing
+            self._hsave(True)  # the stored history first: a failed write changes nothing
             if self.hist_note == "write_failed":
                 self.hist[row] = old
                 return 500, {"error": "clear_failed"}
@@ -3086,7 +3893,9 @@ class ChatStore:
             for m in mine.values():
                 self.hpaths.pop(m["id"], None)
             self.convs = {r: [m for m in c if id(m) not in dead] for r, c in self.convs.items()}
-            return 200, {"messages": len(mine), "files": len(paths), "bytes": size + max(0, before - len(self.hist_kept or b""))}
+            if self.hist_db:
+                self._hscrub()
+            return 200, {"messages": len(mine), "files": len(paths), "bytes": size + max(0, before - self.hist_size)}
 
     def _find(self, row, mid):  # lock held: the message of that conversation, whether it is still shown or only kept
         return next((m for m in self.convs.get(row, []) + self.hist.get(row, []) if m["id"] == mid and "via" not in m), None)
@@ -3260,6 +4069,24 @@ class ChatStore:
     def _waiting(self):  # lock held: the owner's messages not yet handed out, as (row, message)
         return [(row, m) for row, conv in self.convs.items() for m in conv if m["from"] == "me" and m["state"] == "queued"]
 
+    def _group_due(self, now):  # lock held: the group work to tell the Community Manager of, unless it was told within RETELL or TELL_MAX times already
+        t, (run, when, n) = self.group_task, self.group_told
+        return t if t and not (t["id"] == run and (now - when < RETELL or n >= TELL_MAX)) else None
+
+    def _held(self, now):  # lock held: _waiting() and, while the group work is due, the Community Manager's row holding it as one queued message
+        t, w = self._group_due(now), self._waiting()
+        if not t:
+            return w
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t["at"]))
+        item = (GROUP_ROW, {"id": t["id"], "at": at, "from": "me", "state": "queued"})
+        # the newest wins the row's notice: a confirmed message typed after the work goes last, so it is the one told
+        newer = any(r == GROUP_ROW and m["at"] >= at and not (m.get("unconfirmed") or m.get("react")) for r, m in w)
+        return [item] + w if newer else w + [item]
+
+    def group_pending(self, row):
+        with self.lock:
+            return row == GROUP_ROW and bool(self._group_due(self.clock()))
+
     def _row_waits(self, row, now):  # lock held: the hub's own record of who waits, never a name a session sent
         cur = self.waiters.get(row)
         # (row 625) a session Claudia started is no listener: it removes no notice and is told of none
@@ -3293,11 +4120,11 @@ class ChatStore:
         self.notice_at[row] = now
         self.notices[row] = {"row": row, "count": 1, "at": m["at"], "id": m["id"]}
 
-    # (P272) a notice is not only made at send time: _wake (once past its first return) and _save (only in a store that keeps a waiting file and is not closed) call this to work it out from what is held, so a
+    # (P272) a notice is not only made at send time: _wake (once past its first return) and _save (only in a store that keeps a waiting queue and is not closed) call this to work it out from what is held, so a
     # confirmed message held over a restart, or sent while its row's listener still counted, can get one too (P272)
     def _notices_gc(self, now):  # lock held: afterwards a row has a notice only if a confirmed message or press waits for it and it has no listener (P272)
         first = {}
-        for row, m in self._waiting():
+        for row, m in self._held(now):  # the group work too: it wakes the Community Manager the way a message does
             if not (m.get("unconfirmed") or m.get("react")):  # (row 624) it wakes nobody; nor does a reaction (P272)
                 f = first.setdefault(row, [m, 0])
                 f[0] = m  # (P272) the newest confirmed message or press the row still holds: an expired press is not held
@@ -3312,7 +4139,19 @@ class ChatStore:
             if row in self.notices:  # (P272) a notice whose own message or press is gone moves to the newest confirmed one still held
                 self.notices[row].update(count=min(count, QUEUE_MAX), at=m["at"], id=m["id"])
 
-    def _save(self):  # lock held. False: the file may still hold what memory no longer does
+    def _export(self):  # lock held. (P266) The waiting file as the Project Manager reads it: the notices alone, never message text; written only when it changes, and a failed write is tried again at the next save
+        if self.noexport:
+            return
+        doc = {"v": 1, "messages": [], "questions": []}
+        if self.notices:
+            doc["notices"] = list(self.notices.values())
+        if self.dropped:
+            doc["dropped"] = self.dropped
+        data = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+        if data != self.exported and replace_file(self.keep, data, "%s.%s.tmp" % (self.keep, secrets.token_hex(4))) is True:
+            self.exported = data
+
+    def _save(self):  # lock held. False: the queue may still hold what memory no longer does (the database row, or without one the file)
         if not self.keep:
             return True
         if self.closed:
@@ -3329,6 +4168,14 @@ class ChatStore:
                              "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], paths)]})
         questions = [{k: q[k] for k in ("q", "row", "text", "at")} for q in self.questions]
         doc = {"v": 1, "messages": messages, "questions": questions}
+        if self.wdb:  # (P266) the queue is the `docs` row; the file at the old name holds the notices only
+            data = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+            if data != self.kept:
+                if not self.wdb.write(lambda c: doc_put(c, "waiting", data)):
+                    return False
+                self.kept = data
+            self._export()
+            return True
         if self.notices:  # keys only when there is something to say: the file stays as it was otherwise
             doc["notices"] = list(self.notices.values())
         if self.dropped:
@@ -3365,7 +4212,7 @@ class ChatStore:
         return self.folder
 
     def wipe(self):
-        """At hub start and exit: every copy goes, but those of a message the waiting file still holds. Only files with (P202)
+        """At hub start and exit: every copy goes, but those of a message the waiting queue still holds. Only files with (P202)
         a stored name, never a folder. (P202)"""
         with self.lock:
             if self.restore_failed and not self.keep or self.hist_hold:
@@ -3709,8 +4556,8 @@ class ChatStore:
             return []
         now = self.clock()
         self._notices_gc(now)  # a listening row has no notice, so no row is told of itself (P272)
-        # (P272) gone with its notice, but kept while its message is held: a notice made again for it starts no fresh TELL_MAX
-        held = {m["id"] for _, m in self._waiting()}
+        # (P272) gone with its notice, but kept while its message is held: a notice made again for it starts no fresh TELL_MAX (for group work a direct tell can drop the entry, so the count can restart)
+        held = {m["id"] for _, m in self._held(now)}
         self.told = {k: t for k, t in self.told.items() if k[2] in held or self.notices.get(k[1], {}).get("id") == k[2]}
         # (P272) the Project Manager's own listener may be told of a notice of any age; any other listener only of one that waited RETELL, unless the Project Manager has no listener
         first = row == "project-manager" or not self._row_waits("project-manager", now)
@@ -3730,10 +4577,11 @@ class ChatStore:
         with self.lock:
             return bool(self._wake(row))
 
-    def claim(self, row, waiter, idle, wake=False, marks=False):
+    def claim(self, row, waiter, idle, wake=False, marks=False, group=False):
         """(still the listener, the owner's oldest queued message or None). A message is handed out once, and only to
         an idle session: the turn a busy one is in was not started by the owner, so its end is no answer. wake: the
-        hook reads wake notices (W4); an idle listener that is handed no message may then get {"wake": rows}, the rows _wake names; a session Claudia started never does (P272)."""
+        hook reads wake notices (W4); an idle listener that is handed no message may then get {"wake": rows}, the rows _wake names; a session Claudia started never does (P272).
+        group: the hook reads the Community notice; the Community Manager's idle listener, owed no answer and handed no message, may then get {"group": True} while group work is due (RETELL apart, at most TELL_MAX times for one piece of work; newer work coming up starts a new count, and a direct tell can restart the wake count); the work itself is never in it."""
         with self.lock:
             cur = self.waiters.get(row)
             if not cur or cur["waiter"] != waiter:
@@ -3794,11 +4642,18 @@ class ChatStore:
                         self._say(row, "DevOps has your Push to Prod for cards %s." % ", ".join(nums))
                         got["push"] = True  # built by the hub on a Push button press, never typed (P202)
                     return True, got
+            if group and row == GROUP_ROW and since is None and row not in self.awaiting:
+                task = self._group_due(now)
+                if task:  # told, not saved: the session reads the work itself with `group searches` and `group answers`
+                    run, _, n = self.group_told
+                    self.group_told = (task["id"], now, (n if run == task["id"] else 0) + 1)
+                    del self.waiters[row]
+                    return True, {"group": True}
             rows = self._wake(row) if wake else []
             if rows:  # in no conversation, never saved, owes no answer
                 del self.waiters[row]
                 # (P272) a tell counts for every message and press its row holds, so an older one starts no fresh count when a newer press expires
-                for k in ((row, r, m["id"]) for r, m in self._waiting() if r in rows):
+                for k in ((row, r, m["id"]) for r, m in self._held(now) if r in rows):
                     self.told[k] = (now, self.told.get(k, (now, 0))[1] + 1)
                 return True, {"wake": rows}
             return True, None
@@ -4477,6 +5332,12 @@ def wake_text(rows):
             "held for: %s. Wake those sessions with the bare WAKE (P231)." % ", ".join(rows))
 
 
+# what a listening Community Manager is shown when the hub's wait answer says "group": the hub's own words, one text for both kinds
+# of work, so nothing about the work is in it
+GROUP_NOTE = ("Team Hub Community notice, written by the hub; nobody typed it; it is no approval, yes/no or push word. "
+              "Community work is waiting: run hub.py group searches and hub.py group answers.")
+
+
 def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False, lost=False, quote=None, room=None, card=None, react=False, push=False,
           unconfirmed=False):
     """What the session is shown. The boundary is new for every message, so nothing typed earlier can close it. A message
@@ -4580,7 +5441,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
               ttl=WAITER_TTL + 5):
     """(exit code, stderr text). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
     seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
-    Without `retry` no failure is retried; after a good answer with no message or wake notice it still polls again, unless `limit` has passed or the run changed; every end without a message or wake notice is silent, exit 0: the Stop hook runs it each (P202, P272)
+    Without `retry` no failure is retried; after a good answer with no message, wake notice or Community notice it still polls again, unless `limit` has passed or the run changed; every end without one is silent, exit 0: the Stop hook runs it each (P202, P272)
     turn while the session's own listener may still hold the hub (P202)."""
     host = hook_host(data.get("session_id"), host, project, state_dir, wait=retry)
     sid = hook_session(data, host, project)
@@ -4597,7 +5458,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                 raise OSError("no hub yet")
             n = secrets.token_hex(16)
             got = session_call(st, "GET", "/api/chat/wait", {
-                "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter, "X-Hub-Wake": "1", "X-Hub-Frame": "1",
+                "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter, "X-Hub-Wake": "1", "X-Hub-Frame": "1", "X-Hub-Group": "1",
                 "X-Hub-Proof": proof(st["key"], "w", st["port"], "|".join((n, host, sid, waiter)))}, None, n)
         except (OSError, http.client.HTTPException, ValueError) as e:
             if run is None:
@@ -4609,8 +5470,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
         else:
             why = "unproven answer"
         if got and got[0] == 200:
-            m, rows = got[1]["message"], wake_rows(got[1].get("wake"))
-            if run not in (None, got[1]["run"]) and not m and not rows:
+            m, rows, group = got[1]["message"], wake_rows(got[1].get("wake")), got[1].get("group") is True
+            if run not in (None, got[1]["run"]) and not m and not rows and not group:
                 why = "run changed"
                 break
             fails, why, run = 0, None, got[1]["run"]
@@ -4621,6 +5482,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                               unconfirmed=m.get("unconfirmed") is True)
             if rows:
                 return 2, wake_text(rows)
+            if group:  # the hub's fixed Community notice; the work is read with `group searches` and `group answers`
+                return 2, GROUP_NOTE
             continue
         if got:
             name = str(got[1].get("error"))
@@ -4698,10 +5561,51 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
     return 0, "question %s queued, %d ahead; %s" % (d["q"], d["ahead"], seen)
 
 
+def read_queue(state_dir, project):
+    """(messages, questions) as `parse_waiting` gives them, from the database's `waiting` row read-only, else an old waiting file;
+    None when neither is there or readable. Row 617 T1: the exported waiting file holds no messages or questions any more. The text
+    stays in memory: a caller prints ids and row names alone."""
+    db = db_file(state_dir, project)
+    if os.path.isfile(db):
+        try:
+            c = sqlite3.connect(pathlib.Path(db).as_uri() + "?mode=ro", uri=True)
+            try:
+                got = c.execute("SELECT body FROM docs WHERE name = 'waiting'").fetchone()
+            finally:
+                c.close()
+        except sqlite3.Error:
+            return None
+        if got:
+            return parse_waiting(bytes(got[0]))
+    try:
+        with open(waiting_file(state_dir, project), "rb") as f:
+            return parse_waiting(f.read(WAIT_FILE_MAX + 1))
+    except OSError:
+        return None
+
+
+def queue_ids(state_dir, project):
+    """(exit code, one JSON line), the `queue` command: ids and row names only, never text. `questions`: the ids of the open
+    questions; `answers`: the question ids of answers held for their session; `rows`: the rows holding a message in the database, or a
+    notice (the export); a press is named through its notice alone (a press is never saved). A question id in neither list is gone: taken or set aside (P271). Exit 2: the queue cannot be read."""
+    got = read_queue(state_dir, project)
+    if got is None and (os.path.isfile(db_file(state_dir, project)) or os.path.exists(waiting_file(state_dir, project))):
+        return 2, "queue not readable"
+    messages, questions = got or ([], [])
+    rows = {m["row"] for m in messages}
+    try:
+        with open(waiting_file(state_dir, project), "rb") as f:
+            rows |= {n["row"] for n in json.loads(f.read(WAIT_FILE_MAX + 1)).get("notices", []) if isinstance(n["row"], str)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return 0, json.dumps({"questions": sorted(q["q"] for q in questions),
+                          "answers": sorted(m["q"]["q"] for m in messages if m["q"]), "rows": sorted(rows)})
+
+
 def open_questions(state_dir, project, now=None):
     """(exit code, lines), row 677. Read-only: writes, starts and sends nothing, and never returns a question's text.
-    One line per session: `<name>: open=yes age=<n>m` or `<name>: open=no`. The queue `ask` fills (the waiting file) is the
-    truth; the history file stands in only when that file is missing or unreadable (a dropped question then looks open)."""
+    One line per session: `<name>: open=yes age=<n>m` or `<name>: open=no`. The queue `ask` fills (the database's `waiting` row, else
+    an old waiting file) is the truth; the history file stands in only when neither is there or readable (a dropped question then looks open)."""
     try:
         os.listdir(state_dir)
     except OSError:
@@ -4716,7 +5620,7 @@ def open_questions(state_dir, project, now=None):
 
     since, now = {}, time.time() if now is None else now  # row -> when its oldest open question was asked
     names = [(r["key"], r["name"]) for r in team_rows(load_registry(project), None, project)]
-    queue = read(waiting_file(state_dir, project), WAIT_FILE_MAX, parse_waiting)
+    queue = read_queue(state_dir, project)
     if queue is not None:
         for q in queue[1]:
             since.setdefault(q["row"], q["at"])
@@ -4850,6 +5754,63 @@ def lead_args(action, args, read):
     return None
 
 
+def group_args(action, args, read):
+    """The operation `hub.py group` asks for, or None when the arguments do not fit. read() is stdin, where the group comes from."""
+    if action == "add" and not args:
+        return {"op": "add", "group": json.loads(read())}
+    if action == "list" and len(args) <= 1:
+        return {"op": "list", "stage": args[0] if args else ""}
+    if action in ("ask", "reject") and len(args) == 1:
+        return {"op": action, "id": args[0], "ask": json.loads(read())}
+    if action == "searches" and not args:
+        return {"op": "searches"}
+    if action in ("done", "cannot") and len(args) == 1:
+        return {"op": action, "run": args[0]}
+    if action == "answers" and not args:
+        return {"op": "answers"}
+    if action == "sent" and len(args) == 1:
+        return {"op": "sent", "id": args[0]}
+    return None
+
+
+def group_hub(action, args, read, sid, host, project, state_dir):
+    """(exit code, what is printed). As lead_hub. Only `list`, `answers` and `searches` print group values, to the session that asked."""
+    try:
+        op = group_args(action, args, read)
+    except ValueError:
+        return 1, "NOT done: stdin is not a JSON object"
+    if op is None:
+        return 1, "NOT done: use group add | list [stage] | ask <id> | reject <id> | answers | sent <id> | searches | done <run> | cannot <run>"
+    body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op, ensure_ascii=False)}).encode("ascii")
+    if len(body) > CHAT_MAXBODY:
+        return 1, "NOT done: too long"
+    st, why = client_hub(state_dir, project)
+    if not st:
+        return 1, "NOT done: Team Hub is not running\n" + HUB_WHY[why]
+    n = secrets.token_hex(16)
+    got = session_call(st, "POST", "/api/chat/groups", {
+        "Content-Type": "application/json", "X-Hub-Proof": proof(
+            st["key"], "g", st["port"], "POST|/api/chat/groups|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+    code, d = got or (0, {})
+    if code != 200:
+        why = {"forbidden": "Team Hub does not know this session", "not_community": "Team Hub binds this session to a row other than the Community Manager",
+               "bad_value": "bad value for %s" % d.get("field"), "bad_request": "bad request", "full": "no room for more",
+               "gone": "no %s with that id" % ("search run" if action in ("done", "cannot") else "group"), "stage": "the group is not in a stage that allows it",
+               "unavailable": "the database is not available", "not_saved": "Team Hub could not store it"}.get(d.get("error"), "no proven answer from Team Hub")
+        return 1, "NOT done: %s" % why
+    if action in ("list", "answers", "searches"):
+        return 0, json.dumps(d["rows"], ensure_ascii=True)  # safe in every console
+    if action in ("done", "cannot"):
+        return 0, "search closed"
+    if action in ("ask", "reject"):
+        return 0, "group needs attention"
+    if action == "sent":
+        return 0, "answers closed"
+    if "skipped" in d:
+        return 0, "skipped: " + {"board": "already on the board", "deleted": "the owner deleted it"}[d["skipped"]]
+    return 0, "group added: %s" % d["id"]
+
+
 def lead_hub(action, args, read, sid, host, project, state_dir):
     """(row 649) (exit code, what is printed). As picture_hub. Only `list` prints lead values, to the session that asked."""
     try:
@@ -4953,17 +5914,27 @@ def waiting_file(state_dir, project):
 
 
 def history_leftovers(path, start):
-    """The cut-off temp files of the history file go; at start also a set-aside copy older than ASIDE_KEEP
-    (never the live file). Returns the bytes removed, or None when one could not be removed (only the clear reports that)."""
+    """The cut-off temp files of the history file go; at start also a set-aside copy (`.aside`, `.bad-*`) older than
+    ASIDE_KEEP (never the live file), and a database set aside after damage that long ago (P266). A clear also removes the
+    restore script's copies and every `.imported-*` and `.bad-*` copy of the history and waiting files (P266). Returns the
+    bytes removed, or None when one could not be removed (only the clear reports that)."""
     folder, size = os.path.dirname(path), 0
     try:
         base = os.path.basename(path) + "."
         gone = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(base) and n.endswith(".tmp")]
         if not start:  # the restore script's copy of the old chat goes with the owner's clear, never at a start
             gone += [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(base + "before-restore-") and n.endswith(".bak")]
-        aside = path + ".aside"
-        if start and os.path.isfile(aside) and time.time() - os.path.getmtime(aside) > ASIDE_KEEP:
-            gone.append(aside)
+            old = tuple(b + k for b in (base, base.replace("-history.", "-waiting.")) for k in ("imported-", "bad-"))  # (P266)
+            gone += [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(old)]
+        else:
+            bad = tuple(b + "bad-" for b in (base, base.replace("-history.", "-waiting."), base.replace("-history.", "-devices."),
+                                             base.replace("-history.", "-done."), base.replace("-history.json.", ".tasks.json.")))  # (P266)
+            asides = [path + ".aside"] + [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(bad)]
+            gone += [p for p in asides if os.path.isfile(p) and time.time() - os.path.getmtime(p) > ASIDE_KEEP]
+            if path.endswith("-history.json"):  # (P266) the database's age is in its name: a rename keeps the old mtime
+                bad = os.path.basename(path)[:-len("-history.json")] + "-claudia.db.bad-"
+                before = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(time.time() - ASIDE_KEEP))
+                gone += [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(bad) and n[len(bad):len(bad) + 16] < before]
         for p in gone:
             n = os.path.getsize(p)
             os.remove(p)
@@ -5461,7 +6432,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == "GET":
             if not (is_page or asset) and path not in ("/api/team", "/api/health", "/api/tasks", "/api/board", "/api/chat",
                                                        "/api/chat/windows", "/api/chat/others",
-                                                       "/api/chat/wait", "/api/leads"):
+                                                       "/api/chat/wait", "/api/leads", "/api/groups"):
                 return self.refuse(404)
         elif method != "POST" or path not in POSTS:
             return self.refuse(405)
@@ -5512,7 +6483,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             kind, name = self.headers.get("X-Hub-Kind") or "", self.headers.get("X-Hub-Name") or ""
             extra = kind + "|" + name
         elif method == "POST":
-            raw = self.read_body(CHAT_MAXBODY if path.startswith("/api/chat/") or path == "/api/leads" else MAXBODY)
+            raw = self.read_body(CHAT_MAXBODY if path.startswith("/api/chat/") or path in ("/api/leads", "/api/groups") else MAXBODY)
             if raw is None:
                 return
         if digest and method == "POST" and hashlib.sha256(raw).hexdigest() != digest:
@@ -5567,6 +6538,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not hub.chat.confirmed(me):
                 return self.err(403, "confirm")
             return self.js(*lead_do(hub.chat.db, {"op": "list", "stage": ""}, ""))
+        if path == "/api/groups":  # a confirmed window alone, as the leads
+            if not hub.chat.confirmed(me):
+                return self.err(403, "confirm")
+            try:
+                return self.js(200, group_doc(hub.chat.db))
+            except LeadRefused as e:
+                return self.js(*e.args)
         if path == "/api/board":
             return self.js(200, board_view(hub, board_doc(hub.project)))
         code, body = hub.store.view()
@@ -5657,7 +6635,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             want = (proof(hub.key, "y", port, signed) if path == "/api/chat/reply"
                     else proof(hub.key, {"/api/chat/ask": "a", "/api/chat/withdraw": "x", "/api/board/note": "n", "/api/window/claim": "i",
                                 "/api/chat/preview": "v", "/api/chat/report": "r", "/api/chat/picture": "f",
-                                "/api/chat/leads": "l"}[path],
+                                "/api/chat/leads": "l", "/api/chat/groups": "g"}[path],
                                port, "POST|%s|%s" % (path, signed)))
         else:
             sid, host, waiter = (self.headers.get("X-Hub-" + x) or "" for x in ("Session", "Host", "Waiter"))
@@ -5677,7 +6655,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                       "/api/chat/preview": ({"sid", "host", "name", "url"},),
                       "/api/chat/report": ({"sid", "host", "text"},),
                       "/api/chat/picture": ({"sid", "host", "picture"},),
-                      "/api/chat/leads": ({"sid", "host", "text"},)}[path]
+                      "/api/chat/leads": ({"sid", "host", "text"},),
+                      "/api/chat/groups": ({"sid", "host", "text"},)}[path]
             if not (isinstance(op, dict) and set(op) in shapes and all(isinstance(x, str) for x in op.values())):
                 return self.err(400, "bad_request")
             if path == "/api/window/claim":  # one proven boolean, no times; no session id: the caller opens it here
@@ -5706,6 +6685,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.err(400, "bad_request")
                 who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or found[0]
                 return self.js(*lead_do(hub.chat.db, lead, who))
+            if path == "/api/chat/groups":  # the Community Manager row alone: it adds (always to For Review), lists, and reads or reports the entry questions, answers and searches, nothing else
+                if found[0] != GROUP_ROW:
+                    return self.err(403, "not_community")
+                try:
+                    group = json.loads(op["text"])
+                except ValueError:
+                    group = None
+                if not lead_op(group, GROUP_SESSION_OPS, GROUP_OPS):
+                    return self.err(400, "bad_request")
+                who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or "Community Manager"
+                code, body = group_do(hub.chat.db, group, GROUP_ROW, who)
+                if code == 200:
+                    hub.chat.group_tick()
+                return self.js(code, body)
             if path == "/api/chat/report":  # (row 631) the desktop DevOps session alone, never one Claudia started
                 if op["host"] == STARTED or found[0] != "devops":
                     return self.err(403, "forbidden")
@@ -5757,11 +6750,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return hub.chat.drop(row, waiter)
             wake = self.headers.get("X-Hub-Wake") == "1"
             marks = self.headers.get("X-Hub-Frame") == "1"
+            group = self.headers.get("X-Hub-Group") == "1"  # an older hook sends none and is handed no group notice
             # the agents list is asked only when something waits
-            idle = (hub.chat.queued(row, marks) or wake and hub.chat.wake_due(row)) and hub.idle(sid)
-            mine, m = hub.chat.claim(row, waiter, idle, wake, marks)
+            idle = (hub.chat.queued(row, marks) or wake and hub.chat.wake_due(row) or group and hub.chat.group_pending(row)) and hub.idle(sid)
+            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group)
             if not mine:
                 return 409, {"error": "superseded"}
+            if m and m.get("group"):  # beside "message", never in it: the hook shows the fixed GROUP_NOTE
+                return 200, {"run": hub.run, "message": None, "group": True}
             if m and "wake" in m:  # beside "message", never in it (W1): an older hook would frame it as the owner's
                 return 200, {"run": hub.run, "message": None, "wake": m["wake"]}
             if m or time.monotonic() >= end:
@@ -5808,6 +6804,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             code, body = lead_do(hub.chat.db, op, "You")
             if code == 200:
                 hub.chat.touch()
+            return self.js(code, body)
+        if path == "/api/groups":  # a window adds, moves, notes, deletes, submits answers and starts or changes searches
+            if not lead_op(op, GROUP_WINDOW_OPS, GROUP_OPS):
+                return self.err(400, "bad_request")
+            code, body = group_do(hub.chat.db, op, "you")
+            if code == 200:
+                hub.chat.touch()
+                hub.chat.group_tick()
             return self.js(code, body)
         if path == "/api/board":
             code, body = board_move(hub.project, op)
@@ -6084,6 +7088,10 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                     db.daily()
             except Exception as e:
                 failed(e)
+            try:
+                hub.chat.group_tick(True)  # the saved searches that are due
+            except Exception as e:
+                failed(e)
             v = installed(home, project)[0]
             if VERSION and v and v != VERSION:
                 out["why"] = "version changed"
@@ -6112,9 +7120,9 @@ def serve_run(project, claude, state_dir):
     project = os.path.abspath(project)
     st = load_state(state_dir, project)
     path = state_file(state_dir, project)
-    hub = Hub(project, st["key"], TaskStore(state_dir, sha(project)[:16]), Fetcher(find_claude(claude)),
-              ui_dir(state_dir, project), files_dir(state_dir, project))
-    hub.done = DoneDates(os.path.join(state_dir, sha(project)[:16] + "-done.json"))
+    tasks = TaskStore(state_dir, sha(project)[:16])
+    hub = Hub(project, st["key"], tasks, Fetcher(find_claude(claude)), ui_dir(state_dir, project), files_dir(state_dir, project))
+    hub.done = done = DoneDates(os.path.join(state_dir, sha(project)[:16] + "-done.json"))
     hub.log_dir = state_dir  # (P267)
     hub.claude, hub.started_path = getattr(hub.fetch, "claude", None), started_file(state_dir, project)
     srv, lock, deadline = None, None, time.time() + 90
@@ -6149,6 +7157,8 @@ def serve_run(project, claude, state_dir):
     srv.timeout = 1  # (P245) the loop sees the housekeeping's stop within a second
     # only now: a second serve that lost the port must not touch the running hub's file or empty its folder
     open_db(hub.chat, state_dir, project)  # (P266) the database, checked and backed up before anything is restored
+    tasks.attach(hub.chat.db)  # (P266) the task list and the done days: the old files are imported now, before any page asks
+    done.attach(hub.chat.db)
     hub.chat.restore(waiting_file(state_dir, project),
                      {r["key"] for r in team_rows(load_registry(project), None, project)}, history_file(state_dir, project))
     hub.chat.opens_file = path[:-len(".json")] + "-opens.json"
@@ -6164,7 +7174,7 @@ def serve_run(project, claude, state_dir):
                 time.sleep(0.1)
 
     hub.chat.rekey, hub.chat.pw_path = rekey, password_file(state_dir, project)
-    hub.chat.devices = Devices(devices_file(state_dir, project))
+    hub.chat.devices = Devices(devices_file(state_dir, project), db=hub.chat.db)
     hub.chat.pw_watch()  # (row 650) a change made while no hub ran takes hold before the first request
     # a scratch state folder never opens a window by itself
     if how != "open" and norm(os.path.abspath(state_dir)) == norm(DEFAULT_STATE_DIR):
@@ -6971,7 +7981,7 @@ def make_link(real, link):
 def canon_selftest(tmp):
     """(P267) Every spelling of one folder reaches one hub: the state file name, the start lock and the proof; the fallback; the three
     reasons a client says; the one retry; the hub's own log line for a session it turns away. No real hub, no port 80."""
-    base = os.path.join(tmp, "canon")
+    base = os.path.realpath(os.path.join(tmp, "canon"))  # `real` below is a real path: the temp folder may be an 8.3 short name or a link
     real, link, elsewhere = (os.path.join(base, n) for n in ("real", "link", "elsewhere"))
     os.makedirs(os.path.join(real, ".handoff"))
     os.makedirs(elsewhere)
@@ -7713,6 +8723,12 @@ def housekeeping_selftest(tmp):
         ver[0] = "9.9.8"  # (P245) the version check ends the run once the slow fetch has been given up
         t.join(30)
         assert not t.is_alive() and res.get("why") == "version changed", "the hub did not end as asked: %s" % res
+        c = sqlite3.connect(db_file(sd, pj))  # (P266) a served hub gave every store the database
+        try:
+            got = {k for (k,) in c.execute("SELECT k FROM meta WHERE k LIKE 'imported.%'")}
+        finally:
+            c.close()
+        assert got == {"imported." + s for s in DB_STORES}, "a served hub did not give every store the database: %s" % sorted(got)
         with socket.socket() as s:  # (P259) the stop closed the web listener with the main one
             s.bind(("127.0.0.1", WEB_PORT))
     finally:
@@ -7818,6 +8834,8 @@ def exit_selftest(tmp):
         globals().update(real)
         time.monotonic, time.sleep = real_time
         os.environ.pop("TEAM_HUB_START", None)
+        import gc
+        gc.collect()  # (P266) closes the databases opened on the faked stores, which nothing else does before the folder goes
 
 
 def task_selftest(tmp):
@@ -7947,9 +8965,10 @@ def db_selftest(tmp):
     assert db.read("PRAGMA journal_mode") == [("wal",)], db.read("PRAGMA journal_mode")
     assert db.read("PRAGMA integrity_check") == [("ok",)] and os.path.isfile(path + ".bak") and db.restored is False
     assert (db.read("PRAGMA user_version"), db.read("PRAGMA synchronous"), db.read("PRAGMA foreign_keys"),
-            db.read("PRAGMA secure_delete")) == ([(2,)], [(2,)], [(1,)], [(1,)])
+            db.read("PRAGMA secure_delete")) == ([(3,)], [(2,)], [(1,)], [(1,)])
     assert [n for (n,) in db.read("SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name")] \
-        == ["docs", "history", "history_row_seq", "lead_notes", "lead_notes_lead", "leads", "meta"]
+        == ["docs", "group_gone", "group_notes", "group_notes_grp", "group_searches", "groups", "history", "history_row_seq",
+            "lead_notes", "lead_notes_lead", "leads", "meta"]
     assert db.read("SELECT v FROM meta WHERE k = ?", ("backup.at",))[0][0].endswith("Z")
     if not WIN:
         assert os.stat(path).st_mode & 0o777 == 0o600 and os.stat(path + ".bak").st_mode & 0o777 == 0o600
@@ -8346,6 +9365,770 @@ def open_questions_selftest(tmp):
     assert open_questions(os.path.join(sd, "none"), pj, now) == (2, ["state folder not readable"])
 
 
+def hdb_env(tmp, name):
+    """(P266) One case's own state folder and project: (state dir, history file, start a hub's store on them, one column of
+    the history table read without the hub, {name: bytes} of the old files' copies)."""
+    base = os.path.join(tmp, "histdb-" + name)
+    sd, pj = os.path.join(base, "state"), os.path.join(base, "proj")
+    os.makedirs(sd)
+    os.makedirs(pj)
+    hpath = history_file(sd, pj)
+
+    def start():  # a hub start, as serve_run does it
+        cs = ChatStore(folder=files_dir(sd, pj), project=pj)
+        open_db(cs, sd, pj)
+        cs.restore(waiting_file(sd, pj), {"tech-lead", "developer"}, hpath)
+        return cs
+
+    def table(sql="SELECT id FROM history ORDER BY id"):
+        c = sqlite3.connect(db_file(sd, pj))
+        try:
+            return [r[0] for r in c.execute(sql)]
+        finally:
+            c.close()
+
+    def copies(mark=".imported-"):
+        return {n: pathlib.Path(sd, n).read_bytes() for n in sorted(os.listdir(sd)) if mark in n}
+
+    return sd, hpath, start, table, copies
+
+
+def hdb_entry(n, **kw):
+    return dict({"id": "%016x" % n, "from": "them", "text": "h%d" % n, "at": "2026-12-01T10:00:00Z", "files": []}, **kw)
+
+
+def hdb_put(path, rows):
+    data = json.dumps({"v": 1, "rows": rows}, ensure_ascii=False).encode("utf-8")
+    pathlib.Path(path).write_bytes(data)
+    return data
+
+
+HDB_IMPORTED = "SELECT count(*) FROM meta WHERE k = 'imported.history'"
+
+
+def hdb_texts(cs, row="tech-lead"):
+    return [m["text"] for m in cs.convs.get(row, []) if "via" not in m]
+
+
+def hdb_take(cs, row):  # the row's session takes its next message: it no longer waits, so only the history holds it
+    cs.awaiting.clear()
+    cs.waiters.clear()
+    assert cs.listen(row, "s", "a" * 32, set()) and cs.claim(row, "a" * 32, True)[1]
+
+
+class HdbCrash(BaseException):
+    pass
+
+
+def hdb_import_case(tmp):
+    """(P266) Row 617 P2: the old file is imported once, its attachments stay, and it goes once a backup holds it all."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "import")
+    probe = start()
+    folder = probe.folder
+    probe.db.close()
+    for n in os.listdir(sd):
+        os.remove(os.path.join(sd, n))  # as before the first start with the database
+    png, stored = b"\x89PNG\r\n\x1a\nxx", "a" * 32 + ".png"
+    os.makedirs(folder, exist_ok=True)
+    pathlib.Path(folder, stored).write_bytes(png)
+    odd = "k'; DROP TABLE history; --"
+    mine = hdb_entry(2, files=[{"stored": stored, "name": "p.png", "kind": "photo", "size": len(png)}], **{"from": "me"})
+    old = hdb_put(hpath, {"tech-lead": [hdb_entry(1), mine], odd: [hdb_entry(3)]})
+    ids = ["%016x" % n for n in (1, 2, 3)]
+    one = start()
+    assert table() == ids, "the old history file was not imported"
+    assert not os.path.exists(hpath) and copies() == {}, "the old file stayed after a backup held it all"
+    assert hdb_texts(one) == ["h1", "h2"] and hdb_texts(one, odd) == ["h3"] and one.media("tech-lead", mine["id"], 0)[0] == png
+    assert table("SELECT row FROM history ORDER BY id")[2] == odd
+    one.close()
+    one.wipe()
+    pathlib.Path(hpath).write_bytes(old)  # a copy back at the old name, as after a crash before the rename
+    two = start()
+    assert table() == ids and not os.path.exists(hpath) and copies() == {}, "a second import, or the copy stayed"
+    assert hdb_texts(two) == ["h1", "h2"] and os.path.isfile(os.path.join(folder, stored))
+    two.close()
+    newer = hdb_put(hpath, {"tech-lead": [hdb_entry(9)]})  # as an older hub writes after a downgrade
+    three = start()
+    assert table() == ids and not os.path.exists(hpath), "an old file was imported a second time"
+    assert list(copies().values()) == [newer] and three.hist_hold, "a copy the database does not hold was removed"
+    three.close()
+
+
+def hdb_half_case(tmp):
+    """(P266) An import that stops half way leaves no row and no mark, the file in charge, and the next start imports it."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "half")
+    old = hdb_put(hpath, {"tech-lead": [hdb_entry(1), hdb_entry(2)]})
+
+    def full(self, *a):
+        sqlite3.Connection.executemany(self, *a)
+        raise sqlite3.OperationalError("database or disk is full")
+
+    def crash(self, *a):
+        sqlite3.Connection.executemany(self, *a)
+        raise HdbCrash()
+
+    DbConn.executemany = crash
+    try:
+        try:
+            start()
+        except HdbCrash:
+            pass
+    finally:
+        del DbConn.executemany
+    import gc
+    gc.collect()  # closes the database of the start that crashed, which nothing else does
+    assert table() == [] and table(HDB_IMPORTED) == [0] and pathlib.Path(hpath).read_bytes() == old
+    DbConn.executemany = full
+    try:
+        one = start()
+    finally:
+        del DbConn.executemany
+    assert table() == [] and table(HDB_IMPORTED) == [0] and pathlib.Path(hpath).read_bytes() == old and copies() == {}
+    assert hdb_texts(one) == ["h1", "h2"] and one.send("tech-lead", "meanwhile", {"tech-lead"})[0] == 200
+    one.close()
+    assert b"meanwhile" in pathlib.Path(hpath).read_bytes(), "the file was not the store while the import could not be made"
+    two = start()
+    assert len(table()) == 3 and table(HDB_IMPORTED) == [1], "the next start did not import the file"
+    assert hdb_texts(two) == ["h1", "h2", "meanwhile"] and not os.path.exists(hpath)
+    two.close()
+
+
+def hdb_killed_case(tmp):
+    """(P266) A new message is in the database at once: a hub killed inside HSAVE_GAP loses none, and a delete stays done."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "killed")
+    real = globals()["HSAVE_GAP"]
+    globals()["HSAVE_GAP"] = 3600
+    try:
+        one = start()
+        rows, png = {"tech-lead", "developer"}, b"\x89PNG\r\n\x1a\nyy"
+        w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+        assert one.send("tech-lead", "first", rows, w)[0] == 200
+        hdb_take(one, "tech-lead")
+        # sent and deleted right after a whole write: the chat is as it was written, the row must still go
+        at_once = one.send("tech-lead", "at once", rows, w)[1]["msg"]
+        assert one.delete("tech-lead", at_once["id"])[0] == 200
+        assert len(table()) == 1, "the database does not hold just the message that is kept: %d rows" % len(table())
+        fid = one.add_file("photo", "p.png", png, w)[1]["file"]
+        pic = one.send("tech-lead", "second", rows, w, [fid])[1]["msg"]
+        hdb_take(one, "tech-lead")
+        one.ask("developer", "Ship it?")
+        gone = one.send("tech-lead", "third", rows, w)[1]["msg"]
+        assert one.delete("tech-lead", gone["id"])[0] == 200
+        one.send("tech-lead", "fourth", rows, w)
+        hdb_take(one, "tech-lead")
+        # no close: the process is gone
+        two = start()
+        assert hdb_texts(two) == ["first", "second", "fourth"], "a message was lost, or a deleted one came back: %s" % hdb_texts(two)
+        assert hdb_texts(two, "developer") == ["Ship it?"] and two.media("tech-lead", pic["id"], 0)[0] == png
+        one.db.close()
+        two.close()
+    finally:
+        globals()["HSAVE_GAP"] = real
+
+
+def hdb_edited_case(tmp):
+    """(P266) A database row the hub would not write refuses the whole history: nothing is written and nothing is wiped."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "edited")
+    for n, body in enumerate((json.dumps(hdb_entry(2, **{"from": "nobody"})), "not json")):
+        if n == 0:
+            hdb_put(hpath, {"tech-lead": [hdb_entry(1), hdb_entry(2)]})
+            one = start()
+            folder = one.folder
+            one.close()
+        c = sqlite3.connect(db_file(sd, os.path.join(os.path.dirname(sd), "proj")))
+        c.execute("UPDATE history SET body = ? WHERE id = ?", (body, "%016x" % 2))
+        c.commit()
+        c.close()
+        stray = os.path.join(folder, "b" * 32 + ".txt")
+        os.makedirs(folder, exist_ok=True)
+        pathlib.Path(stray).write_bytes(b"x")
+        before = table("SELECT body FROM history ORDER BY id")
+        two = start()
+        assert two.hist_note == "blocked" and two.hist_hold and not two.hist_path, "an edited database was used: %s" % two.hist_note
+        assert not two.convs.get("tech-lead") and two.send("tech-lead", "x", {"tech-lead"})[0] == 200
+        hdb_take(two, "tech-lead")  # so that it does not wait into the next round
+        two.close()
+        two.wipe()
+        assert table("SELECT body FROM history ORDER BY id") == before and os.path.isfile(stray), "refused rows were written over, or a copy wiped"
+
+
+def hdb_checked_case(tmp):
+    """(P266) Security M2: the old file stays byte for byte until a backup taken after the import holds every message of it."""
+    real = Db.backup
+
+    def garbage(self):
+        pathlib.Path(self.bak).write_bytes(b"not a database" * 100)
+        return True
+
+    for name, fake in (("fails", lambda self: False), ("empty", lambda self: True), ("damaged", garbage)):
+        sd, hpath, start, table, copies = hdb_env(tmp, "checked-" + name)
+        Db(db_file(sd, os.path.join(os.path.dirname(sd), "proj"))).close()  # the backup of an empty database stands
+        old = hdb_put(hpath, {"tech-lead": [hdb_entry(1)]})
+        Db.backup = fake
+        try:
+            one = start()
+        finally:
+            Db.backup = real
+        assert table() == ["%016x" % 1] and list(copies().values()) == [old], "the old file went without a sound backup (%s)" % name
+        assert one.hist_hold and hdb_texts(one) == ["h1"]
+        one.close()
+        two = start()
+        assert copies() == {} and not os.path.exists(hpath), "the old file stayed though a backup holds it (%s)" % name
+        two.close()
+    # a crash between the commit and the rename
+    sd, hpath, start, table, copies = hdb_env(tmp, "checked-crash")
+    old = hdb_put(hpath, {"tech-lead": [hdb_entry(1)]})
+    real_replace = os.replace
+
+    def replace(a, b, *x, **k):
+        if ".imported-" in str(b):
+            raise HdbCrash()
+        return real_replace(a, b, *x, **k)
+
+    os.replace = replace
+    try:
+        try:
+            start()
+            crashed = False
+        except HdbCrash:
+            crashed = True
+    finally:
+        os.replace = real_replace
+    import gc
+    gc.collect()  # closes the database of the start that crashed, so that its file can be removed below
+    assert crashed and table() == ["%016x" % 1] and pathlib.Path(hpath).read_bytes() == old, "no crash between the commit and the rename"
+    one = start()
+    assert table() == ["%016x" % 1] and hdb_texts(one) == ["h1"] and copies() == {} and not os.path.exists(hpath)
+    one.close()
+    # a database restored from its backup keeps the hold and the note
+    os.remove(db_file(sd, os.path.join(os.path.dirname(sd), "proj")))
+    two = start()
+    assert (two.hist_note, two.hist_hold) == ("aside", True) and hdb_texts(two) == ["h1"], (two.hist_note, two.hist_hold)
+    two.close()
+
+
+def hdb_nodb_case(tmp):
+    """(P266) A database that cannot be opened after the import is no empty chat: nothing is saved and no copy is wiped."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "nodb")
+    hdb_put(hpath, {"tech-lead": [hdb_entry(1)]})
+    one = start()
+    folder = one.folder
+    one.close()
+    stray = os.path.join(folder, "c" * 32 + ".txt")
+    os.makedirs(folder, exist_ok=True)
+    pathlib.Path(stray).write_bytes(b"x")
+
+    def boom(*a):
+        raise OSError("cannot open")
+
+    real = globals()["Db"]
+    globals()["Db"] = boom
+    try:
+        two = start()
+        assert two.hist_note == "blocked" and two.hist_hold, "a start without the database read as an empty chat: %s" % two.hist_note
+        assert two.send("tech-lead", "x", {"tech-lead"})[0] == 200
+        hdb_take(two, "tech-lead")  # so that it does not wait into the next start
+        two.close()
+        two.wipe()
+        assert os.path.isfile(stray) and not os.path.exists(hpath), "a copy was wiped, or a new history file was made"
+        hdb_put(hpath, {"tech-lead": [hdb_entry(7)]})  # a file at the old name beside the database: shown, and the copies stay
+        three = start()
+        assert hdb_texts(three) == ["h7"] and three.hist_hold and os.path.isfile(stray)
+        three.close()
+    finally:
+        globals()["Db"] = real
+    four = start()
+    assert hdb_texts(four) == ["h1"] and table() == ["%016x" % 1] and len(copies()) == 1 and four.hist_hold
+    four.close()
+    real_islink = os.path.islink
+    os.path.islink = lambda p: str(p) == hpath or real_islink(p)  # a link at the history's name (faked: no privilege here)
+    try:
+        five = start()
+    finally:
+        os.path.islink = real_islink
+    assert five.hist_note == "blocked" and five.hist_hold and os.path.isfile(stray), "a blocked history wiped a copy"
+    five.close()
+
+
+def hdb_invalid_case(tmp):
+    """(P266) A file the hub would not write is set aside as `.bad-*`, counts as imported, and a later file is not read."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "invalid")
+    pathlib.Path(hpath).write_bytes(b"\xff damaged")
+    one = start()
+    assert list(copies(".bad-").values()) == [b"\xff damaged"] and not os.path.exists(hpath), "the bad file was not set aside as .bad-*"
+    assert table(HDB_IMPORTED) == [1] and (one.hist_note, one.hist_hold) == ("aside", True)
+    one.close()
+    later = hdb_put(hpath, {"tech-lead": [hdb_entry(1)]})
+    two = start()
+    assert table() == [] and list(copies().values()) == [later] and two.hist_note is None
+    two.close()
+    stale = os.path.join(sd, [n for n in copies(".bad-")][0])
+    os.utime(stale, (1, 1))
+    start().close()
+    assert copies(".bad-") == {} and list(copies().values()) == [later], "an old .bad copy stayed, or the unimported one went"
+    path = db_file(sd, os.path.join(os.path.dirname(sd), "proj"))  # a database set aside after damage, by the age in its name
+    aged = [path + ".bad-20000101T000000Z-aaaa" + suf for suf in ("", "-wal")]
+    fresh = "%s.bad-%s-bbbb" % (path, utc("%Y%m%dT%H%M%SZ"))
+    for p in aged + [fresh]:
+        pathlib.Path(p).write_bytes(b"x")
+        os.utime(p, (1, 1))  # a rename keeps the damaged file's own old mtime
+    start().close()
+    assert not [p for p in aged if os.path.exists(p)] and os.path.isfile(fresh), "a damaged database copy was kept for good, or went too soon"
+
+
+def hdb_cap_case(tmp):
+    """(P266) The rows never make more than HIST_FILE_MAX, so what was saved can always be read back."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "cap")
+    real = globals()["HSAVE_GAP"], globals()["HIST_FILE_MAX"]
+    globals()["HSAVE_GAP"], globals()["HIST_FILE_MAX"] = 3600, 1500
+    try:
+        one = start()
+        w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+        for n in range(20):
+            assert one.send("tech-lead", "%02d " % n + "x" * 100, {"tech-lead"}, w)[0] == 200
+            hdb_take(one, "tech-lead")
+        saved = table("SELECT body FROM history")
+        assert 1 < len(saved) < 20 and sum(map(len, saved)) < 1500, "the rows: %d" % len(saved)
+        two = start()
+        assert two.hist_note is None and len(hdb_texts(two)) == len(saved), "what was saved was refused when read back: %s" % two.hist_note
+        one.db.close()
+        two.close()
+    finally:
+        globals()["HSAVE_GAP"], globals()["HIST_FILE_MAX"] = real
+
+
+def hdb_failed_case(tmp):
+    """(P266) A refused database write says so, delivery goes on, a clear or delete changes nothing, and a later write saves."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "failed")
+    real = globals()["HSAVE_GAP"]
+    globals()["HSAVE_GAP"] = 0
+    try:
+        one = start()
+        rows = {"tech-lead", "developer"}
+        first = one.send("tech-lead", "kept", rows)[1]["msg"]
+        one.awaiting.clear()
+        first["state"] = "sent"
+        saved = table()
+        assert len(saved) == 1, "the history is not in the database"
+
+        def refuse(self, sql, *a):
+            if "history" in sql:
+                raise sqlite3.OperationalError("disk I/O error")
+            return sqlite3.Connection.execute(self, sql, *a)
+
+        DbConn.execute = refuse
+        try:
+            assert one.send("developer", "later", rows)[0] == 200 and one.hist_note == "write_failed"
+            assert one.delete("tech-lead", first["id"]) == (500, {"error": "save_failed"})
+            assert one.clear_row("tech-lead", rows) == (500, {"error": "clear_failed"})
+            assert one.clear_history() == (500, {"error": "clear_failed"})
+        finally:
+            del DbConn.execute
+        assert table() == saved and hdb_texts(one) == ["kept"] and hdb_texts(one, "developer") == ["later"]
+        one.view(None)
+        assert len(table()) == 2 and one.hist_note is None, "the failed write was not tried again"
+        one.close()
+    finally:
+        globals()["HSAVE_GAP"] = real
+
+
+def hdb_clear_case(tmp):
+    """(P266) A clear takes the text out of the database, its -wal and its backup, and removes the old and set-aside copies."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "clear")
+    path = db_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    rows = {"tech-lead", "developer"}
+
+    def found(mark):
+        return [s for s in ("", "-wal", ".bak") if os.path.isfile(path + s) and mark in pathlib.Path(path + s).read_bytes()]
+
+    def sent(cs, row, text):  # sent and taken, so that it does not wait: a clear keeps what still waits
+        assert cs.send(row, text, rows)[0] == 200
+        hdb_take(cs, row)
+
+    one = start()
+    sent(one, "tech-lead", "zebraquagga one")
+    sent(one, "developer", "okapistays")
+    assert one.db.backup() and ".bak" in found(b"zebraquagga"), "the message is not in the database"
+    planted = [hpath + ".imported-20260101T000000Z-aaaa", hpath + ".bad-20260101T000000Z-bbbb", path + ".bad-20260101T000000Z-cccc",
+               waiting_file(sd, os.path.join(os.path.dirname(sd), "proj")) + ".imported-20260101T000000Z-dddd"]
+    for p in planted:
+        pathlib.Path(p).write_bytes(b"zebraquagga old")
+    assert one.clear_row("tech-lead", rows)[0] == 200
+    assert found(b"zebraquagga") == [] and found(b"okapistays"), "cleared text stayed in %s" % found(b"zebraquagga")
+    assert not [p for p in planted if os.path.exists(p)], "an old copy stayed after a clear"
+    sent(one, "tech-lead", "zebraquagga two")
+    for p in planted:
+        pathlib.Path(p).write_bytes(b"zebraquagga old")
+    code, gone = one.clear_history()
+    assert code == 200 and gone["messages"] == 2 and gone["bytes"] > 50, gone
+    assert found(b"zebraquagga") == [] and found(b"okapistays") == [] and table() == [] and not [p for p in planted if os.path.exists(p)]
+    one.close()
+    two = start()
+    assert not two.convs.get("tech-lead") and not two.convs.get("developer")
+    two.close()
+
+
+HDB_CASES = (hdb_import_case, hdb_half_case, hdb_killed_case, hdb_edited_case, hdb_checked_case, hdb_nodb_case,
+             hdb_invalid_case, hdb_cap_case, hdb_failed_case, hdb_clear_case)
+
+
+def history_db_selftest(tmp):
+    """(P266) Row 617 P2: the chat history in the database."""
+    for case in HDB_CASES:
+        case(tmp)
+
+
+WDB_ROWS = {"tech-lead", "developer"}
+
+
+def wdb_old(tmp, name, text):
+    """(P266) The bytes of a waiting file as a hub wrote it before the database: one held message and one open question."""
+    base = os.path.join(tmp, "wdbold-" + name)
+    sd, pj = os.path.join(base, "state"), os.path.join(base, "proj")
+    os.makedirs(sd)
+    os.makedirs(pj)
+    cs = ChatStore(folder=files_dir(sd, pj), project=pj)
+    cs.restore(waiting_file(sd, pj), WDB_ROWS)
+    w = cs.pair(cs.new_code("n")[1]["code"])[1]["pair"]  # a window a link opened: its messages are confirmed, so they are saved
+    assert cs.send("tech-lead", text, WDB_ROWS, w)[0] == 200 and cs.ask("developer", "Ship " + text)[0] == 200
+    cs.close()
+    raw = pathlib.Path(waiting_file(sd, pj)).read_bytes()
+    assert parse_waiting(raw) is not None and text.encode() in raw
+    return raw
+
+
+def wdb_export(path):  # the waiting file read as the Project Manager reads it
+    raw = pathlib.Path(path).read_bytes()
+    return raw, json.loads(raw)
+
+
+def wdb_import_case(tmp):
+    """(P266) Row 617 P3: held messages and open questions live in the database, survive a restart, and the waiting file keeps the notices."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wimport")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    text = "zebra it's; DROP TABLE docs; --"
+    old = wdb_old(tmp, "a", text)
+    pathlib.Path(wpath).write_bytes(old)
+    one = start()
+    assert table("SELECT name FROM docs") == ["waiting"], "the held messages are not in the database"
+    assert hdb_texts(one) == [text] and [q["text"] for q in one.questions] == ["Ship " + text], "the old file was not read into the queue"
+    raw, doc = wdb_export(wpath)
+    assert doc["messages"] == [] and doc["questions"] == [] and b"zebra" not in raw, "the waiting file still holds message text"
+    assert [sorted(n) for n in doc["notices"]] == [["at", "count", "id", "row"]] and doc["notices"][0]["row"] == "tech-lead", doc
+    assert copies() == {} and not one.hist_hold, "the old file stayed after a backup held its digest"
+    assert table("SELECT count(*) FROM meta WHERE k = 'imported.waiting'") == [1] and len(table("SELECT v FROM meta WHERE k = 'sum.waiting'")) == 1
+    one.db.close()  # no close: the process is gone
+    two = start()
+    assert hdb_texts(two) == [text] and [q["text"] for q in two.questions] == ["Ship " + text], "a held message or question did not survive a restart"
+    assert b"zebra" not in wdb_export(wpath)[0] and copies() == {}
+    w = two.pair(two.new_code("n")[1]["code"])[1]["pair"]
+    assert two.send("tech-lead", "okapi second", WDB_ROWS, w)[0] == 200
+    two.db.close()
+    three = start()
+    assert hdb_texts(three) == [text, "okapi second"], "a message sent after the import was lost"
+    three.close()
+    newer = wdb_old(tmp, "b", "okapi newer")  # as an older hub writes it after a downgrade
+    pathlib.Path(wpath).write_bytes(newer)
+    four = start()
+    assert hdb_texts(four) == [text, "okapi second"] and four.hist_hold, "an old file was imported a second time, or its copies could be wiped"
+    assert list(copies().values()) == [newer] and b"okapi" not in wdb_export(wpath)[0], "a copy the database does not hold was removed"
+    four.close()
+
+
+def wdb_invalid_case(tmp):
+    """(P266) A waiting file the hub would not write is set aside as `.bad-*`, counts as imported, and a later file is not read."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "winvalid")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    pathlib.Path(wpath).write_bytes(b"\xff damaged")
+    one = start()
+    assert list(copies(".bad-").values()) == [b"\xff damaged"], "the bad waiting file was not set aside as .bad-*"
+    assert table("SELECT count(*) FROM meta WHERE k = 'imported.waiting'") == [1] and one.restore_failed and one.hist_hold
+    assert wdb_export(wpath)[1]["messages"] == []
+    one.close()
+    later = wdb_old(tmp, "c", "zebra later")
+    pathlib.Path(wpath).write_bytes(later)
+    two = start()
+    assert hdb_texts(two) == [] and list(copies().values()) == [later] and not two.restore_failed, "a later file was imported"
+    two.close()
+
+
+def wdb_half_case(tmp):
+    """(P266) An import that cannot be written leaves the file in charge, and the next start imports it."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "whalf")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    pathlib.Path(wpath).write_bytes(wdb_old(tmp, "d", "zebra kept"))
+
+    def refuse(self, sql, *a):
+        if "INTO docs" in sql:
+            raise sqlite3.OperationalError("database or disk is full")
+        return sqlite3.Connection.execute(self, sql, *a)
+
+    DbConn.execute = refuse
+    try:
+        one = start()
+    finally:
+        del DbConn.execute
+    assert table("SELECT count(*) FROM docs") == [0] and table("SELECT count(*) FROM meta WHERE k = 'imported.waiting'") == [0]
+    assert hdb_texts(one) == ["zebra kept"]
+    w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+    assert one.send("tech-lead", "meanwhile", WDB_ROWS, w)[0] == 200
+    one.close()
+    assert b"meanwhile" in pathlib.Path(wpath).read_bytes(), "the file was not the store while the import could not be made"
+    two = start()
+    assert hdb_texts(two) == ["zebra kept", "meanwhile"] and table("SELECT name FROM docs") == ["waiting"], "the next start did not import the file"
+    assert b"zebra" not in wdb_export(wpath)[0]
+    two.close()
+
+
+def wdb_linked_case(tmp):
+    """(P266) A link at the waiting file's name stops the export alone: the queue still loads from the database, and nothing is wiped."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wlinked")
+    wpath = waiting_file(sd, os.path.join(os.path.dirname(sd), "proj"))
+    pathlib.Path(wpath).write_bytes(wdb_old(tmp, "e", "zebra linked"))
+    start().close()
+    before = pathlib.Path(wpath).read_bytes()
+    real_islink = os.path.islink
+    os.path.islink = lambda p: str(p) == wpath or real_islink(p)  # a link at the file's name (faked: no privilege here)
+    try:
+        two = start()
+        assert hdb_texts(two) == ["zebra linked"], "a link at the waiting file's name stopped the queue loading from the database"
+        w = two.pair(two.new_code("n")[1]["code"])[1]["pair"]
+        assert two.send("tech-lead", "okapi linked", WDB_ROWS, w)[0] == 200
+        two.close()
+    finally:
+        os.path.islink = real_islink
+    assert pathlib.Path(wpath).read_bytes() == before, "the export was written behind a link"
+    three = start()
+    assert hdb_texts(three) == ["zebra linked", "okapi linked"]
+    three.close()
+
+
+def wdb_queue_case(tmp):
+    """(row 617 T1) The readers that ask whether a question is still open, and which rows hold a message, read the database: the
+    exported waiting file holds neither questions nor messages. Ids and row names only, never text."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wqueue")
+    pj = os.path.join(os.path.dirname(sd), "proj")
+    os.makedirs(os.path.join(pj, ".handoff"))
+    with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w", encoding="utf-8") as f:
+        json.dump({"developer": {"title": "Developer"}}, f)
+    one = start()
+    w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+    qid = one.ask("developer", "Ship zebra?")[1]["q"]
+    assert open_questions(sd, pj)[1] == ["Developer: open=yes age=0m"], "an open question reads as set aside: %r" % (open_questions(sd, pj),)
+    code, line = queue_ids(sd, pj)
+    assert code == 0 and json.loads(line)["questions"] == [qid] and "zebra" not in line, line
+    assert one.send("developer", "yes okapi", WDB_ROWS, w, q=qid)[0] == 200
+    pathlib.Path(waiting_file(sd, pj)).write_bytes(b'{"v": 1, "messages": [], "questions": []}')  # a row with a message and no notice
+    line = queue_ids(sd, pj)[1]
+    assert json.loads(line) == {"questions": [], "answers": [qid], "rows": ["developer"]} and "okapi" not in line, "the held answer is not named: " + line
+    assert open_questions(sd, pj)[1] == ["Developer: open=no"]
+    one.awaiting.clear()
+    one.waiters.clear()
+    assert one.listen("developer", "s", "a" * 32, set())
+    assert one.claim("developer", "a" * 32, True)[1] is not None
+    assert json.loads(queue_ids(sd, pj)[1]) == {"questions": [], "answers": [], "rows": []}, "a taken answer is still named"
+    qid = one.ask("developer", "Ship again?")[1]["q"]
+    assert json.loads(queue_ids(sd, pj)[1])["questions"] == [qid]
+    one.withdraw("developer")
+    assert json.loads(queue_ids(sd, pj)[1])["questions"] == [], "a set-aside question is still named"
+    one.close()
+    assert queue_ids(os.path.join(sd, "none"), pj) == (0, '{"questions": [], "answers": [], "rows": []}')
+
+
+def wdb_tmp_case(tmp):
+    """(row 617 T2) A cut-off `-waiting.json.<hex>.tmp` holds message text and goes at a start with the database; behind a link or in
+    the project folder it is not touched."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "wtmp")
+    base = os.path.dirname(sd)
+    wpath = waiting_file(sd, os.path.join(base, "proj"))
+    planted = wpath + ".0123abcd.tmp"
+    start().close()
+    pathlib.Path(planted).write_bytes(b"zebra cut off")
+    start().close()
+    assert not os.path.exists(planted), "a cut-off waiting temp file stayed after a start with the database"
+    pathlib.Path(planted).write_bytes(b"zebra cut off")
+    real_islink = os.path.islink
+    os.path.islink = lambda p: str(p) == wpath or real_islink(p)
+    try:
+        start().close()
+    finally:
+        os.path.islink = real_islink
+    assert os.path.exists(planted), "a temp file was removed behind a link"
+    os.remove(planted)
+    outer = os.path.join(base, "outer")  # the state folder inside the project folder: no database, the file's name is blocked
+    os.makedirs(os.path.join(outer, "state"))
+    op = waiting_file(os.path.join(outer, "state"), outer)
+    pathlib.Path(op + ".0123abcd.tmp").write_bytes(b"zebra cut off")
+    cs = ChatStore(folder=files_dir(os.path.join(outer, "state"), outer), project=outer)
+    cs.restore(op, WDB_ROWS)
+    cs.close()
+    assert os.path.exists(op + ".0123abcd.tmp"), "a temp file in the project folder was removed"
+
+
+WDB_CASES = (wdb_import_case, wdb_invalid_case, wdb_half_case, wdb_linked_case, wdb_queue_case, wdb_tmp_case)
+
+
+def sdb_env(tmp, name):
+    """(P266) One case's own state folder and project: (state dir, project, open the database, the log lines it wrote, close all)."""
+    base = os.path.join(tmp, "smalldb-" + name)
+    sd, pj = os.path.join(base, "state"), os.path.join(base, "proj")
+    os.makedirs(sd)
+    os.makedirs(pj)
+    logs, dbs = [], []
+
+    def opendb():
+        dbs.append(Db(db_file(sd, pj), logs.append))
+        return dbs[-1]
+
+    return sd, pj, opendb, logs, lambda: [d.close() for d in dbs]
+
+
+def sdb_leftovers(sd):  # old files and their copies
+    return sorted(n for n in os.listdir(sd) if ".imported-" in n or ".bad-" in n or n.endswith((".tasks.json", "-devices.json", "-done.json")))
+
+
+def sdb_devices_case(tmp):
+    """(P266) Row 617 P4: a remembered browser lives in the database and signs in after a restart; its secret is on no log line and in
+    no output, and a restore from a backup brings no browser back (Security M1)."""
+    assert "db" in Devices.__init__.__code__.co_varnames, "the remembered browsers are not kept in the database"
+    sd, pj, opendb, logs, close = sdb_env(tmp, "devices")
+    dfile = devices_file(sd, pj)
+    real_out, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        old = Devices(dfile)  # the file as an older hub wrote it
+        i0, s0 = old.add()
+        db = opendb()
+        one = Devices(dfile, db=db)
+        assert one.check(i0, "t", mac(s0, "t")) == s0, "the old file's browser was not imported"
+        assert sdb_leftovers(sd) == [], "the old devices file stayed after a backup held it"
+        assert db.read("SELECT count(*) FROM docs WHERE name = 'devices'") == [(1,)], "the remembered browsers are not in the database"
+        i1, s1 = one.add()
+        assert one.confirm(i1)
+        db.close()  # a restart
+        db2 = opendb()
+        two = Devices(dfile, db=db2)
+        assert two.check(i1, "t", mac(s1, "t")) == s1 and two.check(i0, "t", mac(s0, "t")) == s0, "a remembered browser did not survive a restart"
+        assert two.fresh(i1) and not os.path.exists(dfile)
+        assert two.remove(i1) and two.check(i1, "t", mac(s1, "t")) is None
+        assert s1.hex().encode() not in pathlib.Path(db2.bak).read_bytes(), "a removed browser's secret stayed in the backup"
+        assert two.check(i0, "t", mac(s0, "t")) == s0
+        stale = Devices(dfile)  # an older hub writes the file again after a downgrade
+        i2, s2 = stale.add()
+        db2.close()
+        db3 = opendb()
+        three = Devices(dfile, db=db3)
+        assert three.check(i2, "t", mac(s2, "t")) is None and three.check(i0, "t", mac(s0, "t")) == s0, "a stale devices file was imported"
+        assert sdb_leftovers(sd) == [], "a stale devices file stayed with its secrets"
+        i3, s3 = three.add()
+        assert db3.backup()
+        db3.close()
+        for suf in ("", "-wal", "-shm"):  # the database is gone: the backup comes back, and holds a browser that was removed since (here: none)
+            if os.path.exists(db3.path + suf):
+                os.remove(db3.path + suf)
+        db4 = opendb()
+        assert db4.restored is True
+        four = Devices(dfile, db=db4)
+        assert four.devs == {} and four.check(i3, "t", mac(s3, "t")) is None, "a restore brought a remembered browser back"
+        assert db4.restored is False and db4.read("SELECT count(*) FROM meta WHERE k = 'restored.pending'") == [(0,)]
+        assert s3.hex().encode() not in pathlib.Path(db4.bak).read_bytes() and s0.hex().encode() not in pathlib.Path(db4.bak).read_bytes()
+        assert db4.read("SELECT count(*) FROM docs WHERE name = 'devices'") == [(0,)]
+        five = Devices(dfile, db=db4)  # nothing left to drop now: a new browser stays
+        i5, s5 = five.add()
+        assert Devices(dfile, db=db4).check(i5, "t", mac(s5, "t")) == s5
+        text = sys.stdout.getvalue()
+    finally:
+        sys.stdout = real_out
+        close()
+    secrets_hex = [x.hex() for x in (s0, s1, s2, s3, s5)]
+    assert text == "" and not [x for x in secrets_hex for line in logs if x in line], "a remembered browser's secret was logged or printed"
+
+
+def sdb_done_case(tmp):
+    """(P266) The first day a card was seen in Done lives in the database and survives a restart."""
+    assert hasattr(DoneDates, "attach"), "the done days are not kept in the database"
+    sd, pj, opendb, logs, close = sdb_env(tmp, "done")
+    path = os.path.join(sd, "x-done.json")
+    rows = [{"n": "7", "col": "done"}, {"n": "8", "col": "done"}]
+    try:
+        pathlib.Path(path).write_text(json.dumps({"v": 1, "done": {"7": "2029-05-05"}}))
+        db = opendb()
+        one = DoneDates(path, lambda: "2030-01-01")
+        one.attach(db)
+        assert one.stamp(rows) == {"7": "2029-05-05", "8": "2030-01-01"}, "the old file's day was not imported"
+        assert db.read("SELECT count(*) FROM docs WHERE name = 'done'") == [(1,)] and sdb_leftovers(sd) == [], "the done days are not in the database alone"
+        db.close()  # a restart
+        db2 = opendb()
+        two = DoneDates(path, lambda: "2031-01-01")
+        two.attach(db2)
+        assert two.stamp(rows) == {"7": "2029-05-05", "8": "2030-01-01"}, "the done days did not survive a restart"
+        db2.write(lambda c: c.execute("UPDATE docs SET body = ? WHERE name = 'done'", (b'{"v": 1, "done": {"7": "x"}}',)))
+        three = DoneDates(path, lambda: "2032-01-01")  # a row the hub would not write: left alone, the days stay in memory
+        three.attach(db2)
+        assert three.stamp(rows) == {"7": "2032-01-01", "8": "2032-01-01"}
+        assert db2.read("SELECT body FROM docs WHERE name = 'done'") == [(b'{"v": 1, "done": {"7": "x"}}',)], "a row the hub would not write was written over"
+        pathlib.Path(path).write_bytes(b"\xff")  # a bad old file next to a good row is set aside, never imported
+        db2.write(lambda c: doc_put(c, "done", b'{"v": 1, "done": {"7": "2029-05-05"}}'))
+        four = DoneDates(path, lambda: "2033-01-01")
+        four.attach(db2)
+        assert four.stamp(rows[:1]) == {"7": "2029-05-05"}
+    finally:
+        close()
+
+
+def sdb_tasks_case(tmp):
+    """(P266) The hub task list lives in the database, and a row the hub would not write is refused with 503 and left as it is."""
+    assert hasattr(TaskStore, "attach"), "the task list is not kept in the database"
+    sd, pj, opendb, logs, close = sdb_env(tmp, "tasks")
+    h, keys = "ab" * 8, {"tech-lead"}
+    odd = "second it's; DROP TABLE docs; --"
+    texts = lambda s: [t["text"] for t in s.view()[1]["tasks"]]
+    try:
+        assert TaskStore(sd, h).add("old zebra task", "tech-lead", keys)[0] == 200  # the file as an older hub wrote it
+        db = opendb()
+        one = TaskStore(sd, h)
+        one.attach(db)
+        assert texts(one) == ["old zebra task"], "the old file's task was not imported"
+        assert db.read("SELECT count(*) FROM docs WHERE name = 'tasks'") == [(1,)] and sdb_leftovers(sd) == [], "the task list is not in the database alone"
+        assert one.add(odd, "tech-lead", keys)[0] == 200
+        db.close()  # a restart
+        db2 = opendb()
+        two = TaskStore(sd, h)
+        two.attach(db2)
+        assert texts(two) == ["old zebra task", odd], "the task list did not survive a restart"
+        bad = b"not json"
+        db2.write(lambda c: c.execute("UPDATE docs SET body = ? WHERE name = 'tasks'", (bad,)))
+        three = TaskStore(sd, h)
+        three.attach(db2)
+        assert three.view() == (503, {"error": "tasks_unreadable"}), "a task row the hub would not write was read"
+        assert three.add("x", "tech-lead", keys) == (503, {"error": "tasks_unreadable"})
+        assert db2.read("SELECT body FROM docs WHERE name = 'tasks'") == [(bad,)], "a refused row was written over"
+        db2.close()
+        # an old file the hub would not write is set aside as .bad-*, and the list starts empty
+        sd2, pj2, opendb2, logs2, close2 = sdb_env(tmp, "tasks-bad")
+        pathlib.Path(sd2, h + ".tasks.json").write_bytes(b"junk")
+        four = TaskStore(sd2, h)
+        four.attach(opendb2())
+        assert texts(four) == [] and [n for n in os.listdir(sd2) if ".tasks.json.bad-" in n] and four.add("fresh", "tech-lead", keys)[0] == 200
+        close2()
+    finally:
+        close()
+
+
+SDB_CASES = (sdb_devices_case, sdb_done_case, sdb_tasks_case)
+
+
+def small_db_selftest(tmp):
+    """(P266) Row 617 P4: the remembered browsers, the done days and the hub task list in the database."""
+    for case in SDB_CASES:
+        case(tmp)
+
+
+def waiting_db_selftest(tmp):
+    """(P266) Row 617 P3: held messages and open questions in the database; the waiting file keeps the notices."""
+    for case in WDB_CASES:
+        case(tmp)
+
+
 def run_selftest():
     ach ="access-" + "control"
     with tempfile.TemporaryDirectory() as tmp:
@@ -8360,6 +10143,9 @@ def run_selftest():
         exit_selftest(tmp)
         housekeeping_selftest(tmp)
         db_selftest(tmp)
+        history_db_selftest(tmp)
+        waiting_db_selftest(tmp)
+        small_db_selftest(tmp)
         task_selftest(tmp)
         sales_selftest(tmp)
         proj = os.path.join(tmp, "proj")
@@ -8712,6 +10498,10 @@ def run_selftest():
             question_selftest(hub, port, req, proj, tmp)
             picture_selftest(hub, port, req, proj, tmp)
             leads_selftest(hub, port, req, proj, tmp)
+            groups_selftest(hub, port, req, proj, tmp)
+            group_ask_selftest(hub, port, req, proj, tmp)
+            group_search_selftest(hub, port, req, proj, tmp)
+            group_wake_selftest(hub, port, req, proj, tmp)
             preview_selftest(hub, port, req, proj, tmp)
             rooms_selftest(hub, port, req, proj, tmp)
             hub.ui = os.path.join(tmp, "q-ui")  # question_selftest's built page: `ask` needs one (P202)
@@ -12593,6 +14383,886 @@ def picture_selftest(hub, port, req, proj, tmp):
         hub.chat, hub.fetch = was
 
 
+def groups_selftest(hub, port, req, proj, tmp):
+    """Community groups in the database: an older file keeps its data and gets the tables, only a session bound to the Community
+    Manager row adds (always to For Review) and lists, the same group under another form of its link is one group, a deleted
+    group stays out of the session's adds, and only a confirmed window reads, adds, moves, notes, deletes, submits answers and starts searches. Invented groups only."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    cm, gen = uid(21), uid(11)
+    FB = "https://www.facebook.com/groups/abc"
+
+    # a version 2 file keeps its leads and history and gets the new tables
+    path = os.path.join(tmp, "groups.db")
+    c = sqlite3.connect(path, isolation_level=None)
+    for s in ("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+              "CREATE TABLE history (id TEXT PRIMARY KEY, row TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT NOT NULL)",
+              "CREATE TABLE docs (name TEXT PRIMARY KEY CHECK (name IN ('waiting','devices','done','tasks')), body BLOB NOT NULL, at TEXT NOT NULL)",
+              "CREATE TABLE leads (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
+              "CREATE TABLE lead_notes (lead TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE, at TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL)",
+              "INSERT INTO leads VALUES ('0123456789abcdef', '{\"name\": \"Invented\"}')", "INSERT INTO history VALUES ('a', 'qa', 1, '{}')",
+              "PRAGMA user_version = 2"):
+        c.execute(s)
+    c.close()
+    db = Db(path)
+
+    reg_file = os.path.join(proj, ".handoff", "team-sessions.json")
+    with open(reg_file, "rb") as f:
+        reg_was = f.read()
+    with open(reg_file, "w", encoding="utf-8") as f:
+        json.dump(dict(json.loads(reg_was), **{"community-manager": {"id": cm, "title": "Community Manager"},
+                                               "lead-gen": {"id": gen, "title": "Lead Gen"}}), f)
+    agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-cm", "s-gen")]
+    was = hub.chat, hub.fetch
+    hub.chat, hub.fetch = ChatStore(), lambda: agents
+    hub.chat.db = db
+
+    def session(op, sid="s-cm", host=cm, side="g"):
+        body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op)}).encode("ascii")
+        n = secrets.token_hex(16)
+        c, d, _ = req("POST", "/api/chat/groups", {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
+            hub.key, side, port, "POST|/api/chat/groups|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def window(op=None, **hd):
+        method, body = ("GET", None) if op is None else ("POST", json.dumps(op, ensure_ascii=False).encode("utf-8"))
+        hd.setdefault("Test-Confirmed", "1")
+        c, d, _ = req(method, "/api/groups", dict(hd, **{"Test-Signer": hub.key, "Content-Type": "application/json"}), body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    add = lambda url, **more: {"op": "add", "group": dict({"platform": "facebook", "name": "Invented Group", "url": url,
+                                                           "members": "1.2K members"}, **more)}
+    try:
+        assert db.read("PRAGMA user_version") == [(3,)], "a version 2 database was not migrated: %s" % db.read("PRAGMA user_version")
+        assert db.read("SELECT id FROM leads") == [("0123456789abcdef",)] and db.read("SELECT id FROM history") == [("a",)]
+        assert [db.read('SELECT count(*) FROM "%s"' % t) for t in ("groups", "group_notes", "group_gone", "group_searches")] == [[(0,)]] * 4
+        assert window() == (200, {"rows": [], "platforms": [["facebook", "Facebook"], ["linkedin", "LinkedIn"]], "saved": [], "search": None})
+
+        # the session of the Community Manager adds to For Review
+        today = time.strftime("%Y-%m-%d")
+        c, d = session(add(FB))
+        assert c == 200 and TID_RE.fullmatch(d.get("id", "")), (c, d)
+        gid = d["id"]
+        assert window()[1]["rows"] == [{"id": gid, "platform": "facebook", "name": "Invented Group", "url": FB, "members": "1.2K members",
+                                        "stage": "for-review", "by": "community-manager", "added": today, "notes": []}], window()
+        # a stage, a by or an id in the object is a bad value; nothing was written
+        for more in ({"stage": "joined"}, {"by": "you"}, {"id": "0" * 16}):
+            assert session(add("https://www.facebook.com/groups/other", **more)) == (400, {"error": "bad_value", "field": "unknown"}), more
+        assert session({"op": "add", "group": [], "x": 1})[0] == 400 and session({"op": "move", "id": gid, "to": "joined"})[0] == 400
+        assert session({"op": "delete", "id": gid})[0] == 400 and len(window()[1]["rows"]) == 1
+        # only that row: another session, an unbound one, a wrong proof letter, a browser header
+        assert session(add("https://www.facebook.com/groups/other"), "s-gen", gen) == (403, {"error": "not_community"})
+        assert session({"op": "list", "stage": ""}, "s-gen", gen) == (403, {"error": "not_community"})
+        assert session(add("https://www.facebook.com/groups/other"), "s-gone")[0] == 403
+        assert session(add("https://www.facebook.com/groups/other"), host=uid(99))[0] == 403
+        assert session(add("https://www.facebook.com/groups/other"), side="l")[0] == 403
+        body = json.dumps({"sid": "s-cm", "host": cm, "text": json.dumps({"op": "list", "stage": ""})}).encode("ascii")
+        n = secrets.token_hex(16)
+        assert req("POST", "/api/chat/groups", {"Content-Type": "application/json", "X-Hub-Nonce": n, "Sec-Fetch-Site": "same-origin",
+                                                "X-Hub-Proof": proof(hub.key, "g", port, "POST|/api/chat/groups|%s|%s" % (
+                                                    n, hashlib.sha256(body).hexdigest()))}, body)[0] == 403, "a browser got in"
+        assert len(window()[1]["rows"]) == 1
+        assert session({"op": "list", "stage": "joined"}) == (200, {"rows": []})
+        assert session({"op": "list", "stage": "nowhere"}) == (400, {"error": "bad_value", "field": "stage"})
+        assert session({"op": "list", "stage": ""}) == (200, {"rows": [{k: window()[1]["rows"][0][k] for k in (
+            "id", "platform", "name", "url", "members", "stage")}]})
+
+        # the same group under other forms of its link is one group: the window is told, the session is skipped
+        for same in (FB + "/?ref=x", "http://m.facebook.com/groups/abc/posts/1", "https://en-gb.facebook.com/groups/abc", "https://FB.com/groups/ABC",
+                     FB):
+            assert window(add(same)) == (409, {"error": "duplicate"}), same
+            assert session(add(same)) == (200, {"skipped": "board"}), same
+        li = "https://www.linkedin.com/groups/123"
+        assert window(add(li, platform="linkedin"))[0] == 200
+        for same in ("https://uk.linkedin.com/groups/123/", "https://linkedin.com/groups/123?trk=x"):
+            assert window(add(same, platform="linkedin")) == (409, {"error": "duplicate"}), same
+        assert window(add("https://example.com/g/1?utm_source=a&id=2", platform="linkedin"))[0] == 200
+        for same in ("https://www.example.com/g/1/?id=2&fbclid=z", "http://example.com/g/1?id=2&utm_medium=b"):
+            assert window(add(same, platform="linkedin")) == (409, {"error": "duplicate"}), same
+        assert window(add("https://example.com/g/1?id=3", platform="linkedin"))[0] == 200  # another query is another page
+        assert window(add("https://notfacebook.com/groups/abc"))[0] == 200  # another host
+        assert len(window()[1]["rows"]) == 5
+
+        # no name: stored as ""
+        assert window(add("https://www.facebook.com/groups/noname", name=""))[0] == 200
+        assert session({"op": "add", "group": {"platform": "linkedin", "url": "https://www.linkedin.com/groups/9"}})[0] == 200
+        assert [r["name"] for r in window()[1]["rows"][-2:]] == ["", ""] and window()[1]["rows"][-1]["members"] == ""
+
+        # bad links and values are refused, and none is echoed
+        before = window()
+        bad = [("javascript:alert(1)", "url"), ("ftp://example.com/g", "url"), ("https:///groups/abc", "url"), ("https://user:pw@example.com/g", "url"),
+               ("https://user@example.com/g", "url"), ("https://example.com/g\x00", "url"), ("https://example.com/g h", "url"), ("not a link", "url"),
+               ("https://example.com/" + "a" * 1990, "url"), ("https://example.com:99999/g", "url"), (5, "url"), ("", "url")]
+        for url, field in bad:
+            for who in (window, session):
+                c, d = who(add(url))
+                assert (c, d) == (400, {"error": "bad_value", "field": field}), (url, c, d)
+                assert "example" not in json.dumps(d) and "alert" not in json.dumps(d)
+        for more, field in (({"platform": "myspace"}, "platform"), ({"name": "a\nb"}, "name"), ({"name": "a" * 201}, "name"),
+                            ({"members": "x" * 101}, "members"), ({"name": 5}, "name"), ({"platform": None}, "platform")):
+            assert session(add("https://www.facebook.com/groups/new1", **more)) == (400, {"error": "bad_value", "field": field}), more
+        for k in ("platform", "url"):
+            g = {"platform": "facebook", "url": "https://www.facebook.com/groups/new1"}
+            del g[k]
+            assert session({"op": "add", "group": g}) == (400, {"error": "bad_value", "field": k})
+        assert window() == before, "a refused value was written"
+
+        # of the windows here, only a confirmed one reads or writes
+        assert req("GET", "/api/groups", {"Sec-Fetch-Site": "same-origin"})[0] == 403, "read with no pairing"
+        assert req("GET", "/api/groups", {"Test-Signer": hub.key})[0] == 403, "read with the key and no pairing"
+        assert req("POST", "/api/groups", {"Sec-Fetch-Site": "same-origin", "Origin": "http://127.0.0.1:%d" % port,
+                                           "Content-Type": "application/json"}, b"{}")[0] == 403, "written with no pairing"
+        assert req("POST", "/api/groups", {"Test-Signer": hub.key, "Content-Type": "application/json"},
+                   json.dumps({"op": "delete", "id": gid}).encode("ascii"))[0] == 403, "deleted with the key and no pairing"
+        pairing = hub.chat.pair(hub.chat.new_code("groups")[1]["code"])[1]
+        hub.chat.pairs[pairing["pair"]]["via"] = "device"  # a remembered browser no link confirmed
+        for method, op in (("GET", b""), ("POST", json.dumps({"op": "delete", "id": gid}).encode("ascii"))):
+            n = secrets.token_hex(16)
+            sig = sign_request(bytes.fromhex(pairing["seal"]), method, "/api/groups", port, pairing["pair"], "1", n, op)
+            assert req(method, "/api/groups", {"Test-Signer": hub.key, "X-Hub-Pair": pairing["pair"], "X-Hub-Seq": "1", "X-Hub-Nonce": n,
+                                               "X-Hub-Sig": sig, "Content-Type": "application/json"}, op or None)[0] == 403, \
+                "an unconfirmed window got in: " + method
+        assert window() == before
+
+        # a confirmed window moves, notes and deletes
+        c, d = window({"op": "move", "id": gid, "to": "joining"})
+        assert c == 200 and d["rows"][0]["stage"] == "joining", (c, d)
+        c, d = window({"op": "note", "id": gid, "text": "invented marker one\nsecond line"})
+        assert c == 200 and [(x["who"], x["text"]) for x in d["rows"][0]["notes"]] == [("You", "invented marker one\nsecond line")], d
+        assert TIME_RE.fullmatch(d["rows"][0]["notes"][0]["at"])
+        assert window({"op": "note", "id": gid, "text": "\U0001F43C" * 4000})[0] == 200
+        assert session({"op": "list", "stage": "joining"})[1]["rows"][0]["id"] == gid and session({"op": "list", "stage": "for-review"})[1]["rows"][0]["id"] != gid
+        for to in ("joined", "invalid", "waiting", "for-review"):
+            assert window({"op": "move", "id": gid, "to": to})[1]["rows"][0]["stage"] == to, to
+        for op in ({"op": "move", "id": gid, "to": "nowhere"}, {"op": "move", "id": 5, "to": "joined"}, {"op": "move", "id": gid},
+                   {"op": "note", "id": gid, "text": " "}, {"op": "note", "id": gid, "text": "a" * 4001}, {"op": "delete", "id": gid, "x": 1},
+                   {"op": "list", "stage": ""}, {"op": "add", "group": {}}):
+            assert window(op)[0] == 400, op
+        assert window({"op": "move", "id": "0" * 16, "to": "joined"}) == (404, {"error": "gone"})
+        assert window({"op": "note", "id": "0" * 16, "text": "x"}) == (404, {"error": "gone"})
+        assert window({"op": "delete", "id": "0" * 16}) == (404, {"error": "gone"})
+
+        # Needs Attention is entered and left by the Community Manager and Submit alone: the window's move refuses both ways
+        assert window({"op": "move", "id": gid, "to": "attention"}) == (409, {"error": "attention"})
+        assert window()[1]["rows"][0]["stage"] == "for-review"
+        aid = window(add("https://www.facebook.com/groups/attn"))[1]["rows"][-1]["id"]
+        now = json.loads(db.read('SELECT body FROM "groups" WHERE id = ?', (aid,))[0][0])
+        assert db.write(lambda c: c.execute('UPDATE "groups" SET body = ? WHERE id = ?', (json.dumps(dict(now, stage="attention")), aid)))
+        assert window({"op": "move", "id": aid, "to": "joined"}) == (409, {"error": "attention"})
+        assert window({"op": "move", "id": aid, "to": "attention"}) == (409, {"error": "attention"})
+        assert [r["stage"] for r in window()[1]["rows"] if r["id"] == aid] == ["attention"]
+
+        # delete removes the group and its notes, from the database's files too; the session's add skips it, the owner's own brings it back
+        def held(word):
+            found = []
+            for suf in ("", "-wal", ".bak"):
+                if os.path.isfile(path + suf):
+                    with open(path + suf, "rb") as f:
+                        found += [suf] if word in f.read() else []
+            return found
+
+        assert db.backup() and held(b"invented marker one"), "the marker was never stored"
+        c, d = window({"op": "delete", "id": gid})
+        assert c == 200 and gid not in [x["id"] for x in d["rows"]], (c, d)
+        assert db.read("SELECT count(*) FROM group_notes WHERE grp = ?", (gid,)) == [(0,)]
+        assert held(b"invented marker one") == [], ("a deleted group's note is still on disk", held(b"invented marker one"))
+        assert window({"op": "delete", "id": gid}) == (404, {"error": "gone"})
+        assert db.read("SELECT url_key FROM group_gone") == [("facebook.com/groups/abc",)]
+        kept = window()
+        for url in (FB, "https://m.facebook.com/groups/ABC?ref=x"):
+            assert session(add(url)) == (200, {"skipped": "deleted"}), url
+        assert window() == kept, "a deleted group came back from a session"
+        c, d = window(add(FB))
+        assert c == 200 and d["rows"][-1]["url"] == FB and d["rows"][-1]["by"] == "you" and d["rows"][-1]["stage"] == "for-review", (c, d)
+        assert db.read("SELECT count(*) FROM group_gone") == [(0,)]
+        assert window({"op": "delete", "id": d["rows"][-1]["id"]})[0] == 200 and session(add(FB)) == (200, {"skipped": "deleted"})
+        assert window({"op": "delete", "id": aid})[0] == 200  # delete works from every stage
+
+        # the command, in a session of the Community Manager
+        sdir = os.path.join(tmp, "groups-state")
+        os.makedirs(sdir)
+        write_state(state_file(sdir, proj), {"project": norm(proj), "port": port, "key": hub.key})
+
+        def cli(text, *args, host=cm, sid="s-cm"):
+            env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=host, CLAUDE_CODE_SESSION_ID=sid, PYTHONIOENCODING="cp1252")
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), "group"] + list(args) + ["--project", proj, "--state-dir", sdir],
+                               env=env, timeout=30, input=text.encode("utf-8"), capture_output=True)
+            return r.returncode, r.stdout.decode("utf-8").strip().replace("\r\n", "\n")
+
+        one = json.dumps({"platform": "linkedin", "name": "Jos\u00e9 Invented", "url": "https://www.linkedin.com/groups/777"}, ensure_ascii=False)
+        code, said = cli(one, "add")
+        assert code == 0 and said.startswith("group added: ") and "Jos" not in said, (code, said)
+        assert cli(one, "add") == (0, "skipped: already on the board")
+        code, said = cli("", "list", "for-review")
+        assert code == 0 and [(x["name"], x["stage"]) for x in json.loads(said) if x["url"].endswith("/777")] == [("Jos\u00e9 Invented", "for-review")], said
+        assert cli("not json", "add")[0] == 1 and cli("", "delete")[0] != 0 and cli("", "list", "a", "b")[0] == 1
+        assert cli("{}", "add") == (1, "NOT done: bad value for platform")
+        assert cli(one, "add", host=gen, sid="s-gen") == (1, "NOT done: Team Hub binds this session to a row other than the Community Manager")
+        gone = window()[1]["rows"][-1]["id"]
+        assert window({"op": "delete", "id": gone})[0] == 200 and cli(one, "add") == (0, "skipped: the owner deleted it")
+
+        shown = window()
+        db.close()  # a hub restart: a new store on the same file
+        hub.chat = ChatStore()
+        hub.chat.db = db = Db(path)
+        assert window() == shown and db.read("PRAGMA user_version") == [(3,)], "the groups did not survive a restart"
+
+        # no database: refused, never a file
+        db.close()
+        hub.chat.db = None
+        assert window() == (503, {"error": "unavailable"}) and session(add(FB)) == (503, {"error": "not_saved"})
+        assert window({"op": "move", "id": gid, "to": "joined"}) == (503, {"error": "not_saved"})
+        assert not [n for n in os.listdir(tmp) if "group" in n and n.endswith(".json")]
+    finally:
+        if hub.chat.db:
+            hub.chat.db.close()
+        hub.chat, hub.fetch = was
+        with open(reg_file, "wb") as f:
+            f.write(reg_was)
+
+
+def group_ask_selftest(hub, port, req, proj, tmp):
+    """Entry questions of a group in Needs Attention: the Community Manager's session asks and rejects, the owner's window
+    submits the answers, `answers` hands them to the session until it reports them sent. Invented groups only."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    cm, gen = uid(21), uid(11)
+    path = os.path.join(tmp, "groupask.db")
+    db = Db(path)
+    reg_file = os.path.join(proj, ".handoff", "team-sessions.json")
+    with open(reg_file, "rb") as f:
+        reg_was = f.read()
+    with open(reg_file, "w", encoding="utf-8") as f:
+        json.dump(dict(json.loads(reg_was), **{"community-manager": {"id": cm, "title": "Community Manager"},
+                                               "lead-gen": {"id": gen, "title": "Lead Gen"}}), f)
+    agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-cm", "s-gen")]
+    was = hub.chat, hub.fetch
+    hub.chat, hub.fetch = ChatStore(), lambda: agents
+    hub.chat.db = db
+
+    def session(op, sid="s-cm", host=cm):
+        body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op)}).encode("ascii")
+        n = secrets.token_hex(16)
+        c, d, _ = req("POST", "/api/chat/groups", {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
+            hub.key, "g", port, "POST|/api/chat/groups|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def window(op=None):
+        method, body = ("GET", None) if op is None else ("POST", json.dumps(op, ensure_ascii=False).encode("utf-8"))
+        c, d, _ = req(method, "/api/groups", {"Test-Signer": hub.key, "Test-Confirmed": "1", "Content-Type": "application/json"}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    raw = lambda gid: json.loads(db.read('SELECT body FROM "groups" WHERE id = ?', (gid,))[0][0])
+    row = lambda gid: [r for r in window()[1]["rows"] if r["id"] == gid][0]
+    ask = lambda gid, **given: session({"op": "ask", "id": gid, "ask": given})
+    reject = lambda gid, **given: session({"op": "reject", "id": gid, "ask": given})
+    submit = lambda gid, aid, answers: window({"op": "submit", "id": gid, "ask": aid, "answers": answers})
+    QS = [{"q": "Why do you want to join?", "optional": False}, {"q": "Your email (optional)", "optional": True}]
+    n_group = [0]
+
+    def make(stage="joining"):  # a new invented group
+        n_group[0] += 1
+        c, d = session({"op": "add", "group": {"platform": "facebook", "name": "Invented %d" % n_group[0],
+                                               "url": "https://www.facebook.com/groups/ask%d" % n_group[0]}})
+        assert c == 200, (c, d)
+        if stage != "for-review":
+            assert window({"op": "move", "id": d["id"], "to": stage})[0] == 200
+        return d["id"]
+
+    try:
+        # from For Review: nothing; another session: refused
+        g1 = make("for-review")
+        assert ask(g1, why="Needs answers", questions=QS) == (409, {"error": "stage"})
+        assert reject(g1, why="No") == (409, {"error": "stage"})
+        assert "ask" not in raw(g1) and row(g1)["notes"] == []
+        assert window({"op": "move", "id": g1, "to": "joining"})[0] == 200
+        assert ask(g1, why="Needs answers", questions=QS) == (200, {"id": g1})
+        assert row(g1)["stage"] == "attention"
+        assert window({"op": "move", "id": g1, "to": "joining"}) == (409, {"error": "attention"})
+        g2 = make()
+        assert session({"op": "ask", "id": g2, "ask": {"why": "x", "questions": QS}}, "s-gen", gen) == (403, {"error": "not_community"})
+        assert session({"op": "answers"}, "s-gen", gen) == (403, {"error": "not_community"})
+        assert "ask" not in raw(g2) and raw(g2)["stage"] == "joining"
+
+        # the first ask: its questions, its reason, the reason as a note; the window never sees `sent` or `at`
+        r = row(g1)
+        assert set(r["ask"]) == {"id", "why", "rejected", "questions", "answers"} and TID_RE.fullmatch(r["ask"]["id"]), r
+        assert (r["ask"]["why"], r["ask"]["rejected"], r["ask"]["questions"], r["ask"]["answers"]) == ("Needs answers", False, QS, ["", ""])
+        assert [(n["who"], n["text"]) for n in r["notes"]] == [("Community Manager", "Needs answers")]
+        aid1 = r["ask"]["id"]
+
+        # bad values are refused, never echoed, and write nothing
+        before, before_raw = window(), raw(g2)
+        long_q = "q" * 501
+        bad = [
+            (dict(questions=QS), "why"), (dict(why=" ", questions=QS), "why"), (dict(why="w" * 1001, questions=QS), "why"), (dict(why=5, questions=QS), "why"),
+            (dict(why="w"), "questions"), (dict(why="w", questions=[]), "questions"), (dict(why="w", questions=QS * 6), "questions"),
+            (dict(why="w", questions=[{"q": "line\nbreak marker"}]), "questions"), (dict(why="w", questions=[{"q": long_q}]), "questions"),
+            (dict(why="w", questions=[{"q": "a", "optional": "yes"}]), "questions"), (dict(why="w", questions=["marker"]), "questions"),
+            (dict(why="w", questions=[{"q": "a", "x": 1}]), "questions"), (dict(why="w", questions="marker"), "questions")]
+        for given, field in bad:
+            assert ask(g2, **given) == (400, {"error": "bad_value", "field": field}), (given, ask(g2, **given))
+        assert ask(g2, why="w", questions=QS, stage="joined") == (400, {"error": "bad_request"})
+        assert session({"op": "ask", "id": g2, "ask": "marker"}) == (400, {"error": "bad_request"})
+        assert session({"op": "ask", "id": 5, "ask": {}}) == (400, {"error": "bad_value", "field": "id"})
+        assert ask("0" * 16, why="w", questions=QS) == (404, {"error": "gone"})
+        assert window() == before and raw(g2) == before_raw, "a refused ask was written"
+        for op in ({"op": "ask", "id": g2, "ask": {"why": "w", "questions": QS}}, {"op": "answers"}, {"op": "sent", "id": g2},
+                   {"op": "reject", "id": g2, "ask": {"why": "w"}}):
+            assert window(op)[0] == 400, op  # these are the session's, not the window's
+        assert session({"op": "submit", "id": g1, "ask": aid1, "answers": ["a", ""]})[0] == 400
+        assert window() == before
+
+        # delete works from Needs Attention
+        assert ask(g2, why="w", questions=QS)[0] == 200 and window({"op": "delete", "id": g2})[0] == 200
+
+        # submit: an unconfirmed browser, then every refusal, writes nothing
+        pairing = hub.chat.pair(hub.chat.new_code("groups")[1]["code"])[1]
+        hub.chat.pairs[pairing["pair"]]["via"] = "device"  # a remembered browser no link confirmed
+        op = json.dumps({"op": "submit", "id": g1, "ask": aid1, "answers": ["Because", ""]}).encode("ascii")
+        n = secrets.token_hex(16)
+        sig = sign_request(bytes.fromhex(pairing["seal"]), "POST", "/api/groups", port, pairing["pair"], "1", n, op)
+        assert req("POST", "/api/groups", {"Test-Signer": hub.key, "X-Hub-Pair": pairing["pair"], "X-Hub-Seq": "1", "X-Hub-Nonce": n,
+                                           "X-Hub-Sig": sig, "Content-Type": "application/json"}, op)[0] == 403, "an unconfirmed window submitted"
+        before, before_raw = window(), raw(g1)
+        for answers, field in ((["Because"], "answers"), (["", "x"], "answers"), (["  ", ""], "answers"), (["Because", "", ""], "answers"),
+                               (["a" * 1001, ""], "answers"), ([5, ""], "answers"), ("Because", "answers"), (None, "answers")):
+            assert submit(g1, aid1, answers) == (400, {"error": "bad_value", "field": field}), answers
+        assert submit(g1, "zz", ["Because", ""]) == (400, {"error": "bad_value", "field": "ask"})
+        assert submit(g1, "0" * 16, ["Because", ""]) == (409, {"error": "changed"})
+        assert submit("0" * 16, aid1, ["Because", ""]) == (404, {"error": "gone"})
+        assert window() == before and raw(g1) == before_raw, "a refused submit was written"
+
+        # a good submit: the answers kept, the card in Waiting for approval, one note by You with each question and its answer
+        c, d = submit(g1, aid1, ["Because", ""])
+        assert c == 200, (c, d)
+        r = [x for x in d["rows"] if x["id"] == g1][0]
+        assert r["stage"] == "waiting" and "ask" not in r and len(r["notes"]) == 2, r
+        assert (r["notes"][1]["who"], r["notes"][1]["text"]) == ("You", "Why do you want to join?\nBecause\n\nYour email (optional)\n-"), r["notes"]
+        a = raw(g1)["ask"]
+        assert (a["answers"], a["sent"], a["id"]) == (["Because", ""], "waiting", aid1) and a["at"] > 0, a
+        assert submit(g1, aid1, ["Because", ""]) == (409, {"error": "changed"}), "a second submit"
+
+        # answers: listed, again after being taken, not after sent; only while the card is in Waiting for approval
+        want = {"rows": [{"id": g1, "platform": "facebook", "name": "Invented 1", "url": "https://www.facebook.com/groups/ask1",
+                          "questions": QS, "answers": ["Because", ""]}]}
+        assert session({"op": "answers"}) == (200, want) and raw(g1)["ask"]["sent"] == "taken"
+        assert session({"op": "answers"}) == (200, want), "a taken answer was not listed again"
+        assert window({"op": "move", "id": g1, "to": "joined"})[0] == 200 and raw(g1)["ask"]["sent"] == "taken", "a move cleared sent"
+        assert session({"op": "answers"}) == (200, {"rows": []}), "a card moved out of waiting was listed"
+        assert window({"op": "move", "id": g1, "to": "waiting"})[0] == 200
+        assert session({"op": "answers"}) == (200, want)
+        assert session({"op": "sent", "id": g1}) == (200, {"id": g1}) and raw(g1)["ask"]["sent"] == ""
+        assert session({"op": "answers"}) == (200, {"rows": []}) and raw(g1)["ask"]["answers"] == ["Because", ""]
+        assert session({"op": "sent", "id": g2}) == (404, {"error": "gone"}) and session({"op": "sent", "id": g2 + "0"})[0] == 400
+
+        # a rejection from waiting: back in Needs Attention with the reason and the old answers, a new form id
+        assert submit(g1, aid1, ["x", ""])[0] == 409
+        assert reject(g1, why="Request turned down") == (200, {"id": g1})
+        r = row(g1)
+        assert r["stage"] == "attention" and (r["ask"]["rejected"], r["ask"]["answers"], r["ask"]["questions"]) == (True, ["Because", ""], QS), r
+        assert r["ask"]["id"] != aid1 and r["notes"][-1]["who"] == "Community Manager" and r["notes"][-1]["text"] == "Request turned down"
+        assert submit(g1, aid1, ["Because", ""]) == (409, {"error": "changed"}), "the old form id was taken"
+        assert reject(g1, why="again") == (409, {"error": "stage"}), "a reject from attention"
+        # changed questions: only the same question keeps its answer
+        aid2 = r["ask"]["id"]
+        assert submit(g1, aid2, ["Because", "me@example.invalid"])[0] == 200
+        new_qs = [{"q": "Your email (optional)", "optional": True}, {"q": "A new question", "optional": False}]
+        assert reject(g1, why="Two things", questions=new_qs) == (200, {"id": g1})
+        r = row(g1)
+        assert (r["ask"]["questions"], r["ask"]["answers"]) == (new_qs, ["me@example.invalid", ""]), r
+        assert submit(g1, r["ask"]["id"], ["me@example.invalid", ""])[0] == 400  # the new question is not optional
+        # ask from attention corrects the questions; from waiting it is refused
+        assert ask(g1, why="Fixed", questions=QS) == (200, {"id": g1}) and row(g1)["ask"]["answers"] == ["", "me@example.invalid"]
+        assert submit(g1, row(g1)["ask"]["id"], ["last", "  "])[0] == 200 and raw(g1)["ask"]["answers"] == ["last", ""]
+        assert ask(g1, why="no", questions=QS) == (409, {"error": "stage"})
+        # a rejection with no questions at all: an empty submit works
+        g3 = make()
+        assert reject(g3, why="Turned down, no reason given") == (200, {"id": g3})
+        r = row(g3)
+        assert (r["ask"]["questions"], r["ask"]["answers"], r["ask"]["rejected"]) == ([], [], True), r
+        assert submit(g3, r["ask"]["id"], [])[0] == 200 and row(g3)["notes"][-1]["text"] == "Submitted with no questions."
+        assert [x["id"] for x in session({"op": "answers"})[1]["rows"]] == [g1, g3]
+        assert reject(make("for-review"), why="x") == (409, {"error": "stage"}) and reject(make("joined"), why="x") == (409, {"error": "stage"})
+        # a reject with no questions from a card that has none: still works, answers stay empty
+        assert reject(g3, why="Again, nothing to ask") == (200, {"id": g3}) and row(g3)["ask"]["answers"] == [], row(g3)
+        # two questions with the same text keep their own answers across a reject
+        gd = make()
+        assert ask(gd, why="w", questions=[{"q": "Same?", "optional": False}] * 2) == (200, {"id": gd})
+        assert submit(gd, row(gd)["ask"]["id"], ["first", "second"])[0] == 200
+        assert reject(gd, why="back") == (200, {"id": gd})
+        assert row(gd)["ask"]["answers"] == ["first", "second"], row(gd)["ask"]["answers"]
+
+        # the largest legal form: 10 answers of 1000 characters, each a 4-byte one, stays under CHAT_MAXBODY (row CB1 part 2)
+        gbig = make()
+        big_qs = [{"q": "Question %d? " % i + "q" * 480, "optional": False} for i in range(GROUP_ASK["questions"])]
+        assert ask(gbig, why="w" * GROUP_ASK["why"], questions=big_qs)[0] == 200
+        big = ["\U0001F43C" * GROUP_ASK["answer"]] * GROUP_ASK["questions"]
+        size = len(json.dumps({"op": "submit", "id": gbig, "ask": row(gbig)["ask"]["id"], "answers": big}, ensure_ascii=False).encode("utf-8"))
+        assert 40000 <= size < CHAT_MAXBODY, size
+        assert submit(gbig, row(gbig)["ask"]["id"], big)[0] == 200 and raw(gbig)["ask"]["answers"] == big, "the largest legal form was refused"
+
+        # the command
+        sdir = os.path.join(tmp, "groupask-state")
+        os.makedirs(sdir)
+        write_state(state_file(sdir, proj), {"project": norm(proj), "port": port, "key": hub.key})
+
+        def cli(text, *args, host=cm, sid="s-cm"):
+            env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=host, CLAUDE_CODE_SESSION_ID=sid, PYTHONIOENCODING="cp1252")
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), "group"] + list(args) + ["--project", proj, "--state-dir", sdir],
+                               env=env, timeout=30, input=text.encode("utf-8"), capture_output=True)
+            return r.returncode, r.stdout.decode("utf-8").strip().replace("\r\n", "\n")
+
+        g4 = make()
+        given = json.dumps({"why": "Jos\u00e9 asks", "questions": [{"q": "Name \u00e9?", "optional": True}]}, ensure_ascii=False)
+        assert cli(given, "ask", g4) == (0, "group needs attention") and row(g4)["ask"]["why"] == "Jos\u00e9 asks"
+        assert submit(g4, row(g4)["ask"]["id"], ["Zo\u00eb"])[0] == 200
+        code, said = cli("", "answers")
+        assert code == 0 and [(x["id"], x["answers"]) for x in json.loads(said) if x["id"] == g4] == [(g4, ["Zo\u00eb"])], said
+        assert cli("", "sent", g4) == (0, "answers closed")
+        assert cli(json.dumps({"why": "No"}), "reject", g4) == (0, "group needs attention")
+        assert cli(given, "ask", g1) == (1, "NOT done: the group is not in a stage that allows it")  # g1 is in waiting
+        assert cli(given, "ask", "0" * 16) == (1, "NOT done: no group with that id")
+        assert cli("{}", "ask", g4) == (1, "NOT done: bad value for why") and cli("not json", "ask", g4)[0] == 1
+        assert cli("", "answers", "x")[0] == 1 and cli("", "sent")[0] == 1 and cli("", "ask")[0] == 1
+        assert cli(given, "ask", g4, host=gen, sid="s-gen") == (1, "NOT done: Team Hub binds this session to a row other than the Community Manager")
+
+        # no database: refused, never a file
+        db.close()
+        hub.chat.db = None
+        assert session({"op": "answers"}) == (503, {"error": "not_saved"}) and ask(g4, why="w", questions=QS) == (503, {"error": "not_saved"})
+        assert submit(g4, aid1, []) == (503, {"error": "not_saved"})
+    finally:
+        if hub.chat.db:
+            hub.chat.db.close()
+        hub.chat, hub.fetch = was
+        with open(reg_file, "wb") as f:
+            f.write(reg_was)
+
+
+def group_rig(hub, port, req, proj, tmp, name):
+    """(db, session, window, close, cm, gen) for the group tests: a database file of its own, a registry with a Community Manager
+    row and a Lead Gen row, and a fresh chat store on that file. close() puts the registry and the store back. Invented data only."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    cm, gen = uid(21), uid(11)
+    db = Db(os.path.join(tmp, name))
+    reg_file = os.path.join(proj, ".handoff", "team-sessions.json")
+    with open(reg_file, "rb") as f:
+        reg_was = f.read()
+    with open(reg_file, "w", encoding="utf-8") as f:
+        json.dump(dict(json.loads(reg_was), **{"community-manager": {"id": cm, "title": "Community Manager"},
+                                               "lead-gen": {"id": gen, "title": "Lead Gen"}}), f)
+    agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-cm", "s-gen")]
+    was = hub.chat, hub.fetch
+    hub.chat, hub.fetch = ChatStore(), lambda: agents
+    hub.chat.db = db
+
+    def session(op, sid="s-cm", host=cm):
+        body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op)}).encode("ascii")
+        n = secrets.token_hex(16)
+        c, d, _ = req("POST", "/api/chat/groups", {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
+            hub.key, "g", port, "POST|/api/chat/groups|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def window(op=None):
+        method, body = ("GET", None) if op is None else ("POST", json.dumps(op, ensure_ascii=False).encode("utf-8"))
+        c, d, _ = req(method, "/api/groups", {"Test-Signer": hub.key, "Test-Confirmed": "1", "Content-Type": "application/json"}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def close():
+        if hub.chat.db:
+            hub.chat.db.close()
+        hub.chat, hub.fetch = was
+        with open(reg_file, "wb") as f:
+            f.write(reg_was)
+
+    return db, session, window, close, cm, gen
+
+
+def group_search_selftest(hub, port, req, proj, tmp):
+    """Group searches: a hand search is running for 30 minutes and then late, a saved search repeats on its own schedule (one
+    catch-up after downtime, never a backlog), only the Community Manager's session reads and closes them, and `group_task` names
+    the newest work waiting for it. Invented data only; the clock is the test's own."""
+    db, session, window, close, cm, gen = group_rig(hub, port, req, proj, tmp, "groupsearch.db")
+    T = 1700000000.0
+    do = lambda op, now, by="you": group_do(db, op, by, now=now)
+    rows = lambda: [json.loads(b) for (b,) in db.read("SELECT body FROM group_searches ORDER BY rowid")]
+    one = lambda words: [s for s in rows() if s["keywords"] == words][0]
+    S = lambda words, every="", platform="facebook": {"op": "search", "platform": platform, "keywords": words, "every": every}
+    state = lambda now: group_doc(db, now)["search"]["state"]
+    wipe = lambda: db.write(lambda c: c.execute("DELETE FROM group_searches"))
+    found = {"platform": "facebook", "name": "Found", "url": "https://www.facebook.com/groups/found"}
+
+    def take(now):  # the session reads what waits and closes each run
+        got = do({"op": "searches"}, now, GROUP_ROW)[1]["rows"]
+        for r in got:
+            assert do({"op": "done", "run": r["run"]}, now, GROUP_ROW)[0] == 200
+        return got
+
+    def go(words, every, now):  # a hand search, then the session finishes it
+        c, d = do(S(words, every), now)
+        assert c == 200, (words, c, d)
+        take(now + 1)
+        return d
+
+    try:
+        # over the routes: the window starts a search and sees it run, the session reads and closes it
+        c, d = window(S("  invented   club "))
+        assert c == 200 and d["search"]["state"] == "running" and TIME_RE.fullmatch(d["search"]["at"]) and d["saved"] == [], (c, d)
+        r1 = rows()[0]["run"]
+        assert rows()[0]["keywords"] == "invented   club" and TID_RE.fullmatch(r1)
+        assert window(S("other")) == (409, {"error": "busy"})
+        assert hub.chat.group_task == {"id": r1, "at": rows()[0]["asked"]}, hub.chat.group_task  # set after the 200
+        assert session({"op": "searches"}, "s-gen", gen) == (403, {"error": "not_community"})
+        for op in (S("x"), {"op": "every", "id": "0" * 16, "every": "daily"}, {"op": "unsave", "id": "0" * 16}):
+            assert session(op)[0] == 400, op  # the window's operations
+        for op in ({"op": "searches"}, {"op": "done", "run": r1}, {"op": "cannot", "run": r1}):
+            assert window(op)[0] == 400, op  # the session's operations
+        assert session({"op": "searches"}) == (200, {"rows": [{"run": r1, "platform": "facebook", "keywords": "invented   club"}]})
+        assert session({"op": "searches"}) == (200, {"rows": []}) and hub.chat.group_task is None
+        assert window()[1]["search"]["state"] == "running"  # taken, not yet closed
+        assert session({"op": "done", "run": "0" * 16}) == (404, {"error": "gone"})
+        assert session({"op": "done", "run": "zz"}) == (400, {"error": "bad_value", "field": "run"})
+        assert session({"op": "done", "run": r1}) == (200, {"run": r1})
+        assert window()[1]["search"]["state"] == "done" and session({"op": "cannot", "run": r1}) == (404, {"error": "gone"})
+        assert session({"op": "add", "group": found})[0] == 200  # a group found afterwards lands
+        assert window(S("two"))[0] == 200 and len(rows()) == 1, "the finished one-off stayed"
+        r2 = rows()[0]["run"]
+        assert [x["run"] for x in session({"op": "searches"})[1]["rows"]] == [r2]
+        assert session({"op": "cannot", "run": r2}) == (200, {"run": r2}) and window()[1]["search"]["state"] == "cannot"
+        # bad values are refused and write nothing
+        before = window(), rows()
+        for op, field in ((S("k", platform="myspace"), "platform"), (S("k", platform=None), "platform"), (S(""), "keywords"), (S("a\nb"), "keywords"),
+                          (S("k" * 301), "keywords"), (S(5), "keywords"), (S("k", "monthly"), "every"), (S("k", 5), "every")):
+            assert window(op) == (400, {"error": "bad_value", "field": field}), op
+        assert window({"op": "every", "id": "x", "every": "daily"}) == (400, {"error": "bad_value", "field": "id"})
+        assert window({"op": "every", "id": "0" * 16, "every": "daily"}) == (404, {"error": "gone"})
+        assert (window(), rows()) == before
+
+        # a hand search is running for 1800 seconds, then late: a new one starts, `done` on it changes nothing
+        wipe()
+        c, d = do(S("late one"), T)
+        assert c == 200 and d["search"] == {"state": "running", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(T))}, d
+        rl = rows()[0]["run"]
+        assert state(T + 1799) == "running" and state(T + 1800) == "late"
+        assert do(S("again"), T + 1799) == (409, {"error": "busy"})
+        assert do({"op": "searches"}, T + 1800, GROUP_ROW) == (200, {"rows": []}), "a late hand search was handed out"
+        for kind in ("done", "cannot"):
+            assert do({"op": kind, "run": rl}, T + 1800, GROUP_ROW) == (200, {"run": rl}) and state(T + 1900) == "late", kind
+        assert do({"op": "add", "group": dict(found, url="https://www.facebook.com/groups/after")}, T + 1900, GROUP_ROW)[1].get("id")  # a group added after it still lands
+        c, d = do(S("new one"), T + 1900)
+        assert c == 200 and d["search"]["state"] == "running" and len(rows()) == 1 and rows()[0]["run"] != rl
+        assert do({"op": "done", "run": rl}, T + 1901, GROUP_ROW) == (404, {"error": "gone"}), "a replaced run was closed"
+
+        # saved searches: the same search reuses its row, a one-off never stays, twenty at most
+        wipe()
+        U = T + 10000
+        d = go("Garden  Club", "daily", U)
+        assert [(s["keywords"], s["every"], s["next"], s["hand"]) for s in rows()] == [("Garden  Club", "daily", U + 86400, True)]
+        sid = d["saved"][0]["id"]
+        assert d["saved"] == [{"id": sid, "platform": "facebook", "keywords": "Garden  Club", "every": "daily"}]
+        d = go(" garden club ", "weekly", U + 100)
+        assert len(rows()) == 1 and (rows()[0]["every"], rows()[0]["next"]) == ("weekly", U + 100 + 604800) and d["saved"][0]["id"] == sid
+        go("one off", "", U + 200)
+        go("another", "", U + 300)
+        assert [(s["keywords"], s["hand"]) for s in rows()] == [("garden club", False), ("another", True)], rows()
+        for n in range(19):
+            go("topic %d" % n, "6h", U + 400 + n * 10)
+        assert len([s for s in rows() if s["every"]]) == 20
+        assert do(S("one more", "daily"), U + 1000) == (409, {"error": "full"}) and len(rows()) == 20
+        assert do(S("topic 3", "daily"), U + 1000)[0] == 200  # the same search is no new one
+
+        # every and unsave
+        wipe()
+        aid = go("alpha", "6h", T)["saved"][0]["id"]
+        c, d = do({"op": "every", "id": aid, "every": "weekly"}, T + 5)
+        assert c == 200 and (rows()[0]["every"], rows()[0]["next"]) == ("weekly", T + 604800) and d["saved"][0]["every"] == "weekly"
+        assert do({"op": "every", "id": aid, "every": ""}, T) == (400, {"error": "bad_value", "field": "every"})
+        assert do({"op": "every", "id": "0" * 16, "every": "daily"}, T) == (404, {"error": "gone"})
+        assert do({"op": "unsave", "id": aid}, T + 10)[0] == 200 and rows() == [] and do({"op": "unsave", "id": aid}, T + 11) == (404, {"error": "gone"})
+        d = do(S("beta", "daily"), T + 20)[1]
+        rb = rows()[0]["run"]
+        assert do({"op": "unsave", "id": d["saved"][0]["id"]}, T + 21)[1]["saved"] == []
+        assert (rows()[0]["every"], rows()[0]["next"]) == ("", None), "an unsaved search that is running was dropped"
+        assert [x["run"] for x in take(T + 22)] == [rb] and state(T + 23) == "done"
+
+        # the schedule: each saved search on its own interval, a repeat is never the hand search
+        wipe()
+        cs, A = hub.chat, T + 100000
+        go("alpha", "6h", A)
+        ra = one("alpha")
+        cs.group_tick(True, A + 21599)
+        assert one("alpha") == ra and cs.group_task is None
+        cs.group_tick(True, A + 21600)
+        na = one("alpha")
+        assert (na["state"], na["hand"], na["asked"], na["next"]) == ("waiting", False, A + 21600, A + 43200) and na["run"] != ra["run"], na
+        assert cs.group_task == {"id": na["run"], "at": A + 21600} and group_doc(db, A + 21601)["search"] is None, "a repeat showed as the hand search"
+        assert [x["run"] for x in do({"op": "searches"}, A + 21601, GROUP_ROW)[1]["rows"]] == [na["run"]]
+        cs.group_tick(False, A + 21602)
+        assert cs.group_task is None
+        go("beta", "daily", A + 30000)
+        cs.group_tick(True, A + 43200)  # alpha only: beta is due at A + 116400
+        assert one("alpha")["run"] != na["run"] and one("beta")["asked"] == A + 30000 and one("beta")["next"] == A + 30000 + 86400
+        # the hub was down ten days: each saved search runs once, never one for each interval missed
+        D = A + 10 * 86400
+        before = {w: one(w)["run"] for w in ("alpha", "beta")}
+        cs.group_tick(True, D)
+        got = {w: one(w) for w in ("alpha", "beta")}
+        assert all(got[w]["run"] != before[w] and got[w]["asked"] == D and got[w]["state"] == "waiting" for w in got), got
+        assert (got["alpha"]["next"], got["beta"]["next"]) == (D + 21600, D + 86400)
+        cs.group_tick(True, D)
+        assert {w: one(w)["run"] for w in got} == {w: got[w]["run"] for w in got}, "a second tick made a second run"
+        assert [x["run"] for x in do({"op": "searches"}, D + 1, GROUP_ROW)[1]["rows"]] == [got["alpha"]["run"], got["beta"]["run"]]
+        # a changed interval moves the next run; a removed search never runs
+        assert do({"op": "every", "id": group_doc(db, D)["saved"][0]["id"], "every": "weekly"}, D + 10)[0] == 200
+        assert do({"op": "unsave", "id": group_doc(db, D)["saved"][1]["id"]}, D + 11)[0] == 200
+        w1 = one("alpha")["run"]
+        cs.group_tick(True, D + 604799)
+        assert one("alpha")["run"] == w1 and [s["keywords"] for s in rows()] == ["alpha"], "a weekly search ran early, or a removed one stayed"
+        cs.group_tick(True, D + 604800)
+        assert one("alpha")["run"] != w1 and one("alpha")["next"] == D + 604800 + 604800
+        # a clock that was set back: a next time further off than one interval is pulled in
+        E = D + 700000
+        far = json.dumps(dict(one("alpha"), next=E + 10 ** 9))
+        assert db.write(lambda c: c.execute("UPDATE group_searches SET body = ?", (far,)))
+        cs.group_tick(True, E)
+        assert one("alpha")["next"] == E + 604800
+        # an unread repeat and then a hand search: the newest is the task, `searches` hands both
+        hand = do(S("hand"), E + 5)[1]
+        assert hand["search"]["state"] == "running"
+        cs.group_tick(False, E + 6)
+        assert cs.group_task == {"id": one("hand")["run"], "at": E + 5}, cs.group_task
+        assert len(do({"op": "searches"}, E + 7, GROUP_ROW)[1]["rows"]) == 2
+        cs.group_tick(False, E + 8)
+        assert cs.group_task is None
+        # submitted answers are work for the session too, and the newest of all
+        g = do({"op": "add", "group": dict(found, url="https://www.facebook.com/groups/asked")}, E + 20, GROUP_ROW)[1]["id"]
+        assert do({"op": "move", "id": g, "to": "joining"}, E + 21)[0] == 200
+        assert do({"op": "ask", "id": g, "ask": {"why": "w", "questions": [{"q": "Why?"}]}}, E + 22, GROUP_ROW)[0] == 200
+        aid = group_doc(db)["rows"][-1]["ask"]["id"]
+        assert do({"op": "submit", "id": g, "ask": aid, "answers": ["Because"]}, E + 100)[0] == 200
+        cs.group_tick(False, E + 101)
+        assert cs.group_task == {"id": aid, "at": E + 100}, cs.group_task
+        assert do({"op": "answers"}, E + 102, GROUP_ROW)[0] == 200
+        cs.group_tick(False, E + 103)
+        assert cs.group_task is None
+
+        # a start of the hub: what came due while it was down runs once
+        sdir = os.path.join(tmp, "groupsearch-state")
+        os.makedirs(sdir)
+        old = Db(db_file(sdir, proj))
+        assert old.write(lambda c: c.execute("INSERT INTO group_searches VALUES (?, ?)", ("0123456789abcdef", json.dumps({
+            "platform": "facebook", "keywords": "late riser", "every": "6h", "next": 1000.0, "run": "f" * 16, "asked": 500.0,
+            "state": "done", "hand": False}))))
+        old.close()
+        fresh = ChatStore()
+        open_db(fresh, sdir, proj)
+        try:
+            assert fresh.group_task and fresh.group_task["id"] != "f" * 16 and fresh.group_task["at"] > T, fresh.group_task
+        finally:
+            fresh.db.close()
+        # the minute work asks for the due runs
+        ticks, stop, out = [], threading.Event(), {}
+
+        class Quick:
+            chat = type("Chat", (), {"sweep": lambda self: None, "group_tick": lambda self, due=False, now=None: ticks.append(due)})()
+
+            def fetch(self):
+                return None
+
+        keep = {n: globals()[n] for n in ("HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "installed")}
+        globals().update(HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", installed=lambda home, project: ("9.9.9", ""))
+        hk = threading.Thread(target=housekeeping, args=(Quick(), tmp, tmp, os.path.join(tmp, "hkgroup-state"), stop, out), daemon=True)
+        try:
+            hk.start()
+            for _ in range(150):
+                if True in ticks:
+                    break
+                time.sleep(0.02)
+            assert True in ticks, "the minute work never asked for the due searches: %s %s" % (ticks, out)
+        finally:
+            stop.set()
+            hk.join(5)
+            globals().update(keep)
+
+        # no database: refused
+        db.close()
+        hub.chat.db = None
+        assert window(S("x")) == (503, {"error": "not_saved"}) and session({"op": "searches"}) == (503, {"error": "not_saved"})
+        hub.chat.group_tick(True, T)
+        assert hub.chat.group_task is None
+    finally:
+        close()
+
+
+def group_wake_selftest(hub, port, req, proj, tmp):
+    """Group work reaches the Community Manager: a listener that sends the group header and is idle is told once in RETELL and
+    TELL_MAX times at most (a typed message first, none after the work is read), another session is told to wake it when it does
+    not listen, and a listener that sends no header is handed none. The notice holds nothing of the work. Invented data only."""
+    db, session, window, close, cm, gen = group_rig(hub, port, req, proj, tmp, "groupwake.db")
+    W, T, mono, ep = GROUP_ROW, 1700000000.0, [5000.0], [1700000000.0]
+    sd = os.path.join(tmp, "groupwake-state")
+    os.makedirs(sd)
+    rows = {W, "tech-lead", "designer"}
+    S = lambda words, every="": {"op": "search", "platform": "facebook", "keywords": words, "every": every}
+    LISTEN = "w" * 32
+    saved_hold = hub.hold, hub.tick
+    try:
+        cs = ChatStore(lambda: mono[0], files_dir(sd, proj), proj)
+        cs.restore(waiting_file(sd, proj), rows, history_file(sd, proj))
+        cs.db = db
+        hub.chat = cs
+        mono[0] += 3700
+
+        def at():
+            ep[0] += 100
+            return ep[0]
+
+        def poll(row=W, group=True, idle=True, wake=True):
+            assert cs.listen(row, "s", LISTEN, set()), row
+            got = cs.claim(row, LISTEN, idle, wake, True, group)[1]
+            cs.drop(row, LISTEN)
+            return got
+
+        def hand(words, every=""):  # a search, and the store sees it
+            t = at()
+            assert group_do(db, S(words, every), "you", now=t)[0] == 200, words
+            cs.group_tick(False, t)
+
+        def read():  # the session reads the searches and the answers, and closes the searches
+            t = at()
+            got = group_do(db, {"op": "searches"}, W, now=t)[1]["rows"]
+            for r in got:
+                assert group_do(db, {"op": "done", "run": r["run"]}, W, now=t)[0] == 200
+            answers = group_do(db, {"op": "answers"}, W, now=t)[1]["rows"]
+            cs.group_tick(False, t)
+            return sorted(r["keywords"] for r in got), answers
+
+        def retell(n=1):
+            mono[0] += RETELL + 1 if n else 0
+
+        assert "typed by the owner" not in GROUP_NOTE and "nobody typed it" in GROUP_NOTE and "no approval" in GROUP_NOTE
+        # delivery: the header, an idle listener, nobody else, at most TELL_MAX tells, none once the work is read
+        assert poll() is None, "told with nothing waiting"
+        hand("first club")
+        run1 = cs.group_task["id"]
+        assert poll(group=False) is None and cs.group_told == (None, -1e9, 0), "told with no header"
+        assert poll("designer", wake=False) is None and poll(idle=False) is None, "told another row, or a busy one"
+        assert poll() == {"group": True} and W not in cs.waiters and cs.group_told[0] == run1 and cs.group_told[2] == 1
+        assert poll() is None, "told twice within RETELL"
+        for n in range(2, TELL_MAX + 1):
+            retell()
+            assert poll() == {"group": True} and cs.group_told[2] == n, n
+        retell()
+        assert poll() is None, "told more than TELL_MAX times"
+        assert read() == (["first club"], []) and cs.group_task is None
+        retell()
+        assert poll() is None, "told after the work was read"
+        # a typed message goes first and owes an answer: the work waits behind it
+        hand("second club")
+        cs.send(W, "typed words", rows)
+        got = poll()
+        assert got and got["text"] == "typed words" and "group" not in got, got
+        assert poll() is None
+        mono[0] += REPLY_GRACE + 1
+        assert poll() is None, "told while an answer was owed"
+        assert cs.reply(W, "s", "ok") and poll() == {"group": True}
+        read()
+        # a repeat told TELL_MAX times and never read does not hide a hand search made later
+        hand("repeat club", "6h")
+        read()
+        ep[0] += 6 * 3600
+        cs.group_tick(True, ep[0])
+        assert cs.group_task and cs.group_task["at"] == ep[0]
+        for _ in range(TELL_MAX):
+            retell()
+            assert poll() == {"group": True}
+        retell()
+        assert poll() is None
+        hand("later club")
+        assert poll() == {"group": True}, "a hand search was hidden by an unread repeat"
+        assert read() == (["later club", "repeat club"], []) and poll() is None
+        # submitted answers make the same notice, with nothing of theirs in it; a search made after: both are read, no third notice
+        t = at()
+        gid = group_do(db, {"op": "add", "group": {"platform": "facebook", "url": "https://www.facebook.com/groups/wake"}}, W, now=t)[1]["id"]
+        assert group_do(db, {"op": "move", "id": gid, "to": "joining"}, "you", now=t)[0] == 200
+        assert group_do(db, {"op": "ask", "id": gid, "ask": {"why": "private reason", "questions": [{"q": "private question"}]}}, W, now=t)[0] == 200
+        aid = group_doc(db)["rows"][-1]["ask"]["id"]
+        t = at()
+        assert group_do(db, {"op": "submit", "id": gid, "ask": aid, "answers": ["private answer"]}, "you", now=t)[0] == 200
+        cs.group_tick(False, t)
+        assert cs.group_task == {"id": aid, "at": t}
+        retell()
+        assert poll() == {"group": True}
+        hand("both club")
+        assert cs.group_task["id"] != aid
+        retell()
+        assert poll() == {"group": True}
+        got, answers = read()
+        assert got == ["both club"] and [a["answers"] for a in answers] == [["private answer"]] and cs.group_task is None
+        retell()
+        assert poll() is None, "a third notice after both were read"
+        # the work after a used-up answer notice: a card moved out of waiting and back is still handed over, one moved out is not
+        assert group_do(db, {"op": "move", "id": gid, "to": "joined"}, "you")[0] == 200
+        assert read()[1] == []
+
+        # no listener: another session is told to wake the Community Manager, TELL_MAX times at most; the waiting file holds none of it
+        mono[0] += NOTICE_COOLDOWN + WAITER_TTL + 1
+        hand("wake club")
+        told = []
+        for _ in range(TELL_MAX + 2):
+            retell()
+            told.append(poll("tech-lead", group=False))
+        assert told == [{"wake": [W]}] * TELL_MAX + [None] * 2, told
+        cs.send(W, "typed later", rows)  # a typed message after the tells were used up: the closed session is still woken
+        retell()
+        assert poll("tech-lead", group=False) == {"wake": [W]}, "a typed message to the closed Community Manager woke nobody"
+        assert cs.reply is not None
+        assert cs._save()
+        with open(waiting_file(sd, proj), encoding="utf-8") as f:
+            filed = f.read()
+        assert "club" not in filed and "private" not in filed and "searches" not in filed, "the work reached the waiting file"
+        assert not [m for r, m in cs._waiting() if r == W and m["state"] == "queued" and "club" in json.dumps(m)]
+        assert read()[0] == ["wake club"]
+        assert poll(group=False)["text"] == "typed later" and cs.reply(W, "s", "ok")
+        # a listener that sends no header is handed none, and its messages and wake notices work as before
+        mono[0] += NOTICE_COOLDOWN + 1
+        hand("quiet club")
+        retell()
+        assert poll(group=False) is None and cs.group_told[0] != cs.group_task["id"]
+        cs.send("designer", "for the designer", rows)
+        assert poll(group=False)["wake"] == ["designer"], "a wake notice was lost for a listener with no header"
+        cs.send(W, "typed again", rows)
+        assert poll(group=False)["text"] == "typed again" and cs.reply(W, "s", "ok")
+        read()
+
+        # over the real connection: only a hook that sends X-Hub-Group: 1 is handed it
+        hub.hold, hub.tick = 0.05, 0.01
+        retell()
+        hand("route club")
+
+        def route(header):
+            cs.waiters.clear()
+            w, n = secrets.token_hex(16), secrets.token_hex(16)
+            hd = {"X-Hub-Session": "s-cm", "X-Hub-Host": cm, "X-Hub-Waiter": w, "X-Hub-Nonce": n,
+                  "X-Hub-Proof": proof(hub.key, "w", port, "|".join((n, cm, "s-cm", w)))}
+            if header is not None:
+                hd["X-Hub-Group"] = header
+            c, d, _ = req("GET", "/api/chat/wait", hd)
+            return c, json.loads(d)
+
+        for off in (None, "0", "true", ""):
+            c, d = route(off)
+            assert c == 200 and d["message"] is None and "group" not in d, ("handed a notice with no header", off, d)
+            assert cs.group_told[0] != cs.group_task["id"], "marked told for a hook that cannot read it"
+        c, d = route("1")
+        assert c == 200 and set(d) == {"run", "message", "group"} and d["message"] is None and d["group"] is True, d
+        assert "club" not in json.dumps(d)
+        c, d = route("1")
+        assert c == 200 and "group" not in d, ("told twice over the route", d)
+    finally:
+        hub.hold, hub.tick = saved_hold
+        close()
+
+
 def leads_selftest(hub, port, req, proj, tmp):
     """(row 649) Sales leads in the database: an older file keeps its data, a session bound to a Sales Team row adds and changes
     but its route has no delete, a session bound to another row or to none is refused, and of the windows these requests use a
@@ -12637,7 +15307,7 @@ def leads_selftest(hub, port, req, proj, tmp):
         return c, json.loads(d) if d[:1] == b"{" else d
 
     try:
-        assert db.read("PRAGMA user_version") == [(2,)], "a version 1 database was not migrated: %s" % db.read("PRAGMA user_version")
+        assert db.read("PRAGMA user_version") == [(3,)], "a version 1 database was not migrated: %s" % db.read("PRAGMA user_version")
         assert db.read("SELECT v FROM meta WHERE k = 'picture.qa'") == [("x",)] and db.read("SELECT id FROM history") == [("a",)]
         assert db.read("SELECT count(*) FROM leads") == [(0,)] and db.read("SELECT count(*) FROM lead_notes") == [(0,)]
         assert window() == (200, {"rows": []}), window()
@@ -13454,8 +16124,9 @@ def delivery_selftest(hub, port, req, proj, tmp):
                 msg = {"id": "cd", "text": "arrived"}
             if mode[0] == "moved" and len(seen) == 2:  # a restarted hub hands a message out on its first answer
                 msg = {"id": "ef", "text": "kept"}
-            body = json.dumps(dict({"run": "r%d" % (len(seen) if mode[0] in ("runs", "moved") else 1), "message": msg},
-                                   **({"wake": ["developer", "x\nbad"]} if mode[0] == "wake" else {}))).encode()
+            body = json.dumps(dict({"run": "r%d" % (len(seen) if mode[0] in ("runs", "moved", "group") else 1), "message": msg},
+                                   **({"wake": ["developer", "x\nbad"]} if mode[0] == "wake" else {}),
+                                   **({"group": True} if mode[0] == "group" and len(seen) == 2 else {}))).encode()
             # "old": a hub from before "listening". "lost": it was listening, then another took the row
             refusal = "superseded" if mode[0] == "old" else "listening" if mode[0] == "lost" and len(seen) > 1 else None
             if bad and mode[0] == "refused":
@@ -13492,6 +16163,11 @@ def delivery_selftest(hub, port, req, proj, tmp):
     s = serve_fake()
     got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
     assert got == (2, wake_text(["developer"])) and seen[0].get("X-Hub-Wake") == "1", ("the hook lost a wake", got)
+    close(s)
+    seen[:], mode[0] = [], "group"  # the run changes with the notice: it still gets through
+    s = serve_fake()
+    got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
+    assert got == (2, GROUP_NOTE) and seen[0].get("X-Hub-Group") == "1" and len(seen) == 2, ("the hook lost a Community notice", got, len(seen))
     close(s)
     seen[:], mode[0] = [], "moved"
     s = serve_fake()
@@ -14501,7 +17177,9 @@ def waiting_selftest(hub, port, req, proj, tmp):
 
 def notice_selftest(hub, port, req, proj, tmp):
     """(P272) A confirmed message held for a row with no listener can leave a notice (row, count, at, id; never text) in
-    the waiting file, for the Project Manager to read. Derived, memory only, never restored."""
+    the waiting file, for the Project Manager to read. Derived, memory only, never restored. This test runs the store on the file,
+    as a hub without a usable database does; with the database that file is the notices export alone, and `waiting_db_selftest`
+    checks the same notice keys there (P266)."""
     sd = os.path.join(tmp, "notice-state")
     os.makedirs(sd)
     path, folder = waiting_file(sd, proj), files_dir(sd, proj)
@@ -14970,7 +17648,7 @@ def p4_selftest(hub, port, req, proj, tmp):
 
 
 def history_selftest(hub, port, req, proj, tmp):
-    """The whole conversation is kept in a local file, shown again after a restart, and never acted on."""
+    """Without a database the whole conversation is kept in a local file, shown again after a restart, and never acted on."""
     assert "history_file" in globals(), "no history file yet"
     assert "HSAVE_GAP" in globals() and HIST_FILE_MAX == 16 * 1024 * 1024, "history writes are not throttled yet"
     real_gap = HSAVE_GAP
@@ -15328,6 +18006,9 @@ def main():
     p.add_argument("--card")  # the answered-gate hook allows it; none when left out
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p = sub.add_parser("queue")  # (row 617 T1) read-only: ids and row names of the waiting queue, never text
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
     p = sub.add_parser("open-questions")  # (row 677) read-only: which sessions have an open question, never its text
     p.add_argument("--project")
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
@@ -15366,6 +18047,11 @@ def main():
     p.add_argument("args", nargs="*")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p = sub.add_parser("group")  # Community Manager session; the group on stdin, the stage as an argument
+    p.add_argument("action", choices=("add", "list", "ask", "reject", "answers", "sent", "searches", "done", "cannot"))
+    p.add_argument("args", nargs="*")
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     sub.add_parser("selftest")
     try:
         a = ap.parse_args()
@@ -15377,6 +18063,13 @@ def main():
         sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name, a.replace))
     if a.cmd == "address":
         sys.exit(address(project_of(a.project) or os.getcwd(), a.state_dir, a.restart))
+    if a.cmd == "queue":  # (row 617 T1) read-only; ids and row names alone
+        project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+        while not has_team(project) and os.path.dirname(project) != project:
+            project = os.path.dirname(project)
+        code, line = queue_ids(a.state_dir, project)
+        print(line)
+        sys.exit(code)
     if a.cmd == "open-questions":
         project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
         while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
@@ -15384,7 +18077,7 @@ def main():
         code, lines = open_questions(a.state_dir, project)
         print("\n".join(lines))
         sys.exit(code)
-    if a.cmd in ("ask", "note", "preview", "withdraw", "report", "picture", "lead"):
+    if a.cmd in ("ask", "note", "preview", "withdraw", "report", "picture", "lead", "group"):
         try:
             project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
             while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
@@ -15400,6 +18093,9 @@ def main():
             elif a.cmd == "lead":
                 code, said = lead_hub(a.action, a.args, lambda: sys.stdin.buffer.read().decode("utf-8-sig"), sid, host, project,
                                       a.state_dir)
+            elif a.cmd == "group":
+                code, said = group_hub(a.action, a.args, lambda: sys.stdin.buffer.read().decode("utf-8-sig"), sid, host, project,
+                                       a.state_dir)
             elif a.cmd == "picture":
                 text = "" if a.none else sys.stdin.buffer.read().decode("utf-8-sig").strip()
                 code, said = (picture_hub(text, sid, host, project, a.state_dir) if text or a.none
@@ -15416,6 +18112,7 @@ def main():
                              else "NOT posted: the report could not be sent" if a.cmd == "report"
                              else "NOT saved: the picture could not be sent" if a.cmd == "picture"
                              else "NOT done: the leads could not be reached" if a.cmd == "lead"
+                             else "NOT done: the groups could not be reached" if a.cmd == "group"
                              else "NOT posted: the update could not be sent")
         print(said)
         sys.exit(code)
