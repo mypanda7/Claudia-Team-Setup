@@ -89,8 +89,10 @@ not happen again." Each rule below comes from a mistake that happened more than 
 5. RULE: Right after `git worktree add`, make the `node_modules` junctions. Never `git worktree remove`, `rm -rf` or
    recreate a folder through a junction: remove the junction itself first. CHECK: the entry count of the main
    checkout's `node_modules` is the same after any worktree clean-up.
-6. RULE: After a rebuild or an owner ruling, grep the comments, the record's DEVIATION and OPEN lines and the copy for
-   the old behaviour's name, and fix them in the same commit. CHECK: grep for the old name finds nothing stale.
+6. RULE: After a rebuild, an owner ruling, or a fix that changes a shared word, shape or limit, grep the comments,
+   the record's DEVIATION and OPEN lines, the copy, and every test and doc that states it (this file, old selftests)
+   for the old behaviour's name or wording, and fix them in the same commit. CHECK: grep for the old name or wording
+   finds nothing stale.
 7. RULE: React hooks are called at the top of a component, never inline in JSX or after a condition. CHECK: the
    typecheck passes and you have read the component's first lines.
 8. RULE: A focus-return or layout change is tested for the second-opener case (open the first item, open the second,
@@ -109,7 +111,8 @@ not happen again." Each rule below comes from a mistake that happened more than 
     working tree before the fix, or the commit that adds only the tests); a test placed after another failing case is
     not red on its own. Any extra goes in a `RED note:` line. CHECK: one RED line or an explicit `RED note:` per case.
 13. RULE: A mark or stamp filled from history (backfill) must never be read by a later rule as "no value yet" (a filled
-    stamp must not start anything). CHECK: a selftest case for the answers given twice and a reload.
+    stamp must not start anything). CHECK: a selftest case that reads the board a second and a third time
+    and again after a reload from the file.
 14. RULE: Never read a tag across a joined field (Stage + Next); parse each field alone. CHECK: a case with the tag last
     in Stage and text in Next.
 15. RULE: Test fixtures are built from the real board shape (a real copy of the board file, read only, used for a
@@ -120,8 +123,8 @@ not happen again." Each rule below comes from a mistake that happened more than 
     line. CHECK: the records check passes.
 17. RULE: Before routing a peer's fix, read `git log` for it; a fix may already be in. CHECK: the message names the
     commit looked at.
-18. RULE: Files on Windows are CRLF on disk: patch with read/replace/write that keeps `\r\n`, and check the replace
-    count is 1. CHECK: `git diff --stat` shows only the intended lines.
+18. RULE: Check the file's own line endings first (`git ls-files --eol <file>`; some files are CRLF, some LF), keep
+    them when patching, and check the replace count is 1. CHECK: `git diff --stat` shows only the intended lines.
 19. RULE: Say a session is "aligned" with a new plugin version only after reading every file the notice names, or name
     what was skipped. CHECK: the read calls for the session brief and the workflow skill are in this turn.
 20. RULE: Never state "unchanged since X" or "same as build N" about history without checking it. CHECK: `git log -p`
