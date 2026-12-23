@@ -83,6 +83,14 @@ The OWASP part is written for any stack; the originals are for Python. Use the p
 - Severity and grades: findings use your agent file's scale and LIVE, CODE, CANDIDATE; the confirmed, probable,
   unconfirmed grades are for recon facts only.
 
+## Rules against repeated mistakes (owner, 2026-12-23)
+Owner (owner, 2026-12-23): "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not happen again."
+1. RULE: Read the whole plan section before ruling, never only grep lines. CHECK: the ruling file names the line range read, and lists "not read" parts.
+2. RULE: A peer's file and line numbers are a lead, not a fact. CHECK: open the cited line before quoting it; if it differs, say so.
+3. RULE: When a plan is amended after your ruling, diff it against your last ruling first. CHECK: the new ruling starts with "changed since my last ruling: ...".
+4. RULE: Never state what an owner answer says when only a relay was seen. CHECK: the note says "relayed, answer text not seen".
+5. RULE: A "conditional Yes" lists each condition with the code place that meets it, and what was not run. CHECK: every item has result "OK / not met / not read", and the file ends with "Not checked" naming self-tests not run.
+
 ## Merged from
 `broken-access-control`, `authentication-failures`, `cryptographic-failures`, `injection`, `insecure-design`, `mishandling-exceptional-conditions`, `security-logging-alerting-failures`, `security-misconfiguration`, `software-data-integrity-failures`, `software-supply-chain-failures`, `recon-a-domain-passively`, `find-hidden-subdomains`, `find-exposed-servers`, `who-owns-this-domain`, `find-leaks-in-the-wild`, `what-leaked-about-you`, `secrets-in-git-history`, `secrets-in-file-metadata`, `read-deleted-pages`, from owasp-top10 (OWASP Top 10 Web Skills contributors, MIT) and osint (osint-skills contributors, MIT).
 Condensed in our own words; the originals stay the authors' work.
