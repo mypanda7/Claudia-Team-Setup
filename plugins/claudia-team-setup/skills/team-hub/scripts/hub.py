@@ -90,12 +90,15 @@ Subcommands:
                                            secret shape the check knows; it is a safety net, other shapes pass (P202)
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
   withdraw [--project P] [--state-dir D]   run by a session: close its own open question, if any (stdin not read) (P258)
-                                           (exit 0 withdrawn or none open, 1 not done: the hub is not running or not proven) (P258)
+                                           (exit 0 withdrawn or none open, 1 not done: the hub is not running; 1 also when its answer is
+                                           not proven: it may have closed the question, so check Claudia) (P258) (PS62)
   withdraw --answered ID [--project P] [--state-dir D]
                                            run by a session: close that open question of its own and show the line on stdin
-                                           in its chat, as answered in Claude; secrets in the line are hidden (PS62)
-                                           (exit 0 withdrawn, 1 not done: no such open question of yours, no line, or the hub
-                                           is not running or not proven; nothing is closed or posted) (PS62)
+                                           in its chat, as answered in Claude; the secret shapes the check knows are hidden in the
+                                           line, other secrets pass (PS62)
+                                           (exit 0 withdrawn, 1 not done: no such open question of yours, no line, or the hub is
+                                           not running; 1 also when its answer is not proven: the question may be closed and the
+                                           line posted, so check Claudia) (PS62)
   preview --name N <url> [--project P] [--state-dir D]
                                            run by a session: publish a preview in its own chat (exit 0 published, exit 1 not;
                                            a name or address that looks like a secret is refused with exit 1, nothing published)
@@ -6154,13 +6157,13 @@ def delivery_check(state_dir, project, now=None):
 
 def withdraw_hub(sid, host, project, state_dir, answered=None, line=""):
     """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent (P258). With
-    `answered` (a question id), `line` is shown in the chat, its secrets hidden before it is sent, as a reply's are (PS62)."""
+    `answered` (a question id), `line` is shown in the chat, the secret shapes the check knows hidden before it is sent, as in a reply (PS62)."""
     about = {}
     if answered is not None:
         if not reply_text(line):
             return 1, "NOT withdrawn: nothing to show on stdin"
         shown = reply_text(line, lambda t: hide_secrets(t, project))
-        about = {"answered": answered, "text": REPLY_NOTE if shown is None else shown}  # not checked: the reply's fixed note
+        about = {"answered": answered, "text": REPLY_NOTE if shown is None else shown}  # not checked: the reply's fixed note (PS62)
     st, why = client_hub(state_dir, project)
     if not st:
         return 1, "NOT withdrawn: Team Hub is not running\n" + HUB_WHY[why]
@@ -6169,8 +6172,10 @@ def withdraw_hub(sid, host, project, state_dir, answered=None, line=""):
         "Content-Type": "application/json", "X-Hub-Proof": proof(
             st["key"], "x", st["port"], "POST|/api/chat/withdraw|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
     code, d = got or (0, {})
-    if code != 200:
-        return 1, "NOT withdrawn: %s" % ({403: "Team Hub does not know this session"}.get(code, "no proven answer from Team Hub"))
+    if code == 403:
+        return 1, "NOT withdrawn: Team Hub does not know this session"
+    if code != 200:  # the hub may have acted and its answer been lost (PS62)
+        return 1, "NOT proven withdrawn: no proven answer from Team Hub; check Claudia, the question may be closed"
     if answered is not None and not d.get("q"):
         return 1, "NOT withdrawn: not an open question of this session; nothing posted"
     return 0, "question %s withdrawn" % d["q"] if d.get("q") else "no open question"
@@ -17085,7 +17090,7 @@ def question_selftest(hub, port, req, proj, tmp):
     owner, owed, count = hub.chat.owner_at, dict(hub.chat.awaiting), (len(said()), len(said("developer")))
     mail = secrets.token_hex(6) + "@" + "example.com"
     none = (1, "NOT withdrawn: not an open question of this session; nothing posted")
-    for bad in ("0" * 16, other, ""):  # no such id, another row's question, an empty id (never read as a plain withdraw)
+    for bad in ("0" * 16, other, ""):  # no such id, another row's question, an empty id (never read as a plain withdraw) (PS62)
         assert cli("Answered in Claude: yes", "--answered", bad) == none, ("withdraw --answered", bad)
     assert cli(" \n\t\x01", "--answered", q) == (1, "NOT withdrawn: nothing to show on stdin")
     assert cli("x", "--answered", q, sid="s-gone")[0] == 1
@@ -17104,9 +17109,9 @@ def question_selftest(hub, port, req, proj, tmp):
     n = len(said("developer"))
     assert cli("Answered in Claude: 1", "--answered", other, sid="s-dev", host=dev) == none and len(said("developer")) == n, \
         "a question already answered in Claudia"
-    q = ask("Long one?")[1]["q"]  # a reply-sized line passes the route's body cap
+    q = ask("Long one?")[1]["q"]  # a reply-sized line passes the route's body cap (PS62)
     assert cli("é" * 15000, "--answered", q) == (0, "question %s withdrawn" % q) and said()[-1]["text"] == "é" * 15000
-    q = ask("Unchecked?")[1]["q"]  # the check not done in time: closed all the same, with the note a reply posts then
+    q = ask("Unchecked?")[1]["q"]  # the check not done in time: closed all the same, with the note a reply posts then (PS62)
     was = globals()["hide_secrets"]
     globals()["hide_secrets"] = lambda *a: None
     try:
@@ -19553,7 +19558,7 @@ def main():
         except Exception:
             code, said = 1, ("NOT queued: the question could not be sent. Ask it here." if a.cmd == "ask"
                              else "NOT published: the preview could not be sent" if a.cmd == "preview"
-                             else "NOT withdrawn: the question could not be withdrawn" if a.cmd == "withdraw"
+                             else "NOT proven withdrawn: the call failed; check Claudia, the question may be closed" if a.cmd == "withdraw"
                              else "NOT posted: the report could not be sent" if a.cmd == "report"
                              else "NOT saved: the picture could not be sent" if a.cmd == "picture"
                              else "NOT done: the leads could not be reached" if a.cmd == "lead"
