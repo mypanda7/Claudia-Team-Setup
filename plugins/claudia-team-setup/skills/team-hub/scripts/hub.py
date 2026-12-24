@@ -2618,7 +2618,7 @@ def git_saved(git, project, rel):
     return c1 == 0 and c2 == 0 and c3 == 0 and bool(head.strip()) and head.strip() == mine.strip()
 
 
-PUSHED_ID = re.compile(r"\b(?!20\d{6}\b)[0-9a-f]{7,40}\b", re.I)  # team.py's COMMIT_ID: an 8-digit date is no commit id
+PUSHED_ID = re.compile(r"\b(?!20\d{6}\b)[0-9a-f]{7,40}\b", re.I)  # team.py's COMMIT_ID: an 8-digit date is no commit id (PS61)
 _pushed_cache = {}  # (repo, origin/main tip, id) -> the id is in that tip, as git itself answered (P277)
 
 
@@ -2710,8 +2710,8 @@ def unproven(r, now):
     """Out of Ready to push for lack of proof (PS61): QA, tagged partial. An audited card waits for DevOps's dry run, so
     DevOps is who moves it next, and its push hold, which the page reads as a wait for the owner, is not shown."""
     r["col"] = "qa"
-    r["tags"] = [t for t in r["tags"] if t != "partial"] + ["partial"]  # a new list: the cached row shares the old one
-    if STAGE_MAP[1][0].search(now):  # the audit pass or "done local" that STAGE_MAP reads as Ready
+    r["tags"] = [t for t in r["tags"] if t != "partial"] + ["partial"]  # a new list: the cached row shares the old one (PS61)
+    if STAGE_MAP[1][0].search(now):  # the audit pass or "done local" that STAGE_MAP reads as Ready (PS61)
         r["waiting"] = {"who": "DevOps", "what": ""}
         for k in ("stage", "next"):
             if r.get(k):

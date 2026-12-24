@@ -619,9 +619,12 @@ disagrees with this list, the list wins (PS54).
    counts too and cancels that line's `PASS` as well, as in `QA: PASS <commit>, then QA: FAIL` (PS57). Only double quotes or
    backticks exempt such a mention; single quotes do not (PS57). The owner
    says ship anyway with `--ship-anyway "<the owner's words>"`, which prints the words and skips this check only (PS57).
-   The push also stops, listing them, unless every other code commit it ships is named by one record, on a `COMMIT:` line of its
-   `## Result` or on a verdict line, whose QA and audit `PASS` stand on that commit or a later one that holds it and is itself in the push (PS61). A
-   rebased copy is named by its new id, and `--ship-anyway` skips this too (PS61). `records-commit` judges each dry-run receipt
+   The push also stops, listing them, unless every other code commit it ships is named by one record whose latest QA and audit
+   verdicts, on that commit or a later one that holds it and is itself in the push, are both `PASS` (PS61). A record names the ids that open a
+   `COMMIT:` line of its `## Result` (`COMMIT: <commit>, <commit> and <commit>`; brackets are skipped, and any other word ends the list, so
+   write no repo name before the id and give a commit with its title a line of its own), and the commit of a `PASS`; an id on a `FAIL` line names nothing (PS61). A `FAIL` that names such a
+   commit, in any record, QA or audit file, stops the push too, and the STOP names the file, until the same file has a later `PASS` of
+   its kind on a commit that holds it and is in the push (PS61). A rebased copy is named by its new id, and `--ship-anyway` skips this too (PS61). `records-commit` judges each dry-run receipt
    again and removes one that no longer passes (PS61).
 4. QA and audit judge one fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).
 5. Privacy, consent, deletion and access faults always fail; fix-round code is checked too (owner, 2026-12-24, PS54).
