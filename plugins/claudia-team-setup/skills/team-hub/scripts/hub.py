@@ -251,7 +251,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
-         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups")
+         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/board/push/confirm")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -345,7 +345,8 @@ UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F
 # other routes are signed when X-Hub-Pair is sent
 SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
-          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set")
+          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set",
+          "/api/board/push/confirm")
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
 # answers and questions still fit beside them
 QUEUE_MAX = 100
@@ -2357,19 +2358,26 @@ def push_remote_norm(url):
     return "/".join(m.groups()).lower() if m else None
 
 
-def push_remote_pinned(project, repo, stored):
-    """(ok, word): origin (fetch and push address) is the stored host/owner/repo and no insteadOf rewrite is set; read-only git."""
+def push_remote_read(project, repo):
+    """`host/owner/repo` of origin as this computer has it, or None: unreadable, an insteadOf rewrite set, more than one address, or fetch
+    and push differ; read-only git."""
     d, git = push_repo_dir(project, repo), git_exe(project)
-    if not (d and git and isinstance(stored, str) and stored):
-        return False, "remote"
+    if not (d and git):
+        return None
     base = [git, "--literal-pathspecs", "-C", d]
     if PUSH_RUNNER(base + ["config", "--get-regexp", r"^url\..*insteadof$"], project, 30)[0] != 1:  # 1 = none set; 0 or an error = refuse
-        return False, "remote"
+        return None
+    got = set()
     for extra in ([], ["--push"]):
-        code, text = PUSH_RUNNER(base + ["remote", "get-url"] + extra + ["origin"], project, 30)
-        if code != 0 or push_remote_norm(text) != stored:
-            return False, "remote"
-    return True, "ok"
+        code, text = PUSH_RUNNER(base + ["remote", "get-url", "--all"] + extra + ["origin"], project, 30)  # --all: a second address never hides
+        got.add(push_remote_norm(text) if code == 0 else None)
+    return got.pop() if len(got) == 1 else None
+
+
+def push_remote_pinned(project, repo, stored):
+    """(ok, word): origin reads as the stored host/owner/repo (push_remote_read)."""
+    ok = isinstance(stored, str) and bool(stored) and push_remote_read(project, repo) == stored
+    return (True, "ok") if ok else (False, "remote")
 
 
 def push_remote_tip(project, name, sha, left):
@@ -7447,7 +7455,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # (row 624) refused by default: only OPEN_POSTS and the two pairing routes are for an unconfirmed window
         if (method == "POST" and path not in OPEN_POSTS + ("/api/chat/pair", "/api/chat/pair-code")
                 and (me is None or not hub.chat.confirmed(me))):
-            if path == "/api/board/push":  # (row 679) a refused press leaves its line too
+            if path in ("/api/board/push", "/api/board/push/confirm"):  # (row 679) a refused press leaves its line too
                 push_note(hub, str(me), "locked", time.time())
             return self.err(403, "confirm")
         if path == "/api/chat/file" and method == "POST":
@@ -7792,6 +7800,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.js(*push_press(hub, op, me))
             refused, text = push_text(hub.project, op)
             return self.js(*(refused or hub.chat.push(text, op["rows"], keys(), me)))
+        if path == "/api/board/push/confirm":
+            return self.js(*push_confirm(hub, op, me))
         if path == "/api/tasks":
             return self.js(*apply_op(hub.store, op, keys()))
         if path == "/api/chat/pair-code" and set(op) <= {"auto"} and op.get("auto", True) is True:  # {} or {"auto": true}, nothing else (P246)
@@ -8455,7 +8465,7 @@ def ensure_log(state_dir, kind, reason, once=False, name="-ensure.log"):
 
 
 # --- push from Claudia, store and logs (row 679 P4): fixed words, card numbers and short shas only; never a PIN, key, git text, address or path
-PUSH_WORDS = ("wrong", "locked", "changed", "off", "unlocked", "started", "pushed", "stopped", "capped", "store")
+PUSH_WORDS = ("wrong", "locked", "changed", "off", "unlocked", "started", "pushed", "stopped", "capped", "store", "remote", "confirmed")
 PUSH_CAP = None  # real pushes per UTC day, hub-wide (Security U5); none since the owner chose no limits (2026-12-23), a number turns the cap back on
 PUSH_DIGESTS_KEEP = 20
 PUSH_ATTEMPT_DAYS = 90
@@ -9308,6 +9318,62 @@ def push_stored(db):
     return {k: v for k, v in got.items() if k in PUSH_REPOS and isinstance(v, str)} if isinstance(got, dict) else {}
 
 
+def push_address(project, stored):
+    """{repo: {"now": the address read just now or None, "was": the confirmed one or None}} for both repos (row 679, F3)."""
+    return {n: {"now": push_remote_read(project, n), "was": stored.get(n)} for n in PUSH_REPOS}
+
+
+def push_address_digest(key, rows):
+    """What a view token is bound to: the window's key and the addresses shown; the prefix keeps it apart from a release digest."""
+    return "address:" + hashlib.sha256(json.dumps([key, rows], sort_keys=True).encode()).hexdigest()
+
+
+def push_address_answer(error, rows, key, now):
+    """The body of a 409 that shows the addresses; a view token only when both read clean, so there is nothing to confirm otherwise."""
+    body = {"error": error, "repos": rows}
+    if all(r["now"] for r in rows.values()):
+        body["view"] = view_token_issue(push_address_digest(key, rows), now, key)
+    return body
+
+
+def push_confirm(hub, op, me, now=None):
+    """POST /api/board/push/confirm {view}: the owner confirms the push addresses he was shown (row 679, F3): (code, body). The only writer
+    of the `meta` row `push.remote`. It takes no address from the request, needs a live unlock (not used up here) and never pushes."""
+    now = time.time() if now is None else now
+    cs, project = hub.chat, hub.project
+    ok, key, wid = cs.push_who(me)
+
+    def end(code, body, word):
+        push_note(hub, wid, word, now)
+        return code, body
+    if not ok:
+        return end(403, {"error": "confirm"}, "locked")
+    if set(op) != {"view"} or not isinstance(op["view"], str):
+        return end(400, {"error": "bad_request"}, "changed")
+    if not push_direct(project):
+        return end(409, {"error": "off"}, "off")
+    if push_blocked_until(cs.db) > now:
+        return end(409, {"error": "blocked"}, "locked")
+    if not key:  # a window opened by a link
+        return end(403, {"error": "window"}, "locked")
+    if not unlock_valid(key, now):
+        return end(403, {"error": "pin"}, "locked")
+    try:
+        with cs.push_lock:
+            rows = push_address(project, push_stored(cs.db))
+            if not all(r["now"] for r in rows.values()):
+                return end(409, push_address_answer("address", rows, key, now), "remote")
+            if not view_token_take(op["view"], push_address_digest(key, rows), now):  # moved since it was shown, or not this window's look
+                return end(409, push_address_answer("changed", rows, key, now), "changed")
+            push_doc_put(cs.db, "remote", {n: r["now"] for n, r in rows.items()})
+    except PushStoreError:
+        return end(503, {"error": "store"}, "store")
+    for n, r in rows.items():
+        if r["now"] != r["was"]:
+            cs.push_line(PUSH_ROW, "Push address confirmed for %s." % n)
+    return end(200, {}, "confirmed")
+
+
 def push_worker(hub, project, rel, run, wid, stored):
     """The one thread of a press: runs push_release, then saves the result, tells the owner and DevOps, writes the logs. Never raises."""
     cs, res, cards = hub.chat, None, run["cards"]
@@ -9441,6 +9507,9 @@ def push_press(hub, op, me, now=None):
             if not d or not public_repo_check(project, d, team[0]["commits"])[0]:
                 return end(409, {"error": "private"}, "changed")
         stored = push_stored(cs.db)
+        seen = push_address(project, stored)  # (row 679, F3) before anything is spent: the unlock and the digest stay good for the next press
+        if any(not seen[r["name"]]["now"] or seen[r["name"]]["now"] != seen[r["name"]]["was"] for r in rel["repos"]):
+            return end(409, push_address_answer("remote", seen, key, now), "remote")
         with cs.push_lock:
             late = push_late(hub, rel, rows, rev, now)  # (plan step 6) the cheap checks again, now that nothing else can start a push
             if late:
@@ -9874,7 +9943,7 @@ def push_route_selftest():
     """(row 679 P8) The press route with fakes only: the runner raises unless a case sets its own, release and board are stand-ins, throwaway
     folders, a made-up PIN, put back at the end."""
     import inspect
-    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "git_exe", "team_repo", "release_view")
+    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "git_exe", "team_repo", "release_view", "push_remote_read")
     keep = {n: globals().get(n, KeyError) for n in names}
     saved = UNLOCK["marks"], UNLOCK["block"], dict(VIEW_TOKENS)
     UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
@@ -9926,8 +9995,10 @@ def push_route_selftest():
             return {"state": "pushed", "repos": {r["name"]: {"sha": r["tip"][:7], "state": "pushed", "word": "ok"} for r in rel["repos"]}}
         globals().update(PUSH_RUNNER=boom, release_load=fake_release, release_check=lambda p, r: (state["check"], "ok"),
                          public_repo_check=lambda p, d, c: (state.setdefault("pub", []).append(c) or state["public"], "ok"),
-                         release_view=lambda p, r: {"fake": 1}, push_release=fake_push, board_doc=lambda p: board, git_exe=lambda p: "git", team_repo=lambda p: os.path.join(base, "team"))
+                         release_view=lambda p, r: {"fake": 1}, push_release=fake_push, board_doc=lambda p: board, git_exe=lambda p: "git", team_repo=lambda p: os.path.join(base, "team"),
+                         push_remote_read=lambda p, n: "host/owner/" + n)
         os.makedirs(os.path.join(base, "team"))
+        push_doc_put(db, "remote", {n: "host/owner/" + n for n in PUSH_REPOS})  # confirmed; push_address_selftest covers the rest
 
         def press(me="pd", pin="", rows_=("668",), rev="r1", digest=None, view=None, at=None):
             now[0] += 4  # past the 3 s PIN gap
@@ -10201,6 +10272,150 @@ def push_view_selftest():
         DETAIL_CACHE.clear()
 
 
+def push_address_selftest():
+    """(row 679, F3) The owner's confirm of the push addresses, on real git repos with remotes nothing ever contacts; the release, the board and
+    the push itself are stand-ins."""
+    import inspect
+    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "release_view")
+    keep = {n: globals()[n] for n in names}
+    saved = UNLOCK["marks"], UNLOCK["block"], dict(VIEW_TOKENS)
+    UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
+    with tempfile.TemporaryDirectory() as base:
+        pj, td, sd = (os.path.join(base, n) for n in ("acmeproj", "team", "state"))
+        for d in (pj, td, sd):
+            os.makedirs(d)
+        home = {k: os.environ.get(k) for k in ("HOME", "XDG_CONFIG_HOME")}
+        os.environ.update(HOME=base, XDG_CONFIG_HOME=base)  # this machine's own rewrite rules stay out of the test
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+
+        def g(d, *a):
+            subprocess.run([git_exe(pj), "-C", d] + list(a), check=True, capture_output=True, env=env)
+        url = lambda owner: "https://example.invalid/%s/repo.git" % owner
+        at = lambda owner: "example.invalid/%s/repo" % owner
+        db = Db(db_file(sd, pj))
+        try:
+            with open(os.path.join(pj, "CLAUDE.md"), "w", encoding="utf-8", newline="") as f:
+                f.write("Push to Prod button: on\nPush to Prod runs: in Claudia\nTEAM REPO CLONE: %s\n" % td)
+            for d, owner in ((pj, "one"), (td, "two")):
+                g(d, "init", "-q")
+                g(d, "remote", "add", "origin", url(owner))
+            cs = ChatStore(time.monotonic, project=pj)
+            cs.db = db
+            cs.devices = type("D", (), {"fresh": lambda self, d: d != "b" * 16, "known": lambda self, d: True})()
+            dev = "a" * 16
+            for pid, via, d in (("pd", "device", dev), ("pl", "link", None), ("pu", "device", "b" * 16), ("p2", "device", "c" * 16)):
+                cs.pairs[pid] = {"revoked": False, "closed": False, "via": via, "device": d}
+            hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd, "fetch": lambda self: None})()
+            now, runs, state = [time.time()], [], {"n": 0}
+
+            def newrel():
+                state["n"] += 1
+                state["rel"] = {"v": 2, "at": utc(), "repos": [{"name": "project", "tip": "a" * 40, "commits": ["a" * 40], "cards": ["668"]}], "_digest": "%064x" % state["n"]}
+
+            def fake_push(project, rel, say, again=None, stored=None):
+                runs.append(stored)
+                return {"state": "pushed", "repos": {r["name"]: {"sha": r["tip"][:7], "state": "pushed", "word": "ok"} for r in rel["repos"]}}
+
+            def reads_only(argv, cwd, left):
+                assert argv[4] in ("config", "remote"), "not a local read: %r" % (argv[4],)
+                return keep["PUSH_RUNNER"](argv, cwd, left)
+            board = {"state": "ok", "rev": "r1", "rows": [{"n": "668", "col": "ready", "tags": []}]}
+            globals().update(PUSH_RUNNER=reads_only, release_load=lambda p, at=None: dict(state["rel"]), release_check=lambda p, r: (True, "ok"),
+                             public_repo_check=lambda p, d, c: (True, "ok"), release_view=lambda p, r: {}, push_release=fake_push, board_doc=lambda p: board)
+
+            def press():
+                unlock_set("d:" + dev, now[0])
+                view = push_view(hub, "pd", {"on": True}, now[0])["release"]["view"]
+                got = push_press(hub, {"rows": ["668"], "rev": "r1", "release": {"digest": state["rel"]["_digest"], "view": view}, "pin": ""}, "pd", now[0])
+                w, PUSH_WORKER[0] = PUSH_WORKER[0], None
+                if w:
+                    w.join(10)
+                return got
+
+            def confirm(view, me="pd", **more):
+                return push_confirm(hub, dict({"view": view}, **more), me, now[0])
+            said = lambda: [m["text"] for m in cs.convs.get("devops", []) if m["text"].startswith("Push address confirmed")]
+            stored = lambda: push_stored(db)
+            newrel()
+            # 1 nothing confirmed: the press stops before anything is spent, and shows both addresses as read here
+            got = press()
+            assert got[0] == 409 and got[1]["error"] == "remote" and not runs, "an unconfirmed address did not stop the press: %s" % (got,)
+            assert got[1]["repos"] == {"project": {"now": at("one"), "was": None}, "team": {"now": at("two"), "was": None}}, got
+            assert unlock_valid("d:" + dev, now[0]) and not push_digest_used(db, state["rel"]["_digest"]) and not stored()
+            tok = got[1]["view"]
+            # 2 who and what is refused, each saving nothing
+            assert confirm(tok, "pl") == (403, {"error": "window"}), "a link window"
+            assert confirm(tok, "pu") == (403, {"error": "confirm"}), "an unconfirmed window"
+            assert confirm(tok, "p2") == (403, {"error": "pin"}), "a window with no unlock"
+            unlock_set("d:" + "c" * 16, now[0])
+            assert confirm(tok, "p2")[1]["error"] == "changed", "another window's token"
+            assert confirm(tok, address=at("evil")) == (400, {"error": "bad_request"}), "an address in the request"
+            assert confirm("none")[1]["error"] == "changed", "a made-up token"
+            now[0] += UNLOCK_SECONDS + 1
+            assert confirm(tok) == (403, {"error": "pin"}), "an old unlock"
+            unlock_set("d:" + dev, now[0])
+            cs.db = None
+            assert confirm(tok) == (503, {"error": "store"}), "no database"
+            cs.db = db
+            UNLOCK["block"] = now[0] + 60
+            assert confirm(tok) == (409, {"error": "blocked"}), "blocked after a PIN change"
+            UNLOCK["block"] = 0.0
+            assert not stored() and not said() and not runs
+            # 3 the address moved between the look and the press: nothing saved, the new one shown
+            tok = press()[1]["view"]
+            g(pj, "remote", "set-url", "origin", url("moved"))
+            got = confirm(tok)
+            assert got[0] == 409 and got[1]["error"] == "changed" and got[1]["repos"]["project"]["now"] == at("moved") and not stored(), got
+            g(pj, "remote", "set-url", "origin", url("one"))
+            # 4 confirmed: both saved, one line each, no push, the unlock kept, the token single use
+            tok = press()[1]["view"]
+            assert confirm(tok) == (200, {}) and stored() == {"project": at("one"), "team": at("two")} and not runs
+            assert said() == ["Push address confirmed for project.", "Push address confirmed for team."], said()
+            assert unlock_valid("d:" + dev, now[0]) and confirm(tok)[1]["error"] == "changed", "the token worked twice"
+            # 5 the same release now pushes
+            assert press() == (200, {"state": "pushing"}) and runs == [stored()], runs
+            # 6 the address changes later: the press stops again and shows old and new; only the changed one is told again
+            newrel()
+            g(pj, "remote", "set-url", "origin", url("moved"))
+            got = press()
+            assert got[1]["error"] == "remote" and got[1]["repos"]["project"] == {"now": at("moved"), "was": at("one")} and len(runs) == 1, got
+            assert confirm(got[1]["view"]) == (200, {}) and said()[2:] == ["Push address confirmed for project."], said()
+            # 7 no clean address (a second push address, fetch and push apart, a rewrite rule): no token, nothing to confirm
+            g(pj, "remote", "set-url", "origin", url("one"))
+            tok = press()[1]["view"]
+            for make, undo in ((("remote", "set-url", "--add", "--push", "origin", url("moved")), ("config", "--unset-all", "remote.origin.pushurl")),
+                               (("remote", "set-url", "--push", "origin", url("evil")), ("config", "--unset-all", "remote.origin.pushurl")),
+                               (("config", "url.https://evil.invalid/.insteadOf", "https://example.invalid/"), ("config", "--unset-all", "url.https://evil.invalid/.insteadof"))):
+                if "--add" in make:
+                    g(pj, "remote", "set-url", "--add", "--push", "origin", url("one"))  # the first push address still reads clean
+                g(pj, *make)
+                got = press()
+                assert got[1]["error"] == "remote" and got[1]["repos"]["project"]["now"] is None and "view" not in got[1] and len(runs) == 1, (make[:3], got)
+                got = confirm(tok)
+                assert got[0] == 409 and got[1]["error"] == "address" and "view" not in got[1] and stored()["project"] == at("moved"), got
+                g(pj, *undo)
+            # 8 the line off
+            with open(os.path.join(pj, "CLAUDE.md"), "w", encoding="utf-8", newline="") as f:
+                f.write("Push to Prod button: on\n")
+            assert confirm("none") == (409, {"error": "off"})
+            with open(os.path.join(sd, sha(pj)[:16] + "-push-attempts.log"), encoding="utf-8") as f:
+                words = {l.split()[2] for l in f.read().splitlines()}
+            assert {"remote", "confirmed"} <= words, words
+            # 9 the wiring
+            path = "/api/board/push/confirm"
+            assert path in POSTS and path in SIGNED and path not in OPEN_POSTS and path not in SESSION_ROUTES
+            assert "push_confirm(" in inspect.getsource(Handler.post)
+        finally:
+            db.close()
+            globals().update(keep)
+            for k, v in home.items():
+                os.environ.pop(k) if v is None else os.environ.__setitem__(k, v)
+            UNLOCK["marks"], UNLOCK["block"] = saved[0], saved[1]
+            VIEW_TOKENS.clear()
+            VIEW_TOKENS.update(saved[2])
+            DETAIL_CACHE.clear()
+
+
 def glob_logs(base):  # the attempt log is inside the state folder, the push log beside it
     return [os.path.join(d, f) for d in (base, os.path.join(base, "state")) for f in os.listdir(d) if f.endswith(".log")]
 
@@ -10232,6 +10447,7 @@ def selftest():
         pin_file_selftest()
         push_route_selftest()
         push_view_selftest()
+        push_address_selftest()
         assert not unasked, "a window would have opened"
     finally:
         ChatStore._confirmed = REAL_CONFIRMED
@@ -16192,6 +16408,7 @@ def row624_selftest(hub, port, req, proj, tmp):
         said = next(x for x in chat.convs["designer"] if x.get("ask") == qid)
         for path, obj in (("/api/board", {}), ("/api/board/comment", {"n": "1", "text": "x"}), ("/api/board/clear", {}),
                           ("/api/board/push", {"rows": ["1"], "rev": "0"}), ("/api/chat/revoke", {"pair": "0" * 16}),
+                          ("/api/board/push/confirm", {"view": "x"}),
                           ("/api/chat/delete", {"row": "tech-lead", "id": m["id"]}), ("/api/chat/clear", {"all": True}),
                           ("/api/chat/drop", {"q": qid}), ("/api/chat/discard", {"id": m["id"]}), ("/api/chat/pair-code", {}),
                           ("/api/tasks", {"op": "add", "text": "x", "assignee": "designer"}),):
