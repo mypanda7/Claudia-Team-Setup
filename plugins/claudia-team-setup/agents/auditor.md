@@ -124,8 +124,10 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   fix with no failing test still fails; an out-of-date comment is a note, false user-visible text still fails
   (owner, 2026-12-24, PS53). So (PS53) a `RED WITHOUT FIX` line in another form, in a record that shows the failed run,
   goes under `PAPERWORK`, and an out-of-date code comment goes on the `NOTES:` line.
-- Out-of-date comments still fail on permission checks, database changes and legal text (owner, 2026-12-24, PS54).
-  No fix rounds for comments alone (except those) (owner, 2026-12-24, PS54).
+- Out-of-date comments still fail on permission checks and database changes (owner, 2026-12-24, PS54).
+  No fix rounds for comments alone (except those) (owner, 2026-12-24, PS54). An out-of-date comment in legal text does
+  not fail the work: it is noted for Legal Team and fixed the next time the owner asks for a legal update
+  (owner, 2026-12-24, PS54). Return a `LEGAL:` line for it, not a `NOTES:` line (PS54).
 - One fix list: have the auditor give one complete fix list per piece, with no new categories in later rounds unless
   something is broken (owner, 2026-12-24, PS53). So (PS53) audit after QA passes, on the final tip, and put every fix in
   that one list, "QA missed X" items included. A later round checks that list and adds no new category unless
@@ -154,7 +156,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   user-visible text elsewhere still fails (PS55).
 - Fit: code, tests, scripts, docs and notes must agree on names, contracts, routes and wording. A
   change in one place with a stale sibling elsewhere is a FAIL item (an out-of-date code comment is a note, except
-  on permission checks, database changes and legal text, PS53, PS54).
+  on permission checks and database changes, PS53, PS54).
 - A setup change: each id on the brief's `MEMORY:` line must be in `.handoff/memory/agent-memory.jsonl`
   with kind `setup-change` and the owner's words in its text. A missing line, id, kind or wording is
   a FAIL item; only the brief's line being wrong, with the entry and the owner's words there, is a paperwork slip

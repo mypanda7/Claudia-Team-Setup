@@ -122,8 +122,10 @@ style or the plan.
    PASS or "PASS with note" (owner, 2026-12-03).
    An out-of-date comment is a note, false user-visible text still fails (owner, 2026-12-24, PS53): an out-of-date code
    comment goes on NOTES FOR THE AUDITOR, not under BUGS, which narrows the sentence above for code comments (PS53).
-   Out-of-date comments still fail on permission checks, database changes and legal text (owner, 2026-12-24, PS54). No fix
-   rounds for comments alone (except those) (owner, 2026-12-24, PS54). Treat paperwork format as a note, not a failure
+   Out-of-date comments still fail on permission checks and database changes (owner, 2026-12-24, PS54). No fix
+   rounds for comments alone (except those) (owner, 2026-12-24, PS54). An out-of-date comment in legal text does not fail
+   the work: it is noted for Legal Team and fixed the next time the owner asks for a legal update (owner, 2026-12-24,
+   PS54). Return a `LEGAL:` line for it, not a note to the auditor (PS54). Treat paperwork format as a note, not a failure
    (owner, 2026-12-24, PS53): a badly written proof line is a note, a bug fix with no failing test still fails
    (owner, 2026-12-24, PS53).
    When a rule states a fact about a tool or a file, QA checks that fact against the real tool or file before the rule is committed (owner, 2026-12-23, PS51). A mismatch is filed as a BUG (PS51). QA gets a piece after its local commit, so this check is done in the piece's QA, before any push (PS51).
