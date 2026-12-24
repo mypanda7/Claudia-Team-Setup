@@ -3264,7 +3264,8 @@ def board_rows(project):
 # there is no gate. A local program that guesses slowly still has
 # only 10,000 PINs to go through, a try is answered 429 before the PIN is read, and each wrong try costs only
 # the salted hash of PW_ITER rounds. One try is checked at a time: one that comes meanwhile waits on PUSH_PIN_LOCK and then meets
-# the gate by the time it came in (a proven remembered browser's meets none); refused there, it is answered `wait`, unchecked. The
+# the gate by the time its turn comes (a proven browser's meets none while it is still remembered then); refused there, it is
+# answered `wait`, unchecked (Security G1). The
 # listeners are on the loopback addresses only (row 650).
 # Whoever has it gets a remembered browser, by its sign-in the hub key, and with the key a link window of his own,
 # which can change the password; the owner takes it back the same way, with a link from `open`
@@ -3669,6 +3670,11 @@ class Devices:
     def fresh(self, dev):
         with self.lock:
             return bool((self._known(dev) or {}).get("fresh"))
+
+    def known(self, dev):
+        """(Security G1) True while this browser is remembered, confirmed or not."""
+        with self.lock:
+            return self._known(dev) is not None
 
     def remove(self, dev):
         """True when the browser was known (P243)."""
@@ -7537,7 +7543,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         now = time.time()
         wid = dev if isinstance(dev, str) and HEX16.fullmatch(dev) else "signin"
         try:
-            said, gen, _, wait = pin_check(hub.chat, op["password"], now, "d:" + dev if proved else None)  # M1b gate, shared with Push
+            said, gen, _, wait = pin_check(hub.chat, op["password"], "d:" + dev if proved else None)  # M1b gate, shared with Push
         except PushStoreError:
             return self.err(503, "store")
         if said == "gate":  # before the PIN was read
@@ -8653,15 +8659,19 @@ def pin_try_result(db, now, right):
     return wrong
 
 
-def pin_check(cs, text, now, proven=None):
+def pin_check(cs, text, proven=None):
     """(row 679, F1) The one place a typed PIN is checked, for Push and for sign-in: the M1b gate, the check and its result are one step under
     PUSH_PIN_LOCK. Returns (said, gen, wrong in a row, wait seconds): said is "gate" (too soon: nothing was read or counted, `wait` is set), or
     what check_password said ("ok", "wrong", "wait", "none"). A wrong try tells the owner. (row 679, G1) `proven` is the key of a remembered
     browser, only ever one the caller has just proved: its try skips the gate and neither reads nor writes the shared row; its wrong tries are
-    counted in memory for the notice. Raises PushStoreError when the throttle state cannot be read or kept.
+    counted in memory for the notice. (Security G1) A try can wait long for the lock: the browser must still be remembered when its turn comes,
+    else it is a try like any other, and the time is taken then, not when the request came. Raises PushStoreError when the throttle state cannot be read or kept.
     shortcut: with no database at all the gate is skipped (no push can run without one), a hub that lost its database keeps sign-in."""
     wrong = 0
     with PUSH_PIN_LOCK:
+        now = time.time()
+        if proven and not cs.devices.known(proven[2:]):  # (Security G1) "d:<device>"
+            proven = None
         if cs.db is not None and not proven:
             go, wait = pin_try_gate(cs.db, now)
             if not go:
@@ -9395,7 +9405,7 @@ def push_press(hub, op, me, now=None):
         if not unlock_valid(key, now):
             if not pin:
                 return end(403, {"error": "pin"}, "locked")
-            said, _, _, wait = pin_check(cs, pin, now, key)  # (row 679, G1) `key` is a proven browser's, so no gate; "gate" stays refused below
+            said, _, _, wait = pin_check(cs, pin, key)  # (Security G1) `key` is a proven browser's, so "gate" only when it was put out while this try waited
             if said == "gate":
                 return end(429, {"error": "wait", "wait": wait}, "locked")
             if said == "wait":
@@ -9514,7 +9524,7 @@ def pin_check_selftest():
             setattr(cs, "check_" + "password", fake_check)  # built at run time: the guard reads the plain assignment as a secret
             proven, dev = [False], "a" * 16  # (row 679, G1) steps 1 to 5 test the slow-down, which is for a browser with no proof
             cs.devices = type("D", (), {"check": lambda self, d, m, pr: proven[0], "confirm": lambda self, d, g: True,
-                                        "add": lambda self, g: ("b" * 16, b"s" * 32), "fresh": lambda self, d: True})()
+                                        "add": lambda self, g: ("b" * 16, b"s" * 32), "fresh": lambda self, d: True, "known": lambda self, d: proven[0]})()
             hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd})()
             log = os.path.join(sd, sha(pj)[:16] + "-push-attempts.log")
             words = lambda: [l.split(" ")[2] for l in open(log, encoding="utf-8").read().splitlines()] if os.path.exists(log) else []
@@ -9545,10 +9555,11 @@ def pin_check_selftest():
                 assert any("1 wrong PIN on Push" in m["text"] for m in cs.convs["devops"]), "the owner was not told"
                 assert words()[0] == "wrong" and set(words()[1:]) == {"locked"}, words()
                 # 2 a wrong try on sign-in leaves the push route's gate shut for 3 s (shared state), and open after it
-                assert pin_check(cs, PIN_TEXT, t[0] + 1)[0] == "gate" and len(hashed) == 1, "the push route has its own count"
-                assert pin_check(cs, "0000", t[0] + 3)[0] == "wrong"
+                t[0] += 1
+                assert pin_check(cs, PIN_TEXT)[0] == "gate" and len(hashed) == 1, "the push route has its own count"
+                t[0] += 2
+                assert pin_check(cs, "0000")[0] == "wrong"
                 # 3 five wrong in a row, then a right one after 31 s signs in and resets the count
-                t[0] += 3
                 for i in range(3):
                     t[0] += 3
                     assert signin("0000")[0] == 403
@@ -9885,7 +9896,7 @@ def push_route_selftest():
         db = Db(db_file(sd, pj))
         cs = ChatStore(time.monotonic, project=pj)
         cs.db = db
-        cs.devices = type("D", (), {"fresh": lambda self, d: d != "b" * 16})()
+        cs.devices = type("D", (), {"fresh": lambda self, d: d != "b" * 16, "known": lambda self, d: True})()
         tries = []
         fake_check = lambda text: (tries.append(1), ("ok", "g") if text == PIN_TEXT else ("wrong", None))[1]
         setattr(cs, "check_" + "password", fake_check)  # built at run time: the guard reads the plain assignment as a secret
