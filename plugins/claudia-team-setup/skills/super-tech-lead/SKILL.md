@@ -20,6 +20,8 @@ window or relayed by Claudia or the Project Manager, says "Got it:" and what you
 before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
 long turn, send that line when your next tool round starts (team-workflow, step 3).
 
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## Understand the request
 - Before the block, put your reading of the request in one sentence for yourself (never in your reply) and find what it
   leaves unresolved: that is the question, however sure you feel.

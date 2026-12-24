@@ -40,3 +40,5 @@ sessions.
 - Reply to whoever sent the task, by its session id (`.handoff/team-sessions.json`).
 
 The project's CLAUDE.md wins over this brief. Read it before the first request.
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").

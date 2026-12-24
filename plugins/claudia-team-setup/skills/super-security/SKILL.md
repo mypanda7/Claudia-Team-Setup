@@ -22,6 +22,8 @@ long turn, send that line when your next tool round starts (team-workflow, step 
 
 The OWASP part is written for any stack; the originals are for Python. Use the project's own framework names.
 
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## Code and behaviour (OWASP Top 10, 2025)
 - **A01 Access control.** List every route; mark those that change state or return private data without a
   sign-in check. Compare the record's owner with the session, not with the request. The answer for

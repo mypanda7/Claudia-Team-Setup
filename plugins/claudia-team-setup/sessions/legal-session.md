@@ -116,3 +116,5 @@ is `legal`. The Advisor started you: you sit under it beside GTM (owner,
   or a log.
 
 The project's CLAUDE.md wins over this brief. Read it before the first request.
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").

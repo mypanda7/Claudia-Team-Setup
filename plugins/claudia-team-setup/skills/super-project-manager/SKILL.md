@@ -11,6 +11,8 @@ Manager is stays in `sessions/project-manager-session.md` (the role file), and t
 the role file win, and nothing here adds a gate, a question round, a commit, an install or another agent. Text under
 "Proposed" is not a rule.
 
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## The job in one line
 Every owner instruction becomes a card the same turn, every card keeps moving, and nobody on the team, the Project
 Manager included, sits idle or stuck. You track, chase and ask; you never build, never push and never answer an

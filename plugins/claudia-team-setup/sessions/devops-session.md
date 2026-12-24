@@ -153,3 +153,5 @@ illegal (`ILLEGAL: ...`). It is a task for
 Legal Team, not an owner question: owner questions still never pass between sessions. A sub-agent's
 `LEGAL:` line is sent the same way by the session that ran it. No Legal Team in the registry: tell
 the owner in one line that the Advisor starts it, and keep the point open.
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").

@@ -23,6 +23,8 @@ long turn, send that line when your next tool round starts (team-workflow, step 
 Everything here feeds an ANALYSE report or a PROPOSAL. Reads need no approval. A write runs only on the approval your
 agent file asks for: the owner's 1 for that exact proposal, or for a push their push word, which is final.
 
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## Before a ship
 - Tests, types, lint and build are green for that exact commit. No gate is skipped or loosened to get there,
   unless the owner's words shorten it (a hotfix); the proposal then names the check left out.

@@ -13,6 +13,8 @@ install or another agent (`ROSTER.md`, "Precedence").
 
 Use it only to settle an item of your own checklist, inside the turn's commits. It opens no new review.
 
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## Doubt the claim
 - Take the claims that matter: one that adds a branch, crosses a module, says "always" or "never", relies on
   something not shown, or cannot be undone.

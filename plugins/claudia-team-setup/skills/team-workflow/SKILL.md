@@ -154,8 +154,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    nothing." Plain rule text, not their words: each wait names what it waits on, and at every idle check that thing is
    checked to be real: a Claudia answer, by the question's id (printed by `hub.py ask`) still being named by
    `hub.py queue` (one JSON line of ids and row names read from the hub's database, never a text: the id under
-   `questions`, or under `answers` while its answer is held and not yet taken; `team-hub` skill); gone with no answer received, it was set aside: it is not sent again unasked, note that on its row and
-   take the next; another session,
+   `questions`, or under `answers` while its answer is held and not yet taken; `team-hub` skill); gone with no answer received: ask it again, same words, same card ("Team Hub answers", "Held questions", PS60);
+   another session,
    by `list_sessions` or `get_session` showing it working or holding that piece; a sub-agent or background command,
    still running. Not real: ask again, send again, chase it, or take the next row (P271).
    No idle time (owner, 2026-12-15, P216: "always make sure that we don't have idle time"). Each session makes sure all
@@ -1030,7 +1030,7 @@ These apply once Team Hub's session hooks are installed (P205).
   rule text, not their words: a session keeps each held question word for
   word in its checkpoint, oldest first, and a question waiting in its own window or box while the hub is up is held
   too and moves to Claudia, except one the owner asked in his own words to be asked there (PS12); a new question joins the end while an older one is held, and a sent one leaves the list
-  (P271). At each idle check, and when an answer arrives, it runs `hub.py ask` with the oldest
+  (P271), but is kept with its words, id and card until its answer is received ("Held questions" below, PS60). At each idle check, and when an answer arrives, it runs `hub.py ask` with the oldest
   held question's text: exit 0, that question is in Claudia (sent now, or already there) or answered; exit 3, another
   of its own is still open, so keep holding; exit 1 "too many questions", try again at the next check, never the
   window (P271). The questions that stay in their own session are the ones named above (P205, P214).
@@ -1039,6 +1039,28 @@ These apply once Team Hub's session hooks are installed (P205).
   specifically asks, in his own words, for it to be asked there; otherwise every owner question goes through `hub.py ask`
   while the hub is up, and the exceptions named above stay as they are (P205, P214, P274). Such a question starts
   `Claudia cannot:`, the existing mark the answered gate lets through; no other mark is used for it (PS12).
+- Held questions. A session that holds a question for the owner checks that it is posted in its own Claudia chat and
+  posts it again if it is not, and picks up an answer if one is there (owner, 2026-12-24, PS60). The rest of this item
+  is plain rule text, not their words (PS60). It checks at every idle check and on its first turn after a start, a clear
+  or a wake: the question's id in `hub.py queue` under `questions` or `answers`; in neither, and no answer received: ask
+  it again, same words, same card. One open question per session still holds: later held questions wait their turn. A
+  session with several checks that each one it has sent is in Claudia or answered. A question that counts only in the
+  session (`Claudia cannot:`) is not posted. Team Hub not running: the exit 1 rule above. The same check runs
+  `hub.py delivery-check` and reads the lines of its own row only: `HELD` = a message is waiting for it, so it keeps its
+  `hub.py wait` listener running (and starts it again if it ended); `TAKEN-NO-REPLY` for a message it never saw = that
+  message is lost to it (a taken message cannot be read back), so it posts the question again. An id in `hub.py queue`
+  is not enough: the question must also be seen in the session's own chat on the hub page. It opens that chat in its
+  browser pane at the address `hub.py address` gives, only reads (never clicks, types or sends there) and closes the
+  tab; where it has no browser, the queue check stands and it says so.
+- Closing a topic. A session closes each topic it discussed with the owner: it checks for itself first whether the topic
+  is sorted, and asks the owner when something is still open (owner, 2026-12-24, PS60). The rest of this item is plain
+  rule text (PS60). The check reads the board, the records, git and the chat history. Settled: it says so in one line,
+  with no question and no buttons, and `hub.py withdraw` closes a closing question already posted (this is no swap); the
+  question is then no longer held. It asks only for a decision that is not recorded, a step only the owner can take, or
+  records that disagree: a question in Claudia whether the topic is sorted, 1 = sorted (recommended), 2 = not yet, one
+  per session at a time, after any open one. The topic is closed only on a yes; silence is never approval, so this
+  question never goes ahead on a timer; a no or a comment keeps the topic open and it is worked on. Topics waiting for
+  their closing question are listed in the session's checkpoint.
 - Working mark: Team Hub marks a busy session on the card of its newest card note, so a session that starts a card, or
   switches to another, posts a card note on it before it begins the work, with `hub.py note <row>` (the card's board row
   number) and one line saying what it starts or switches to (P215). Without a note its mark stays on the last card it
@@ -1125,7 +1147,8 @@ Where the project already implements the point, check it before asking and stick
 Already answered, or already settled there: drop the question and apply it. No redundant build 1/0 (owner): the owner's answers to a proposal's questions are its green light. Ask "1 = build, 0 = change" only when the proposal holds something the owner has not answered (a new question); when every part comes from their request and answers, report `APPROVED BY ANSWERS:` with the quotes and go on. Allowed (owner): a question that
 only verifies or clarifies, when two records disagree or an answer leaves something open; it
 starts "Verify:" or "Clarify:", quotes what is on record and says what is unclear. Write `ANSWERED-CHECK: <what was searched> -> <result>` above the questions you do send.
-Never ask the owner to confirm something they already said. Never send the same question twice.
+Never ask the owner to confirm something they already said. Never send the same question twice (posting a held question
+again because it is no longer in Claudia is the same question, not a second one: "Team Hub answers", "Held questions", PS60).
 
 ## Conflicts go to the owner
 Owner, 2026-12-01; applies to every main session, sub session, agent and sub-agent.

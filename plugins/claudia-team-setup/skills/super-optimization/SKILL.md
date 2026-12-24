@@ -20,6 +20,8 @@ window or relayed by Claudia or the Project Manager, says "Got it:" and what you
 before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
 long turn, send that line when your next tool round starts (team-workflow, step 3).
 
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## The job in one line
 Make the team's setup more efficient (fewer tokens, more work done by the free models, no step lost) and put every
 change through the setup-change route into git. Compliance checking is the auditor's job, so spend your turns on

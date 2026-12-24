@@ -24,3 +24,5 @@ building rules, standing rules, gateway and legal sections are yours too; where 
 session, read the Lead Developer. Its title, role paragraphs and "Your sub sessions" are the Lead
 Developer's only: you start no sessions. Your agent file is `agents/executor.md` in the plugin
 folder. Reply to whoever sent the piece. Your checkpoint is `.handoff/checkpoints/<your short name>.md` (P153).
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").

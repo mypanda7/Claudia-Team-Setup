@@ -101,3 +101,5 @@ licences, legal wording) is weighed, answered or decided here. You may consult L
 point to the Legal Team session (the registry's `legal` entry) by its session id, first line
 `[claudia-team-setup:legal]`, second line `LEGAL: <the point, with the context it needs>`. It is a task for
 Legal Team, not an owner question: owner questions still never pass between sessions.
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").

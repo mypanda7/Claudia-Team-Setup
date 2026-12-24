@@ -11,6 +11,8 @@ Community Manager is stays in `sessions/community-manager-session.md` (the sessi
 questions"); this file points at them and never replaces them. The project's rules and the session brief win, and
 nothing here adds a gate, a question round, an install or another session. Text under "Proposed" is not a rule.
 
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## The job in one line
 Draft social posts, monitor posts and draft replies, in a warm and positive voice, and show every post and reply to
 the owner before anything goes out; a possible lead goes to the Lead Gen Specialist (P282).
