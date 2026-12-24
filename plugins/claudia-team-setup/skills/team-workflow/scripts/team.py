@@ -3937,7 +3937,21 @@ def ready_selftest(only=None) -> None:
         w.git("push", "-q", "origin", "side:main")
         assert col() == "qa", "PS61: origin/main moved, so the card leaves Ready with no board edit"
 
-    cases = (proven, unnamed, late_result, rebased, later_fail, no_receipt, two, page, voided, voided_clone, board)
+    def side_branch(w):  # piece B branched off piece A before A's fix
+        a1 = w.commit("a.py")
+        w.git("checkout", "-q", "-b", "piece-b")
+        b1 = w.commit("b.py")
+        w.git("checkout", "-q", "main")
+        a2 = w.commit("a.py")
+        w.record("a", f"COMMIT: {a1[:9]}\nCOMMIT: {a2[:9]}", f"QA: FAIL {a1[:9]}\nQA: PASS {a2[:9]}", f"VERDICT: PASS {a2[:9]}")
+        w.passed("b", b1, f"COMMIT: {b1[:9]}")
+        got = w.push(b1)
+        assert got.startswith("STOP: ") and a1[:7] in got, \
+            ("PS61: a PASS on a commit the pushed tip does not hold covers nothing in it", got)
+        assert not w.receipts(), ("PS61: a stopped dry run leaves no receipt", w.receipts())
+        assert "ready: " in w.push(a2), "PS61: piece A's own tip still covers its first commit"
+
+    cases = (proven, unnamed, late_result, rebased, later_fail, no_receipt, two, page, voided, voided_clone, board, side_branch)
     for case in cases:
         if only in (None, case.__name__):
             with world() as w:
