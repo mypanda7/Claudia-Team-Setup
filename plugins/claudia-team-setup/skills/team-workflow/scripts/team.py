@@ -2971,6 +2971,7 @@ def git_records_commit(a) -> None:
     msg = a.message + ("\n\n" + a.trailer if a.trailer else "")
     run_git(r, "-c", f"user.name={name}", "-c", f"user.email={mail}", "commit", "-q", "-m", msg)
     print("committed " + run_git(r, "rev-parse", "--short", "HEAD").strip() + " (local, not pushed)")
+    void_receipts(r)
 
 
 def word_hits(text: str, words_file) -> int:
@@ -3045,18 +3046,33 @@ def record_verdicts(text: str, name: str):
             yield kind, "FAIL", ids_in(line) + under  # the commit it names, which review_gate stops for
 
 
+def records_only(repo: Path, sha: str, team: bool) -> bool:
+    """A commit that changes only .handoff/ or design/ (in the team repo, plugin.json too) is no code (PS57)."""
+    names = run_git(repo, "diff", "--name-only", "--no-renames", sha + "^1", sha).splitlines()
+    return bool(names) and all(n.startswith((".handoff/", "design/"))
+                               or team and n.endswith(".claude-plugin/plugin.json") for n in names)
+
+
 def judged_commits(repo: Path, base: str, sha: str, team: bool) -> list:
-    """`sha` and the parents down to the commit QA and audit judge: a trailing commit that changes only .handoff/ or
-    design/ (in the team repo, plugin.json too) is no code (PS57); [] when nothing that is not yet on `base` is code."""
+    """`sha` and the parents down to the commit QA and audit judge, past trailing commits that are no code
+    (records_only); [] when nothing that is not yet on `base` is code."""
     out = []
     while subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base]).returncode:
         out.append(sha)
-        names = run_git(repo, "diff", "--name-only", "--no-renames", sha + "^1", sha).splitlines()
-        if not names or not all(n.startswith((".handoff/", "design/"))
-                                or team and n.endswith(".claude-plugin/plugin.json") for n in names):
+        if not records_only(repo, sha, team):
             return out
         sha = run_git(repo, "rev-parse", sha + "^1").strip()
     return []
+
+
+def repo_top(repo: Path):
+    """(the checkout's top folder, whether it is the team repo)."""
+    top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
+    return top, (top / ".claude-plugin" / "marketplace.json").is_file()
+
+
+def record_files(folder: Path):
+    return (f for pattern in ("record-*.md", "qa-*.md", "audit*.md") for f in folder.glob(".handoff/*/" + pattern))
 
 
 def review_gate(repo: Path, base: str, sha: str, project, anyway) -> None:
@@ -3068,8 +3084,7 @@ def review_gate(repo: Path, base: str, sha: str, project, anyway) -> None:
             raise SystemExit("STOP: --ship-anyway needs the owner's words; nothing pushed")
         print(f'ship anyway, the owner\'s words: "{anyway}" (QA and audit records not checked)')
         return
-    top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
-    team = (top / ".claude-plugin" / "marketplace.json").is_file()
+    top, team = repo_top(repo)
     commits = judged_commits(repo, base, sha, team)
     if not commits:
         return
@@ -3078,7 +3093,7 @@ def review_gate(repo: Path, base: str, sha: str, project, anyway) -> None:
                          "(push-team); nothing pushed")
     folder = Path(project) if team else top
     passed, failed = set(), {}
-    for f in (f for pattern in ("record-*.md", "qa-*.md", "audit*.md") for f in folder.glob(".handoff/*/" + pattern)):
+    for f in record_files(folder):
         last, named = {}, set()  # named: the kinds with a FAIL naming the commit and no later PASS for it
         for kind, verdict, ids in record_verdicts(f.read_text(encoding="utf-8", errors="replace"), f.name):
             hit = any(c.startswith(i) for i in ids or () for c in commits)
@@ -3098,12 +3113,88 @@ def review_gate(repo: Path, base: str, sha: str, project, anyway) -> None:
                          'or the owner says ship anyway: --ship-anyway "<the owner\'s words>"')
 
 
+def cover_gate(repo: Path, base: str, sha: str, project) -> None:
+    """PS61: STOP unless every code commit in base..sha is named by one record, on a COMMIT line of its ## Result or on a
+    verdict line, whose QA PASS and audit PASS stand on that commit or one that holds it; a later standing PASS in that
+    record outweighs an older FAIL. The commits judged_commits gives are review_gate's, which runs first."""
+    top, team = repo_top(repo)
+    judged = set(judged_commits(repo, base, sha, team))
+    todo = [c for c in run_git(repo, "rev-list", "--reverse", f"{base}..{sha}").split()
+            if c not in judged and not records_only(repo, c, team)]
+    if not todo:
+        return
+    folder = Path(project) if team else top
+
+    @functools.lru_cache(maxsize=None)
+    def holds(c: str, i: str) -> bool:  # the commit `i` names is `c` or holds it
+        return not subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", c, i], capture_output=True).returncode
+
+    for f in record_files(folder):
+        text = f.read_text(encoding="utf-8", errors="replace")
+        verdicts = list(record_verdicts(text, f.name))
+        named = [i for _, _, ids in verdicts for i in ids or ()]
+        named += [i for label, v in red_values(sections(text)["Result"], ID_HEAD) if label.lower().startswith("commit")
+                  for i in COMMIT_ID.findall(RANGE_BASE.sub(" ", BASE.sub(" ", v)))]
+        for c in [c for c in todo if any(c.startswith(i) for i in named)]:
+            stands = {}
+            for kind, verdict, ids in verdicts:
+                if any(holds(c, i) for i in ids or ()):
+                    stands[kind] = verdict == "PASS"
+                elif ids is None:  # a FAIL that names no commit
+                    stands[kind] = False
+            if stands.get("qa") and stands.get("audit"):
+                todo.remove(c)
+    if todo:
+        raise SystemExit(f"STOP: {len(todo)} commit(s) with no record that names it and passes QA and audit: "
+                         f"{', '.join(c[:7] for c in todo)}; nothing pushed. Name each on a COMMIT: line of its record's "
+                         "## Result (a rebased copy by its new id), with QA and audit PASS on it or on a later commit; "
+                         'or the owner says ship anyway: --ship-anyway "<the owner\'s words>"')
+
+
+def receipt_dir(repo: Path) -> Path:
+    """PS61: where a passing dry run leaves <full sha>.json, the proof the hub shows a card in Ready to push on."""
+    return Path(repo) / run_git(repo, "rev-parse", "--git-common-dir").strip() / "claudia-ready"
+
+
+def drop_receipt(repo: Path, sha: str) -> Path:
+    """Delete the receipt of `sha`, so a run that stops leaves no proof behind; the path of it."""
+    full = run_git(repo, "rev-parse", "--verify", sha + "^{commit}").strip()
+    f = receipt_dir(repo) / f"{full}.json"
+    f.unlink(missing_ok=True)
+    return f
+
+
+def void_receipts(project: Path) -> None:
+    """PS61: after a records commit each receipt, of the project and of its team clone, is judged again by the records;
+    one that no longer passes, or stands on an older origin/main, is deleted. Never stops: the commit is already made."""
+    for repo in repos(project):
+        try:
+            found = list(receipt_dir(repo).glob("*.json"))
+        except (SystemExit, OSError):
+            continue
+        for f in found:
+            try:
+                got = json.loads(f.read_text(encoding="utf-8"))
+                if got["base"] != run_git(repo, "rev-parse", "origin/main").strip():
+                    raise ValueError("origin/main moved")
+                review_gate(repo, got["base"], got["sha"], project, None)
+                cover_gate(repo, got["base"], got["sha"], project)
+            except (SystemExit, OSError, ValueError, KeyError, TypeError):
+                try:
+                    f.unlink(missing_ok=True)
+                    print(f"ready receipt removed: {f.stem[:7]} (run the dry run again)")
+                except OSError:
+                    print(f"warning: could not remove the ready receipt {f.stem[:7]}")
+
+
 def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool, project=None, anyway=None) -> str:
     """Push one exact commit to origin/<branch>: fast-forward only; blocked names checked first, private words too
-    unless the list is the repo's own (own_list), and then QA and audit (review_gate)."""
+    unless the list is the repo's own (own_list), and then QA and audit (review_gate, cover_gate). A passing dry run to
+    main writes the receipt."""
+    sha = run_git(repo, "rev-parse", "--verify", sha + "^{commit}").strip()
+    receipt = drop_receipt(repo, sha)  # PS61
     if words_file and not Path(words_file).is_file():
         raise SystemExit(f"STOP: words file not found: {words_file}")
-    sha = run_git(repo, "rev-parse", "--verify", sha + "^{commit}").strip()
     run_git(repo, "fetch", "-q", "origin", branch)
     base = f"origin/{branch}"
     if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", base, sha]).returncode:
@@ -3118,8 +3209,14 @@ def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool, p
     if hits:
         raise SystemExit(f"STOP: {hits} private-word hit(s); nothing pushed")
     review_gate(repo, base, sha, project, anyway)
+    if anyway is None:
+        cover_gate(repo, base, sha, project)
     n = run_git(repo, "rev-list", "--count", f"{base}..{sha}").strip()
     if dry_run:
+        if branch == "main" and anyway is None:  # PS61
+            receipt.parent.mkdir(exist_ok=True)
+            receipt.write_text(json.dumps({"sha": sha, "branch": branch, "base": run_git(repo, "rev-parse", base).strip()}),
+                               encoding="utf-8")
         checked = "own word list not applied" if own else "0 private-word hits"
         print(f"ready: {sha[:7]} ({n} commit(s)) fast-forward of {base}, {checked} (dry run, nothing pushed)")
         return sha
@@ -3319,6 +3416,7 @@ def page_gate_selftest() -> None:
 
 def git_push_team(a) -> None:
     """Push the team repo to main (only after the owner's push word), then update the project's plugin copy."""
+    drop_receipt(Path(a.repo), a.sha)  # PS61: a page gate STOP leaves no proof either
     page_gate(Path(a.repo), a.sha, a.words, a.project)
     push_checked(Path(a.repo), a.sha, "main", a.words, a.dry_run, a.project, a.ship_anyway)
     if a.project and not a.dry_run:
@@ -4131,8 +4229,9 @@ def git_selftest() -> None:
         def judged() -> None:  # PS57: records that pass QA and audit for HEAD
             head = run_git(c, "rev-parse", "HEAD").strip()
             (c / ".handoff" / "t").mkdir(parents=True, exist_ok=True)
-            (c / ".handoff" / "t" / "record-p.md").write_text(f"## QA\n\nQA: PASS {head}\n\n## Audit\n\nVERDICT: PASS {head}\n",
-                                                             encoding="utf-8")
+            named = "".join(f"COMMIT: {x}\n" for x in run_git(c, "rev-list", "HEAD").split())  # PS61: the range's commits
+            (c / ".handoff" / "t" / "record-p.md").write_text(
+                f"## Result\n\n{named}\n## QA\n\nQA: PASS {head}\n\n## Audit\n\nVERDICT: PASS {head}\n", encoding="utf-8")
 
         judged()
         push_checked(c, "HEAD", "main", str(words), False)

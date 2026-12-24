@@ -1669,6 +1669,10 @@ PUSH_HOLD = re.compile(r"\bHold:\s*owner\b(?=\s*\(\s*(?:the )?push word(?=[;)]| 
                        r"(?:\s*\(push word for [0-9a-f]{7,40}; type it in [^();]+\)\.?)?", re.I)
 
 
+# the whole push hold, its bracket too, as a card not proven by a dry run must not show it (PS61)
+PUSH_TAG = re.compile(r"(?<![`'\"\w])Hold:\s*owner\s*\(\s*(?:the )?push word[^()]*\)\.?", re.I)
+
+
 def stage_col(stage):
     """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides the column, but a card whose
     current part (before " Was: ") has one of the held, unfinished or dependency words, the wait for the owner's push word
@@ -1735,8 +1739,11 @@ def parse_kanban(text):
         nxt = PUSH_WAIT.sub(" ", cell("next") or "")
         if col == "ready" and (re.search(r"\bwaiting\b", nxt, re.I) or DEPENDS.search(nxt)):
             col = "qa"
+        shown = show(stage, 6000)
+        if col == "ready" and shown.endswith("\u2026") and not re.search(r" was: ", shown, re.I):  # cut: it may hide an id (PS61)
+            col, tags = "qa", tags + ["partial"]
         out.append({**waiting, "line": i, "n": n if n and re.fullmatch(r"[0-9]{1,6}[a-z]?", n) else None,
-                    "piece": show(piece, 2000), "stage": show(stage, 6000), "next": show(cell("next"), 2000),
+                    "piece": show(piece, 2000), "stage": shown, "next": show(cell("next"), 2000),
                     "col": col, "tags": tags, "assigned": names, "group": group,
                     "move": bool(stage) and "\\|" not in line and len(cells) <= len(head)})
         if len(out) >= 5000:
@@ -2541,6 +2548,11 @@ def board_move(project, op):
             return changed
         if not row["move"]:
             return 422, {"error": "not_movable"}
+        if op["to"] == "ready":  # (PS61) a drag is no proof: only a card a passing dry run proves may be moved there
+            proof = dict(row, col="ready")
+            drop_pushed(project, [proof])
+            if proof["col"] != "ready":
+                return 422, {"error": "not_movable"}
         if row["col"] == op["to"]:
             return 200, board_doc(project)
         mark = "card moved to %s in Claudia %s" % (cols[op["to"]], time.strftime("%Y-%m-%d"))
@@ -2606,7 +2618,7 @@ def git_saved(git, project, rel):
     return c1 == 0 and c2 == 0 and c3 == 0 and bool(head.strip()) and head.strip() == mine.strip()
 
 
-PUSHED_ID = re.compile(r"\b[0-9a-f]{7,40}\b", re.I)
+PUSHED_ID = re.compile(r"\b(?!20\d{6}\b)[0-9a-f]{7,40}\b", re.I)  # team.py's COMMIT_ID: an 8-digit date is no commit id
 _pushed_cache = {}  # (repo, origin/main tip, id) -> the id is in that tip, as git itself answered (P277)
 
 
@@ -2628,24 +2640,82 @@ def team_repo(project):
 def drop_pushed(project, rows):
     """A "ready" row (stage_col and parse_kanban leave none "ready" whose current Stage part has a held, unfinished or dependency word or whose
     Next cell has "waiting" or a dependency word, the wait for the owner's push word alone aside) becomes "done" when its Stage (before " Was: ")
-    names commits all in origin/main of the project or the team clone; on any doubt, git failures too, it stays; never fetches (P277, row 638)."""
-    git = tips = None
+    names commits all in origin/main of the project or the team clone (P277, row 638). Else it stays "ready" only on the proof of a passing dry
+    run (PS61): every commit it names is in origin/main, in the tip of a receipt whose base is the current origin/main, or changes only
+    .handoff/ or design/, and at least one is in a receipt's tip. Otherwise, and on any doubt, git failures too, it shows in QA; never fetches."""
+    git = tips = proofs = None
     for r in rows:
         if r["col"] != "ready":
             continue
         parts = re.split(r" was: ", r["stage"], 1, re.I)
         ids = PUSHED_ID.findall(parts[0])
         cut = len(parts) == 1 and r["stage"].endswith("\u2026")  # a cut cell may hide an unpushed id (P277)
-        if not ids or cut:
-            continue
-        if tips is None:  # no git call until a Ready row needs one (P277)
-            git, tips = git_exe(project), []
+        if ids and tips is None:  # no git call until a Ready row needs one (P277)
+            git, tips, proofs = git_exe(project), [], []
             for repo in filter(None, (project, team_repo(project)) if git else ()):
                 code, tip = run_git(git, repo, ["rev-parse", "--verify", "-q", "refs/remotes/origin/main"], True)
                 if code == 0:
-                    tips.append((repo, tip.strip().decode("ascii")))
-        if all(any(in_tip(git, repo, tip, i) for repo, tip in tips) for i in ids):
+                    tip = tip.strip().decode("ascii")
+                    tips.append((repo, tip))
+                    proofs += [(repo, sha) for sha in receipts(git, repo, tip)]
+        held_by = lambda where, i: any(in_tip(git, repo, at, i) for repo, at in where)
+        if ids and not cut and all(held_by(tips, i) for i in ids):
             r["col"] = "done"
+        elif not (ids and any(held_by(proofs, i) for i in ids)
+                  and all(held_by(tips, i) or held_by(proofs, i) or records_commit(git, tips, i) for i in ids)):
+            unproven(r, parts[0])
+
+
+def receipts(git, repo, tip):
+    """The commits a passing dry run proved on top of this origin/main, from the files team.py leaves in the repo's git
+    folder (PS61); a file that does not fit, or any doubt, proves nothing."""
+    code, out = run_git(git, repo, ["rev-parse", "--git-common-dir"], True)
+    if code != 0:
+        return []
+    folder = os.path.join(repo, out.decode("utf-8", "replace").strip(), "claudia-ready")
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    found = []
+    for name in names:
+        if not re.fullmatch(r"[0-9a-f]{40}\.json", name):
+            continue
+        try:
+            with open(os.path.join(folder, name), "rb") as f:
+                got = json.loads(f.read(PUSH_FILE_MAX))
+            if got["sha"] + ".json" == name and got["branch"] == "main" and got["base"] == tip:
+                found.append(got["sha"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
+def records_commit(git, tips, sha):
+    """`sha` is a commit of .handoff/ or design/ alone in one of the repos: it needs no QA or audit, so no proof (PS61)."""
+    for repo, tip in tips:
+        key = ("records", repo, tip, sha)
+        if key not in _pushed_cache:
+            code, out = run_git(git, repo, ["diff", "--name-only", "--no-renames", sha + "^1", sha], True)
+            if code is None:
+                continue
+            names = out.split() if code == 0 else []
+            _pushed_cache[key] = bool(names) and all(n.startswith((b".handoff/", b"design/")) for n in names)
+        if _pushed_cache[key]:
+            return True
+    return False
+
+
+def unproven(r, now):
+    """Out of Ready to push for lack of proof (PS61): QA, tagged partial. An audited card waits for DevOps's dry run, so
+    DevOps is who moves it next, and its push hold, which the page reads as a wait for the owner, is not shown."""
+    r["col"] = "qa"
+    r["tags"] = [t for t in r["tags"] if t != "partial"] + ["partial"]  # a new list: the cached row shares the old one
+    if STAGE_MAP[1][0].search(now):  # the audit pass or "done local" that STAGE_MAP reads as Ready
+        r["waiting"] = {"who": "DevOps", "what": ""}
+        for k in ("stage", "next"):
+            if r.get(k):
+                r[k] = PUSH_TAG.sub("", r[k]).strip()
 
 
 def in_tip(git, repo, tip, sha):
@@ -8346,13 +8416,14 @@ def om1_selftest(tmp):
             f.write(data)
 
     put(os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"), "Turn folder: .handoff/20260101-000000-tl/\n")
+    proven = ready_fixture(pj)[:9]  # (PS61) card 6 is Ready on a dry run's receipt
     put(os.path.join(folder, "tasks.md"), "\n".join([
         "| # | Piece | Stage | Next |", "|---|---|---|---|",
         "| 1 | a | queued | none. Assigned: Designer |",
         "| 2 | b | queued | Assigned: Designer, QA Engineer, Developer, DevOps |",
         "| 3 | c | queued | nothing |",
         "| 4 | d | queued | Assigned: <b>x</b>, , Dev\u200bOps |",
-        "| 5 | e | pushed | none |", "| 6 | f | audit pass | none |", ""]))
+        "| 5 | e | pushed | none |", "| 6 | f | audit pass %s | none |" % proven, ""]))
     put(os.path.join(pj, ".handoff", "team-sessions.json"), json.dumps({
         "designer": {"id": uid(1), "title": "Designer"}, "qa": {"id": uid(2), "title": "QA Engineer"},
         "dev-a": {"id": uid(3), "title": "Twin"}, "dev-b": {"id": uid(4), "title": "Twin"},
@@ -12345,7 +12416,7 @@ def push_selftest(hub, pairing, signed, req, tmp):
         with open(board, "rb") as f:
             good = f.read()
         head = b"| # | Piece | Stage |\n|---|---|---|\n"
-        for bad in (head + b"| 2 | b | queued |\n", head + b"| 2 | b | done local, held until Friday |\n",
+        for bad in (head + b"| 2 | b | queued |\n", head + b"| 2 | b | done local %s, held until Friday |\n" % proven,
                     head + (b"| 2 | b | done local %s |\n" % proven) * 2, b"\xff\xfe", None):
             wait()
             if state()["state"] != "asked":
@@ -14450,7 +14521,7 @@ def device_push_selftest(hub, port, req, proj, tmp):
         json.dump({"devops": {"id": "local_" + "0" * 36, "title": "DevOps"},
                    "designer": {"id": "local_" + "1" * 36, "title": "Designer"}}, f)
     with open(os.path.join(folder, "tasks.md"), "w") as f:
-        f.write("| # | Piece | Stage |\n|---|---|---|\n| 1 | a | done local |\n")
+        f.write("| # | Piece | Stage |\n|---|---|---|\n| 1 | a | done local %s |\n" % ready_fixture(pj)[:9])  # (PS61)
     with open(os.path.join(pj, "CLAUDE.md"), "w") as f:
         f.write("- Push to Prod button: on\n")
     sd, J, seqs, runs = os.path.join(tmp, "device-push-state"), {"Content-Type": "application/json"}, collections.Counter(), [0]

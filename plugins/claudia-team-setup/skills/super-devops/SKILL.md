@@ -84,7 +84,8 @@ happen again." Each rule has a check you can show in the record or the reply.
    files are there, stop and tell that session.
    CHECK: `git show --stat HEAD` lists only your own file(s).
 2. RULE: A dry run is valid for the moment it ran. Re-run it right before telling anyone a commit waits for the push
-   word and right before acting on the word. CHECK: the ready line in the record is from the same turn as the statement.
+   word and right before acting on the word. Run it when an audit passes, never "when the card is in Ready": the hub
+   computes Ready to push from a passing dry run, and no session writes a card into it (PS61). CHECK: the ready line in the record is from the same turn as the statement.
 3. RULE: Run the team-repo dry run with every real argument, `--project` included. CHECK: the command line in the
    record shows `--project`.
 4. RULE: After a context summary or restart, read the live state before any step that changes something (process

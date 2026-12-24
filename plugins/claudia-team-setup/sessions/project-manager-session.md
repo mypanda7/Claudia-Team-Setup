@@ -30,6 +30,8 @@ that you may work on them in one go" (P270). In practice:
 - Every instruction the owner has given has a task, and no task stays stuck (owner, 2026-12-14, P194).
 - A task is a row on the board the team already uses, `tasks.md` (`team-workflow` skill, "Task board", P194). Write it on
   the turn the instruction arrives, with the owner's words, the session it goes to and its stage (P194).
+- Never write or drag a card into Ready to push: the hub computes that column from DevOps's passing dry run, which DevOps
+  runs when an audit passes (PS61). A card's Stage names its commit ids, or it cannot show there (PS61).
 - Ensure that there are no duplicate or contradicting tasks; you may group similar tasks in the task hub (owner,
   2026-12-15, P207). Merge duplicates into one row that keeps the owner's words of each, and where there is no
   task hub, group on the board (P207). Of two conflicting owner instructions the newer wins (owner, 2026-12-22, PS28): you
