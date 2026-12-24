@@ -58,7 +58,8 @@ session adds it either; his typed word counts when it was typed in the session's
 that changes it on that word posts a card note on the board saying so (P240). A session that finds the line changed
 without that note says so to the owner and changes nothing (P240). `ask` queues one question for the owner from stdin, one open question
 per session (exit 0 queued, 1 not queued, 3 another of yours is still open, 4 the text holds an email address or one
-of the secret shapes the check knows) (P202). Those known shapes include an email address, a sign-in link or hub link
+of the secret shapes the check knows, 5 on a project with a board when the question has no open card (PS59): none named,
+one the board does not have or one in Live / Done) (P202). Those known shapes include an email address, a sign-in link or hub link
 carrying a key, a value given to a name that holds secret, password, token or key, a long random key (24 characters or
 more; all hex only when longer than 40), and any run of 24 or more letters, digits, + / _ or - written straight after
 an equals sign (P202). The check is a safety net and not a guarantee: a phone number, a bare 32 or 40 character hex
@@ -79,7 +80,9 @@ nothing from the reply, and `reply` still sends nothing if it cannot load the se
 On exit 1, for example when the hub is not running or has no chat page, ask the
 question in your own session
 instead (P202), starting it `Claudia cannot:` if the hub is up (P274), except on "too many questions": hold it and try
-again later (P271). On exit 4 nothing was sent: remove it and ask again (P202). `note <n>` adds one line from stdin to
+again later (P271). On exit 4 nothing was sent: remove it and ask again (P202). On exit 5 nothing was queued: name the open card with
+`--card`, or make the card first, and ask again; it is never a reason to ask in your own session or to mark a question
+`Claudia cannot:` (PS59). `note <n>` adds one line from stdin to
 card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are the session's hooks: wait for a
 message, send the turn's answer back, with each of those known shapes shown as [hidden] in it (P202).
 `wait` exits 2 and writes the message to stderr when it delivers one, or the hub's wake notice when it is handed one (P272), or, for the Community Manager's listener, the hub's fixed Community notice (it names no work: `hub.py group searches` and `hub.py group answers` read it), and never uses exit 2 for anything else; a flag
