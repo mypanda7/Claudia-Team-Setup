@@ -1661,10 +1661,10 @@ PUSH_WAIT = re.compile(r"\bwaiting(?: only)? for:? (?:the )?(?:owner(?:'s)? )?"
                        r"(?:\(push(?: word)?(?: typed in (?:a session|(?-i:[A-Z][A-Za-z]*(?: [A-Z][A-Za-z]*){0,3})))?(?:; team repo)?\)"
                        r"|push(?: word)?\b(?:: team repo)?)"
                        r"(?:, then hub restart)?\.?(?=\s*(?:(?-i:Assigned:)|$))", re.I)
-# the tag of that same wait, `Hold: owner (... push word ...)`. In its standard form the whole tag is taken out, so a wait before it
+# the tag of that same wait, `Hold: owner (push word ...)` or `(the push word ...)`: only a bracket that starts so (PS59). In its standard form the whole tag is taken out, so a wait before it
 # still ends the text; with any other bracket only the words `Hold: owner` go, so what else it says is still read. A session or outside
 # hold named after it still holds (PS59)
-PUSH_HOLD = re.compile(r"\bHold:\s*owner\b(?=\s*\([^()]*\bpush word\b[^()]*\)(?!\s*[|;]\s*(?:session|outside)\b))"
+PUSH_HOLD = re.compile(r"\bHold:\s*owner\b(?=\s*\(\s*(?:the )?push word\b[^()]*\)(?!\s*[|;]\s*(?:session|outside)\b))"
                        r"(?:\s*\(push word for [0-9a-f]{7,40}; type it in [^();]+\)\.?)?", re.I)
 
 
@@ -11677,7 +11677,10 @@ def kanban_selftest(hub, port, req, proj, tmp):
                         ("audit PASS. Hold: owner (push word for 1a2b3c4; QA pending)", ("qa", ["partial"])),
                         ("audit PASS. " + tag + "; session Builder", ("qa", ["held"])),
                         ("audit PASS. " + tag + ". Hold: outside (a reply)", ("qa", ["held"])),
-                        ("audit PASS. Hold: owner (type your yes for the push)", ("qa", ["held"]))):
+                        ("audit PASS. Hold: owner (type your yes for the push)", ("qa", ["held"])),
+                        ("audit PASS. Hold: owner (no push word needed)", ("qa", ["held"])),
+                        ("audit PASS. Hold: owner (not the push word, a design answer)", ("qa", ["held"])),
+                        ("audit PASS. Hold: owner (the push word; type it in DevOps)", ("ready", []))):
         assert stage_col(stage) == want, (stage, stage_col(stage))
     assert hold_who(tag) == "owner", "a push hold still names the owner"
     assert stage_col("mystery") == ("backlog", ["unsorted"]) and stage_col("") == ("backlog", ["unsorted"])
@@ -17770,7 +17773,7 @@ def note_selftest(hub, port, req, proj, tmp):
             say(text=secret, q=j["q"], clientId="kc")
         assert hub.chat.convs["tech-lead"][-1]["text"] == secret, "the session was not handed the owner's own words"
         assert ask("No card?") == (422, {"error": "no_open_card"}), "queued with no card on a project with a board (PS59)"
-        c, k = hub.chat.ask("tech-lead", "No card?")  # one already open without a card stays and is answered as before
+        c, k = hub.chat.ask("tech-lead", "No card?")  # one already open without a card stays and is answered as before (PS59)
         assert c == 200
         say(text="ok", q=k["q"])
         assert [(u["me"], u["who"], u["text"]) for u in trail()] == [

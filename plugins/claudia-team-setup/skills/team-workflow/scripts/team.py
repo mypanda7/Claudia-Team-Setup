@@ -1293,14 +1293,21 @@ def hub_module():
 
 BOARD_FILE = re.compile(r"\.handoff/[^/]+/tasks\.md$")
 NOT_QUOTED = r"(?<![`'\"\w])"  # a tag a card only quotes is no tag, as the page's hold.ts reads it (PS59)
+# a value that says nobody is no assignment and no hold (PS59)
+NOBODY = r"(?:none|nobody|no one|unassigned|tbd)\b"
+ASSIGNED = re.compile(r"Assigned:(?![ \t]*[-\u2013\u2014]*[ \t]*(?:$|[.;,(])|\W*" + NOBODY + ")", re.I)
 # a tag ends as the page's hold.ts ends it: a tag it cannot read puts the card on no list (PS59)
 TAG_END = r"(?:\s*\([^)]*\))?(?=\s*(?:[.;|]|Needs you:|Assigned:|Waiting for:|$))"
-HOLD_OK = re.compile(NOT_QUOTED + r"Hold:\s*(?:owner|session\s+(?!none\b)[^.(;|]+?|outside(?:\s+[^.(;|]+?)?)" + TAG_END, re.I)
+HOLD_OK = re.compile(NOT_QUOTED + r"Hold:\s*(?:owner|session(?!\s+(?:" + NOBODY + r"|[-\u2013\u2014]+(?!\w)))\s+[^.(;|\s][^.(;|]*?"
+                     r"|outside(?!\s+(?:none|nothing|nobody)\b)(?:\s+[^.(;|]+?)?)" + TAG_END, re.I)
 OWNER_HOLD = re.compile(NOT_QUOTED + r"Hold:\s*owner" + TAG_END, re.I)
 OWNER_BRACKET = re.compile(NOT_QUOTED + r"Hold:\s*owner\s*\(((?:[^()]|\([^()]*\))*)\)", re.I)
-# the words that say a card waits on the owner; a Next cell or a `Waiting for:` naming the owner is read beside them (PS59)
-WAITS_OWNER = re.compile(r"\bwait(?:ing|s)(?: only)? for:? (?:the |your )?(?:owner|push\b)|\bowner['\u2019]s call\b|\bNeeds you:"
-                         r"|\bWaiting for:(?:(?! - |Assigned:).)*?\bowner\b", re.I)
+# the words that say a card waits on the owner; a Next cell or a `Waiting for:` naming the owner is read beside them. A wait
+# said right after `not`, `nothing` or `no longer` is none (PS59)
+NOT_SAID = r"(?<!\bnot )(?<!\bnothing )(?<!\bno longer )"
+WAITS_OWNER = re.compile(NOT_SAID + r"\bwait(?:ing|s)(?: only)? (?:for|on):? (?:the |your )?(?:owner|push\b)"
+                         r"|\b(?:owner['\u2019]s|your) call\b|\bNeeds you:|"
+                         + NOT_SAID + r"\bWaiting for:(?:(?! - |Assigned:).)*?\bowner\b", re.I)
 
 
 def board_table_rows(hub, text: str):
@@ -1311,7 +1318,7 @@ def board_table_rows(hub, text: str):
     for i, cells in enumerate(lines):
         if cells is None or rule(cells):
             continue
-        if i + 1 < len(lines) and rule(lines[i + 1]):  # a header: the line above a |---| one
+        if i + 1 < len(lines) and rule(lines[i + 1]):  # a header: the line above a |---| one (PS59)
             low = [x.casefold() for x in cells]
             head = low if {"#", "stage", "next"} <= set(low) else None
         elif head:
@@ -1319,8 +1326,9 @@ def board_table_rows(hub, text: str):
 
 
 def board_hold_problems(r: Path, old: str, new: str) -> tuple:
-    """(stops, warnings) for the open board rows `new` changes: each says who moves it next, and a push hold names a commit
-    that is on top of the live version (owner, 2026-12-24, PS59). Only the text before ` Was: ` is read."""
+    """(stops, warnings) for the open board rows `new` changes. A row that waits on the owner without `Hold: owner` stops,
+    and so does a push hold that is not on top of the live version (owner, 2026-12-24, PS59). A row with no session and no
+    hold tag is only a warning (PS59). Only the text before ` Was: ` is read."""
     hub = hub_module()
     newest = lambda t: re.split(r" was: ", t, 1, re.I)[0]
 
@@ -1341,14 +1349,13 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
             continue
         who = f"board row {row.get('#') or '(no number) ' + row.get('piece', '')[:40]}"
         stage, nxt = newest(row.get("stage", "")), newest(row.get("next", ""))
-        assigned = any(x.strip(" .").lower() not in ("", "none") for c in cells
-                       for m in re.findall(r"Assigned:[ \t]*(.*)", newest(c)) for x in m.split(","))
+        assigned = any(ASSIGNED.search(newest(c)) for c in cells)
         waits = WAITS_OWNER.search(stage) or WAITS_OWNER.search(nxt) or re.match(r"\s*Owner:", nxt, re.I)
         if waits and not OWNER_HOLD.search(stage):
             stops.append(f"{who} says it waits on the owner but its Stage has no `Hold: owner` tag")
         elif not assigned and not HOLD_OK.search(stage):
-            stops.append(f"{who} has no `Assigned: <session>` and no hold tag in its Stage (`Hold: owner`, "
-                         "`Hold: session <name>` or `Hold: outside`)")
+            soft.append(f"{who} has no `Assigned: <session>` and no hold tag in its Stage (`Hold: owner`, "
+                        "`Hold: session <name>` or `Hold: outside`)")
         for bracket in OWNER_BRACKET.findall(stage):
             if not re.search(r"\bpush\b", bracket, re.I):
                 continue
@@ -2142,35 +2149,50 @@ def board_hold_selftest() -> None:
             got = stops(stage, nxt)
             assert len(got) == 1 and "board row 7" in got[0] and want in got[0], (stage, nxt, got)
 
-        one(nobody, "building")
-        one(nobody, "building", "Assigned: none")
-        one(nobody, "building. Was: Hold: owner", "work")
-        one(nobody, "building", "work. Was: Assigned: Builder")
+        def unowned(stage: str, nxt: str = "work") -> None:  # (PS59) no session and no hold tag is only a warning
+            got, soft = said(stage, nxt)
+            assert got == [] and len(soft) == 1 and "board row 7" in soft[0] and nobody in soft[0], (stage, nxt, got, soft)
+
+        unowned("building")
+        unowned("building", "Assigned: none")
+        unowned("building. Was: Hold: owner", "work")
+        unowned("building", "work. Was: Assigned: Builder")
         for stage in ("building. Hold: session (cause not known)", "queued. Hold: your decision", "the `Hold: owner` tag"):
-            one(nobody, stage)
+            unowned(stage)
+        for value in ("none. waiting on the build", "none yet", "nobody yet", "none (queued, after row 5)", "no one",
+                      "unassigned", "TBD", "-", "\u2014. later", "(none)", ""):
+            unowned("building", "work. Assigned: " + value)
+        for stage in ("Hold: session nobody", "Hold: session  none", "Hold: session -", "Hold: outside nothing",
+                      "Hold: outside none", "Hold: outside nobody (yet)"):
+            unowned(stage)
         for stage, nxt in (("building", "work. Assigned: Builder"), ("Hold: owner", "work"), ("Hold: session Builder (plan)", "work"),
                            ("Hold: outside", "work"), ("Hold: outside (a reply)", "work"), ("live and pushed", "work"),
                            ("building. Was: waits for the owner", "Assigned: Builder"),
                            ("Hold: owner (type your yes in Builder)", "Owner: type it. Assigned: Builder")):
-            assert stops(stage, nxt) == [], (stage, nxt, stops(stage, nxt))
+            assert said(stage, nxt) == ([], []), (stage, nxt, said(stage, nxt))
         for stage in ("waiting for the owner", "it waits only for your push word", "waits for the owner's answer",
-                      "waiting for push", "the owner's call", "Needs you: an answer", "Waiting for: Builder, Owner - a yes"):
+                      "waiting for push", "the owner's call", "Needs you: an answer", "Waiting for: Builder, Owner - a yes",
+                      "waits on the owner", "waiting on the owner's answer", "waiting on your push word", "your call",
+                      "not built, waits for the owner"):
             one(waits, stage, "work. Assigned: Builder")
             one(waits, "built", stage + ". Assigned: Builder")
         one(waits, "built", "Owner: decide. Assigned: Builder")
-        # a tag the page cannot read puts the card on no list, so it counts as no tag
+        for text in ("nothing waits on the owner", "not waiting for the owner", "no longer waits for the owner"):
+            assert said("building", text + ". Assigned: Builder") == ([], []), (text, said("building", text + ". Assigned: Builder"))
+            assert said("built, " + text, "work. Assigned: Builder") == ([], []), (text, said("built, " + text))
+        # a tag the page cannot read puts the card on no list, so it counts as no tag (PS59)
         for stage in ("Hold: owner's decision", "Hold: owner to decide in Builder", "Hold: owner (a yes) then more"):
             one(waits, stage, "Owner: decide. Assigned: Builder")
-            one(nobody, stage)
+            unowned(stage)
 
         other = head + row("building", "Assigned: Builder") + "\n| Name | Note |\n|---|---|\n| a | waiting for the owner |\n"
         assert board_hold_problems(r, "", other) == ([], []), "a table that is not the board is skipped"
         old = head + row("building")
-        assert stops("building", "work", old) == [], "an unchanged row is not checked"
+        assert said("building", "work", old) == ([], []), "an unchanged row is not checked"
         moved = "building; card moved to QA in Claudia 2026-01-01"
-        assert stops(moved, "work", old) == [], "a row moved in Claudia only is not checked"
-        assert stops("building", "work", head + row(moved)) == [], "a row whose marker went is not checked"
-        assert stops("built", "work", old) != [], "a changed row is checked"
+        assert said(moved, "work", old) == ([], []), "a row moved in Claudia only is not checked"
+        assert said("building", "work", head + row(moved)) == ([], []), "a row whose marker went is not checked"
+        assert said("built", "work", old)[1] != [], "a changed row is checked"
 
         push = "Hold: owner (push word for {}; type it in DevOps)".format
         one("names no commit", "Hold: owner (the push word; type it in DevOps)")
@@ -2186,7 +2208,7 @@ def board_hold_selftest() -> None:
         for sha in (ahead, theirs):
             assert said(push(sha[:7])) == ([], []), (sha, said(push(sha[:7])))
 
-        # through the real command
+        # through the real command (PS59)
         t = r / ".handoff" / "t1"
         t.mkdir(parents=True)
         (t / "tasks.md").write_text(head + row("building"), encoding="utf-8")
@@ -2201,9 +2223,11 @@ def board_hold_selftest() -> None:
             return p.returncode, g(r, "rev-parse", "HEAD") != was, p.stdout + p.stderr
 
         code, made, out = records("built")
-        assert (code, made) == (5, False) and f"board row 7 {nobody}" in out, (code, made, out)
+        assert (code, made) == (0, True) and f"warning: board row 7 {nobody}" in out, (code, made, out)
+        code, made, out = records("built. waits for the owner")
+        assert (code, made) == (5, False) and f"board row 7 {waits}" in out, (code, made, out)
         assert "fix each board row named above" in out and "tell the owner" not in out, (code, made, out)
-        code, made, out = records("built. Hold: session Builder")
+        code, made, out = records("built. Hold: owner")
         assert (code, made) == (0, True), (code, made, out)
 
 
