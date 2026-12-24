@@ -1661,10 +1661,11 @@ PUSH_WAIT = re.compile(r"\bwaiting(?: only)? for:? (?:the )?(?:owner(?:'s)? )?"
                        r"(?:\(push(?: word)?(?: typed in (?:a session|(?-i:[A-Z][A-Za-z]*(?: [A-Z][A-Za-z]*){0,3})))?(?:; team repo)?\)"
                        r"|push(?: word)?\b(?:: team repo)?)"
                        r"(?:, then hub restart)?\.?(?=\s*(?:(?-i:Assigned:)|$))", re.I)
-# the tag of that same wait, `Hold: owner (push word ...)` or `(the push word ...)`: only a bracket that starts so (PS59). In its standard form the whole tag is taken out, so a wait before it
+# the tag of that same wait, `Hold: owner (push word ...)` or `(the push word ...)`: only a bracket that starts so, with ` for <commit>`, `;` or `)`
+# right after those words (PS59). In its standard form the whole tag is taken out, so a wait before it
 # still ends the text; with any other bracket only the words `Hold: owner` go, so what else it says is still read. A session or outside
 # hold named after it still holds (PS59)
-PUSH_HOLD = re.compile(r"\bHold:\s*owner\b(?=\s*\(\s*(?:the )?push word\b[^()]*\)(?!\s*[|;]\s*(?:session|outside)\b))"
+PUSH_HOLD = re.compile(r"\bHold:\s*owner\b(?=\s*\(\s*(?:the )?push word(?=[;)]| for [0-9a-f]{7,40}\b)[^()]*\)(?!\s*[|;]\s*(?:session|outside)\b))"
                        r"(?:\s*\(push word for [0-9a-f]{7,40}; type it in [^();]+\)\.?)?", re.I)
 
 
@@ -11680,6 +11681,8 @@ def kanban_selftest(hub, port, req, proj, tmp):
                         ("audit PASS. Hold: owner (type your yes for the push)", ("qa", ["held"])),
                         ("audit PASS. Hold: owner (no push word needed)", ("qa", ["held"])),
                         ("audit PASS. Hold: owner (not the push word, a design answer)", ("qa", ["held"])),
+                        ("audit PASS. Hold: owner (push word not needed; see 1a2b3c4)", ("qa", ["held"])),
+                        ("audit PASS. Hold: owner (the push word is not needed)", ("qa", ["held"])),
                         ("audit PASS. Hold: owner (the push word; type it in DevOps)", ("ready", []))):
         assert stage_col(stage) == want, (stage, stage_col(stage))
     assert hold_who(tag) == "owner", "a push hold still names the owner"
