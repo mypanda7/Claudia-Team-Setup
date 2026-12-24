@@ -9485,7 +9485,7 @@ def pin_check_selftest():
             hashed = []
             fake_check = lambda text: (hashed.append(1), ("ok", "g") if text == PIN_TEXT else ("wrong", None))[1]
             setattr(cs, "check_" + "password", fake_check)  # built at run time: the guard reads the plain assignment as a secret
-            proven, dev = [True], "a" * 16
+            proven, dev = [False], "a" * 16  # (row 679, G1) steps 1 to 5 test the slow-down, which is for a browser with no proof
             cs.devices = type("D", (), {"check": lambda self, d, m, pr: proven[0], "confirm": lambda self, d, g: True,
                                         "add": lambda self, g: ("b" * 16, b"s" * 32), "fresh": lambda self, d: True})()
             hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd})()
@@ -9529,14 +9529,29 @@ def pin_check_selftest():
                 t[0] += 29
                 assert signin(PIN_TEXT)[0] == 429, "inside the slow gap"
                 t[0] += 2
-                assert signin(PIN_TEXT) == (200, {}) and pin_state(db, t[0])[1] == 0, "a right PIN after 31 s"
-                assert unlock_valid("d:" + dev, t[0]), "a proven window's right PIN sets the mark"
+                got = signin(PIN_TEXT)
+                assert got[0] == 200 and set(got[1]) == {"device", "secret"} and pin_state(db, t[0])[1] == 0, "a right PIN after 31 s"
                 # 4 a right PIN from a window with no proof: a device, no mark
                 UNLOCK["marks"].clear()
                 t[0] += 4
-                proven[0] = False
                 got = signin(PIN_TEXT)
                 assert got[0] == 200 and set(got[1]) == {"device", "secret"} and not UNLOCK["marks"], got
+                # 4b (row 679, G1) a proven remembered browser never waits at the gate and never touches the shared row
+                push_doc_put(db, "pin", {"last": t[0], "wrong": 5})
+                row, proven[0], n = push_doc(db, "pin", None), True, len(hashed)
+                got = signin(PIN_TEXT)
+                assert got == (200, {}) and len(hashed) == n + 1, "a proven browser's right PIN waited at the gate: %s" % (got,)
+                assert unlock_valid("d:" + dev, t[0]), "a proven window's right PIN sets the mark"
+                told, logged = len(cs.convs["devops"]), len(words())
+                got = [signin("0000") for _ in range(3)]
+                assert got == [(403, {"error": "wrong"})] * 3 and len(hashed) == n + 4, "a proven browser's wrong PIN waited at the gate: %s" % (got,)
+                said = [m["text"] for m in cs.convs["devops"][told:]]
+                assert said == ["%d wrong PIN%s on Push." % (i, "" if i == 1 else "s") for i in (1, 2, 3)], said
+                assert words()[logged:] == ["wrong"] * 3, words()[logged:]
+                assert push_doc(db, "pin", None) == row, "a proven try changed the shared row"
+                proven[0] = False
+                got = signin(PIN_TEXT)
+                assert got[0] == 429 and len(hashed) == n + 4, "a proven try opened the gate for a browser with no proof: %s" % (got,)
                 # 5 no database: sign-in is not throttled and not refused (Push is dead without one anyway)
                 cs.db = None
                 assert signin(PIN_TEXT)[0] == 200 and signin("0000")[0] == 403
@@ -9807,15 +9822,19 @@ def push_route_selftest():
             assert not unlock_valid("d:" + dev, now[0]) and not UNLOCK["marks"], "a link or unconfirmed press set a mark"
             # 4 a device window with no unlock and no PIN
             assert press() == (403, {"error": "pin"}) and not tries and not runs
-            # 5 wrong PIN: counted, told; the next try inside 3 s is 429 and the PIN is not read
-            assert press(pin="0000") == (403, {"error": "wrong"}) and len(tries) == 1
+            # 5 (row 679, G1) only a proven browser gets as far as the PIN: no wait at the gate, and the shared row stays as it is. A wrong
+            # PIN is counted and told; a right one in the same second is read and unlocks the window, but carries no view token (none is
+            # given to a locked window): 409, nothing ran
+            push_doc_put(db, "pin", {"last": now[0], "wrong": 5})
+            row = push_doc(db, "pin", None)
+            got = press(pin="0000")
+            assert got == (403, {"error": "wrong"}) and len(tries) == 1, "a proven browser's press waited at the gate: %s" % (got,)
             assert any("1 wrong PIN on Push" in m["text"] for m in cs.convs["devops"]), "the owner was not told"
-            now[0] -= 3
-            assert press(pin=PIN_TEXT)[0] == 429 and len(tries) == 1, "the throttle did not stop the try before the PIN was read"
-            now[0] += 3
-            # 6 a right PIN after the gap unlocks the window but carries no view token (none is given to a locked window): 409, nothing ran;
-            # the page asks again and the press goes without the PIN; the unlock is then used up, so the next press needs the PIN again
-            assert press(pin=PIN_TEXT) == (409, {"error": "changed"}) and not runs and len(tries) == 2 and unlock_valid("d:" + dev, now[0])
+            now[0] -= 4  # the same second
+            got = press(pin=PIN_TEXT)
+            assert got == (409, {"error": "changed"}) and not runs and len(tries) == 2 and unlock_valid("d:" + dev, now[0]), got
+            assert push_doc(db, "pin", None) == row, "a proven press changed the shared row"
+            # 6 the page asks again and the press goes without the PIN; the unlock is then used up, so the next press needs the PIN again
             assert press() == (200, {"state": "pushing"}) and len(runs) == 1 and len(tries) == 2, "an unlocked window was asked for the PIN again, or did not push"
             assert any(m["text"].startswith("Push started from window") for m in cs.convs["devops"]), "no start notice"
             assert push_run_load(db)["state"] == "done" and push_run_load(db)["told"] is True, push_run_load(db)
@@ -14652,10 +14671,41 @@ def password_selftest(hub, port, req, proj, tmp):
         # with a database and the real gap (row 679, P9a): a second wrong try inside 3 s is answered 429 `wait`, unhashed
         globals().update(PIN_GAP_FAST=gaps[0], PIN_GAP_SLOW=gaps[1])
         push_doc_put(dbh, "pin", {"last": 0, "wrong": 0})  # the try before was just now: start from a quiet gate
+        globals().update(PIN_GAP_FAST=0, PIN_GAP_SLOW=0)
+        mine, gone, idle = [new_browser(unlock(second)) for _ in range(3)]  # (row 679, G1) remembered browsers for the proven part below
+        globals().update(PIN_GAP_FAST=gaps[0], PIN_GAP_SLOW=gaps[1])
+        push_doc_put(dbh, "pin", {"last": 0, "wrong": 0})
         del calls[:]
         got = [unlock(first) for _ in range(3)]
         assert got[0] == (403, b'{"error":"wrong"}') and len(calls) == 1, "the first try after the gap: %s %d" % (got[0], len(calls))
         assert all(g[0] == 429 and json.loads(g[1])["error"] == "wait" for g in got[1:]) and len(calls) == 1, "a fast wrong try was not slowed: %s" % (got,)
+        # (row 679, G1) a proven remembered browser never waits: nobody else's wrong tries slow it, and its own leave the shared row alone
+        push_doc_put(dbh, "pin", {"last": time.time(), "wrong": 5})
+        row = push_doc(dbh, "pin", None)
+        del calls[:]
+        got = [unlock(first, *mine) for _ in range(2)]
+        assert got == [(403, b'{"error":"wrong"}')] * 2, "a proven browser's wrong PIN waited at the gate: %s" % (got,)
+        once = secrets.token_hex(16)
+        got = unlock(second, *mine, n=once)
+        assert got == (200, b"{}") and len(calls) == 3, "a proven browser's right PIN waited at the gate: %s" % (got,)
+        assert unlock(second, *mine, n=once) == (403, b"forbidden") and len(calls) == 3, "a proof was taken twice"
+        del calls[:]
+
+        def slowed(what, res):
+            assert res[0] == 429 and json.loads(res[1])["error"] == "wait" and not calls, "%s got past the gate: %s" % (what, res)
+        slowed("no device", unlock(second))
+        slowed("a wrong secret", unlock(second, mine[0], b"0" * 32))
+        slowed("no proof", unlock(second, more={"device": mine[0]}))
+        slowed("an unknown id", unlock(second, secrets.token_hex(8), mine[1]))
+        assert hub.chat.devices.remove(gone[0])
+        slowed("a removed browser", unlock(second, *gone))
+        hub.chat.devices.devs[idle[0]]["last"] -= DEVICE_IDLE + 1
+        slowed("an idle browser", unlock(second, *idle))
+        assert push_doc(dbh, "pin", None) == row, "the shared row changed"
+        reset(first)  # a PIN change ends the old secret
+        push_doc_put(dbh, "pin", {"last": time.time(), "wrong": 5})
+        slowed("a secret from before the PIN change", unlock(first, *mine))
+        reset(second)
         globals().update(PIN_GAP_FAST=0, PIN_GAP_SLOW=0)
         # one hash at a time: a try that comes while another is being checked is refused unhashed and adds no browser (row 650)
         del calls[:]
