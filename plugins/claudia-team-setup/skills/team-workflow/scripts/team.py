@@ -1295,7 +1295,7 @@ BOARD_FILE = re.compile(r"\.handoff/[^/]+/tasks\.md$")
 NOT_QUOTED = r"(?<![`'\"\w])"  # a tag a card only quotes is no tag, as the page's hold.ts reads it (PS59)
 # a value that says nobody is no assignment and no hold (PS59)
 NOBODY = r"(?:none|nobody|no one|unassigned|tbd)\b"
-ASSIGNED = re.compile(r"Assigned:(?![ \t]*[-\u2013\u2014]*[ \t]*(?:$|[.;,(])|\W*" + NOBODY + ")", re.I)
+ASSIGNED = re.compile(r"\b(?-i:Assigned:)(?![ \t]*[-\u2013\u2014]*[ \t]*(?:$|[.;,(])|\W*" + NOBODY + ")", re.I)
 # a tag ends as the page's hold.ts ends it: a tag it cannot read puts the card on no list (PS59)
 TAG_END = r"(?:\s*\([^)]*\))?(?=\s*(?:[.;|]|Needs you:|Assigned:|Waiting for:|$))"
 HOLD_OK = re.compile(NOT_QUOTED + r"Hold:\s*(?:owner|session(?!\s+(?:" + NOBODY + r"|[-\u2013\u2014]+(?!\w)))\s+[^.(;|\s][^.(;|]*?"
@@ -1303,10 +1303,10 @@ HOLD_OK = re.compile(NOT_QUOTED + r"Hold:\s*(?:owner|session(?!\s+(?:" + NOBODY 
 OWNER_HOLD = re.compile(NOT_QUOTED + r"Hold:\s*owner" + TAG_END, re.I)
 OWNER_BRACKET = re.compile(NOT_QUOTED + r"Hold:\s*owner\s*\(((?:[^()]|\([^()]*\))*)\)", re.I)
 # the words that say a card waits on the owner; a Next cell or a `Waiting for:` naming the owner is read beside them. A wait
-# said right after `not`, `nothing` or `no longer` is none (PS59)
-NOT_SAID = r"(?<!\bnot )(?<!\bnothing )(?<!\bno longer )"
+# said right after `not`, `nothing`, `nothing is` or `no longer` is none, nor is a `not your call` (PS59)
+NOT_SAID = r"(?<!\bnot )(?<!\bnothing )(?<!\bno longer )(?<!\bnothing is )"
 WAITS_OWNER = re.compile(NOT_SAID + r"\bwait(?:ing|s)(?: only)? (?:for|on):? (?:the |your )?(?:owner|push\b)"
-                         r"|\b(?:owner['\u2019]s|your) call\b|\bNeeds you:|"
+                         r"|" + NOT_SAID + r"(?<!\bnot the )\b(?:owner['\u2019]s|your) call\b|\bNeeds you:|"
                          + NOT_SAID + r"\bWaiting for:(?:(?! - |Assigned:).)*?\bowner\b", re.I)
 
 
@@ -2156,6 +2156,7 @@ def board_hold_selftest() -> None:
         unowned("building")
         unowned("building", "Assigned: none")
         unowned("building. Was: Hold: owner", "work")
+        unowned("building", "Unassigned: waiting for triage")
         unowned("building", "work. Was: Assigned: Builder")
         for stage in ("building. Hold: session (cause not known)", "queued. Hold: your decision", "the `Hold: owner` tag"):
             unowned(stage)
@@ -2177,7 +2178,8 @@ def board_hold_selftest() -> None:
             one(waits, stage, "work. Assigned: Builder")
             one(waits, "built", stage + ". Assigned: Builder")
         one(waits, "built", "Owner: decide. Assigned: Builder")
-        for text in ("nothing waits on the owner", "not waiting for the owner", "no longer waits for the owner"):
+        for text in ("nothing waits on the owner", "not waiting for the owner", "no longer waits for the owner",
+                     "nothing is waiting on the owner", "not your call", "not the owner's call"):
             assert said("building", text + ". Assigned: Builder") == ([], []), (text, said("building", text + ". Assigned: Builder"))
             assert said("built, " + text, "work. Assigned: Builder") == ([], []), (text, said("built, " + text))
         # a tag the page cannot read puts the card on no list, so it counts as no tag (PS59)
