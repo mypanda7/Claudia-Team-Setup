@@ -1046,12 +1046,13 @@ These apply once Team Hub's session hooks are installed (P205).
   it again, same words, same card. One open question per session still holds: later held questions wait their turn. A
   session with several checks that each one it has sent is in Claudia or answered. A question that counts only in the
   session (`Claudia cannot:`) is not posted. Team Hub not running: the exit 1 rule above. The same check runs
-  `hub.py delivery-check` and reads the lines of its own row only: `HELD` = a message is waiting for it, so it keeps its
-  `hub.py wait` listener running (and starts it again if it ended); `TAKEN-NO-REPLY` for a message it never saw = that
-  message is lost to it (a taken message cannot be read back), so it posts the question again. An id in `hub.py queue`
-  is not enough: the question must also be seen in the session's own chat on the hub page. It opens that chat in its
-  browser pane at the address `hub.py address` gives, only reads (never clicks, types or sends there) and closes the
-  tab; where it has no browser, the queue check stands and it says so.
+  `hub.py delivery-check` and reads the lines of its own row only: `HELD` = a message is waiting for it, so it ends its
+  turn when its work allows and the listener the hooks start hands the message over; it never runs `hub.py wait` by hand,
+  and a message also stays held while the session is busy or has a permission prompt open. `TAKEN-NO-REPLY` for a
+  message it never saw = that message is lost to it (a taken message cannot be read back), so it posts the question again. A question not yet
+  answered counts as showing when its id is under `questions` in `hub.py queue` and `hub.py open-questions` says
+  `open=yes` for the session's own row: read-only commands only. A session never opens a chat in a browser to check,
+  since reading a chat can clear the owner's unread mark.
 - Closing a topic. A session closes each topic it discussed with the owner: it checks for itself first whether the topic
   is sorted, and asks the owner when something is still open (owner, 2026-12-24, PS60). The rest of this item is plain
   rule text (PS60). The check reads the board, the records, git and the chat history. Settled: it says so in one line,
