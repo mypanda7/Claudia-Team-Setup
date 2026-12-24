@@ -5581,8 +5581,8 @@ class ChatStore:
 
     def check_password(self, text):
         """(row 650) ("ok", the password generation it matched), or "wrong", "wait" (another try is being checked: one hash at a
-        time) or "none" (no password to check) with None. Wrong tries are counted and slowed by pin_check, the caller (row 679, P9a). The
-        hash is made with no lock of the chat held."""
+        time) or "none" (no password to check) with None. pin_check, the caller, counts the wrong tries and slows every try but a proven
+        remembered browser's (row 679, P9a; Security G1). The hash is made with no lock of the chat held."""
         if not self.pw_busy.acquire(blocking=False):
             return "wait", None
         try:
@@ -6680,7 +6680,7 @@ def _read_state(path):
 
 
 def replace_held(tmp, path):
-    """os.replace, tried again for a moment: Windows refuses it while a reader or a scanner has a file open."""
+    """os.replace, tried again for a moment: Windows refuses it while a reader or a scanner has a file open (PS57)."""
     for i in range(5):
         try:
             os.replace(tmp, path)
@@ -7543,7 +7543,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         now = time.time()
         wid = dev if isinstance(dev, str) and HEX16.fullmatch(dev) else "signin"
         try:
-            said, gen, _, wait = pin_check(hub.chat, op["password"], "d:" + dev if proved else None)  # M1b gate, shared with Push
+            said, gen, _, wait = pin_check(hub.chat, op["password"], "d:" + dev if proved else None)  # M1b gate and count, shared with Push; no gate for a proven remembered browser (Security G1)
         except PushStoreError:
             return self.err(503, "store")
         if said == "gate":  # before the PIN was read
@@ -9600,7 +9600,7 @@ def pin_check_selftest():
             text = inspect.getsource(sys.modules[__name__])
             assert text.count(".check_" + "password(") == 1 and ".check_" + "password(" in inspect.getsource(pin_check), "a PIN is checked outside pin_check"
             assert "pin_check(" in inspect.getsource(push_press) and "pin_check(" in inspect.getsource(Handler.device_password)
-            assert "M1b gate, shared with Push" in inspect.getsource(Handler.device_password) and "M1 is not " + "built" not in text
+            assert "M1b gate and count, shared with Push; no gate for a proven remembered browser" in inspect.getsource(Handler.device_password) and "M1 is not " + "built" not in text
             assert "push_note(" in inspect.getsource(Handler.password_set), "a PIN change leaves no `changed` line"
             # 7 F2: a PIN change keeps its 24-hour block in the database; a restart (new memory, same file) still blocks the push route
             both = "Push to Prod button: on\nPush to Prod runs: in Claudia\n"
@@ -9644,7 +9644,7 @@ def pin_queue_selftest():
     UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
     here, hashed = [], []
 
-    class Line:  # the lock, counting who has come to it
+    class Line:  # the lock, counting who has come to it (Security G1)
         def __enter__(self):
             here.append(1)
             real_lock.acquire()
@@ -9664,10 +9664,10 @@ def pin_queue_selftest():
             cs.devices = devs
             devs.adopt(secrets.token_hex(8))
             fake_check = lambda text: (hashed.append(1), ("ok", devs.gen) if text == PIN_TEXT else ("wrong", None))[1]
-            setattr(cs, "check_" + "password", fake_check)  # built at run time: the guard reads the plain assignment as a secret
+            setattr(cs, "check_" + "password", fake_check)  # built at run time: the guard reads the plain assignment as a secret (Security G1)
             hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd})()
 
-            class Fake:  # what Handler.device_password uses of itself
+            class Fake:  # what Handler.device_password uses of itself (Security G1)
                 def __init__(self, text, dev, key):
                     n = secrets.token_hex(16)
                     self.nonce, self.sent = n, None
@@ -9689,7 +9689,7 @@ def pin_queue_selftest():
                 return push_press(hub, {"rows": ["668"], "rev": "r1", "release": {"digest": "0" * 64, "view": "x"}, "pin": text}, "w" + dev)
 
             def queued(job, wrong, last, act, step=0):
-                """The answers of 4 tries that came `step` seconds apart while one was being checked, and how many were hashed; `act` runs before their turn."""
+                """The answers of 4 tries that came `step` seconds apart while one was being checked, and how many were hashed; `act` runs before their turn (Security G1)."""
                 push_doc_put(db, "pin", {"last": last, "wrong": wrong})
                 del here[:], hashed[:]
                 UNLOCK["marks"].clear()
@@ -9723,13 +9723,13 @@ def pin_queue_selftest():
                     got = queued(lambda: route(other, dev, key), PIN_WRONG_RUN, t[0], lambda: None)
                     assert got == ([403] * 4, 4), "%s: a remembered browser waited at the gate: %s" % (name, got)
                     devs.remove(dev)
-                dev, key = devs.add()  # remembered, not confirmed: its proof is enough at the sign-in
+                dev, key = devs.add()  # remembered, not confirmed: its proof is enough at the sign-in (Security G1)
                 got = queued(lambda: signin(other, dev, key), PIN_WRONG_RUN, t[0], lambda: None)
                 assert got == ([403] * 4, 4), "a remembered browser no link confirmed waited at the gate: %s" % (got,)
                 got = queued(lambda: signin(other), 0, 0, lambda: None, 4)
                 assert got == ([403, 429, 429, 429], 1), "tries that came 4 s apart and waited were all checked at once: %s" % (got,)
 
-                def later():  # another try came later and was checked first
+                def later():  # another try came later and was checked first (Security G1)
                     t[0] += 1
                     push_doc_put(db, "pin", {"last": t[0], "wrong": PIN_WRONG_RUN})
                 got = queued(lambda: signin(other), PIN_WRONG_RUN, t[0], later)
@@ -9975,7 +9975,7 @@ def push_route_selftest():
             got = press(pin="0000")
             assert got == (403, {"error": "wrong"}) and len(tries) == 1, "a proven browser's press waited at the gate: %s" % (got,)
             assert any("1 wrong PIN on Push" in m["text"] for m in cs.convs["devops"]), "the owner was not told"
-            now[0] -= 4  # the same second
+            now[0] -= 4  # the same second (Security G1)
             got = press(pin=PIN_TEXT)
             assert got == (409, {"error": "changed"}) and not runs and len(tries) == 2 and unlock_valid("d:" + dev, now[0]), got
             assert push_doc(db, "pin", None) == row, "a proven press changed the shared row"
@@ -11135,7 +11135,7 @@ def housekeeping_selftest(tmp):
 
 def write_state_selftest(tmp):
     """`write_state` and `ensure_log` get past a replace refused for a moment (a reader has the file open); one that stays refused
-    fails `write_state`, is dropped by `ensure_log`, and neither leaves a temporary file."""
+    fails `write_state`, is dropped by `ensure_log`, and neither leaves a temporary file (PS57)."""
     d = os.path.join(tmp, "write-state")
     os.makedirs(d)
     path, real, left = os.path.join(d, "s.json"), os.replace, [2]
@@ -11164,7 +11164,7 @@ def write_state_selftest(tmp):
         ensure_log(sd, "web port", "first")
         assert ensure_last(sd) == "web port first", "ensure_log dropped a line on a replace refused for a moment"
         left[0] = 99
-        ensure_log(sd, "web port", "second")  # never raises: a log does not stop the hub
+        ensure_log(sd, "web port", "second")  # never raises: a log does not stop the hub (PS57)
     finally:
         os.replace = real
     with open(path, encoding="utf-8") as f:
@@ -14866,7 +14866,7 @@ def password_selftest(hub, port, req, proj, tmp):
         got = [unlock(first) for _ in range(3)]
         assert got[0] == (403, b'{"error":"wrong"}') and len(calls) == 1, "the first try after the gap: %s %d" % (got[0], len(calls))
         assert all(g[0] == 429 and json.loads(g[1])["error"] == "wait" for g in got[1:]) and len(calls) == 1, "a fast wrong try was not slowed: %s" % (got,)
-        # (row 679, G1) a proven remembered browser never waits: nobody else's wrong tries slow it, and its own leave the shared row alone
+        # (Security G1) a proven remembered browser never waits at the gate: nobody else's wrong tries shut it, and its own leave the shared row alone
         push_doc_put(dbh, "pin", {"last": time.time(), "wrong": 5})
         row = push_doc(dbh, "pin", None)
         del calls[:]
@@ -14889,7 +14889,7 @@ def password_selftest(hub, port, req, proj, tmp):
         hub.chat.devices.devs[idle[0]]["last"] -= DEVICE_IDLE + 1
         slowed("an idle browser", unlock(second, *idle))
         assert push_doc(dbh, "pin", None) == row, "the shared row changed"
-        reset(first)  # a PIN change ends the old secret
+        reset(first)  # a PIN change ends the old secret (Security G1)
         push_doc_put(dbh, "pin", {"last": time.time(), "wrong": 5})
         slowed("a secret from before the PIN change", unlock(first, *mine))
         reset(second)
