@@ -620,7 +620,7 @@ disagrees with this list, the list wins (PS54).
    backticks exempt such a mention; single quotes do not (PS57). The owner
    says ship anyway with `--ship-anyway "<the owner's words>"`, which prints the words and skips this check only (PS57).
    The push also stops, listing them, unless every other code commit it ships is named by one record, on a `COMMIT:` line of its
-   `## Result` or on a verdict line, whose QA and audit `PASS` stand on that commit or a later one that holds it (PS61). A
+   `## Result` or on a verdict line, whose QA and audit `PASS` stand on that commit or a later one that holds it and is itself in the push (PS61). A
    rebased copy is named by its new id, and `--ship-anyway` skips this too (PS61). `records-commit` judges each dry-run receipt
    again and removes one that no longer passes (PS61).
 4. QA and audit judge one fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).

@@ -3115,8 +3115,9 @@ def review_gate(repo: Path, base: str, sha: str, project, anyway) -> None:
 
 def cover_gate(repo: Path, base: str, sha: str, project) -> None:
     """PS61: STOP unless every code commit in base..sha is named by one record, on a COMMIT line of its ## Result or on a
-    verdict line, whose QA PASS and audit PASS stand on that commit or one that holds it; a later standing PASS in that
-    record outweighs an older FAIL. The commits judged_commits gives are review_gate's, which runs first."""
+    verdict line, whose QA PASS and audit PASS stand on that commit or one that holds it and that `sha` holds, so no commit
+    ships without the fix it was passed with; a later such PASS in that record outweighs an older FAIL. The commits
+    judged_commits gives are review_gate's, which runs first."""
     top, team = repo_top(repo)
     judged = set(judged_commits(repo, base, sha, team))
     todo = [c for c in run_git(repo, "rev-list", "--reverse", f"{base}..{sha}").split()
@@ -3138,16 +3139,18 @@ def cover_gate(repo: Path, base: str, sha: str, project) -> None:
         for c in [c for c in todo if any(c.startswith(i) for i in named)]:
             stands = {}
             for kind, verdict, ids in verdicts:
-                if any(holds(c, i) for i in ids or ()):
-                    stands[kind] = verdict == "PASS"
-                elif ids is None:  # a FAIL that names no commit
+                reached = [i for i in ids or () if holds(c, i)]
+                if verdict == "PASS":
+                    if any(holds(i, sha) for i in reached):  # a PASS on a commit that is not pushed proves nothing here
+                        stands[kind] = True
+                elif reached or ids is None:  # ids None: a FAIL that names no commit
                     stands[kind] = False
             if stands.get("qa") and stands.get("audit"):
                 todo.remove(c)
     if todo:
         raise SystemExit(f"STOP: {len(todo)} commit(s) with no record that names it and passes QA and audit: "
                          f"{', '.join(c[:7] for c in todo)}; nothing pushed. Name each on a COMMIT: line of its record's "
-                         "## Result (a rebased copy by its new id), with QA and audit PASS on it or on a later commit; "
+                         "## Result (a rebased copy by its new id), with QA and audit PASS on it or on a later commit that is pushed too; "
                          'or the owner says ship anyway: --ship-anyway "<the owner\'s words>"')
 
 
