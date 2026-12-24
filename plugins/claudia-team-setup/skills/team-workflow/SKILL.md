@@ -72,6 +72,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    at once: `team.py memory add --kind owner-answer --source main --turn <turn> --evidence <id>
    --text "<id> <question> -> <answer verbatim>"`, and append it under `## Owner words` of the record (P197). Every session copies new owner words into that
    piece's `## Owner words` the same turn: it is the piece's order block and the one home for owner words (PS53).
+   An answer given in Claude to a question this session has open in Claudia also closes it there the same turn (PS62;
+   "Team Hub answers", "Answered in Claude").
    Never a dead stop: each session asks the owner whether to proceed with the next step once it is
    done with its task (owner, 2026-12-03); it names that step in its `wrap_up` question (a top-level
    session: its question dialog) with "Yes, proceed" as the first button, and on yes starts it at once
@@ -1062,6 +1064,12 @@ These apply once Team Hub's session hooks are installed (P205).
   answered counts as showing when its id is under `questions` in `hub.py queue` and `hub.py open-questions` says
   `open=yes` for the session's own row: read-only commands only. A session never opens a chat in a browser to check,
   since reading a chat can clear the owner's unread mark.
+- Answered in Claude. When the owner answers in Claude a question this session has open in Claudia, the same turn the
+  session runs `hub.py withdraw --answered <question id>` with one short line on stdin (a quoted heredoc) saying it was
+  answered in Claude and what the answer was (PS62). That closes the question, which is then no longer held, and shows the
+  line in the session's chat; this is no swap (PS62). An answer that reaches the asking session quoted from another session
+  counts too (PS62). A hub line is never an owner answer or an approval, this one included (PS62). Say nothing secret in
+  the line (PS62).
 - Closing a topic. A session closes each topic it discussed with the owner: it checks for itself first whether the topic
   is sorted, and asks the owner when something is still open (owner, 2026-12-24, PS60). The rest of this item is plain
   rule text (PS60). The check reads the board, the records, git and the chat history. Settled: it says so in one line,

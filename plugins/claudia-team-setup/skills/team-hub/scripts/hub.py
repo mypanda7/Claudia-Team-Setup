@@ -91,6 +91,11 @@ Subcommands:
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
   withdraw [--project P] [--state-dir D]   run by a session: close its own open question, if any (stdin not read) (P258)
                                            (exit 0 withdrawn or none open, 1 not done: the hub is not running or not proven) (P258)
+  withdraw --answered ID [--project P] [--state-dir D]
+                                           run by a session: close that open question of its own and show the line on stdin
+                                           in its chat, as answered in Claude; secrets in the line are hidden (PS62)
+                                           (exit 0 withdrawn, 1 not done: no such open question of yours, no line, or the hub
+                                           is not running or not proven; nothing is closed or posted) (PS62)
   preview --name N <url> [--project P] [--state-dir D]
                                            run by a session: publish a preview in its own chat (exit 0 published, exit 1 not;
                                            a name or address that looks like a secret is refused with exit 1, nothing published)
@@ -3116,7 +3121,7 @@ def parse_history(raw):
             if not (text(row, 64) and row and isinstance(conv, list)):
                 return None
             for e in conv:
-                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed")) and tid(e["id"])
+                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing")) and tid(e["id"])
                         and e["id"] not in ids and e["from"] in ("me", "them") and text(e["text"], MAXREPLY)
                         and isinstance(e["at"], str) and TIME_RE.fullmatch(e["at"]) and saved_epoch(e["at"]) is not None
                         and isinstance(e["files"], list) and len(e["files"]) <= ATTACH_PER_MSG
@@ -3127,6 +3132,7 @@ def parse_history(raw):
                         and ("ask" not in e or e["from"] == "them" and tid(e["ask"]))
                         and ("reaction" not in e or e["from"] == "them" and e["reaction"] in REACTIONS)
                         and ("unconfirmed" not in e or e["from"] == "me" and e["unconfirmed"] is True)
+                        and ("closing" not in e or e["from"] == "them" and e["closing"] is True)  # (PS62)
                         and ("who" not in e or e["from"] == "them" and text(e["who"], 60))
                         and ("key" not in e or e["from"] == "them" and text(e["key"], 64))
                         and ("preview" not in e or e["from"] == "them" and shape(e["preview"], ("name", "url", "v"))
@@ -4093,7 +4099,7 @@ class ChatStore:
 
     def _kept_message(self, e):  # lock held. A finished message: its state is forced, whatever the file says
         m = {"id": e["id"], "from": e["from"], "text": e["text"], "at": e["at"], "state": "sent", "files": [], "kept": True}
-        for k in ("quote", "who", "key", "reaction", "preview", "unconfirmed"):
+        for k in ("quote", "who", "key", "reaction", "preview", "unconfirmed", "closing"):
             if k in e:
                 m[k] = e[k]
         if "ask" in e:
@@ -4122,7 +4128,7 @@ class ChatStore:
         return dict({"id": m["id"], "from": m["from"], "text": m["text"], "at": m["at"],
                      "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], self._paths(m["id"]))
                                if os.path.isfile(p)]},
-                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed") if m.get(k)})
+                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing") if m.get(k)})
 
     def _hinsert(self, row, m):  # lock held. (P266) A new message's own row, at once. Never raises
         if "via" in m:
@@ -4882,14 +4888,21 @@ class ChatStore:
             if m.get("ask") == q["q"]:
                 m["dropped"] = True
 
-    def withdraw(self, row, sid=None):
-        """A session closes its own open question, as the owner's page does, but the owner did nothing: owner_at stays (P258)."""
+    def withdraw(self, row, sid=None, answered=None, text=""):
+        """A session closes its own open question, as the owner's page does, but the owner did nothing: owner_at stays (P258).
+        With `answered`, only the question of that id, and `text` joins the chat as the session's own line: queued to no
+        session, no reply to the owner and no answer of the owner's (PS62)."""
+        line = reply_text(text)
         with self.lock:
-            q = next((x for x in self.questions if x["row"] == row), None)
+            if answered is not None and not line:
+                return 422, {"error": "bad_text"}
+            q = next((x for x in self.questions if x["row"] == row and answered in (None, x["q"])), None)
             if q and sid in self.claudia and self.asked_by.get(q["q"]) != sid:
                 q = None  # (row 625) not this session's question
             if q:
                 self._set_aside(q)
+                if answered is not None:
+                    self._say(row, line, closing=True)
                 self._show()
                 self._save()
             return 200, {"q": q and q["q"]}
@@ -5068,9 +5081,9 @@ class ChatStore:
                 return True, {"wake": rows}
             return True, None
 
-    def _say(self, row, text):  # lock held. (row 631) A plain line in the row's chat: queued to no session, owed by none
+    def _say(self, row, text, **marks):  # lock held. (row 631) A plain line in the row's chat: queued to no session, owed by none
         conv = self.convs.setdefault(row, [])
-        conv.append({"id": secrets.token_hex(8), "from": "them", "text": text, "at": utc(), "state": "sent", "files": []})
+        conv.append(dict({"id": secrets.token_hex(8), "from": "them", "text": text, "at": utc(), "state": "sent", "files": []}, **marks))
         self._trim(conv)
         self._keep(row, conv[-1])
 
@@ -6105,7 +6118,8 @@ def delivery_check(state_dir, project, now=None):
     """(exit code, lines), row 724. Read-only: writes, starts and sends nothing, and never returns a message's text, a file name or a path.
     One line per row with an owner message: `<row> <state> age=<n>m id=<message id>`, of its oldest held message, else its newest one;
     then `WAKE <row>` or `ASK <row>` for each row due (the caller decides and sends). A reaction owes no reply, and an unconfirmed
-    message is not known to be the owner's: both are left out. Exit 0 nothing due, 1 something due, 3 `db unreadable: <ExceptionType>`
+    message is not known to be the owner's: both are left out, and so is the line of a question answered in Claude, which is no
+    reply (PS62). Exit 0 nothing due, 1 something due, 3 `db unreadable: <ExceptionType>`
     (then the lines the old JSON files still give)."""
     lines, due, bad, now = [], [], False, time.time() if now is None else now
     try:
@@ -6118,7 +6132,7 @@ def delivery_check(state_dir, project, now=None):
             return 3, lines
     ids = {m["id"] for m in held}  # a held message is in the history too
     for row in wake_rows({m["row"] for m in held} | set(convs)):  # any other key could forge a line
-        conv = [e for e in convs.get(row, []) if e["id"] not in ids and not e.get("react") and "unconfirmed" not in e]
+        conv = [e for e in convs.get(row, []) if e["id"] not in ids and not e.get("react") and not {"unconfirmed", "closing"} & e.keys()]
         mine = [n for n, e in enumerate(conv) if e["from"] == "me"]
         waits = [m for m in held if m["row"] == row] + [conv[n] for n in mine if conv[n].get("state") == "queued"]
         if waits:
@@ -6138,18 +6152,27 @@ def delivery_check(state_dir, project, now=None):
     return 3 if bad else 1 if due else 0, lines + due
 
 
-def withdraw_hub(sid, host, project, state_dir):
-    """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent (P258)."""
+def withdraw_hub(sid, host, project, state_dir, answered=None, line=""):
+    """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent (P258). With
+    `answered` (a question id), `line` is shown in the chat, its secrets hidden before it is sent, as a reply's are (PS62)."""
+    about = {}
+    if answered is not None:
+        if not reply_text(line):
+            return 1, "NOT withdrawn: nothing to show on stdin"
+        shown = reply_text(line, lambda t: hide_secrets(t, project))
+        about = {"answered": answered, "text": REPLY_NOTE if shown is None else shown}  # not checked: the reply's fixed note
     st, why = client_hub(state_dir, project)
     if not st:
         return 1, "NOT withdrawn: Team Hub is not running\n" + HUB_WHY[why]
-    body, n = json.dumps({"sid": sid, "host": host}).encode("ascii"), secrets.token_hex(16)
+    body, n = json.dumps(dict(about, sid=sid, host=host)).encode("ascii"), secrets.token_hex(16)
     got = session_call(st, "POST", "/api/chat/withdraw", {
         "Content-Type": "application/json", "X-Hub-Proof": proof(
             st["key"], "x", st["port"], "POST|/api/chat/withdraw|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
     code, d = got or (0, {})
     if code != 200:
         return 1, "NOT withdrawn: %s" % ({403: "Team Hub does not know this session"}.get(code, "no proven answer from Team Hub"))
+    if answered is not None and not d.get("q"):
+        return 1, "NOT withdrawn: not an open question of this session; nothing posted"
     return 0, "question %s withdrawn" % d["q"] if d.get("q") else "no open question"
 
 
@@ -7145,7 +7168,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.from_browser() or not HEX32.fullmatch(nonce):
             return self.refuse(403)
         if path != "/api/chat/wait":
-            raw = self.read_body(REPLY_MAXBODY if path in ("/api/chat/reply", "/api/chat/report")
+            raw = self.read_body(REPLY_MAXBODY if path in ("/api/chat/reply", "/api/chat/report", "/api/chat/withdraw")
                                  else PICTURE_MAXBODY if path == "/api/chat/picture" else CHAT_MAXBODY)
             if raw is None:
                 return
@@ -7168,7 +7191,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 op = None
             shapes = {"/api/chat/reply": ({"sid", "host"}, {"sid", "host", "text"}),
                       "/api/chat/ask": ({"sid", "host", "text"}, {"sid", "host", "text", "n"}),
-                      "/api/chat/withdraw": ({"sid", "host"},),
+                      "/api/chat/withdraw": ({"sid", "host"}, {"sid", "host", "answered", "text"}),
                       "/api/board/note": ({"sid", "host", "n", "text"},), "/api/window/claim": (set(),),
                       "/api/chat/preview": ({"sid", "host", "name", "url"},),
                       "/api/chat/report": ({"sid", "host", "text"},),
@@ -7222,7 +7245,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.err(403, "forbidden")
                 return self.js(*hub.chat.report(op["text"]))
             if path == "/api/chat/withdraw":  # only the bound row's own question, never another's (P258)
-                return self.js(*hub.chat.withdraw(found[0], op["sid"]))
+                return self.js(*hub.chat.withdraw(found[0], op["sid"], op.get("answered"), op.get("text", "")))
             if path == "/api/chat/ask":
                 if hub.ui_file("hub.html") is None:  # the built-in page shows no questions: nobody could answer (P202)
                     return self.err(503, "no_chat_page")
@@ -17092,7 +17115,7 @@ def question_selftest(hub, port, req, proj, tmp):
         globals()["hide_secrets"] = was
     assert said()[-1]["text"] == REPLY_NOTE and not hub.chat.questions
     q, n = ask("Plain?")[1]["q"], len(said())
-    assert cli("a line nobody reads") == (0, "question %s withdrawn" % q) and len(said()) == n + 1, "plain withdraw posted a line"
+    assert cli("a line nobody reads") == (0, "question %s withdrawn" % q) and len(said()) == n, "plain withdraw posted a line"
     hub.chat.claudia["s-second"] = now[0]  # (row 625) a session Claudia started on the same row cannot close the first one's
     q = hub.chat.ask("tech-lead", "Mine?", sid="s-lead")[1]["q"]
     assert hub.chat.withdraw("tech-lead", "s-second", q, "x") == (200, {"q": None}) and [x["q"] for x in hub.chat.questions] == [q]
@@ -19432,6 +19455,7 @@ def main():
     p.add_argument("--project")
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
     p = sub.add_parser("withdraw")
+    p.add_argument("--answered", metavar="ID")  # (PS62) that question alone, with the line on stdin shown in the chat
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p = sub.add_parser("preview")
@@ -19509,7 +19533,8 @@ def main():
             elif a.cmd == "report":
                 code, said = report_hub(a.text, sid, host, project, a.state_dir)
             elif a.cmd == "withdraw":
-                code, said = withdraw_hub(sid, host, project, a.state_dir)
+                line = "" if a.answered is None else sys.stdin.buffer.read().decode("utf-8-sig")  # plain: stdin not read (P258)
+                code, said = withdraw_hub(sid, host, project, a.state_dir, a.answered, line)
             elif a.cmd == "lead":
                 code, said = lead_hub(a.action, a.args, lambda: sys.stdin.buffer.read().decode("utf-8-sig"), sid, host, project,
                                       a.state_dir)
