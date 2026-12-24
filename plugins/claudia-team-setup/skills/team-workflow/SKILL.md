@@ -351,7 +351,7 @@ These add to the numbered steps above.
   gateway maps stay git-ignored), run `team.py records check-commit`, and on `staged records ok` make ONE local commit `Team records: <task>`.
   The check stops the commit only on a leak (a staged name outside `.handoff/`, a gateway map, `.private`, `.env` or a local settings file, a secret shape
   in the staged diff; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the record's `## QA` (P197; a `SUPERSEDED <id>: <why>` line after a `RE-TEST <id>: FAIL` counts only with a later fix
-  commit's own `RE-TEST <later id>: PASS`) (PS22). On a stop commit nothing, unstage (`git restore --staged -- .handoff`) and tell the owner; for the RE-TEST stop, get the re-test written first.
+  commit's own `RE-TEST <later id>: PASS`) (PS22). It also stops on the two board save stops ("Task board", PS59). On a stop commit nothing, unstage (`git restore --staged -- .handoff`) and tell the owner; for the RE-TEST stop, get the re-test written first.
   Every other slip (a reason line, a title that leaves a piece out, MODEL, RED WITHOUT FIX, GATEWAY, FILES, a memory id or owner quote, a task-board row, a result with no
   commit id, an unpushed code commit that no result names) only prints a `warning:` line and the commit goes through (PS22). A records commit still carries only its own
   piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01).
@@ -567,6 +567,19 @@ session. The grouped view is a file beside the board (P270).
   installs and updates, turning off a security protection, push, deploy, deletion, payment, password, key) can settle,
   and it never widens what a session may do without those. The cards stay as they are while a question waits (P278,
   PS28).
+
+- Every open card says who moves it next (PS59). The two board save stops (owner, 2026-12-24, PS59): `team.py git
+  records-commit` refuses a changed open row that says it waits on the owner without the tag that puts it on the owner's
+  list, or that names a push that is not on top of the live version. How the check reads the board (PS59):
+  - It reads only changed rows that are not in Live / Done, of a `tasks.md` table with `#`, `Stage` and `Next`, and only the
+    text before ` Was: `; a row Claudia only moved is left alone (PS59).
+  - Such a row needs `Assigned: <session>`, or a hold tag in its Stage cell: `Hold: owner`, `Hold: session <name>` or
+    `Hold: outside`, a bracket may follow (PS59).
+  - A row needs `Hold: owner` in Stage when its Stage or Next says `waiting for` or `waits for`, then the owner, the owner's,
+    or (with `the` or `your` before it) a push or push word, or says `Waiting for: ... Owner`, `owner's call` or `Needs you:`, or its Next starts with `Owner:` (PS59).
+  - A push hold is written `Hold: owner (push word for <commit>; type it in <session>)`. An owner hold whose bracket says
+    `push` must name a commit (7 to 40 hex) that is in the project or the team repo clone, is not yet in `origin/main` and has
+    `origin/main` under it; with no `origin/main` the check only warns (PS59).
 
 ## Check, QA, audit
 The owner typed (in AI Project Manager, 2026-12-24): "let's implement all and add it to skill files so that we remember." (owner, 2026-12-24, PS54)
@@ -995,7 +1008,8 @@ These apply once Team Hub's session hooks are installed (P205).
   proven, the answered gate denies a team session's box or dialog question unless it starts `Claudia cannot:`; a
   session marks one so only when a Claudia answer would not count (P205), when a click on a box button is what lets it
   start sessions, when the owner asked in his own words for it to be asked in the session (PS12), or when `hub.py ask` is refused, cannot be run or exits 1 for a reason other than "too many
-  questions" (P274). Each session still asks only its own questions and
+  questions" (P274). Exit 5 (no open card, on a project with a board: `--card` is left out, unknown or in Live / Done) is
+  not such a reason: name the open card with `--card`, or make the card first, and ask again (PS59). Each session still asks only its own questions and
   never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
   first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
   A question whose answer would count for permission mode, settings, CLAUDE.md, installing or updating a plugin, hook or
@@ -1512,7 +1526,7 @@ answers are never sent. Without that section nothing here changes.
   `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <why it stayed here>`. The text is free (PS22): no list of
   allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
   `team.py records check-commit` stops a records commit only on a leak (a secret shape in the staged diff, a staged name outside
-  `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22).
+  `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22), and on the two board save stops ("Task board", PS59).
   Everything else only prints a `warning:` line, and the commit goes through (PS22): a result with no MODEL line (P187), a repeat
   attempt that did not go up a model or does not say its attempt ("Failure, retry, higher model", P200), a FILES line and COMMIT that disagree, a MEMORY id not in the
   staged memory, an OWNER quote missing from `## Owner words` (or `answers.md`), setup-change memory entries that do not between them quote each owner line on the

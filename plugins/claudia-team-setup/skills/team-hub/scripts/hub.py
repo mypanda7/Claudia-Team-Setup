@@ -85,6 +85,7 @@ Subcommands:
                                            run by a session: queue the question on stdin for the owner, about card n
                                            (none when left out: no card line)
                                            (exit 0 queued, 1 not queued, 3 another question of yours is open: withdraw closes it) (P258)
+                                           (exit 5, on a project with a board: no card, an unknown one or one in Live / Done) (PS59)
                                            ask and note: exit 4, nothing sent, when the text holds an email or a (P202)
                                            secret shape the check knows; it is a safety net, other shapes pass (P202)
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
@@ -1660,15 +1661,18 @@ PUSH_WAIT = re.compile(r"\bwaiting(?: only)? for:? (?:the )?(?:owner(?:'s)? )?"
                        r"(?:\(push(?: word)?(?: typed in (?:a session|(?-i:[A-Z][A-Za-z]*(?: [A-Z][A-Za-z]*){0,3})))?(?:; team repo)?\)"
                        r"|push(?: word)?\b(?:: team repo)?)"
                        r"(?:, then hub restart)?\.?(?=\s*(?:(?-i:Assigned:)|$))", re.I)
+# the tag of that same wait, `Hold: owner (... push word ...)`: only the words `Hold: owner` are taken out, so whatever else the bracket
+# says is still read, and a session or outside hold named after it still holds (PS59)
+PUSH_HOLD = re.compile(r"\bHold:\s*owner\b(?=\s*\([^()]*\bpush word\b[^()]*\)(?!\s*[|;]\s*(?:session|outside)\b))", re.I)
 
 
 def stage_col(stage):
     """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides the column, but a card whose
     current part (before " Was: ") has one of the held, unfinished or dependency words, the wait for the owner's push word
-    alone aside, is never Ready to push (P277, row 638; PS57)."""
+    alone aside, or its `Hold: owner` tag (PS59), is never Ready to push (P277, row 638; PS57)."""
     m = MARK.fullmatch(stage.split(";")[-1].strip())
     # the history after "Was:" is ignored, and the hub's own move marker is no word of the card after a wait (P277, row 638)
-    now = PUSH_WAIT.sub(" ", re.split(r" was: ", stage.rpartition(";")[0] if m else stage, 1, re.I)[0])
+    now = PUSH_WAIT.sub(" ", PUSH_HOLD.sub(" ", re.split(r" was: ", stage.rpartition(";")[0] if m else stage, 1, re.I)[0]))
     tags = ["held"] if HELD.search(now) else []
     if m:
         col = next(c for c, n in COLS if n.casefold() == m.group(1).casefold())
@@ -4713,7 +4717,8 @@ class ChatStore:
         with self.lock:
             return self.cards.pop(qid, None)
 
-    def ask(self, row, text, card=None, sid=None):
+    def ask(self, row, text, card=None, sid=None, no_card=False):
+        """no_card: the project has a board and the question names no open card, so a new one is not queued (PS59)."""
         t = clean_text(text, CHAT_MAXT)
         if t is None or any("\ud800" <= c <= "\udfff" for c in t):
             return 422, {"error": "bad_text"}
@@ -4737,6 +4742,8 @@ class ChatStore:
                     if not own(q):
                         return 409, {"error": "already_open"}
                     return 409, {"error": "already_open", "q": q["q"], "ahead": 0, "ownerIdleMin": idle, "answered": True}
+            if no_card:  # after the re-ask answers above: a question already open or answered stays as it is (PS59)
+                return 422, {"error": "no_open_card"}
             while self.asked and now - self.asked[0] >= 60:
                 self.asked.popleft()
             if len(self.asked) >= ASK_PER_MIN or len(self.questions) >= ASK_MAX:
@@ -5881,6 +5888,8 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
     if code not in (200, 409):
         why = {403: "Team Hub does not know this session", 422: "the question must be 1 to 4000 characters of plain text",
                429: "too many questions, try again in a minute"}.get(code, "no proven answer from Team Hub")
+        if d.get("error") == "no_open_card":
+            return 5, "NOT queued: name an open card with --card, or make the card first"
         if d.get("error") == "unknown_card":
             why = "no card with that number on the board"
         return 1, "NOT queued: %s" % why
@@ -7145,9 +7154,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if hub.ui_file("hub.html") is None:  # the built-in page shows no questions: nobody could answer (P202)
                     return self.err(503, "no_chat_page")
                 n = op.get("n")
-                if n is not None and not on_board(hub.project, n):
+                doc = board_doc(hub.project)
+                board = doc["state"] == "ok"
+                if n is not None and not board:
                     return self.err(422, "unknown_card")
-                code, body = hub.chat.ask(found[0], op["text"], n, op["sid"])
+                no_card = board and not any(n and r["n"] == n and r["col"] != "done" for r in doc["rows"])  # (PS59)
+                code, body = hub.chat.ask(found[0], op["text"], n, op["sid"], no_card)
                 if code == 200 and n:
                     card_copy(hub.project, "=", found[0], n, clean_text(op["text"], CHAT_MAXT))
                 return self.js(code, body)
@@ -11654,6 +11666,16 @@ def kanban_selftest(hub, port, req, proj, tmp):
                         ("audit PASS. Waiting for: owner (push word; team repo). Assigned: DevOps", ("ready", [])),
                         ("audit PASS. Waiting for: owner (push word); " + moved("Ready to push"), ("ready", []))):
         assert stage_col(stage) == want, (stage, stage_col(stage))
+    # (PS59) the push hold tag is the wait for the push word: it neither holds nor moves the card, and whatever else is said still does
+    tag = "Hold: owner (push word for 1a2b3c4; type it in DevOps)"
+    for stage, want in (("audit PASS. " + tag, ("ready", [])), (tag + ". audit PASS", ("ready", [])),
+                        ("audit PASS. " + tag + "; " + moved("Ready to push"), ("ready", [])),
+                        ("audit PASS. Hold: owner (push word for 1a2b3c4; QA pending)", ("qa", ["partial"])),
+                        ("audit PASS. " + tag + "; session Builder", ("qa", ["held"])),
+                        ("audit PASS. " + tag + ". Hold: outside (a reply)", ("qa", ["held"])),
+                        ("audit PASS. Hold: owner (type your yes for the push)", ("qa", ["held"]))):
+        assert stage_col(stage) == want, (stage, stage_col(stage))
+    assert hold_who(tag) == "owner", "a push hold still names the owner"
     assert stage_col("mystery") == ("backlog", ["unsorted"]) and stage_col("") == ("backlog", ["unsorted"])
     for stage in ("held until Friday", "waiting", "owner's call"):
         assert "held" in stage_col(stage)[1], stage
@@ -16487,10 +16509,12 @@ def question_selftest(hub, port, req, proj, tmp):
     hub.chat, hub.fetch, hub.hold, hub.tick = ChatStore(lambda: now[0]), lambda: agents, 0.05, 0.01
     hub.chat.lease = float("inf")  # hours pass here; lease_selftest covers the lease
     kb = hub.key.encode("utf-8")
+    card_n = next((r["n"] for r in board_doc(proj)["rows"] if r["n"] and r["col"] != "done"), None)
+    assert card_n, "this project has a board, and every ask below names one of its open cards (PS59)"
 
     def ask(text, sid="s-lead", host=lead, n=None, side="a", swap=None, extra=None):
         n = n or secrets.token_hex(16)
-        body = json.dumps({"sid": sid, "host": host, "text": text}).encode("ascii")
+        body = json.dumps({"sid": sid, "host": host, "text": text, "n": card_n}).encode("ascii")
         hd = {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
             hub.key, side, port, "POST|/api/chat/ask|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}
         c, d, h = req("POST", "/api/chat/ask", dict(hd, **(extra or {})), swap or body)
@@ -16696,7 +16720,7 @@ def question_selftest(hub, port, req, proj, tmp):
     # the command, as a session runs it
     hub.chat = ChatStore(lambda: now[0])
 
-    def run(text, state=sd, sid="s-lead", card="none"):
+    def run(text, state=sd, sid="s-lead", card=card_n):
         env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead, CLAUDE_CODE_SESSION_ID=sid, PYTHONIOENCODING="cp1252")
         said = [] if card is None else ["--card", card]
         r = subprocess.run([sys.executable, os.path.abspath(__file__), "ask", "--project", proj, "--state-dir", state] + said,
@@ -16705,10 +16729,10 @@ def question_selftest(hub, port, req, proj, tmp):
 
     cards = updates_path(proj) or ""
     had = os.path.exists(cards) and open(cards, "rb").read()
-    assert run("no card named", card=None)[0] == 0 and hub.chat.questions, "ask without --card not queued"
-    assert not hub.chat.card_of(hub.chat.questions[0]["q"]), "ask without --card has a card"
-    assert (os.path.exists(cards) and open(cards, "rb").read()) == had, "ask without --card wrote a card line"
-    hub.chat.questions.clear()
+    for none in (None, "none"):  # (PS59) this project has a board; note_selftest covers a project without one
+        assert run("no card named", card=none) == (5, "NOT queued: name an open card with --card, or make the card first"), none
+        assert not hub.chat.questions, "ask without a card queued on a project with a board"
+    assert (os.path.exists(cards) and open(cards, "rb").read()) == had, "a refused ask wrote a card line"
     code, out = run("Café?\n1 = yes")
     q = hub.chat.questions[0]["q"]
     assert (code, out) == (0, "question %s queued, 0 ahead; owner not active since Team Hub started" % q), (code, out)
@@ -16732,6 +16756,7 @@ def question_selftest(hub, port, req, proj, tmp):
     nowhere = os.path.join(tmp, "ask-none")
     assert run("x", state=nowhere) == (1, "NOT queued: Team Hub is not running. Ask the question here.\n" + HUB_WHY["nostate"])
     assert not os.path.exists(nowhere), "ask created a state folder"
+    assert run("x", state=nowhere, card="none")[0] == 1, "Team Hub not running is decided before the card (PS59)"
     assert run_w(state=nowhere) == (1, "NOT withdrawn: Team Hub is not running\n" + HUB_WHY["nostate"]) and not os.path.exists(nowhere)
 
     # a retry after a lost answer: the same clientId gets the first message back, and uses nothing again
@@ -17445,7 +17470,7 @@ def browser_selftest(hub, port, req, tmp):
     # route -> (what the session sends, the answer it gets) (P250)
     routes = {"/api/chat/wait": (None, (200, {"run": hub.run, "message": None})),
               "/api/chat/reply": (dict(ident, text="unasked"), (409, {"error": "not_awaited"})),
-              "/api/chat/ask": (dict(ident, text="Ship it?"), None),
+              "/api/chat/ask": (dict(ident, text="Ship it?", n="1"), None),  # the board here has a card (PS59)
               "/api/chat/withdraw": (ident, None),
               "/api/board/note": (dict(ident, n="1", text="built"), (200, {})),
               "/api/window/claim": ({}, (200, {"open": True})),
@@ -17732,7 +17757,7 @@ def note_selftest(hub, port, req, proj, tmp):
                 str(seq[0]), "X-Hub-Nonce": nonce, "X-Hub-Sig": sig, "Content-Type": "application/json"}, body)
             assert c == 200, (c, d)
 
-        assert ask("Ship?", "999") == (422, {"error": "unknown_card"}) and not hub.chat.questions and not read()
+        assert ask("Ship?", "999") == (422, {"error": "no_open_card"}) and not hub.chat.questions and not read()
         c, j = ask("Ship it?\n1 = yes", "1")
         assert c == 200, j
         assert ask("Ship it?\n1 = yes", "1")[0] == 409
@@ -17740,7 +17765,8 @@ def note_selftest(hub, port, req, proj, tmp):
         for _ in range(2):  # a retried send writes once
             say(text=secret, q=j["q"], clientId="kc")
         assert hub.chat.convs["tech-lead"][-1]["text"] == secret, "the session was not handed the owner's own words"
-        c, k = ask("No card?")
+        assert ask("No card?") == (422, {"error": "no_open_card"}), "queued with no card on a project with a board (PS59)"
+        c, k = hub.chat.ask("tech-lead", "No card?")  # one already open without a card stays and is answered as before
         assert c == 200
         say(text="ok", q=k["q"])
         assert [(u["me"], u["who"], u["text"]) for u in trail()] == [
@@ -17753,8 +17779,25 @@ def note_selftest(hub, port, req, proj, tmp):
                                 "--state-dir", sd], env=env, timeout=30, input=b"From the command?", capture_output=True)
             return r.returncode, r.stdout.decode("utf-8").replace("\r\n", "\n").strip()
 
-        assert cli("999") == (1, "NOT queued: no card with that number on the board")
+        refused = (5, "NOT queued: name an open card with --card, or make the card first")
+        assert cli("999") == refused
         assert cli("9b")[0] == 0 and trail("9b")[-1]["text"] == "From the command?"
+
+        # (PS59) a card in Live / Done is no open card; a question already open stays; with no board nothing changes
+        put(board, start + "| 4 | four | live |\n")
+        hub.chat = ChatStore()
+        for card in ("999", "4", "none"):
+            got = cli(card)
+            assert got == refused and not hub.chat.questions, (card, got)
+        old = hub.chat.ask("tech-lead", "From the command?")[1]["q"]
+        code, said = cli("none")
+        assert code == 0 and old in said, (code, said)
+        os.remove(board)
+        hub.chat = ChatStore()
+        assert cli("999") == (1, "NOT queued: no card with that number on the board")
+        had = read()
+        assert cli("none")[0] == 0 and not hub.chat.card_of(hub.chat.questions[0]["q"]), "no board: ask without a card"
+        assert read() == had, "ask without a card wrote a card line"
     finally:
         hub.project, hub.fetch, hub.chat = was
 

@@ -26,6 +26,7 @@ import collections
 import datetime
 import functools
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -1137,8 +1138,9 @@ def owner_hint(r: Path, path: str) -> str:
 
 
 def staged_problems(r: Path) -> list:
-    """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes, and
-    a FIX with no passing RE-TEST. Every other rule goes to WARNINGS, which are printed and stop nothing."""
+    """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes,
+    a FIX with no passing RE-TEST, and the two board stops of board_hold_problems (owner, 2026-12-24, PS59).
+    Every other rule goes to WARNINGS, which are printed and stop nothing."""
     git = ["git", "-C", str(r)]
     names = subprocess.run(git + ["diff", "--cached", "--name-only"], capture_output=True, text=True).stdout.splitlines()
     out = []
@@ -1156,6 +1158,10 @@ def staged_problems(r: Path) -> list:
     soft += layout_problems(r, names) + red_problems(r, names) + left_out_problems(r) + audit_brief_problems(r, names)
     soft += browser_check_problems(r, names) + board_open_problems(r, diff) + checkpoint_next_problems(diff)
     soft += unnamed_commit_problems(r)
+    for n in filter(BOARD_FILE.match, names):
+        old, new = (run_git(r, "show", f"{at}:{n}", check=False) for at in ("HEAD", ""))
+        held, unchecked = board_hold_problems(r, old, new)
+        stops, soft = stops + held, soft + unchecked
     WARNINGS.extend(f"warning: {x}" for x in sorted(set(soft)))
     out += stops
     return sorted(set(out))
@@ -1273,6 +1279,97 @@ def board_open_problems(r: Path, diff: str) -> list:
                 out.append(f"{folder}tasks.md row for {name} still shows it open, but this commit adds {n}: "
                            "update the row in this commit")
     return out
+
+
+@functools.lru_cache(maxsize=None)
+def hub_module():
+    """hub.py, for the board's own reading of a row (PS59)."""
+    path = Path(__file__).resolve().parents[2] / "team-hub" / "scripts" / "hub.py"
+    spec = importlib.util.spec_from_file_location("hub", path)
+    hub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hub)
+    return hub
+
+
+BOARD_FILE = re.compile(r"\.handoff/[^/]+/tasks\.md$")
+NOT_QUOTED = r"(?<![`'\"\w])"  # a tag a card only quotes is no tag, as the page's hold.ts reads it (PS59)
+HOLD_OK = re.compile(NOT_QUOTED + r"Hold:\s*(?:owner\b|outside\b|session\s+(?!none\b)\w)", re.I)
+OWNER_HOLD = re.compile(NOT_QUOTED + r"Hold:\s*owner\b", re.I)
+OWNER_BRACKET = re.compile(OWNER_HOLD.pattern + r"\s*\(((?:[^()]|\([^()]*\))*)\)", re.I)
+# the words that say a card waits on the owner; a Next cell or a `Waiting for:` naming the owner is read beside them (PS59)
+WAITS_OWNER = re.compile(r"\bwait(?:ing|s)(?: only)? for:? (?:the |your )?(?:owner|push\b)|\bowner['\u2019]s call\b|\bNeeds you:"
+                         r"|\bWaiting for:(?:(?! - |Assigned:).)*?\bowner\b", re.I)
+
+
+def board_table_rows(hub, text: str):
+    """(header, cells) for each row of a table whose header has #, Stage and Next; other tables are skipped (PS59)."""
+    lines = [hub._cells(x) if x.lstrip().startswith("|") else None for x in text.split("\n")]
+    rule = lambda c: bool(c) and all(re.fullmatch(r":?-+:?", x) for x in c)
+    head = None
+    for i, cells in enumerate(lines):
+        if cells is None or rule(cells):
+            continue
+        if i + 1 < len(lines) and rule(lines[i + 1]):  # a header: the line above a |---| one
+            low = [x.casefold() for x in cells]
+            head = low if {"#", "stage", "next"} <= set(low) else None
+        elif head:
+            yield head, cells
+
+
+def board_hold_problems(r: Path, old: str, new: str) -> tuple:
+    """(stops, warnings) for the open board rows `new` changes: each says who moves it next, and a push hold names a commit
+    that is on top of the live version (owner, 2026-12-24, PS59). Only the text before ` Was: ` is read."""
+    hub = hub_module()
+    newest = lambda t: re.split(r" was: ", t, 1, re.I)[0]
+
+    def unmoved(head, cells):  # the row without Claudia's own move marker, so a move alone is no change (PS59)
+        cells = list(cells)
+        k = head.index("stage")
+        if k < len(cells):
+            parts = cells[k].split(";")
+            if hub.MARK.fullmatch(parts[-1].strip()):
+                cells[k] = ";".join(parts[:-1]).rstrip()
+        return tuple(cells)
+
+    before = {unmoved(h, c) for h, c in board_table_rows(hub, old)}
+    stops, soft = [], []
+    for head, cells in board_table_rows(hub, new):
+        row = dict(zip(head, cells))
+        if unmoved(head, cells) in before or hub.stage_col(row.get("stage", ""))[0] == "done":
+            continue
+        who = f"board row {row.get('#') or '(no number) ' + row.get('piece', '')[:40]}"
+        stage, nxt = newest(row.get("stage", "")), newest(row.get("next", ""))
+        assigned = any(x.strip(" .").lower() not in ("", "none") for c in cells
+                       for m in re.findall(r"Assigned:[ \t]*(.*)", newest(c)) for x in m.split(","))
+        waits = WAITS_OWNER.search(stage) or WAITS_OWNER.search(nxt) or re.match(r"\s*Owner:", nxt, re.I)
+        if waits and not OWNER_HOLD.search(stage):
+            stops.append(f"{who} says it waits on the owner but its Stage has no `Hold: owner` tag")
+        elif not assigned and not HOLD_OK.search(stage):
+            stops.append(f"{who} has no `Assigned: <session>` and no hold tag in its Stage (`Hold: owner`, "
+                         "`Hold: session <name>` or `Hold: outside`)")
+        for bracket in OWNER_BRACKET.findall(stage):
+            if not re.search(r"\bpush\b", bracket, re.I):
+                continue
+            shas = re.findall(r"\b[0-9a-f]{7,40}\b", bracket, re.I)  # any such hex word is read as a commit (PS59)
+            if not shas:
+                stops.append(f"{who} has a push hold that names no commit: write "
+                             "`Hold: owner (push word for <commit>; type it in <session>)`")
+            for sha in shas:
+                team = hub.team_repo(str(r))
+                repo = next((x for x in [r] + ([Path(team)] if team else []) if subprocess.run(
+                    ["git", "-C", str(x), "cat-file", "-e", sha + "^{commit}"], capture_output=True).returncode == 0), None)
+                if repo is None:
+                    stops.append(f"{who}: push hold commit {sha} is unknown in the project and the team repo clone")
+                    continue
+                ok = lambda *args: subprocess.run(["git", "-C", str(repo), *args], capture_output=True).returncode == 0
+                live = "refs/remotes/origin/main"
+                if not ok("rev-parse", "--verify", "-q", live):
+                    soft.append(f"{who}: no origin/main, so push hold commit {sha} is not checked against the live version")
+                elif ok("merge-base", "--is-ancestor", sha, live):
+                    stops.append(f"{who}: push hold commit {sha} is already live (in origin/main): take the hold out")
+                elif not ok("merge-base", "--is-ancestor", live, sha):
+                    stops.append(f"{who}: push hold commit {sha} is not on top of the live version (origin/main)")
+    return stops, soft
 
 
 def browser_check_problems(r: Path, names: list) -> list:
@@ -2014,6 +2111,91 @@ def lean_selftest() -> None:
         (t / "result-P1.md").write_text("COMMIT: 1a2b3c4\nFIX: B1.\n", encoding="utf-8")
         code, made, said = commit(".handoff/t1/result-P1.md")
         assert (code, made) == (5, False) and "has no RE-TEST 1a2b3c4: PASS" in said and "no need to ask" in said, said
+
+
+def board_hold_selftest() -> None:
+    """PS59: an open row says who moves it next, and a push hold names a commit on top of the live version."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        r, team = Path(tmp) / "project", Path(tmp) / "team"
+        for x in (r, team):
+            x.mkdir()
+            subprocess.run(["git", "-C", str(x), "init", "-q"], check=True)
+        g = lambda repo, *a: run_git(repo, "-c", "user.name=t", "-c", "user.email=t@t", *a).strip()
+        commit = lambda repo, msg: (g(repo, "commit", "-q", "--allow-empty", "-m", msg), g(repo, "rev-parse", "HEAD"))[1]
+        first, live, ahead = commit(r, "first"), commit(r, "live"), commit(r, "ahead")
+        side = g(r, "commit-tree", "HEAD^{tree}", "-p", first, "-m", "side")
+        theirs_live, theirs = commit(team, "live"), commit(team, "ahead")
+        (r / "CLAUDE.md").write_text(f"- TEAM REPO CLONE: {team}\n", encoding="utf-8")
+
+        head = "| # | Piece | Stage | Where / commit | Next |\n|---|---|---|---|---|\n"
+        row = lambda stage, nxt="work", n="7": f"| {n} | a thing | {stage} | x | {nxt} |\n"
+        said = lambda stage, nxt="work", old="": board_hold_problems(r, old, head + row(stage, nxt))
+        stops = lambda *a: said(*a)[0]
+        nobody, waits = "has no `Assigned: <session>`", "says it waits on the owner"
+
+        def one(want: str, stage: str, nxt: str = "work") -> None:
+            got = stops(stage, nxt)
+            assert len(got) == 1 and "board row 7" in got[0] and want in got[0], (stage, nxt, got)
+
+        one(nobody, "building")
+        one(nobody, "building", "Assigned: none")
+        one(nobody, "building. Was: Hold: owner", "work")
+        one(nobody, "building", "work. Was: Assigned: Builder")
+        for stage in ("building. Hold: session (cause not known)", "queued. Hold: your decision", "the `Hold: owner` tag"):
+            one(nobody, stage)
+        for stage, nxt in (("building", "work. Assigned: Builder"), ("Hold: owner", "work"), ("Hold: session Builder (plan)", "work"),
+                           ("Hold: outside", "work"), ("Hold: outside (a reply)", "work"), ("live and pushed", "work"),
+                           ("building. Was: waits for the owner", "Assigned: Builder"),
+                           ("Hold: owner (type your yes in Builder)", "Owner: type it. Assigned: Builder")):
+            assert stops(stage, nxt) == [], (stage, nxt, stops(stage, nxt))
+        for stage in ("waiting for the owner", "it waits only for your push word", "waits for the owner's answer",
+                      "waiting for push", "the owner's call", "Needs you: an answer", "Waiting for: Builder, Owner - a yes"):
+            one(waits, stage, "work. Assigned: Builder")
+            one(waits, "built", stage + ". Assigned: Builder")
+        one(waits, "built", "Owner: decide. Assigned: Builder")
+
+        other = head + row("building", "Assigned: Builder") + "\n| Name | Note |\n|---|---|\n| a | waiting for the owner |\n"
+        assert board_hold_problems(r, "", other) == ([], []), "a table that is not the board is skipped"
+        old = head + row("building")
+        assert stops("building", "work", old) == [], "an unchanged row is not checked"
+        moved = "building; card moved to QA in Claudia 2026-01-01"
+        assert stops(moved, "work", old) == [], "a row moved in Claudia only is not checked"
+        assert stops("building", "work", head + row(moved)) == [], "a row whose marker went is not checked"
+        assert stops("built", "work", old) != [], "a changed row is checked"
+
+        push = "Hold: owner (push word for {}; type it in DevOps)".format
+        one("names no commit", "Hold: owner (the push word; type it in DevOps)")
+        one("is unknown", push("1234567abc"))
+        assert said(push(ahead[:7])) == ([], [f"board row 7: no origin/main, so push hold commit {ahead[:7]} "
+                                             "is not checked against the live version"]), said(push(ahead[:7]))
+        g(r, "update-ref", "refs/remotes/origin/main", live)
+        g(team, "update-ref", "refs/remotes/origin/main", theirs_live)
+        one("already live", push(live[:7]))
+        one("already live", push(first[:12]))
+        one("not on top of the live version", push(side[:7]))
+        one("already live", push(theirs_live[:7]))
+        for sha in (ahead, theirs):
+            assert said(push(sha[:7])) == ([], []), (sha, said(push(sha[:7])))
+
+        # through the real command
+        t = r / ".handoff" / "t1"
+        t.mkdir(parents=True)
+        (t / "tasks.md").write_text(head + row("building"), encoding="utf-8")
+        g(r, "add", "-f", "CLAUDE.md", ".handoff/t1/tasks.md")
+        g(r, "commit", "-qm", "start")
+
+        def records(stage: str) -> tuple:
+            was = g(r, "rev-parse", "HEAD")
+            (t / "tasks.md").write_text(head + row(stage), encoding="utf-8")
+            p = subprocess.run([sys.executable, __file__, "git", "records-commit", ".handoff/t1/tasks.md", "-m", "Team records"],
+                               cwd=r, capture_output=True, text=True)
+            return p.returncode, g(r, "rev-parse", "HEAD") != was, p.stdout + p.stderr
+
+        code, made, out = records("built")
+        assert (code, made) == (5, False) and f"board row 7 {nobody}" in out, (code, made, out)
+        code, made, out = records("built. Hold: session Builder")
+        assert (code, made) == (0, True), (code, made, out)
 
 
 def rec_git_selftest() -> None:
@@ -3837,7 +4019,8 @@ def main() -> None:
     gy = g.add_parser("sync", help="fast-forward the branch to origin, nothing else")
     gy.add_argument("--repo")
     gy.set_defaults(fn=git_sync)
-    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), print("git selftest ok")))
+    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), board_hold_selftest(),
+                                                  print("git selftest ok")))
 
     ch = sub.add_parser("chain").add_subparsers(dest="cmd", required=True)
     cs = ch.add_parser("setup-change", help="memory entry + exclude fix + every selftest (records only after a script or hook change, always without git; P208)")
