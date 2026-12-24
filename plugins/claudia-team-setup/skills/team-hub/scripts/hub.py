@@ -10408,6 +10408,28 @@ def delivery_check_selftest(tmp):
     pathlib.Path(history_file(sd, pj)).write_bytes(b"{")
     assert run(sd, pj) == (3, ["db unreadable: ValueError"]), run(sd, pj)
     assert delivery_check(os.path.join(sd, "none"), pj, now) == (3, ["db unreadable: FileNotFoundError"])
+    # (PS62) the line of a question answered in Claude is no reply: the owner's message before it stays unanswered, and the
+    # mark that says so survives a hub restart and the history being written whole again
+    sd, _, start, _, _ = hdb_env(os.path.realpath(tmp), "closing")
+    pj = os.path.join(os.path.dirname(sd), "proj")
+    cs = start()
+    w = cs.pair(cs.new_code("n")[1]["code"])[1]["pair"]
+    q = cs.ask("developer", "Which?", sid="s")[1]["q"]
+    got = cs.send("developer", mark, WDB_ROWS, w)[1]["msg"]
+    assert cs.listen("developer", "s", "a" * 32, set()) and cs.claim("developer", "a" * 32, True)[1]
+    assert cs.withdraw("developer", "s", q, "Answered in Claude: the second one") == (200, {"q": q})
+    later = saved_epoch(got["at"]) + 1205
+    want = (1, ["developer TAKEN-NO-REPLY age=20m id=" + got["id"], "ASK developer"])
+    assert run(sd, pj, later) == want, ("a closing line was read as a reply", run(sd, pj, later))
+    cs.close()
+    cs = start()
+    assert cs.convs["developer"][-1].get("closing") is True, "the mark was lost at the restart"
+    with cs.lock:
+        cs._hsave(True)
+    cs.close()
+    assert run(sd, pj, later) == want, ("the mark was lost when the history was written again", run(sd, pj, later))
+    assert parse_history(hist_doc({"qa": [hdb_entry(1, closing=True)]})) is not None
+    assert parse_history(hist_doc({"qa": [hdb_entry(1, closing=True, **{"from": "me"})]})) is None, "the owner's entry took the mark"
 
 
 def hdb_env(tmp, name):
@@ -16945,9 +16967,9 @@ def question_selftest(hub, port, req, proj, tmp):
     assert signed("POST", "/api/chat/drop", {"q": d1})[0] == 200 and len(hub.chat.questions) == 1
 
     # a session closes its own open question, and nobody else's (P258)
-    def withdraw(sid="s-dev", host=dev, side="x", swap=None, extra=None):
+    def withdraw(sid="s-dev", host=dev, side="x", swap=None, extra=None, **more):
         n = secrets.token_hex(16)
-        body = json.dumps({"sid": sid, "host": host}).encode("ascii")
+        body = json.dumps(dict({"sid": sid, "host": host}, **more)).encode("ascii")
         hd = {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
             hub.key, side, port, "POST|/api/chat/withdraw|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}
         c, d, _ = req("POST", "/api/chat/withdraw", dict(hd, **(extra or {})), swap or body)
@@ -17021,6 +17043,59 @@ def question_selftest(hub, port, req, proj, tmp):
     assert not os.path.exists(nowhere), "ask created a state folder"
     assert run("x", state=nowhere, card="none")[0] == 1, "Team Hub not running is decided before the card (PS59)"
     assert run_w(state=nowhere) == (1, "NOT withdrawn: Team Hub is not running\n" + HUB_WHY["nostate"]) and not os.path.exists(nowhere)
+
+    # answered in Claude: that question alone closes and the session's own line shows, as no reply and no owner's word (PS62)
+    hub.chat = ChatStore(lambda: now[0])
+    hub.chat.lease = float("inf")
+    w = hub.chat.pair(hub.chat.new_code("c1")[1]["code"])[1]["pair"]
+    said = lambda row="tech-lead": hub.chat.convs[row]
+
+    def cli(line, *args, sid="s-lead", host=lead):
+        env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=host, CLAUDE_CODE_SESSION_ID=sid, PYTHONIOENCODING="cp1252")
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "withdraw", "--project", proj, "--state-dir", sd, *args],
+                           env=env, timeout=30, input=line.encode("utf-8"), capture_output=True)
+        return r.returncode, r.stdout.decode("utf-8").replace("\r\n", "\n").strip()
+
+    q, other = ask("Which way?")[1]["q"], ask("And you?", "s-dev", dev)[1]["q"]
+    hub.chat.send("tech-lead", "one more thing", {"tech-lead"}, w)
+    assert hub.chat.listen("tech-lead", "s-lead", "a" * 32, set()) and hub.chat.claim("tech-lead", "a" * 32, True)[1]
+    owner, owed, count = hub.chat.owner_at, dict(hub.chat.awaiting), (len(said()), len(said("developer")))
+    mail = secrets.token_hex(6) + "@" + "example.com"
+    none = (1, "NOT withdrawn: not an open question of this session; nothing posted")
+    for bad in ("0" * 16, other, ""):  # no such id, another row's question, an empty id (never read as a plain withdraw)
+        assert cli("Answered in Claude: yes", "--answered", bad) == none, ("withdraw --answered", bad)
+    assert cli(" \n\t\x01", "--answered", q) == (1, "NOT withdrawn: nothing to show on stdin")
+    assert cli("x", "--answered", q, sid="s-gone")[0] == 1
+    assert withdraw("s-lead", lead, answered=q, text=" ") == (422, {"error": "bad_text"}), "an empty line was taken"
+    assert [x["q"] for x in hub.chat.questions] == [q, other] and (len(said()), len(said("developer"))) == count, \
+        "a refused withdraw closed or posted something"
+    assert cli("Answered in Claude: café, write to %s\n" % mail, "--answered", q) == (0, "question %s withdrawn" % q)
+    last = said()[-1]
+    assert (last["from"], last["text"], last["state"], last.get("closing")) == (
+        "them", "Answered in Claude: café, write to [hidden]", "sent", True) and "ask" not in last, last
+    assert next(m for m in said() if m.get("ask") == q)["dropped"] is True and [x["q"] for x in hub.chat.questions] == [other]
+    assert (hub.chat.owner_at, hub.chat.awaiting, hub.chat.pushed) == (owner, owed, None) and not hub.chat._waiting(), \
+        "the line counted as the owner or was queued to a session"
+    assert cli("again", "--answered", q) == none and len(said()) == count[0] + 1, "closed twice"
+    hub.chat.send("developer", "1", {"developer"}, w, q=other)
+    n = len(said("developer"))
+    assert cli("Answered in Claude: 1", "--answered", other, sid="s-dev", host=dev) == none and len(said("developer")) == n, \
+        "a question already answered in Claudia"
+    q = ask("Long one?")[1]["q"]  # a reply-sized line passes the route's body cap
+    assert cli("é" * 15000, "--answered", q) == (0, "question %s withdrawn" % q) and said()[-1]["text"] == "é" * 15000
+    q = ask("Unchecked?")[1]["q"]  # the check not done in time: closed all the same, with the note a reply posts then
+    was = globals()["hide_secrets"]
+    globals()["hide_secrets"] = lambda *a: None
+    try:
+        assert withdraw_hub("s-lead", lead, proj, sd, q, "write to " + mail) == (0, "question %s withdrawn" % q)
+    finally:
+        globals()["hide_secrets"] = was
+    assert said()[-1]["text"] == REPLY_NOTE and not hub.chat.questions
+    q, n = ask("Plain?")[1]["q"], len(said())
+    assert cli("a line nobody reads") == (0, "question %s withdrawn" % q) and len(said()) == n + 1, "plain withdraw posted a line"
+    hub.chat.claudia["s-second"] = now[0]  # (row 625) a session Claudia started on the same row cannot close the first one's
+    q = hub.chat.ask("tech-lead", "Mine?", sid="s-lead")[1]["q"]
+    assert hub.chat.withdraw("tech-lead", "s-second", q, "x") == (200, {"q": None}) and [x["q"] for x in hub.chat.questions] == [q]
 
     # a retry after a lost answer: the same clientId gets the first message back, and uses nothing again
     now[0] += 61
