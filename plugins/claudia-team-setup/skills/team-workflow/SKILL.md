@@ -1121,8 +1121,8 @@ Any session shown a wake notice reads only those row names and sends the bare `W
   (P230). This creates no session: a missing one is started as "Missing ones" says (P230).
 - Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
   2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
-  even while its agents work (owner, 2026-12-14). It starts the listener again after every message and whenever it
-  ends, by hand where no hook does it (P205).
+  even while its agents work (owner, 2026-12-14). The hooks start the listener again at the end of each turn; the session
+  never runs `hub.py wait` by hand, also when a printed line says to run it again: it ends its turn (P205, PS60).
 
 ### Batching
 Every session, sub session, agent and sub-agent groups similar tasks and decides whether they can be done in one batch,

@@ -87,7 +87,8 @@ card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are
 message, send the turn's answer back, with each of those known shapes shown as [hidden] in it (P202).
 `wait` exits 2 and writes the message to stderr when it delivers one, or the hub's wake notice when it is handed one (P272), or, for the Community Manager's listener, the hub's fixed Community notice (it names no work: `hub.py group searches` and `hub.py group answers` read it), and never uses exit 2 for anything else; a flag
 it does not know exits 1 (P202). Any
-other end of a `wait` without `--no-retry` in a team session exits 1 with the line "Team Hub listener ended: run wait again", so run `wait` again; a line
+other end of a `wait` without `--no-retry` in a team session exits 1 with the line "Team Hub listener ended: run wait again"; that line is not an instruction to
+run it by hand: end the turn and the hooks start the listener (PS60). A line
 "Last failure: ..." naming what ended it may come before that line (P202). A second `wait` without `--no-retry` while this session's first
 one still listens exits 1 with "Team Hub listener already running for this session: do not start another"; then do
 not start another (P202). Once listening, a `wait` without `--no-retry` ends after seven failures in a row, about a minute, or at once when
