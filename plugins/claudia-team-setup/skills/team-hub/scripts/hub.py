@@ -2423,6 +2423,10 @@ def push_release(project, release, say, again=None, stored=None):
     if again is not None and not again():
         return stop(ents[0][0], "stopped", "changed")
     for n, s, _ in ents:
+        ok, word = push_remote_pinned(project, n, (stored or {}).get(n))  # again: the dry runs take a while
+        if not ok:
+            res["repos"][n].update(state="not_pushed", word=word)
+            break
         code, text = PUSH_RUNNER(argv[n][1], project, left())
         clean = code == 0 and re.search(r"(?m)^pushed %s .*; ls-remote %s\s*$" % (s[:7], s), text or "")
         word = "ok" if clean else "timeout" if code is None else push_reason(text)
@@ -2476,6 +2480,11 @@ def push_run_selftest():
 
     def real_calls():
         return [c[0] for c in calls if c[0][0] == "real"]
+
+    def moved(name):  # the address changes while the dry runs are under way
+        script[("url", name)] = (0, "https://github.com/acme/elsewhere.git\n")
+        return 0, "ready: def5678"
+
 
     g["PUSH_RUNNER"] = lambda *a: (_ for _ in ()).throw(AssertionError("PUSH_RUNNER used with no fake set"))
     try:
@@ -2534,9 +2543,13 @@ def push_run_selftest():
             g["PUSH_HERE"] = saved[2]
             g["PUSH_RUNNER"] = fake
             # 2: both repos, in order: pins, dry runs, say, real pushes, no ls-remote
+            r = case(dry_team=lambda: moved("project"))
+            assert r["state"] == "stopped" and r["repos"]["project"] == {"sha": "abc1234", "state": "not_pushed", "word": "remote"} and not real_calls(), r
+            r = case(dry_team=lambda: moved("team"))
+            assert r["state"] == "part" and r["repos"]["team"]["word"] == "remote" and len(real_calls()) == 1, r
             r = case()
             assert r["state"] == "pushed" and r["repos"]["project"] == {"sha": "abc1234", "state": "pushed", "word": "ok"}, r
-            assert [c[0][0] for c in calls] == ["cfg", "url", "urlpush"] * 2 + ["dry", "dry", "real", "real"], calls
+            assert [c[0][0] for c in calls] == ["cfg", "url", "urlpush"] * 2 + ["dry", "dry"] + ["cfg", "url", "urlpush", "real"] * 2, calls
             assert said == ["Pushing cards 668, 670 (project abc1234, team def5678)."], said
             assert all(c[2] == proj and 0 < c[3] <= PUSH_TOTAL for c in calls)
             # 3: the second dry run stops: nothing real, nothing said
