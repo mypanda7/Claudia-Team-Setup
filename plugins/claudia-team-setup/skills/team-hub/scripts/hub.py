@@ -176,7 +176,8 @@ LEASE, MAXMADE = 240, 20
 # seconds, well inside that; a device login's time may be DEVICE_SKEW seconds off the hub's clock
 DEVICE_IDLE, DEVICE_TOUCH, DEVICE_SKEW = 900, 60, 60
 # (row 650) the owner's password: its PBKDF2-HMAC-SHA256 iterations and the longest text one try may carry; wrong tries are slowed
-# by the hub-wide PIN gate (row 679, P9a: 3 s between tries, 30 s after 5 wrong in a row) and never lock it
+# by the hub-wide PIN gate (row 679, P9a: 3 s between tries, 30 s after 5 wrong in a row) and never lock it; the gate is for every try
+# but a proven remembered browser's (row 679, G1)
 PW_ITER, PW_MAX = 600_000, 256
 # what a new one must be: a 4-digit PIN (owner, 2026-12-21); [0-9], as \d takes other scripts' digits too (row 650)
 PIN = re.compile(r"[0-9]{4}")
@@ -3259,7 +3260,8 @@ def board_rows(project):
 # A revoked pairing can still read that list (GET /api/chat/windows), so a window cut off by another one sees it.
 # (row 650) The password route asks for a browser's headers, which any local program can forge: the password, a 4-digit PIN
 # (owner, 2026-12-21), is the whole boundary. Wrong tries are slowed, never locked (row 679, P9a): at most one try every 3 s hub-wide,
-# 30 s after 5 wrong in a row, kept in the database; with no database there is no gate. A local program that guesses slowly still has
+# 30 s after 5 wrong in a row, for every try but a proven remembered browser's (row 679, G1), kept in the database; with no database
+# there is no gate. A local program that guesses slowly still has
 # only 10,000 PINs to go through, a try is answered 429 before the PIN is read, and each wrong try costs only
 # the salted hash of PW_ITER rounds, one is checked at a time (one that comes meanwhile is answered `wait`, unchecked) and the
 # listeners are on the loopback addresses only (row 650).
@@ -4136,6 +4138,7 @@ class ChatStore:
         # while the file is read or written and acted on
         self.pw_path, self.rekey = None, None
         self.pw_busy, self.pw_lock = threading.Lock(), threading.Lock()
+        self.pin_wrong = {}  # (row 679, G1) wrong PINs in a row per proven browser, for the notice only; under PUSH_PIN_LOCK
         self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
         self.group_task = None  # {"id", "at"} of the newest group work waiting for the Community Manager (a search, or submitted answers), or None
         self.group_told = (None, -1e9, 0)  # memory only: id of the work last told to the Community Manager's own listener, when, how often
@@ -7521,7 +7524,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         now = time.time()
         wid = dev if isinstance(dev, str) and HEX16.fullmatch(dev) else "signin"
         try:
-            said, gen, _, wait = pin_check(hub.chat, op["password"], now)  # M1b gate, shared with Push
+            said, gen, _, wait = pin_check(hub.chat, op["password"], now, "d:" + dev if proved else None)  # M1b gate, shared with Push
         except PushStoreError:
             return self.err(503, "store")
         if said == "gate":  # before the PIN was read
@@ -8618,7 +8621,8 @@ def pin_state(db, now):
 
 
 def pin_try_gate(db, now):
-    """(True, 0), or (False, seconds left) when the last try is younger than the gap. Hub-wide, sets nothing, never sees the PIN."""
+    """(True, 0), or (False, seconds left) when the last try is younger than the gap. Hub-wide, for every try but a proven remembered
+    browser's (row 679, G1); sets nothing, never sees the PIN."""
     last, wrong = pin_state(db, now)
     gap = PIN_GAP_SLOW if wrong >= PIN_WRONG_RUN else PIN_GAP_FAST
     if last is None or now - last >= gap:
@@ -8633,19 +8637,26 @@ def pin_try_result(db, now, right):
     return wrong
 
 
-def pin_check(cs, text, now):
+def pin_check(cs, text, now, proven=None):
     """(row 679, F1) The one place a typed PIN is checked, for Push and for sign-in: the M1b gate, the check and its result are one step under
     PUSH_PIN_LOCK. Returns (said, gen, wrong in a row, wait seconds): said is "gate" (too soon: nothing was read or counted, `wait` is set), or
-    what check_password said ("ok", "wrong", "wait", "none"). A wrong try tells the owner. Raises PushStoreError when the throttle state cannot
-    be read or kept. shortcut: with no database at all the gate is skipped (no push can run without one), a hub that lost its database keeps sign-in."""
+    what check_password said ("ok", "wrong", "wait", "none"). A wrong try tells the owner. (row 679, G1) `proven` is the key of a remembered
+    browser, only ever one the caller has just proved: its try skips the gate and neither reads nor writes the shared row; its wrong tries are
+    counted in memory for the notice. Raises PushStoreError when the throttle state cannot be read or kept.
+    shortcut: with no database at all the gate is skipped (no push can run without one), a hub that lost its database keeps sign-in."""
     wrong = 0
     with PUSH_PIN_LOCK:
-        if cs.db is not None:
+        if cs.db is not None and not proven:
             go, wait = pin_try_gate(cs.db, now)
             if not go:
                 return "gate", None, 0, wait
         said, gen = cs.check_password(text)
-        if said in ("ok", "wrong") and cs.db is not None:
+        if proven:
+            if said == "ok":
+                cs.pin_wrong.pop(proven, None)
+            elif said == "wrong":
+                wrong = cs.pin_wrong[proven] = cs.pin_wrong.get(proven, 0) + 1
+        elif said in ("ok", "wrong") and cs.db is not None:
             wrong = pin_try_result(cs.db, now, said == "ok")
     if said == "wrong":
         cs.push_line(PUSH_ROW, "%d wrong PIN%s on Push." % (wrong, "" if wrong == 1 else "s"))
@@ -9368,7 +9379,7 @@ def push_press(hub, op, me, now=None):
         if not unlock_valid(key, now):
             if not pin:
                 return end(403, {"error": "pin"}, "locked")
-            said, _, _, wait = pin_check(cs, pin, now)  # the gate runs before the PIN is read: a faster try gets 429 and nothing is counted
+            said, _, _, wait = pin_check(cs, pin, now, key)  # (row 679, G1) `key` is a proven browser's, so no gate; "gate" stays refused below
             if said == "gate":
                 return end(429, {"error": "wait", "wait": wait}, "locked")
             if said == "wait":
