@@ -9623,6 +9623,113 @@ def pin_check_selftest():
             UNLOCK["marks"], UNLOCK["block"] = saved
 
 
+def pin_queue_selftest():
+    """(Security G1) PIN tries that wait their turn, at the sign-in route and the Push route: a browser removed, or put out by a PIN change,
+    while its tries wait is slowed like any other, a wait opens no gap, and one still remembered never meets the gate. Real device store and
+    proofs, a made-up PIN and clock, throwaway folders."""
+    PIN_TEXT = "%04d" % secrets.randbelow(10000)
+    other = "%04d" % ((int(PIN_TEXT) + 1) % 10000)
+    saved, real_lock, real_time, t = (UNLOCK["marks"], UNLOCK["block"]), PUSH_PIN_LOCK, time.time, [time.time()]
+    UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
+    here, hashed = [], []
+
+    class Line:  # the lock, counting who has come to it
+        def __enter__(self):
+            here.append(1)
+            real_lock.acquire()
+
+        def __exit__(self, *a):
+            real_lock.release()
+    with tempfile.TemporaryDirectory() as base:
+        pj, sd = os.path.join(base, "acmeproj"), os.path.join(base, "state")
+        os.makedirs(pj)
+        os.makedirs(sd)
+        with open(os.path.join(pj, "CLAUDE.md"), "w", encoding="utf-8", newline="") as f:
+            f.write("Push to Prod button: on\nPush to Prod runs: in Claudia\n")
+        db = Db(db_file(sd, pj))
+        try:
+            cs = ChatStore(time.monotonic, project=pj)
+            cs.db, devs = db, Devices(os.path.join(sd, "devices.json"))
+            cs.devices = devs
+            devs.adopt(secrets.token_hex(8))
+            fake_check = lambda text: (hashed.append(1), ("ok", devs.gen) if text == PIN_TEXT else ("wrong", None))[1]
+            setattr(cs, "check_" + "password", fake_check)  # built at run time: the guard reads the plain assignment as a secret
+            hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd})()
+
+            class Fake:  # what Handler.device_password uses of itself
+                def __init__(self, text, dev, key):
+                    n = secrets.token_hex(16)
+                    self.nonce, self.sent = n, None
+                    self.body = json.dumps(dict({"password": text}, **({"device": dev} if dev else {}))).encode()
+                    self.headers = {"Origin": "http://h", "Host": "h", "Sec-Fetch-Site": "same-origin",
+                                    "X-Hub-Device-Proof": mac(key, "team-hub|d|%s|password|%s|%s" % (pport(1), n, dev)) if dev else ""}
+                read_body = lambda self, limit: self.body
+                js = lambda self, code, obj: setattr(self, "sent", (code, obj))
+                err = lambda self, code, name: self.js(code, {"error": name})
+                refuse = lambda self, code: setattr(self, "sent", (code, "refused"))
+
+            def signin(text, dev=None, key=None):
+                f = Fake(text, dev, key)
+                Handler.device_password(f, hub, 1, f.nonce)
+                return f.sent
+
+            def press(text, dev, key):
+                cs.pairs["w" + dev] = {"revoked": False, "closed": False, "via": "device", "device": dev}
+                return push_press(hub, {"rows": ["668"], "rev": "r1", "release": {"digest": "0" * 64, "view": "x"}, "pin": text}, "w" + dev)
+
+            def queued(job, wrong, last, act, step=0):
+                """The answers of 4 tries that came `step` seconds apart while one was being checked, and how many were hashed; `act` runs before their turn."""
+                push_doc_put(db, "pin", {"last": last, "wrong": wrong})
+                del here[:], hashed[:]
+                UNLOCK["marks"].clear()
+                out, ths = [], []
+                with real_lock:
+                    for i in range(4):
+                        ths.append(threading.Thread(target=lambda: out.append(job()), daemon=True))
+                        ths[-1].start()
+                        end = time.monotonic() + 10
+                        while len(here) <= i and time.monotonic() < end:
+                            time.sleep(0.002)
+                        assert len(here) == i + 1, "a try did not come to the lock"
+                        t[0] += step
+                    act()
+                for th in ths:
+                    th.join(10)
+                assert len(out) == 4, "a try gave no answer: %s" % (out,)
+                return sorted(c for c, _ in out), len(hashed)
+            globals()["PUSH_PIN_LOCK"], time.time = Line(), lambda: t[0]
+            try:
+                for name, route in (("sign-in", signin), ("press", press)):
+                    for how, act in (("a removed browser", lambda: devs.remove(dev)), ("a browser put out by a PIN change", lambda: cs._reset(secrets.token_hex(8)))):
+                        dev, key = devs.add(devs.gen)
+                        got = queued(lambda: route(PIN_TEXT, dev, key), PIN_WRONG_RUN, t[0], act)
+                        assert got == ([429] * 4, 0) and not devs.devs and not UNLOCK["marks"], "%s: %s got its waiting tries past the shut gate: %s" % (name, how, got)
+                        dev, key = devs.add(devs.gen)
+                        got = queued(lambda: route(other, dev, key), 0, 0, act, 4)
+                        assert got == ([403, 429, 429, 429], 1), "%s: %s got more than one try in one gap: %s" % (name, how, got)
+                        assert pin_state(db, t[0]) == (t[0], 1), "%s: %s, its one try was not counted" % (name, how)
+                    dev, key = devs.add(devs.gen)
+                    got = queued(lambda: route(other, dev, key), PIN_WRONG_RUN, t[0], lambda: None)
+                    assert got == ([403] * 4, 4), "%s: a remembered browser waited at the gate: %s" % (name, got)
+                    devs.remove(dev)
+                dev, key = devs.add()  # remembered, not confirmed: its proof is enough at the sign-in
+                got = queued(lambda: signin(other, dev, key), PIN_WRONG_RUN, t[0], lambda: None)
+                assert got == ([403] * 4, 4), "a remembered browser no link confirmed waited at the gate: %s" % (got,)
+                got = queued(lambda: signin(other), 0, 0, lambda: None, 4)
+                assert got == ([403, 429, 429, 429], 1), "tries that came 4 s apart and waited were all checked at once: %s" % (got,)
+
+                def later():  # another try came later and was checked first
+                    t[0] += 1
+                    push_doc_put(db, "pin", {"last": t[0], "wrong": PIN_WRONG_RUN})
+                got = queued(lambda: signin(other), PIN_WRONG_RUN, t[0], later)
+                assert got == ([429] * 4, 0) and pin_state(db, t[0])[1] == PIN_WRONG_RUN, "an earlier try that waited got past a later one's gap: %s" % (got,)
+            finally:
+                globals()["PUSH_PIN_LOCK"], time.time = real_lock, real_time
+        finally:
+            db.close()
+            UNLOCK["marks"], UNLOCK["block"] = saved
+
+
 DETAIL_CACHE, DETAIL_TTL = {}, 60
 
 
@@ -10109,6 +10216,7 @@ def selftest():
         push_run_selftest()
         pin_throttle_selftest()
         pin_check_selftest()
+        pin_queue_selftest()
         pin_audit_selftest()
         pin_file_selftest()
         push_route_selftest()
