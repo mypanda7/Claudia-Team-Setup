@@ -9970,7 +9970,7 @@ def push_route_selftest():
             # 5 (row 679, G1) only a proven browser gets as far as the PIN: no wait at the gate, and the shared row stays as it is. A wrong
             # PIN is counted and told; a right one in the same second is read and unlocks the window, but carries no view token (none is
             # given to a locked window): 409, nothing ran
-            push_doc_put(db, "pin", {"last": now[0], "wrong": 5})
+            push_doc_put(db, "pin", {"last": time.time(), "wrong": 5})  # the real clock, as the gate reads it: now[0] runs ahead of it (Security G1)
             row = push_doc(db, "pin", None)
             got = press(pin="0000")
             assert got == (403, {"error": "wrong"}) and len(tries) == 1, "a proven browser's press waited at the gate: %s" % (got,)
