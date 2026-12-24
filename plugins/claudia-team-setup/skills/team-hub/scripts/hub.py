@@ -11088,6 +11088,20 @@ def waiting_db_selftest(tmp):
         case(tmp)
 
 
+def send_once(c, body=None):
+    """The selftests' send of the request put together on c, headers and body in one write: the hub refuses some requests unread,
+    and a body sent apart then gets a reset on Windows (10053)."""
+    # only the connect is tried again: nothing has been sent yet, and a hub that cannot be connected to still fails
+    try:
+        c.connect()
+    except TimeoutError:
+        c.connect()
+    out, send = [], c.send
+    c.send = out.append
+    c.endheaders(body)
+    send(b"".join(out))
+
+
 def run_selftest():
     ach ="access-" + "control"
     with tempfile.TemporaryDirectory() as tmp:
@@ -11274,12 +11288,7 @@ def run_selftest():
                     c.putheader("Content-Length", str(len(body)))
             elif cl is not None:
                 c.putheader("Content-Length", cl)
-            # one write: the hub refuses some requests unread, and a body sent apart then gets a reset on Windows (10053)
-            c.connect()
-            out, send = [], c.send
-            c.send = out.append
-            c.endheaders(body if cl == "auto" else None)
-            send(b"".join(out))
+            send_once(c, body if cl == "auto" else None)
             r = c.getresponse()
             data, hs = r.read(), {k.lower(): v for k, v in r.getheaders()}
             c.close()
@@ -13661,7 +13670,7 @@ def web_selftest(hub, port, req, proj, tmp):
             c.putheader(k, v)
         if body is not None:
             c.putheader("Content-Length", str(len(body)))
-        c.endheaders(body)
+        send_once(c, body)
         r = c.getresponse()
         d = r.read()
         c.close()
@@ -17243,15 +17252,16 @@ def delivery_selftest(hub, port, req, proj, tmp):
         p.stdin.write(json.dumps(stop).encode("utf-8"))
         p.stdin.close()
     codes = []
+    # a wait that retries would still run at the deadline (first contact: WAIT_FIRST, an hour), so exit codes prove no retry; a
+    # time limit over ten interpreter starts only measured the machine's load; retry=False's speed is checked above (P202)
     for p in ps:
         try:
-            codes.append(p.wait(max(0.1, 15 - (time.monotonic() - began))))
+            codes.append(p.wait(max(0.1, 30 - (time.monotonic() - began))))
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
             codes.append(None)
-    took = time.monotonic() - began
-    assert codes == [0] * 10 and took < 2, "10 wait --no-retry runs: exits %s in %.1f s" % (codes, took)
+    assert codes == [0] * 10, "10 wait --no-retry runs: exits %s" % (codes,)
 
 
 def secret_samples():
