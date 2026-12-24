@@ -3623,6 +3623,229 @@ def push_gate_selftest() -> None:
         assert stops(push(proj)), "PS57: a newer code commit needs its own QA and audit"
 
 
+def ready_selftest(only=None) -> None:
+    """PS61: only a passing dry run proves a commit Ready to push, and every code commit it ships is named by a passing
+    record. Each case stands alone: ready_selftest("<name>") runs one."""
+    import contextlib
+    import io
+    import tempfile
+
+    @contextlib.contextmanager
+    def world():
+        with tempfile.TemporaryDirectory() as tmp:
+            w = argparse.Namespace(tmp=Path(tmp), c=Path(tmp) / "c")
+            o, c = w.tmp / "o.git", w.c
+            subprocess.run(["git", "init", "-q", "--bare", str(o)], check=True)
+            subprocess.run(["git", "init", "-q", str(c)], check=True)
+            git = lambda *a: run_git(c, "-c", "user.name=t", "-c", "user.email=t@t", *a).strip()
+            git("checkout", "-q", "-b", "main")
+            git("remote", "add", "origin", str(o))
+
+            def commit(name) -> str:
+                (c / name).parent.mkdir(parents=True, exist_ok=True)
+                with (c / name).open("a", encoding="utf-8") as f:
+                    f.write("x\n")
+                git("add", "-f", "--", name)
+                git("commit", "-qm", "c")
+                return git("rev-parse", "HEAD")
+
+            def record(name, result="", qa="", audit="") -> None:
+                (c / ".handoff" / "t").mkdir(parents=True, exist_ok=True)
+                (c / ".handoff" / "t" / f"record-{name}.md").write_text(
+                    f"## Owner words\n\n## Brief\n\n## Result\n\n{result}\n\n## QA\n\n{qa}\n\n## Audit\n\n{audit}\n",
+                    encoding="utf-8")
+
+            def passed(name, sha, result="") -> None:
+                record(name, result, f"QA: PASS {sha[:9]}", f"VERDICT: PASS {sha[:9]}")
+
+            def push(sha="HEAD", branch="main", anyway=None, dry=True) -> str:
+                out = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(out):
+                        push_checked(c, sha, branch, None, dry, None, anyway)
+                except SystemExit as e:
+                    return str(e)
+                return out.getvalue()
+
+            ready_dir = c / ".git" / "claudia-ready"
+
+            def stale(sha) -> None:  # a receipt an earlier run left behind
+                ready_dir.mkdir(exist_ok=True)
+                (ready_dir / f"{sha}.json").write_text("{}", encoding="utf-8")
+
+            w.git, w.commit, w.record, w.passed, w.push, w.stale = git, commit, record, passed, push, stale
+            w.receipts = lambda: sorted(f.stem for f in ready_dir.glob("*.json"))
+            w.receipt = lambda sha: json.loads((ready_dir / f"{sha}.json").read_text(encoding="utf-8"))
+            w.base = commit("a.txt")
+            git("push", "-q", "origin", "main")
+            yield w
+
+    def proven(w):
+        red, first = w.commit("test_a.py"), w.commit("a.py")
+        w.commit(".handoff/n.md")
+        w.commit("design/d.md")
+        tip = w.commit("a.py")
+        w.record("p", f"COMMIT: {red[:9]} red test\nCOMMIT: {first[:9]} first try",
+                 f"QA: FAIL {first[:9]}\nQA: PASS {tip[:9]}", f"VERDICT: PASS {tip[:9]}")
+        got = w.push()
+        assert "ready: " in got, ("PS61: red-test and failed-round commits under a passing tip are allowed", got)
+        assert w.receipts() == [tip], ("PS61: a passing dry run writes a receipt", w.receipts())
+        assert w.receipt(tip) == {"sha": tip, "branch": "main", "base": w.base}, ("PS61: what the receipt says", w.receipt(tip))
+
+    def unnamed(w):
+        other, tip = w.commit("other.py"), w.commit("a.py")
+        w.passed("p", tip)
+        w.stale(tip)
+        got = w.push()
+        assert got.startswith("STOP: ") and other[:7] in got, ("PS61: an unnamed commit under a passed tip stops the push", got)
+        assert not w.receipts(), ("PS61: a stopped dry run leaves no receipt", w.receipts())
+
+    def late_result(w):
+        a1 = w.commit("a.py")
+        a2 = w.commit("a.py")
+        w.passed("a", a1, f"COMMIT: {a1[:9]}\nCOMMIT: {a2[:9]}")
+        w.passed("b", w.commit("b.py"))
+        got = w.push()
+        assert got.startswith("STOP: ") and a2[:7] in got and a1[:7] not in got, \
+            ("PS61: a commit added to Result after the PASS stops the dry run", got)
+
+    def rebased(w):
+        old = w.commit("a.py")
+        w.git("commit", "-q", "--amend", "-m", "rebased")
+        new = w.git("rev-parse", "HEAD")
+        w.passed("a", old, f"COMMIT: {old[:9]}")
+        w.passed("b", w.commit("b.py"))
+        got = w.push()
+        assert got.startswith("STOP: ") and new[:7] in got, ("PS61: a rebased copy needs its new id", got)
+        w.passed("a", new, f"COMMIT: {new[:9]}")
+        assert "ready: " in w.push(), "PS61: the new id is covered"
+
+    def later_fail(w):
+        a1, a2 = w.commit("a.py"), w.commit("a.py")
+        tip = w.commit("b.py")
+        w.passed("b", tip)
+        verdicts = f"QA: PASS {a2[:9]}\nQA: FAIL"
+        w.record("a", f"COMMIT: {a1[:9]}\nCOMMIT: {a2[:9]}", verdicts, f"VERDICT: PASS {a2[:9]}")
+        got = w.push()
+        assert got.startswith("STOP: ") and a1[:7] in got and a2[:7] in got, ("PS61: a later FAIL cancels the cover", got)
+        w.record("a", f"COMMIT: {a1[:9]}\nCOMMIT: {a2[:9]}", verdicts + f"\nQA: PASS {a2[:9]}", f"VERDICT: PASS {a2[:9]}")
+        assert "ready: " in w.push(), "PS61: a later standing PASS in the same record outweighs an older FAIL"
+
+    def no_receipt(w):
+        tip = w.commit("a.py")
+        w.passed("p", tip)
+        w.push()
+        assert w.receipts() == [tip], ("PS61: a passing dry run writes a receipt", w.receipts())
+        w.push(anyway="ship it, the owner said")
+        assert not w.receipts(), "PS61: --ship-anyway writes none and leaves none"
+        w.git("push", "-q", "origin", "origin/main:refs/heads/other")
+        w.stale(tip)
+        assert "ready: " in w.push(branch="other") and not w.receipts(), "PS61: only a push to main writes one"
+        w.stale(tip)
+        (w.c / ".handoff" / "t" / "record-p.md").unlink()
+        assert w.push().startswith("STOP: ") and not w.receipts(), "PS61: a STOP leaves no receipt"
+        w.stale(tip)
+        assert w.push(anyway="   ").startswith("STOP: ") and not w.receipts(), "PS61: nor does any other STOP"
+
+    def two(w):
+        a = w.commit("a.py")
+        w.passed("a", a)
+        w.push()
+        w.git("checkout", "-q", "-b", "side", w.base)
+        b = w.commit("b.py")
+        w.passed("b", b)
+        w.push()
+        assert w.receipts() == sorted([a, b]), ("PS61: two candidates keep two receipts", w.receipts())
+
+    def page(w):
+        tip = w.commit("a.py")
+        w.stale(tip)
+        words = w.tmp / "words.txt"
+        words.write_text("", encoding="utf-8")
+        (w.tmp / "claudia-sync-failed.txt").write_text("", encoding="utf-8")
+        try:
+            git_push_team(argparse.Namespace(repo=str(w.c), sha="HEAD", words=str(words), dry_run=True, project=None,
+                                             ship_anyway=None))
+            raise AssertionError("the page gate passed")
+        except SystemExit as e:
+            assert "sync stopped" in str(e), e
+        assert not w.receipts(), "PS61: a page gate STOP removes the old receipt"
+
+    def voided(w):
+        a = w.commit("a.py")
+        w.passed("p", a)
+        w.push()
+        assert w.receipts() == [a], ("PS61: a passing dry run writes a receipt", w.receipts())
+
+        def records_commit(name) -> None:
+            was = os.getcwd()
+            os.chdir(w.c)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    git_records_commit(argparse.Namespace(files=[f".handoff/t/record-{name}.md"], message="Team records",
+                                                          trailer=""))
+            finally:
+                os.chdir(was)
+
+        w.record("q", qa="no verdict here")
+        records_commit("q")
+        assert w.receipts() == [a], "PS61: a receipt that still passes stays"
+        w.record("q", qa=f"QA: FAIL {a[:9]}")
+        records_commit("q")
+        assert not w.receipts(), "PS61: a records commit with a FAIL naming the commit removes its receipt"
+        w.record("q", qa=f"QA: PASS {a[:9]}")
+        w.push(a)
+        w.git("push", "-q", "origin", "HEAD:main")
+        w.record("r", qa="moved")
+        records_commit("r")
+        assert not w.receipts(), "PS61: a receipt on an older origin/main is removed"
+
+    def voided_clone(w):  # the team clone's receipt is judged by the project's records
+        (w.c / ".claude-plugin").mkdir()
+        (w.c / ".claude-plugin" / "marketplace.json").write_text("{}", encoding="utf-8")
+        a = w.commit("a.py")
+        proj = w.tmp / "proj"
+        subprocess.run(["git", "init", "-q", str(proj)], check=True)
+        (proj / "CLAUDE.md").write_text(f"- TEAM REPO CLONE: {w.c}\n", encoding="utf-8")
+        (proj / ".handoff" / "t").mkdir(parents=True)
+        rec = proj / ".handoff" / "t" / "record-p.md"
+        rec.write_text(f"## QA\n\nQA: PASS {a[:9]}\n\n## Audit\n\nVERDICT: PASS {a[:9]}\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            push_checked(w.c, "HEAD", "main", None, True, str(proj))
+        assert w.receipts() == [a], ("PS61: a team dry run writes a receipt in the clone", w.receipts())
+        with contextlib.redirect_stdout(io.StringIO()):
+            void_receipts(proj)
+        assert w.receipts() == [a], "PS61: it stays while the project's records pass it"
+        rec.write_text(rec.read_text(encoding="utf-8") + f"VERDICT: FAIL {a[:9]}\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            void_receipts(proj)
+        assert not w.receipts(), "PS61: and goes when they no longer do"
+
+    def board(w):  # the writer here and the reader in hub.py agree on the receipt
+        hub = hub_module()
+        tip = w.commit("a.py")
+        w.passed("p", tip)
+
+        def col() -> str:
+            row = {"col": "ready", "tags": [], "stage": f"audit PASS {tip[:9]}"}
+            hub.drop_pushed(str(w.c), [row])
+            return row["col"]
+
+        assert col() == "qa", "PS61: no dry run, not Ready to push"
+        w.push()
+        assert col() == "ready", "PS61: the receipt the dry run wrote makes the card Ready"
+        w.git("checkout", "-q", "-b", "side", w.base)
+        w.commit("b.py")
+        w.git("push", "-q", "origin", "side:main")
+        assert col() == "qa", "PS61: origin/main moved, so the card leaves Ready with no board edit"
+
+    cases = (proven, unnamed, late_result, rebased, later_fail, no_receipt, two, page, voided, voided_clone, board)
+    for case in cases:
+        if only in (None, case.__name__):
+            with world() as w:
+                case(w)
+
+
 def git_selftest() -> None:
     import contextlib
     import io
@@ -4054,7 +4277,7 @@ def main() -> None:
     gy = g.add_parser("sync", help="fast-forward the branch to origin, nothing else")
     gy.add_argument("--repo")
     gy.set_defaults(fn=git_sync)
-    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), board_hold_selftest(),
+    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), ready_selftest(), board_hold_selftest(),
                                                   print("git selftest ok")))
 
     ch = sub.add_parser("chain").add_subparsers(dest="cmd", required=True)

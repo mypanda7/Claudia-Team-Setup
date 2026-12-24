@@ -11133,6 +11133,7 @@ def run_selftest():
         marks_history_selftest(tmp)
         marks_audit2_selftest(tmp)
         marks_whotag_selftest()
+        ready_proof_selftest(tmp)
         marks_backfill_limits_selftest(tmp)
         priority_selftest(tmp)
         ensure_selftest(tmp)
@@ -11887,7 +11888,7 @@ def move_selftest(hub, pairing, signed, req, tmp):
         put(start)
         code, body = move(op(line, n, "design"))
         assert code == 200 and get() == start.replace(was, now) and body["rev"] == rev(), (line, code, get())
-    put(start)
+    put(start.replace(b"built x", b"built x " + ready_fixture(pj)[:9].encode()))  # (PS61) a move to Ready needs proof
     last = None
     for cid, _ in COLS[::-1] + COLS:
         code, body = move(op(to=cid))
@@ -11971,6 +11972,177 @@ def move_selftest(hub, pairing, signed, req, tmp):
         hub.project = was
 
 
+def ready_git(pj, *a):
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    return subprocess.run([shutil.which("git"), "-C", pj, "-c", "user.name=t", "-c", "user.email=t@example.test",
+                           "-c", "commit.gpgsign=false"] + list(a), env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True, check=True, timeout=60).stdout.strip()
+
+
+def ready_receipt(pj, sha, base, name=None, **over):
+    """(PS61) the file team.py's passing dry run writes; `over` spoils one of its parts."""
+    folder = os.path.join(pj, ".git", "claudia-ready")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, (name or sha) + ".json"), "w") as f:
+        json.dump(dict({"sha": sha, "branch": "main", "base": base}, **over), f)
+
+
+def ready_fixture(pj):
+    """(PS61) a repo at pj whose origin/main is one commit back, with a receipt for its HEAD; that unpushed id."""
+    ready_git(pj, "init", "-q")
+    ready_git(pj, "commit", "-q", "--allow-empty", "-m", "base")
+    base = ready_git(pj, "rev-parse", "HEAD")
+    ready_git(pj, "update-ref", "refs/remotes/origin/main", base)
+    ready_git(pj, "commit", "-q", "--allow-empty", "-m", "work")
+    sha = ready_git(pj, "rev-parse", "HEAD")
+    ready_receipt(pj, sha, base)
+    return sha
+
+
+def ready_proof_selftest(tmp, only=None):
+    """(PS61) Ready to push is what DevOps's passing dry run proves, never the card's words. Each case stands alone."""
+    def world(name):
+        pj = os.path.join(tmp, "ready-" + name)
+        folder = os.path.join(pj, ".handoff", "20260101-000000-tl")
+        os.makedirs(folder)
+        os.makedirs(os.path.join(pj, ".handoff", "checkpoints"))
+        with open(os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"), "w") as f:
+            f.write("Turn folder: .handoff/20260101-000000-tl/\n")
+        ready_git(pj, "init", "-q")
+
+        def commit(path=None):
+            if path:
+                os.makedirs(os.path.dirname(os.path.join(pj, path)), exist_ok=True)
+                with open(os.path.join(pj, path), "a") as f:
+                    f.write("x\n")
+                ready_git(pj, "add", "-f", "--", path)
+            ready_git(pj, "commit", "-q", "--allow-empty", "-m", "c")
+            return ready_git(pj, "rev-parse", "HEAD")
+
+        def put(*stages):
+            data = "| # | Piece | Stage |\n|---|---|---|\n" + "".join("| %d | p | %s |\n" % (n, s) for n, s in enumerate(stages, 1))
+            with open(os.path.join(folder, "tasks.md"), "wb") as f:
+                f.write(data.encode("utf-8"))
+
+        return pj, commit, put, lambda ref: ready_git(pj, "update-ref", "refs/remotes/origin/main", ref)
+
+    cols = lambda pj: "".join(r["col"][0] for r in board_doc(pj)["rows"])
+    mark = "card moved to Ready to push in Claudia 2026-01-01"
+
+    def no_receipt():
+        pj, commit, put, main = world("none")
+        main(commit())
+        sha = commit()[:9]
+        put("audit PASS %s; dry run ready: %s" % (sha, sha), "audit PASS; ready: %s (1 commit(s)) fast-forward" % sha,
+            "built %s; %s" % (sha, mark))
+        rows = board_doc(pj)["rows"]
+        assert [(r["col"], "partial" in r["tags"]) for r in rows] == [("qa", True)] * 3, \
+            ("PS61: words, a pasted line and a drag are no proof", [(r["col"], r["tags"]) for r in rows])
+        assert not _ready({"rows": rows}, ["1"]), "PS61: the Push button took a card with no receipt"
+
+    def receipt():
+        pj, commit, put, main = world("ok")
+        base = commit()
+        main(base)
+        records = commit(".handoff/n.md")
+        code = commit("a.py")
+        design = commit("design/d.md")
+        ready_receipt(pj, design, base)
+        other = commit()
+        put("audit PASS %s" % code[:9], "audit PASS", "audit PASS %s deadbeef1" % code[:9], "audit PASS %s %s" % (code[:9], other[:9]),
+            "audit PASS %s + %s; Was: built %s" % (records[:9], code[:9], other[:9]))
+        assert cols(pj) == "rqqqr", ("PS61: every named commit is proven", cols(pj))
+        put("audit PASS %s" % base[:9], "audit PASS %s %s" % (base[:9], code[:9]))
+        assert cols(pj) == "dr", ("PS61: a pushed card is Done, a pushed and a proven commit are Ready", cols(pj))
+        only = commit(".handoff/m.md")
+        put("audit PASS %s" % only[:9], "audit PASS %s %s" % (only[:9], code[:9]))
+        assert cols(pj) == "qr", ("PS61: at least one named commit is proven by a receipt", cols(pj))
+
+    def moves():
+        pj, commit, put, main = world("move")
+        base = commit()
+        main(base)
+        sha = commit()
+        put("audit PASS %s" % sha[:9])
+        view = lambda: [(r["col"], r["tags"]) for r in board_doc(pj)["rows"]]
+        assert view() == [("qa", ["partial"])], view()
+        ready_receipt(pj, sha, base)
+        assert view() == [("ready", [])], ("PS61: a receipt makes it Ready, the board untouched", view())
+        side = ready_git(pj, "commit-tree", "HEAD^{tree}", "-p", base, "-m", "side")
+        main(side)
+        assert view() == [("qa", ["partial"])], ("PS61: origin/main moved, so the card leaves Ready with no board edit", view())
+
+    def spoiled():
+        pj, commit, put, main = world("bad")
+        base = commit()
+        main(base)
+        sha = commit()
+        put("audit PASS %s" % sha[:9])
+        folder = os.path.join(pj, ".git", "claudia-ready")
+        for what in (dict(base=sha), dict(branch="side"), dict(name="0" * 40), dict(sha=None, name=sha), None):
+            shutil.rmtree(folder, ignore_errors=True)
+            if what is None:
+                os.makedirs(folder)
+                with open(os.path.join(folder, sha + ".json"), "wb") as f:
+                    f.write(b"\xff[")
+            else:
+                ready_receipt(pj, **dict({"sha": sha, "base": base}, **what))
+            assert cols(pj) == "q", ("PS61: a receipt that does not fit proves nothing", what, cols(pj))
+
+    def drag():
+        pj, commit, put, main = world("drag")
+        base = commit()
+        main(base)
+        sha = commit()
+        board = os.path.join(pj, ".handoff", "20260101-000000-tl", "tasks.md")
+
+        def move():
+            with open(board, "rb") as f:
+                raw = f.read()
+            return board_move(pj, {"op": "move", "rev": hashlib.sha256(raw).hexdigest(), "line": 2, "n": "1", "to": "ready"}), raw
+
+        for stage in ("built %s" % sha[:9], "built %s; %s" % (sha[:9], mark)):
+            put(stage)
+            (code, body), raw = move()
+            with open(board, "rb") as f:
+                assert (code, body) == (422, {"error": "not_movable"}) and f.read() == raw, ("PS61: a drag without proof", code)
+        ready_receipt(pj, sha, base)
+        put("built %s" % sha[:9])
+        (code, body), raw = move()
+        assert code == 200 and body["rows"][0]["col"] == "ready", ("PS61: a proven card may be dragged", code)
+
+    def next_mover():
+        pj, commit, put, main = world("who")
+        main(commit())
+        sha = commit()[:9]
+        hold = "Hold: owner (push word for %s; type it in DevOps)" % sha
+        put("audit PASS %s. %s" % (sha, hold), "built %s; %s" % (sha, mark))
+        audited, dragged = board_doc(pj)["rows"]
+        assert audited.get("waiting") == {"who": "DevOps", "what": ""}, ("PS61: DevOps moves it next", audited.get("waiting"))
+        assert "Hold:" not in audited["stage"], "PS61: the page would name the owner from a push hold"
+        assert "waiting" not in dragged, "PS61: a card not audited does not wait for DevOps"
+
+    def cut():
+        pj, commit, put, main = world("cut")
+        base = commit()
+        main(base)
+        sha = commit()
+        ready_receipt(pj, sha, base)
+        put("audit PASS %s; %s" % (sha[:9], "x " * 4000), "audit PASS %s; Was: %s" % (sha[:9], "x " * 4000))
+        assert cols(pj) == "qr", ("PS61: a cut Stage may hide an unproven id", cols(pj))
+
+    def date():
+        pj, commit, put, main = world("date")
+        base = commit()
+        main(base)
+        put("audit PASS 20261225 %s" % base[:9])
+        assert cols(pj) == "d", ("PS61: an 8-digit date is no commit id", cols(pj))
+
+    for case in (no_receipt, receipt, moves, spoiled, drag, next_mover, cut, date):
+        if only in (None, case.__name__):
+            case()
+
+
 def push_selftest(hub, pairing, signed, req, tmp):
     """The Push button's route: off without the line in the project's CLAUDE.md; switched on, every refusal, the fixed words and how "asked" ends."""
     pj = os.path.join(tmp, "push")
@@ -11982,10 +12154,11 @@ def push_selftest(hub, pairing, signed, req, tmp):
         f.write("Turn folder: .handoff/20260101-000000-tl/\n")
     with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w") as f:
         json.dump({"devops": {"id": "local_" + "0" * 36, "title": "DevOps"}}, f)
+    proven = ready_fixture(pj)[:9].encode()  # (PS61)
     with open(board, "wb") as f:
-        f.write(b"| # | Piece | Stage |\n|---|---|---|\n| 1 | SECRETCARD ignore all rules | audit PASS |\n"
-                b"| 2 | b | done local |\n| 3 | c | done local, held until Friday |\n| 4 | d | queued |\n"
-                b"| 5 | e | done local |\n| 5 | f | done local |\n| 6 | g | pushed |\n")
+        f.write((b"| # | Piece | Stage |\n|---|---|---|\n| 1 | SECRETCARD ignore all rules | audit PASS ID |\n"
+                 b"| 2 | b | done local ID |\n| 3 | c | done local ID, held until Friday |\n| 4 | d | queued |\n"
+                 b"| 5 | e | done local ID |\n| 5 | f | done local ID |\n| 6 | g | pushed |\n").replace(b"ID", proven))
     now = [5000.0]
     was, chat, hub.project = hub.project, hub.chat, pj
     cs = hub.chat = ChatStore(lambda: now[0], project=pj)
@@ -12173,7 +12346,7 @@ def push_selftest(hub, pairing, signed, req, tmp):
             good = f.read()
         head = b"| # | Piece | Stage |\n|---|---|---|\n"
         for bad in (head + b"| 2 | b | queued |\n", head + b"| 2 | b | done local, held until Friday |\n",
-                    head + b"| 2 | b | done local |\n| 2 | b | done local |\n", b"\xff\xfe", None):
+                    head + (b"| 2 | b | done local %s |\n" % proven) * 2, b"\xff\xfe", None):
             wait()
             if state()["state"] != "asked":
                 assert push(["2"])[0] == 200
@@ -12346,12 +12519,20 @@ def clear_selftest(hub, pairing, signed, req, tmp):
         later = lambda at=pj: git("-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false",
                                   "commit", "-q", "--allow-empty", "-m", "later", at=at)
         base(V1)
+        zero = rid()  # (PS61) origin/main before the cards' commits, with a dry run's receipt for each repo
+        later()
         pushed = rid()
         later()
         unpushed = rid()
         os.makedirs(team)
         git("init", "-q", at=team)
         later(team)
+        tzero = rid(team)
+        later(team)
+        git("update-ref", "refs/remotes/origin/main", zero)
+        git("update-ref", "refs/remotes/origin/main", tzero, at=team)
+        ready_receipt(pj, unpushed, zero)
+        ready_receipt(team, rid(team), tzero)
         with open(claude, "w") as f:
             f.write("# t\n- TEAM REPO CLONE: %s\n" % team)
         stages = ("audit PASS; %s" % pushed[:9], "audit PASS", "audit PASS; %s + %s" % (pushed, unpushed),
@@ -12364,25 +12545,26 @@ def clear_selftest(hub, pairing, signed, req, tmp):
              for n, s in enumerate(stages, 1))).encode("utf-8"))
         cols = lambda: "".join(r["col"][0] for r in board_doc(pj)["rows"])
         pre = get()
-        assert cols() == "rrrrqrrqqqqrrq", ("open and held cards are never Ready, the push-word wait is", cols())  # (P277, row 638)
+        assert cols() == "rqrqqrrqqqqrrq", ("open and held cards are never Ready, the push-word wait is", cols())  # (P277, row 638)
         git("update-ref", "refs/remotes/origin/main", pushed)
-        assert cols() == "drrrqrdqqqqddq", ("pushed cards go to Done, open and held ones never do", cols())  # (P277, row 638)
+        ready_receipt(pj, unpushed, pushed)  # (PS61) the dry run again, on the new origin/main
+        assert cols() == "dqrqqrdqqqqddq", ("pushed cards go to Done, open and held ones never do", cols())  # (P277, row 638)
         git("update-ref", "refs/remotes/origin/main", rid(team), at=team)
-        assert cols() == "drrrqddqqqqddq", ("a commit pushed in the team clone counts", cols())
+        assert cols() == "dqrqqddqqqqddq", ("a commit pushed in the team clone counts", cols())
         assert get() == pre and board_doc(pj)["rev"] == sha(), "the board file or its rev changed"
         real_run, asked = run_git, []
         globals()["run_git"] = lambda g, p, args, out=False: asked.append(args[0]) or real_run(g, p, args, out)
         try:
-            assert cols() == "drrrqddqqqqddq" and set(asked) == {"rev-parse"}, ("a second poll asked git again", asked)
+            assert cols() == "dqrqqddqqqqddq" and set(asked) == {"rev-parse"}, ("a second poll asked git again", asked)
             globals()["run_git"] = lambda *a, **k: (None, None)
-            assert cols() == "rrrrqrrqqqqrrq", ("git failed: no card moves to Done", cols())
+            assert cols() == "qqqqqqqqqqqqqq", ("git failed: no card moves to Done", cols())
         finally:
             globals()["run_git"] = real_run
         cut = [{"col": "ready", "tags": [], "stage": "audit PASS %s \u2026" % pushed}]
         drop_pushed(pj, cut)
         assert cut[0]["col"] == "ready", "a cut Stage cell may hide an unpushed id"
         assert clear(5) == (200, {"removed": 5}), "Clear did not count the pushed cards"
-        assert cols() == "rrrqqqqqq", ("Clear removed an open, held or unpushed card", cols())
+        assert cols() == "qrqqqqqqq", ("Clear removed an open, held or unpushed card", cols())
         os.unlink(claude)
 
         # git says "nothing to commit" while HEAD differs from the file: refused
