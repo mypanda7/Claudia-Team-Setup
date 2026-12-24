@@ -1661,9 +1661,11 @@ PUSH_WAIT = re.compile(r"\bwaiting(?: only)? for:? (?:the )?(?:owner(?:'s)? )?"
                        r"(?:\(push(?: word)?(?: typed in (?:a session|(?-i:[A-Z][A-Za-z]*(?: [A-Z][A-Za-z]*){0,3})))?(?:; team repo)?\)"
                        r"|push(?: word)?\b(?:: team repo)?)"
                        r"(?:, then hub restart)?\.?(?=\s*(?:(?-i:Assigned:)|$))", re.I)
-# the tag of that same wait, `Hold: owner (... push word ...)`: only the words `Hold: owner` are taken out, so whatever else the bracket
-# says is still read, and a session or outside hold named after it still holds (PS59)
-PUSH_HOLD = re.compile(r"\bHold:\s*owner\b(?=\s*\([^()]*\bpush word\b[^()]*\)(?!\s*[|;]\s*(?:session|outside)\b))", re.I)
+# the tag of that same wait, `Hold: owner (... push word ...)`. In its standard form the whole tag is taken out, so a wait before it
+# still ends the text; with any other bracket only the words `Hold: owner` go, so what else it says is still read. A session or outside
+# hold named after it still holds (PS59)
+PUSH_HOLD = re.compile(r"\bHold:\s*owner\b(?=\s*\([^()]*\bpush word\b[^()]*\)(?!\s*[|;]\s*(?:session|outside)\b))"
+                       r"(?:\s*\(push word for [0-9a-f]{7,40}; type it in [^();]+\)\.?)?", re.I)
 
 
 def stage_col(stage):
@@ -11670,6 +11672,8 @@ def kanban_selftest(hub, port, req, proj, tmp):
     tag = "Hold: owner (push word for 1a2b3c4; type it in DevOps)"
     for stage, want in (("audit PASS. " + tag, ("ready", [])), (tag + ". audit PASS", ("ready", [])),
                         ("audit PASS. " + tag + "; " + moved("Ready to push"), ("ready", [])),
+                        ("audit PASS. Waiting for: owner (push word). " + tag, ("ready", [])),
+                        ("audit PASS. Waiting for: owner (push word). " + tag + ".", ("ready", [])),
                         ("audit PASS. Hold: owner (push word for 1a2b3c4; QA pending)", ("qa", ["partial"])),
                         ("audit PASS. " + tag + "; session Builder", ("qa", ["held"])),
                         ("audit PASS. " + tag + ". Hold: outside (a reply)", ("qa", ["held"])),

@@ -1293,9 +1293,11 @@ def hub_module():
 
 BOARD_FILE = re.compile(r"\.handoff/[^/]+/tasks\.md$")
 NOT_QUOTED = r"(?<![`'\"\w])"  # a tag a card only quotes is no tag, as the page's hold.ts reads it (PS59)
-HOLD_OK = re.compile(NOT_QUOTED + r"Hold:\s*(?:owner\b|outside\b|session\s+(?!none\b)\w)", re.I)
-OWNER_HOLD = re.compile(NOT_QUOTED + r"Hold:\s*owner\b", re.I)
-OWNER_BRACKET = re.compile(OWNER_HOLD.pattern + r"\s*\(((?:[^()]|\([^()]*\))*)\)", re.I)
+# a tag ends as the page's hold.ts ends it: a tag it cannot read puts the card on no list (PS59)
+TAG_END = r"(?:\s*\([^)]*\))?(?=\s*(?:[.;|]|Needs you:|Assigned:|Waiting for:|$))"
+HOLD_OK = re.compile(NOT_QUOTED + r"Hold:\s*(?:owner|session\s+(?!none\b)[^.(;|]+?|outside(?:\s+[^.(;|]+?)?)" + TAG_END, re.I)
+OWNER_HOLD = re.compile(NOT_QUOTED + r"Hold:\s*owner" + TAG_END, re.I)
+OWNER_BRACKET = re.compile(NOT_QUOTED + r"Hold:\s*owner\s*\(((?:[^()]|\([^()]*\))*)\)", re.I)
 # the words that say a card waits on the owner; a Next cell or a `Waiting for:` naming the owner is read beside them (PS59)
 WAITS_OWNER = re.compile(r"\bwait(?:ing|s)(?: only)? for:? (?:the |your )?(?:owner|push\b)|\bowner['\u2019]s call\b|\bNeeds you:"
                          r"|\bWaiting for:(?:(?! - |Assigned:).)*?\bowner\b", re.I)
@@ -2037,7 +2039,9 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
 
 
 def stop_line(probs: list) -> str:
-    """Only a leak goes to the owner; a FIX waits for QA's passing RE-TEST (PS22)."""
+    """Only a leak goes to the owner; a FIX waits for QA's passing RE-TEST (PS22), and a board row is fixed by its writer (PS59)."""
+    if all(p.startswith(("FIX in ", "board row ")) for p in probs) and any(p.startswith("board row ") for p in probs):
+        return "STOP: do not commit yet; fix each board row named above and run again (no need to ask the owner)"
     if all(p.startswith("FIX in ") for p in probs):
         return "STOP: do not commit yet; a FIX needs its passing RE-TEST first (no need to ask the owner)"
     return "STOP: do not commit; tell the owner"
@@ -2154,6 +2158,10 @@ def board_hold_selftest() -> None:
             one(waits, stage, "work. Assigned: Builder")
             one(waits, "built", stage + ". Assigned: Builder")
         one(waits, "built", "Owner: decide. Assigned: Builder")
+        # a tag the page cannot read puts the card on no list, so it counts as no tag
+        for stage in ("Hold: owner's decision", "Hold: owner to decide in Builder", "Hold: owner (a yes) then more"):
+            one(waits, stage, "Owner: decide. Assigned: Builder")
+            one(nobody, stage)
 
         other = head + row("building", "Assigned: Builder") + "\n| Name | Note |\n|---|---|\n| a | waiting for the owner |\n"
         assert board_hold_problems(r, "", other) == ([], []), "a table that is not the board is skipped"
@@ -2194,6 +2202,7 @@ def board_hold_selftest() -> None:
 
         code, made, out = records("built")
         assert (code, made) == (5, False) and f"board row 7 {nobody}" in out, (code, made, out)
+        assert "fix each board row named above" in out and "tell the owner" not in out, (code, made, out)
         code, made, out = records("built. Hold: session Builder")
         assert (code, made) == (0, True), (code, made, out)
 

@@ -351,7 +351,7 @@ These add to the numbered steps above.
   gateway maps stay git-ignored), run `team.py records check-commit`, and on `staged records ok` make ONE local commit `Team records: <task>`.
   The check stops the commit only on a leak (a staged name outside `.handoff/`, a gateway map, `.private`, `.env` or a local settings file, a secret shape
   in the staged diff; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the record's `## QA` (P197; a `SUPERSEDED <id>: <why>` line after a `RE-TEST <id>: FAIL` counts only with a later fix
-  commit's own `RE-TEST <later id>: PASS`) (PS22). It also stops on the two board save stops ("Task board", PS59). On a stop commit nothing, unstage (`git restore --staged -- .handoff`) and tell the owner; for the RE-TEST stop, get the re-test written first.
+  commit's own `RE-TEST <later id>: PASS`) (PS22). It also stops on the two board save stops ("Task board", PS59): for a board stop, fix the row it names and run again, with no need to ask the owner (PS59). On any other stop commit nothing, unstage (`git restore --staged -- .handoff`) and tell the owner; for the RE-TEST stop, get the re-test written first.
   Every other slip (a reason line, a title that leaves a piece out, MODEL, RED WITHOUT FIX, GATEWAY, FILES, a memory id or owner quote, a task-board row, a result with no
   commit id, an unpushed code commit that no result names) only prints a `warning:` line and the commit goes through (PS22). A records commit still carries only its own
   piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01).
@@ -580,6 +580,9 @@ session. The grouped view is a file beside the board (P270).
   - A push hold is written `Hold: owner (push word for <commit>; type it in <session>)`. An owner hold whose bracket says
     `push` must name a commit (7 to 40 hex) that is in the project or the team repo clone, is not yet in `origin/main` and has
     `origin/main` under it; with no `origin/main` the check only warns (PS59).
+  - A tag counts only when `.`, `;`, `|`, `Needs you:`, `Assigned:`, `Waiting for:` or the end of the text follows it or its
+    bracket, as the page reads it (PS59).
+  - The push hold does not take a card out of Ready to push, as the wait for the push word does not (PS59).
 
 ## Check, QA, audit
 The owner typed (in AI Project Manager, 2026-12-24): "let's implement all and add it to skill files so that we remember." (owner, 2026-12-24, PS54)
