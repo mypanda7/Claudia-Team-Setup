@@ -3263,7 +3263,8 @@ def board_rows(project):
 # 30 s after 5 wrong in a row, for every try but a proven remembered browser's (row 679, G1), kept in the database; with no database
 # there is no gate. A local program that guesses slowly still has
 # only 10,000 PINs to go through, a try is answered 429 before the PIN is read, and each wrong try costs only
-# the salted hash of PW_ITER rounds, one is checked at a time (one that comes meanwhile is answered `wait`, unchecked) and the
+# the salted hash of PW_ITER rounds. One try is checked at a time: one that comes meanwhile waits on PUSH_PIN_LOCK and then meets
+# the gate by the time it came in (a proven remembered browser's meets none); refused there, it is answered `wait`, unchecked. The
 # listeners are on the loopback addresses only (row 650).
 # Whoever has it gets a remembered browser, by its sign-in the hub key, and with the key a link window of his own,
 # which can change the password; the owner takes it back the same way, with a link from `open`
