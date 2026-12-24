@@ -3768,6 +3768,16 @@ def ready_selftest(only=None) -> None:
                     return str(e)
                 return out.getvalue()
 
+            def records_commit(name) -> None:
+                was = os.getcwd()
+                os.chdir(w.c)
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        git_records_commit(argparse.Namespace(files=[f".handoff/t/record-{name}.md"], message="Team records",
+                                                              trailer=""))
+                finally:
+                    os.chdir(was)
+
             ready_dir = c / ".git" / "claudia-ready"
 
             def stale(sha) -> None:  # a receipt an earlier run left behind
@@ -3775,6 +3785,7 @@ def ready_selftest(only=None) -> None:
                 (ready_dir / f"{sha}.json").write_text("{}", encoding="utf-8")
 
             w.git, w.commit, w.record, w.passed, w.push, w.stale = git, commit, record, passed, push, stale
+            w.records_commit = records_commit
             w.receipts = lambda: sorted(f.stem for f in ready_dir.glob("*.json"))
             w.receipt = lambda sha: json.loads((ready_dir / f"{sha}.json").read_text(encoding="utf-8"))
             w.base = commit("a.txt")
@@ -3878,27 +3889,17 @@ def ready_selftest(only=None) -> None:
         w.push()
         assert w.receipts() == [a], ("PS61: a passing dry run writes a receipt", w.receipts())
 
-        def records_commit(name) -> None:
-            was = os.getcwd()
-            os.chdir(w.c)
-            try:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    git_records_commit(argparse.Namespace(files=[f".handoff/t/record-{name}.md"], message="Team records",
-                                                          trailer=""))
-            finally:
-                os.chdir(was)
-
         w.record("q", qa="no verdict here")
-        records_commit("q")
+        w.records_commit("q")
         assert w.receipts() == [a], "PS61: a receipt that still passes stays"
         w.record("q", qa=f"QA: FAIL {a[:9]}")
-        records_commit("q")
+        w.records_commit("q")
         assert not w.receipts(), "PS61: a records commit with a FAIL naming the commit removes its receipt"
         w.record("q", qa=f"QA: PASS {a[:9]}")
         w.push(a)
         w.git("push", "-q", "origin", "HEAD:main")
         w.record("r", qa="moved")
-        records_commit("r")
+        w.records_commit("r")
         assert not w.receipts(), "PS61: a receipt on an older origin/main is removed"
 
     def voided_clone(w):  # the team clone's receipt is judged by the project's records
@@ -3954,7 +3955,107 @@ def ready_selftest(only=None) -> None:
         assert not w.receipts(), ("PS61: a stopped dry run leaves no receipt", w.receipts())
         assert "ready: " in w.push(a2), "PS61: piece A's own tip still covers its first commit"
 
-    cases = (proven, unnamed, late_result, rebased, later_fail, no_receipt, two, page, voided, voided_clone, board, side_branch)
+    def mentioned(w):  # (PS61) an id beside the ones a record names is not named by it
+        a1, b1 = w.commit("a.py"), w.commit("b.py")
+        a, b = a1[:9], b1[:9]
+        qa, audit = f"QA: PASS {b}", f"VERDICT: PASS {b}"
+        forms = [(line, qa) for line in (
+            f"COMMIT: {b} (base {a})", f"COMMIT: {b}, (base (was {a}) {a})", f"COMMIT: {b} Revert of {a}",
+            f"COMMIT: {b}\nbuilds on {a}", f"COMMIT: {b}\n{a} is not in this piece", f"COMMIT: {b}, on top of {a}",
+            f"COMMIT: {b}\nCommits not in this piece: {a}", f"COMMIT: {a}..{b}")]
+        forms += [(f"COMMIT: {b}", f"QA: FAIL {b}, {a} is open\n{qa}"), (f"COMMIT: {b}", f"RE-TEST {b} (base {a}): PASS")]
+        slipped = []
+        for own in ("", f"QA: FAIL {a}"):
+            w.record("a", f"COMMIT: {a}", own)
+            for result, verdict in forms:
+                w.record("b", result, verdict, audit)
+                got = w.push()
+                if not got.startswith("STOP: ") or a1[:7] not in got or w.receipts():
+                    slipped.append((own, result, verdict))
+        assert not slipped, ("PS61: a commit only mentioned by a passed record stops the push", slipped)
+
+    def listed(w):  # (PS61) every id of the list that opens a COMMIT line is named
+        a, b, c, d = (w.commit(n)[:9] for n in ("a.py", "b.py", "c.py", "d.py"))
+        for line in (f"COMMIT: {a} (P1), {b} (P2, base (x)) and {c}; {d}", f"**COMMITS:** `{a}` + `{b}`, and {c}, {d} tail"):
+            w.passed("p", w.git("rev-parse", "HEAD"), line)
+            got = w.push()
+            assert "ready: " in got, ("PS61: the ids that open a COMMIT line are named", line, got)
+
+    def vetoed(w):  # (PS61) a FAIL naming a covered commit, in any record or audit file
+        a, tip = w.commit("a.py")[:9], w.commit("b.py")
+        w.passed("a", tip, f"COMMIT: {a}\nCOMMIT: {tip[:9]}")
+        for name, kind in (("record-b", "QA"), ("audit-2", "VERDICT"), ("qa-0", "QA")):
+            f = w.c / ".handoff" / "t" / f"{name}.md"
+            head = "## QA\n\n" if name == "record-b" else ""
+            for fail in (f"{kind}: FAIL {a}\n", f"Round 2: {kind}: FAIL {a}\n"):
+                f.write_text(head + fail, encoding="utf-8")
+                w.stale(tip)
+                got = w.push()
+                assert got.startswith("STOP: ") and a[:7] in got and f"/{name}.md" in got and "record-a.md" not in got, \
+                    ("PS61: a FAIL naming a covered commit in another file stops the push, which names the file", fail, got)
+                assert not w.receipts(), "PS61: and leaves no receipt"
+                f.write_text(head + fail + f"{kind}: PASS {tip[:9]}\n", encoding="utf-8")
+                got = w.push()
+                assert "ready: " in got, ("PS61: that file's later PASS on a pushed commit that holds it clears it", fail, got)
+            f.write_text(head + f"{kind}: FAIL\n", encoding="utf-8")
+            assert "ready: " in w.push(), "PS61: a FAIL with no id acts in its own record only"
+            f.unlink()
+
+    def vetoed_later(w):  # (PS61) the same FAIL after the dry run
+        a, tip = w.commit("a.py")[:9], w.commit("b.py")
+        w.passed("a", tip, f"COMMIT: {a}\nCOMMIT: {tip[:9]}")
+        w.push()
+        assert w.receipts() == [tip], ("PS61: a passing dry run writes a receipt", w.receipts())
+        w.record("b", qa=f"QA: FAIL {a}")
+        w.records_commit("b")
+        assert not w.receipts(), "PS61: a FAIL on a middle commit in another record removes the receipt"
+        assert w.push(tip, dry=False).startswith("STOP: ") and w.git("ls-remote", "origin", "main").split()[0] == w.base, \
+            "PS61: and the real push stops"
+        w.record("b", qa=f"QA: FAIL {a}\nQA: PASS {tip[:9]}")
+        w.records_commit("b")
+        assert "ready: " in w.push(tip) and w.receipts() == [tip], "PS61: it is Ready again once that record passes"
+
+    def unpushed_pass(w):  # (PS61) a PASS on a fix that is not in the push clears and covers nothing
+        a, tip = w.commit("a.py")[:9], w.commit("b.py")
+        w.git("checkout", "-q", "-b", "fix")
+        fix = w.commit("a.py")[:9]
+        w.git("checkout", "-q", "main")
+        w.passed("b", tip)
+        for retest in (f"QA: PASS {fix}", f"\nRE-TEST {fix} (base {a}): PASS"):
+            w.record("a", f"COMMIT: {a}", f"QA: FAIL {a}\n" + retest, f"VERDICT: PASS {a}")
+            assert w.push().startswith("STOP: "), ("PS61: the fix is not in the push", retest)
+        w.record("a", f"COMMIT: {a}", f"RE-TEST {fix} (base {a}): PASS", f"VERDICT: PASS {a}")
+        assert w.push().startswith("STOP: "), "PS61: a re-test of a commit not in the push is no pass for its base"
+
+    def base_moves(w):  # (PS61) origin/main moves while the checks run
+        tip = w.commit("a.py")
+        w.passed("p", tip)
+        w.git("checkout", "-q", "-b", "side", w.base)
+        other = w.commit("b.py")
+        w.git("checkout", "-q", "main")
+        real = globals()["cover_gate"]
+
+        def moving(*args):
+            w.git("update-ref", "refs/remotes/origin/main", other)
+            return real(*args)
+
+        globals()["cover_gate"] = moving
+        try:
+            w.push()
+        finally:
+            globals()["cover_gate"] = real
+        assert w.receipt(tip)["base"] == w.base, ("PS61: the receipt's base is the one the checks started from", w.receipt(tip))
+
+    def unpushed_fail(w):  # (PS61) a follow-up that failed and is not pushed
+        a1, a2, a3 = (w.commit("a.py") for _ in range(3))
+        w.record("a", "\n".join(f"COMMIT: {x[:9]}" for x in (a1, a2, a3)), f"QA: PASS {a2[:9]}\nQA: FAIL {a3[:9]}",
+                 f"VERDICT: PASS {a2[:9]}")
+        got = w.push(a2)
+        assert "ready: " in got, ("PS61: a FAIL on a commit that is not pushed does not stop the passed one before it", got)
+        assert w.push(a3).startswith("STOP: ") and w.receipts() == [a2], "PS61: the failed one still stops"
+
+    cases = (proven, unnamed, late_result, rebased, later_fail, no_receipt, two, page, voided, voided_clone, board, side_branch,
+             mentioned, listed, vetoed, vetoed_later, unpushed_pass, base_moves, unpushed_fail)
     for case in cases:
         if only in (None, case.__name__):
             with world() as w:
