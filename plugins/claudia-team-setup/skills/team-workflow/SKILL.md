@@ -568,9 +568,11 @@ session. The grouped view is a file beside the board (P270).
   and it never widens what a session may do without those. The cards stay as they are while a question waits (P278,
   PS28).
 
-- Every open card says who moves it next (PS59). The two board save stops (owner, 2026-12-24, PS59): `team.py git
-  records-commit` refuses a changed open row that says it waits on the owner without the tag that puts it on the owner's
-  list, or that names a push that is not on top of the live version. How the check reads the board (PS59):
+- Every open card says who moves it next (PS59). An owner hold stays until the step is done, not until a Claudia answer;
+  an answer closes it only when the answer was all the card waited for (PS59). The two board save stops (owner,
+  2026-12-24, PS59): `team.py git records-commit` refuses a changed open row that says it waits on the owner without the
+  tag that puts it on the owner's list, or that names a push that is not on top of the live version. How the check reads
+  the board (PS59):
   - It reads only changed rows that are not in Live / Done, of a `tasks.md` table with `#`, `Stage` and `Next`, and only the
     text before ` Was: `; a row Claudia only moved is left alone (PS59).
   - Such a row should carry `Assigned: <session>`, or a hold tag in its Stage cell: `Hold: owner`, `Hold: session <name>` or
