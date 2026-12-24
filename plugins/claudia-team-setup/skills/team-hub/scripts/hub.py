@@ -512,7 +512,7 @@ def team_rows(registry, agents, project):
 
 def team_doc(project, registry, agents):
     rows = team_rows(registry, agents, project)
-    return {"project": os.path.basename(norm(project)), "readable": agents is not None, "rows": rows,
+    return {"project": os.path.basename(os.path.realpath(project)), "readable": agents is not None, "rows": rows,
             "rooms": {room: room_members(room, [r["key"] for r in rows]) for room in ROOMS}}
 
 
@@ -2902,6 +2902,9 @@ def view_token_take(token, digest, now):
 
 def release_selftest():
     """The release file and its git checks (row 679): fakes only, throwaway folders, a bare local origin."""
+    with tempfile.TemporaryDirectory() as d:  # the page shows this name: its casing on disk, not the normalised path's
+        os.mkdir(os.path.join(d, "MixedName"))
+        assert team_doc(norm(os.path.join(d, "MixedName")), {}, None)["project"] == "MixedName"
     import copy
     git_env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
 
