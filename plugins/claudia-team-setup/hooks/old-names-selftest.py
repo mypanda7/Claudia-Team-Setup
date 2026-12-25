@@ -90,7 +90,11 @@ def marshall_checks_never_live():
               (runs, "CLEAR: skipped <how many> pieces waiting"),
               (runs, "No new piece in its queue since that line: send nothing."),
               (runs, "It is no task and no owner question"),
-              (findings, "a `REMINDED` line in that log is no miss"))
+              (findings, "a `REMINDED` line in that log is no miss"),
+              (runs, "FOLLOWED needs nothing, except a `REMIND:` line"),
+              (helpers, "and it has no helper running at all"),
+              (helpers, "or of a running agent or sub-agent"),
+              (runs, "that session passes it on to the agent"))
     missing = [words for text, words in wanted if words not in text]
     assert not missing, ("Marshall's text misses a line it must keep", missing)
 

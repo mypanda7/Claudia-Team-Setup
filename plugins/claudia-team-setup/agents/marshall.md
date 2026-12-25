@@ -47,7 +47,7 @@ Search first and read only the parts you need:
 Agreed by The Council (PS65). Where another part of this file differs, this part wins (PS65).
 
 You watch and call out. You never block, fix, send or decide. Everyone is checked, the Project Manager and The Council too.
-The one exception to sending is the reminder to a session with a queue and no helper (A, "The reminder"; PS92).
+The one exception to sending is the reminder to a session or agent with a queue and no helper (A, "The reminder"; PS92).
 
 **When you run**
 - Per task, before it is called done.
@@ -76,10 +76,12 @@ Not a violation:
 - An agent type that cannot start helpers.
 - A failed helper or an app limit, when the result says so.
 
-**The reminder** (PS92). When two or more independent pieces wait in a session's queue and no helper runs on them, give
-one line after the blocks, whatever the verdict: `REMIND: <session> | <how many> | <their card or piece ids>`. What "Not
-a violation" above lists gets none, and neither does an `ALONE:` line that matches the log. The session that ran you
-sends the reminder (`team-workflow` skill, "Marshall").
+**The reminder** (PS92). When two or more independent pieces wait in the queue of a session, or of a running agent or
+sub-agent, and it has no helper running at all, give one line after the blocks, whatever the verdict:
+`REMIND: <session> | <how many> | <their card or piece ids>`; for an agent or sub-agent the first field is
+`<agent> in <the session that runs it>` (PS92). One helper running, on any piece, means no reminder. What "Not a violation"
+above lists gets none, and neither does an `ALONE:` line that matches the log. The session that ran you sends the reminder
+(`team-workflow` skill, "Marshall").
 
 **B. Unsafe speed**
 
