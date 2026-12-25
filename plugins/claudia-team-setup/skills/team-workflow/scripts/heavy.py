@@ -12,7 +12,8 @@ shortcut: a hung job holds the queue until it is reported and stopped, and a hea
 command running while the next one starts; add a time limit or a process group if either happens (PS90).
 
 A pass is saved and reused only for the same commit, command and environment, at the top of a git work tree with nothing
-changed, untracked or hidden from git status, before and after the run; anything else runs, and `run` always runs (card 845).
+changed, untracked or hidden from git status, and no submodule, before and after the run; anything else runs, and `run`
+always runs (card 845).
 shortcut: ignored folders (node_modules), databases and services are not part of the environment, and saved passes are
 never removed; use `run` where those changed (card 845).
 """
@@ -112,14 +113,17 @@ def git(*args) -> str:
 
 
 def clean_commit():
-    """The commit checked out here, or None unless this is the top of a git work tree with nothing changed or untracked."""
+    """The commit checked out here, or None unless this is the top of a git work tree with nothing changed, untracked or
+    flagged, and no submodule."""
     try:
         # below the top, a copy unpacked inside another repository would answer with that one's commit
         if git("rev-parse", "--show-prefix").strip() or git("status", "--porcelain", "--untracked-files=normal",
                                                            "--ignore-submodules=none"):
             return None
-        # status says nothing about a file flagged assume-unchanged (a lower-case tag) or skip-worktree (S) (card 845)
-        if any(line[0] == "S" or line[0].islower() for line in git("ls-files", "-v").splitlines()):
+        # status says nothing about a file flagged assume-unchanged (a lower-case tag) or skip-worktree (S), and a
+        # submodule (mode 160000) has flags, ignored files and submodules of its own that are not looked at (card 845)
+        if any(line[0] == "S" or line[0].islower() or line[2:8] == "160000"
+               for line in git("ls-files", "-v", "--stage").splitlines()):
             return None
         return git("rev-parse", "HEAD").strip()
     except (OSError, subprocess.CalledProcessError):
@@ -174,7 +178,7 @@ def checked(command: list, env=None) -> int:
         return 0
     commit, log = saved_path(command)
     if not log:
-        print("heavy: not saved for reuse: that needs the top of a git work tree with nothing changed, untracked or flagged",
+        print("heavy: not saved for reuse: that needs the top of a git work tree with nothing changed, untracked or flagged, and no submodule",
               file=sys.stderr, flush=True)
         return subprocess.call(command, env=env)
     log.parent.mkdir(exist_ok=True)
@@ -411,6 +415,19 @@ def check_selftest(home: Path, env: dict, me: str, job, go, until) -> None:
     go("k")
     assert [p.wait(30) for p in (blocker, *twins)] == [0, 0, 0]
     assert runs() - before == 1, f"two queued identical checks ran {runs() - before} times"
+
+    git("init", "-q", "sub")  # a submodule: its own flags and ignored files can hide a change, so nothing is reused
+    (repo / "sub" / "inner.txt").write_text("a\n")
+    git("-C", "sub", "add", ".")
+    git("-C", "sub", "commit", "-qm", "inner")
+    git("add", "sub")
+    commit()
+    expect(1, "a repository with a submodule")
+    expect(1, "a repository with a submodule, again")
+    git("config", "diff.ignoreSubmodules", "all")
+    git("-C", "sub", "update-index", "--assume-unchanged", "inner.txt")
+    (repo / "sub" / "inner.txt").write_text("b\n")
+    expect(1, "a change hidden inside a submodule")
 
 
 def selftest() -> None:
