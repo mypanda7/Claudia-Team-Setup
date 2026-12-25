@@ -18517,7 +18517,12 @@ def row625_selftest(hub, port, req, proj, tmp):
             assert said.startswith(START_HEAD) and said.rstrip().endswith(START_TAIL), row
             assert [x for x in parts if "===== %s =====" % x not in said] == [] and said.count("\n===== ") == len(parts), row
         os.environ["CLAUDECODE"], os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "1", "local_x"
-        c, d, _ = press({"row": "developer", "prompt": "EVIL", "cmd": "EVIL"})
+        # (row 840) by the real rule: the run's stand-in would take this press, which has no window, for the owner's
+        stand_in, ChatStore._confirmed = ChatStore._confirmed, REAL_CONFIRMED
+        try:
+            c, d, _ = press({"row": "developer", "prompt": "EVIL", "cmd": "EVIL"})
+        finally:
+            ChatStore._confirmed = stand_in
         assert c == 200 and json.loads(d) == {"id": sid[:8]}, (c, d)
         assert marks == [("developer", None)], marks  # (row 840) this browser is not confirmed
         argv, cwd, env = calls[0]
