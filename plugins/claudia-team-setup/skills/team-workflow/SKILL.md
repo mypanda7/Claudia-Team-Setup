@@ -277,7 +277,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    same-hands audit beside it and no second independent auditor run on the same task. The auditor does the
    requirement check (does the output match what the brief assigned) itself, and nothing of an audit goes to the
    outside models (P133, owner, 2026-12-09; `agents/auditor.md` says the same) (PS36).
-    Independent rows waiting for audit get one auditor per row, run in parallel, and the main session checks the combined output once (PS33, the Project Manager's recommendation).
+    Independent rows waiting for audit get one auditor per row or per group of similar cards (below), run in parallel, and the main session checks the combined output once (PS33, the Project Manager's recommendation).
     QA and the auditor check similar finished cards together (same screen, area or files), so one setup serves them; each
     card keeps its own tests and PASS or FAIL. One run takes up to 3 small cards; sign-in, privacy, deletion and database
     cards are checked alone (owner, 2026-12-26, PS94). Each card's verdict goes under `## QA` or `## Audit` of its own record,
