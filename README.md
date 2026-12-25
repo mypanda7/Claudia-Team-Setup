@@ -290,7 +290,8 @@ Every skill says near its top what the project's CLAUDE.md must name for it to w
 environments, commands, where records live). Nothing in a skill weakens the chain: each push,
 merge, tag, deploy, send or delete is proposed and waits for the owner's 1. The one exception: what a session made itself
 (a work copy, a test database, temporary files, a background server) goes without asking when the conditions of
-"Remove what you made" (`team-workflow` skill) hold; everything else waits as before (PS80).
+"Remove what you made" (`team-workflow` skill) hold, as does a downloaded installer that item lets go (PS91); everything
+else waits as before (PS80).
 
 Only `team-workflow` is listed in a session; the others cost nothing until a task needs one. Type
 `/claudia-team-setup:<name>` to run one, and the main session reads `skills/<name>/SKILL.md` when a step

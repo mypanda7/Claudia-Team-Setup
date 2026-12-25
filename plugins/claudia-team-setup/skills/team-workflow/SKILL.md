@@ -119,8 +119,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    for the owner (owner, 2026-12-15, P190). The pick is its
    recommendation, and the 15 minutes are without an answer (P190). Design approvals, pushes, deploys, deletions
    and security still wait for the owner (owner, 2026-12-14, P190). They are never on a timer (P190). "Deletions" here
-   is every deletion but one: for your own leftovers that meet the clean-up conditions ("Rules every agent and sub-agent
-   follows"), "deletion should be automatic and part of clean up." (owner, 2026-12-25, PS80) Nor does anything a rule already makes wait for an explicit yes, such as
+   is every deletion but two, an installer that "Rules every agent and sub-agent follows" lets go (PS91) and your own
+   leftovers that meet the clean-up conditions there: for those leftovers, "deletion should be automatic and part of
+   clean up." (owner, 2026-12-25, PS80) Nor does anything a rule already makes wait for an explicit yes, such as
    permissions, settings, hooks, CLAUDE.md, installs, money or legal points, nor a design proposal's questions
    (their answers are its green light), nor a conflict ("Conflicts go to the owner") (P190). Only a choice with a
    recommendation counts, and in doubt whether it is small, it waits (P190). It is asked without the question
@@ -1447,8 +1448,9 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up
   with no visible window, and nobody closes what someone else opened (P174), except the Project Manager turning off sessions (P230).
 - Remove what you made, in sessions too: "Unused files are deleted as soon as possible." and "deletion should be
-  automatic and part of clean up." (owner, 2026-12-25, PS80) The rest of this item is plain rule text, not their words
-  (PS80):
+  automatic and part of clean up." (owner, 2026-12-25, PS80) Installers too: "we can delete installers since we can just
+  download it again." and "make the installer deletion part of our regular workflow." (owner, 2026-12-25, PS91) The rest
+  of this item is plain rule text, not their words (PS80):
   - Whoever makes a work copy (git worktree), a test database, temporary files or a background server removes it, with
     no question to the owner each time: temporary files, test databases and servers at the end of the piece, a work copy
     once its commits are live or the piece is dropped. The session that had a helper make it does it when the helper
@@ -1459,7 +1461,8 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
     "Secrets" and "settings", here and in the work copy line below, are files that are someone's or that something
     uses. A key or settings file that you copied into your own throwaway check copy goes with that copy; the
     original stays.
-  - Never automatic: unsaved work, or anything whose maker is unknown. List it with a name and a date.
+  - Never automatic: unsaved work, or anything whose maker is unknown (an installer the point below on installers lets
+    go excepted, PS91). List it with a name and a date.
   - A work copy goes only when ALL of these hold: no unsaved changes; its commits are on a branch; not used that day; no
     program uses it; its ignored files (`git status --ignored`) are only things that can be made again (packages, build
     output). Anything else among them (settings, a database, pictures, notes) stops the deletion.
@@ -1471,6 +1474,9 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
     answer: keep the copy and list it. Afterwards the branch is still there and the main checkout's packages are
     unchanged.
   - Temporary files: only by their full path, never by a pattern over a shared folder.
+  - A downloaded installer that is already installed or unpacked and can be downloaded again is deleted, not moved or
+    kept, whoever downloaded it, and the report names what went. Not an installer cache an app needs to repair or remove
+    itself (such as Package Cache). In doubt: keep it (PS91).
   - The record names what was cleaned up and what is left (`CLEAN-UP:` under `## Result`).
 - At most two advisor checks per piece, and fewer plan updates (owner, 2026-12-14, P190).
 - Scope is the request: nothing beyond it.
