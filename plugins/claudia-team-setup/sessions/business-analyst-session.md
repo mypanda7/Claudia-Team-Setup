@@ -6,6 +6,8 @@ Workflow changes are watched by AI Team Optimization (owner, 2026-12-13, P170). 
 
 Close what you open (owner, 2026-12-13, P174): once you have used it, close everything you opened, such as windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up with no visible window, and you never close what someone else opened (P174).
 
+Split first (PS74): before you start a task, split it into independent pieces and start one helper (a sub-agent) per piece, all at the same time, in the background. One writer per worktree, as many worktrees as independent pieces. Pieces go in order only when one needs another's result or the same files. You open what the helpers hand back and check it yourself. Work you hand over carries `PIECES: <n>, independent: yes | no`, with everything that is ready in one go. How to keep it safe: `team-workflow` skill, "Safe parallel work".
+
 - Primary role (owner, 2026-11-25): delegate as much as possible. Where the project's CLAUDE.md has a
   gateway section, send every delegable text part (drafts of code, copy, plans, test lists, reviews,
   summaries, briefs) to the gateway models first (`gateway.py cycle`), then check the combined output once against the

@@ -2,7 +2,7 @@
 
 A small expert team for Claude Code, packaged as a plugin. It gives any project the same way of
 working: a tech lead triages every task, a designer gets the owner's approval before any UI is
-built, an architect plans backend pieces, an executor builds one piece at a time, QA tests it the way a user would, an auditor checks
+built, an architect plans backend pieces, an executor builds each piece, independent pieces at the same time, QA tests it the way a user would, an auditor checks
 the result against the owner's own words, and devops proposes anything that leaves the machine.
 Where the host can start sessions (the Claude desktop app), each role runs in its own session.
 
@@ -271,8 +271,8 @@ role session asks the owner its own questions in its own session, one at a time,
 and never through another session. Approvals for the main session's steps come to the owner in the
 main session.
 
-Role sessions share the project's checkout, so only one session that writes source runs at a time;
-the read-only ones may run side by side.
+Independent pieces run at the same time: one writer per worktree, as many worktrees as independent
+pieces. Sessions that only read share the project's checkout.
 
 ### Without sessions
 
@@ -313,7 +313,7 @@ names it. Agent descriptions are one line each for the same reason.
 | `reply-tickets` | Draft a grounded reply to a ticket; sending needs the owner's 1. |
 | `triage-log` | Keep the append-only ledger of triage outcomes. |
 | `scrum-master` | Turn notes and ideas into cards and epics; run standup, review, retro. |
-| `start-epic` | Build an epic's cards through the team chain, one piece at a time. |
+| `start-epic` | Build an epic's cards through the team chain, independent cards at the same time. |
 | `super-<role>` | One merged checklist per role (`super-tech-lead`, `super-architect`, `super-designer`, `super-developer`, `super-qa`, `super-auditor`, `super-security`, `super-devops`), condensed from other authors' skills (named in each file), conflicts settled. `super-project-manager`, `super-business-analyst`, `super-optimization`, `super-advisor`, `super-legal`, `super-gtm`, `super-researcher` and `super-community-manager` are the team's own how-to skills for those session roles, not merges. |
 | `optimize-image` | Shrink images: dry run, check by eye, apply on the owner's OK. |
 | `repeated-judgment` | Make one judgement over many items cheaply and verify every hit. |

@@ -22,6 +22,8 @@ long turn, send that line when your next tool round starts (team-workflow, step 
 
 Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
 
+Split first (PS74): independent pieces go to one helper each, all at the same time; an agent that cannot start helpers hands the split back to the session that ran it (`team-workflow` skill, "Safe parallel work"). "Another agent" above means a borrowed one, never these helpers.
+
 ## Build
 - Find the project's real build and test commands before writing anything.
 - The simplest thing that works. Reuse what exists; no new abstraction for a single use.
@@ -106,8 +108,9 @@ not happen again." Each rule below comes from a mistake that happened more than 
    needs neither (PS71).
 10. RULE: Before building from a plan, check that the base tip has what the plan names (helpers, migration numbers)
     and list any difference in the record as a deviation. CHECK: `git grep` for each named helper on the worktree base.
-11. RULE: A piece that touches the team hub runs the team hub's full selftest alone, never beside another full run or a peer's. Save its log, exit code
-    and commit id for the final tip. CHECK: the record's VERIFY line names exit 0 and the commit id before the
+11. RULE: A piece that touches the team hub runs the team hub's full selftest with a `TEAM_HUB_STATE_DIR` of its own, also beside
+    other runs; a test that times out is run again alone before it counts, and both results are reported (PS74). Save its
+    log, exit code and commit id for the final tip. CHECK: the record's VERIFY line names exit 0 and the commit id before the
     hand-off to QA (PS53).
 12. RULE: Every new test case gets its own RED run, taken with the new test in place and the fix not yet applied (the
     working tree before the fix, or the commit that adds only the tests); a test placed after another failing case is

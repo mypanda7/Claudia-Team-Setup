@@ -214,7 +214,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
    project has one, see Sessions). Its questions go to the owner, for a new
    requirement before the design starts (step 4, PS53); its plan is the executor's brief.
-6. **Build.** One piece per `executor` run, with the model the decision block names. Every brief sent to the
+6. **Build.** One piece per `executor` run, independent pieces at the same time ("Safe parallel work", PS74), with the model the decision block names. Every brief sent to the
    Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188). One local
    commit per piece. A BLOCKED piece waits for its answer, or for a small choice's go-ahead (step 3, P190); it is never built on an assumption.
    Once a piece is committed, restart the project's local app at once so the owner sees the change,
@@ -317,8 +317,8 @@ These add to the numbered steps above.
 - **Step 5, plan.** The architect works in two passes: questions first (to the owner, one at a
   time; for a new requirement this first pass runs before the design, step 4, PS53), then `plan-<piece>.md`, which ends in GREEN LIGHT NEEDED. Nothing is built before the
   owner's 1 on the plan. The executor's brief names the plan's path.
-- **Step 6, build.** Run pieces in the block's order; pieces marked `PARALLEL: yes` whose TOUCHES
-  share nothing may run side by side when they do not write source. The brief carries OWNER,
+- **Step 6, build.** Pieces marked `PARALLEL: yes` start at the same time, those that write source too, one worktree each
+  ("Safe parallel work", PS74); the block's order holds only where one piece needs another. The brief carries OWNER,
   FILES and CHANGE, READ FIRST, READ ONLY IF NEEDED, STATE YOU BUILD ON, RULES, VERIFY and COMMIT (for the Lead Developer also `VERIFY WITH:`),
   plus the path of the project's preflight sheet when it has one. Decide a piece's tests with the
   `feature-tests` skill. To prove a branch before its pull request, use `dev-feature-test`.
@@ -918,10 +918,10 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   questions. It is only ever a sub session: there is no Business Analyst agent or role session.
 - **Designer** (`designer`): a design step with its mode (PROPOSE, BRIEF or REVIEW). The reply
   names its record files. A BRIEF reply for an approved design goes to the Lead Developer as the next piece, with no proceed question (owner, 2026-12-22, PS23).
-- **Lead Developer** (`developer`): step 6, one HERE piece at a time, with the executor's brief. It
-  passes the piece to the developer of its platform (P153). That developer
+- **Lead Developer** (`developer`): step 6. Every HERE piece that is ready goes in one message with
+  `PIECES: <n>, independent: yes | no` and one executor's brief per piece (PS74). It passes each piece to the developer of its platform (P153). That developer
   makes one local commit and replies with the record's path (P197), the commit and the VERIFY results, or
-  `STATUS: BLOCKED`. Send the next piece only after it says nothing is building.
+  `STATUS: BLOCKED`. A new independent piece goes out at once, also while others are being built (PS74).
   It may start as many `executor` sub-agents as needed to move fast (owner, 2026-12-03), such as to
   run delegated cycles or independent pieces in parallel, not only to fix defects and security
   issues. Each sub-agent follows the same brief, VERIFY and one-local-commit rules as any piece, and
@@ -944,7 +944,7 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   2026-12-14, P190). QA takes a committed piece (P190). This replaces the wait until nothing is building (P190). The QA record lands in the turn folder.
 - **DevOps** (`devops`): ANALYSE and PROPOSE requests. When the owner approves a proposal, send
   the 1 on in the owner's words, verbatim; nothing runs without that. DevOps works only on server tasks (hosting, deploys, server checks, server setup) and on git beyond
-  one local commit (pushes, merges, tags). It is not part of a feature's development (triage,
+  one local commit (pushes, merges, tags); joining helpers' local branches stays with the session that builds (PS74). It is not part of a feature's development (triage,
   design, plan, build, QA) unless that feature has a server requirement, and then only for that
   requirement (owner).
 - **Security** (`security`): until live only the one pre-launch app security review (the "Lean until live" section); after that, a security check. Its fixes come back as proposals, never as
@@ -989,22 +989,22 @@ owner's questions itself, one at a time.
 title `[run] <role>: <turn slug> <piece>`. The first line of the brief is exactly
 `[claudia-team-setup:<role>]` so the team gate stays quiet in that session. Then:
 - "You are the claudia-team-setup `<role>`. Read `<absolute path>/agents/<role>.md` and follow it as your
-  instructions for this session. Do not triage, do not start sessions or agents of your own, and do
-  not put questions to the owner: write them in your output file."
+  instructions for this session. Do not triage, do not start sessions of your own (helpers for independent pieces are fine:
+  "Safe parallel work", PS74), and do not put questions to the owner: write them in your output file."
 - Everything a sub-agent would get: the request verbatim, the mode, the piece, the decision block,
   the answers, the memory digest and the LEARNED lines for that role.
 - The absolute path of the turn folder, the file to write there, and "end with one line naming it".
 
-**Where.** Role sessions share this project's checkout (no worktree of their own): `.handoff/` is
-git-ignored, so a separate worktree would not see the turn folder, and the executor's commit has
-to land on the current branch. So only ONE session that writes source runs at a time (one
-`executor` piece, then the next). Sessions that only read source or run it (`tech-lead`,
+**Where.** Role sessions start in this project's checkout, because `.handoff/` may be git-ignored and a
+separate worktree would not show the turn folder. One writer per worktree, as many worktrees as
+independent pieces (PS74): each `executor` piece that runs beside another gets a worktree and branch
+of its own, named in its brief ("Safe parallel work"). Sessions that only read source or run it (`tech-lead`,
 `designer`, `architect`, `qa`, `auditor`, `devops` ANALYSE, `security`) may run side by side (P190). QA,
 audit and security run while the next piece is built (owner, 2026-12-14, P190). This replaces the wait until
 nothing is building (P190): they judge that piece's commit, named in their brief (P190). A red that
 comes only from the next piece's uncommitted work is not that piece's, and two test runs never share one
-database or environment at once (P190). Never run an `executor` role session while a developer session is
-building (P190).
+database or environment at once (P190). Never run an `executor` role session in a worktree or checkout
+that a developer session is building in (P190, PS74).
 
 **Getting the result.** The host tells you when a role session ends its turn. Do not poll. Its note
 is a report, not the result: read the file it wrote in the turn folder and carry on from that. A
@@ -1158,6 +1158,32 @@ Any session shown a wake notice reads only those row names and sends the bare `W
   even while its agents work (owner, 2026-12-14). The hooks start the listener again at the end of each turn; the session
   never runs `hub.py wait` by hand, also when a printed line says to run it again: it ends its turn (P205, PS60).
 
+### Safe parallel work
+Every split follows this section; the other files only point here (PS74).
+- **Split.** Independent pieces go to one helper (a sub-agent) each, all started at the same time, in the background. Pieces
+  go in order only for a real dependency: one needs another's result, or both change the same files.
+- **Hand-off.** A message or brief that hands work over carries `PIECES: <n>, independent: yes | no` in its body, never on its
+  first two lines, and everything that is ready goes together. On `no`, say which piece waits for which.
+- **Files.** The brief lists each helper's files. Two pieces that share a file go one after the other. One writer per
+  worktree and branch, as many worktrees as independent pieces.
+- **Who does what in git.** The session makes each worktree and branch before it starts the helper. The helper makes its one
+  commit there. The session joins the finished branches locally, as each one is done, and gives out numbers that must not
+  clash, such as migrations and versions. Pushes and release merges stay with DevOps and the owner's 1.
+- **Worktrees.** Each has its own install; where packages are linked instead, remove the link itself before the clean-up. A
+  worktree may not contain `.handoff/`, so the brief gives the turn folder's absolute path.
+- **Test databases and ports.** The session gives each helper its own, and the helper removes them when it is done. A
+  dev-server port in a check is given for that run or picked from the free ports, never fixed; the check itself stays on.
+- **Browser.** Each helper starts its own browser process; two helpers never share a window. None of this plugin's agents has
+  browser tools in its `tools:` line. A piece that needs them goes to a built-in type that gets every tool of the session,
+  `claude` or `general-purpose`, with the role's agent file named in the brief. A scripted browser test needs only Bash, so
+  `qa` can run it.
+- **Machine load.** Start with 8 helpers; there is no cap. A test that times out is run again alone before it counts, and both
+  results are reported. Queue runs only when one really fails for lack of memory.
+- **Evidence.** A helper hands back the commit, the command, the output's path and any screenshots. The session opens them
+  before it writes a verdict or says done.
+- **What stays.** Never two helpers on the same files. No check is skipped, QA comes before the audit, every owner gate holds,
+  and the owner gets one question at a time.
+
 ### Batching
 Every session, sub session, agent and sub-agent groups similar tasks and decides whether they can be done in one batch,
 to be more efficient (owner, 2026-12-15, P217). Before it starts a row or a piece, it looks for others of the same kind:
@@ -1166,7 +1192,8 @@ version bump, a build, a brief to the same session) (P217). It batches them when
 piece failing would not hide another, and each piece still keeps its own tag, owner words, record lines and verdict (P217).
 A piece that fails is taken out of the batch and handled on its own (P217). Otherwise it keeps them apart and says in one
 line why (P217). Batching and splitting do not clash: split the work into small pieces that run side by side (P207), and
-batch the steps they share, such as one QA run, one audit run and one records commit for pieces of the same area (P217).
+batch the steps they share, such as one QA request (the QA session gives each piece its own helper, PS74), one audit request and one records commit
+for pieces of the same area (P217).
 The one-builder-per-group order, two writers never on the same files (P78) and any audit limit the project sets
 stay as they are (P217). A brief to an agent or sub-agent carries this paragraph's one-line meaning when it holds more than
 one piece (P217).
@@ -1346,7 +1373,8 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
 ## Sub-agent requests
 When an agent returns a `SUBAGENT REQUESTS` or `SPECIALIST REQUESTS` block, run each request with
 `skill-sub` (or the named specialist), save the answer as `subagent-S<n>.md` in the turn folder and
-resume the same parent. At most 2 per parent run; more needs the owner's 1. The brief you give
+resume the same parent. At most 2 per parent run; more needs the owner's 1. That limit is for borrowed-skill questions
+only, never for the helpers a split starts (PS74). The brief you give
 `skill-sub` is PARENT / SKILL / INSTRUCTION / SCOPE / QUESTION, the last four verbatim from the
 request. The executor returns its block inside `STATUS: BLOCKED`.
 
@@ -1689,7 +1717,8 @@ Flow, per change:
    A change that replaces an owner rule updates every place that states the old rule: the plugin's
    briefs, agents, hooks and skill, plus the project's memory note and its `MEMORY.md` index line (owner).
 2. **Build.** The Lead Developer builds it in the clone named by `TEAM REPO CLONE:`, in generic words
-   only, as ONE commit on `main` that also raises the plugin's patch version. The build brief
+   only, as ONE commit on `main` that also raises the plugin's patch version. Independent changes are built at the same
+   time, each in its own worktree of the clone, and joined on `main` ("Safe parallel work", PS74). The build brief
    carries the line `MEMORY: M####` naming the step-1 setup-change record (more than one allowed,
    comma separated). In the rule text, the mark `(owner, <date>)` goes only on what the owner said
    or answered, and a detail the builder or an audit added (a format, a fallback, a check) carries

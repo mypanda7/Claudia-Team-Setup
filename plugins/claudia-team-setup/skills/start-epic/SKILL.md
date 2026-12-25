@@ -1,6 +1,6 @@
 ---
 name: start-epic
-description: Build an epic's cards into pull requests, one card at a time, through the team chain, judging each card against its recorded acceptance criteria with a checkpoint after each. Use when the owner says to start, continue or plan an epic, or names a card to build from the board.
+description: Build an epic's cards into pull requests, independent cards at the same time, through the team chain, judging each card against its recorded acceptance criteria with a checkpoint after each. Use when the owner says to start, continue or plan an epic, or names a card to build from the board.
 disable-model-invocation: true
 ---
 
@@ -29,8 +29,8 @@ verdicts in `<turn folder>/verdicts.md`, and say that nothing is recorded on a b
 - **The board is the source.** Build from what the epic's record says. Chat, memory and
   hand-written prompts are not sources. If the owner tells you something the record lacks, record
   it first (Rulings, below), then build.
-- **One card in progress at a time, one checkpoint per card.** One `executor` piece writes source
-  at a time, as `team-workflow` requires.
+- **One checkpoint per card, independent cards at the same time.** One writer per worktree, as many worktrees as
+  independent cards; a card that needs another's result waits for it (`team-workflow` skill, "Safe parallel work", PS74).
 - **Never push the release branch. Never route around a gate.** Design approval and "build ahead
   of design" are the owner's switches. Every push, merge and board write on a live system needs
   the owner's 1, through `devops` PROPOSE.

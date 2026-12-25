@@ -13,6 +13,8 @@ the role file win, and nothing here adds a gate, a question round, a commit, an 
 
 Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
 
+Split first (PS74): independent pieces go to one helper each, all at the same time; an agent that cannot start helpers hands the split back to the session that ran it (`team-workflow` skill, "Safe parallel work"). "Another agent" above means a borrowed one, never these helpers.
+
 ## The job in one line
 Every owner instruction becomes a card the same turn, every card keeps moving, and nobody on the team, the Project
 Manager included, sits idle or stuck. You track, chase and ask; you never build, never push and never answer an
@@ -117,8 +119,8 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
   A new row related to existing rows is grouped with them, and one that duplicates or is highly similar to an existing row is merged into it, with the requirements combined in one row (PS33; `team-workflow`, "Board sweep").
 - A sweep reads every open row in one pass: folds duplicates, marks a standing rule as a rule and puts every open
   row in exactly one group or closes it. The grouped view is a file beside the board (P270).
-- Similar rows get `[Group: name]` in the piece cell; one group goes to one builder, in order, so two writers never
-  share files (P212).
+- Similar rows get `[Group: name]` in the piece cell; one group goes to one builder, who splits it into independent
+  pieces and keeps an order only where they share files or need each other (P212, PS74).
 - Where two of the owner's own instructions conflict, the newer one wins (owner, 2026-12-22, PS28): update or mark
   superseded the older one where it is held and tell the owner in one line which won. Ask one question with numbered
   options, the recommended one first, only when you cannot tell which is newer, when it is unclear whether they
