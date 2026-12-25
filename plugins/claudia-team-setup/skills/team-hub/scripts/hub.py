@@ -257,6 +257,8 @@ RUNS = {
 CHECK_MAX = REPLY_GRACE - 2  # seconds one check may take: the reply hook's limit less its start and its two calls (P202)
 # what the reply hook sends in place of an answer whose check ran out of time: fixed, with nothing of the answer in it (P206)
 REPLY_NOTE = "Reply too long, see the session chat."
+# (PS73) the line hooks/split-ask.py asks for at a held turn end, matched against a whole message
+ALONE_LINE = re.compile(r"[ \t*_`>-]*ALONE:.*")
 _SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded (P202)
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
 POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
@@ -5982,7 +5984,9 @@ def reply_hook(data, host, project, state_dir):
     (exit code, stderr text) for a run by hand; the Stop hook says neither."""
     host = hook_host(data.get("session_id"), host, project, state_dir)
     sid, text = hook_session(data, host, project), data.get("last_assistant_message")
-    st = sid and isinstance(text, str) and _read_state(client_state(state_dir, project))
+    # (PS73) a held turn's closing `ALONE:` line is no answer: it is not sent, and what is owed stays owed
+    alone = data.get("stop_hook_active") is True and isinstance(text, str) and ALONE_LINE.fullmatch(text.strip())
+    st = sid and isinstance(text, str) and not alone and _read_state(client_state(state_dir, project))
     if not st or secret_shapes() is None:  # no shapes: nothing is sent (P202)
         return REPLY_NONE
 
