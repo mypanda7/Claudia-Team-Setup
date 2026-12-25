@@ -1307,7 +1307,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   session reruns you one rung up (`team-workflow` skill, "Failure, retry, higher model", P151).
 - Delegation loop (in a project whose CLAUDE.md has a gateway section): split the task into pieces ->
   `cycle --job <job> --brief <one file per piece>` -> your one check of the combined output ->
-  `review pass|fail` (P96). The anonymizer and the activator never delegate;
+  `review pass|wrong|partly|unusable|unused` (P96). The anonymizer and the activator never delegate;
   the messenger follows the gateway section in its own file.
 - Before a question goes out, search what is already answered ("Answered-check"); ask only what is not (P273).
 - Before you wait on something (a command, a file, another process), check that it is really coming; if it is not,
@@ -1413,7 +1413,7 @@ never appears in the project, a brief, a record or a reply), and these commands:
   the delegation command: each piece runs executor and judges, all at once, into one combined file (P96).
 - `gateway.py ... launch --brief <file> --out <file> [--job <type>] [--terms <file>] [--model <name>]`:
   masks, sends, restores, and prints a task id; the ledger row keeps the job type.
-- `gateway.py ... review <id> pass|fail [--note <text>]`, `scores [--job <type>] [--last n]` and
+- `gateway.py ... review <id> pass|wrong|partly|unusable|unused [--note <text>]`, `scores [--job <type>] [--last n]` and
   `pick --job <type>`: record your verdict on an answer, show pass rate and median tokens per job
   and model (with `--last n`, over each job and model's last n reviews only), and print the model
   to use for a job (see "Delegation first"). They send nothing.
@@ -1474,7 +1474,13 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     aside), retries on another good one and then on the router (the auto route asked for, else `auto`) (P119),
     writes the brief and answers under `.handoff/gateway/` and prints where the answer, or the combined file, is.
   - The caller checks the combined output once against the requirement and records `gateway.py review <id>
-    pass|fail --note ...`, so the scores keep improving.
+    pass|wrong|partly|unusable|unused --note ...`, so the scores keep improving.
+  - An outside model's review, code review or audit answer is a second opinion only: it passes, fails and replaces
+    no review, QA or audit of the team's own. Every check by an outside model, a judge's APPROVED included, gets a
+    last look from Claude before anything rests on it. The verdict says what was found: `pass`; `wrong` (it says
+    something false or does the wrong thing); `partly` (partly right, needs fixing); `unusable` (nothing in it can
+    be used); `unused` (nobody judged or used it, so it counts for no model, neither way). `wrong`, `partly` and
+    `unusable` count as a fail. None of this changes what is sent to outside models (card 823).
   - A brief the judges check carries the owner's recorded answer, the record pattern and the whole changed
     file (owner, 2026-12-09, P135). The answer goes in word for word, the pattern is the one a record line
     must match, and the file goes in whole, not the diff alone (P135).
@@ -1568,7 +1574,7 @@ answers are never sent. Without that section nothing here changes.
   and fix or redo yourself what fails. You stay responsible for the result.
 - The loop, per task: split it, `gateway.py ... cycle --job <type> --brief <files>` (without `--model` it
   takes what `pick --job <type>` prints), then your check of the combined output, then ALWAYS
-  `review <id> pass|fail [--note <why>]`, also on a fail and before you redo it. Job types:
+  `review <id> pass|wrong|partly|unusable|unused [--note <why>]`, also on a fail and before you redo it. Job types:
   `code-draft`, `copy`, `plan`, `test-list`, `review`, `summary`, `brief`, `general`; free text
   only when none fits. `pick` takes a model with a good record: 2 or more passes and a rate
   (passed+1)/(reviewed+2) of 0.5 or more, on that job first, then over all jobs, never one with a poor record

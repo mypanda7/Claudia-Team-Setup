@@ -2,7 +2,7 @@
 
   gateway.py health
   gateway.py launch --brief <file> --out <file> [--job <type>] [--terms <file>] [--model <name>] [--max-brief-kb n]
-  gateway.py review <id> pass|fail [--note <text>]   (sends nothing; appends a review row)
+  gateway.py review <id> pass|wrong|partly|unusable|unused [--note <text>]   (sends nothing; appends a review row)
   gateway.py scores [--job <type>] [--last n]        (sends nothing; per job and model)
   gateway.py pick --job <type>                       (sends nothing; prints one model name)
   gateway.py list [--last n]
@@ -43,6 +43,9 @@ The --model value is checked like the brief (private words, emails, secret shape
 masked.
 Ledger: <project>/.handoff/gateway/ledger.jsonl. Python 3.9+, standard library only. Launch rows
 carry a `job` type; review rows ({"kind": "review", id, verdict, note, time}) are only ever appended.
+verdict is pass, fail or unused. `review <id> wrong|partly|unusable` stores a fail with that word as `why`, so the
+three stay apart; `unused` (nobody judged or used the answer) counts for no model, neither way; `fail` alone is
+still taken, with no `why` (card 823).
 A judge's approval in a cycle adds {"kind": "judged", id: the judge's launch, of: the answer}; `review` of that
 answer then gives each such judge the same verdict (P99).
 A judge call is asked of the named model only: no retry on `auto` and no rate-limit wait; a timeout still gets its
@@ -103,6 +106,8 @@ SECRET_SHAPES = (
                                       r"gho_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[bp]-[A-Za-z0-9-]{8,}|"
                                       r"AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{12,})")),
 )
+WHY = ("wrong", "partly", "unusable")  # the kinds of fail, stored beside verdict "fail" (card 823)
+REVIEW_FORM = "|".join(("pass", *WHY, "unused"))
 MIN_REVIEWS = 3   # a model with fewer reviewed launches for a job is one pick explores (P77)
 EXPLORE_EVERY = 5  # one pick in this many explores an under-reviewed model
 JUDGE_FAIL_HOURS = 24  # a failed judge call counts against its model this long (P106)
@@ -185,25 +190,32 @@ def score_table(rows: list, last: int = 0) -> dict:
     """{(job, model): {"launches", "reviewed", "passed", "tokens": [tokens of passed answers]}}.
 
     Counts answered launches by the model that actually answered; the latest review of an id wins.
-    last > 0: reviewed/passed/tokens cover only the last `last` reviewed launches of each key."""
-    verdicts = {r.get("id"): r.get("verdict") for r in rows if r.get("kind") == "review"}
+    last > 0: reviewed/passed/tokens cover only the last `last` reviewed launches of each key. A key also gets
+    "wrong", "partly", "unusable" (same window) and "unused" (all time) counts, each only when above 0."""
+    reviews = {r.get("id"): r for r in rows if r.get("kind") == "review"}
     table, seen = {}, {}
     for r in rows:
         if r.get("kind") == "review" or r.get("status") != "done":
             continue
         key = (job_type(r.get("job")), r.get("model_answered") or r.get("model_asked") or "auto")
-        table.setdefault(key, {"launches": 0, "reviewed": 0, "passed": 0, "tokens": []})["launches"] += 1
-        v = verdicts.get(r.get("id"))
+        s = table.setdefault(key, {"launches": 0, "reviewed": 0, "passed": 0, "tokens": []})
+        s["launches"] += 1
+        review = reviews.get(r.get("id"), {})
+        v = review.get("verdict")
         if v in ("pass", "fail"):
-            seen.setdefault(key, []).append((v, r.get("tokens")))
-    for key, reviews in seen.items():
+            seen.setdefault(key, []).append((v, r.get("tokens"), review.get("why")))
+        elif v == "unused":
+            s["unused"] = s.get("unused", 0) + 1
+    for key, marks in seen.items():
         s = table[key]
-        for v, tokens in reviews[-last:] if last > 0 else reviews:
+        for v, tokens, why in marks[-last:] if last > 0 else marks:
             s["reviewed"] += 1
             if v == "pass":
                 s["passed"] += 1
                 if isinstance(tokens, (int, float)):
                     s["tokens"].append(tokens)
+            elif why in WHY:
+                s[why] = s.get(why, 0) + 1
     return table
 
 
@@ -686,7 +698,7 @@ def launch_reasoned(a) -> int:
         if rc or not bare_verdict(out.read_text(encoding="utf-8")):
             break
         rc, first = 1, a.row["id"]
-        append_review(Path(a.project), first, "fail", "a verdict with no reason")
+        append_review(Path(a.project), first, "fail", "a verdict with no reason", "unusable")
         say("failed: a verdict with no reason")
         out.replace(out.with_name(first + ".no-reason.txt"))
         nudged = out.with_name(first + ".reason.brief.txt")
@@ -758,7 +770,7 @@ def cmd_ask(a) -> int:
             a.row = la.row
             say("--- answer (" + str(out.relative_to(project)).replace("\\", "/") + ") ---")
             say(out.read_text(encoding="utf-8"))
-            say("--- review it: gateway.py review <id> pass|fail --note ...")
+            say(f"--- review it: gateway.py review <id> {REVIEW_FORM} --note ...")
             return 0
         # A guard refusal of the picked model id (some ids look secret-shaped) goes on to the next try.
         if brief_refused(rc, la.row):
@@ -783,7 +795,7 @@ def cmd_ask(a) -> int:
             a.row = la.row
             say("--- answer (" + str(out.relative_to(project)).replace("\\", "/") + ") ---")
             say(out.read_text(encoding="utf-8"))
-            say("--- review it: gateway.py review <id> pass|fail --note ...")
+            say(f"--- review it: gateway.py review <id> {REVIEW_FORM} --note ...")
             return 0
     # The records check wants the ledger ids and the real try count on this line (owner).
     k = len(ran)
@@ -792,9 +804,9 @@ def cmd_ask(a) -> int:
     return 1
 
 
-def append_review(project: Path, task_id: str, verdict: str, note: str) -> None:
+def append_review(project: Path, task_id: str, verdict: str, note: str, why: str = "") -> None:
     append_ledger(project, {"kind": "review", "id": task_id, "verdict": verdict, "note": " ".join(note.split())[:200],
-                            "time": time.strftime("%Y-%m-%d %H:%M:%S")})
+                            **({"why": why} if why else {}), "time": time.strftime("%Y-%m-%d %H:%M:%S")})
 
 
 def _ask_quiet(a, text: str, job: str, model, name: str, no_auto: bool = False):
@@ -990,7 +1002,8 @@ def cmd_cycle(a) -> int:
         at = [k for k, x in enumerate(lines) if x.strip(" *#`_").upper().startswith(("APPROVED", "FIXES"))]
         # no verdict, or nothing but verdict words (P145): a failed review for this judge only, then it is asked again
         if not at or bare_verdict("\n".join(lines)):
-            append_review(project, row.get("id", ""), "fail", "cycle judge: no APPROVED or FIXES line with a reason")
+            append_review(project, row.get("id", ""), "fail", "cycle judge: no APPROVED or FIXES line with a reason",
+                          "unusable")
             return 0, None
         if lines[at[-1]].strip(" *#`_").upper().startswith("APPROVED"):
             # P99: cmd_review scores this approval once the final check of the answer is recorded
@@ -1056,7 +1069,7 @@ def cmd_cycle(a) -> int:
     if rc == 0:
         a.result = (st["out"], st["id"])
         say(f"approved after {st['i']} cycle(s): {st['out']} (doer {st['id']}); verify it, then: "
-              f"gateway.py review {st['id']} pass|fail")
+              f"gateway.py review {st['id']} {REVIEW_FORM}")
     elif rc == 3:
         say(f"not approved after {total} cycle(s); last answer {st['out']} (doer {st['id']}); "
             f"if {total} is not enough, run it again with --max-cycles {total * 2} (P131)")
@@ -1094,7 +1107,7 @@ def cmd_pieces(a) -> int:
     out.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
     ids = [r[1] for r in results if r]
     say(f"{len(ids)} of {len(a.brief)} pieces approved; combined: {out}")
-    say(f"one final check: read the combined file, then gateway.py review <id> pass|fail for: {', '.join(ids) or 'none'}")
+    say(f"one final check: read the combined file, then gateway.py review <id> {REVIEW_FORM} for: {', '.join(ids) or 'none'}")
     return 0 if len(ids) == len(a.brief) else 1
 
 
@@ -1186,14 +1199,18 @@ def cmd_review(a) -> int:
     if not any(r.get("id") == a.id and not r.get("kind") and r.get("status") == "done" for r in rows):
         print(f"refused: no answered launch {a.id}")
         return 2
-    append_ledger(project, {"kind": "review", "id": a.id, "verdict": a.verdict, "note": note,
-                            "time": time.strftime("%Y-%m-%d %H:%M:%S")})
+    verdict, why = ("fail", a.verdict) if a.verdict in WHY else (a.verdict, "")
+    append_review(project, a.id, verdict, note, why)
     # P99: judges are scored on judging: every judge that approved this answer gets the final check's verdict
     judges = {r.get("id") for r in rows if r.get("kind") == "judged" and r.get("of") == a.id and r.get("id")}
     for jid in sorted(judges):
-        append_review(project, jid, a.verdict, f"judge of {a.id}: approved an answer the final check "
-                      + ("passed" if a.verdict == "pass" else "failed"))
-    print(f"{a.id} {a.verdict}" + (f"; {len(judges)} judge(s) scored" if judges else ""))
+        # an approval of an answer with any kind of fail was wrong; an unused answer counts for no judge either
+        append_review(project, jid, verdict, f"judge of {a.id}: approved an answer the final check "
+                      + {"pass": "passed", "fail": "failed", "unused": "left unused"}[verdict],
+                      "wrong" if why else "")
+    print(f"{a.id} {a.verdict}" + (f"; {len(judges)} judge(s) scored" if judges and verdict != "unused" else ""))
+    if a.verdict == "fail":
+        print("note: say which next time: wrong, partly or unusable (unused if nobody judged or used it)")
     return 0
 
 
@@ -1201,12 +1218,14 @@ def cmd_scores(a) -> int:
     rows = sorted(score_table(read_ledger(Path(a.project)), a.last).items())
     if a.job:
         rows = [r for r in rows if r[0][0] == job_type(a.job)]
-    print(f"{'job':<14} {'model':<32} {'launches':>8} {'reviewed':>8} {'pass':>5} {'med.tok':>8}")
+    print(f"{'job':<14} {'model':<32} {'launches':>8} {'reviewed':>8} {'pass':>5} {'med.tok':>8} "
+          f"{'wrong':>5} {'partly':>6} {'unusable':>8} {'unused':>6}")
     for (job, model), s in rows:
         rate = f"{100 * s['passed'] / s['reviewed']:.0f}%" if s["reviewed"] else "-"
         med = median(s["tokens"])
         med_text = "-" if med is None else f"{med:g}"
-        print(f"{job:<14} {model:<32} {s['launches']:>8} {s['reviewed']:>8} {rate:>5} {med_text:>8}")
+        print(f"{job:<14} {model:<32} {s['launches']:>8} {s['reviewed']:>8} {rate:>5} {med_text:>8} "
+              f"{s.get('wrong', 0):>5} {s.get('partly', 0):>6} {s.get('unusable', 0):>8} {s.get('unused', 0):>6}")
     return 0
 
 
@@ -1302,7 +1321,7 @@ def main(argv=None) -> int:
     cy.add_argument("--keep-maps-days", type=float, default=7)
     rv = sub.add_parser("review")
     rv.add_argument("id")
-    rv.add_argument("verdict", choices=("pass", "fail"))
+    rv.add_argument("verdict", choices=("pass", *WHY, "unused", "fail"), metavar=REVIEW_FORM)
     rv.add_argument("--note", default="")
     sc = sub.add_parser("scores")
     sc.add_argument("--job", default="")
@@ -1440,6 +1459,51 @@ def _stub(behaviour: dict):
     server = ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, server.server_address[1], counter
+
+
+def selftest_words() -> None:
+    """(card 823) wrong, partly and unusable stay apart from unused, and the rule text names the words; no network."""
+    buf = io.StringIO()
+    with tempfile.TemporaryDirectory() as tmp:
+        project = Path(tmp)
+
+        def gw(*args) -> int:
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                try:
+                    return run(list(args) + ["--project", tmp])
+                except SystemExit as e:  # argparse turns a word it does not know away
+                    return e.code
+
+        # word -> (stored verdict, stored why, the why of the judge that approved the answer)
+        words = {"pass": ("pass", None, None), "wrong": ("fail", "wrong", "wrong"),
+                 "partly": ("fail", "partly", "wrong"), "unusable": ("fail", "unusable", "wrong"),
+                 "unused": ("unused", None, None), "fail": ("fail", None, None)}
+        for w in words:
+            append_ledger(project, {"id": w, "status": "done", "job": "review", "model_asked": "m", "tokens": 1})
+            append_ledger(project, {"kind": "judged", "id": "j-" + w, "of": w})
+            code = gw("review", w, w)
+            assert code == 0, f"(card 823) review {w} was refused"
+        last = {r["id"]: r for r in read_ledger(project) if r.get("kind") == "review"}
+        for w, (verdict, why, judge_why) in words.items():
+            assert (last[w]["verdict"], last[w].get("why")) == (verdict, why), last[w]
+            assert (last["j-" + w]["verdict"], last["j-" + w].get("why")) == (verdict, judge_why), last["j-" + w]
+        s = score_table(read_ledger(project))[("review", "m")]
+        counts = ("launches", "reviewed", "passed", "wrong", "partly", "unusable", "unused")
+        assert [s.get(k, 0) for k in counts] == [6, 5, 1, 1, 1, 1, 1], s  # unused counts neither way
+        assert gw("scores") == 0 and buf.getvalue().split()[-4:] == ["1", "1", "1", "1"], buf.getvalue()
+        assert gw("review", "wrong", "unused") == 0  # the latest word wins, so it leaves the fails
+        s = score_table(read_ledger(project))[("review", "m")]
+        assert (s["reviewed"], s.get("wrong", 0), s["unused"]) == (4, 0, 2), s
+
+    # the rule text asks for the words; the two lines left in the old form sit in owner-marked bullets
+    plugin = Path(__file__).resolve().parents[3]
+    kept = ("`, gives every judge", "` for each id it")
+    old = [f"{f.name}: {line.strip()}" for f in plugin.rglob("*.md")
+           for line in f.read_text(encoding="utf-8").splitlines()
+           if re.search(r"review (<id> )?pass\|fail", line) and not any(k in line for k in kept)]
+    assert not old, ("(card 823) the old command form is left", old)
+    rules = " ".join((plugin / "skills" / "team-workflow" / "SKILL.md").read_text(encoding="utf-8").split())
+    assert "a second opinion only" in rules and "last look from Claude" in rules, "(card 823) the rule is missing"
 
 
 def selftest() -> int:
@@ -2105,6 +2169,7 @@ def selftest() -> int:
         assert dummy not in out, "the key leaked into output, the ledger or a file"
         assert "Traceback" not in out
     del os.environ[env]
+    selftest_words()
     print("selftest ok")
     return 0
 
