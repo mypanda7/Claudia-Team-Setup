@@ -402,8 +402,18 @@ def selftest() -> None:
                   "Never deleted: unsaved or uncommitted work, commits that are on no branch, version control data, "
                   "committed records, secrets, settings, a database or folder you did not make.",
                   "the link only, never what it points to", "`git worktree remove` without `--force`",
-                  "never by a pattern over a shared folder"):
+                  "never by a pattern over a shared folder",
+                  "deletion should be automatic and part of clean up.",
+                  "A work copy goes only when ALL of these hold: no unsaved changes; its commits are on a branch; not used "
+                  "that day; no program uses it; its ignored files (`git status --ignored`) are only things that can be "
+                  "made again",
+                  "Never automatic: unsaved work, or anything whose maker is unknown"):
         assert shared.count(words) == 1, "the shared list does not have the clean-up rule once: " + words
+    for path, words in ((("skills", "team-workflow", "SKILL.md"), "Clean-up is a step of closing a piece"),
+                        (("skills", "super-project-manager", "SKILL.md"), "goes without asking: its maker"),
+                        (("agents", "executor.md"), "\nCLEAN-UP: <")):
+        with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
+            assert handle.read().count(words) == 1, path[-1] + " does not have the clean-up step once: " + words
     print("notes selftest ok")
 
 

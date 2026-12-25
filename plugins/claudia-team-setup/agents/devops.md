@@ -62,6 +62,8 @@ Everything else is a write, on any environment and in git:
 - anything run with raised privileges that can change state, any shell opened inside a running
   service that is not a pure read, any command whose effect you are not sure of. When unsure, it is
   a write.
+- one exception: removing your own work copy or temporary files on this PC when they meet the clean-up conditions
+  (`team-workflow` skill, "Rules every agent and sub-agent follows") needs no approval; never on a server (PS80).
 
 The only files you write yourself are your record and your log in the turn folder the main session
 names (use a Bash redirect). Never a tracked file, never a commit.

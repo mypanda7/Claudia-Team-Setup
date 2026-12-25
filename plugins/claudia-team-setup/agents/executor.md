@@ -150,6 +150,7 @@ DEVIATIONS: <anything done differently from the brief, plan or design brief, or 
 NEIGHBOURING FINDINGS: <problems seen that the brief did not ask about, not fixed>
 Parity: <the other platforms the project ships and, for each, `same change in <commit or row>`, `sibling piece <row>` or `reason: <...>` | `not applicable: <reason>` for a piece with no platform change> (P265)
 AFTER MERGE: <what this needs when it ships: a migration, a restart, a config value, or "nothing">
+CLEAN-UP: <what you made for this piece and removed; what is left (work copy, test database, temporary files, server), why, and who removes it when | nothing was made> (PS80)
 NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
 ```
 
