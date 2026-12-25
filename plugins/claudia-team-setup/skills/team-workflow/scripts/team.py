@@ -1139,7 +1139,7 @@ def owner_hint(r: Path, path: str) -> str:
 
 def staged_problems(r: Path) -> list:
     """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes,
-    a FIX with no passing RE-TEST, and the two board stops of board_hold_problems (owner, 2026-12-24, PS59).
+    a FIX with no passing RE-TEST, and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76).
     Every other rule goes to WARNINGS, which are printed and stop nothing."""
     git = ["git", "-C", str(r)]
     names = subprocess.run(git + ["diff", "--cached", "--name-only"], capture_output=True, text=True).stdout.splitlines()
@@ -1293,13 +1293,13 @@ def hub_module():
 
 BOARD_FILE = re.compile(r"\.handoff/[^/]+/tasks\.md$")
 NOT_QUOTED = r"(?<![`'\"\w])"  # a tag a card only quotes is no tag, as the page's hold.ts reads it (PS59)
-# a value that says nobody is no assignment and no hold (PS59)
-NOBODY = r"(?:none|nobody|no one|unassigned|tbd)\b"
-ASSIGNED = re.compile(r"\b(?-i:Assigned:)(?![ \t]*[-\u2013\u2014]*[ \t]*(?:$|[.;,(])|\W*" + NOBODY + ")", re.I)
+# a value that says nobody is no assignment (PS59), nor is the `<session name>` of the line to add (PS76)
+NOBODY = r"(?:none|nobody|no one|unassigned|tbd)(?![^\W_])"
+# a name starts with a letter or digit, after any marks; a label that is quoted or has another tag right after it names no one (PS76)
+ASSIGNED = re.compile(NOT_QUOTED + r"(?-i:Assigned:)(?![`'\"])(?:_|[^\w.;,(<])*(?!" + NOBODY
+                      + r"|(?:Hold|Needs you|Waiting for|Assigned):)[^\W_]", re.I)
 # a tag ends as the page's hold.ts ends it: a tag it cannot read puts the card on no list (PS59)
 TAG_END = r"(?:\s*\([^)]*\))?(?=\s*(?:[.;|]|Needs you:|Assigned:|Waiting for:|$))"
-HOLD_OK = re.compile(NOT_QUOTED + r"Hold:\s*(?:owner|session(?!\s+(?:" + NOBODY + r"|[-\u2013\u2014]+(?!\w)))\s+[^.(;|\s][^.(;|]*?"
-                     r"|outside(?!\s+(?:none|nothing|nobody)\b)(?:\s+[^.(;|]+?)?)" + TAG_END, re.I)
 OWNER_HOLD = re.compile(NOT_QUOTED + r"Hold:\s*owner" + TAG_END, re.I)
 OWNER_BRACKET = re.compile(NOT_QUOTED + r"Hold:\s*owner\s*\(((?:[^()]|\([^()]*\))*)\)", re.I)
 # the words that say a card waits on the owner; a Next cell or a `Waiting for:` naming the owner is read beside them. A wait
@@ -1327,8 +1327,8 @@ def board_table_rows(hub, text: str):
 
 def board_hold_problems(r: Path, old: str, new: str) -> tuple:
     """(stops, warnings) for the open board rows `new` changes. A row that waits on the owner without `Hold: owner` stops,
-    and so does a push hold that is not on top of the live version (owner, 2026-12-24, PS59). A row with no session and no
-    hold tag is only a warning (PS59). Only the text before ` Was: ` is read."""
+    and so does a push hold that is not on top of the live version (owner, 2026-12-24, PS59). A row with no name
+    in `Assigned:` stops too, and a hold tag does not stand in for the name (PS76). Only the text before ` Was: ` is read."""
     hub = hub_module()
     newest = lambda t: re.split(r" was: ", t, 1, re.I)[0]
 
@@ -1353,9 +1353,9 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
         waits = WAITS_OWNER.search(stage) or WAITS_OWNER.search(nxt) or re.match(r"\s*Owner:", nxt, re.I)
         if waits and not OWNER_HOLD.search(stage):
             stops.append(f"{who} says it waits on the owner but its Stage has no `Hold: owner` tag")
-        elif not assigned and not HOLD_OK.search(stage):
-            soft.append(f"{who} has no `Assigned: <session>` and no hold tag in its Stage (`Hold: owner`, "
-                        "`Hold: session <name>` or `Hold: outside`)")
+        if not assigned:
+            stops.append(f"{who} has no name in `Assigned:`, and a hold tag is not one: add ` Assigned: <session name>` "
+                         "at the end of its Next cell, before any ` Was: ` (on hold: the session that watches for the answer)")
         for bracket in OWNER_BRACKET.findall(stage):
             if not re.search(r"\bpush\b", bracket, re.I):
                 continue
@@ -2052,7 +2052,7 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
 def stop_line(probs: list) -> str:
     """Only a leak goes to the owner; a FIX waits for QA's passing RE-TEST (PS22), and a board row is fixed by its writer (PS59)."""
     if all(p.startswith(("FIX in ", "board row ")) for p in probs) and any(p.startswith("board row ") for p in probs):
-        return "STOP: do not commit yet; fix each board row named above and run again (no need to ask the owner)"
+        return "STOP: do not commit yet; fix each board row named above and run again with its tasks.md among the files (no need to ask the owner)"
     if all(p.startswith("FIX in ") for p in probs):
         return "STOP: do not commit yet; a FIX needs its passing RE-TEST first (no need to ask the owner)"
     return "STOP: do not commit; tell the owner"
@@ -2268,20 +2268,26 @@ def board_hold_selftest() -> None:
 
         head = "| # | Piece | Stage | Where / commit | Next |\n|---|---|---|---|---|\n"
         row = lambda stage, nxt="work", n="7": f"| {n} | a thing | {stage} | x | {nxt} |\n"
-        said = lambda stage, nxt="work", old="": board_hold_problems(r, old, head + row(stage, nxt))
+        said = lambda stage, nxt="work. Assigned: Builder", old="": board_hold_problems(r, old, head + row(stage, nxt))
         stops = lambda *a: said(*a)[0]
-        nobody, waits = "has no `Assigned: <session>`", "says it waits on the owner"
+        nobody, waits = "has no name in `Assigned:`", "says it waits on the owner"
 
-        def one(want: str, stage: str, nxt: str = "work") -> None:
+        def one(want: str, stage: str, nxt: str = "work. Assigned: Builder") -> None:
             got = stops(stage, nxt)
             assert len(got) == 1 and "board row 7" in got[0] and want in got[0], (stage, nxt, got)
 
-        def unowned(stage: str, nxt: str = "work") -> None:  # (PS59) no session and no hold tag is only a warning
+        def unowned(stage: str, nxt: str = "work") -> None:  # no name is a stop, with the line to add (PS76)
             got, soft = said(stage, nxt)
-            assert got == [] and len(soft) == 1 and "board row 7" in soft[0] and nobody in soft[0], (stage, nxt, got, soft)
+            assert soft == [] and len(got) == 1 and "board row 7" in got[0] and nobody in got[0], (stage, nxt, got, soft)
+            assert "add ` Assigned: <session name>` at the end of its Next cell" in got[0], got
 
-        unowned("building")
+        for stage in ("building", "Hold: outside", "Hold: outside (a reply)", "Hold: session Builder", "Hold: session Builder (plan)",
+                      "Hold: owner"):  # a hold tag does not stand in for the name (PS76)
+            unowned(stage)
+            assert said(stage, "work. Assigned: Builder") == ([], []), (stage, said(stage))
+
         unowned("building", "Assigned: none")
+        unowned("building", "work. Assigned: <session name>")  # the line to add, pasted as it is (PS76)
         unowned("building. Was: Hold: owner", "work")
         unowned("building", "Unassigned: waiting for triage")
         unowned("building", "work. Was: Assigned: Builder")
@@ -2290,11 +2296,21 @@ def board_hold_selftest() -> None:
         for value in ("none. waiting on the build", "none yet", "nobody yet", "none (queued, after row 5)", "no one",
                       "unassigned", "TBD", "-", "\u2014. later", "(none)", ""):
             unowned("building", "work. Assigned: " + value)
+        # a label only quoted, left empty in bold or followed by another tag names no one (PS76)
+        for nxt in ("no card may lack `Assigned:`", "rows without `Assigned:` are refused", 'the "Assigned:" part is missing',
+                    "the word `now Assigned:` is missing", "`Assigned: Builder` is the form", "**Assigned:**", "**Assigned:** ",
+                    "**Assigned:** none", "Assigned: _none_", "Assigned: ?", "wait. Assigned: Hold: outside",
+                    "**Assigned:** Hold: session Builder", "Assigned: Waiting for: Builder - a yes"):
+            unowned("building", nxt)
+        assert nobody in stops("Hold: owner", "Assigned: Needs you: a yes")[0]
+        for nxt in ("Assigned: Builder", "**Assigned:** Builder", "**Assigned: Builder**", "Assigned:Builder", "Assigned: `Builder`",
+                    "Assigned: - Builder", "Assigned: Holder", "rows need `Assigned:`. Assigned: Builder",
+                    "Assigned: Hold: outside. Assigned: Builder"):
+            assert said("building", nxt) == ([], []), (nxt, said("building", nxt))
         for stage in ("Hold: session nobody", "Hold: session  none", "Hold: session -", "Hold: outside nothing",
                       "Hold: outside none", "Hold: outside nobody (yet)"):
             unowned(stage)
-        for stage, nxt in (("building", "work. Assigned: Builder"), ("Hold: owner", "work"), ("Hold: session Builder (plan)", "work"),
-                           ("Hold: outside", "work"), ("Hold: outside (a reply)", "work"), ("live and pushed", "work"),
+        for stage, nxt in (("live and pushed", "work"),
                            ("building. Was: waits for the owner", "Assigned: Builder"),
                            ("Hold: owner (type your yes in Builder)", "Owner: type it. Assigned: Builder")):
             assert said(stage, nxt) == ([], []), (stage, nxt, said(stage, nxt))
@@ -2321,7 +2337,12 @@ def board_hold_selftest() -> None:
         moved = "building; card moved to QA in Claudia 2026-01-01"
         assert said(moved, "work", old) == ([], []), "a row moved in Claudia only is not checked"
         assert said("building", "work", head + row(moved)) == ([], []), "a row whose marker went is not checked"
-        assert said("built", "work", old)[1] != [], "a changed row is checked"
+        assert len(said("built", "work", old)[0]) == 1, "a changed row is checked"
+        page = hub_module().move_stage(old, 2, "card moved to QA in Claudia 2026-01-01")
+        assert page != old and board_hold_problems(r, old, page) == ([], []), "the page's own move is not refused (PS76)"
+        assert len(board_hold_problems(r, old, page.replace("| work |", "| more work |"))[0]) == 1, "an edit beside the move is (PS76)"
+        both = stops("waits for the owner", "work")
+        assert len(both) == 2 and waits in both[0] and nobody in both[1], ("both said at once (PS76)", both)
 
         push = "Hold: owner (push word for {}; type it in DevOps)".format
         one("names no commit", "Hold: owner (the push word; type it in DevOps)")
@@ -2344,15 +2365,46 @@ def board_hold_selftest() -> None:
         g(r, "add", "-f", "CLAUDE.md", ".handoff/t1/tasks.md")
         g(r, "commit", "-qm", "start")
 
-        def records(stage: str) -> tuple:
+        def records(stage: str, nxt: str = "work. Assigned: Builder", files: tuple = ("tasks.md",)) -> tuple:
             was = g(r, "rev-parse", "HEAD")
-            (t / "tasks.md").write_text(head + row(stage), encoding="utf-8")
-            p = subprocess.run([sys.executable, __file__, "git", "records-commit", ".handoff/t1/tasks.md", "-m", "Team records"],
+            (t / "tasks.md").write_text(head + row(stage, nxt), encoding="utf-8")
+            p = subprocess.run([sys.executable, __file__, "git", "records-commit", *(f".handoff/t1/{f}" for f in files), "-m", "Team records"],
                                cwd=r, capture_output=True, text=True)
             return p.returncode, g(r, "rev-parse", "HEAD") != was, p.stdout + p.stderr
 
-        code, made, out = records("built")
-        assert (code, made) == (0, True) and f"warning: board row 7 {nobody}" in out, (code, made, out)
+        for stage in ("built", "built. Hold: outside (a reply)"):  # (PS76)
+            code, made, out = records(stage, "work")
+            assert (code, made) == (5, False) and f"board row 7 {nobody}" in out, (code, made, out)
+            assert "fix each board row named above" in out and "tell the owner" not in out, (code, made, out)
+        # a board stop rewrites no record: only a secret shape does (PS76)
+        shape = "tok" + "en = " + "abc123" * 4  # built here: the commit guard refuses it spelled out
+        note, other = t / "note.md", t / "other.md"
+        note.write_text(shape + "\n", encoding="utf-8")
+        g(r, "add", "-f", ".handoff/t1/note.md")
+        g(r, "commit", "-qm", "an older record")
+        note.write_text(shape + "\na new line\n", encoding="utf-8")
+        was = note.read_bytes()
+        code, made, out = records("built", "work", ("tasks.md", "note.md"))
+        assert (code, made) == (5, False) and note.read_bytes() == was and "redacted" not in out, (code, made, out)
+        # a board stop leaves staged only what was staged before, so another save goes on (PS76)
+        g(r, "reset", "-q")
+        other.write_text("staged by someone else\n", encoding="utf-8")
+        g(r, "add", "-f", ".handoff/t1/other.md")
+        staged = lambda: g(r, "diff", "--cached", "--name-only").split()
+        code, made, out = records("built", "work", ("tasks.md", "note.md"))
+        assert (code, made, staged()) == (5, False, [".handoff/t1/other.md"]), (code, made, staged(), out)
+        assert "run again with its tasks.md among the files" in out, out
+        code, made, out = records("built", "work", ("other.md",))
+        assert (code, made, staged()) == (0, True, []), (code, made, staged(), out)
+        # a board someone else staged stays staged (PS76)
+        g(r, "add", ".handoff/t1/tasks.md")
+        code, made, out = records("built", "work", ("tasks.md", "note.md"))
+        assert (code, made, staged()) == (5, False, [".handoff/t1/tasks.md"]), (code, made, staged(), out)
+        g(r, "reset", "-q")
+        other.write_text(shape + "\n", encoding="utf-8")  # a new secret shape is still replaced
+        code, made, out = records("built", files=("other.md",))
+        assert (code, made) == (0, True) and FIXTURE in other.read_text(encoding="utf-8"), (code, made, out)
+        assert "abc123" not in g(r, "show", "HEAD:.handoff/t1/other.md"), "the value is not in the commit"
         code, made, out = records("built. waits for the owner")
         assert (code, made) == (5, False) and f"board row 7 {waits}" in out, (code, made, out)
         assert "fix each board row named above" in out and "tell the owner" not in out, (code, made, out)
@@ -3073,9 +3125,11 @@ def git_records_commit(a) -> None:
     files = [f for f in a.files if f]
     if not files:
         raise SystemExit("no files given")
+    staged = lambda: set(filter(None, run_git(r, "diff", "--cached", "--name-only", "--no-renames", "-z", "--", *files).split("\0")))
+    before = staged()
     run_git(r, "add", "--", *files)
     probs = commit_problems(r)
-    if probs:
+    if any(p.startswith("secret shape in ") for p in probs):  # no other stop rewrites a record (PS76)
         # Records quote test values; a placeholder keeps the record and keeps any real value out of git.
         for n in filter(None, run_git(r, "diff", "--cached", "--name-only").splitlines()):
             f = r / n
@@ -3084,14 +3138,18 @@ def git_records_commit(a) -> None:
                 if c:
                     print(f"redacted {c} secret shape(s) in {n}")
                     run_git(r, "add", "--", n)
-        probs = commit_problems(r)  # again only when the first run found something (P191)
+        probs = commit_problems(r)  # again only when the first run found a secret shape (P191, PS76)
     WARNINGS.extend(f"warning: {x}" for x in piece_problems(r, a.message))
     for x in WARNINGS:  # P203
         print(x)
     if probs:
         for x in probs:
             print(x)
-        print(stop_line(probs))
+        print(stop_line(probs), flush=True)
+        if any(p.startswith("board row ") for p in probs):  # left staged, the board would stop every other save too (PS76)
+            mine = sorted(staged() - before)  # never what was staged before this command
+            for i in range(0, len(mine), 100):  # a command line has a length limit
+                run_git(r, "--literal-pathspecs", "reset", "-q", "--", *mine[i:i + 100])
         sys.exit(5)
     name = run_git(r, "log", "-1", "--format=%an").strip()
     mail = run_git(r, "log", "-1", "--format=%ae").strip()

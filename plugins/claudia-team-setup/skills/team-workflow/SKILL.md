@@ -375,11 +375,11 @@ These add to the numbered steps above.
   gateway maps stay git-ignored), run `team.py records check-commit`, and on `staged records ok` make ONE local commit `Team records: <task>`.
   The check stops the commit only on a leak (a staged name outside `.handoff/`, a gateway map, `.private`, `.env` or a local settings file, a secret shape
   in the staged diff; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the record's `## QA` (P197; a `SUPERSEDED <id>: <why>` line after a `RE-TEST <id>: FAIL` counts only with a later fix
-  commit's own `RE-TEST <later id>: PASS`) (PS22). It also stops on the two board save stops ("Task board", PS59): for a board stop, fix the row it names and run again, with no need to ask the owner (PS59). On any other stop commit nothing, unstage (`git restore --staged -- .handoff`) and tell the owner; for the RE-TEST stop, get the re-test written first.
+  commit's own `RE-TEST <later id>: PASS`) (PS22). It also stops on the three board save stops ("Task board", PS59): for a board stop, fix the row it names and run again, with no need to ask the owner (PS59); pass its `tasks.md` again, because `records-commit` unstages what it staged itself (PS76). On any other stop commit nothing, unstage (`git restore --staged -- .handoff`) and tell the owner; for the RE-TEST stop, get the re-test written first.
   Every other slip (a reason line, a title that leaves a piece out, MODEL, RED WITHOUT FIX, GATEWAY, FILES, a memory id or owner quote, a task-board row, a result with no
   commit id, an unpushed code commit that no result names) only prints a `warning:` line and the commit goes through (PS22). A records commit still carries only its own
   piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01).
-  Scripts first (owner): `team.py git records-commit <files> -m "Team records: <task>"` does the stage, check and commit in one call; when its check finds a problem it puts `<redacted-fixture>` in
+  Scripts first (owner): `team.py git records-commit <files> -m "Team records: <task>"` does the stage, check and commit in one call; only when its check finds a secret shape (PS76) it puts `<redacted-fixture>` in
   place of each secret shape in the staged `.handoff/` records, and of any settings value or key format on the same line (P124), and prints the count, never the value.
   `team.py git push-team <sha> --repo
   <team repo> --words <private-words file> --project <dir>` pushes the team repo only after the
@@ -605,17 +605,19 @@ session. The grouped view is a file beside the board (P270).
   and it never widens what a session may do without those. The cards stay as they are while a question waits (P278,
   PS28).
 
-- Every open card says who moves it next (PS59). An owner hold stays until the step is done, not until a Claudia answer;
+- Every open card says who moves it next (PS59), by name, on hold too (PS76). An owner hold stays until the step is done, not until a Claudia answer;
   an answer closes it only when the answer was all the card waited for (PS59). The two board save stops (owner,
   2026-12-24, PS59): `team.py git records-commit` refuses a changed open row that says it waits on the owner without the
-  tag that puts it on the owner's list, or that names a push that is not on top of the live version. How the check reads
-  the board (PS59):
+  tag that puts it on the owner's list, or that names a push that is not on top of the live version. The third stop: it
+  refuses a changed open row with no name in `Assigned:` (PS76). How the check reads the board (PS59):
   - It reads only changed rows that are not in Live / Done, of a `tasks.md` table with `#`, `Stage` and `Next`, and only the
     text before ` Was: `; a row Claudia only moved is left alone (PS59).
-  - Such a row should carry `Assigned: <session>`, or a hold tag in its Stage cell: `Hold: owner`, `Hold: session <name>` or
-    `Hold: outside`, a bracket may follow. One with neither is not refused: it only prints a `warning:` line (PS59).
-  - A value that says nobody does not count: an `Assigned:` or `Hold: session` value that starts with `none`, `nobody`,
-    `no one`, `unassigned` or `tbd` or is empty or a bare dash, and `Hold: outside none`, `nothing` or `nobody` (PS59).
+  - Such a row carries `Assigned: <session name>`, best at the end of its Next cell. A hold tag (`Hold: owner`, `Hold: session
+    <name>`, `Hold: outside`) does not stand in for the name: a held card names the session that watches for the answer. The
+    refusal names the row and gives the text to add (PS76).
+  - A value that says nobody is no name: one that starts with `none`, `nobody`, `no one`, `unassigned` or `tbd`, or is empty
+    or a bare dash (PS59), or is still the `<session name>` of the text to add (PS76). An `Assigned:` with a quote mark or
+    backtick right beside it, or another tag such as `Hold:` right after it, names no one (PS76).
   - A row needs `Hold: owner` in Stage when its Stage or Next says `waiting` or `waits`, then `for` or `on`, then the owner,
     the owner's, or (with `the` or `your` before it) a push or push word, or says `Waiting for: ... Owner`, `owner's call`,
     `your call` or `Needs you:`, or its Next starts with `Owner:`. A wait said right after `not`, `nothing`, `nothing is` or
@@ -1810,7 +1812,7 @@ answers are never sent. Without that section nothing here changes.
   `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <why it stayed here>`. The text is free (PS22): no list of
   allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
   `team.py records check-commit` stops a records commit only on a leak (a secret shape in the staged diff, a staged name outside
-  `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22), and on the two board save stops ("Task board", PS59).
+  `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22), and on the three board save stops ("Task board", PS59, PS76).
   Everything else only prints a `warning:` line, and the commit goes through (PS22): a result with no MODEL line (P187), a repeat
   attempt that did not go up a model or does not say its attempt ("Failure, retry, higher model", P200), a FILES line and COMMIT that disagree, a MEMORY id not in the
   staged memory, an OWNER quote missing from `## Owner words` (or `answers.md`), setup-change memory entries that do not between them quote each owner line on the
