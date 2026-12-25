@@ -146,9 +146,11 @@ def walks(command: str, ps: bool) -> bool:
             if name.endswith("grep") and not any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--(dereference-)?recursive", a) for a in args):
                 continue
             tool = "rg" if name == "rg" else "fd" if name.startswith("fd") else "grep"
+            v = VALUED[tool]  # a letter takes the next word only when no value letter stands before it (card 839)
+            long = [o for o in LONG if not (tool == "fd" and o == "--glob")]  # a plain flag in fd
             paths = [a for i, a in enumerate(args) if not a.startswith("-") and not
-                     (i and (args[i - 1] in LONG or re.fullmatch(f"-[A-Za-z]*[{VALUED[tool]}]", args[i - 1])))]
-            given = tool != "fd" and any(re.fullmatch(r"-[A-Za-z]*[ef].*|--(regexp|file)(=.*)?", a) for a in args)
+                     (i and (args[i - 1] in long or re.fullmatch(f"-[^-{v}]*[{v}]", args[i - 1])))]
+            given = tool != "fd" and any(re.fullmatch(f"-[^-{v}]*[ef].*|--(regexp|file)(=.*)?", a) for a in args)
             if not given and "--files" not in args:
                 paths = paths[1:]  # the first one is the pattern
         elif name in ("ls", "dir", "gci", "get-childitem"):
@@ -230,6 +232,7 @@ def selftest() -> None:
         "node -e \"require('fs').readdirSync('D:/', {recursive: true})\"", "for f in $(find D:/ -type f); do echo; done",
         "cd D:/ && du -sh . 2>/dev/null", "cd D:/ && du -sh . > out.txt", "find D:/ -maxdepth 1 -exec du -sh {} +",
         "rg x D:/ src", "grep -r -eTODO D:/", "fd -g '*.log' D:/", "grep -r -A 3 TODO D:/",
+        "fd --glob '*.log' D:/", "fd -td node_modules D:/", "rg -tmd TODO D:/",
     ]
     bash = ["ls -R D:/", "ls -laR /d/"]
     power = [
@@ -253,7 +256,7 @@ def selftest() -> None:
         'tasklist | find /i "node"', 'cmd /c "dir | find /c /v \\"\\""', 'grep -rn -A 3 "D:/" src',
         "rg -g '*.py' \"D:/\" hooks", 'grep -rn -e "D:/" src',
         'cmd /c "dir /b D:\\Work | find /c /v """""', 'grep -rn -A 3 "D:/"', 'grep -rn -e "D:/"',  # QA 839 B1, B2
-        'rg -n -C 2 "D:/"', "rg -g '*.md' 'D:/'", 'git commit -m "fix: the label:\\"x; find D:/ now\\""',  # B2, B3
+        'rg -n -C 2 "D:/"', 'rg -tswift "D:/" src', "rg -g '*.md' 'D:/'", 'git commit -m "fix: the label:\\"x; find D:/ now\\""',  # B2, B3
     ]
     for tool, extra in (("Bash", bash), ("PowerShell", power)):
         for command in both + extra:
