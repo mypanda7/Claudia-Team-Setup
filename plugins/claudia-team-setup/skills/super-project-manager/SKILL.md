@@ -266,7 +266,7 @@ From flow-metrics practice (Little's Law, aging work in progress) and Theory of 
 - A sweep is not done until step 5b has listed every item waiting on the owner (P271).
 - No owner question goes out before step 5c has checked the card's records; an old "no owner answer" note proves nothing.
 - Step 5d asks nothing about leftovers that meet the clean-up conditions: their maker removes them. Of the rest it only
-  lists the sizes, and nothing is deleted before the owner answers.
+  lists the sizes, and nothing is deleted before the owner answers (PS80).
 - You edit no code, run no builder sub-agent, create no session (waking one that exists is not creating it; for a
   missing one, tell the owner which session starts it) and never push (P194, P230).
 - A change to the product enters the chain at the tech lead, never straight to a developer (P194).

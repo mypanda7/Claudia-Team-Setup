@@ -416,6 +416,19 @@ def selftest() -> None:
                         (("agents", "executor.md"), "\nCLEAN-UP: <")):
         with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
             assert handle.read().count(words) == 1, path[-1] + " does not have the clean-up step once: " + words
+    # (PS80) README and DevOps allow the same clean-up of a session's own leftovers as the shared list
+    repo = os.path.dirname(os.path.dirname(PLUGIN_DIR))
+    if os.path.isfile(os.path.join(repo, ".claude-plugin", "marketplace.json")):  # an installed copy has no README
+        with open(os.path.join(repo, "README.md"), encoding="utf-8") as handle:
+            words = "The one exception: what a session made itself"
+            assert " ".join(handle.read().split()).count(words) == 1, "README does not have the clean-up exception"
+    with open(os.path.join(PLUGIN_DIR, "agents", "devops.md"), encoding="utf-8") as handle:
+        devops = handle.read()
+    words = "your own work copy, test database, temporary files or folder, or a background server you started"
+    assert " ".join(devops.split()).count(words) == 1, "devops.md does not name all of its own leftovers"
+    never = " ".join(devops.split("\n## Never")[1].split("\n## ")[0].split())
+    words = "The one exception is the clean-up of your own leftovers on this PC"
+    assert never.count(words) == 1, "devops.md Never list does not have the clean-up exception"
     print("notes selftest ok")
 
 
