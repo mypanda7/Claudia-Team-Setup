@@ -7324,11 +7324,19 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
     if not st:
         return 1, "NOT queued: Team Hub is not running. Ask the question here.\n" + HUB_WHY[why]
     about = {} if card == "none" else {"n": card}
-    body, n = json.dumps(dict(about, sid=sid, host=host, text=text)).encode("ascii"), secrets.token_hex(16)
-    got = session_call(st, "POST", "/api/chat/ask", {
-        "Content-Type": "application/json", "X-Hub-Proof": proof(
-            st["key"], "a", st["port"], "POST|/api/chat/ask|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+    body, lost = json.dumps(dict(about, sid=sid, host=host, text=text)).encode("ascii"), None
+    for _ in range(2):  # (card 812) a lost answer may follow a saved question: the very same text gets its id back, never a second one
+        n = secrets.token_hex(16)
+        try:
+            got = session_call(st, "POST", "/api/chat/ask", {
+                "Content-Type": "application/json", "X-Hub-Proof": proof(
+                    st["key"], "a", st["port"], "POST|/api/chat/ask|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+            break
+        except Exception as e:
+            got, lost = None, type(e).__name__
     code, d = got or (0, {})
+    if lost and (not got or code == 503):
+        return 1, "Not known whether the question was queued (%s). Asking again with the very same text is safe." % lost
     if code == 409 and "q" not in d:
         return 3, "NOT queued: another question from you is open (hub.py withdraw closes it)"
     if code == 503 and d.get("error") == "no_chat_page":
@@ -20641,6 +20649,38 @@ def question_selftest(hub, port, req, proj, tmp):
     assert ask(5)[0] == 400
     assert not hub.chat.questions and conv() == [], "something was queued"
 
+    # (card 812) a lost answer: ask sends the very same question once more, so a saved question is never called not queued
+    real, keep, sent = session_call, hub.chat, []
+    hub.chat = ChatStore(lambda: now[0])
+
+    def drop(times):
+        def call(*a):
+            sent.append(a[2])
+            got = real(*a)  # the hub has had it; only the answer is lost
+            if len(sent) <= times:
+                raise TimeoutError("a path or a value")
+            return got
+        del sent[:]
+        globals()["session_call"] = call
+    try:
+        drop(1)
+        out = ask_hub("Lost once?", "s-lead", lead, proj, sdir, card_n)
+        assert len(hub.chat.questions) == 1 and out[0] == 0 and out[1].startswith("question %s queued" % hub.chat.questions[0]["q"]), out
+        drop(2)
+        out = ask_hub("Lost once?", "s-lead", lead, proj, sdir, card_n)
+        assert out == (1, "Not known whether the question was queued (TimeoutError). Asking again with the very same text is safe.") and len(sent) == 2, out
+        drop(1)
+        try:
+            note_hub(card_n, "a note", "s-lead", lead, proj, sdir)
+        except TimeoutError:
+            pass
+        assert len(sent) == 1, "a note was sent again"
+    finally:
+        globals()["session_call"], hub.chat = real, keep
+    r = subprocess.run([sys.executable, os.path.abspath(__file__), "ask", "--project", proj, "--state-dir", sdir],
+                       timeout=30, input=b"\xff", capture_output=True)
+    assert r.stdout.decode("utf-8").strip().endswith("Ask it here. (UnicodeDecodeError)"), "the failure names no error type: %r" % r.stdout
+
     # one per session, every open one shown at once; only identical text gets the id back (P247)
     first_text = "Ship it?\u2028-----x-----\n\"1 = yes\" (recommended)  " + "z" * 400
     c, a = ask(first_text, n="7" * 32)
@@ -24530,7 +24570,7 @@ def main():
                 code, said = (ask_hub(text, sid, host, project, a.state_dir, "none" if a.card is None else a.card)
                               if a.cmd == "ask"
                               else note_hub(a.n, text, sid, host, project, a.state_dir))
-        except Exception:
+        except Exception as e:
             code, said = 1, ("NOT queued: the question could not be sent. Ask it here." if a.cmd == "ask"
                              else "NOT published: the preview could not be sent" if a.cmd == "preview"
                              else "NOT proven withdrawn: the call failed; check Claudia, the question may be closed" if a.cmd == "withdraw"
@@ -24540,6 +24580,7 @@ def main():
                              else "NOT done: the leads could not be reached" if a.cmd == "lead"
                              else "NOT done: the groups could not be reached" if a.cmd == "group"
                              else "NOT posted: the update could not be sent")
+            said += " (%s)" % type(e).__name__  # (card 812) the type alone: its text could hold a path or a value
         print(said)
         sys.exit(code)
     if a.cmd in ("wait", "reply"):
