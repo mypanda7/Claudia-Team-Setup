@@ -1,6 +1,6 @@
 {
- "sourceCommit": "0c1aa7250d13ed81c8069a3e047b4c9bba8b17c2",
- "pluginVersion": "0.11.692",
+ "sourceCommit": "d3002cb0e4b0daccda852ccb26f08483c54cd7a6",
+ "pluginVersion": "0.11.775",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
   "app/src/features/chat/nudity.ts": "4a6803203ef55da09770e1f3e16c845ac92961030f205f0d3c6f17cbbfe22a56",
@@ -417,8 +417,8 @@
    "clean": "f551b73ab0d5bdee60b094a6da5c8c27acdfa15c3b74020fb301ac68cf4aaf3a"
   },
   "app/src/hub/hold.ts": {
-   "source": "cbe2195aa49dfafcef5bf52b5b475c136e042b67bf3d36fc59ac989ea5b5d6fd",
-   "clean": "8258796687fa3ab396f1f333761953fbe38dfbad4fb33a900b6a96ffb7cc793c"
+   "source": "ad8a64a977f18ae023376b2b370101f49e6ee414f872e51abc3b5f547f6eed78",
+   "clean": "09638ef3536069a84d82886d34add6b9114afa1fb014b5e4192bd49c3c30bc6c"
   },
   "app/src/hub/hub.css": {
    "source": "466ac8c09fd5d63a50350c0c21b7cce36c4de62df58e785681491a15a6acdc77",
