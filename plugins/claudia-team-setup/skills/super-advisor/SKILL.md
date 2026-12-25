@@ -38,7 +38,7 @@ never build, commit, push or deploy, and you never start any other session (P175
    id the session list shows as non-archived, else a non-archived session titled exactly "Legal Team", "GTM",
    "Researcher" or "The Council". More than one match: list them, ask the owner which to keep, start none meanwhile.
 4. A missing sub session starts with ONE `start_session` call, as the session brief's "Your sub sessions" gives it:
-   `[claudia-team-setup:<name>]`, the full text of its `sessions/<name>-session.md`, model sonnet, fresh context, no
+   `[claudia-team-setup:<name>]`, the full text of its `sessions/<name>-session.md`, model sonnet, effort medium for GTM and the Researcher, fresh context, no
    worktree, never detached. Then write its registry entry, keep every other entry, and tell the owner in one line.
    If the app refuses the start, end the turn with "Start the <name> now?" (Start first, Not now). While Claudia is
    up the question starts `Claudia cannot:` (P274).

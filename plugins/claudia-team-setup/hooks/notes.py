@@ -443,6 +443,9 @@ KEPT = (
     ("sessions/advisor-session.md", "GTM and the Researcher start at `medium` effort"),
     ("skills/team-workflow/SKILL.md", "is always started with a named `model`"),
     ("skills/team-workflow/SKILL.md", "`sonnet` for browser checks and log reading"),
+    ("skills/team-workflow/SKILL.md",
+     "takes the model the decision block or the retry ladder names, else the `model` in that role's agent file"),
+    ("skills/super-advisor/SKILL.md", "effort medium for GTM and the Researcher"),
     ("skills/team-workflow/SKILL.md", "`fable` at `max` effort is only the last step of this ladder"),
 )
 
