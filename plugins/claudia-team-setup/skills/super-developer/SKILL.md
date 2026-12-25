@@ -108,10 +108,11 @@ not happen again." Each rule below comes from a mistake that happened more than 
    needs neither (PS71).
 10. RULE: Before building from a plan, check that the base tip has what the plan names (helpers, migration numbers)
     and list any difference in the record as a deviation. CHECK: `git grep` for each named helper on the worktree base.
-11. RULE: A piece that touches the team hub runs the team hub's full selftest with a `TEAM_HUB_STATE_DIR` of its own, also beside
-    other runs; a test that times out is run again alone before it counts, and both results are reported (PS74). Save its
-    log, exit code and commit id for the final tip. CHECK: the record's VERIFY line names exit 0 and the commit id before the
-    hand-off to QA (PS53).
+11. RULE: A piece that changes the team hub's script runs the team hub's full selftest with a `TEAM_HUB_STATE_DIR` of its
+    own, once, on the final tip, below normal priority, in its turn as a heavy job (`team-workflow` skill, "Safe parallel
+    work", PS83); a test that times out is run again alone before it counts, and both results are reported (PS74). Save its
+    log, exit code and commit id. CHECK: the record's VERIFY line names exit 0 and the commit id before the hand-off to QA
+    (PS53).
 12. RULE: Every new test case gets its own RED run, taken with the new test in place and the fix not yet applied (the
     working tree before the fix, or the commit that adds only the tests); a test placed after another failing case is
     not red on its own. Any extra goes in a `RED note:` line. CHECK: one RED line or an explicit `RED note:` per case.

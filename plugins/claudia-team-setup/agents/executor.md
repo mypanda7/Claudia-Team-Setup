@@ -23,7 +23,7 @@ tools: Read, Edit, Write, Bash, Grep, Glob
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
-Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time. The `PIECES:` line then goes on your `BLOCKED:` line.
+Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs one after another (PS83). The `PIECES:` line then goes on your `BLOCKED:` line.
 
 Merged skill: `super-developer` (owner, 2026-12-07). Read `skills/super-developer/SKILL.md` under the claudia-team-setup plugin folder once per run, after this file; this file wins over it (P93).
 
@@ -117,7 +117,7 @@ brief names.
    command on a clean copy of that exact commit (such as `git archive <id>` unpacked into a new folder), through the
    project's test queue where it has one (PS54). It is one check command (typecheck, server tests, app checks, build)
    (owner, 2026-12-24, PS54); with none named in the project's CLAUDE.md, run compile and the full suite, or the
-   selftests of a rule-text repo (PS54). Save its output for QA, the audit and DevOps (PS54). A red there is not handed
+   selftests of a rule-text repo (PS54; a heavy one only where the script it tests changed, PS83). Save its output for QA, the audit and DevOps (PS54). A red there is not handed
    to QA: return BLOCKED or FAILED with the output (PS53). Nor is an acceptance point or fix with neither a test nor a
    reason on the `VERIFY:` line (step 7, PS69).
 7. Write the `## Result` section of `<turn folder>/record-<piece>.md` (P197; replaces `result-<piece>.md`; keep the other
