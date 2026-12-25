@@ -3,6 +3,8 @@
 
   heavy.py run <command> [args...]   wait for your turn, run it, exit with its code
   heavy.py check <command> [args...] the same for a check: a saved pass is shown instead of running it again (card 845)
+  heavy.py check --commit <id> <command> [args...] `check` on a fresh clone of that commit, removed again (PS53)
+      the copy has no node_modules or ignored files such as .env; a project with its own clean check keeps using it
   heavy.py pause | resume            the team pause: no job starts while it is on; a running one finishes
   heavy.py selftest
 
@@ -227,6 +229,51 @@ def checked(command: list, env=None) -> int:
 
 def check(command: list) -> int:
     return 0 if reuse(command) else run(command, checked)  # a saved pass needs no turn
+
+
+def real(path: str) -> str:
+    try:
+        return os.path.join(os.path.normcase(os.path.realpath(path)), "")
+    except (OSError, ValueError):  # not a path, such as a program given with -c
+        return ""
+
+
+def check_commit(commit_id: str, command: list) -> int:
+    """check() at the top of a throwaway clone of that commit of the repository here (PS53)."""
+    try:
+        full = git("rev-parse", "--verify", commit_id + "^{commit}").strip()
+        top = git("rev-parse", "--show-toplevel").strip()
+        sources = [git("rev-parse", "--git-common-dir").strip()] + [
+            line[9:] for line in git("worktree", "list", "--porcelain").splitlines() if line.startswith("worktree ")]
+        roots = tuple(filter(None, map(real, sources)))
+        for name in git("rev-parse", "--local-env-vars").split():
+            os.environ.pop(name, None)  # such as GIT_DIR, which would turn the checkout below on the source
+    except (OSError, subprocess.CalledProcessError):
+        print(f"heavy: refused: no commit {commit_id!r} in a git work tree here", file=sys.stderr, flush=True)
+        return 2
+    back, code = os.getcwd(), 2
+    # it does not follow a link or junction, and removes read-only files
+    with tempfile.TemporaryDirectory(prefix="heavy-commit-", ignore_cleanup_errors=True) as made:
+        try:
+            git("clone", "-q", "--shared", "--no-checkout", top, made)
+            os.chdir(made)
+            git("checkout", "-q", "--detach", full)
+            # seen from the copy, where the command runs: a path into the source would run its edited files
+            inside = [arg for arg in [shutil.which(command[0]) or command[0], *command]
+                      if any(real(path).startswith(roots) for path in (arg, arg.partition("=")[2]))]
+            if inside:
+                print(f"heavy: refused: {inside[0]} points into the source repository; name it from the repository's top",
+                      file=sys.stderr, flush=True)
+            else:
+                code = check(command)
+                print(f"heavy: commit {full} exit {code}", flush=True)
+        except subprocess.CalledProcessError as error:
+            print("heavy: could not make the copy:", error.stderr.decode("utf-8", "replace"), file=sys.stderr, flush=True)
+        finally:
+            os.chdir(back)
+    if os.path.exists(made):
+        print("heavy: could not remove the copy:", made, file=sys.stderr, flush=True)
+    return code
 
 
 def normal_temp():
@@ -547,6 +594,64 @@ def check_selftest(home: Path, env: dict, me: str, job, go, until) -> None:
     expect(1, "a change hidden inside a submodule")
 
 
+# The selftest's check of a commit: leaves a read-only file and a link to a folder outside, then says if it was edited (PS53).
+COMMIT_JOB = """import os, pathlib
+if os.name == "nt":
+    import _winapi
+    _winapi.CreateJunction(os.environ["KEPT"], "link")
+else:
+    os.symlink(os.environ["KEPT"], "link")
+pathlib.Path("readonly").write_text("x")
+os.chmod("readonly", 0o400)
+print("ran the check", flush=True)
+"""
+
+
+def commit_selftest(home: Path, env: dict, me: str) -> None:
+    """check --commit runs the commit, not the files here, on a copy it removes again (PS53)."""
+    repo, made, kept, tree = home / "commit", home / "made", home / "kept", home / "tree"
+    for folder in (repo, made, kept):
+        folder.mkdir()
+    (kept / "file").write_text("x")
+    env = {**env, "KEPT": str(kept), "TMPDIR": str(made), "TEMP": str(made), "TMP": str(made)}
+
+    def git(*args) -> str:
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=repo,
+                              env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(text: str) -> str:
+        (repo / "job.py").write_text(text)
+        git("add", "job.py")
+        git("commit", "-qm", "next")
+        return git("rev-parse", "HEAD")
+
+    def expect(commit_id: str, path: str, code: int, ran: bool, what: str):
+        done = subprocess.run([sys.executable, me, "check", "--commit", commit_id, sys.executable, path], cwd=repo,
+                              env=env, capture_output=True, text=True, timeout=60)
+        assert (done.returncode, "ran the check" in done.stdout) == (code, ran), f"{what}: {done}"
+        assert not list(made.iterdir()), f"{what}: a folder was left"
+        assert (kept / "file").exists(), f"{what}: the clean-up followed a link"
+        return done
+
+    git("init", "-q")
+    passing = commit(COMMIT_JOB)
+    (repo / "job.py").write_text("raise SystemExit(1)\n")
+    done = expect(passing[:12], "job.py", 0, True, "a commit whose file was then edited")
+    assert f"commit {passing} exit 0" in done.stdout, done
+    failing = commit(COMMIT_JOB + "raise SystemExit(3)\n")
+    assert f"commit {failing} exit 3" in expect(failing, "job.py", 3, True, "a failing commit").stdout
+    git("worktree", "add", "-q", "--detach", str(tree))
+    for path in (str(repo / "job.py"), "--x=" + str(repo / "job.py"), str(tree / "job.py"), str(repo)):
+        expect(passing, path, 2, False, f"a path into the source: {path}")
+    expect("no-such-commit", "job.py", 2, False, "a bad id")
+    (repo / "job.py").write_text("print('ran the check')\n")
+    plain = commit("print('ran the check')\n# saved\n")
+    for _ in range(2):
+        done = expect(plain, "job.py", 0, True, "a pass, then the saved one")
+        assert f"commit {plain} exit 0" in done.stdout, done
+    assert "reused" in done.stderr, done
+
+
 # A heavy.py with faked readings and no wait or free-space floor, for the two-job selftest (PS90, M0759).
 FAKED = """import json, sys
 sys.path.insert(0, sys.argv.pop(1))
@@ -795,6 +900,7 @@ def selftest() -> None:
                 go("g")
                 assert stuck.wait(30) == 0 and queued.wait(30) == 0
             check_selftest(home, env, me, job, go, until)
+            commit_selftest(home, env, me)
             assert not list(folder.glob("*.job")), "tickets left behind"
 
             if os.name == "nt":  # two at once, each with its own TEMP (PS90, M0759)
@@ -832,7 +938,9 @@ def main() -> None:
     args = sys.argv[1:]
     if args[:1] == ["run"] and args[1:]:
         sys.exit(run(args[1:]))
-    if args[:1] == ["check"] and args[1:]:
+    if args[:2] == ["check", "--commit"] and args[3:]:
+        sys.exit(check_commit(args[2], args[3:]))
+    if args[:1] == ["check"] and args[1:] and args[1] != "--commit":
         sys.exit(check(args[1:]))
     if args == ["pause"]:
         (queue_dir() / "paused").touch()
@@ -843,7 +951,7 @@ def main() -> None:
     elif args == ["selftest"]:
         selftest()
     else:
-        sys.exit("usage: heavy.py run|check <command> [args...] | pause | resume | selftest")
+        sys.exit("usage: heavy.py run|check <command> [args...] | check --commit <id> <command> [args...] | pause | resume | selftest")
 
 
 if __name__ == "__main__":
