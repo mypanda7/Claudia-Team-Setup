@@ -2052,7 +2052,7 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
 def stop_line(probs: list) -> str:
     """Only a leak goes to the owner; a FIX waits for QA's passing RE-TEST (PS22), and a board row is fixed by its writer (PS59)."""
     if all(p.startswith(("FIX in ", "board row ")) for p in probs) and any(p.startswith("board row ") for p in probs):
-        return "STOP: do not commit yet; fix each board row named above and run again (no need to ask the owner)"
+        return "STOP: do not commit yet; fix each board row named above and run again with its tasks.md among the files (no need to ask the owner)"
     if all(p.startswith("FIX in ") for p in probs):
         return "STOP: do not commit yet; a FIX needs its passing RE-TEST first (no need to ask the owner)"
     return "STOP: do not commit; tell the owner"
@@ -2242,10 +2242,10 @@ def board_hold_selftest() -> None:
         g(r, "add", "-f", "CLAUDE.md", ".handoff/t1/tasks.md")
         g(r, "commit", "-qm", "start")
 
-        def records(stage: str, nxt: str = "work. Assigned: Builder") -> tuple:
+        def records(stage: str, nxt: str = "work. Assigned: Builder", files: tuple = ("tasks.md",)) -> tuple:
             was = g(r, "rev-parse", "HEAD")
             (t / "tasks.md").write_text(head + row(stage, nxt), encoding="utf-8")
-            p = subprocess.run([sys.executable, __file__, "git", "records-commit", ".handoff/t1/tasks.md", "-m", "Team records"],
+            p = subprocess.run([sys.executable, __file__, "git", "records-commit", *(f".handoff/t1/{f}" for f in files), "-m", "Team records"],
                                cwd=r, capture_output=True, text=True)
             return p.returncode, g(r, "rev-parse", "HEAD") != was, p.stdout + p.stderr
 
@@ -2253,6 +2253,35 @@ def board_hold_selftest() -> None:
             code, made, out = records(stage, "work")
             assert (code, made) == (5, False) and f"board row 7 {nobody}" in out, (code, made, out)
             assert "fix each board row named above" in out and "tell the owner" not in out, (code, made, out)
+        # a board stop rewrites no record: only a secret shape does (PS76)
+        shape = "tok" + "en = " + "abc123" * 4  # built here: the commit guard refuses it spelled out
+        note, other = t / "note.md", t / "other.md"
+        note.write_text(shape + "\n", encoding="utf-8")
+        g(r, "add", "-f", ".handoff/t1/note.md")
+        g(r, "commit", "-qm", "an older record")
+        note.write_text(shape + "\na new line\n", encoding="utf-8")
+        was = note.read_bytes()
+        code, made, out = records("built", "work", ("tasks.md", "note.md"))
+        assert (code, made) == (5, False) and note.read_bytes() == was and "redacted" not in out, (code, made, out)
+        # a board stop leaves staged only what was staged before, so another save goes on (PS76)
+        g(r, "reset", "-q")
+        other.write_text("staged by someone else\n", encoding="utf-8")
+        g(r, "add", "-f", ".handoff/t1/other.md")
+        staged = lambda: g(r, "diff", "--cached", "--name-only").split()
+        code, made, out = records("built", "work", ("tasks.md", "note.md"))
+        assert (code, made, staged()) == (5, False, [".handoff/t1/other.md"]), (code, made, staged(), out)
+        assert "run again with its tasks.md among the files" in out, out
+        code, made, out = records("built", "work", ("other.md",))
+        assert (code, made, staged()) == (0, True, []), (code, made, staged(), out)
+        # a board someone else staged stays staged (PS76)
+        g(r, "add", ".handoff/t1/tasks.md")
+        code, made, out = records("built", "work", ("tasks.md", "note.md"))
+        assert (code, made, staged()) == (5, False, [".handoff/t1/tasks.md"]), (code, made, staged(), out)
+        g(r, "reset", "-q")
+        other.write_text(shape + "\n", encoding="utf-8")  # a new secret shape is still replaced
+        code, made, out = records("built", files=("other.md",))
+        assert (code, made) == (0, True) and FIXTURE in other.read_text(encoding="utf-8"), (code, made, out)
+        assert "abc123" not in g(r, "show", "HEAD:.handoff/t1/other.md"), "the value is not in the commit"
         code, made, out = records("built. waits for the owner")
         assert (code, made) == (5, False) and f"board row 7 {waits}" in out, (code, made, out)
         assert "fix each board row named above" in out and "tell the owner" not in out, (code, made, out)
@@ -2973,9 +3002,11 @@ def git_records_commit(a) -> None:
     files = [f for f in a.files if f]
     if not files:
         raise SystemExit("no files given")
+    staged = lambda: set(filter(None, run_git(r, "diff", "--cached", "--name-only", "--no-renames", "-z", "--", *files).split("\0")))
+    before = staged()
     run_git(r, "add", "--", *files)
     probs = commit_problems(r)
-    if probs:
+    if any(p.startswith("secret shape in ") for p in probs):  # no other stop rewrites a record (PS76)
         # Records quote test values; a placeholder keeps the record and keeps any real value out of git.
         for n in filter(None, run_git(r, "diff", "--cached", "--name-only").splitlines()):
             f = r / n
@@ -2984,14 +3015,18 @@ def git_records_commit(a) -> None:
                 if c:
                     print(f"redacted {c} secret shape(s) in {n}")
                     run_git(r, "add", "--", n)
-        probs = commit_problems(r)  # again only when the first run found something (P191)
+        probs = commit_problems(r)  # again only when the first run found a secret shape (P191, PS76)
     WARNINGS.extend(f"warning: {x}" for x in piece_problems(r, a.message))
     for x in WARNINGS:  # P203
         print(x)
     if probs:
         for x in probs:
             print(x)
-        print(stop_line(probs))
+        print(stop_line(probs), flush=True)
+        if any(p.startswith("board row ") for p in probs):  # left staged, the board would stop every other save too (PS76)
+            mine = sorted(staged() - before)  # never what was staged before this command
+            for i in range(0, len(mine), 100):  # a command line has a length limit
+                run_git(r, "--literal-pathspecs", "reset", "-q", "--", *mine[i:i + 100])
         sys.exit(5)
     name = run_git(r, "log", "-1", "--format=%an").strip()
     mail = run_git(r, "log", "-1", "--format=%ae").strip()
