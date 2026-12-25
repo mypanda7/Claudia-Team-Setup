@@ -10014,16 +10014,18 @@ def push_address_digest(key, rows):
 
 
 def push_address_answer(error, rows, key, now):
-    """The body of a 409 that shows the addresses; a view token only when both read clean, so there is nothing to confirm otherwise."""
+    """The body of a 409 that shows the addresses; a view token only when both read clean, so there is nothing to confirm otherwise. With a
+    token every unlock ends: a new or changed address needs a PIN typed after it was shown, never the unlock of the day (Security)."""
     body = {"error": error, "repos": rows}
     if all(r["now"] for r in rows.values()):
+        unlock_clear_all()
         body["view"] = view_token_issue(push_address_digest(key, rows), now, key)
     return body
 
 
 def push_confirm(hub, op, me, now=None):
     """POST /api/board/push/confirm {view}: the owner confirms the push addresses he was shown (row 679, F3): (code, body). The only writer
-    of the `meta` row `push.remote`. It takes no address from the request, needs a live unlock (not used up here) and never pushes."""
+    of the `meta` row `push.remote`. It takes no address from the request, needs a PIN typed after they were shown (push_address_answer) and never pushes."""
     now = time.time() if now is None else now
     cs, project = hub.chat, hub.project
     ok, key, wid = cs.push_who(me)
@@ -10194,7 +10196,7 @@ def push_press(hub, op, me, now=None):
             if not d or not public_repo_check(project, d, team[0]["commits"])[0]:
                 return end(409, {"error": "private"}, "changed")
         stored = push_stored(cs.db)
-        seen = push_address(project, stored)  # (row 679, F3) before anything is spent: the unlock and the digest stay good for the next press
+        seen = push_address(project, stored)  # (row 679, F3) before anything is spent: the digest stays good for the next press
         if any(not seen[r["name"]]["now"] or seen[r["name"]]["now"] != seen[r["name"]]["was"] for r in rel["repos"]):
             return end(409, push_address_answer("remote", seen, key, now), "remote")
         with cs.push_lock:
@@ -11044,6 +11046,7 @@ def push_address_selftest():
 
             def confirm(view, me="pd", **more):
                 return push_confirm(hub, dict({"view": view}, **more), me, now[0])
+            typed = lambda: unlock_set("d:" + dev, now[0])  # the owner types the PIN
             said = lambda: [m["text"] for m in cs.convs.get("devops", []) if m["text"].startswith("Push address confirmed")]
             stored = lambda: push_stored(db)
             newrel()
@@ -11051,16 +11054,20 @@ def push_address_selftest():
             got = press()
             assert got[0] == 409 and got[1]["error"] == "remote" and not runs, "an unconfirmed address did not stop the press: %s" % (got,)
             assert got[1]["repos"] == {"project": {"now": at("one"), "was": None}, "team": {"now": at("two"), "was": None}}, got
-            assert unlock_valid("d:" + dev, now[0]) and not push_digest_used(db, state["rel"]["_digest"]) and not stored()
+            assert not push_digest_used(db, state["rel"]["_digest"]) and not stored()
             tok = got[1]["view"]
+            assert confirm(tok) == (403, {"error": "pin"}) and not stored(), "a new push address was confirmed on the unlock of the day"
+            typed()
             # 2 who and what is refused, each saving nothing
             assert confirm(tok, "pl") == (403, {"error": "window"}), "a link window"
             assert confirm(tok, "pu") == (403, {"error": "confirm"}), "an unconfirmed window"
             assert confirm(tok, "p2") == (403, {"error": "pin"}), "a window with no unlock"
             unlock_set("d:" + "c" * 16, now[0])
             assert confirm(tok, "p2")[1]["error"] == "changed", "another window's token"
+            typed()
             assert confirm(tok, address=at("evil")) == (400, {"error": "bad_request"}), "an address in the request"
             assert confirm("none")[1]["error"] == "changed", "a made-up token"
+            typed()
             now[0] += UNLOCK_SECONDS + 1
             assert confirm(tok) == (403, {"error": "pin"}), "an old unlock"
             unlock_set("d:" + dev, now[0])
@@ -11073,12 +11080,15 @@ def push_address_selftest():
             assert not stored() and not said() and not runs
             # 3 the address moved between the look and the press: nothing saved, the new one shown
             tok = press()[1]["view"]
+            typed()
             g(pj, "remote", "set-url", "origin", url("moved"))
             got = confirm(tok)
             assert got[0] == 409 and got[1]["error"] == "changed" and got[1]["repos"]["project"]["now"] == at("moved") and not stored(), got
+            assert confirm(got[1]["view"]) == (403, {"error": "pin"}) and not stored(), "an address that moved was confirmed with the PIN typed for the old one"
             g(pj, "remote", "set-url", "origin", url("one"))
-            # 4 confirmed: both saved, one line each, no push, the unlock kept, the token single use
+            # 4 confirmed: both saved, one line each, no push, the unlock kept for the push that follows, the token single use
             tok = press()[1]["view"]
+            typed()
             assert confirm(tok) == (200, {}) and stored() == {"project": at("one"), "team": at("two")} and not runs
             assert said() == ["Push address confirmed for project.", "Push address confirmed for team."], said()
             assert unlock_valid("d:" + dev, now[0]) and confirm(tok)[1]["error"] == "changed", "the token worked twice"
@@ -11089,6 +11099,8 @@ def push_address_selftest():
             g(pj, "remote", "set-url", "origin", url("moved"))
             got = press()
             assert got[1]["error"] == "remote" and got[1]["repos"]["project"] == {"now": at("moved"), "was": at("one")} and len(runs) == 1, got
+            assert confirm(got[1]["view"]) == (403, {"error": "pin"}), "a changed push address was confirmed on the unlock of the day"
+            typed()
             assert confirm(got[1]["view"]) == (200, {}) and said()[2:] == ["Push address confirmed for project."], said()
             # 7 no clean address (a second push address, fetch and push apart, a rewrite rule): no token, nothing to confirm
             g(pj, "remote", "set-url", "origin", url("one"))
