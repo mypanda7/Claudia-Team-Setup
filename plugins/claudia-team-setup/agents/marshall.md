@@ -174,7 +174,8 @@ sub-agent follows"; open it there. Call it out when:
    in checking clean ups."). Start the sweep's heavy commands with `heavy.py run` (M0754). Give the counts in
    your answer, so the next sweep can compare; the last ones come in your brief, and with none you say so.
 5. A folder under `%TEMP%\claude` was deleted outside the owner-approved list in the `team-workflow` skill, "Old session
-   temp folders", or without one of its checks (M0754).
+   temp folders", or without one of its checks, among them that the folder is empty or every file in it is saved in a repo
+   branch, a git work copy or not (M0754).
 Each miss gets its block as above, with "clean it up now, by the rule" as the fix. You only look and count: you delete
 nothing, and you stop no server.
 

@@ -242,7 +242,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Where the piece has a security check, the session starts it on that commit then, without waiting for the builder to
    finish; a later fix commit is reported and checked again, and QA still waits for the check command's clean run (PS88).
    Before a piece is handed on, the builder runs `team.py records handoff <record>` (owner, 2026-12-25, PS88): it
-   names each missing proof line (COMMIT, VERIFY, RED WITHOUT FIX) and exits non-zero until none is missing (PS88).
+   names each missing proof line (COMMIT, VERIFY, RED WITHOUT FIX, and CLEAN-UP (M0763)) and exits non-zero until none is missing (PS88).
    It also refuses a VERIFY line that does not say `exit 0` or that writes a failed or unrun check, a COMMIT line that does
    not start with a commit, and a record where no VERIFY line names the newest COMMIT line's commit, so the newest COMMIT
    line stays last (PS88). The one other COMMIT form that passes is `COMMIT: not applicable: <why>`, for a piece with no
@@ -1585,8 +1585,8 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
     sweep (owner, 2026-12-26, M0754: "ask marshal to ensure that we include this in checking clean ups."). Deleting there
     (M0754): only from an exact list of paths the owner approved by a typed yes, never a parent folder. At delete time
     check each path again: nothing written in it in the last 24 hours; no running process uses it; it is not the folder of
-    an unarchived or recent session; it is not a junction or link and holds none; it is not a git work copy, unless its
-    files are saved or it is empty; it holds no secrets. A path that fails a check is skipped and named. Confirm that each
+    an unarchived or recent session; it is not a junction or link and holds none; it is empty, or every file in it is already
+    saved in a repo branch, whether or not it is a git work copy (M0754); it holds no secrets. A path that fails a check is skipped and named. Confirm that each
     deleted path is gone, and end with a `CLEAN-UP:` line. Loose files and probe folders are reported as not looked at.
   - The record names what was cleaned up and what is left (`CLEAN-UP:` under `## Result`).
 - At most two advisor checks per piece, and fewer plan updates (owner, 2026-12-14, P190).
