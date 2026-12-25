@@ -57,6 +57,10 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
       restate or answer it for that session, and never forward an answer (P198). A waiting push is listed every sweep, but
       DevOps asks the owner to push at most once a day, with the list (P190), so it gets no nudge more often. A press or Claudia answer is no push word where the app marks it as not typed
       input (P276, `team-workflow`, "Team Hub answers"). A sweep that ends with an owner item not listed is not done.
+    - Next open item: "make sure your raise open items to me when you no longer have any question queued for me." (owner,
+      2026-12-25, PS72) How: `team-workflow`, "Team Hub answers", "Next open item". For you the board's own `Hold: owner`
+      cards count as open items too (PS72). A card whose question belongs to another session goes back to that session and
+      you do not ask it (P41); a push hold is DevOps's to ask (P190).
 5c. Check the records before any owner question, every sweep and every backlog review (owner words: "make sure that this does not happen again, add a check in your flow" (owner, 2026-12-22, PS17))
     - Before any owner question, read the card's own records: the design proposal and brief (look for an "Owner answer"),
       answers.md, the audit, QA and record files named on the row, board-clean notes, and `git log --grep` for the row number.

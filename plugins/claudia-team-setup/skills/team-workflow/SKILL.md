@@ -1123,6 +1123,11 @@ These apply once Team Hub's session hooks are installed (P205).
   answered counts as showing when its id is under `questions` in `hub.py queue` and `hub.py open-questions` says
   `open=yes` for the session's own row: read-only commands only. A session never opens a chat in a browser to check,
   since reading a chat can clear the owner's unread mark.
+- Next open item. "make sure your raise open items to me when you no longer have any question queued for me." (owner,
+  2026-12-25, PS72) The rest of this item is plain rule text, not their words, and it holds for every session (PS72). When
+  none of a session's questions is open with the owner, it raises its next one at that same idle check: the oldest held
+  question first, then an open item of its own that needs the owner. Records first: an item the records settle is closed
+  with one line, not asked ("Closing a topic", PS60). One at a time. Nothing open: it says nothing.
 - Answered in Claude. When the owner answers in Claude a question this session has open in Claudia, the same turn the
   session runs `hub.py withdraw --answered <question id>` with one short line on stdin (a quoted heredoc) saying it was
   answered in Claude and what the answer was (PS62). That closes the question, which is then no longer held, and shows the
