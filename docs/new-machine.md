@@ -66,6 +66,13 @@ which has no chat and takes no questions; sessions then ask you in their own win
 Set these in the desktop app if you want the team to keep working the way it did: keep the computer awake,
 Remote Control for new sessions, and auto-archive of old sessions (7 days).
 
+Remote Control has a cost: a chat with it on cannot clear until it is switched off, and the app may block that switch or
+ask you first. Until then the chat keeps growing and uses more tokens (PS67).
+
+To let team chats clear themselves, add `"mcp__ccd_session_mgmt__clear_session"` yourself to the `permissions.allow` list in
+`~/.claude/settings.json`, as [After installing](../README.md#after-installing-for-claude-when-it-ran-the-install)
+says. Do it on each machine: a project that already has a `Chat clears:` line in its `CLAUDE.md` is not asked again (PS67).
+
 ## 8. Project lines in CLAUDE.md
 
 These lines switch team behaviour on. Add only the ones you want; the `team-workflow` and `team-hub` skills describe them.
@@ -82,6 +89,7 @@ Push to Prod button: on
 
 ## What does not travel
 
-Chat history, sales leads, display pictures, keys and passwords stay on the old machine. Project
+Chat history, sales leads, display pictures, keys and passwords stay on the old machine, and so does
+`~/.claude/settings.json` with the clearing line of step 7. Project
 files kept out of git, such as `.env` files, you copy yourself. The task board lives in the project's `.handoff`
 folder, so it travels with that folder.

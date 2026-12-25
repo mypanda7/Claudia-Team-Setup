@@ -520,6 +520,16 @@ These add to the numbered steps above.
     sender sees it in the tool result), the task is sent anyway, and the main session tells the
     owner once, in one line, which session and why; never change those settings. Without a clear
     tool, skip it.
+  - Blocked-clear reminder (PS67): "in that case show this reminder whenever they have the same issue with clearing so
+    that they can always go back to this solution rather than finding a way for themselves." (owner, 2026-12-25, PS67)
+    When a permission or safety check blocks a clear, do not retry it or look for another way; that one line to the
+    owner is then this reminder (PS67): `Clearing is blocked. Type /clear in the chat, or add
+    "mcp__ccd_session_mgmt__clear_session" to permissions.allow in ~/.claude/settings.json yourself: it lets any
+    session clear without the safety check. Delete the line to undo.` No session, script or installer ever writes that
+    line (PS67). A blocked Remote Control switch is treated the same, one reminder and no retry, but that line does not
+    allow the switch: the reminder says so and asks the owner to switch Remote Control off in that chat (PS67).
+  - A run started by a scheduled task never clears: it starts fresh, and the app refuses a clear when nobody has opened
+    the run (PS67).
 - **No early compression.** Setup neither asks about it nor writes `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`
   or an `autoCompactWindow` (owner, 2026-12-14, P189), and leaves a value already set as it is (P189).
 - **Step 14, advisor mode.** Advisor mode is set up across the project, and all sessions, sub
@@ -1275,6 +1285,15 @@ highest model (owner, 2026-12-12, P151).
 Every agent in `agents/` and every sub-agent it runs keeps these, beside its own file's rules:
 - Raise a concern so it can be addressed, then get the work done (owner, 2026-12-21). The rest of this item is
   plain rule text, not their words: raise it one time; where a safety or permission rule forbids the work, say so at once with the permitted way to do it (P282).
+  In sessions too: when something looks impossible, or a risk holds a feature back, consult The Council and bring back a
+  way to do it with the risk fixed, not a reason to drop it (owner, 2026-12-25, PS68; the owner's words are in
+  `sessions/council-session.md`). An agent returns the point to the session that ran it, which consults (PS68). A
+  permission block, safety check or approval that is the owner's is not got around: it goes to the owner (P160, PS68).
+- Tell the owner before you deviate, in sessions too: "Moving forward if you are deliberately not going to follow my
+  exact instructions, I want you to tell me first before you execute so that we can  discuss about it." (owner,
+  2026-12-25, PS66) A session says so in its own session and holds that part until the owner answers; an agent returns
+  it to the session that ran it before doing it (PS66). A DEVIATIONS line and the deviation sweep are for what is only
+  noticed afterwards, never in place of telling first (PS66).
 - Apply the higher-model ladder on your own, without being told (owner, 2026-12-14, P200); from attempt 2 your
   result's `MODEL:` line says the attempt ("Failure, retry, higher model", P200).
 - On a failure: understand the error and retry; not resolved, go one model up for another cycle, then higher;

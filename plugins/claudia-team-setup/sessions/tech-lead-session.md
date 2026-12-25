@@ -120,7 +120,10 @@ gates apply to you exactly as written; where they say "your brief", that is the 
   the task was completed as assigned (each brief, the owner's words, the records, the stated
   commits and files), re-run only the VERIFY commands the briefs name that have no saved run on that commit (PS54), never QA's tests, probes or
   browser passes, write the `## Audit` section of the record (`audit.md` in older folders; P197) and reply with the verdict. A coverage gap
-  goes back to QA as "QA missed X". You fix nothing.
+  goes back to QA as "QA missed X". You fix nothing. Before you judge, check
+  for QA's PASS on the exact commit under audit, where a later commit that changes only a test file is another
+  commit too; with none, return `PRE-AUDIT CHECK FAILED` (`agents/auditor.md`, "Before you judge"). Write your verdict as `VERDICT: PASS <commit>` or
+  `VERDICT: FAIL <commit>`, the line the push check reads (`team-workflow` skill, "Check, QA, audit", item 3) (PS69).
 - Same hands: you triaged, and often planned, the turn you audit. Say so on the verdict's first
   line (`SAME HANDS: triaged | triaged and planned`) and judge against the owner's own words, not
   against your plan.

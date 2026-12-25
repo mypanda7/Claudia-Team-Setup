@@ -276,6 +276,39 @@ Standing permissions (owner, 2026-12-13: all our rules are implemented upon inst
     Only a yes I give adds the line `Setup repair: allowed` to the project's CLAUDE.md; a dismissed
     dialog adds nothing, an exception to "dismissed counts as yes" because this is a permission
     (P168).
+Chat clears (PS67; skipped on an on-demand start, and when the project's CLAUDE.md already has a `Chat clears:` line).
+    Ask me once: "Let team chats clear themselves?" (while Claudia is up it starts `Claudia cannot:`, P205, P274) (the
+    question dialog, options "Yes, I add one line" = 1 and "No, I type /clear" = 0; as text ending "1 = yes, 0 = no."
+    only if no dialog can be shown). With the question, show me what it means: chats that clear themselves save tokens;
+    the line lets any session clear without the safety check; a chat saves its checkpoint first, "Undo clear" brings it
+    back, and deleting the line undoes it. A closed question changes nothing and writes no note.
+    On 1, show me the line to add myself to `~/.claude/settings.json`, as both examples. You may open the file for me,
+    but no session, script or installer ever writes that line. An empty or missing file:
+
+    ```json
+    {
+      "permissions": {
+        "allow": [
+          "mcp__ccd_session_mgmt__clear_session"
+        ]
+      }
+    }
+    ```
+
+    A file that already has the list: keep what is there, put a comma after its last entry and add the line:
+
+    ```json
+        "allow": [
+          "<your last entry>",
+          "mcp__ccd_session_mgmt__clear_session"
+        ]
+    ```
+
+    No restart should be needed. Go on with step 14 meanwhile. When I say it is added, write `Chat clears: self` in the project's CLAUDE.md, then try
+    one clear, on an idle sub session you started that holds nothing pending and whose `remoteControlState` is `off`
+    (`team-workflow` skill, "Step 12, clears"). Blocked: show that step's blocked-clear reminder, do not retry, and do not say it works.
+    No such session: say "not tested yet". On 0, write `Chat clears: by hand`. The note grants nothing: it records my
+    answer, so setup does not ask again.
 14. Advisor mode (skipped on an on-demand start) (P189). No early compression: setup neither asks about it
     nor writes `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` or an `autoCompactWindow` (owner, 2026-12-14, P189), and
     leaves a value already set as it is (P189). Every session, sub session, agent and sub-agent uses the advisor

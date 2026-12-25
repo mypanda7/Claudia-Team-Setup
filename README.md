@@ -88,9 +88,17 @@ the session that installed the plugin, with no restart:
    its sub-agents.
 4. On 0 ("Not now"), do nothing more: the `setup-offer` hook asks again at the start of the next session.
 
-Two steps follow in the AI Tech Lead's setup run: a code graph of the project (automatic), and
+Three steps follow in the AI Tech Lead's setup run: a code graph of the project (automatic);
 the outside models: it asks once whether to set up FreeLLMAPI, then
-checks the local router, the key variable and the private words, and proposes the CLAUDE.md section.
+checks the local router, the key variable and the private words, and proposes the CLAUDE.md section; and
+clearing: it asks "Let team chats clear themselves?" (PS67).
+
+To say yes to clearing, you add one line yourself to the `permissions.allow` list in `~/.claude/settings.json`:
+`"mcp__ccd_session_mgmt__clear_session"`. Setup shows copy-ready examples and never writes it. The line lets any
+session clear without the safety check; delete it to undo. Say no, or close the question, and nothing changes: you type
+`/clear`. What Remote Control costs: a chat with it on cannot clear until it is switched off. The team switches it off,
+clears and switches it on again, but the app may block that switch or ask you first, and until then the chat keeps growing and
+uses more tokens (PS67).
 
 On another computer with a project that already has a team, your first message there starts a check for
 the team's sessions; when there are none, you get a greeting and an offer to set them up. The terminal CLI
