@@ -688,6 +688,7 @@ disagrees with this list, the list wins (PS54).
     clean tree, when it ran and now (card 845). Nobody judges that by eye: run the check as `heavy.py check <command>` ("Safe
     parallel work") at the top of a git work tree checked out at the commit (a `git archive` copy has no commit to prove).
     It prints the saved output of a matching pass, else runs it; a failed or interrupted run is never reused (card 845).
+    Name files in the command by paths from the repo's top, so another copy matches (card 845).
 16. No re-audit when a merge changes no code (owner, 2026-12-24, PS54).
 17. All six size-and-theme views only when the layout changed (owner, 2026-12-24, PS54). Otherwise check the views the change can affect
     and write the other cells "not run: layout unchanged" (PS54).

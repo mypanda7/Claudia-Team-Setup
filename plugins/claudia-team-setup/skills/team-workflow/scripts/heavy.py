@@ -34,11 +34,11 @@ HELD = "CLAUDIA_HEAVY_TICKET"  # set for the job, so a heavy.py inside it does n
 POLL = 1.0
 CMD_UNSAFE = set('&|<>^%"\r\n')
 FAR = 1 << 30  # Windows locks bytes against readers too: lock one far past the text (PS90)
-# Differs from session to session or shell to shell and says nothing about a check's result. Every other variable is
+# A session's or a shell's own ids and bookkeeping, which say nothing about a check's result. Every other variable is
 # part of the environment, so an unknown one means a rerun (card 845).
 NOISE = {HELD, "_", "PWD", "OLDPWD", "SHLVL", "CLAUDE_PID", "CLAUDE_EFFORT",
-         *("CLAUDE_CODE_" + name for name in ("SESSION_ID", "HOST_SESSION_ID", "CHILD_SESSION", "CHILD_NOTES_DIR",
-                                              "SESSION_ATTENDED", "MESSAGING_SOCKET", "MESSAGING_TOKEN"))}
+         *("CLAUDE_CODE_" + name for name in ("SESSION_ID", "HOST_SESSION_ID", "CHILD_NOTES_DIR", "MESSAGING_SOCKET",
+                                              "MESSAGING_TOKEN"))}
 
 if os.name == "nt":
     import msvcrt
@@ -321,6 +321,7 @@ def check_selftest(home: Path, env: dict, me: str, job, go, until) -> None:
     assert "output of the check" in again.stdout and first in again.stdout and "reused" in again.stderr, again
     expect(0, "another session", CLAUDE_CODE_SESSION_ID="two")
     expect(1, "another environment", NODE_ENV="other")
+    expect(1, "a flag that changes what hooks do", CLAUDE_CODE_CHILD_SESSION="other")
     expect(1, "another command", "extra")
     expect(1, "run never reuses", how="run")
 
