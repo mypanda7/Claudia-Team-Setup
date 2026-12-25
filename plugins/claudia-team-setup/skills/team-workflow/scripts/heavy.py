@@ -2,6 +2,7 @@
 """The one queue for heavy jobs (installs, full checks, Android builds), shared by every session on this machine (PS90).
 
   heavy.py run <command> [args...]   wait for your turn, run it, exit with its code
+  heavy.py check <command> [args...] the same for a check: a saved pass is shown instead of running it again (card 845)
   heavy.py pause | resume            the team pause: no job starts while it is on; a running one finishes
   heavy.py selftest
 
@@ -9,11 +10,20 @@ A job is a numbered ticket file that its own process keeps locked. The lowest lo
 first served), and the lock goes when the process ends, however it ends (PS90).
 shortcut: a hung job holds the queue until it is reported and stopped, and a heavy.py killed on its own leaves its
 command running while the next one starts; add a time limit or a process group if either happens (PS90).
+
+A pass is saved and reused only for the same commit, command and environment, at the top of a git work tree with nothing
+changed or untracked, before and after the run; anything else runs, and `run` always runs (card 845).
+shortcut: ignored folders (node_modules), databases and services are not part of the environment, and saved passes are
+never removed; use `run` where those changed (card 845).
 """
 import contextlib
+import hashlib
+import json
 import os
+import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -24,6 +34,11 @@ HELD = "CLAUDIA_HEAVY_TICKET"  # set for the job, so a heavy.py inside it does n
 POLL = 1.0
 CMD_UNSAFE = set('&|<>^%"\r\n')
 FAR = 1 << 30  # Windows locks bytes against readers too: lock one far past the text (PS90)
+# Differs from session to session or shell to shell and says nothing about a check's result. Every other variable is
+# part of the environment, so an unknown one means a rerun (card 845).
+NOISE = {HELD, "_", "PWD", "OLDPWD", "SHLVL", "CLAUDE_PID", "CLAUDE_EFFORT",
+         *("CLAUDE_CODE_" + name for name in ("SESSION_ID", "HOST_SESSION_ID", "CHILD_SESSION", "CHILD_NOTES_DIR",
+                                              "SESSION_ATTENDED", "MESSAGING_SOCKET", "MESSAGING_TOKEN"))}
 
 if os.name == "nt":
     import msvcrt
@@ -92,7 +107,100 @@ def ahead(folder: Path, mine: Path) -> list:
     return live
 
 
-def run(command: list) -> int:
+def git(*args) -> str:
+    return subprocess.run(["git", *args], capture_output=True, check=True).stdout.decode("utf-8", "surrogateescape")
+
+
+def clean_commit():
+    """The commit checked out here, or None unless this is the top of a git work tree with nothing changed or untracked."""
+    try:
+        # below the top, a copy unpacked inside another repository would answer with that one's commit
+        if git("rev-parse", "--show-prefix").strip() or git("status", "--porcelain", "--untracked-files=normal",
+                                                           "--ignore-submodules=none"):
+            return None
+        return git("rev-parse", "HEAD").strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def digest(path: str) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def saved_path(command: list):
+    """(commit, where a pass of this command on it is saved), or (None, None) when none may be saved or reused."""
+    commit = clean_commit()
+    if not commit:
+        return None, None
+    command = [shutil.which(command[0]) or command[0], *command[1:]]
+    here = os.path.normcase(os.path.realpath(".")) + os.sep
+    try:
+        # what the commit does not hold: ignored files here (.env), and the programs and files named outside the tree
+        ignored = [entry[3:] for entry in git("status", "--porcelain", "-z", "--ignored=matching").split("\0")
+                   if entry.startswith("!! ")]
+        outside = [path for path in (command[0], shutil.which("node"), *command[1:])
+                   if path and not os.path.normcase(os.path.realpath(path)).startswith(here)]
+        files = [(path, digest(path)) for path in ignored + outside if os.path.isfile(path)]
+    except (OSError, subprocess.CalledProcessError):
+        return None, None
+    # only the hash of all this is kept: arguments and variables can hold secrets
+    what = [commit, command, sys.version, platform.platform(), platform.node(),
+            sorted(item for item in os.environ.items() if item[0] not in NOISE), files]
+    key = hashlib.sha256(json.dumps(what).encode()).hexdigest()
+    return commit, queue_dir() / "checks" / f"{key}.log"
+
+
+def show(path: Path) -> None:
+    sys.stdout.flush()
+    sys.stdout.buffer.write(path.read_bytes())
+    sys.stdout.flush()
+
+
+def reuse(command: list) -> bool:
+    _, log = saved_path(command)
+    if not (log and log.is_file()):
+        return False
+    show(log)
+    print("heavy: reused a saved pass, not run again; saved output:", log, file=sys.stderr, flush=True)
+    return True
+
+
+def checked(command: list, env=None) -> int:
+    """A check's job once it has the turn: reuse a pass saved while it waited, else run it and save a pass (card 845)."""
+    if reuse(command):
+        return 0
+    commit, log = saved_path(command)
+    if not log:
+        print("heavy: not saved for reuse: that needs the top of a git work tree with nothing changed or untracked",
+              file=sys.stderr, flush=True)
+        return subprocess.call(command, env=env)
+    log.parent.mkdir(exist_ok=True)
+    part = log.with_suffix(f".{os.getpid()}.part")
+    try:
+        with open(part, "wb", buffering=0) as out:
+            out.write(f"heavy: check of commit {commit}, started {time.strftime('%Y-%m-%d %H:%M:%S')} "
+                      f"in {os.getcwd()}\n".encode("utf-8", "replace"))
+            print("heavy: output, shown when it ends:", part, file=sys.stderr, flush=True)
+            code = subprocess.call(command, env=env, stdout=out, stderr=subprocess.STDOUT)
+            out.write(f"\nheavy: exit {code}\n".encode())
+        show(part)
+        if code == 0 and clean_commit() == commit:
+            os.replace(part, log)
+            print("heavy: saved output:", log, file=sys.stderr, flush=True)
+        else:  # a failed run, or one that changed the tree, is never reused; an interrupted one never gets here
+            print("heavy: not saved for reuse: the check failed, or the tree or commit changed while it ran",
+                  file=sys.stderr, flush=True)
+        return code
+    finally:
+        with contextlib.suppress(OSError):
+            part.unlink()
+
+
+def check(command: list) -> int:
+    return 0 if reuse(command) else run(command, checked)  # a saved pass needs no turn
+
+
+def run(command: list, job=subprocess.call) -> int:
     folder = queue_dir()
     command = [shutil.which(command[0]) or command[0], *command[1:]]  # npm is npm.cmd on Windows (PS90)
     # Windows runs a batch file through cmd.exe, which reads the arguments again: ^ is lost and & starts a command (PS90)
@@ -103,7 +211,7 @@ def run(command: list) -> int:
         return 2
     held = Path(os.environ.get(HELD, ""))
     if held.parent == folder and held.is_file():
-        return subprocess.call(command)
+        return job(command)
     with gate(folder):
         number = max((int(p.stem) for p in folder.glob("*.job")), default=0) + 1
         mine = folder / f"{number:012d}.job"
@@ -129,7 +237,7 @@ def run(command: list) -> int:
                 said = state
             time.sleep(POLL)
         print("heavy: start", time.strftime("%H:%M:%S"), file=sys.stderr, flush=True)
-        return subprocess.call(command, env={**os.environ, HELD: str(mine)})
+        return job(command, env={**os.environ, HELD: str(mine)})
     finally:
         with gate(folder):
             handle.close()
@@ -149,6 +257,143 @@ while not (home / ("go-" + name)).exists() and time.time() < end:
     time.sleep(0.05)
 say(name + ".")
 """
+
+
+# The selftest's check: counts its runs in COUNT, and the file "mode" beside it says what goes wrong (card 845).
+CHECK_JOB = """import os, pathlib, subprocess, sys, time
+count = pathlib.Path(os.environ["COUNT"])
+with open(count, "a") as log:
+    log.write("x")
+print("output of the check", flush=True)
+mode = count.with_name("mode")
+mode = mode.read_text() if mode.exists() else ""
+if mode == "fail":
+    sys.exit(1)
+if mode == "hang":
+    time.sleep(60)
+if mode == "dirty":
+    pathlib.Path("new.txt").write_text("x")
+if mode == "move":
+    subprocess.check_call(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "moved", "--allow-empty"])
+"""
+
+
+def check_selftest(home: Path, env: dict, me: str, job, go, until) -> None:
+    """A check is reused only for the same commit, command and environment on a clean tree, else it runs (card 845)."""
+    repo, count = home / "repo", home / "count"
+    env = {**env, "COUNT": str(count), "CLAUDE_CODE_SESSION_ID": "one"}
+    command = [sys.executable, "-c", CHECK_JOB]
+
+    def git(*args) -> str:
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=repo,
+                              env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit() -> str:
+        git("commit", "-qm", "next", "--allow-empty")
+        return git("rev-parse", "HEAD")
+
+    def runs() -> int:
+        return len(count.read_text()) if count.exists() else 0
+
+    def heavy(*args, how="check", cwd=repo, **more):
+        return subprocess.run([sys.executable, me, how, *command, *args], cwd=cwd, env={**env, **more},
+                              capture_output=True, text=True, timeout=60)
+
+    def expect(ran: int, what: str, *args, code=0, **how):
+        before = runs()
+        done = heavy(*args, **how)
+        assert (done.returncode, runs() - before) == (code, ran), \
+            f"{what}: exit {done.returncode}, ran {runs() - before} times, not {ran}: {done.stderr}"
+        return done
+
+    def mode(text: str) -> None:
+        (home / "mode").write_text(text)
+
+    repo.mkdir()
+    git("init", "-q")
+    (repo / ".gitignore").write_text("local.env\nignored/\n")
+    (repo / "tracked.txt").write_text("a\n")
+    git("add", ".")
+    first = commit()
+
+    expect(1, "the first check")
+    again = expect(0, "the same commit, command and environment")
+    assert "output of the check" in again.stdout and first in again.stdout and "reused" in again.stderr, again
+    expect(0, "another session", CLAUDE_CODE_SESSION_ID="two")
+    expect(1, "another environment", NODE_ENV="other")
+    expect(1, "another command", "extra")
+    expect(1, "run never reuses", how="run")
+
+    (repo / "new.txt").write_text("x")
+    expect(1, "an untracked file")
+    expect(1, "still untracked")
+    (repo / "new.txt").unlink()
+    (repo / "tracked.txt").write_text("b\n")
+    expect(1, "a changed file")
+    (repo / "tracked.txt").write_text("a\n")
+    expect(0, "clean again")
+    (repo / "local.env").write_text("A=1\n")
+    expect(1, "a new ignored file")
+    expect(0, "the same ignored file")
+    (repo / "local.env").write_text("A=2\n")
+    expect(1, "a changed ignored file")
+    script = home / "outside.py"
+    script.write_text("1\n")
+    expect(1, "a file outside the tree", str(script))
+    script.write_text("2\n")
+    expect(1, "a changed file outside the tree", str(script))
+
+    commit()
+    expect(1, "a new commit")
+    commit()
+    mode("fail")
+    expect(1, "a failing check", code=1)
+    mode("")
+    expect(1, "after a failed run")
+
+    commit()
+    mode("dirty")
+    expect(1, "a check that dirties the tree")
+    (repo / "new.txt").unlink()
+    mode("")
+    expect(1, "after a run that dirtied the tree")
+    start = commit()
+    mode("move")
+    expect(1, "a check during which HEAD moved")
+    git("reset", "-q", "--hard", start)
+    mode("")
+    expect(1, "after HEAD moved during the run")
+
+    commit()
+    mode("hang")
+    before = runs()
+    stopped = subprocess.Popen([sys.executable, me, "check", *command], cwd=repo, env=env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    until(lambda: runs() > before, "the hanging check did not start")
+    if os.name == "nt":
+        subprocess.run(["taskkill", "-PID", str(stopped.pid), "-T", "-F"], capture_output=True, check=True)
+    else:
+        os.killpg(stopped.pid, signal.SIGKILL)
+    stopped.wait(30)
+    mode("")
+    expect(1, "after an interrupted run")
+
+    for folder in (repo / "ignored", home / "plain"):  # neither can prove which commit it holds
+        folder.mkdir()
+        expect(1, f"{folder.name}: not the top of a work tree", cwd=folder)
+        expect(1, f"{folder.name}: again", cwd=folder)
+
+    commit()
+    before = runs()
+    blocker = job("k", 1)
+    until(lambda: (home / "order").read_text().endswith("k "), "the blocker did not start")
+    twins = [subprocess.Popen([sys.executable, me, "check", *command], cwd=repo, env=env, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL) for _ in range(2)]
+    queue = home / ".claude" / "claudia-team-setup" / "heavy-queue"
+    until(lambda: len(list(queue.glob("*.job"))) >= 3, "the two checks got no tickets")
+    go("k")
+    assert [p.wait(30) for p in (blocker, *twins)] == [0, 0, 0]
+    assert runs() - before == 1, f"two queued identical checks ran {runs() - before} times"
 
 
 def selftest() -> None:
@@ -240,6 +485,7 @@ def selftest() -> None:
             else:
                 go("g")
                 assert stuck.wait(30) == 0 and queued.wait(30) == 0
+            check_selftest(home, env, me, job, go, until)
             assert not list(folder.glob("*.job")), "tickets left behind"
         finally:
             for process in started:
@@ -251,6 +497,8 @@ def main() -> None:
     args = sys.argv[1:]
     if args[:1] == ["run"] and args[1:]:
         sys.exit(run(args[1:]))
+    if args[:1] == ["check"] and args[1:]:
+        sys.exit(check(args[1:]))
     if args == ["pause"]:
         (queue_dir() / "paused").touch()
         print("heavy: paused, no job starts until resume")
@@ -260,7 +508,7 @@ def main() -> None:
     elif args == ["selftest"]:
         selftest()
     else:
-        sys.exit("usage: heavy.py run <command> [args...] | pause | resume | selftest")
+        sys.exit("usage: heavy.py run|check <command> [args...] | pause | resume | selftest")
 
 
 if __name__ == "__main__":
