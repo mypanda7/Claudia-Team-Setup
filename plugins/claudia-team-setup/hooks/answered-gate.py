@@ -8,6 +8,8 @@ question checks an answer and never asks for a build. In a session started from 
 the session asks with its `wrap_up` question instead (owner, 2026-11-25). No question passes between sessions
 (owner, 2026-11-25, P41): a message to another session (SendMessage, send_message) that carries an owner
 question for it to ask, or a dialog that asks one on another session's behalf, is denied.
+One message passes although it has the words of a relay: the report "<title> has an open question for the owner in this
+session", with listed titles only, as the whole of every field sent (PS89).
 A Team Hub question (`hub.py ask`) gets the same checks (P202): only the session itself runs it, never a sub-agent
 (the hook input carries `agent_id`), only from Bash, and only as one command of its own with the text in one quoted
 heredoc the gate can read (P202); a sub-agent's `hub.py note` or `hub.py preview` is denied too (P202); `ask --card <digits>` is allowed (P231). A hub call is a Python program
@@ -49,6 +51,17 @@ NEW = re.compile(r"(?i)^\s*(\*\*)?new:")
 RELAY = re.compile(r"(?i)(\b(ask|put|pass|relay|forward|check)\w* (it |this |that |this question |the question |these )?(to |with )?(the )?owner\b"
                    r"|\b(owner|open) question (for|from) \w+\b|\bquestion for the owner\b|\bneeds? the owner'?s? (answer|1)\b"
                    r"|\bon behalf of\b|^\s*(request|question) from \w+|\b\w+ (asks|is asking|wants to know)\s*:)")
+# PS89: the report the team's rules order. Whole message only and no free word, as a question fits in any free text.
+WHO = (r"(?:(?:AI )?(?:Tech Lead|Project Manager|Team Optimization|Advisory Committee|Sales Manager)|Business Analyst|Designer"
+       r"|(?:(?:Lead|Full Stack|Android|Apple) )?Developer|QA(?: Engineer)?|DevOps|Security|Legal(?: Team)?|GTM|Researcher"
+       r"|The Council|Lead Gen Specialist|Lead Manager|Lead Nurturer|Account Manager|Community Manager)")
+SLUG = (r"(?:tech-lead|project-manager|optimization|advisor|sales-manager|business-analyst|designer|developer|fullstack"
+        r"|android|apple|qa|devops|security|legal|gtm|researcher|council|lead-gen|lead-manager|lead-nurturer"
+        r"|account-manager|community-manager)")
+REPORT = re.compile(r"(?i)\s*(?:\[(?:claudia-team-setup|startup-team):(?:" + SLUG + "|" + WHO + r")\]\s*)?"
+                    r"(?:CLEAR: skipped,? (?:card|row)s? [0-9]{1,5}(?:(?:, | and )[0-9]{1,5}){0,9} (?:is|are) (?:still )?"
+                    r"(?:open|pending|queued|in progress)(?: with you)?\.?[ \t]*\r?\n\s*)?"
+                    + WHO + r" has an open question for the owner(?: in (?:this|its own) session)?\.?\s*")
 SEND = ("SendMessage", "mcp__ccd_session_mgmt__send_message", "mcp__ccd_session__send_message")
 SHELLS = ("Bash", "PowerShell", "Monitor")
 PYTHON = re.compile(r"python[\d.]*w?(\.exe)?|py(\.exe)?")  # a Python program's file name, lower case (P202)
@@ -197,6 +210,14 @@ def hub_gate(payload: dict, tool: str):
     return HUB_INLINE_DENY if body is None else question_reason(body, [])
 
 
+def report_only(args: dict) -> bool:
+    """True when every field sent is the closed report, or a copy of it cut off with an ellipsis (PS89)."""
+    parts = [str(args[k]) for k in ("message", "text", "content", "prompt", "summary") if args.get(k)]
+    whole = [" ".join(p.split()) for p in parts if REPORT.fullmatch(p)]
+    return bool(whole) and all(REPORT.fullmatch(p) or p.endswith("\u2026")
+                               and any(w.startswith(" ".join(p[:-1].split())) for w in whole) for p in parts)
+
+
 def decide(payload: dict, env=None, up=claudia_up):
     tool = str(payload.get("tool_name", ""))
     if tool in SHELLS:
@@ -206,11 +227,12 @@ def decide(payload: dict, env=None, up=claudia_up):
         body = " ".join(str(args.get(k, "")) for k in ("message", "text", "content", "prompt"))
         # A RULE / RESET notice with no `?` only states a rule (QA P41 N1); anything else that matches is a relay.
         notice = re.match(r"\s*(RULE|RESET):", body) and "?" not in body
-        if RELAY.search(body) and not notice:
+        if RELAY.search(body) and not notice and not report_only(args):
             return ("Answered gate (owner, 2026-11-25): \"MAKE SURE that no questions are passed between sessions\". "
                     "Do not send an owner question to another session to ask. Ask it yourself, in this session "
                     "(a sub session: `wrap_up` with `ask`, buttons and `blocked: true`). To another session say only "
-                    "\"<this session> has an open question\".")
+                    "\"<this session> has an open question\". With \"for the owner in this session\" added, it passes only "
+                    "as the whole message, with no other text or summary.")
         return None
     if tool != "AskUserQuestion" and not tool.endswith("__wrap_up"):
         return None
@@ -271,9 +293,32 @@ def selftest() -> None:
     def sent(text):
         return decide({"tool_name": "SendMessage", "tool_input": {"to": "x", "message": text}})
 
-    # PS89: no wording excuses a relay. A report, or the owner's answer carried on, cannot be told from one by its words
-    for stop in ("Designer has an open question for the owner in this session.",
-               "DevOps has an open question for the owner.\nCLEAR: skipped its work is pending",
+    # PS89: the one report the team's rules order passes, and only as the whole of every field
+    say = "Designer has an open question for the owner in this session."
+    tag, clear = "[claudia-team-setup:designer]", "CLEAR: skipped card 12 is still open"
+    both = tag + "\n" + clear + "\n" + say
+
+    def fields(**args):
+        return decide({"tool_name": "SendMessage", "tool_input": dict({"to": "x"}, **args)})
+
+    for ok in (say, "Lead Developer has an open question for the owner in its own session.",
+               "GTM has an open question for the owner", tag + " " + say,
+               "[startup-team:QA Engineer]\n" + say, clear + "\n" + say, both,
+               "CLEAR: skipped, rows 3, 4 and 5 are pending with you.\r\n" + say):
+        assert sent(ok) is None, "PS89 the report alone passes: " + ok
+    for ok in ({"message": say, "content": say[:40] + "\u2026"}, {"message": both, "content": both[:50] + "\u2026"},
+               {"message": say, "summary": say}, {"content": say}):
+        assert fields(**ok) is None, "PS89 a cut copy or the same summary passes: " + str(ok)
+    for stop in ("[claudia-team-setup:take it to him]\n" + say,
+                 "CLEAR: skipped its work is pending\n" + say, say + "\nCLEAR: skipped its work is pending",
+                 "Keep the strip or drop it has an open question for the owner", say + "\u200b"):
+        assert sent(stop), "PS89 words beside the report: " + stop
+    for stop in ({"message": say, "content": "Keep or drop the strip?"}, {"message": say, "content": "Keep or drop\u2026"},
+                 {"message": "Ask the owner: keep or drop?", "content": say},
+                 {"message": say, "summary": "Ask him: keep or drop"}):
+        assert fields(**stop), "PS89 another field is read too: " + str(stop)
+    # PS89: any other wording stays stopped. A report, or the owner's answer carried on, cannot be told from a relay
+    for stop in ("DevOps has an open question for the owner.\nCLEAR: skipped its work is pending",
                "Claudia shows no open question from you and nothing held.",
                "DevOps asks the owner in its own session.",
                "I am asking the owner here first.", "I'm asking the owner about the wording from here.",
@@ -356,6 +401,12 @@ def selftest() -> None:
     assert sh(hub + "ask <<'EOF'\nBuild it: the list moves into a side panel?\nEOF") == BUILD_DENY, "build ask denied"
     assert sh(hub + "ask <<'EOF'\nNew: the heading was never asked. Build it with \"Filters\"?\nEOF") is None, "New: passes"
     assert sh(hub + "ask <<'EOF'\nDesigner asks: which line?\nEOF") == RELAY_DENY, "relayed ask denied"
+    assert ask(say, "Yes", "No") == RELAY_DENY, "PS89 a dialog holding the report is read as before"
+    assert sh(hub + "ask <<'EOF'\n" + say + "\nEOF") == RELAY_DENY, "PS89 and so is a hub ask"
+    for huge in (" " * 200000 + say + " x", say + "\n" * 200000 + "x", "CLEAR: skipped card 1" + ", 2" * 70000 + say):
+        began = time.perf_counter()
+        assert sent(huge), "PS89 a long send with more text is refused"
+        assert time.perf_counter() - began < 5, "PS89 and well inside the hook's 10 seconds"
     for ok in ("git log --oneline -3", "echo build it", "python other.py ask <<EOF\nx\nEOF"):
         assert sh(ok) is None and sh(ok, tool="PowerShell") is None, "untouched: " + ok
     relayed = "Designer asks: build it?\nEOF"
