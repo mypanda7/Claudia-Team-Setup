@@ -2096,7 +2096,7 @@ VERIFY_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**VERIFY\b\**([^:\n]*):\*
 
 def handoff_problems(r: Path, n: str, text: str) -> list:
     """The proof lines a builder's result still misses before it is handed on: COMMIT, VERIFY and RED WITHOUT FIX.
-    It reads their form, not whether the run happened."""
+    It reads their form, not whether the run happened (PS88)."""
     def named(s: str) -> bool:
         return any(commit_repo(r, x) for x in re.findall(r"\b[0-9a-f]{7,40}\b", s))
 
@@ -2118,7 +2118,7 @@ def handoff_problems(r: Path, n: str, text: str) -> list:
 
 
 def rec_handoff(a) -> None:
-    """Read from disk, so it sees an unstaged record and one in a git-ignored .handoff/."""
+    """Read from disk, so it sees an unstaged record and one in a git-ignored .handoff/ (PS88)."""
     r, probs = root(), []
     for n in a.files:
         p = r / n
@@ -2172,7 +2172,7 @@ def lean_selftest() -> None:
 
 
 def handoff_selftest() -> None:
-    """Through the real command: each missing proof line is named and the run fails; a whole result passes."""
+    """Through the real command: each missing proof line is named and the run fails; a whole result passes (PS88)."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         r = Path(tmp)

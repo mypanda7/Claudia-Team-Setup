@@ -429,7 +429,7 @@ def selftest() -> None:
     never = " ".join(devops.split("\n## Never")[1].split("\n## ")[0].split())
     words = "The one exception is the clean-up of your own leftovers on this PC"
     assert never.count(words) == 1, "devops.md Never list does not have the clean-up exception"
-    # the builder's hand-off: a result line quoted, the proof check, and the commit id before the long tests
+    # the builder's hand-off: a result line quoted, the proof check, and the commit id before the long tests (PS88)
     for path, words in (
             (("skills", "team-workflow", "SKILL.md"), "Say done, passed or sent only with the line that shows it quoted"),
             (("skills", "team-workflow", "SKILL.md"), "was to send something and sent nothing fails loudly"),
