@@ -6502,6 +6502,9 @@ class ChatStore:
             # (row 840 P3) a confirmed direct message keeps one id per clientId, so "Try again" after a hub restart finds it
             mid = hashlib.sha256(("%s|%s" % (row, cid)).encode("utf-8", "replace")).hexdigest()[:16] if cid and not un and members is None else None
             had = mid and self._find(row, mid)
+            # another window that still exists is a new send, never a retry: after a restart none of the old windows is left
+            if had and had.get("pair") != pair and had.get("pair") in self.pairs:
+                had, mid = None, None
             if had:
                 if had["from"] == "me" and had["text"] == t and had["state"] != "expired" and not had.get("unconfirmed"):
                     return 200, {"msg": had}
@@ -18089,6 +18092,27 @@ def row840_selftest(tmp):
     again = send("once", "devops", cid="c1")
     assert again["id"] != one["id"] and again["state"] == "queued", "an expired one was not sent again"
     chat.db.close()
+    # P3, both sides, over a real restart: a second open window with the same clientId and words is its own message, and the retry
+    # after a restart (no window of the old run is left) adds no copy
+    home = os.path.join(tmp, "row840-p3")
+    os.makedirs(home)
+
+    def boot():
+        cs = ChatStore(lambda: now[0])
+        cs.db = Db(os.path.join(home, "p3-claudia.db"))
+        cs.restore(os.path.join(home, "p3-waiting.json"), rows)
+        return cs, lambda: cs.pair(cs.new_code(secrets.token_hex(8))[1]["code"])[1]["pair"]
+
+    def say(cs, window):
+        return cs.send("developer", "the same words", rows, window, cid="c9")[1]["msg"]
+
+    cs, window = boot()
+    a, b = say(cs, window()), say(cs, window())
+    assert a["id"] != b["id"] and [m["id"] for _, m in cs._waiting()] == [a["id"], b["id"]], "another open window's message was not queued"
+    cs.close()
+    cs, window = boot()
+    assert say(cs, window())["id"] == a["id"] and len(cs._waiting()) == 2, "a retry after a hub restart added a copy"
+    cs.close()
 
 
 def row625_selftest(hub, port, req, proj, tmp):
