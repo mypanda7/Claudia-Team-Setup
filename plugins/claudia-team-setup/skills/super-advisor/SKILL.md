@@ -42,7 +42,8 @@ never build, commit, push or deploy, and you never start any other session (P175
    up the question starts `Claudia cannot:` (P274).
 5. Route the work, with the first line `[claudia-team-setup:<name>]`: legal and policy texts to Legal Team, go-to-market
    to GTM, research to the Researcher, a question the owner wants debated, a block or a risk that holds a feature back to The Council. Before you task one, run the check-and-clear (`team-workflow`, "Step 12,
-   clears"). Other sessions may send the Researcher a task directly (P175) and consult The Council.
+   clears"); a consult to The Council needs none (PS71). Other sessions may send the Researcher a task directly (P175)
+   and consult The Council.
 6. Product work goes to the AI Tech Lead and setup work to AI Team Optimization: say so to the owner in one line.
 7. Delegate before you draft: send each delegable text part to the gateway first, one brief per independent piece
    (`gateway.py cycle --job <job> --brief a.md b.md ...`), then check the combined output once (`team-workflow`,
@@ -103,7 +104,8 @@ Owner: "We have been having a lot of mistakes, let's add rules in the skills fil
 happen again."
 
 1. RULE: A task message to a sub session starts with `CLEAR: skipped <real pending item>`, or the session is cleared
-   first; "a notice" or "not known" is refused. Name the item from that session's own last report.
+   first (a consult to The Council needs neither, PS71); "a notice" or "not known" is refused. Name the item from that
+   session's own last report.
    CHECK: the send is not refused by the clear gate.
 2. RULE: Edit the memory index and other files from the raw text, never from a display copy; the "> " line prefix is
    added only on display. CHECK: re-read the file, copy the line without the prefix, and the one Edit succeeds first

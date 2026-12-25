@@ -78,7 +78,8 @@ Each point is written down in `team-workflow` or the plugin's hooks and checks.
 - An owner mark in rule text goes only right after what the owner said or answered, quoted exactly. A detail a builder
   or an audit adds carries no owner mark and names its own source instead (`team-workflow`, "Setup changes", step 2).
 - A message to a session in the registry is refused by `hooks/clear-gate.py` unless the target was cleared, sent
-  `RESET:`, or the message has a `CLEAR: skipped <what is pending>` line naming real pending work.
+  `RESET:`, or the message has a `CLEAR: skipped <what is pending>` line naming real pending work. A consult to The
+  Council needs none of these (PS71).
 - One builder at a time commits to the team clone: two writers never share files (P78). Send the Tech Lead the
   `HEADS-UP:` line first so two pieces never build at once.
 - Keep rule text edits small; rule files hold only what makes the setup more efficient (session brief, "Focus"). Before

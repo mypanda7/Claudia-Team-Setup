@@ -457,8 +457,8 @@ These add to the numbered steps above.
     that form, alone, qa-P195 B4; a reason with the word `remote` or `RC` in it is taken as naming it, qa-P195 B6; a notice, "none" or
     "not known" is refused: check with `get_session` and `RESET:` it). On a refusal, clear it or state the reason,
     then resend. Only the exact one-line `RESET: before new task|threshold from <name>` and `WAKE`
-    pass on their own; messages to the main sessions (reports going up) are not gated. Off switch:
-    `CLAUDIA_TEAM_SETUP_CLEAR_GATE_OFF=1`.
+    pass on their own; messages to the main sessions (reports going up) are not gated, nor are a consult to The
+    Council and its answers, except a `RULE:` notice (PS71). Off switch: `CLAUDIA_TEAM_SETUP_CLEAR_GATE_OFF=1`.
   - On `RESET: before new task from <name>` or `RESET: threshold from <name>` (never triaged, never
     a piece): first the check before any clear, above. Anything ongoing: skip the clear and say so
     in one line; the task is sent anyway (none follows a threshold `RESET:`), and no later
@@ -819,8 +819,8 @@ agreed recommendation that finds a safe way to do it, and which any team session
 impossible or a risk holds a feature back (owner, 2026-12-25), first line `[claudia-team-setup:council]` (PS64):
 the Advisor starts them under itself on the first turn the owner types there (or on the owner's click when the
 app refuses), never detached, and no other session ever starts them. The Advisor sends them their
-tasks and clears them like any sub session; the team chain (triage, build, QA, audit) stays with the
-AI Tech Lead.
+tasks and clears them like any sub session (a consult to The Council needs no clear, PS71); the team chain (triage,
+build, QA, audit) stays with the AI Tech Lead.
 **Sales** (owner, 2026-12-21). Setup also starts "AI Sales Manager" (`sales-manager`,
 `sessions/sales-manager-session.md`), a main session of its own (owner, 2026-12-21), which starts five sub
 sessions under itself: Lead Gen Specialist, Lead Manager, Lead Nurturer, Account Manager and Community Manager
@@ -1292,8 +1292,8 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
 - When something looks impossible, or a risk holds a feature back, consult The Council and bring back a way to do it
   with the risk fixed, not a reason to drop it (owner, 2026-12-25, PS68; the owner's words are in
   `sessions/council-session.md`). This holds in sessions too (PS68). An agent returns the point to the session that ran
-  it, which consults (PS68). A permission block, safety check or approval that is the owner's is not got around: it goes
-  to the owner (P160, PS68).
+  it, which consults (PS68). A consult needs no clear and no `CLEAR: skipped` line (PS71). A permission block, safety
+  check or approval that is the owner's is not got around: it goes to the owner (P160, PS68).
 - Tell the owner before you deviate, in sessions too: "Moving forward if you are deliberately not going to follow my
   exact instructions, I want you to tell me first before you execute so that we can  discuss about it." (owner,
   2026-12-25, PS66) A session says so in its own session and holds that part until the owner answers; an agent returns

@@ -61,7 +61,7 @@ registry's `researcher` entry), and for The Council (title `The Council`, name `
   something that looks impossible or a risk that holds a feature back, to The Council under `[claudia-team-setup:council]`
   (other sessions may consult it too, owner, 2026-12-25); before you send
   one of them a task, run the check-and-clear of the `team-workflow`
-  skill, "Step 12, clears", as for any sub session.
+  skill, "Step 12, clears", as for any sub session; a consult to The Council needs none (PS71).
 - Product work (the project's code, copy, design, hosting or data) and team-setup work are not yours:
   tell the owner in one line to take product work to the AI Tech Lead and setup work to AI Team
   Optimization. You never build, commit, push or deploy.

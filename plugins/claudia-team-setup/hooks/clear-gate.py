@@ -12,6 +12,8 @@ PreToolUse on SendMessage / send_message / clear_session, PostToolUse on clear_s
   is denied: check the target with get_session and RESET it instead (owner, 2026-11-25).
   Targets outside the registry, and the main sessions (tech-lead, project-manager, optimization, advisor; P198), always pass,
   and so does a developer sub session's message up to the Lead Developer (P153).
+- A message to The Council passes from any session (owner, 2026-12-25, PS71), and so do The Council's own messages,
+  its answers. A `RULE:` notice stays gated both ways, under a `CLEAR: skipped` line too (PS71).
 - One message runs the hook twice (SendMessage to a desktop session, then send_message): the same
   text to the same session within 60 s passes as that one message.
 - CLAUDIA_TEAM_SETUP_CLEAR_GATE_OFF=1 turns it off. Any error lets the call through.
@@ -32,6 +34,7 @@ SKIPPED = re.compile(r"(?m)^\s*CLEAR: skipped[ \t]+\S")
 # Only the exact one-line forms pass, so no task rides in on them.
 RESET = re.compile(r"RESET: (before new task|threshold) from [^\n]{1,80}\s*$")
 WAKE = re.compile(r"WAKE\s*$")
+RULE = re.compile(r"\s*(?:CLEAR: skipped[^\n]*\n\s*)?RULE:")
 # A skip must name what is pending; these name nothing (owner, 2026-11-25).
 VAGUE = re.compile(r"(?i)\b(notice|not known|unknown|n/a|none|nothing|not a (new )?task|no task|unsure)\b")
 CONCRETE = re.compile(r"(?i)\b(piece|P\d+|fail\w*|re-?test|fix round|question|approval|build\w*|running|open|out|waiting|review|deploy|push|audit)\b")
@@ -146,6 +149,11 @@ def decide(payload: dict):
         ids = {n: e.get("id") for n, e in registry.items() if isinstance(e, dict)}
         if (name == "researcher" and host != ids.get("advisor")) or host == ids.get("researcher"):
             return None
+    # PS71: a consult to The Council and its answers need no clear; a RULE: notice stays gated.
+    council = registry.get("council")
+    council_id = council.get("id") if isinstance(council, dict) else None
+    if (name == "council" or (council_id and host == council_id)) and not RULE.match(text):
+        return None
     # P68: SendMessage to a desktop session also runs send_message, so the hook sees one message twice;
     # the same text within 60 s is that one message, not a new task.
     digest = hashlib.sha1(text.strip().encode("utf-8", "replace")).hexdigest()[:16]
@@ -180,7 +188,7 @@ def selftest() -> None:
             json.dump({"designer": {"id": "local_abc", "title": "Designer"}, "tech-lead": {"id": "local_tl"},
                        "qa": {"id": "local_qa"}, "project-manager": {"id": "local_pm"}, "advisor": {"id": "local_adv"}, "legal": {"id": "local_legal"},
                        "developer": {"id": "local_dev"}, "android": {"id": "local_and"}, "researcher": {"id": "local_res"},
-                       "dev-windows": {"id": "local_win"}}, handle)
+                       "dev-windows": {"id": "local_win"}, "council": {"id": "local_cou", "title": "The Council"}}, handle)
         sender = "selftest-" + os.urandom(6).hex()
         def call(tool, event="PreToolUse", **args):
             return decide({"tool_name": tool, "hook_event_name": event, "tool_input": args,
@@ -253,6 +261,21 @@ def selftest() -> None:
         assert call("SendMessage", to="local_res", message=ask) is not None, "the Committee clears it first (P175)"
         os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "local_res"
         assert call("SendMessage", to="local_abc", message="RESEARCH: answer") is None, "it answers (P175)"
+        tag = "[claudia-team-setup:council]\n"
+        for who in ("local_qa", "local_adv"):
+            os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = who
+            for turn in ("first", "second"):
+                assert call("SendMessage", to="local_cou", message=f"{tag}{turn} question, {who}") is None, ("PS71 a consult needs no clear", who, turn)
+            for bad in ("RULE: x", "CLEAR: skipped rule notice only\nRULE: x"):
+                assert call("SendMessage", to="The Council", message=tag + bad) is not None, ("PS71 RULE to The Council is gated", who, bad)
+        assert call("SendMessage", to="local_abc", message="PS71 task") is not None, "PS71 a task to another sub session is gated"
+        os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "local_cou"
+        assert call("SendMessage", to="local_qa", message="[claudia-team-setup:qa]\nboth members agree") is None, "PS71 The Council answers"
+        assert call("SendMessage", to="local_qa", message="[claudia-team-setup:qa]\nRULE: x") is not None, "PS71 RULE from The Council is gated"
+        with open(os.path.join(root, ".handoff", "team-sessions.json"), "w", encoding="utf-8") as handle:
+            json.dump({"qa": {"id": "local_qa"}}, handle)
+        assert call("SendMessage", to="local_qa", message="PS71 task") is not None, "PS71 no council entry: gated as before"
+        assert call("SendMessage", to="local_cou", message="PS71 task") is None, "PS71 no council entry: not a team target"
         os.environ.pop("CLAUDE_CODE_HOST_SESSION_ID")
         os.remove(state_path(root, sender))
     finally:

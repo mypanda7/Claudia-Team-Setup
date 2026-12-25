@@ -102,7 +102,8 @@ not happen again." Each rule below comes from a mistake that happened more than 
    browser. CHECK: the check file has a case per opener and a wait-for-page-switch case.
 9. RULE: A message to another session starts with `CLEAR: skipped <a real pending item of the recipient>`; a notice is
    no reason. When the session has no pending item, clear it first and send nothing else until it is cleared. CHECK:
-   the send is not refused by the clear gate; a send with no Clear-gate error shows it.
+   the send is not refused by the clear gate; a send with no Clear-gate error shows it. A consult to The Council
+   needs neither (PS71).
 10. RULE: Before building from a plan, check that the base tip has what the plan names (helpers, migration numbers)
     and list any difference in the record as a deviation. CHECK: `git grep` for each named helper on the worktree base.
 11. RULE: A piece that touches the team hub runs the team hub's full selftest alone, never beside another full run or a peer's. Save its log, exit code
