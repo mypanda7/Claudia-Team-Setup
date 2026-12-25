@@ -43,7 +43,8 @@ other session.
   else a non-archived session there titled exactly that (`start-team` step 3). More than one: list them and
   ask the owner which one to keep; start none of that name meanwhile.
 - Each one missing: ONE `start_session` call for it: initiation `user_asked` (the owner's setup rule), its
-  title and name, model sonnet, context `fresh`, `use_worktree: false`, never a worktree. Prompt: the line
+  title and name, model sonnet, effort medium (owner, 2026-12-25, PS86) (on the start call where it takes one,
+  else set right after the start), context `fresh`, `use_worktree: false`, never a worktree. Prompt: the line
   `[claudia-team-setup:<name>]`, then the full text of `sessions/<name>-session.md` from the plugin folder,
   then the line `PLUGIN FOLDER: <absolute path of this plugin's folder>`.
   Background: at least 80 characters on which project folder it serves and that it is one of the AI Sales

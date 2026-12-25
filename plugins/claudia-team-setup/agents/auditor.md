@@ -2,6 +2,7 @@
 name: auditor
 description: "Last gate before a task is called done: checks the task was completed as assigned (brief, owner's words, records, stated result), re-runs only those of the brief's VERIFY commands that have no saved run on that commit, PASS or FAIL."
 model: opus
+effort: medium
 tools: Read, Grep, Glob, Bash
 ---
 

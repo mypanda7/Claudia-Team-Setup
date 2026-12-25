@@ -2,6 +2,7 @@
 name: qa
 description: "Tests what was built, before the audit, very lean: 1 positive and 2 negative tests per piece (more for code real users run or that saves their data), PASS or FAIL with steps. Piece QA inside a task, or full QA as its own task from a written test plan."
 model: sonnet
+effort: medium
 tools: Read, Grep, Glob, Bash, Write
 ---
 

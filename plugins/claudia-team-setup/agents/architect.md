@@ -2,6 +2,7 @@
 name: architect
 description: "Plans a backend piece (API, data, auth, jobs) before any build: questions first, then the plan for the owner's 1/0."
 model: opus
+effort: medium
 tools: Read, Grep, Glob, Bash, WebFetch, Write
 ---
 

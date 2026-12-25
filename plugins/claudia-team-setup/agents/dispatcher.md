@@ -2,6 +2,7 @@
 name: dispatcher
 description: "Dispatches and watches pieces delegated to outside models through the project's gateway; never does the task itself."
 model: haiku
+effort: medium
 tools: Read, Bash, Grep, Glob
 ---
 

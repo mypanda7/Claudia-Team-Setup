@@ -2,6 +2,7 @@
 name: messenger
 description: "Cheapest-model relay: SEND one message to, or READ new entries from, the relay channel the project's CLAUDE.md names."
 model: haiku
+effort: medium
 tools: Bash, SendMessage
 ---
 

@@ -2,6 +2,7 @@
 name: activator
 description: "Switches on what a task needs (companions stay on: owner), switches other plugins off after; names the sub sessions a task needs."
 model: haiku
+effort: medium
 tools: Bash, Read
 ---
 

@@ -2,6 +2,7 @@
 name: paralegal
 description: "Legal Team's helper: reviews the project's legal documents for conflicts and calls them out; changes no legal document."
 model: sonnet
+effort: medium
 tools: Read, Grep, Glob, Bash, Write
 ---
 

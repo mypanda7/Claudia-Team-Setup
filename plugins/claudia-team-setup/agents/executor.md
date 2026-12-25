@@ -2,6 +2,7 @@
 name: executor
 description: "Builds one briefed piece: edits, runs VERIFY, makes one local commit and writes its record's `## Result` (P197); BLOCKED on any open decision."
 model: sonnet
+effort: medium
 tools: Read, Edit, Write, Bash, Grep, Glob
 ---
 

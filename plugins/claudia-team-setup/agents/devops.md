@@ -2,6 +2,7 @@
 name: devops
 description: "Git beyond one local commit, hosting, deploys and server checks: ANALYSE read-only, or PROPOSE steps for the owner's 1."
 model: opus
+effort: medium
 tools: Bash, Read, Grep, Glob
 ---
 
