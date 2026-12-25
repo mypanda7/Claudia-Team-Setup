@@ -18,7 +18,7 @@ Usage:
   team.py learn decide <id> 1|0
   team.py learn apply <id> --repo <clone of the team repository>
   team.py loadout inventory [--json] | plan --needs a,b | on|off <plugin> [--approved] [--by W] | selftest
-  team.py records index | find <words...> [--kind K] [--last N] | check-commit [files...] | selftest
+  team.py records index | find <words...> [--kind K] [--last N] | check-commit [files...] | handoff <files...> | selftest
   team.py conversations build | selftest
 """
 import argparse
@@ -728,7 +728,7 @@ def rec_selftest(_a) -> None:
         sha = subprocess.run(g + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle, src/Foo.java.\n", "n") == []
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle.\n", "n") == [f"FILES misses src/Foo.java (in {sha}) in n"]
-    parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest",
+    parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest", "handoff_selftest",
              "onefile_selftest")
     only = os.environ.get("TEAM_SELFTEST_PART")  # a child run of the parent below (P227)
     if only:
@@ -2091,6 +2091,49 @@ def rec_check_commit(a) -> None:
     print("staged records ok")
 
 
+VERIFY_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**VERIFY\b\**([^:\n]*):\**(.*)")
+
+
+def handoff_problems(r: Path, n: str, text: str) -> list:
+    """The proof lines a builder's result still misses before it is handed on: COMMIT, VERIFY and RED WITHOUT FIX.
+    It reads their form, not whether the run happened."""
+    def named(s: str) -> bool:
+        return any(commit_repo(r, x) for x in re.findall(r"\b[0-9a-f]{7,40}\b", s))
+
+    out = []
+    commits = [v for _, v in red_values(text, re.compile(r"()COMMIT:(.*)"))]
+    if not commits:
+        out.append(f"no COMMIT line in {n}: write COMMIT: <id> <subject>")
+    built = [v for v in commits if not re.match(r"not applicable:\s*\w", v, re.I)]
+    out += [f"COMMIT line names no commit here in {n}: {v[:50]}" for v in built if not named(v)]
+    verify = " ".join(v for _, v in red_values(text, VERIFY_HEAD))
+    if not verify:
+        out.append(f"no VERIFY line in {n}: write each check and what it printed")
+    else:
+        if not re.search(r'(?i)["\u201c][^"\u201d]{3,}["\u201d]|\bexit(?: code)?[ :=]+\d', verify):
+            out.append(f"VERIFY quotes no result line in {n}: put the output's own result line in double quotes, or its exit code (exit 0)")
+        if built and not named(verify):
+            out.append(f"VERIFY names no commit it ran on in {n}: add the commit id")
+    return out + red_line_problems(r, n, text)
+
+
+def rec_handoff(a) -> None:
+    """Read from disk, so it sees an unstaged record and one in a git-ignored .handoff/."""
+    r, probs = root(), []
+    for n in a.files:
+        p = r / n
+        text = p.read_text(encoding="utf-8-sig", errors="replace") if p.is_file() else ""
+        if p.name.startswith("record-"):
+            text = sections(text)["Result"]
+        probs += handoff_problems(r, n, text) if text.strip() else [f"nothing to check in {n}: no file or an empty ## Result"]
+    for x in probs:
+        print(x)
+    if probs:
+        print("NOT ready to hand on: add what is named above and run again")
+        sys.exit(5)
+    print(f"hand-off ok: {len(a.files)} record(s) checked")
+
+
 def lean_selftest() -> None:
     """PS22, through the real command: a paperwork slip is printed and committed; a leak or an untested fix is not."""
     import tempfile
@@ -2126,6 +2169,47 @@ def lean_selftest() -> None:
         (t / "result-P1.md").write_text("COMMIT: 1a2b3c4\nFIX: B1.\n", encoding="utf-8")
         code, made, said = commit(".handoff/t1/result-P1.md")
         assert (code, made) == (5, False) and "has no RE-TEST 1a2b3c4: PASS" in said and "no need to ask" in said, said
+
+
+def handoff_selftest() -> None:
+    """Through the real command: each missing proof line is named and the run fails; a whole result passes."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        r = Path(tmp)
+        git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git + ["init", "-q"], check=True)
+        (r / ".gitignore").write_text(".handoff/\n", encoding="utf-8")
+        (r / "a.test.ts").write_text("expect(1)\n", encoding="utf-8")
+        subprocess.run(git + ["add", "."], check=True)
+        subprocess.run(git + ["commit", "-qm", "a test"], check=True)
+        sha = run_git(r, "rev-parse", "HEAD").strip()[:9]
+        (r / ".handoff" / "t1").mkdir(parents=True)
+
+        def handoff_of(result: str) -> tuple:
+            (r / ".handoff" / "t1" / "record-P1.md").write_text(
+                "# Record P1\n\n## Brief\nCOMMIT: 1234abc\n\n## Result\n" + result + "\n## QA\n", encoding="utf-8")
+            p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P1.md"], cwd=r,
+                               capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
+            return p.returncode, p.stdout + p.stderr
+
+        verify = f'VERIFY: check -> "3 passed, exit 0"; on {sha}\n'
+        red = f'RED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
+        code, said = handoff_of(f"COMMIT: {sha} a test\n" + verify + red)
+        assert code == 0 and "hand-off ok" in said, (code, said)
+        code, said = handoff_of(f"COMMIT: {sha}\nVERIFY:\n- on {sha}: every selftest, exit 0\n\n" + red)
+        assert code == 0, (code, said)
+        for result, want in (
+                ("", "nothing to check"),
+                (verify + red, "no COMMIT line"),
+                ("COMMIT: 1234abc\n" + verify + red, "names no commit here"),
+                (f"COMMIT: {sha}\n" + red, "no VERIFY line"),
+                (f"COMMIT: {sha}\nVERIFY:\n\n" + red, "no VERIFY line"),
+                (f"COMMIT: {sha}\nVERIFY: check -> pass on {sha}\n" + red, "quotes no result line"),
+                (f'COMMIT: {sha}\nVERIFY: check -> "exit 0"\n' + red, "names no commit it ran on"),
+                (f"COMMIT: {sha}\n" + verify, "no RED WITHOUT FIX line"),
+                (f"COMMIT: {sha}\n" + verify + "RED WITHOUT FIX: not applicable: none written\n", "adds tests")):
+            code, said = handoff_of(result)
+            assert code == 5 and want in said and "NOT ready" in said, (want, code, said)
 
 
 def board_hold_selftest() -> None:
@@ -4510,6 +4594,9 @@ def main() -> None:
     c = rc.add_parser("check-commit")
     c.add_argument("files", nargs="*")
     c.set_defaults(fn=rec_check_commit)
+    h = rc.add_parser("handoff", help="name the proof lines a result still misses before it is handed on")
+    h.add_argument("files", nargs="+")
+    h.set_defaults(fn=rec_handoff)
     rc.add_parser("selftest").set_defaults(fn=rec_selftest)
 
     g = sub.add_parser("git").add_subparsers(dest="cmd", required=True)
