@@ -110,13 +110,23 @@ def walks(command: str, ps: bool) -> bool:
                 to = to[1:]
             at_root = bool(to) and is_root(to[0])
             continue
+        kept, drop = [], False
+        for a in args:  # redirections are no paths
+            if drop and not is_root(a):
+                drop = False
+            elif re.match(r"\d*[<>]", a):
+                drop = bool(re.fullmatch(r"\d*(>>?|<)", a))
+            else:
+                kept.append(a)
+                drop = False
+        args, low = kept, [a.lower() for a in kept]
         paths = [a for a in args if not a.startswith("-")]
         switches = False
         if name in ("du", "tree"):
             switches = name == "tree"
         elif name == "find":
             depth = low.index("-maxdepth") if "-maxdepth" in low else None
-            if depth is not None and low[depth + 1:depth + 2] in (["0"], ["1"]):
+            if depth is not None and low[depth + 1:depth + 2] in (["0"], ["1"]) and not {"-exec", "-execdir"} & set(low):
                 continue
             paths = []
             for a in args:
@@ -125,15 +135,21 @@ def walks(command: str, ps: bool) -> bool:
                 if a.startswith(("-", "!", "\\")):
                     break
                 paths.append(a)
+            if any(not p.startswith("/") for p in paths):  # Windows find: /i, /c, /v are its switches
+                paths = [p for p in paths if not re.fullmatch(r"/[A-Za-z]", p)]
         elif name in ("rg", "fd", "fdfind", "grep", "egrep", "fgrep"):
             if name.endswith("grep") and not any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--(dereference-)?recursive", a) for a in args):
                 continue
             if not {"--files", "-e", "--regexp", "-f", "--file"} & set(args):
                 paths = paths[1:]  # the first one is the pattern
+            # shortcut: only the last path is judged, so an option's value is never taken for one
+            paths = paths[-1:]
         elif name in ("ls", "dir", "gci", "get-childitem"):
             if name == "dir" and any(re.fullmatch(r"(/\w(:\w*)?)*/s(/\w(:\w*)?)*", a) for a in low):
                 switches = True
             elif ps or name in ("gci", "get-childitem"):
+                valued = ("-erroraction", "-ea", "-filter", "-include", "-exclude", "-depth")
+                paths = [a for i, a in enumerate(args) if not a.startswith("-") and not (i and low[i - 1] in valued)]
                 paths = [p for a in paths for p in a.split(",") if p]  # PowerShell takes a list of paths
                 if not any(re.fullmatch(r"-(s|r|re|rec|recu|recur|recurs|recurse)(:\$true)?", a) for a in low):
                     continue
@@ -205,12 +221,14 @@ def selftest() -> None:
         "python -c \"from pathlib import Path; list(Path('D:/').rglob('*'))\"",
         "python -c 'import os,sys; list(os.walk(sys.argv[1]))' D:/", "python - <<'EOF'\nimport os\nos.walk('D:\\\\')\nEOF",
         "node -e \"require('fs').readdirSync('D:/', {recursive: true})\"", "for f in $(find D:/ -type f); do echo; done",
+        "cd D:/ && du -sh . 2>/dev/null", "cd D:/ && du -sh . > out.txt", "find D:/ -maxdepth 1 -exec du -sh {} +",
     ]
     bash = ["ls -R D:/", "ls -laR /d/"]
     power = [
         "Get-ChildItem D:\\ -Recurse -File | Measure-Object Length -Sum", "gci -r D:/", "gci -Path 'D:\\' -rec",
         "ls D:\\ -Recurse", "dir -Recurse D:", "$s = (Get-ChildItem -Path D:\\ -Recurse | Measure-Object).Count",
         "$s=gci D:\\ -r", "Set-Location D:\\; Get-ChildItem -Recurse", "Get-ChildItem C:\\x,D:\\ -Recurse",
+        "Set-Location D:\\; Get-ChildItem -Recurse -ErrorAction SilentlyContinue -Filter *.log",
         "[System.IO.Directory]::EnumerateFiles('D:\\', '*', 'AllDirectories')", "& .\\scan.ps1 D:\\",
     ]
     allow = [  # from either tool
@@ -224,6 +242,8 @@ def selftest() -> None:
         'git commit -m "say \\"; du D:/ ;\\" no"', "# du D:/\ntrue",
         "git commit -F - <<'EOF'\ndu -sh D:/\nEOF", "git commit -m \"$(cat <<'EOF'\nno \"du D:/\" now\nEOF\n)\"",
         "git commit -m @'\ndu -sh D:/\n'@",
+        'tasklist | find /i "node"', 'cmd /c "dir | find /c /v \\"\\""', 'grep -rn -A 3 "D:/" src',
+        "rg -g '*.py' \"D:/\" hooks", 'grep -rn -e "D:/" src',
     ]
     for tool, extra in (("Bash", bash), ("PowerShell", power)):
         for command in both + extra:
