@@ -1475,12 +1475,14 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     writes the brief and answers under `.handoff/gateway/` and prints where the answer, or the combined file, is.
   - The caller checks the combined output once against the requirement and records `gateway.py review <id>
     pass|wrong|partly|unusable|unused --note ...`, so the scores keep improving.
-  - An outside model's review, code review or audit answer is a second opinion only: it passes, fails and replaces
-    no review, QA or audit of the team's own. Every check by an outside model, a judge's APPROVED included, gets a
-    last look from Claude before anything rests on it. The verdict says what was found: `pass`; `wrong` (it says
-    something false or does the wrong thing); `partly` (partly right, needs fixing); `unusable` (nothing in it can
-    be used); `unused` (nobody judged or used it, so it counts for no model, neither way). `wrong`, `partly` and
-    `unusable` count as a fail. None of this changes what is sent to outside models (card 823).
+  - An outside model's review, code review or audit answer is a second opinion only; a check by an outside model
+    gets a last look from Claude; and the record of verdicts keeps `wrong`, `partly` right and `unusable` apart
+    (owner, 2026-12-25, PS87).
+    Such an answer passes, fails and replaces no review, QA or audit of the team's own, and a judge's APPROVED is
+    such a check: Claude looks before anything rests on it. The verdict says what was found: `pass`; `wrong` (it
+    says something false or does the wrong thing); `partly` (partly right, needs fixing); `unusable` (nothing in it
+    can be used); `unused` (nobody judged or used it, so it counts for no model, neither way). `wrong`, `partly`
+    and `unusable` count as a fail. None of this changes what is sent to outside models (PS87).
   - A brief the judges check carries the owner's recorded answer, the record pattern and the whole changed
     file (owner, 2026-12-09, P135). The answer goes in word for word, the pattern is the one a record line
     must match, and the file goes in whole, not the diff alone (P135).
