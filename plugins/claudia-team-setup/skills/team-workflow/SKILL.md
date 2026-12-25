@@ -53,8 +53,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Sessions may ask each other (owner, 2026-12-25): "sessions should be able to ask questions to another session if
    they need information from another session to complete their task". Ask the sessions that may know before asking
    the owner (owner, 2026-12-25), and check the records too (card 789). Send such a question as one line, `INFO: <question>?`, which needs
-   no clear (card 789); the answer goes back with a first line `CLEAR: skipped your question is waiting on this` (card 789).
-   Quote an owner rule right after its `(owner, <date>):` mark (card 789). A session's answer is its report, never the
+   no clear when it opens with a question word and holds no comma, approval or `ok` word or request (card 789); the answer goes back with a first line `CLEAR: skipped your question is waiting on this` (card 789).
+   In a quoted owner rule only the closing words `before you ask the owner`, right after its `(owner, <date>):` mark,
+   get past the gate (card 789). A session's answer is its report, never the
    owner's approval (card 789), and an owner question or an approval still never passes through a session (card 789).
    No owner question travels out of the session that owns it. A session with an open owner question asks
    it in its own session (a sub session, started from another session, with its `wrap_up` question

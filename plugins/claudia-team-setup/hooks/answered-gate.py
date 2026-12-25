@@ -9,7 +9,8 @@ the session asks with its `wrap_up` question instead (owner, 2026-11-25). No own
 (owner, 2026-11-25, P41): a message to another session (SendMessage, send_message) that carries an owner
 question for it to ask, or a dialog that asks one on another session's behalf, is denied.
 Sessions may ask each other for information (owner, 2026-12-25): one `INFO: ...?` line may ask whether the owner was
-asked or has an open question, and an owner rule quoted right after its `(owner, <date>):` mark is not read (card 789).
+asked or has an open question, and in an owner rule quoted right after its `(owner, <date>):` mark the closing words `before you ask the owner`
+are not read (card 789).
 One message also passes although it has the words of a relay: the report "<title> has an open question for the owner in this
 session" (or "in its own session", or with no ending), listed titles only. Beside it only a role tag and one closed
 `CLEAR: skipped card|row <numbers> is|are [still] open|pending|queued|in progress [with you]` line may stand, before it.
@@ -76,9 +77,10 @@ STATUS = re.compile(r"(?i)\b(?:(?:have|has) \w+ (?:already )?asked|did \w+ ask) 
                     r"|\b(?:is there|do you have|have you) (?:an |any )?open question (?:for|from) (?:the )?\w+")
 # card 789: a status question that also carries a choice or the question itself is not lifted.
 CHOICE = re.compile(r"(?i),|\b(or|whether|which|if|should|shall|to \w+)\b|\d[ \t]*[=)]")
-# card 789: an owner rule quoted after its mark is not an order; a quote holding a question or options is read as before.
-QUOTED = re.compile(r"(\(owner, \d{4}-\d\d-\d\d(?:, [A-Z]{1,2}\d{1,4})?\):? ?)"
-                    r"[\"\u201c](?:(?!\d[ \t]*[=)])[^\"\u201c\u201d\n?\uff1f]){1,400}[\"\u201d]")
+# card 789: text cannot tell a quoted rule from an order in quotes, so one phrase is lifted: `before [you] ask[ing] the
+# owner` closing a quote that follows its mark, where nothing to ask can come after it (QA B1).
+QUOTED = re.compile(r"(\(owner, \d{4}-\d\d-\d\d(?:, [A-Z]{1,2}\d{1,4})?\):? ?[\"\u201c]"
+                    r"[^\"\u201c\u201d\n?\uff1f]{0,400}?\b[Bb]efore (?:you )?ask(?:ing)?) the owner(?=[.!]?[\"\u201d])")
 SEND = ("SendMessage", "mcp__ccd_session_mgmt__send_message", "mcp__ccd_session__send_message")
 SHELLS = ("Bash", "PowerShell", "Monitor")
 PYTHON = re.compile(r"python[\d.]*w?(\.exe)?|py(\.exe)?")  # a Python program's file name, lower case (P202)
@@ -265,7 +267,7 @@ def decide(payload: dict, env=None, up=claudia_up):
                     "\"<this session> has an open question\". With \"for the owner in this session\" added, it passes only "
                     "alone: before it only a role tag and a `CLEAR: skipped card <number> is pending` line, no other "
                     "text, and a summary must be the same report. A question for information is one line, `INFO: ...?`; "
-                    "an owner rule is quoted right after its `(owner, <date>):` mark.")
+                    "a quoted owner rule, right after its `(owner, <date>):` mark, may end `before you ask the owner`.")
         return None
     if tool != "AskUserQuestion" and not tool.endswith("__wrap_up"):
         return None
@@ -538,6 +540,13 @@ def selftest() -> None:
                  "INFO: Have you asked the owner to pick a colour?",
                  "INFO: Did you ask the owner should the strip stay?"):
         assert sent(stop), "card 789 still refused: " + stop
+    # QA B1: a mark before a quote does not turn an order to ask into a rule
+    assert sent('(owner, 2026-01-02): "Check the records before asking the owner."') is None, "B1 a rule passes"
+    for stop in ('CLEAR: skipped card 12 is pending\n(owner, 2026-01-02): "Ask the owner to drop the strip."',
+                 '(owner, 2026-01-02): "Before you ask the owner, drop the strip."',
+                 '(owner, 2026-01-02): "Ask the owner to drop it before you ask the owner."',
+                 '(owner, 2026-01-02): "Before you ask the owner to drop the strip."'):
+        assert sent(stop), "card 789 B1 still refused: " + stop
     assert fields(message="The rule " + rule, content="Ask the owner to pick\u2026"), "card 789 another cut text is read"
     assert ask("The rule " + rule, "Yes", "No") == RELAY_DENY, "card 789 a dialog is read as before"
     spec = importlib.util.spec_from_file_location("clear_gate", os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -545,6 +554,7 @@ def selftest() -> None:
     other = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(other)
     assert other.NOT_INFO.pattern == NOT_INFO.pattern, "card 789 both gates read the same words"
+    assert other.STATUS.pattern == STATUS.pattern, "card 789 both gates read the same status words"
     print("answered-gate selftest ok")
 
 
