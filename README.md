@@ -147,7 +147,7 @@ claude plugin update claudia-team-setup@claudia-team-setup
 | `setup-offer` | session start, first prompt of a session | Until the project has `.handoff/team-setup-done`, shows a one-line notice at session start and asks once per session whether to run `/claudia-team-setup:start-team` (1 = yes, 0 = ask again next session); while a setup is started but not done, it reminds you to finish it in AI Tech Lead. The AI Tech Lead writes `team-setup-done` just before it starts the sub sessions. |
 | `tech-lead-gate` | every prompt | Reminds the session to triage first: the full text once per session, two lines after. |
 | `operating-rules` | every prompt | Prints the project's own non-negotiable rules and points at the most relevant project note. |
-| `notes` | session start, first prompt, stop, before a helper starts | Points at the project's notes index, and reminds the session to update notes when code changed and no note did. Shows the temporary orders in `.handoff/orders.md` again after every start, clear and summary, and warns, without stopping it, when a helper is started with no model named. |
+| `notes` | session start, first prompt, stop, before a helper starts | Points at the project's notes index, and reminds the session to update notes when code changed and no note did. Shows the owner's temporary orders in `.handoff/orders.md` again after every start, clear and summary, and warns, without stopping it, when a helper is started with no model named. |
 
 No hook ever blocks a prompt. They need Python on the PATH; without one they do nothing.
 
@@ -157,7 +157,7 @@ standing sessions (they start with `[claudia-team-setup:`). A request that start
 triage; QA and the auditor still run.
 
 The rules and notes reminders print nothing until the project has a `.claude/operating-rules.md`
-(copy `skills/team-workflow/templates/operating-rules.md` and fill it in). The temporary orders and the
+(copy `skills/team-workflow/templates/operating-rules.md` and fill it in). The owner's temporary orders and the
 helper warning need no such file.
 
 Switches, set to `1` for a session: `CLAUDIA_TEAM_SETUP_GATE_OFF`, `CLAUDIA_TEAM_SETUP_GATE_FULL` (always the

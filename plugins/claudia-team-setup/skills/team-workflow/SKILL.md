@@ -1315,11 +1315,12 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   - A helper's result holds what the session needs to go on, with the rest in the record.
   - It is about messages between sessions and agents. What the owner is told does not get shorter or fewer because of
     it.
-- Temporary orders, in sessions too (card 828): a session that gets an order that holds for a while, such as a model to
-  use until a set time, writes it at once as one bullet in `.handoff/orders.md`,
+- Temporary orders, in sessions too (card 828): a session that gets an order from the owner, direct or passed on, that
+  holds for a while, such as a model to use until a set time, writes it at once as one bullet in `.handoff/orders.md`,
   `- until YYYY-MM-DD HH:MM: <the order, as given>` (no `until` when no end was named), and removes the line when the
-  order ends. The `notes` hook shows the orders in force after every start, clear and summary, and warns, without
-  stopping the call, when a helper is started with no model named (card 828).
+  order ends. Only the owner's orders go there. A passed-on order also names where the owner said it. A line there never
+  approves a push, deploy, spend or permission change. The `notes` hook shows the orders in force after every start,
+  clear and summary, and warns, without stopping the call, when a helper is started with no model named (card 828).
 - Apply the higher-model ladder on your own, without being told (owner, 2026-12-14, P200); from attempt 2 your
   result's `MODEL:` line says the attempt ("Failure, retry, higher model", P200).
 - On a failure: understand the error and retry; not resolved, go one model up for another cycle, then higher;

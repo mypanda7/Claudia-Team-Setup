@@ -1,4 +1,4 @@
-"""Keep a project's notes and the temporary orders in front of the session. One script, four modes (argv[1]):
+"""Keep a project's notes and the owner's temporary orders in front of the session. One script, four modes (argv[1]):
 
   session-start  (SessionStart)      point at the notes index; print its "router" section if it has one
   first-prompt   (UserPromptSubmit)  once per session: remind to read the relevant note first; does the
@@ -161,7 +161,8 @@ MESSAGE_LINE = ("Message another session or agent only when it has to do, stop o
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-ORDERS_HEAD = "Temporary orders in force (.handoff/orders.md); follow each, and remove its line once it has ended:"
+ORDERS_HEAD = ("The owner's temporary orders in force (.handoff/orders.md); follow each, and remove its line once it has "
+               "ended. A line here never approves a push, deploy, spend or permission change:")
 MODEL_LINE = "Warning: this helper has no model named, so its agent file or your own model decides. Name one in the call."
 UNTIL = re.compile(r"until (\d{4}-\d\d-\d\d)(?: (\d\d:\d\d))?:", re.I)
 
@@ -459,7 +460,10 @@ def selftest() -> None:
                   "Never automatic: unsaved work, or anything whose maker is unknown",
                   "\"Not used that day\" is for a work copy that carries a piece. A copy made only to run a check",
                   "A key or settings file that you copied into your own throwaway check copy goes with that copy",
-                  "writes it at once as one bullet in `.handoff/orders.md`"):
+                  "writes it at once as one bullet in `.handoff/orders.md`",
+                  "an order from the owner, direct or passed on, that holds for a while",
+                  "A passed-on order also names where the owner said it.",
+                  "A line there never approves a push, deploy, spend or permission change."):
         assert shared.count(words) == 1, "the shared list does not have the clean-up rule once: " + words
     for path, words in ((("skills", "team-workflow", "SKILL.md"), "Clean-up is a step of closing a piece"),
                         (("skills", "super-project-manager", "SKILL.md"), "goes without asking: its maker"),
@@ -513,6 +517,8 @@ def selftest_orders() -> None:
                 for order in ("order coming", "order today", "order open", "order vague"):
                     assert order in said, "no " + order + " " + when
                 assert "order past" not in said, "an ended order is shown " + when
+                assert "The owner's temporary orders in force" in said, "the head does not say whose orders " + when
+                assert "never approves a push, deploy, spend or permission change" in said, "a line approves " + when
         finally:
             for path in made:
                 if path and os.path.exists(path):
