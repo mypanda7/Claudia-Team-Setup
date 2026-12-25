@@ -264,7 +264,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
     Independent rows waiting for audit get one auditor per row, run in parallel, and the main session checks the combined output once (PS33, the Project Manager's recommendation).
 11. **Ship.** Before a push and after a release, items 2, 3, 9 and 10 of "Check, QA, audit" apply (PS54). `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After each completed audit, the owner is asked whether to push to production, with a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner, 2026-12-14, P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). That is an audit that passed on project work: send `devops` the commit ids; the rules are in `sessions/devops-session.md`, and a DevOps sub-agent returns the proposal for the main session to ask (P179). QA tells DevOps which features are ready (P171). Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production."). A row is Ready only when the whole row is built, QA passed, audited, its commits in git and no part open; a part-pass names its open part and the row stays in QA or Build; no row is Ready before its audit; DevOps lists only rows whose records show this (P229). No task goes to Ready to Push if it is not really ready to push, for example it has an existing dependency (owner, 2026-12-24, PS56). A dependency is anything still open: another row's commit or merge, a rebase, a pending OK or answer, an owner step, a failing dry run; the push word it waits for is not one (PS56). Claudia shows a card that would be in Ready to push in QA instead, pushed or not (the board file is not changed), when the current part of its Stage (before ` Was: `) holds it (`held`, `on hold`, `waiting` or `owner's call`) or names unfinished work (`Waiting for:`, `Open:`, `Left:`, `building`, `not started`, `not yet started`, `not built`, `not yet built`, `not run`, `not ready`, `pending`, `todo`, `fail`, `fails`, `failed`, `failing`, `failure`, `failures`, `half`, `halves`, `part`, `partly`, `partial`, `partially`, or `S` with a number), or when its Next cell has the word `waiting` anywhere, in a note after `Assigned:` too; in both cells a `waiting` that starts the wait for the owner's push word alone, described next, does not count, and the only other words of the Next cell that keep a card out are the dependency words that follow (P277, row 638; PS57). A card with an open dependency is not in Ready to push (owner, 2026-12-24, PS57). It is read in the current part of the Stage and in the Next cell, by these words (PS57): `depend on`, `depends on`, `depended on`, `depending on`, `dependent on`, `blocked`, `rebase`, `rebases`, `rebasing`, `pending`, a failing dry run (`fail`, `fails`, `failed` or `failing`, then `dry run`), or `dry run` followed within 40 characters, with no `.` or `;` between, by one of those four words, `stop`, `stops` or `stopped` (PS57). Write a new push wait as the push hold `Hold: owner (push word for <commit>; type it in <session>)` in the Stage ("Task board"), which keeps a ready card ready; the `waiting for` form that follows is how the page reads older cards (PS59). That wait is ready, not held or open, only when it is written as follows, with one space between the words: `waiting for` or `waiting only for`, with or without a `:` right after it; then optionally `the`; then optionally `owner` or `owner's`; then either `push` or `push word`, optionally followed by `: team repo`, or, in round brackets, `(push` or `(push word`, then optionally ` typed in a session` or ` typed in ` and a name of one to four words, each made of letters only (A to Z) and starting with a capital letter, then optionally `; team repo`, then `)`; then optionally `, then hub restart`; then optionally one `.`; and after that, white space aside, the text read ends or `Assigned:` follows (P277, row 638). The text read is the whole Next cell, or the current part of the Stage without the hub's own `card moved to …` marker when that is the Stage's last `;` part; the words are read in any case, but a name's capital letters and `Assigned:` only as written here (P277, row 638). A wait with anything else in it, or with anything but white space between it and the end of the text read or `Assigned:` (a second wait, `; QA still open`, `, after the QA fix`, a sentence about other work, a `…`), counts as any other `waiting`: the card is not in Ready to push (P277, row 638). An audit pass or `done local` named only in the history after ` Was: ` does not put a card in Ready to push; the other words of its Stage decide the column (P277, row 638). A card still in Ready to push leaves it by itself (Claudia shows it in Live / Done; the board file is not changed) when, and only when, all of this holds: the current part of its Stage has at least one whole word of 7 to 40 hex characters; git answers that every such word is in `origin/main`, as last fetched, of the project or the team repo clone; and the Stage does not end in `…` (as a cell cut for length does) without a ` Was: ` (P277, row 638). ` Was: ` and the Stage words above are read in any case (P277, row 638). An id of fewer than 7 characters, an 8-digit date, or one joined to a letter, digit or underscore, is not read (P277, PS61). A card that is not in Live / Done stays in Ready to push only on the proof of DevOps's passing dry run, described below; without it, and where its Stage is cut for length without a ` Was: `, it shows in QA (PS61).
     Ready to push means pushable now (PS45). The hub computes that column from DevOps's passing dry run; no session writes or drags a card into it (PS61). DevOps runs the dry run when an audit passes, never waiting for the card to be in Ready to push (PS61). A passing dry run to `main` without `--ship-anyway` writes a receipt in the repo's git folder (PS61). A card shows in Ready to push while its Stage names commit ids, each of them on `origin/main`, proven by a receipt made on the current `origin/main`, or a commit of `.handoff/` or `design/` alone, and at least one is proven by a receipt; otherwise it shows in QA, tagged partial (PS61). A STOP removes the receipt; write `not ready: <the STOP line>` in the card's Stage (PS45), and take that part out after a new passing dry run (PS61).
-12. **Close.** Record outcomes (below), mark open items done, collect the tech lead's LEARN
+12. **Close.** After the audit and before the task is called done, run `marshall` once for the task or the batch that closes
+    together; it calls out missed rules and never holds the task ("Marshall", below, PS65). Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
     nothing approved is left unbuilt, tell the owner once, in one line. Run `team.py conversations
     build`, add one row to the summary's table and update its "Where things stand" ("Conversation
@@ -667,6 +668,47 @@ disagrees with this list, the list wins (PS54).
 18. Drop the screenshots and free-models report lines; skip DevOps' second test build when the commit is unchanged
     (owner, 2026-12-24, PS54). The records check asks for neither line (PS57).
 
+## Marshall
+`marshall` (`agents/marshall.md`) reads the team's rules, checks whether they were followed and calls out who missed one.
+"Check everything for now, just monitor and call out any agent who violates any rule." (owner, 2026-12-25) In this
+section only the quotes with an owner mark are the owner's words; the rest is plain rule text (PS65).
+
+When it runs (PS65):
+- Per task: one run per task, or per batch that closes together, after the audit and before the task is called done. The
+  session that closes the task runs it, as a sub-agent on sonnet; it may raise the model for a hard case.
+- Per sweep: the Project Manager runs it once for what no single task shows (waiting pieces, cards without an owner, lost
+  handovers), and checks one of its call-outs against the log.
+- When asked: two rules look like they clash, a change to the team setup is about to be committed, or a session or agent
+  wants to know the right way to do a step.
+- Its brief names the task, the commits, the record files, the sessions and agents that worked on it, and where their logs
+  are.
+- It is no second audit and no gate: the auditor's verdict stays the only one, and no task, commit or push waits for
+  Marshall.
+
+On MISSED (PS65). "I want marshal to report rules violations to The Council" and "I also want you to raise violations in
+claudia chatbox." (owner, 2026-12-25) One session raises a miss: the one that found it, because it ran Marshall. The
+Council never posts it. In this order, in the same turn, also when the miss is its own:
+1. Look in `.handoff/council/rule-violations.md` for the same rule, the same session and the same task or commit. Already
+   there: stop, it was raised.
+2. Add it there: date, rule with file and line, who missed it, what happened, the fix, who raised it.
+3. Raise it once in its own Claudia chat, one notice per miss, with `hub.py violation` (`team-hub` skill), the text on
+   stdin, at most 600 characters, in plain words: who, which rule, what happened, the fix. It is a notice, never a question. Exit 4 with a
+   secret shape: take that out and post it again. Exit 1 (Team Hub not running): say it in the closing message instead and
+   note that in the log.
+4. Send The Council (the registry's `council` entry, by session id) the `RULE VIOLATION` blocks word for word, several in
+   one message: first line `[claudia-team-setup:council]`, second line `RULE VIOLATIONS: <how many> from Marshall`. It needs
+   no clear (PS71). No Council in the registry: put the blocks in the result and tell the main session.
+5. Read back that both arrived: the command's exit 0 and the send's own result. Only then write "reported to The Council"
+   in the task's result.
+Fix the miss without waiting for The Council. An agent that ran Marshall returns the blocks in its result, and its session
+does these steps.
+
+On the other verdicts (PS65): FOLLOWED needs nothing. A CONFLICT is not a violation and goes in no log: the session that
+asked follows "Conflicts go to the owner". A `GAP:` line blames no one: look for it in the same log file, add it when it is
+new, and send it once to AI Team Optimization (the registry's `optimization` entry, first line
+`[claudia-team-setup:optimization]`), which takes it through "Setup changes"; without that session, to the main session. A
+gap is not posted in the chat and not sent to The Council.
+
 ## Lean until live
 The owner said (typed in AI Team Optimization, 2026-12-22): "There's a lot of overkill security measures for the build, consult fable, let's just implement what is really necessary." Then: "Unecessary security check is costing time and token, we'll have a review of the app security before we launch." Then: "We are running lean and we should operate lean, we can have all the security measure once we are live." (owner, 2026-12-22, PS21)
 
@@ -689,7 +731,7 @@ The rest is plain rule text, not their words:
 
 The owner then said (via the owner's chat, 2026-12-22): "Each agent should be able to update their own skills." (owner, 2026-12-22, PS27) This extends the rules above from sessions to the plugin's agents (the files under `agents/`, each with its role skill under `skills/`). The rest is plain rule text, not their words:
 - Only an agent whose own agent file allows both the edit and a commit (today the executor) applies an owner instruction that should last to its own skill file and, where the instruction changes how it works, its own agent file, the same turn, by the same guarded commit as a session: `commit-team`, its own files only, `--bump`, never plain `git commit`, never a push.
-- Every other agent (the read-only ones such as auditor, tech-lead and skill-sub, and the ones whose agent file forbids writes or commits, such as qa, designer, architect, security and devops) never gets new tools for this. It returns the lasting instruction as a line `SKILL UPDATE: <file> <text>` in its report, and the session that ran it applies it to that file the same turn by the same guarded commit.
+- Every other agent (the read-only ones such as auditor, tech-lead, skill-sub and marshall, and the ones whose agent file forbids writes or commits, such as qa, designer, architect, security and devops) never gets new tools for this. It returns the lasting instruction as a line `SKILL UPDATE: <file> <text>` in its report, and the session that ran it applies it to that file the same turn by the same guarded commit.
 - An agent's efficiency idea goes in its report as `RECOMMEND: <what, saving, risk>`. The running session forwards it to the Optimization session, which brings it to the owner as a 1/0 proposal. An agent never changes its files on its own idea.
 - This rule changes no agent's tool list or permission.
 
@@ -980,7 +1022,7 @@ session by message, and no new one is started. So `tech-lead`, `designer`, `qa`,
 standing session when one exists, and `executor` runs go to the Lead Developer session when one
 exists; otherwise they open a role session like the others. `architect` and `auditor` runs go to the
 Tech Lead session when one exists, and otherwise open a role session.
-`skill-sub` and `activator` stay sub-agents: their answers are short and are needed at once.
+`skill-sub`, `activator` and `marshall` stay sub-agents: their answers are short and are needed at once.
 Fall back to sub-agents, for the whole task, when there is no such tool, when a start is refused,
 or when the owner says "here" or "no sessions". In that fallback the main session also asks the
 owner's questions itself, one at a time.
@@ -1307,7 +1349,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   session reruns you one rung up (`team-workflow` skill, "Failure, retry, higher model", P151).
 - Delegation loop (in a project whose CLAUDE.md has a gateway section): split the task into pieces ->
   `cycle --job <job> --brief <one file per piece>` -> your one check of the combined output ->
-  `review pass|fail` (P96). The anonymizer and the activator never delegate;
+  `review pass|fail` (P96). The anonymizer, the activator and `marshall` never delegate;
   the messenger follows the gateway section in its own file.
 - Before a question goes out, search what is already answered ("Answered-check"); ask only what is not (P273).
 - Before you wait on something (a command, a file, another process), check that it is really coming; if it is not,

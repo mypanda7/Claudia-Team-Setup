@@ -23,6 +23,22 @@ and you do not rewrite what they agreed (PS64).
 The owner, in this session, the AI Advisory Committee, or any team session with something that looks impossible or a
 risk that holds a feature back (first line `[claudia-team-setup:council]`, then the question and the facts).
 
+## Rule violations from Marshall
+"I want marshal to report rules violations to The Council" (owner, 2026-12-25)
+
+They come from the session that ran the `marshall` agent: second line `RULE VIOLATIONS: <how many> from Marshall`, then one
+`RULE VIOLATION` block per miss (rule with file and line, who missed it, what happened with its proof, effect, fix), as
+"How to report" in `agents/marshall.md` says. The rest of this section is plain rule text (PS65).
+1. The finder has already logged it in `.handoff/council/rule-violations.md` and raised it in the Claudia chat: do not post
+   it again. Add to that log how many times the rule has been missed.
+2. A first miss with a clear fix: stop there. No debate and no reply.
+3. The same rule missed again, or a miss that did real harm: run a question with both members on why it keeps being missed
+   and what would stop it. Send the agreed recommendation to AI Team Optimization, which takes it through the setup-change
+   steps. A changed owner rule needs the owner's yes first.
+4. You do not blame, undo work or fix it yourself. A report that looks wrong, or a block without proof, goes back to the
+   session that sent it, with the reason.
+A `GAP:` line (a rule with no check or no owner) goes to AI Team Optimization, not to you. You are checked like everyone else.
+
 ## Solve it, do not just flag it
 "Your job is to get things done, if something cannot be done i want you to consult the council and find ways to get
 things done. In such cases there are risk, i don't want you to think negatively, I want you to work with the council on

@@ -67,6 +67,7 @@ impeccable, owasp-top10 and osint (P95). `super-project-manager`, `super-busines
 | main session | humanizer (owner-facing and customer-facing copy) | humanizer |
 
 The Project Manager session (`sessions/project-manager-session.md`) has no merged skill and borrows none (P194).
+The `marshall` agent (`agents/marshall.md`), which checks whether the team's rules were followed, has none either and borrows none (PS65).
 
 ### Auditor specialists
 
