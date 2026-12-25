@@ -10,7 +10,8 @@ type (`--agent`: the team's types cannot start helpers), are left out.
 A turn that a background hook woke is never held: Claude Code sends `stop_hook_active` true through the whole of it.
 The owner's messages from Team Hub start such turns, so the turn that owes an answer there is never held. In any other
 turn the hub's own Stop hooks run beside this one: the answer goes out at the held turn end, whole, and the message
-after it finds nothing owed; hub_selftest() shows both.
+after it finds nothing owed. Where the hub missed it, the answer stays owed: `reply` does not send the `ALONE:` line in
+its place. hub_selftest() shows all of these.
 
 The counter is a file of dots in the temp folder, one per session and turn (`prompt_id`), with an empty file beside
 it for the reminder and one for the ask. Nothing of a chat is read from a log or written anywhere.
@@ -33,8 +34,8 @@ REMIND_TEXT = ("%d tool calls in this turn without a helper. The owner has decid
                "apply. Look at what is left now: every piece that does not wait for another one goes to its own helper.")
 ASK_TEXT = ("%d tool calls in this turn without a helper. The owner has decided that work is split. Look at what is left: "
             "start one helper for each independent piece, together, in the background. If nothing is left to split, "
-            "write one line `ALONE: <reason>` that says why this work could not be split. Your last message has already "
-            "gone out as it is: do not write it again.")
+            "write one line `ALONE: <reason>` that says why this work could not be split. Your last message has normally "
+            "gone out already: do not write it again.")
 
 
 def on_team(payload: dict) -> bool:
@@ -165,10 +166,10 @@ def hub_selftest(root: str, folder: str) -> None:
     def work(turn):
         ended(start([os.path.abspath(__file__)], event("PostToolBatch", turn, tool_calls=[{"tool_name": "Bash"}] * (ASK + 5))))
 
-    def turn_end(turn, active, text):
+    def turn_end(turn, active, text, post=reply_to):
         """The three Stop hooks at once, as the app runs them: (what this hook printed, the new listener)."""
         data = event("Stop", turn, stop_hook_active=active, last_assistant_message=text)
-        listener, reply, ask = (start(wait, data), start(reply_to, data),
+        listener, reply, ask = (start(wait, data), start(post, data),
                                 start([os.path.abspath(__file__)], data))
         assert ended(reply)[0] == 0, "the reply hook failed"
         return ended(ask)[1], listener
@@ -212,8 +213,19 @@ def hub_selftest(root: str, folder: str) -> None:
         status("idle")
         code, text = ended(listener)
         assert code == 2 and "third" in text and mine() == ["sent"] * 3, ("the waiting message was lost", code, text, mine())
-        turn_end("t3", True, "answer three")
+        listener = turn_end("t3", True, "answer three")[1]
         assert posted()[1:] == ["answer two", "answer three"], posted()
+        # the hub misses the answer at a held end: the `ALONE:` line does not take its place, and it stays owed
+        hub.chat.send("qa", "fourth", {"qa"})
+        assert ended(listener)[0] == 2
+        status("busy")
+        work("t4")
+        no_hub = [script, "reply", "--state-dir", os.path.join(root, "gone")]
+        assert json.loads(turn_end("t4", False, "answer four", no_hub)[0])["decision"] == "block"
+        turn_end("t4", True, "**ALONE:** one file\n")
+        assert posted()[3:] == [] and hub.chat.awaited("qa", sid), ("the ALONE: line was posted as the answer", posted())
+        turn_end("t5", True, "ALONE: x\nanswer four")  # only a message that is that one line is left out
+        assert posted()[3:] == ["ALONE: x\nanswer four"], ("the owed answer was lost", posted())
     finally:
         for run, out in started:
             if run.poll() is None:
