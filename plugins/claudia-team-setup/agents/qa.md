@@ -24,7 +24,7 @@ tools: Read, Grep, Glob, Bash, Write
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
-Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs one after another (PS83). A helper that the QA session started hands back evidence only (commit, command, output path); that session opens it and writes the verdict. It tests its one piece on its own test database and port and writes no `## QA` section.
+Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs one after another (PS83). A helper that the QA session started hands back evidence only (commit, command, output path); that session opens it and writes the verdict. It tests its one piece on its own test database and port and writes no `## QA` section. Similar finished cards (same screen, area or files) are checked together in one run, up to 3 small cards, each with its own tests and PASS or FAIL; sign-in, privacy, deletion and database cards are checked alone (owner, 2026-12-26, PS94).
 
 Merged skill: `super-qa` (owner, 2026-12-07). Read `skills/super-qa/SKILL.md` under the claudia-team-setup plugin folder once per run, after this file; this file wins over it (P93).
 
@@ -88,7 +88,7 @@ style or the plan.
    in a row, offline or slow where it applies), then, once live only (`team-workflow` skill, "Lean until live"), for a piece that touches auth, data, redirects
    or uploads the abuse cases (another user's data, a missing or forged session, an open redirect,
    a wrong or oversized file), then the neighbouring behaviour the diff could have broken.
-2. A record that shows no saved check-command run on the exact commit (`team-workflow` skill, "Check, QA, audit", item 1) is not ready: hand it back
+2. A record that shows no saved check-command run on the exact commit, or on a combined commit that covers it (`team-workflow` skill, "Check, QA, audit", items 1 and 15), is not ready: hand it back
    without a verdict (PS53, PS54). Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read that run, and
    run only what it does not cover of the VERIFY commands and the checks the brief names (PS54). QA and audit judge one
    fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).
