@@ -604,7 +604,8 @@ session. The grouped view is a file beside the board (P270).
     `no one`, `unassigned` or `tbd` or is empty or a bare dash, and `Hold: outside none`, `nothing` or `nobody` (PS59).
   - A row needs `Hold: owner` in Stage when its Stage or Next says `waiting` or `waits`, then `for` or `on`, then the owner,
     the owner's, or (with `the` or `your` before it) a push or push word, or says `Waiting for: ... Owner`, `owner's call`,
-    `your call` or `Needs you:`, or its Next starts with `Owner:`. A wait said right after `not`, `nothing`, `nothing is` or
+    `your call` or `Needs you:` (`Needs you: queued, not posted` beside `Hold: session <name> (question queued)` aside,
+    card 843), or its Next starts with `Owner:`. A wait said right after `not`, `nothing`, `nothing is` or
     `no longer` is not read, nor is `not your call` or `not the owner's call` (PS59).
   - A push hold is written `Hold: owner (push word for <commit>; type it in <session>)`. An owner hold whose bracket says
     `push` must name a commit (7 to 40 hex) that is in the project or the team repo clone, is not yet in `origin/main` and has
