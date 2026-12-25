@@ -678,10 +678,13 @@ When it runs (PS65):
   session that closes the task runs it, as a sub-agent on sonnet; it may raise the model for a hard case.
 - Per sweep: the Project Manager runs it once for what no single task shows (waiting pieces, cards without an owner, lost
   handovers), and checks one of its call-outs against the log.
+- Before every release is shown for a push, and once a day, for finished work that never went live: the session that shows
+  the release runs it before it shows it, and the Project Manager runs the daily one with a sweep (PS82).
 - When asked: two rules look like they clash, a change to the team setup is about to be committed, or a session or agent
   wants to know the right way to do a step.
 - Its brief names the task, the commits, the record files, the sessions and agents that worked on it, and where their logs
-  are; at a sweep also the clean-up counts from the last sweep's answer (PS82).
+  are; at a sweep also the clean-up counts from the last sweep's answer (PS82). For finished work that never went live it
+  names the live line, what the release holds and leaves out, and the commits in each app build (PS82).
 - It is no second audit and no gate: the auditor's verdict stays the only one, and no task, commit or push waits for
   Marshall.
 
@@ -696,8 +699,8 @@ Council never posts it. In this order, in the same turn, also when the miss is i
 2. Add it there, at the end: date, rule with file and line, who missed it, what happened, the fix, who raised it.
 3. Raise it once in its own Claudia chat, one notice per miss, with `hub.py violation` (`team-hub` skill), the text on
    stdin, at most 600 characters, in plain words: who, which rule, what happened, the fix. It is a notice, never a question. Exit 4 with a
-   secret shape: take that out and post it again. Exit 1 (Team Hub not running): say it in the closing message instead and
-   note that in the log.
+   secret shape: take that out and post it again. Exit 1, whatever the cause: say "not posted" in the closing message instead,
+   give the line the command printed, and note both in the log (PS82).
 4. Send The Council (the registry's `council` entry, by session id) the `RULE VIOLATION` blocks word for word, several in
    one message: first line `[claudia-team-setup:council]`, second line `RULE VIOLATIONS: <how many> from Marshall`. It needs
    no clear (PS71). No Council in the registry: put the blocks in the result and tell the main session.

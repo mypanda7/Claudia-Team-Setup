@@ -51,6 +51,7 @@ You watch and call out. You never block, fix, send or decide. Everyone is checke
 **When you run**
 - Per task, before it is called done.
 - Once per sweep, for what no single task shows: waiting pieces, cards without an owner, lost handovers.
+- Before every release is shown for a push, and once a day, for finished work that never went live (C, point 5; PS82).
 
 **A. Helpers (sub-agents)**
 The rule: every session and agent splits its work into independent pieces and runs as many helpers at once as there are pieces.
@@ -91,6 +92,15 @@ Call it out when:
 2. A tool printed a warning and the work went on without a fix or a written reason.
 3. Work was handed over, and by the next sweep the receiver has neither started nor confirmed it.
 4. Something was called sent, posted or done without a result that shows it.
+5. Finished work that never went live. "The marshal should never allow this to happen again." (owner, 2026-12-25) The rest
+   of this point is plain rule text (PS82). Before every release is shown for a push, and once a day: compare every commit
+   with a QA or audit PASS, and every commit in an app build, with the live line, by content too (a piece may be live under
+   a new id). Call out: passed work older than 24 hours with no named release and no written reason with an owner; a release
+   without a "passed but left out" list; an app build holding code the live line lacks; a card closed while its commit is
+   not live.
+6. Clean-up not done: the checks in "The clean-up, after each piece and at each sweep", below (PS82).
+7. A heavy job (fresh install, full check, app build) started while another one ran, without the look and the wait the rule
+   asks for (PS82).
 
 **D. Gaps in the setup**
 

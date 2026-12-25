@@ -47,9 +47,34 @@ def marshall_checks_clean_up():
     assert -1 not in at and at == sorted(at), ("Marshall's text misses a clean-up check", at)
 
 
+def marshall_checks_never_live():
+    """Marshall's list has points 5 to 7, and point 5 runs before a release and daily (PS82)."""
+    root = pathlib.Path(HOOKS).parent
+
+    def part(rel, heading):
+        text = (root / rel).read_text(encoding="utf-8")
+        return " ".join(text.partition(heading)[2].partition("\n## ")[0].split())
+
+    watch = part("agents/marshall.md", "\n## What you watch")
+    runs = part("skills/team-workflow/SKILL.md", "\n## Marshall\n")
+    wanted = ((watch, "5. Finished work that never went live."),
+              (watch, "Before every release is shown for a push, and once a day"),
+              (watch, "by content too"),
+              (watch, "passed work older than 24 hours with no named release and no written reason with an owner"),
+              (watch, 'a release without a "passed but left out" list'),
+              (watch, "an app build holding code the live line lacks"),
+              (watch, "a card closed while its commit is not live"),
+              (watch, "6. Clean-up not done"),
+              (watch, "7. A heavy job (fresh install, full check, app build) started while another one ran"),
+              (runs, "Before every release is shown for a push, and once a day"))
+    missing = [words for text, words in wanted if words not in text]
+    assert not missing, ("Marshall's text misses a never-live or heavy-job check", missing)
+
+
 def main():
     one_violations_log()
     marshall_checks_clean_up()
+    marshall_checks_never_live()
     for key in list(os.environ):
         if key.upper().startswith((NEW_ENV, OLD_ENV, "CLAUDE")):
             del os.environ[key]
