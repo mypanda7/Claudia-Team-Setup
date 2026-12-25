@@ -1,4 +1,4 @@
-"""Scan gate: a shell command that walks a whole drive (C:, D:, any letter) is refused.
+"""Scan gate: a shell command that walks a whole drive (C:, D:, any letter) is refused (card 839).
 
 PreToolUse on Bash and PowerShell. Fails open: unreadable input or a crash lets the command run.
 It reads the command's text only, so a scan inside another script, behind a variable or in a
@@ -12,9 +12,13 @@ SAY = ("Scan gate: a whole-drive scan is refused. For free space use one quick c
        "`Get-PSDrive D`); for sizes or a search, name the folder (D:\\Work).")
 DRIVE = r"(?:[A-Za-z]:(?:[\\/]+(?:\*(?:\.\*)?|\.)?)?|/[A-Za-z](?:/+(?:\*|\.)?)?)"
 ROOT = re.compile(DRIVE)
-HERE = ("", ".", "./", ".\\", "*")  # a path that means the current folder
+HERE = ("", ".", "./", ".\\", "*")  # a path that means the current folder (card 839)
+# search options whose next word is their value, never a path (card 839, QA B2): short letters per tool, long names
+VALUED = {"grep": "ABCmefdD", "rg": "ABCmefgtTdMjE", "fd": "etdE"}
+LONG = ("--regexp", "--file", "--glob", "--type", "--type-not", "--context", "--after-context", "--before-context",
+        "--max-count", "--max-depth", "--exclude", "--extension")
 QROOT = r"""\s*r?['"](?:[A-Za-z]:[\\/]*|/[A-Za-z]/?)['"]"""
-# inline code that walks a root written in it
+# inline code that walks a root written in it (card 839)
 CODE = re.compile(r"(?:os\.f?walk\(" + QROOT + r"|Path\(" + QROOT + r"\s*\)\s*\.(?:rglob|walk)\b"
                   r"|readdirSync\(" + QROOT + r"[^)]*recursive)")
 WALKS = re.compile(r"os\.f?walk\(|\.rglob\(|readdirSync\([^)]*recursive|AllDirectories")
@@ -24,7 +28,7 @@ HEREDOC = re.compile(r"""<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n(.*?)^[ \t]*\2[ \t]*$
 HERESTRING = re.compile(r"""@(['"])\n(.*?)\n\1@""", re.S)
 PART = re.compile(r"""
     (?P<comment>(?<![^\s;|&])\#[^\n]*)
-  | (?P<double>"(?:(?<![A-Za-z]:)\\"|[^"])*"?)
+  | (?P<double>"(?:(?<!(?<![A-Za-z])[A-Za-z]:)\\"|[^"])*"?)
   | (?P<single>'[^']*'?)
   | (?P<end>[;|&\n(){}]+)
   | (?P<space>[ \t]+)
@@ -95,7 +99,7 @@ def walks(command: str, ps: bool) -> bool:
     command = HEREDOC.sub(lambda m: "<<" + keep(m.group(4)) + " " + m.group(3), command)
     if ps and any(m.group(1) for m in DOTNET.finditer(command)):
         return True
-    at_root = False  # an earlier `cd` in this command went to a drive root
+    at_root = False  # an earlier `cd` in this command went to a drive root (card 839)
     for words in segments(command):
         words = strip_prefix(words)
         if not words:
@@ -111,7 +115,7 @@ def walks(command: str, ps: bool) -> bool:
             at_root = bool(to) and is_root(to[0])
             continue
         kept, drop = [], False
-        for a in args:  # redirections are no paths
+        for a in args:  # redirections are no paths (card 839)
             if drop and not is_root(a):
                 drop = False
             elif re.match(r"\d*[<>]", a):
@@ -135,15 +139,18 @@ def walks(command: str, ps: bool) -> bool:
                 if a.startswith(("-", "!", "\\")):
                     break
                 paths.append(a)
-            if any(not p.startswith("/") for p in paths):  # Windows find: /i, /c, /v are its switches
+            # Windows find: /i, /c, /v are its switches; its empty "" can be lost in quoting (card 839, QA B1)
+            if "/v" in low or any(not p.startswith("/") for p in paths):
                 paths = [p for p in paths if not re.fullmatch(r"/[A-Za-z]", p)]
         elif name in ("rg", "fd", "fdfind", "grep", "egrep", "fgrep"):
             if name.endswith("grep") and not any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--(dereference-)?recursive", a) for a in args):
                 continue
-            if not {"--files", "-e", "--regexp", "-f", "--file"} & set(args):
+            tool = "rg" if name == "rg" else "fd" if name.startswith("fd") else "grep"
+            paths = [a for i, a in enumerate(args) if not a.startswith("-") and not
+                     (i and (args[i - 1] in LONG or re.fullmatch(f"-[A-Za-z]*[{VALUED[tool]}]", args[i - 1])))]
+            given = tool != "fd" and any(re.fullmatch(r"-[A-Za-z]*[ef].*|--(regexp|file)(=.*)?", a) for a in args)
+            if not given and "--files" not in args:
                 paths = paths[1:]  # the first one is the pattern
-            # shortcut: only the last path is judged, so an option's value is never taken for one
-            paths = paths[-1:]
         elif name in ("ls", "dir", "gci", "get-childitem"):
             if name == "dir" and any(re.fullmatch(r"(/\w(:\w*)?)*/s(/\w(:\w*)?)*", a) for a in low):
                 switches = True
@@ -222,6 +229,7 @@ def selftest() -> None:
         "python -c 'import os,sys; list(os.walk(sys.argv[1]))' D:/", "python - <<'EOF'\nimport os\nos.walk('D:\\\\')\nEOF",
         "node -e \"require('fs').readdirSync('D:/', {recursive: true})\"", "for f in $(find D:/ -type f); do echo; done",
         "cd D:/ && du -sh . 2>/dev/null", "cd D:/ && du -sh . > out.txt", "find D:/ -maxdepth 1 -exec du -sh {} +",
+        "rg x D:/ src", "grep -r -eTODO D:/", "fd -g '*.log' D:/", "grep -r -A 3 TODO D:/",
     ]
     bash = ["ls -R D:/", "ls -laR /d/"]
     power = [
@@ -244,6 +252,8 @@ def selftest() -> None:
         "git commit -m @'\ndu -sh D:/\n'@",
         'tasklist | find /i "node"', 'cmd /c "dir | find /c /v \\"\\""', 'grep -rn -A 3 "D:/" src',
         "rg -g '*.py' \"D:/\" hooks", 'grep -rn -e "D:/" src',
+        'cmd /c "dir /b D:\\Work | find /c /v """""', 'grep -rn -A 3 "D:/"', 'grep -rn -e "D:/"',  # QA 839 B1, B2
+        'rg -n -C 2 "D:/"', "rg -g '*.md' 'D:/'", 'git commit -m "fix: the label:\\"x; find D:/ now\\""',  # B2, B3
     ]
     for tool, extra in (("Bash", bash), ("PowerShell", power)):
         for command in both + extra:
