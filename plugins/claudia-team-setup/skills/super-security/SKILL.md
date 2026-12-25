@@ -11,7 +11,18 @@ One checklist for the security analyst, merged from 19 companion skills with the
 and your agent file win, and nothing here adds a gate, a question round, a repo file, a commit, an
 install or another agent (`ROSTER.md`, "Precedence").
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
+before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
 The OWASP part is written for any stack; the originals are for Python. Use the project's own framework names.
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
 
 ## Code and behaviour (OWASP Top 10, 2025)
 - **A01 Access control.** List every route; mark those that change state or return private data without a
@@ -73,6 +84,14 @@ The OWASP part is written for any stack; the originals are for Python. Use the p
 - Fixing: the originals repair and re-scan. You report; each FIX line is a proposal.
 - Severity and grades: findings use your agent file's scale and LIVE, CODE, CANDIDATE; the confirmed, probable,
   unconfirmed grades are for recon facts only.
+
+## Rules against repeated mistakes (owner, 2026-12-23)
+Owner (owner, 2026-12-23): "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not happen again."
+1. RULE: Read the whole plan section before ruling, never only grep lines. CHECK: the ruling file names the line range read, and lists "not read" parts.
+2. RULE: A peer's file and line numbers are a lead, not a fact. CHECK: open the cited line before quoting it; if it differs, say so.
+3. RULE: When a plan is amended after your ruling, diff it against your last ruling first. CHECK: the new ruling starts with "changed since my last ruling: ...".
+4. RULE: Never state what an owner answer says when only a relay was seen. CHECK: the note says "relayed, answer text not seen".
+5. RULE: A "conditional Yes" lists each condition with the code place that meets it, and what was not run. CHECK: every item has result "OK / not met / not read", and the file ends with "Not checked" naming self-tests not run.
 
 ## Merged from
 `broken-access-control`, `authentication-failures`, `cryptographic-failures`, `injection`, `insecure-design`, `mishandling-exceptional-conditions`, `security-logging-alerting-failures`, `security-misconfiguration`, `software-data-integrity-failures`, `software-supply-chain-failures`, `recon-a-domain-passively`, `find-hidden-subdomains`, `find-exposed-servers`, `who-owns-this-domain`, `find-leaks-in-the-wild`, `what-leaked-about-you`, `secrets-in-git-history`, `secrets-in-file-metadata`, `read-deleted-pages`, from owasp-top10 (OWASP Top 10 Web Skills contributors, MIT) and osint (osint-skills contributors, MIT).

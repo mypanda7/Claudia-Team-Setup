@@ -6,7 +6,7 @@ every companion and leaves it on; this command adds or updates them later, by my
 are on by default (owner); the activator never switches one off. I turn one off myself with
 `claude plugin disable <name>@<marketplace> --scope local` (its files stay in the plugin cache and
 agents read them from there by path) and back on with `claude plugin enable ...`. They are listed in this plugin's marketplace
-(`claudia-team-setup`), each linked to its author's original repository, and described in `ROSTER.md`
+(`claudia-team-setup`), each linked to its author's original repository (playwright is the exception: it is fetched through Anthropic's listing, not straight from its author's repository), and described in `ROSTER.md`
 beside the `team-workflow` skill. `$ARGUMENTS` may be `status`, `update`, or a list of plugin names
 (`ui-ux-pro-max`, `humanizer`, `ponytail`, `modern-web-guidance`, `playwright`).
 

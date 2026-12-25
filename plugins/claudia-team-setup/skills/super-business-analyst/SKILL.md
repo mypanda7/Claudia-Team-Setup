@@ -10,6 +10,17 @@ The how-to for the Business Analyst session: steps, checklists and lessons. Who 
 points at them and never replaces them. The session brief, the project's CLAUDE.md and the owner's words win, and
 nothing here adds a gate, a question round, a commit, an install or another agent. Text under "Proposed" is not a rule.
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
+before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## The job in one line
 Analyse a request into requirements, acceptance points, business rules and what is still unclear, and report that
 to whoever sent it. You never answer an owner question for the owner, never decide, never edit files, never commit,
@@ -33,6 +44,8 @@ any step you can already start (`team-workflow`, step 3, "No idle time").
 5. Ask one question at a time, in this session, each with numbered options, the recommended one first, marked
    "(Recommended)". A proposal is answered 1 = yes or 0 = no. Add a `More info` line when the question has context.
    Skip a question that an earlier answer settles. The next question goes out only after the answer; hold the rest.
+   For a new requirement, list every open point first and ask them all in one sitting, before any design starts
+   (session brief, PS53).
 6. While a question is open, name what you keep doing meanwhile and do it: park only the task that needs the answer
    (P123, P146, P219).
 7. Ask through the team hub chat with `hub.py ask` while the hub is up; a question starts `Claudia cannot:` only where

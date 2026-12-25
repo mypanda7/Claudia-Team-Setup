@@ -11,6 +11,17 @@ the session is stays in `sessions/optimization-session.md` (the session brief), 
 `team-workflow` win, and nothing here adds a gate, a question round, a commit, an install or another agent. Text under
 "Proposed" is not a rule.
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
+before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## The job in one line
 Make the team's setup more efficient (fewer tokens, more work done by the free models, no step lost) and put every
 change through the setup-change route into git. Compliance checking is the auditor's job, so spend your turns on
@@ -55,6 +66,9 @@ Each point is written down in `team-workflow` or the plugin's hooks and checks.
 - `GATEWAY: none: not delegable` should name something that stays in the session (auth, permissions, payments, database,
   secrets, personal data, files, commands or tests, browsers, an owner question, an approval, a push or deploy, a re-run
   only).
+- With the gateway down or no allowance, the work goes through the Claude cycle (executors and judges on Claude models)
+  in `team-workflow`, "Claude cycle (FreeLLM down or no allowance)"; its record line is `GATEWAY: none: FreeLLM down,
+  Claude cycle <n> pieces, <j> judges, pass/fail` (PS41).
 - A records commit carries only its own piece's lines, or its title names every piece and every P-number whose lines it
   carries. A slip in a reason line or a title only warns (PS22; `team-workflow`, "Step 12, records commit").
 - The route is brief, build, QA, audit, records commit, the owner's push word, plugin update. Setup changes waiting at the

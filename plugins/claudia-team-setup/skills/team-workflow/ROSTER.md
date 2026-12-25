@@ -24,7 +24,7 @@ None of these ship with claudia-team-setup, and none of their content is copied 
 ("Roster") are condensed in our own words and name their sources. Each is its
 author's own work under its own licence. The claudia-team-setup marketplace lists each one with a link to
 its ORIGINAL repository, so installing or updating a companion fetches the author's latest version
-straight from there:
+straight from there (playwright is the exception: it is fetched through Anthropic's listing, not straight from its author's repository):
 
 ```bash
 claude plugin install humanizer@claudia-team-setup --scope local
@@ -41,7 +41,7 @@ before updating if you depend on its behaviour, and check this roster still name
 | `humanizer` | github.com/blader/humanizer | Plain, human wording for owner-facing and customer-facing copy |
 | `ponytail` | github.com/DietrichGebert/ponytail | A tie-breaker for how much code to write inside an approved piece |
 | `modern-web-guidance` | github.com/googlechrome/modern-web-guidance | The designer's modern web platform guidance (owner, 2026-12-09, P127) |
-| `playwright` | github.com/microsoft/playwright-mcp (listed in github.com/anthropics/claude-plugins-public) | Headless browser tools (MCP) for QA checks and website crawling; any session may use its tools, it brings no skill; it downloads a browser (about 150 MB) the first time it is used |
+| `playwright` | github.com/microsoft/playwright-mcp (listed in github.com/anthropics/claude-plugins-public) | Browser tools (MCP; opens a visible browser window by default) for QA checks and website crawling; any session may use its tools, it brings no skill; it may need a one-time browser install the first time it is used |
 
 A companion already installed from its author's own marketplace works just as well: the roster goes
 by the plugin's name, not by where it was installed from.
@@ -112,8 +112,8 @@ commit, a push or a config change that the rules above do not already allow. In 
 - **Git and shipping.** One commit per piece by the executor; everything else is a `devops`
   proposal the owner approves. A companion plugin's own build, ship, spec or plan command is not
   used as-is; its read-only review commands are fine.
-- **Tests.** The `feature-tests` and `test-gate` skills decide the layers and the runs. No whole
-  suite per piece on a skill's advice.
+- **Tests.** The `feature-tests` and `test-gate` skills decide the layers and the runs. The run before
+  a hand-off to QA aside (`team-workflow` skill, step 6, PS53), no whole suite per piece on a skill's advice.
 - **Audit.** The auditor's PASS or FAIL is the only verdict. Another plugin's "gate", "audit" or
   "must not ship" is advice: its findings go to the owner as 1/0 proposals.
 - **How much code.** A "write less" plugin is a tie-breaker inside an approved piece. It is never

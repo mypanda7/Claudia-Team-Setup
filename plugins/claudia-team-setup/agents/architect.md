@@ -18,8 +18,8 @@ tools: Read, Grep, Glob, Bash, WebFetch, Write
   splitting the work, writing each gateway brief (the prompt sent to a free model), making
   the one check of the combined output (owner, 2026-12-07), owner
   questions); the free models do the labor (drafts, rewrites, lists, summaries, transforms), sent
-  in small pieces. This holds only where a free model provider is set up; with none, you do the
-  work yourself.
+  in small pieces. This holds only where a free model provider is set up; with none, the Claude cycle does the labor instead (`team-workflow` skill, "Claude cycle (FreeLLM down or no allowance)"),
+  up to 8 pieces at once (PS42).
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
@@ -47,7 +47,7 @@ Read the project's CLAUDE.md first. Its rules, and the owner's answers in your b
 
 ## Where to look before designing (cite what you actually opened)
 1. The turn folder: the request, the decision block, the answers, and the design proposal or
-   design brief when the piece has a screen.
+   design brief when the piece has a screen and one exists.
 2. The project's own rules: CLAUDE.md, and the notes or decision records it names for this
    subsystem. Read the section that applies, not the whole file. Quote a rule when it drives a choice.
 3. The project's code: the data models and their fields, links and permissions; the existing
@@ -84,6 +84,8 @@ that showed it. Do not repeat a search whose result is already in the brief or t
   per row, a missing index); anything that conflicts with a project rule.
 
 ## Step 1: questions (stop here if there are any)
+For a new requirement this step runs before the design starts (`team-workflow` skill, step 4, PS53): there is no
+design yet, and that blocks nothing.
 Before any plan, list every decision the request, the design and the code do not settle: a field's
 type or limit, who may call a door, what happens to existing rows, an error's wording. Return:
 

@@ -11,6 +11,8 @@ Manager is stays in `sessions/project-manager-session.md` (the role file), and t
 the role file win, and nothing here adds a gate, a question round, a commit, an install or another agent. Text under
 "Proposed" is not a rule.
 
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## The job in one line
 Every owner instruction becomes a card the same turn, every card keeps moving, and nobody on the team, the Project
 Manager included, sits idle or stuck. You track, chase and ask; you never build, never push and never answer an
@@ -77,13 +79,13 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
       in six words>`. No id: post first, then write the row. Keep the N-ids in the board's own list too, because the chat may
       not show them back.
     - Held rows (owner, 2026-12-22, PS29; words as relayed by the Project Manager: "If there are tasks that are on hold and a user can free them up from being held up, make sure that there is a message in claudia."): a held row only the owner can free must have a NEEDS YOU post open; the session that holds it posts it, one open post per session at a time, the others wait as a card note and the line `Needs you: queued, not posted`, and are posted in turn as each is answered; the `Needs you: N-<n> (posted <time>)` line is written only after the post is up. A held row with no post is posted the turn it is found. The post asks only and approves nothing.
-    - Hold tag (owner, 2026-12-22, PS34; the Project Manager's recommendation 3, accepted: "I love your recommendations, let's go with that."): a held row says why in one fixed tag in its Stage cell only (the hub board reads the tag there and nowhere else), `Hold: owner | session <name> | outside <what>`, keeping exactly the one part that is the real wait: `Hold: owner` (only the owner can free it; the row also carries `Needs you: N-<id>` or `Needs you: queued, not posted`), `Hold: session <name>` (another session holds it) or `Hold: outside <what>` (an outside thing, such as a store review or a provider). The hub board reads the tag as held (PS34). A `Hold: owner` row with no `Needs you:` line is a rule slip: fix it at the next sweep.
+    - Hold tag (owner, 2026-12-22, PS34; the Project Manager's recommendation 3, accepted: "I love your recommendations, let's go with that."): a held row says why in one fixed tag in its Stage cell only (the hub board reads the tag there and nowhere else), `Hold: owner | session <name> | outside <what>`, keeping exactly the one part that is the real wait: `Hold: owner` (only the owner can free it; the row also carries `Needs you: N-<id>` or `Needs you: queued, not posted`), `Hold: session <name>` (another session holds it) or `Hold: outside <what>` (an outside thing, such as a store review or a provider). The hub board reads the tag as held (PS34), the push hold `Hold: owner (push word for <commit>; type it in <session>)` aside (PS59). A `Hold: owner` row with no `Needs you:` line is a rule slip, the push hold aside (PS59): fix it at the next sweep.
     - Re-check every open N-id each sweep: still unanswered in the chat? did he act in the named session? If he acted or
       answered and the row did not move within one sweep, read the owning session's events for the real block and rewrite the
       row from that; never copy the old row text forward. Close an N-id when the row moves, not on his reply alone.
-    - No duplicates: re-raise an open N-id at most once per agreed interval, under the same id; if the needed action changes, close the old id
-      ("replaced by N-<m>") and post one new one. Only one of the PM's own questions can be open at once: if the hub says another
-      is open, withdraw only a stale one of mine and say so in the report.
+    - No duplicates: re-raise an open N-id at most once per agreed interval, under the same id; if the needed action changes, the new
+      action waits for the open post's answer and goes in the next post (rule 12). Only one of the PM's own questions can be open at
+      once: if the hub says another is open, hold the new one for that session until it is answered (a different session's question can still go out, one per session).
     - Never relay, quote or paraphrase the owner's chat answer into another session as his approval, never ask another session
       or a sub-agent to do what the app refused, never reword a refused instruction: a refusal ends that route until he acts
       (P198, P276). Every other session posts its own NEEDS YOU the turn it hits a refusal and tells the PM the id in one line.
@@ -108,6 +110,8 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 ## The board
 - A row the turn an instruction arrives, "remember ..." rules included: the owner's exact words, the session, the
   stage, the next step (P212, P275).
+- A new requirement you take in: use plan mode and ask all the questions before the design starts, one at a time, all
+  in one sitting (owner, 2026-12-24, PS53).
 - Before a card is written, read the open cards and merge or group it where it fits. A fold loses no requirement:
   each distinct one keeps its own checklist line, and the full text is saved first (`team-workflow`, "Board sweep").
   A new row related to existing rows is grouped with them, and one that duplicates or is highly similar to an existing row is merged into it, with the requirements combined in one row (PS33; `team-workflow`, "Board sweep").
@@ -124,8 +128,12 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 - Board edits: read and write in one script run, keep the newline style and the trailing pipe of the last cell,
   check the result with the task hub's own board parser before committing, and post a card note at each change of
   stage (P212). Stage words matter: "pushed, live" is done; "waiting" or "held" keeps a row out of Ready. Write a push
-  wait as "waits for the owner's push word", never "Waiting for:". Every On hold card gets a card note with the reason.
-- A settled owner comment on a card (a held question answered) closes the hold: update the row and post a card note.
+  wait in the Stage as the push hold `Hold: owner (push word for <commit>; type it in <session>)` (`team-workflow`, "Task
+  board", PS59), which keeps a ready card ready, never as "Waiting for:". Every On hold card gets a card note with the reason.
+- Ready to push means pushable now (owner, 2026-12-23, typed to DevOps: "why did we have tasks that are not audited yet under ready to push? This should never happen" and "make sure this does not happen again, add it in your skill and create a script if needed, consult fable for a solution.") (PS45). No task goes to Ready to Push if it is not really ready to push, for example it has an existing dependency (owner, 2026-12-24, PS56). A dependency is anything still open: another row's commit or merge, a rebase, a pending OK or answer, an owner step, a failing dry run; the push word it waits for is not one (PS56). The hub computes Ready to push from DevOps's passing dry run; DevOps runs it when an audit passes, never "when the card is in Ready", and you never write or drag a card into the column (PS61). Write the card's commit ids in its Stage (PS61). On every board sweep, and whenever a commit output shows a page sync line or DevOps reports a STOP, have the dry run (`push-team ... --dry-run` or `push-project ... --dry-run` of `team.py git`) repeated for each repo with an audited card that is not live yet, in that column or not (PS45, PS61). If it stops, write `not ready: <the STOP line>` in the card's Stage in the same turn, in place of any push hold there (PS59), so the card leaves the column; after a new passing dry run take the `not ready:` part out, and the hub shows the card there again (PS45, PS61). Never tell the owner a card waits for the push word without that line (PS45).
+- A settled owner comment on a card (a held question answered): update the row and post a card note. It closes the hold
+  only when the answer was all the card waited for; where a step is still to be typed or done, `Hold: owner` stays
+  until the step is done, not until a Claudia answer (PS59).
 - Verify before you write: a peer's "pushed", "cleared" or "passed" is a claim until git or the record shows it.
   Check the file state before you tell a session something is cleared, and correct by message at once if you were wrong.
   After a push, re-read every row that names a commit and move the live ones.
@@ -148,7 +156,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 ## Records commits
 - Commit board, answers file and other records with `team.py git records-commit`, only the files you changed, never
   `git add` by hand (P126). It is local only.
-- Read its warnings: they stop nothing (PS22). Tell the session that owns the work about an unpushed code commit named in no `## Result`. Only a leak, or a FIX with no passing `RE-TEST`, stops a commit: that goes to the owner.
+- Read its warnings: they stop nothing (PS22). Tell the session that owns the work about an unpushed code commit named in no `## Result`. A leak, or a FIX with no passing `RE-TEST`, stops a commit: that goes to the owner. The only other stops are the two board save stops (`team-workflow`, "Task board"): fix the row each names and run again, with no need to ask the owner (PS59).
 - Files other sessions staged in the shared index get swept into your commit: run `git diff --cached --name-only`
   first, and if they are there, stop and let the session that runs the combined records commit carry your rows.
 - A records commit blocked by another session's uncommitted file: message that session at once to commit it (`[claudia-team-setup:<name>]` first line, one line naming the file), instead of waiting or sweeping the file into your commit (PS33, the Project Manager's recommendation).
@@ -212,6 +220,22 @@ once per sweep. `hub.py` is the team-hub skill's script (`skills/team-hub/script
   oldest rows too.
 - Rows folded off the board stay in history: they count for throughput, not for open work. Where cards are marked
   done when pushed, the push wait reads near 0 h; the real wait shows as the Ready column and the push backlog.
+
+## Rules against repeated mistakes (owner, 2026-12-23)
+Owner (owner, 2026-12-23): "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not happen again."
+1. RULE: Before telling the owner what the owner decided or what a record says, read the record line and quote file and line. Never from memory. CHECK: the message names the file and line it was read from.
+2. RULE: An answer that arrived through the team chat page is recorded and passed on as "received via Claudia", never as typed. Build or approve a security or permission step only on the owner's typed word. CHECK: no message calls a Claudia answer "typed".
+3. RULE: After every Stage edit run `stage_col` on the row. A card is ready to push only with its own QA PASS and audit PASS read in the record AND DevOps's passing dry run for the exact commit; the hub computes the column from that run, so never write a card into it (PS61). Avoid the words live, pushed, done, waiting, audit pass in a card that is not there. CHECK: stage_col prints the column meant, and the board shows the row in Ready to push only after the dry run.
+4. RULE: One question per message to the owner, in every message (Claudia questions, chat replies and reports alike; owner, 2026-12-23, via Claudia), so a bare number is unambiguous. CHECK: the message holds exactly one question.
+5. RULE: Messages to other sessions state facts and tasks, never "ask the owner whether ..." (the question-passing gate refuses it). CHECK: that phrase is absent.
+6. RULE: Line one of a message to a session is `CLEAR: skipped <a real pending item of that session>`; check its state first. A session not cleared since the last task needs a RESET. CHECK: line one names something that exists.
+7. RULE: In a question for Claudia put each option on its own line as "1 = ...", so the answer buttons show; a posted question that shows no buttons stays open (rule 12): the owner answers in their own words and the fix goes in the next question, never a withdraw to replace it. CHECK: one option per line.
+8. RULE: Every sweep, check each open row without a note for a day against the commit history (main branch, record files) and close or move what is already there. CHECK: no row older than a day without a dated note.
+9. RULE: When a hold is lifted, move the old "Hold:" text behind "Was:" (keep the history), then run stage_col. CHECK: the part before "Was:" has no hold word.
+10. RULE: Every delegable text part (card drafts, group summaries, sweep notes over three lines, record text) goes to gateway.py cycle first; each sweep report ends with "Gateway: N jobs", and 0 carries a reason. CHECK: the line is in the report.
+11. RULE: After every records-commit run `git log -1 -- tasks.md` or `git diff` on the file to see that the edit is committed (another session may have committed it already). CHECK: git diff of tasks.md is empty after the commit.
+12. RULE: Never ask a new question until the open question is answered in that session (owner, 2026-12-23, via Claudia, recorded in the Designer checkpoint): this includes withdrawing an open question to replace it. A wrong or incomplete question waits for its answer and the fix goes in the next one; a reply that is not a pick (feedback, "show me here") gets a plain answer or a preview, not a new question. CHECK: `hub.py open-questions` shows open=no for the session before any `hub.py ask` or `withdraw`.
+13. RULE: Every owner message is confirmed by the session it reaches (owner, typed in the PM session, 2026-12-23: "I want you to make sure that all my messages are confirmed by each session, add this to the all the skills of the sessions."): the first line of that session's reply says "Got it:" and what it will do, whether the message was typed in its own window or relayed by Claudia or the PM, and a busy session sends that line when its next tool round starts. That line comes before any other first line; a "Read from summary:" block or a hello goes underneath it (owner, 2026-12-23). A message the PM relays is confirmed back to the PM in the first reply; each sweep the PM names any session that has not confirmed (the delivery check shows which messages reached a session) and sends it the message again with its CLEAR line, as a message to act on and never as approval of a step the app refused (step 5e). CHECK: the reply starts with "Got it:"; the sweep report lists no unconfirmed message.
 
 ## Proposed (become rules only on the owner's 1)
 From flow-metrics practice (Little's Law, aging work in progress) and Theory of Constraints. Nothing here is a rule yet.

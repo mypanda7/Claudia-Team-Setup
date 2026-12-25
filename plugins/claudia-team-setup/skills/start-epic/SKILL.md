@@ -106,8 +106,8 @@ someone records its verdict. Defer honestly and name what closing it needs.
 
 ## Merging a multi-card run
 The owner merges, card by card: checks green and every criterion judged. Changes that alter the
-data model go last, with a pause between merges where a deploy migrates. The full suite gates
-the release, not each card.
+data model go last, with a pause between merges where a deploy migrates. The full check runs
+before any push, zero failures (`team-workflow` skill, "Check, QA, audit", item 2, PS54).
 
 ## Red flags: stop
 - A deferral written only in chat or in the pull request body.

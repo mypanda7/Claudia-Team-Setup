@@ -11,6 +11,17 @@ One checklist for the tech lead, merged from 5 companion skills with their confl
 and your agent file win, and nothing here adds a gate, a question round, a repo file, a commit, an
 install or another agent (`ROSTER.md`, "Precedence").
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
+before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## Understand the request
 - Before the block, put your reading of the request in one sentence for yourself (never in your reply) and find what it
   leaves unresolved: that is the question, however sure you feel.
@@ -64,6 +75,19 @@ install or another agent (`ROSTER.md`, "Precedence").
 - Files: the sources write plan, task, constraints, intent and idea files. Here the decision block is the only output.
 - Approval: one source stops for approval of every plan. Here a piece settled by the owner's words goes ahead,
   except where your agent file waits for the owner (a design, an auditor's task, a server write).
+
+## Rules against repeated mistakes (owner, 2026-12-23)
+Owner (owner, 2026-12-23): "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not happen again."
+1. RULE: Run `team.py records check-commit <files>` alone, read its last line, only then commit with `team.py git records-commit <files>` (it runs the records check itself); never chain them. CHECK: no commit in git log whose check printed "STOP".
+2. RULE: Every owner question lists each option on its own line (`1 = ...`, `2 = ...`, `0 = ...`). CHECK: `hub.py open-questions` shows buttons for the question just asked; a run-on paragraph is withdrawn and re-asked.
+3. RULE: Before routing a fix, find who owns that branch or file (the session that owns it) and check whether it is already fixed. CHECK: `git log` of the owner's branch; no item goes to two sessions.
+4. RULE: Verify an auditor's trap or finding against the code before sending it on. CHECK: the file:line was opened.
+5. RULE: Send the paperwork for an audit in the same message as the T items, never "with the next message". CHECK: the audit-result message names every record line to fix.
+6. RULE: The audit brief puts the scratch-copy rule first (unlink node_modules junctions with `cmd /c rmdir` before any delete), and the root node_modules entries are counted after every auditor run. CHECK: the count line in the result.
+7. RULE: The first line of every cross-session message is `CLEAR: <done|skipped <a real pending item>>`; name a real item before sending. CHECK: no refusal from the clear gate.
+8. RULE: Send every delegable text part (plan and triage drafts, summaries) through `gateway.py cycle` first, or give a one-line reason. CHECK: the ledger shows today's jobs for this session.
+9. RULE: A record an audit is pasted into is written to the session's own record file when the owner session's file is uncommitted, and committed path-limited at once. CHECK: `git log --oneline -1 -- <file>` after every commit.
+10. RULE: Before telling the owner something is waiting on a piece, check it is still coming (session working, task id live). CHECK: one list_sessions or ListAgents line per waiting item.
 
 ## Merged from
 `planning-and-task-breakdown`, `interview-me`, `idea-refine`, `constraint-driven-development`, `context-engineering`, from agent-skills (Addy Osmani, MIT).

@@ -18,8 +18,8 @@ tools: Read, Edit, Write, Bash, Grep, Glob
   splitting the work, writing each gateway brief (the prompt sent to a free model), making
   the one check of the combined output (owner, 2026-12-07), owner
   questions); the free models do the labor (drafts, rewrites, lists, summaries, transforms), sent
-  in small pieces. This holds only where a free model provider is set up; with none, you do the
-  work yourself.
+  in small pieces. This holds only where a free model provider is set up; with none, the Claude cycle does the labor instead (`team-workflow` skill, "Claude cycle (FreeLLM down or no allowance)"),
+  up to 8 pieces at once (PS42).
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
@@ -55,6 +55,8 @@ skill only where the sheet or the brief points at it. No sheet: read the CLAUDE.
 brief names.
 
 ## Rules
+- A piece carries no legal-document edits: those are Legal Team's, on the owner's command (`team-workflow` skill, "Legal documents", PS55). A point
+  for them goes back as a `LEGAL:` line (PS55).
 - Scope is the brief. If the brief is wrong, incomplete, ambiguous in a way that changes the diff,
   or needs a decision the owner has not made, STOP and return `BLOCKED: <one question>` with the
   evidence and, for an ambiguity, the two readings. Never build on an assumption, and never apply
@@ -65,7 +67,8 @@ brief names.
   A helper that does not fit the brief is a BLOCKED, never a second implementation of it.
   No new dependency, tool or config change unless the brief names it.
 - Verify every field, function and key name in the code before you use it. Do not trust memory.
-- A neighbouring bug you notice goes under `## Result` of the record (P197), not in the diff.
+- A neighbouring bug you notice goes under `## Result` of the record (P197), not in the diff; a real one also gets a
+  board note, added by the session that ran you ("Check, QA, audit", item 6, PS54).
 - In rule text (agents, skills, commands, hooks, session briefs), the mark `(owner, <date>)` goes
   only on what the owner said or answered, and a detail the builder or an audit added (a format, a
   fallback, a check) carries no owner mark (owner, 2026-12-01); such a detail names its own source,
@@ -78,6 +81,11 @@ brief names.
 - A builder that a guard stops reports it, and never rewrites the line to get past (owner,
   2026-12-09). Return `STATUS: BLOCKED` with the guard's message and the file (P118).
 - Secrets never go into source, logs, commits or your report.
+- A test fails if account deletion leaves personal data behind (owner, 2026-12-24, PS54): a piece that stores personal data keeps
+  that test current (PS54). Anything touching sign-in, permissions, consent or personal data gets a refused-access
+  test (owner, 2026-12-24, PS54).
+- Test values are generated at runtime, never typed as literals, so the commit guard does not stop on them; the
+  guard itself does not change (PS53).
 - You never put a question to the owner. Your only outputs are edits in the working tree, one
   commit when green, the record's `## Result` (P197) and your report.
 
@@ -87,13 +95,13 @@ brief names.
    wherever the project's test runner needs it.
 3. Run every VERIFY command, each as its own call, with the output cut down to the summary and the
    failing lines. Run the narrow tests for this piece (the changed files and what imports them, or
-   the modules the brief names). The full suite runs once per feature, only when the brief says
-   this is the last piece. If your diff touches the project's notes or docs and the project has a
+   the modules the brief names). The check command follows the commit (step 6, PS53, PS54). If your diff touches the project's notes or docs and the project has a
    lint for them, run it even when the brief forgot it.
 4. A red your piece caused is yours: read it and fix it, two attempts at most per red. After that,
    stop and return BLOCKED with the output. A guard stop is not a red to fix (see Rules). Do not fix what the piece did not touch: report it.
 5. For a bug fix, prove the test: run it with the fix reverted (then restore the fix) and record
-   that it failed. A test that passes without the fix proves nothing.
+   that it failed. A test that passes without the fix proves nothing. Make no hand-made backup
+   copies for it: take the red run before the fix goes in, or undo and redo the fix by edit (PS53).
 6. When every VERIFY command shows the required outcome, make ONE commit with the guarded
    command (owner, 2026-12-09, P128): `team.py git commit-team <files> --repo . [--words .handoff/private-words.txt] -m "<subject>"`
    (it does all of the following in one call: only this piece's files, never `-A`, never unrelated
@@ -103,6 +111,12 @@ brief names.
    with `team.py git records-commit` (P126, PS22); you only write your record's `## Result`. A guard stop is reported BLOCKED, never got past (see Rules). Never write git config.
    If the project marks an audit or another run as in flight (the brief says how), wait for it
    before committing. No commit while a check is red or a point is open.
+   Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53): after the commit, run the check
+   command on a clean copy of that exact commit (such as `git archive <id>` unpacked into a new folder), through the
+   project's test queue where it has one (PS54). It is one check command (typecheck, server tests, app checks, build)
+   (owner, 2026-12-24, PS54); with none named in the project's CLAUDE.md, run compile and the full suite, or the
+   selftests of a rule-text repo (PS54). Save its output for QA, the audit and DevOps (PS54). A red there is not handed
+   to QA: return BLOCKED or FAILED with the output (PS53).
 7. Write the `## Result` section of `<turn folder>/record-<piece>.md` (P197; replaces `result-<piece>.md`; keep the other
    sections and headings as they are, and never overwrite another piece's or commit's record):
 
@@ -112,18 +126,18 @@ MODEL: <the model that did the work> (<Name> session)<from attempt 2 add: , atte
   attempt ran on>; a fix is attempt 2 or later; `team-workflow` skill, "Failure, retry, higher model" (P200)>
 COMMIT: <hash> <subject>
 FILES: <path — what changed>
-VERIFY: <command> -> <pass | fail + the failing lines>
+VERIFY: <command> -> <pass | fail + the failing lines>; the check command's run, the commit id it ran on and the saved output's path (PS54)
 RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert or check, quoted,
-  and the commit it ran on (owner); for each commit that adds tests (every one on a FIX or COMMIT line, and every one not pushed yet written anywhere in the result; a commit you started from needs none when, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), it is named only as `on top of <commit>` and your own commit built on it, never written that way itself, is named there too) (P178), where a line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file counts as adding tests (P183), one line of exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks, nothing after it: the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is read as malformed), the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next proves nothing (P178) | <commit>: none: <why>, for a test of something that already worked (owner, 2026-12-13, P182), which the auditor judges, never for a commit a FIX line names, nor when a FIX line names no commit (P182) | not applicable: <why>, never for a commit that adds tests (P178)>
+  and the commit it ran on (owner); for each commit that adds tests (every one on a FIX or COMMIT line, and every one not pushed yet written anywhere in the result; a commit you started from needs none when, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), it is named only as `on top of <commit>` and your own commit built on it, never written that way itself, is named there too) (P178), where a line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file counts as adding tests (P183), one line of exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks, nothing after it: the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is read as malformed), the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next proves nothing to the records check (P178), and to QA and the audit a badly written line that shows the failed run is a note (PS53) | <commit>: none: <why>, for a test of something that already worked (owner, 2026-12-13, P182), which the auditor judges, never for a commit a FIX line names, nor when a FIX line names no commit (P182) | not applicable: <why>, never for a commit that adds tests (P178)>
 FIX: <only for a fix after QA findings: the finding ids it fixes; it is not reported done until
   the record's `## QA` (P197) has `RE-TEST <commit>: PASS` for it (owner); the fix must also have proof its test failed without it (owner, 2026-12-12, P149); the proof is a RED WITHOUT FIX line, and each fix commit that adds tests has its own proof line in the form above (P149, P178) | omit>
 NOT PROVEN HERE: <what the tests could not exercise because a part was stubbed or mocked | nothing>
 LIMITS: <what the change does not cover | none>; for every keyword exemption in a built check, one
   negated or off-topic phrase that also passes, for example "no secret involved" (owner)
-BROWSER PASS: <not run: <reason> | not applicable: <why> | path of the pass file, which holds a line `SCREENSHOTS:` with each file name or id in backticks (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>` (P173)>
+BROWSER PASS: <not run: <reason> | not applicable: <why> | path of the pass file, with no screenshots report line (PS54)>
 SIZE AND THEME: <one row per screen the piece changes, one column per project width in light and
   in dark (e.g. 375 L | 375 D | 768 L | 768 D | 1280 L | 1280 D); every cell filled: PASS, FAIL or
-  "not run"; "not applicable: no screen change" when none>
+  "not run"; all six views only when the layout changed, else "not run: layout unchanged" (PS54); "not applicable: no screen change" when none>
 NOT DONE: <anything in the brief left out, and why>
 OWNER ANSWERS: <each new or changed copy key and each hidden or removed control -> the owner's
   answer behind it, quoted with where it was given; one with none is marked "TOUCHES OWNER ANSWER:

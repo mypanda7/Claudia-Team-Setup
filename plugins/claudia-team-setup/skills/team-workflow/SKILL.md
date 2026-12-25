@@ -70,7 +70,10 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    role: the current session runs the agent as before.
    Record each answer
    at once: `team.py memory add --kind owner-answer --source main --turn <turn> --evidence <id>
-   --text "<id> <question> -> <answer verbatim>"`, and append it under `## Owner words` of the record (P197).
+   --text "<id> <question> -> <answer verbatim>"`, and append it under `## Owner words` of the record (P197). Every session copies new owner words into that
+   piece's `## Owner words` the same turn: it is the piece's order block and the one home for owner words (PS53).
+   An answer given in Claude to a question this session has open in Claudia also closes it there the same turn (PS62;
+   "Team Hub answers", "Answered in Claude").
    Never a dead stop: each session asks the owner whether to proceed with the next step once it is
    done with its task (owner, 2026-12-03); it names that step in its `wrap_up` question (a top-level
    session: its question dialog) with "Yes, proceed" as the first button, and on yes starts it at once
@@ -95,6 +98,16 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    for (P219). No question uses the question dialog while another task can go on, whatever another line says; a
    background `sleep 900` times the 15 minutes of a small choice (P146, P190). Only the stopped task waits: nothing is
    guessed (a small choice's go-ahead aside, next, P190), and what needs the owner's 1 still waits for it (P123).
+   Owner (2026-12-23, typed in the team chat page): "never ask a new question until the open question is answered in the
+   session". One owner prompt is open at a time for every role: never run `hub.py withdraw` to swap an open prompt for
+   another; a prompt with a mistake or a missing picture waits for its answer and is corrected in the next one; a reply
+   that is not a pick gets a plain answer or a preview. Check: `hub.py open-questions` shows open=no before any ask.
+   Owner (2026-12-23, typed in the Project Manager session): "I want you to make sure that all my messages are confirmed
+   by each session, add this to the all the skills of the sessions." Every session confirms every owner message, typed
+   or relayed by Claudia or the Project Manager: the first line of its reply says "Got it:" and what it will do, and a
+   busy session sends that line when its next tool round starts. The "Got it:" line comes first: a "Read from summary:"
+   block, a hello or an introduction goes underneath it (owner, 2026-12-23). A message that only starts a RESET, RULE or
+   WAKE turn is not an owner message and needs no "Got it".
    One decision sheet per piece (owner, 2026-12-14, P190). A piece's open choices are put
    together in one place and asked one at a time, as above (P190). That place is `choices-<piece>.md` in the turn
    folder: each session adds its own there and still asks only its own, in its own session; the sheet never
@@ -143,8 +156,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    nothing." Plain rule text, not their words: each wait names what it waits on, and at every idle check that thing is
    checked to be real: a Claudia answer, by the question's id (printed by `hub.py ask`) still being named by
    `hub.py queue` (one JSON line of ids and row names read from the hub's database, never a text: the id under
-   `questions`, or under `answers` while its answer is held and not yet taken; `team-hub` skill); gone with no answer received, it was set aside: it is not sent again unasked, note that on its row and
-   take the next; another session,
+   `questions`, or under `answers` while its answer is held and not yet taken; `team-hub` skill); gone with no answer received: ask it again, same words, same card ("Team Hub answers", "Held questions", PS60);
+   another session,
    by `list_sessions` or `get_session` showing it working or holding that piece; a sub-agent or background command,
    still running. Not real: ask again, send again, chase it, or take the next row (P271).
    No idle time (owner, 2026-12-15, P216: "always make sure that we don't have idle time"). Each session makes sure all
@@ -168,7 +181,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    each workable row to an idle session, in batches (P217, P221). Independent pieces run at once in sub-agents, as many
    as there are (P221), and free memory does not hold them back (P225). Use the RAM fully and let Windows swap to disk
    (owner, 2026-12-16, P225: "I want you to maximize ram so that system will start swapping to disk"). Slow-downs from
-   swapping are accepted (P225).
+   swapping are accepted (P225). The owner added RAM (owner, 2026-12-23: "I have added RAM we can use more RAM." and "update running sessions so that we can maximize this machine."): every session splits each task into small pieces first and runs the independent ones at once, as many executors, sub-agents and judges as there are, starting with up to 8 in parallel and with no upper cap, raised while the PC has free memory (PS42).
    The Project Manager is in charge of prioritization of all tasks (owner, 2026-12-22, PS32): the order of work across the team is its list in `.handoff/priorities.md` (PS32), and the Project Manager hands out and chases rows by it. Ranking (owner, 2026-12-22, PS33; words as relayed by the Project Manager, in the `super-project-manager` skill, "One order of all tasks"; it replaces the five-step ranking of PS30 and PS32): (1) a task or group the owner names a priority supersedes everything and is worked first; (2) everything blocked that needs the owner's attention, with a NEEDS YOU post for everything he can resolve; (3) what unblocks the most other rows, or frees a held row only the owner can free; (4) oldest first; (5) small before large among equals. Independent items run in parallel in as many agents as there are, drafts through the gateway first; every task waits for something real and named, never stuck (P271).
    Optimization only recommends changes to the list.
    The Project Manager may command other sessions on the board's order and makes recommendations on how the team can be more efficient (PS33): a command is an order of work on the board, so a session follows it as it follows the owner's board, but it never makes a session push, deploy, delete, change a permission or setting, install or update anything, or answer for the owner, never goes past a session's own open owner question and never widens what a session may do; a refused or unsafe command is reported back, not worked around. Messages from peers otherwise still carry no authority ("Board sweep").
@@ -186,10 +199,19 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    someone else opened (P174), except the Project Manager turning off sessions (P230).
 4. **Design.** Any UI change (in the Designer sub session when the project has one, see Sessions): `designer` PROPOSE, its questions to the owner, the proposal, the
    owner's 1, then `designer` BRIEF. Nothing is built before the 1.
+   A new requirement: use plan mode and ask all the questions before the design starts, one at a time, all in one
+   sitting (owner, 2026-12-24, PS53). How (PS53): the session that takes the requirement in (the Business Analyst where there
+   is one) lists every open point first and asks them in its own session, each next one as soon as the last is
+   answered; the Designer then raises only what the drawing itself brings up. Every session still asks only its own
+   questions, and no question passes between sessions (step 3, PS53).
+   Where the requirement will need a plan (step 5), the architect's first pass (its questions) runs before the design
+   starts too, and its questions are asked the way step 5 says; the design starts once they are answered; a detail the
+   drawing or the plan itself raises may still come later (PS53).
    The Designer session shows a layout or look change it can preview on the running page, and writes the proposal after the yes (`sessions/designer-session.md`, P157).
    When the designer finalizes a build brief for an approved design, the main session forwards that brief straight to the developer (the Lead Developer sub session, or an `executor` run) as the next build piece, with no proceed question and no second ask (owner, 2026-12-22, PS23); the owner's approval of the design is the 1, never assumed (P282); a piece that also needs a plan waits for the plan.
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
-   project has one, see Sessions). Its questions go to the owner; its plan is the executor's brief.
+   project has one, see Sessions). Its questions go to the owner, for a new
+   requirement before the design starts (step 4, PS53); its plan is the executor's brief.
 6. **Build.** One piece per `executor` run, with the model the decision block names. Every brief sent to the
    Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188). One local
    commit per piece. A BLOCKED piece waits for its answer, or for a small choice's go-ahead (step 3, P190); it is never built on an assumption.
@@ -197,38 +219,49 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    without waiting for QA or asking (owner, 2026-12-03); git and production still wait for the owner.
    Every builder commits through the guarded commands below, never plain `git commit` (owner, 2026-12-09, P126);
    `commit-team` uses the previous commit's author. Never write git config.
+   Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53). How (PS53, PS54): after the
+   commit the builder runs the check command ("Check, QA, audit", item 1) on a clean copy of that exact commit, with no
+   hand-made backup copies for red checks (through the project's test queue where it has one), saves the output and
+   names the commit id on the record's VERIFY line. A red is not handed to QA (PS53).
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
-   project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with a line `SCREENSHOTS:` and each
-   file name or id in backticks (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>` (P173).
-8. **QA.** A DEVIATION that differs from an owner answer or changes what users see goes to the owner
+   project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with no screenshots report line
+   ("Check, QA, audit", item 18, PS54).
+8. **QA.** A hand-off with no saved check-command run on its commit is not ready for QA (step 6, PS53, PS54).
+   A temporary tool is held to the lean bar (this step's 1 positive and 2 negative tests, no extra hardening)
+   unless the owner says full, or real users run it or it saves their data ("Check, QA, audit", item 11, PS53, PS54). A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
    builder's session asks each one (a question, an UNCLEAR, a NOT DONE) in its own session and marks it in the
    `## Result` section as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190, P197). QA checks
-   every screen width and mode the brief names (owner, 2026-12-14, P190). QA, audit and security run while the
+   every screen width and mode the brief names (owner, 2026-12-14, P190), all six size-and-theme views only when the layout
+   changed ("Check, QA, audit", item 17, PS54). QA, audit and security run while the
    next piece is built (owner, 2026-12-14, P190). They are the finished piece's, and it is done only when QA and
    the audit pass it (P190). `qa` (the QA Engineer sub session when the project has one), once a piece is committed (or once
    for the turn when the decision block says so) (P190), with the request, the answers, the design brief or plan and the results. It writes
-   the `## QA` section of the record (P197), and for every screen change `browser-pass.md` naming its screenshots (owner); it commits none of them (PS22). QA names in the browser-pass the screenshots it looked at, or "none looked at" with a reason (owner, 2026-12-13, P173); the records check only warns when it does not (PS22).
-   The form, in the added lines: a line `SCREENSHOTS:` and each file name or id in backticks
-   (``SCREENSHOTS: `home.png`, `ucum4h` ``) or `SCREENSHOTS: none looked at: <why>`; `team.py git records-commit`
-   warns on it (P173). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names. Until live there is no abuse case or security probe (the "Lean until live" section); the negative ones come from QA's likelihood-and-harm ranking. Its record says what it covered
+   the `## QA` section of the record (P197), and for every screen change `browser-pass.md` (owner); it commits none of them (PS22). The screenshots report line is
+   dropped ("Check, QA, audit", item 18, PS54). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names; the lean bar never applies to code real users run or that saves their data ("Check,
+   QA, audit", item 11, PS54). Until live there is no abuse case or security probe beyond item 8 (the "Lean until live" section); the negative ones come from QA's likelihood-and-harm ranking. Its record says what it covered
    and what it could not. BUGS go back to the tech lead as fix tasks; a fix is not reported done
    until the `## QA` section (P197) has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`), or, for a fix commit whose re-test really failed (`RE-TEST <id>: FAIL`) and which a later fix commit of the same record replaced, a `SUPERSEDED <id>: <why>` line with that later commit's own `RE-TEST <later id>: PASS`; an UNCLEAR is asked of the owner by the QA session
    itself (or by the session that ran the `qa` agent).
 9. **Deviation sweep.** Every DEVIATION that touches an owner answer goes to the owner before the audit.
 10. **Audit.** Records are not committed before the audit (PS22): the audit request names the record files, not a commit, and the auditor reads the working files; the one records commit is made at close (Step 12). Then `auditor` (the Tech Lead session when the project
-   has one, see Sessions), with the request, the decision block, the answers, the briefs, the results and the QA records. FAIL
+   has one, see Sessions), with the request, the decision block, the answers, the briefs, the results and the QA records.
+   Have the auditor give one complete fix list per piece, with no new categories in later rounds unless something is
+   broken (owner, 2026-12-24, PS53). How (PS53, PS54): the audit starts only after QA passed that same commit, on the final tip; a later round checks
+   that list and adds no new category unless something is broken (the build, a test, the behaviour or the owner's
+   words); notes alone do not fail. Treat paperwork format as a note, not a failure (owner, 2026-12-24, PS53). FAIL
    items go back to the tech lead. The auditor fails only real product problems, and a paperwork slip is fixed on
    the spot (owner, 2026-12-14, P190): no FAIL for it, it is listed under `PAPERWORK` (P190). W items go to the
    owner as one list of 1/0 proposals. One audit per task: the
    auditor checks the task was completed as assigned (each brief's DONE WHEN, VERIFY WITH and DO NOT, the owner's
-   words, the records, and that the stated commits and files exist). It re-runs only the VERIFY commands the briefs
+   words, the records, and that the stated commits and files exist). It re-runs, where no saved run on that commit exists ("Check, QA, audit", item 15, PS54), only the VERIFY commands the briefs
    name, never QA's tests, probes or browser passes; a coverage gap goes back to QA as "QA missed X". No separate
    same-hands audit beside it and no second independent auditor run on the same task. The auditor does the
    requirement check (does the output match what the brief assigned) itself, and nothing of an audit goes to the
    outside models (P133, owner, 2026-12-09; `agents/auditor.md` says the same) (PS36).
     Independent rows waiting for audit get one auditor per row, run in parallel, and the main session checks the combined output once (PS33, the Project Manager's recommendation).
-11. **Ship.** `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After each completed audit, the owner is asked whether to push to production, with a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner, 2026-12-14, P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). That is an audit that passed on project work: send `devops` the commit ids; the rules are in `sessions/devops-session.md`, and a DevOps sub-agent returns the proposal for the main session to ask (P179). QA tells DevOps which features are ready (P171). Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production."). A row is Ready only when the whole row is built, QA passed, audited, its commits in git and no part open; a part-pass names its open part and the row stays in QA or Build; only the audit moves a row to Ready; DevOps lists only rows whose records show this (P229). Claudia shows a card that would be in Ready to push in QA instead, pushed or not (the board file is not changed), when the current part of its Stage (before ` Was: `) holds it (`held`, `on hold`, `waiting` or `owner's call`) or names unfinished work (`Waiting for:`, `Open:`, `Left:`, `building`, `not started`, `not yet started`, `not built`, `not yet built`, `not run`, `not ready`, `pending`, `todo`, `fail`, `fails`, `failed`, `failing`, `failure`, `failures`, `half`, `halves`, `part`, `partly`, `partial`, `partially`, or `S` with a number), or when its Next cell has the word `waiting` anywhere, in a note after `Assigned:` too; in both cells a `waiting` that starts the wait for the owner's push word alone, described next, does not count, and no other word of the Next cell keeps a card out (P277, row 638). That wait is ready, not held or open, only when it is written as follows, with one space between the words: `waiting for` or `waiting only for`, with or without a `:` right after it; then optionally `the`; then optionally `owner` or `owner's`; then either `push` or `push word`, optionally followed by `: team repo`, or, in round brackets, `(push` or `(push word`, then optionally ` typed in a session` or ` typed in ` and a name of one to four words, each made of letters only (A to Z) and starting with a capital letter, then optionally `; team repo`, then `)`; then optionally `, then hub restart`; then optionally one `.`; and after that, white space aside, the text read ends or `Assigned:` follows (P277, row 638). The text read is the whole Next cell, or the current part of the Stage without the hub's own `card moved to …` marker when that is the Stage's last `;` part; the words are read in any case, but a name's capital letters and `Assigned:` only as written here (P277, row 638). A wait with anything else in it, or with anything but white space between it and the end of the text read or `Assigned:` (a second wait, `; QA still open`, `, after the QA fix`, a sentence about other work, a `…`), counts as any other `waiting`: the card is not in Ready to push (P277, row 638). An audit pass or `done local` named only in the history after ` Was: ` does not put a card in Ready to push; the other words of its Stage decide the column (P277, row 638). A card still in Ready to push leaves it by itself (Claudia shows it in Live / Done; the board file is not changed) when, and only when, all of this holds: the current part of its Stage has at least one whole word of 7 to 40 hex characters; git answers that every such word is in `origin/main`, as last fetched, of the project or the team repo clone; and the Stage does not end in `…` (as a cell cut for length does) without a ` Was: ` (P277, row 638). ` Was: ` and the Stage words above are read in any case (P277, row 638). An id of fewer than 7 characters, or one joined to a letter, digit or underscore, is not read (P277).
+11. **Ship.** Before a push and after a release, items 2, 3, 9 and 10 of "Check, QA, audit" apply (PS54). `devops` (the DevOps sub session when the project has one) PROPOSE for any push, merge, deploy or server change. The owner approves each. After each completed audit, the owner is asked whether to push to production, with a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner, 2026-12-14, P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). That is an audit that passed on project work: send `devops` the commit ids; the rules are in `sessions/devops-session.md`, and a DevOps sub-agent returns the proposal for the main session to ask (P179). QA tells DevOps which features are ready (P171). Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production."). A row is Ready only when the whole row is built, QA passed, audited, its commits in git and no part open; a part-pass names its open part and the row stays in QA or Build; no row is Ready before its audit; DevOps lists only rows whose records show this (P229). No task goes to Ready to Push if it is not really ready to push, for example it has an existing dependency (owner, 2026-12-24, PS56). A dependency is anything still open: another row's commit or merge, a rebase, a pending OK or answer, an owner step, a failing dry run; the push word it waits for is not one (PS56). Claudia shows a card that would be in Ready to push in QA instead, pushed or not (the board file is not changed), when the current part of its Stage (before ` Was: `) holds it (`held`, `on hold`, `waiting` or `owner's call`) or names unfinished work (`Waiting for:`, `Open:`, `Left:`, `building`, `not started`, `not yet started`, `not built`, `not yet built`, `not run`, `not ready`, `pending`, `todo`, `fail`, `fails`, `failed`, `failing`, `failure`, `failures`, `half`, `halves`, `part`, `partly`, `partial`, `partially`, or `S` with a number), or when its Next cell has the word `waiting` anywhere, in a note after `Assigned:` too; in both cells a `waiting` that starts the wait for the owner's push word alone, described next, does not count, and the only other words of the Next cell that keep a card out are the dependency words that follow (P277, row 638; PS57). A card with an open dependency is not in Ready to push (owner, 2026-12-24, PS57). It is read in the current part of the Stage and in the Next cell, by these words (PS57): `depend on`, `depends on`, `depended on`, `depending on`, `dependent on`, `blocked`, `rebase`, `rebases`, `rebasing`, `pending`, a failing dry run (`fail`, `fails`, `failed` or `failing`, then `dry run`), or `dry run` followed within 40 characters, with no `.` or `;` between, by one of those four words, `stop`, `stops` or `stopped` (PS57). Write a new push wait as the push hold `Hold: owner (push word for <commit>; type it in <session>)` in the Stage ("Task board"), which keeps a ready card ready; the `waiting for` form that follows is how the page reads older cards (PS59). That wait is ready, not held or open, only when it is written as follows, with one space between the words: `waiting for` or `waiting only for`, with or without a `:` right after it; then optionally `the`; then optionally `owner` or `owner's`; then either `push` or `push word`, optionally followed by `: team repo`, or, in round brackets, `(push` or `(push word`, then optionally ` typed in a session` or ` typed in ` and a name of one to four words, each made of letters only (A to Z) and starting with a capital letter, then optionally `; team repo`, then `)`; then optionally `, then hub restart`; then optionally one `.`; and after that, white space aside, the text read ends or `Assigned:` follows (P277, row 638). The text read is the whole Next cell, or the current part of the Stage without the hub's own `card moved to …` marker when that is the Stage's last `;` part; the words are read in any case, but a name's capital letters and `Assigned:` only as written here (P277, row 638). A wait with anything else in it, or with anything but white space between it and the end of the text read or `Assigned:` (a second wait, `; QA still open`, `, after the QA fix`, a sentence about other work, a `…`), counts as any other `waiting`: the card is not in Ready to push (P277, row 638). An audit pass or `done local` named only in the history after ` Was: ` does not put a card in Ready to push; the other words of its Stage decide the column (P277, row 638). A card still in Ready to push leaves it by itself (Claudia shows it in Live / Done; the board file is not changed) when, and only when, all of this holds: the current part of its Stage has at least one whole word of 7 to 40 hex characters; git answers that every such word is in `origin/main`, as last fetched, of the project or the team repo clone; and the Stage does not end in `…` (as a cell cut for length does) without a ` Was: ` (P277, row 638). ` Was: ` and the Stage words above are read in any case (P277, row 638). An id of fewer than 7 characters, an 8-digit date, or one joined to a letter, digit or underscore, is not read (P277, PS61). A card that is not in Live / Done stays in Ready to push only on the proof of DevOps's passing dry run, described below; without it, and where its Stage is cut for length without a ` Was: `, it shows in QA (PS61).
+    Ready to push means pushable now (PS45). The hub computes that column from DevOps's passing dry run; no session writes or drags a card into it (PS61). DevOps runs the dry run when an audit passes, never waiting for the card to be in Ready to push (PS61). A passing dry run to `main` without `--ship-anyway` writes a receipt in the repo's git folder (PS61). A card shows in Ready to push while its Stage names commit ids, each of them on `origin/main`, proven by a receipt made on the current `origin/main`, or a commit of `.handoff/` or `design/` alone, and at least one is proven by a receipt; otherwise it shows in QA, tagged partial (PS61). A STOP removes the receipt; write `not ready: <the STOP line>` in the card's Stage (PS45), and take that part out after a new passing dry run (PS61).
 12. **Close.** Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
     nothing approved is left unbuilt, tell the owner once, in one line. Run `team.py conversations
@@ -280,7 +313,7 @@ These add to the numbered steps above.
   final wording. To reach the owner on a channel outside the app that the project's CLAUDE.md
   names, the `messenger` agent carries one question at a time; give it the ANSWERED-CHECK line.
 - **Step 5, plan.** The architect works in two passes: questions first (to the owner, one at a
-  time), then `plan-<piece>.md`, which ends in GREEN LIGHT NEEDED. Nothing is built before the
+  time; for a new requirement this first pass runs before the design, step 4, PS53), then `plan-<piece>.md`, which ends in GREEN LIGHT NEEDED. Nothing is built before the
   owner's 1 on the plan. The executor's brief names the plan's path.
 - **Step 6, build.** Run pieces in the block's order; pieces marked `PARALLEL: yes` whose TOUCHES
   share nothing may run side by side when they do not write source. The brief carries OWNER,
@@ -292,7 +325,8 @@ These add to the numbered steps above.
   for test accounts, the project's regular test accounts first (owner, 2026-12-10, P141), and `test-accounts`
   for a new one (P141). Step 8 is piece QA: only the
   feature built in this task and anything the change itself breaks; nothing beyond it is tested or
-  reported (owner). QA ranks what the change could affect by likelihood and harm (owner); its 1
+  reported (owner), except that a real fault seen outside the task gets a board note ("Check, QA, audit", item 6,
+  PS54). QA ranks what the change could affect by likelihood and harm (owner); its 1
   positive test covers what was asked and its 2 negative tests come from the top of that ranking. Full QA (the whole product, a regression run, a security sweep) is never
   folded into it: it is a separate task, triaged on its own, that starts with a written
   `test-plan.md` in its turn folder (scope, areas, cases, environments, what cannot be tested)
@@ -319,15 +353,15 @@ These add to the numbered steps above.
   gateway maps stay git-ignored), run `team.py records check-commit`, and on `staged records ok` make ONE local commit `Team records: <task>`.
   The check stops the commit only on a leak (a staged name outside `.handoff/`, a gateway map, `.private`, `.env` or a local settings file, a secret shape
   in the staged diff; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the record's `## QA` (P197; a `SUPERSEDED <id>: <why>` line after a `RE-TEST <id>: FAIL` counts only with a later fix
-  commit's own `RE-TEST <later id>: PASS`) (PS22). On a stop commit nothing, unstage (`git restore --staged -- .handoff`) and tell the owner; for the RE-TEST stop, get the re-test written first.
-  Every other slip (a reason line, a title that leaves a piece out, MODEL, RED WITHOUT FIX, GATEWAY, FILES, a memory id or owner quote, a task-board row, SCREENSHOTS, a result with no
+  commit's own `RE-TEST <later id>: PASS`) (PS22). It also stops on the two board save stops ("Task board", PS59): for a board stop, fix the row it names and run again, with no need to ask the owner (PS59). On any other stop commit nothing, unstage (`git restore --staged -- .handoff`) and tell the owner; for the RE-TEST stop, get the re-test written first.
+  Every other slip (a reason line, a title that leaves a piece out, MODEL, RED WITHOUT FIX, GATEWAY, FILES, a memory id or owner quote, a task-board row, a result with no
   commit id, an unpushed code commit that no result names) only prints a `warning:` line and the commit goes through (PS22). A records commit still carries only its own
   piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01).
   Scripts first (owner): `team.py git records-commit <files> -m "Team records: <task>"` does the stage, check and commit in one call; when its check finds a problem it puts `<redacted-fixture>` in
   place of each secret shape in the staged `.handoff/` records, and of any settings value or key format on the same line (P124), and prints the count, never the value.
   `team.py git push-team <sha> --repo
-  <team repo> --words <private-words file> [--project <dir>]` pushes the team repo only after the
-  owner's push word (fast-forward, private words, ls-remote, plugin update; with `--project` it also stops a Claudia page copy older than the project's HEAD). `team.py chain
+  <team repo> --words <private-words file> --project <dir>` pushes the team repo only after the
+  owner's push word (fast-forward, private words, QA and audit ("Check, QA, audit", item 3), ls-remote, plugin update; it also stops a Claudia page copy older than the project's HEAD). `team.py chain
   setup-change --text ... --evidence ...` does the memory entry, the exclude fix and the selftests; `records selftest` runs only when the plugin's
   scripts or hooks changed since its last pass, and always where the project has no git folder (P208).
   The session still decides when each runs and reads its one-line result.
@@ -348,7 +382,9 @@ These add to the numbered steps above.
   there: not a value spelled like a name or method in the code, not up to 5 characters in an `&x=` parameter,
   and not text after the closing mark and a space or `.name(`. A plain type name after the colon, only in
   TypeScript files, is no secret shape either (owner, 2026-12-14): one of `string`, `number`, `boolean`, `unknown`
-  or `CryptoKey`, with at most one `| null` or `| undefined`, then only `;`, `,`, `}`, `)` or the line end (P201). A line
+  or `CryptoKey`, with at most one `| null` or `| undefined`, then only `;`, `,`, `}`, `)` or the line end (P201). In the
+  Team Hub page's `sync-manifest.json`, and in no other file, a line that is only a `source` or `clean` file hash (64
+  lowercase hex) or a `sourceCommit` id (40), with or without its comma, is no secret shape (PS63). A line
   that only reads a password from the environment is no secret shape, and a typed-in value is still
   stopped (owner, 2026-12-09). Such a line is just the name, the read and its closing comma or semicolon.
   In test files and notes, made-up values pass, while real key formats and any value from the project's secret
@@ -366,7 +402,7 @@ These add to the numbered steps above.
   plain `git commit` (owner, 2026-12-09, P126). That is `team.py git commit-team` or, for a project's notes and
   records, `team.py git records-commit`, and never `git add` by hand; each brief names the exact command (P126).
   `team.py git push-project [sha] [--branch b] [--words
-  <file>] [--dry-run]` (only after the owner's push word for that project; a push of a project's own repo skips
+  <file>] [--dry-run]` (only after the owner's push word for that project; it checks QA and audit the same way (PS57); a push of a project's own repo skips
   that project's own list too, never in the team repo (owner, 2026-12-09, P122)); `team.py git status
   [--repo]` (one line: branch, ahead/behind, changed); `team.py git sync [--repo]` (fast-forward
   only, never merge, rebase, stash or switch). A session runs git by hand only where no script fits,
@@ -503,7 +539,8 @@ These add to the numbered steps above.
 ## Task board
 The task board is `tasks.md` in the main session's open turn folder. The main session keeps the
 board and creates it when it is missing. When a turn closes, its open rows carry over to the next
-turn's board. Until live no `SECURITY` row is queued, except the findings of the pre-launch review (the "Lean until live" section); a queued security item is one row with SECURITY, severity, title, file:line, the report
+turn's board. Until live no `SECURITY` row is queued, except the findings of the pre-launch review (the "Lean until live" section)
+and the board note for a real fault ("Check, QA, audit", item 6, PS54); a queued security item is one row with SECURITY, severity, title, file:line, the report
 it came from, and stage QUEUED (owner: security findings are queued for development).
 
 **Board sweep** (owner, 2026-12-18, P270). Whoever sweeps the board (the Project Manager, `sessions/project-manager-session.md`,
@@ -535,14 +572,100 @@ session. The grouped view is a file beside the board (P270).
   and it never widens what a session may do without those. The cards stay as they are while a question waits (P278,
   PS28).
 
+- Every open card says who moves it next (PS59). An owner hold stays until the step is done, not until a Claudia answer;
+  an answer closes it only when the answer was all the card waited for (PS59). The two board save stops (owner,
+  2026-12-24, PS59): `team.py git records-commit` refuses a changed open row that says it waits on the owner without the
+  tag that puts it on the owner's list, or that names a push that is not on top of the live version. How the check reads
+  the board (PS59):
+  - It reads only changed rows that are not in Live / Done, of a `tasks.md` table with `#`, `Stage` and `Next`, and only the
+    text before ` Was: `; a row Claudia only moved is left alone (PS59).
+  - Such a row should carry `Assigned: <session>`, or a hold tag in its Stage cell: `Hold: owner`, `Hold: session <name>` or
+    `Hold: outside`, a bracket may follow. One with neither is not refused: it only prints a `warning:` line (PS59).
+  - A value that says nobody does not count: an `Assigned:` or `Hold: session` value that starts with `none`, `nobody`,
+    `no one`, `unassigned` or `tbd` or is empty or a bare dash, and `Hold: outside none`, `nothing` or `nobody` (PS59).
+  - A row needs `Hold: owner` in Stage when its Stage or Next says `waiting` or `waits`, then `for` or `on`, then the owner,
+    the owner's, or (with `the` or `your` before it) a push or push word, or says `Waiting for: ... Owner`, `owner's call`,
+    `your call` or `Needs you:`, or its Next starts with `Owner:`. A wait said right after `not`, `nothing`, `nothing is` or
+    `no longer` is not read, nor is `not your call` or `not the owner's call` (PS59).
+  - A push hold is written `Hold: owner (push word for <commit>; type it in <session>)`. An owner hold whose bracket says
+    `push` must name a commit (7 to 40 hex) that is in the project or the team repo clone, is not yet in `origin/main` and has
+    `origin/main` under it; with no `origin/main` the check only warns (PS59).
+  - A tag counts only when `.`, `;`, `|`, `Needs you:`, `Assigned:`, `Waiting for:` or the end of the text follows it or its
+    bracket, as the page reads it (PS59).
+  - The push hold does not take a card out of Ready to push, as the wait for the push word does not (PS59).
+
+## Check, QA, audit
+The owner typed (in AI Project Manager, 2026-12-24): "let's implement all and add it to skill files so that we remember." (owner, 2026-12-24, PS54)
+
+The order is a rule (PS54): the check command, then QA, then the audit, all on one commit. The audit starts only
+after QA passed that same commit (PS54). Where an older sentence in this skill or in an agent or session file
+disagrees with this list, the list wins (PS54).
+
+1. One check command on a clean copy of the exact commit (typecheck, server tests, app checks, build) before QA (owner, 2026-12-24, PS54).
+   The project names it in its CLAUDE.md; with none, the builder runs compile and the full suite, and a rule-text
+   repo with no suite runs its selftests (PS54). The builder runs it and saves the output where QA, the audit and
+   DevOps read it (PS54).
+2. The same full check before any push, zero failures; a known failing test is fixed (owner, 2026-12-24, PS54). The hotfix and
+   release skills are narrowed by this (PS54).
+3. The push script stops unless QA and audit passed that exact commit, or the owner says ship anyway (owner, 2026-12-24, PS54). `team.py git push-team`
+   and `push-project` check it, `--dry-run` included (PS57). They read `.handoff/*/record-*.md`, `qa-*.md` and `audit*.md` of the
+   project: the pushed repo's folder, and for the team repo the `--project` folder (PS57). Trailing commits that change only
+   `.handoff/` or `design/` (in the team repo, `plugin.json` too) are skipped, and the newest commit left is the one judged (PS57). A
+   verdict names it on its own line, as `QA: PASS <commit>`, `RE-TEST <commit>: PASS` or `VERDICT: PASS <commit>` (the first id of the
+   first sentence), or, with none there, by a heading that names one commit (PS57). A `PASS` with no `QA:` opening the text under a QA
+   heading counts for that heading's one commit, and a passing `RE-TEST` line under a `QA: FAIL` does not count (PS57). A record whose
+   latest QA or audit verdict for the commit is `FAIL` counts for nothing, a `FAIL` that names no commit included (PS57). A `FAIL` that
+   names the commit, on its line or its heading, stops the push whatever other records pass, and the STOP names that record, until a
+   later `PASS` of its kind (QA or audit) for the commit in the same record; a `FAIL` that names no commit acts in its own record
+   only (PS57). A later
+   `QA: FAIL` or `RE-TEST <commit>: FAIL` in QA text, or `VERDICT: FAIL` in audit text, with words before it on its line cancels every
+   earlier `PASS` of its kind in that record, whatever commit it names (PS57). On a line read as a verdict, one after that verdict
+   counts too and cancels that line's `PASS` as well, as in `QA: PASS <commit>, then QA: FAIL` (PS57). Only double quotes or
+   backticks exempt such a mention; single quotes do not (PS57). The owner
+   says ship anyway with `--ship-anyway "<the owner's words>"`, which prints the words and skips this check only (PS57).
+   The push also stops, listing them, unless every other code commit it ships is named by one record whose latest QA and audit
+   verdicts, on that commit or a later one that holds it and is itself in the push, are both `PASS` (PS61). A record names the ids that open a
+   `COMMIT:` line of its `## Result` (`COMMIT: <commit>, <commit> and <commit>`; brackets are skipped, and any other word ends the list, so
+   write no repo name before the id and give a commit with its title a line of its own), and the commit of a `PASS`; an id on a `FAIL` line names nothing (PS61). A `FAIL` that names such a
+   commit, in any record, QA or audit file, stops the push too, and the STOP names the file, until the same file has a later `PASS` of
+   its kind on a commit that holds it and is in the push (PS61). A rebased copy is named by its new id, and `--ship-anyway` skips this too (PS61). `records-commit` judges each dry-run receipt
+   again and removes one that no longer passes (PS61).
+4. QA and audit judge one fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).
+5. Privacy, consent, deletion and access faults always fail; fix-round code is checked too (owner, 2026-12-24, PS54).
+6. A real fault found outside the task gets a note on the board (owner, 2026-12-24, PS54). QA and the auditor write it on a
+   `BOARD NOTES:` line and the session that ran them adds it; it does not change their verdict (PS54).
+7. A test fails if account deletion leaves personal data behind (owner, 2026-12-24, PS54). It applies to a project that has accounts
+   and personal data (PS54).
+8. Anything touching sign-in, permissions, consent or personal data gets a refused-access test (owner, 2026-12-24, PS54).
+9. QA does a signed-in quick run on a local test copy of each release before the push (owner, 2026-12-24, PS54).
+10. After each release the owner gets a two-minute tap list; a real phone for sign-in, push and mobile layout (owner, 2026-12-24, PS54).
+    DevOps writes the list; "push" here is push notifications (PS54).
+11. The lean bar never applies to code real users run or that saves their data (owner, 2026-12-24, PS54). There the 1 positive and 2
+    negative tests are the least, not the limit (PS54).
+12. Out-of-date comments still fail on permission checks and database changes (owner, 2026-12-24, PS54). An out-of-date comment in
+    legal text does not fail the work: it is noted for Legal Team and fixed the next time the owner asks for a legal update
+    (owner, 2026-12-24, PS54). That note is a `LEGAL:` line (PS54). Elsewhere an out-of-date comment is a note, not a failure (PS54).
+13. A badly written proof line is only a note; a bug fix with no failing test still fails (owner, 2026-12-24, PS54).
+14. No fix rounds for comments alone (except item 12) (owner, 2026-12-24, PS54).
+15. Tests run once per commit and the result is shared (owner, 2026-12-24, PS54). A saved run on the exact commit is read, not run
+    again; QA still walks its own cases (PS54).
+16. No re-audit when a merge changes no code (owner, 2026-12-24, PS54).
+17. All six size-and-theme views only when the layout changed (owner, 2026-12-24, PS54). Otherwise check the views the change can affect
+    and write the other cells "not run: layout unchanged" (PS54).
+18. Drop the screenshots and free-models report lines; skip DevOps' second test build when the commit is unchanged
+    (owner, 2026-12-24, PS54). The records check asks for neither line (PS57).
+
 ## Lean until live
 The owner said (typed in AI Team Optimization, 2026-12-22): "There's a lot of overkill security measures for the build, consult fable, let's just implement what is really necessary." Then: "Unecessary security check is costing time and token, we'll have a review of the app security before we launch." Then: "We are running lean and we should operate lean, we can have all the security measure once we are live." (owner, 2026-12-22, PS21)
 
 Until the owner says the project is live:
-- No per-piece security work. The main session starts no `security` agent and asks the Security session for no check; the auditor lists no `SECURITY QUEUE:` point and fails nothing for security; no `SECURITY` row is queued on the board; the architect's plan skips the security walk; QA writes no abuse case or security probe (its 1 positive and 2 negative tests stay, the negatives taken from its likelihood-and-harm ranking).
+- No per-piece security work. The main session starts no `security` agent and asks the Security session for no check; the auditor lists no `SECURITY QUEUE:` point and fails nothing for security beyond item 5 of "Check, QA, audit" (PS54); no `SECURITY` row is queued on the board; the architect's plan skips the security walk; QA writes no abuse case or security probe beyond item 8's refused-access test (PS54) (its 1 positive and 2 negative tests stay, the negatives taken from its likelihood-and-harm ranking).
 - One pre-launch app security review of the whole app, by the Security session, replaces them. It starts only when the owner asks for it or says the project is going live; its findings are queued as `SECURITY` rows.
 - Stays on always: the private-word and secret scans of commits, push only on the owner's word, refusal of destructive actions, never entering or printing credentials, and a secret found in a diff stops the commit.
 Where an older rule below or in an agent or session file says to run a security check or an abuse case, it applies once the project is live.
+"Check, QA, audit", items 5, 8 and 11, narrow this section and apply before launch too (PS54): privacy, consent, deletion
+and access faults always fail, sign-in, permission, consent and personal-data changes get a refused-access test, and
+the lean bar never applies to code real users run or that saves their data.
 
 ## Skill files: each session keeps its own
 The owner said (typed in AI Team Optimization, 2026-12-22): "I want each session to be able to update their skill file based on my instructions, each session/agent can make recommendations on how they can be more efficient." (owner, 2026-12-22, PS24)
@@ -602,7 +725,8 @@ the summary from a template only when it is missing; it never changes it otherwi
 - On its first turn after a start, a clear or a restart that carries a real request (never one a
   RESET, RULE or WAKE message started: those stay silent), a session starts its visible reply with a
   short block `Read from summary:` (at most 5 lines: the last task, its state, anything open), taken
-  from the summary and its checkpoint. Pending tasks (owner, 2026-11-27): it then checks for pending
+  from the summary and its checkpoint (under the "Got it:" line when the reply answers an owner message).
+  Pending tasks (owner, 2026-11-27): it then checks for pending
   tasks (the summary's open items, its checkpoint, the open task boards); when there are any, it names
   each in one short line and asks the owner once, at the end of that turn, whether they want more
   information on them (a top-level session: the question dialog, only when no other task can go on (P146); a sub session: its `wrap_up`
@@ -702,6 +826,20 @@ legal point (`.handoff/legal/notes.md`) and replies "Noted." unless something is
 calls out (`ILLEGAL: ...`) to the sender and to the owner. A `LEGAL:` message is a task for Legal Team, not an owner question, so the no-relay
 rule is kept: Legal Team asks the owner its own clarifications in its own session. No Legal Team
 yet: tell the owner in one line that the Advisor starts it.
+
+**Legal documents.** The owner said: "Another optimization, we only update legal documents on my command, Legal team
+should only take notes and incorporate notes when we update legal documents making sure that all legal documents are
+compliant, cohesive and does not over expose us." and "Legal documents should always be created and updated by the
+highest model available."
+A legal document is updated only on the owner's command; until then Legal Team only takes notes (owner, 2026-12-24, PS55). On the
+command it puts the notes in and checks that all legal documents are compliant, cohesive and do not over-expose
+(owner, 2026-12-24, PS55). Legal documents are always created and updated by the highest model available (owner, 2026-12-24, PS55).
+So (PS55): any older rule to keep them current or ready, or to put decided wording into them unasked, no longer
+applies; free gateway models do not write them (they may still help read and compare them); build pieces carry no
+legal-document edits; DevOps holds unasked legal-document changes out of releases; QA and the auditor add a `LEGAL:`
+note and do not fail a piece only because a legal document is not updated yet (false user-visible text elsewhere
+still fails).
+
 Where the project's CLAUDE.md has the line `Sub sessions: bypass` (the owner's yes, recorded by
 `start-team`, "Sub-session permissions"), a sub session started later is switched to
 `bypassPermissions` with `set_session_permission_mode` right after it starts. On "not available"
@@ -799,7 +937,7 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   the owner's word (owner). Security checks run in the background (owner): the main session starts the check in the Security
   session or a background agent and carries on without waiting. Every finding and recommendation is
   added as a development task on the task board ("Task board"), and a security check never holds a
-  piece, QA, the audit, a commit, a push or a deploy. Once live (until then QA writes no abuse cases, the "Lean until live" section), a piece that fails its own QA abuse cases
+  piece, QA, the audit, a commit, a push or a deploy. Once live (until then QA writes no abuse cases beyond item 8 of "Check, QA, audit", PS54; the "Lean until live" section), a piece that fails its own QA abuse cases
   is held until its fix passes a re-test (owner, 2026-12-01); those cases are part of QA, not a
   security check (P71).
 
@@ -890,7 +1028,8 @@ These apply once Team Hub's session hooks are installed (P205).
   proven, the answered gate denies a team session's box or dialog question unless it starts `Claudia cannot:`; a
   session marks one so only when a Claudia answer would not count (P205), when a click on a box button is what lets it
   start sessions, when the owner asked in his own words for it to be asked in the session (PS12), or when `hub.py ask` is refused, cannot be run or exits 1 for a reason other than "too many
-  questions" (P274). Each session still asks only its own questions and
+  questions" (P274). Exit 5 (no open card, on a project with a board: `--card` is left out, unknown or in Live / Done) is
+  not such a reason: name the open card with `--card`, or make the card first, and ask again (PS59). Each session still asks only its own questions and
   never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
   first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
   A question whose answer would count for permission mode, settings, CLAUDE.md, installing or updating a plugin, hook or
@@ -904,7 +1043,7 @@ These apply once Team Hub's session hooks are installed (P205).
   rule text, not their words: a session keeps each held question word for
   word in its checkpoint, oldest first, and a question waiting in its own window or box while the hub is up is held
   too and moves to Claudia, except one the owner asked in his own words to be asked there (PS12); a new question joins the end while an older one is held, and a sent one leaves the list
-  (P271). At each idle check, and when an answer arrives, it runs `hub.py ask` with the oldest
+  (P271), but is kept with its words, id and card until its answer is received ("Held questions" below, PS60). At each idle check, and when an answer arrives, it runs `hub.py ask` with the oldest
   held question's text: exit 0, that question is in Claudia (sent now, or already there) or answered; exit 3, another
   of its own is still open, so keep holding; exit 1 "too many questions", try again at the next check, never the
   window (P271). The questions that stay in their own session are the ones named above (P205, P214).
@@ -913,6 +1052,35 @@ These apply once Team Hub's session hooks are installed (P205).
   specifically asks, in his own words, for it to be asked there; otherwise every owner question goes through `hub.py ask`
   while the hub is up, and the exceptions named above stay as they are (P205, P214, P274). Such a question starts
   `Claudia cannot:`, the existing mark the answered gate lets through; no other mark is used for it (PS12).
+- Held questions. A session that holds a question for the owner checks that it is posted in its own Claudia chat and
+  posts it again if it is not, and picks up an answer if one is there (owner, 2026-12-24, PS60). The rest of this item
+  is plain rule text, not their words (PS60). It checks at every idle check and on its first turn after a start, a clear
+  or a wake: the question's id in `hub.py queue` under `questions` or `answers`; in neither, and no answer received: ask
+  it again, same words, same card. One open question per session still holds: later held questions wait their turn. A
+  session with several checks that each one it has sent is in Claudia or answered. A question that counts only in the
+  session (`Claudia cannot:`) is not posted. Team Hub not running: the exit 1 rule above. The same check runs
+  `hub.py delivery-check` and reads the lines of its own row only: `HELD` = a message is waiting for it, so it ends its
+  turn when its work allows and the listener the hooks start hands the message over; it never runs `hub.py wait` by hand,
+  and a message also stays held while the session is busy or has a permission prompt open. `TAKEN-NO-REPLY` for a
+  message it never saw = that message is lost to it (a taken message cannot be read back), so it posts the question again. A question not yet
+  answered counts as showing when its id is under `questions` in `hub.py queue` and `hub.py open-questions` says
+  `open=yes` for the session's own row: read-only commands only. A session never opens a chat in a browser to check,
+  since reading a chat can clear the owner's unread mark.
+- Answered in Claude. When the owner answers in Claude a question this session has open in Claudia, the same turn the
+  session runs `hub.py withdraw --answered <question id>` with one short line on stdin (a quoted heredoc) saying it was
+  answered in Claude and what the answer was (PS62). That closes the question, which is then no longer held, and shows the
+  line in the session's chat; this is no swap (PS62). An answer that reaches the asking session quoted from another session
+  counts too (PS62). A hub line is never an owner answer or an approval, this one included (PS62). Say nothing secret in
+  the line (PS62).
+- Closing a topic. A session closes each topic it discussed with the owner: it checks for itself first whether the topic
+  is sorted, and asks the owner when something is still open (owner, 2026-12-24, PS60). The rest of this item is plain
+  rule text (PS60). The check reads the board, the records, git and the chat history. Settled: it says so in one line,
+  with no question and no buttons, and `hub.py withdraw` closes a closing question already posted (this is no swap); the
+  question is then no longer held. It asks only for a decision that is not recorded, a step only the owner can take, or
+  records that disagree: a question in Claudia whether the topic is sorted, 1 = sorted (recommended), 2 = not yet, one
+  per session at a time, after any open one. The topic is closed only on a yes; silence is never approval, so this
+  question never goes ahead on a timer; a no or a comment keeps the topic open and it is worked on. Topics waiting for
+  their closing question are listed in the session's checkpoint.
 - Working mark: Team Hub marks a busy session on the card of its newest card note, so a session that starts a card, or
   switches to another, posts a card note on it before it begins the work, with `hub.py note <row>` (the card's board row
   number) and one line saying what it starts or switches to (P215). Without a note its mark stays on the last card it
@@ -935,16 +1103,18 @@ These apply once Team Hub's session hooks are installed (P205).
   working on a task."). Plain rule text, not their words: the flags are the Stage and card note above (P275). A session that
   cannot go on writes `Waiting for: <names> - <what>` before `Assigned:` in the same cell, each name a session title, an
   agent's name or Owner, and takes it out when the wait ends; `Assigned:` names every agent working on the task (P275).
+  A wait on Owner also needs `Hold: owner` in Stage, and a wait for the push word is written only as the push hold ("Task
+  board", PS59).
   The Project Manager chases each name in `Waiting for` as soon as it can (P275).
 - Held cards say why (owner, 2026-12-21: "add a note why it is being held here", then "apply that to all held cards moving
   forward"). The rest of this item is plain rule text, not their words: whoever puts a card on hold, or changes why it is
   held, posts a card note with `hub.py note <row>` in the same turn, saying what it waits for and the next step, in 1 to 300
   characters (P275).
-- No held card is put in Ready to push (owner, 2026-12-21: "There should be no held tasks in ready to push"); a card with the `Hold:` tag is held (PS34). The rest of
-  this item is plain rule text, not their words: a wait for the owner's push word is not a hold, and it is the one wait never
-  written as `Waiting for:`; write `waits for the owner's push word` in the Stage instead, because Claudia can mark a card
-  that says `waiting` as On hold (P277). The forms step 11 lists are for a wait that says `waiting`; this wording does not
-  say it, so it needs none of them (P277).
+- No held card is put in Ready to push (owner, 2026-12-21: "There should be no held tasks in ready to push"); a card with the `Hold:` tag is held (PS34), the push hold
+  aside (PS59). The rest of this item is plain rule text, not their words: a wait for the owner's push word is not a hold,
+  and it is the one wait never written as `Waiting for:`; write it in the Stage as the push hold
+  `Hold: owner (push word for <commit>; type it in <session>)` ("Task board", PS59), which keeps a ready card ready. The
+  `waiting` forms step 11 lists are how the page reads older cards (P277).
 - Every session raises its question and updates its tasks in the kanban and raises a callout to the Project Manager if
   Claudia is down (owner, 2026-12-17, P242: "I want all session to raise their question and update tasks in kanban and
   raise a callout to project manager if claudia is down."). A session counts Claudia as down only when the line that
@@ -970,8 +1140,8 @@ Any session shown a wake notice reads only those row names and sends the bare `W
   (P230). This creates no session: a missing one is started as "Missing ones" says (P230).
 - Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
   2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
-  even while its agents work (owner, 2026-12-14). It starts the listener again after every message and whenever it
-  ends, by hand where no hook does it (P205).
+  even while its agents work (owner, 2026-12-14). The hooks start the listener again at the end of each turn; the session
+  never runs `hub.py wait` by hand, also when a printed line says to run it again: it ends its turn (P205, PS60).
 
 ### Batching
 Every session, sub session, agent and sub-agent groups similar tasks and decides whether they can be done in one batch,
@@ -997,7 +1167,8 @@ Where the project already implements the point, check it before asking and stick
 Already answered, or already settled there: drop the question and apply it. No redundant build 1/0 (owner): the owner's answers to a proposal's questions are its green light. Ask "1 = build, 0 = change" only when the proposal holds something the owner has not answered (a new question); when every part comes from their request and answers, report `APPROVED BY ANSWERS:` with the quotes and go on. Allowed (owner): a question that
 only verifies or clarifies, when two records disagree or an answer leaves something open; it
 starts "Verify:" or "Clarify:", quotes what is on record and says what is unclear. Write `ANSWERED-CHECK: <what was searched> -> <result>` above the questions you do send.
-Never ask the owner to confirm something they already said. Never send the same question twice.
+Never ask the owner to confirm something they already said. Never send the same question twice (posting a held question
+again because it is no longer in Claudia is the same question, not a second one: "Team Hub answers", "Held questions", PS60).
 
 ## Conflicts go to the owner
 Owner, 2026-12-01; applies to every main session, sub session, agent and sub-agent.
@@ -1137,7 +1308,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   decide.
 - Legal does not stop work from moving forward; the app can be revised later (owner, 2026-12-03).
   In sessions too, no design, brief or build waits for a Legal note; Legal Team still calls out what is
-  illegal.
+  illegal. A legal document is revised only on the owner's command ("Legal documents", PS55).
 - Close what you open (owner, 2026-12-13, P174): once you have used it, close everything you opened, such as
   windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up
   with no visible window, and nobody closes what someone else opened (P174), except the Project Manager turning off sessions (P230).
@@ -1226,6 +1397,11 @@ never appears in the project, a brief, a record or a reply), and these commands:
   they send nothing.
 - `gateway.py ... list [--last n]` and `gateway.py ... log <id>`: the ledger, never the key or the
   full brief. `gateway.py selftest` checks the guards without any network.
+- `gateway.py ... usage`: jobs today and yesterday, the last job's age and the router state (up, down, or answered with an error); it sends
+  nothing. Exit 1 with `UNUSED` means that on any day, 10:00 or later local time, the router is up or answered with an error
+  and no gateway job ran today. (owner, 2026-12-23, PS46: "That should not happen you need to always ensure that our optimization rules are
+  happening as they should.") Every session runs it at the start of a turn and when it ends a turn with delegable parts
+  done by itself. On `UNUSED` it sends the delegable parts through `cycle` now, or logs a one-line reason.
 - Options before or after the command: `--timeout <s>` (default 120); `launch --max-brief-kb n`
   (default 200).
 Guards refuse before anything is sent (exit 2): a host that is not local unless the project's
@@ -1292,7 +1468,7 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
   - Skipping it is written `GATEWAY: none: <why it stayed here>`, naming what stays here (one list with "Not
     delegable" below): auth, permissions, payments, database, secrets, personal data, reading or
     writing files, running commands or tests, browsers, an owner question, an approval, a push or
-    deploy, or a re-run only. The text is free; only a missing line warns (PS22).
+    deploy, a legal document's text (PS55), or a re-run only. The text is free; only a missing line warns (PS22).
   - Rule and brief text is a draft too (owner): it goes to the gateway before it is written, not after.
   - A part done here (drafted, written, made or kept here) names its gateway launch id or why it stayed here on the `GATEWAY:` line; "a slip" is not a reason (owner, 2026-12-01).
   - A part done here by mistake and already committed is recorded honestly as `slip: <what was done
@@ -1354,7 +1530,8 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     one list per brief). A part whose answer fails for size or quality is split smaller and sent
     once more before it is done here; a refused, rate-limited or unreachable gateway is not retried.
   - Only with a free provider: this holds where the gateway reaches free models (FreeLLMAPI,
-    OpenRouter's free models or another free tool). With none, Claude does the work itself.
+    OpenRouter's free models or another free tool). With none, the Claude cycle does the labor
+    instead, see "Claude cycle (FreeLLM down or no allowance)" (PS42).
 When the project's CLAUDE.md names the gateway's base URL, key variable and commands, this rule
 applies to every main session, sub session, role session, agent, sub-agent, skill and command of
 the team: each of them may delegate, and each checks the combined output once against the requirement (the
@@ -1385,7 +1562,7 @@ answers are never sent. Without that section nothing here changes.
 - Limits: a term nobody listed is sent as it is, and distinctive wording (a slogan, a rare
   feature) can still hint at the project. The lists and the anonymizer are a net, not a guarantee.
 - Not delegable: reading or writing files, running commands or tests, browsers, pushes, deploys,
-  approvals, questions to the owner, and a task whose point is the secret or personal value itself
+  approvals, questions to the owner, writing a legal document's text (PS55), and a task whose point is the secret or personal value itself
   (for example "is this password strong").
   The drafts around them (a test list before a run, the write-up after) are still delegable.
 - A refused or failed launch, or an answer that fails your check twice: do that part yourself and
@@ -1401,7 +1578,7 @@ answers are never sent. Without that section nothing here changes.
   `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <why it stayed here>`. The text is free (PS22): no list of
   allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
   `team.py records check-commit` stops a records commit only on a leak (a secret shape in the staged diff, a staged name outside
-  `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22).
+  `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22), and on the two board save stops ("Task board", PS59).
   Everything else only prints a `warning:` line, and the commit goes through (PS22): a result with no MODEL line (P187), a repeat
   attempt that did not go up a model or does not say its attempt ("Failure, retry, higher model", P200), a FILES line and COMMIT that disagree, a MEMORY id not in the
   staged memory, an OWNER quote missing from `## Owner words` (or `answers.md`), setup-change memory entries that do not between them quote each owner line on the
@@ -1414,6 +1591,8 @@ answers are never sent. Without that section nothing here changes.
   every FIX and COMMIT line and every id written anywhere else in the result whose commit is on no remote, except a base named only as `on top of <commit>` (P178). A change with no
   test writes `not applicable: <why>` (P152), never for a commit that adds tests (P178); a test of something that already worked may write `RED WITHOUT FIX: <commit>: none: <why>`
   (owner, 2026-12-13, P182), which the auditor judges and which never covers a commit a FIX line names, nor any commit where a FIX line names no commit (P182).
+  Here that means QA and the audit (PS53): a badly written proof line is a note, a bug fix with no failing test still
+  fails (owner, 2026-12-24, PS53).
 - The auditor lists a record with no `GATEWAY:` line, or a launch id with no `review` verdict, under `PAPERWORK` (PS22). A launch that failed with no answer (for example a 502 or a
   timeout) is recorded as `<launch id> failed <error class>` and needs no review verdict; the
   auditor accepts this form.
@@ -1425,6 +1604,30 @@ answers are never sent. Without that section nothing here changes.
 Sessions stay on Claude, and every result is reviewed here before it is used; one that fails
 review is redone here. Code for auth, permissions, money or migrations is still written and
 checked here: an outside draft of it is never used as it is.
+
+### Claude cycle (FreeLLM down or no allowance)
+- The owner asked, typed in AI Project Manager: "If FreeLLM is unavailable do we still have the executor judge setup using claude?" and "Can we also create multiple executor and judges to replicate how it is done via freellm?" (owner, 2026-12-23). The rest of this section is the answer (PS41).
+- Switch: run `gateway.py ... health` once per task, before the split. Only when it fails, answers `down`, or the
+  allowance is spent, the work goes through this cycle. While FreeLLM answers, this cycle is never used (PS41).
+- Never in the cycle, so it stays with the main Claude: auth, permissions, payments, database changes, secrets, personal
+  data and everything on the "Not delegable" list above (PS41).
+- Split: the same small briefed pieces as for `gateway.py cycle`, one brief file per piece, independent, masked as today
+  (PS41).
+- Executors: read-only text sub-agents, one per piece, run at once; each returns its answer as text and the main session
+  writes the file. Never the `executor` agent, which commits (PS41). Model: Haiku 5.5 (`claude-haiku-5-5`) (PS41).
+- Cap: 8 executors at once, the rest wait for the next batch. The owner added RAM: "I have added RAM we can use more RAM."
+  (owner, typed in AI Project Manager, 2026-12-23). 8 is a starting value to raise or lower on what is seen, and it caps
+  this cycle's batch only; the rule of no cap on helpers (P225) is unchanged (PS41).
+- Judges: 2 per piece after the executor, both Haiku 5.5. Judge A checks the answer against the brief and the rules (DONE
+  WHEN, DO NOT); judge B checks it against the real files or the diff. Each returns `VERDICT: pass|fail` and numbered
+  problems (PS41).
+- Verdict: both pass = approved. A split (one pass, one fail) goes to judge 3, Sonnet 5.6 (`claude-sonnet-5-6`), who has
+  the final say, as in the gateway cycle (P86). A failed piece goes back to its executor with the problems, at most 3
+  rounds; then the main Claude does the piece and records it (PS41).
+- Output: one combined file per cycle with each piece's answer, verdicts and rounds. Its header carries the cost line:
+  the model per role and the calls (pieces x (1 executor + 2 judges) x rounds; 4 pieces in 1 round = 12 Haiku calls, 8
+  pieces = 24, no Sonnet unless a split). The main Claude checks the combined file once, as for the gateway cycle (PS41).
+- Record line: `GATEWAY: none: FreeLLM down, Claude cycle <n> pieces, <j> judges, pass/fail` (PS41).
 
 ## Setup changes (opt-in: straight to the team repo's main)
 A setup change is an owner instruction about how the team itself is set up or works: session

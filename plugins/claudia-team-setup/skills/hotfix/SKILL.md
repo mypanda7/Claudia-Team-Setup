@@ -53,7 +53,8 @@ mergeability; re-opening it does not fix a conflict.
 ## 3. Test gate
 Run `test-gate` in hotfix mode: the tests the diff names, the guard sweeps, a smoke set for any
 wide file the fix touches. Schema, migration and CI or toolchain changes still take the full suite
-BEFORE merge. The verdict block goes in the pull request body.
+BEFORE merge. The verdict block goes in the pull request body. Before the push the same full check still runs, zero
+failures, with QA and the audit passed on that commit (`team-workflow` skill, "Check, QA, audit", items 2 and 3, PS54).
 - GO: carry on. GO-CONDITIONAL (the full scope was not run): the owner decides, in chat.
   NO-GO: stop and show the failures.
 - "Merge on the evidence you have" means do not run extra suites to confirm. It never means merge

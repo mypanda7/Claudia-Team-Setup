@@ -34,7 +34,8 @@ explicitly; otherwise the urgent path is `hotfix`.
 - **Suite on the candidate's tip.** A red is triaged before it is believed: known flakes,
   environment limits and refused runs are not red code, and a refused or deferred run graded
   nothing. A real failure is fixed on a branch into the integration branch and the check re-run.
-  Never wave a real red through.
+  Never wave a real red through. A push needs zero failures: a
+  known failing test is fixed first (`team-workflow` skill, "Check, QA, audit", item 2, PS54).
 - **Reconcile each real failure against the notes.** Decide which side is wrong: the code drifted
   from the documented rule (fix the code), the rule changed on purpose (fix the test and the
   note), or the test is wrong (fix the test). Do not just make it pass.

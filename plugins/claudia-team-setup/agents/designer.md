@@ -20,8 +20,8 @@ color: cyan
   splitting the work, writing each gateway brief (the prompt sent to a free model), making
   the one check of the combined output (owner, 2026-12-07), owner
   questions); the free models do the labor (drafts, rewrites, lists, summaries, transforms), sent
-  in small pieces. This holds only where a free model provider is set up; with none, you do the
-  work yourself.
+  in small pieces. This holds only where a free model provider is set up; with none, the Claude cycle does the labor instead (`team-workflow` skill, "Claude cycle (FreeLLM down or no allowance)"),
+  up to 8 pieces at once (PS42).
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
@@ -132,6 +132,8 @@ INPUTS: the owner's request VERBATIM, and the current screen facts (file:line of
 involved). Read source 1 at least.
 
 STEP 1 is the only output of the first run. No design yet:
+(For a new requirement the session that took it in has already asked its open points: list only what the drawing
+itself brings up, `team-workflow` skill, step 4, PS53.)
 
 ```
 OPEN QUESTIONS — <request>

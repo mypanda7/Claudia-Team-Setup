@@ -26,6 +26,7 @@ import collections
 import datetime
 import functools
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -727,14 +728,14 @@ def rec_selftest(_a) -> None:
         sha = subprocess.run(g + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle, src/Foo.java.\n", "n") == []
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle.\n", "n") == [f"FILES misses src/Foo.java (in {sha}) in n"]
-    parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest", "screenshot_selftest",
+    parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest",
              "onefile_selftest")
     only = os.environ.get("TEAM_SELFTEST_PART")  # a child run of the parent below (P227)
     if only:
         assert only in parts, only
         globals()[only]()
     else:
-        # The six parts share nothing, and each waits mostly on git: run them side by side (P227).
+        # The five parts share nothing, and each waits mostly on git: run them side by side (P227).
         kids = [(p, subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "records", "selftest"],
                                      env={**os.environ, "TEAM_SELFTEST_PART": p}, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True)) for p in parts]
@@ -1137,8 +1138,9 @@ def owner_hint(r: Path, path: str) -> str:
 
 
 def staged_problems(r: Path) -> list:
-    """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes, and
-    a FIX with no passing RE-TEST. Every other rule goes to WARNINGS, which are printed and stop nothing."""
+    """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes,
+    a FIX with no passing RE-TEST, and the two board stops of board_hold_problems (owner, 2026-12-24, PS59).
+    Every other rule goes to WARNINGS, which are printed and stop nothing."""
     git = ["git", "-C", str(r)]
     names = subprocess.run(git + ["diff", "--cached", "--name-only"], capture_output=True, text=True).stdout.splitlines()
     out = []
@@ -1155,7 +1157,11 @@ def staged_problems(r: Path) -> list:
     stops, soft = record_problems(r, names)
     soft += layout_problems(r, names) + red_problems(r, names) + left_out_problems(r) + audit_brief_problems(r, names)
     soft += browser_check_problems(r, names) + board_open_problems(r, diff) + checkpoint_next_problems(diff)
-    soft += screenshot_problems(diff) + unnamed_commit_problems(r)
+    soft += unnamed_commit_problems(r)
+    for n in filter(BOARD_FILE.match, names):
+        old, new = (run_git(r, "show", f"{at}:{n}", check=False) for at in ("HEAD", ""))
+        held, unchecked = board_hold_problems(r, old, new)
+        stops, soft = stops + held, soft + unchecked
     WARNINGS.extend(f"warning: {x}" for x in sorted(set(soft)))
     out += stops
     return sorted(set(out))
@@ -1273,6 +1279,106 @@ def board_open_problems(r: Path, diff: str) -> list:
                 out.append(f"{folder}tasks.md row for {name} still shows it open, but this commit adds {n}: "
                            "update the row in this commit")
     return out
+
+
+@functools.lru_cache(maxsize=None)
+def hub_module():
+    """hub.py, for the board's own reading of a row (PS59)."""
+    path = Path(__file__).resolve().parents[2] / "team-hub" / "scripts" / "hub.py"
+    spec = importlib.util.spec_from_file_location("hub", path)
+    hub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hub)
+    return hub
+
+
+BOARD_FILE = re.compile(r"\.handoff/[^/]+/tasks\.md$")
+NOT_QUOTED = r"(?<![`'\"\w])"  # a tag a card only quotes is no tag, as the page's hold.ts reads it (PS59)
+# a value that says nobody is no assignment and no hold (PS59)
+NOBODY = r"(?:none|nobody|no one|unassigned|tbd)\b"
+ASSIGNED = re.compile(r"\b(?-i:Assigned:)(?![ \t]*[-\u2013\u2014]*[ \t]*(?:$|[.;,(])|\W*" + NOBODY + ")", re.I)
+# a tag ends as the page's hold.ts ends it: a tag it cannot read puts the card on no list (PS59)
+TAG_END = r"(?:\s*\([^)]*\))?(?=\s*(?:[.;|]|Needs you:|Assigned:|Waiting for:|$))"
+HOLD_OK = re.compile(NOT_QUOTED + r"Hold:\s*(?:owner|session(?!\s+(?:" + NOBODY + r"|[-\u2013\u2014]+(?!\w)))\s+[^.(;|\s][^.(;|]*?"
+                     r"|outside(?!\s+(?:none|nothing|nobody)\b)(?:\s+[^.(;|]+?)?)" + TAG_END, re.I)
+OWNER_HOLD = re.compile(NOT_QUOTED + r"Hold:\s*owner" + TAG_END, re.I)
+OWNER_BRACKET = re.compile(NOT_QUOTED + r"Hold:\s*owner\s*\(((?:[^()]|\([^()]*\))*)\)", re.I)
+# the words that say a card waits on the owner; a Next cell or a `Waiting for:` naming the owner is read beside them. A wait
+# said right after `not`, `nothing`, `nothing is` or `no longer` is none, nor is a `not your call` (PS59)
+NOT_SAID = r"(?<!\bnot )(?<!\bnothing )(?<!\bno longer )(?<!\bnothing is )"
+WAITS_OWNER = re.compile(NOT_SAID + r"\bwait(?:ing|s)(?: only)? (?:for|on):? (?:the |your )?(?:owner|push\b)"
+                         r"|" + NOT_SAID + r"(?<!\bnot the )\b(?:owner['\u2019]s|your) call\b|\bNeeds you:|"
+                         + NOT_SAID + r"\bWaiting for:(?:(?! - |Assigned:).)*?\bowner\b", re.I)
+
+
+def board_table_rows(hub, text: str):
+    """(header, cells) for each row of a table whose header has #, Stage and Next; other tables are skipped (PS59)."""
+    lines = [hub._cells(x) if x.lstrip().startswith("|") else None for x in text.split("\n")]
+    rule = lambda c: bool(c) and all(re.fullmatch(r":?-+:?", x) for x in c)
+    head = None
+    for i, cells in enumerate(lines):
+        if cells is None or rule(cells):
+            continue
+        if i + 1 < len(lines) and rule(lines[i + 1]):  # a header: the line above a |---| one (PS59)
+            low = [x.casefold() for x in cells]
+            head = low if {"#", "stage", "next"} <= set(low) else None
+        elif head:
+            yield head, cells
+
+
+def board_hold_problems(r: Path, old: str, new: str) -> tuple:
+    """(stops, warnings) for the open board rows `new` changes. A row that waits on the owner without `Hold: owner` stops,
+    and so does a push hold that is not on top of the live version (owner, 2026-12-24, PS59). A row with no session and no
+    hold tag is only a warning (PS59). Only the text before ` Was: ` is read."""
+    hub = hub_module()
+    newest = lambda t: re.split(r" was: ", t, 1, re.I)[0]
+
+    def unmoved(head, cells):  # the row without Claudia's own move marker, so a move alone is no change (PS59)
+        cells = list(cells)
+        k = head.index("stage")
+        if k < len(cells):
+            parts = cells[k].split(";")
+            if hub.MARK.fullmatch(parts[-1].strip()):
+                cells[k] = ";".join(parts[:-1]).rstrip()
+        return tuple(cells)
+
+    before = {unmoved(h, c) for h, c in board_table_rows(hub, old)}
+    stops, soft = [], []
+    for head, cells in board_table_rows(hub, new):
+        row = dict(zip(head, cells))
+        if unmoved(head, cells) in before or hub.stage_col(row.get("stage", ""))[0] == "done":
+            continue
+        who = f"board row {row.get('#') or '(no number) ' + row.get('piece', '')[:40]}"
+        stage, nxt = newest(row.get("stage", "")), newest(row.get("next", ""))
+        assigned = any(ASSIGNED.search(newest(c)) for c in cells)
+        waits = WAITS_OWNER.search(stage) or WAITS_OWNER.search(nxt) or re.match(r"\s*Owner:", nxt, re.I)
+        if waits and not OWNER_HOLD.search(stage):
+            stops.append(f"{who} says it waits on the owner but its Stage has no `Hold: owner` tag")
+        elif not assigned and not HOLD_OK.search(stage):
+            soft.append(f"{who} has no `Assigned: <session>` and no hold tag in its Stage (`Hold: owner`, "
+                        "`Hold: session <name>` or `Hold: outside`)")
+        for bracket in OWNER_BRACKET.findall(stage):
+            if not re.search(r"\bpush\b", bracket, re.I):
+                continue
+            shas = re.findall(r"\b[0-9a-f]{7,40}\b", bracket, re.I)  # any such hex word is read as a commit (PS59)
+            if not shas:
+                stops.append(f"{who} has a push hold that names no commit: write "
+                             "`Hold: owner (push word for <commit>; type it in <session>)`")
+            for sha in shas:
+                team = hub.team_repo(str(r))
+                repo = next((x for x in [r] + ([Path(team)] if team else []) if subprocess.run(
+                    ["git", "-C", str(x), "cat-file", "-e", sha + "^{commit}"], capture_output=True).returncode == 0), None)
+                if repo is None:
+                    stops.append(f"{who}: push hold commit {sha} is unknown in the project and the team repo clone")
+                    continue
+                ok = lambda *args: subprocess.run(["git", "-C", str(repo), *args], capture_output=True).returncode == 0
+                live = "refs/remotes/origin/main"
+                if not ok("rev-parse", "--verify", "-q", live):
+                    soft.append(f"{who}: no origin/main, so push hold commit {sha} is not checked against the live version")
+                elif ok("merge-base", "--is-ancestor", sha, live):
+                    stops.append(f"{who}: push hold commit {sha} is already live (in origin/main): take the hold out")
+                elif not ok("merge-base", "--is-ancestor", live, sha):
+                    stops.append(f"{who}: push hold commit {sha} is not on top of the live version (origin/main)")
+    return stops, soft
 
 
 def browser_check_problems(r: Path, names: list) -> list:
@@ -1579,57 +1685,6 @@ def left_out_problems(r: Path) -> list:
     return out
 
 
-# P173: the added lines of a browser-pass.md say which screenshots were looked at, or why none
-# The value starts with a backticked name or id (any form), or `none looked at` and a reason (P173).
-# A backticked value with no letter or digit, or one that opens with a word for "nothing" (after any
-# punctuation), is not a name; one that ends in an image file extension is a name whatever it opens with.
-# shortcut: a fixed word list, so another word for "nothing" in backticks still passes; add it here when one shows up.
-NOT_A_NAME = r"(?:none|nothing|nil|null|no|not|never|nope|n[/.]?a|tbd|todo|skipped|unchecked|unknown|did|didn'?t|0+)"
-SCREENSHOTS_SEEN = re.compile(
-    r"^\s*(?:-\s+)?SCREENSHOTS:\s*(?:`?none looked at`?\s*[:;,(\u2014\u2013-]\s*\w"
-    r"|`[^`<>]*\w\.(?:png|jpe?g|gif|webp|svg|bmp|avif)\s*`"
-    r"|`(?!(?:[^\w`]|_)*" + NOT_A_NAME + r"(?:\s|(?:[^\w`]|_)*`))[^`<>]*[^\W_][^`<>]*`)", re.I)
-
-
-def screenshot_problems(diff: str) -> list:
-    """Owner, 2026-12-13 (M0314, P173), a warning since PS22, when a browser-pass.md gains lines that name no screenshot looked at."""
-    added = {}
-    for fname, line in added_by_file(diff):
-        if fname.endswith("/browser-pass.md") and line[1:].strip():
-            added.setdefault(fname, []).append(line[1:])
-    return [f"{fname} names no screenshot looked at: add a line `SCREENSHOTS:` with each file name or id in backticks"
-            " (SCREENSHOTS: `home.png`, `ucum4h`) or `SCREENSHOTS: none looked at: <why>`"
-            for fname, lines in added.items() if not any(SCREENSHOTS_SEEN.match(x) for x in lines)]
-
-
-def screenshot_selftest() -> None:
-    def diff(*lines: str) -> str:
-        head = "diff --git a/.handoff/t/browser-pass.md b/.handoff/t/browser-pass.md\n+++ b/.handoff/t/browser-pass.md\n@@ -0,0 +1 @@\n"
-        return head + "".join(f"+{x}\n" for x in lines)
-
-    assert screenshot_problems(diff("Seen: 768 light", "SCREENSHOTS: `1795572355370-09zlkh`")) == []
-    for good in ("none looked at: measured only", "`ucum4h`, `yfdlkk`", "`yfdlkk`", "`abcdef`, `ghijkl`",
-                 "`1795572355370`", "`ss_12`", "`a1b2c`", "`home.svg`", "`home.png`"):
-        assert screenshot_problems(diff(f"SCREENSHOTS: {good}")) == [], good
-        assert screenshot_problems(diff(f"- SCREENSHOTS: {good}")) == [], good
-    for good in ("`no.png`", "`none.png`", "`notes-768.png`", "`not_seen.png`", "`007abc`", "`Screen 2 at 10.14.png`",
-                 "`none looked at`: measured only", "`none looked at: measured only`",
-                 "`No rooms 375.png`", "`not signed in.jpg`", "`(none).PNG`", "`n.a.b`"):
-        assert screenshot_problems(diff(f"SCREENSHOTS: {good}")) == [], good
-    for bad in ("`none looked at`", "`none`", "`None.`", "`n/a`", "`N/A`", "`nothing`", "`-`", "``", "` `", "`...`", "`_`",
-                "`nil`", "`0`", "`TBD`", "`skipped`", "`not looked at`", "`no screenshot file`", "`did not look`",
-                "`none looked at`:", "`none`, `home.png`", "`(none)`", "`[none]`", "`'none'`", "`*none*`", "`n.a.`",
-                "`n.a`", "`_none_`", "`- none`", "`(n/a)`", "`no rooms 375.png.`"):
-        assert len(screenshot_problems(diff(f"SCREENSHOTS: {bad}"))) == 1, bad
-    assert len(screenshot_problems(diff("Seen: 768 light"))) == 1
-    for bad in ("", "none", "none.", "none looked at:", "none looked at: <why>", "none looked at yet", "nothing", "nil",
-                "-", "0", "nope", "never looked", "did not look", "skipped", "unchecked", "TBD", "n/a", "not applicable",
-                "no screenshot file", "<the files you looked at>", "`<the files you looked at>`", "home.png",
-                "not looked, 1280px only measured", "nothing at 1280px", "did not open home.png",
-                "did not open `home.png`", "not looked at (ran out of time on step12)"):
-        assert len(screenshot_problems(diff(f"SCREENSHOTS: {bad}"))) == 1, bad
-
-
 # P200: the ladder of P151, and the one form a repeat attempt takes, on its MODEL line
 LADDER = ("haiku", "sonnet", "opus", "fable")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -1915,6 +1970,8 @@ SOURCE_FILE = re.compile(r"\.(?:py|tsx?|js|mjs|cjs|kt|swift|java|go)$")
 # (P201). Only the word and its colon are dropped, so another secret word on the line still stops (P201).
 TYPE_ONLY = re.compile(r"(?i:password|passwd|secret|token|api[_-]?key)\s*:\s*(?=(?:string|number|boolean|unknown|"
                        r"CryptoKey)(?:\s*\|\s*(?:null|undefined))?\s*(?:[;,})]|$))")
+# A file hash line of the page's sync manifest is no secret shape, in that one file only (PS63).
+MANIFEST_HASH = re.compile(r'\+?\s*"(?:(?:source|clean)": "[0-9a-f]{64}|sourceCommit": "[0-9a-f]{40})",?\s*')
 
 
 def setting_values(text: str) -> set:
@@ -1973,6 +2030,8 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
     a real key format or a value from the repo's secret settings files (owner, 2026-12-09, P124). Those places
     are the MADE_UP_OK paths, and only with the repo given (P124). A commit id in a web link's path is not one
     either (URL_SHA, P158). Nor is a bare literal or a quote-free call (P196, above LITERAL)."""
+    if path == PAGE + "/sync-manifest.json" and MANIFEST_HASH.fullmatch(line):
+        return False
     line = URL_SHA.sub(r"\1gitsha", line)
     if GIT_WORD.search(line):
         line = GIT_SHA.sub("gitsha", line)
@@ -1991,7 +2050,9 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
 
 
 def stop_line(probs: list) -> str:
-    """Only a leak goes to the owner; a FIX waits for QA's passing RE-TEST (PS22)."""
+    """Only a leak goes to the owner; a FIX waits for QA's passing RE-TEST (PS22), and a board row is fixed by its writer (PS59)."""
+    if all(p.startswith(("FIX in ", "board row ")) for p in probs) and any(p.startswith("board row ") for p in probs):
+        return "STOP: do not commit yet; fix each board row named above and run again (no need to ask the owner)"
     if all(p.startswith("FIX in ") for p in probs):
         return "STOP: do not commit yet; a FIX needs its passing RE-TEST first (no need to ask the owner)"
     return "STOP: do not commit; tell the owner"
@@ -2065,6 +2126,115 @@ def lean_selftest() -> None:
         (t / "result-P1.md").write_text("COMMIT: 1a2b3c4\nFIX: B1.\n", encoding="utf-8")
         code, made, said = commit(".handoff/t1/result-P1.md")
         assert (code, made) == (5, False) and "has no RE-TEST 1a2b3c4: PASS" in said and "no need to ask" in said, said
+
+
+def board_hold_selftest() -> None:
+    """PS59: an open row says who moves it next, and a push hold names a commit on top of the live version."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        r, team = Path(tmp) / "project", Path(tmp) / "team"
+        for x in (r, team):
+            x.mkdir()
+            subprocess.run(["git", "-C", str(x), "init", "-q"], check=True)
+        g = lambda repo, *a: run_git(repo, "-c", "user.name=t", "-c", "user.email=t@t", *a).strip()
+        commit = lambda repo, msg: (g(repo, "commit", "-q", "--allow-empty", "-m", msg), g(repo, "rev-parse", "HEAD"))[1]
+        first, live, ahead = commit(r, "first"), commit(r, "live"), commit(r, "ahead")
+        side = g(r, "commit-tree", "HEAD^{tree}", "-p", first, "-m", "side")
+        theirs_live, theirs = commit(team, "live"), commit(team, "ahead")
+        (r / "CLAUDE.md").write_text(f"- TEAM REPO CLONE: {team}\n", encoding="utf-8")
+
+        head = "| # | Piece | Stage | Where / commit | Next |\n|---|---|---|---|---|\n"
+        row = lambda stage, nxt="work", n="7": f"| {n} | a thing | {stage} | x | {nxt} |\n"
+        said = lambda stage, nxt="work", old="": board_hold_problems(r, old, head + row(stage, nxt))
+        stops = lambda *a: said(*a)[0]
+        nobody, waits = "has no `Assigned: <session>`", "says it waits on the owner"
+
+        def one(want: str, stage: str, nxt: str = "work") -> None:
+            got = stops(stage, nxt)
+            assert len(got) == 1 and "board row 7" in got[0] and want in got[0], (stage, nxt, got)
+
+        def unowned(stage: str, nxt: str = "work") -> None:  # (PS59) no session and no hold tag is only a warning
+            got, soft = said(stage, nxt)
+            assert got == [] and len(soft) == 1 and "board row 7" in soft[0] and nobody in soft[0], (stage, nxt, got, soft)
+
+        unowned("building")
+        unowned("building", "Assigned: none")
+        unowned("building. Was: Hold: owner", "work")
+        unowned("building", "Unassigned: waiting for triage")
+        unowned("building", "work. Was: Assigned: Builder")
+        for stage in ("building. Hold: session (cause not known)", "queued. Hold: your decision", "the `Hold: owner` tag"):
+            unowned(stage)
+        for value in ("none. waiting on the build", "none yet", "nobody yet", "none (queued, after row 5)", "no one",
+                      "unassigned", "TBD", "-", "\u2014. later", "(none)", ""):
+            unowned("building", "work. Assigned: " + value)
+        for stage in ("Hold: session nobody", "Hold: session  none", "Hold: session -", "Hold: outside nothing",
+                      "Hold: outside none", "Hold: outside nobody (yet)"):
+            unowned(stage)
+        for stage, nxt in (("building", "work. Assigned: Builder"), ("Hold: owner", "work"), ("Hold: session Builder (plan)", "work"),
+                           ("Hold: outside", "work"), ("Hold: outside (a reply)", "work"), ("live and pushed", "work"),
+                           ("building. Was: waits for the owner", "Assigned: Builder"),
+                           ("Hold: owner (type your yes in Builder)", "Owner: type it. Assigned: Builder")):
+            assert said(stage, nxt) == ([], []), (stage, nxt, said(stage, nxt))
+        for stage in ("waiting for the owner", "it waits only for your push word", "waits for the owner's answer",
+                      "waiting for push", "the owner's call", "Needs you: an answer", "Waiting for: Builder, Owner - a yes",
+                      "waits on the owner", "waiting on the owner's answer", "waiting on your push word", "your call",
+                      "not built, waits for the owner"):
+            one(waits, stage, "work. Assigned: Builder")
+            one(waits, "built", stage + ". Assigned: Builder")
+        one(waits, "built", "Owner: decide. Assigned: Builder")
+        for text in ("nothing waits on the owner", "not waiting for the owner", "no longer waits for the owner",
+                     "nothing is waiting on the owner", "not your call", "not the owner's call"):
+            assert said("building", text + ". Assigned: Builder") == ([], []), (text, said("building", text + ". Assigned: Builder"))
+            assert said("built, " + text, "work. Assigned: Builder") == ([], []), (text, said("built, " + text))
+        # a tag the page cannot read puts the card on no list, so it counts as no tag (PS59)
+        for stage in ("Hold: owner's decision", "Hold: owner to decide in Builder", "Hold: owner (a yes) then more"):
+            one(waits, stage, "Owner: decide. Assigned: Builder")
+            unowned(stage)
+
+        other = head + row("building", "Assigned: Builder") + "\n| Name | Note |\n|---|---|\n| a | waiting for the owner |\n"
+        assert board_hold_problems(r, "", other) == ([], []), "a table that is not the board is skipped"
+        old = head + row("building")
+        assert said("building", "work", old) == ([], []), "an unchanged row is not checked"
+        moved = "building; card moved to QA in Claudia 2026-01-01"
+        assert said(moved, "work", old) == ([], []), "a row moved in Claudia only is not checked"
+        assert said("building", "work", head + row(moved)) == ([], []), "a row whose marker went is not checked"
+        assert said("built", "work", old)[1] != [], "a changed row is checked"
+
+        push = "Hold: owner (push word for {}; type it in DevOps)".format
+        one("names no commit", "Hold: owner (the push word; type it in DevOps)")
+        one("is unknown", push("1234567abc"))
+        assert said(push(ahead[:7])) == ([], [f"board row 7: no origin/main, so push hold commit {ahead[:7]} "
+                                             "is not checked against the live version"]), said(push(ahead[:7]))
+        g(r, "update-ref", "refs/remotes/origin/main", live)
+        g(team, "update-ref", "refs/remotes/origin/main", theirs_live)
+        one("already live", push(live[:7]))
+        one("already live", push(first[:12]))
+        one("not on top of the live version", push(side[:7]))
+        one("already live", push(theirs_live[:7]))
+        for sha in (ahead, theirs):
+            assert said(push(sha[:7])) == ([], []), (sha, said(push(sha[:7])))
+
+        # through the real command (PS59)
+        t = r / ".handoff" / "t1"
+        t.mkdir(parents=True)
+        (t / "tasks.md").write_text(head + row("building"), encoding="utf-8")
+        g(r, "add", "-f", "CLAUDE.md", ".handoff/t1/tasks.md")
+        g(r, "commit", "-qm", "start")
+
+        def records(stage: str) -> tuple:
+            was = g(r, "rev-parse", "HEAD")
+            (t / "tasks.md").write_text(head + row(stage), encoding="utf-8")
+            p = subprocess.run([sys.executable, __file__, "git", "records-commit", ".handoff/t1/tasks.md", "-m", "Team records"],
+                               cwd=r, capture_output=True, text=True)
+            return p.returncode, g(r, "rev-parse", "HEAD") != was, p.stdout + p.stderr
+
+        code, made, out = records("built")
+        assert (code, made) == (0, True) and f"warning: board row 7 {nobody}" in out, (code, made, out)
+        code, made, out = records("built. waits for the owner")
+        assert (code, made) == (5, False) and f"board row 7 {waits}" in out, (code, made, out)
+        assert "fix each board row named above" in out and "tell the owner" not in out, (code, made, out)
+        code, made, out = records("built. Hold: owner")
+        assert (code, made) == (0, True), (code, made, out)
 
 
 def rec_git_selftest() -> None:
@@ -2166,13 +2336,14 @@ def rec_git_selftest() -> None:
         assert not any("RE-TEST" in x for x in found(r))
         # P91: a QA record citing an uncommitted browser-check file warns until that file is staged too
         (t / "qa-P1.md").write_text(f"QA: FAIL B1\nSee browser-pass.md lines 3-9.\nRE-TEST {sha}: PASS\n", encoding="utf-8")
-        (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\n", encoding="utf-8")
+        (t / "browser-pass.md").write_text("Seen: 768 light\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff/t1/qa-P1.md"], check=True)
         bp = "qa-P1.md cites .handoff/t1/browser-pass.md, which has uncommitted changes"
         assert any(bp in x for x in found(r)), "untracked browser-check file"
         subprocess.run(git + ["add", "-f", ".handoff/t1/browser-pass.md"], check=True)
         assert not any(bp in x for x in found(r)), "staged browser-check file passes"
-        (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\nmore\n", encoding="utf-8")
+        assert not any("screenshot" in x.lower() for x in found(r)), "PS57: no screenshots report line is asked for"
+        (t / "browser-pass.md").write_text("Seen: 768 light\nmore\n", encoding="utf-8")
         assert any(bp in x for x in found(r)), "unstaged edits to the browser-check file"
         subprocess.run(git + ["add", "-f", ".handoff/t1/browser-pass.md"], check=True)
         assert not any("browser" in x for x in found(r))
@@ -2804,6 +2975,7 @@ def git_records_commit(a) -> None:
     msg = a.message + ("\n\n" + a.trailer if a.trailer else "")
     run_git(r, "-c", f"user.name={name}", "-c", f"user.email={mail}", "commit", "-q", "-m", msg)
     print("committed " + run_git(r, "rev-parse", "--short", "HEAD").strip() + " (local, not pushed)")
+    void_receipts(r)
 
 
 def word_hits(text: str, words_file) -> int:
@@ -2816,16 +2988,259 @@ def added_lines(diff: str) -> str:
     return "\n".join(l[1:] for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++"))
 
 
-def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool) -> str:
-    """Push one exact commit to origin/<branch>: fast-forward only; blocked names checked first, and private words too
-    unless the list is the repo's own (own_list)."""
+# PS57: the push stops unless QA and audit passed the exact commit (owner, 2026-12-24, PS57); what is read as a verdict,
+# which commits are skipped and the STOP wording are the builder's (PS57).
+COMMIT_ID = re.compile(r"\b(?!20\d{6}\b)[0-9a-f]{7,40}\b")  # an 8-digit date is no commit id (PS61)
+RANGE_BASE = re.compile(r"\b[0-9a-f]{7,40}\.\.\.?(?=[0-9a-f]{7})")  # "base..tip" judges the tip
+HEADING = re.compile(r"(#{1,6})[ \t]+(.*)")
+VERDICT = re.compile(r"[ \t*#>-]*(?:(QA|VERDICT|AUDIT[ \t:*]*VERDICT)\b[ \t:*]*|(RE-TEST)\b([^:\n]*):[ \t*]*)?(PASS|FAIL)\b")
+# a FAIL with words before it on its line, as in Round 2: VERDICT: FAIL, or after the verdict the line is read as, as in
+# QA: PASS <id>, then QA: FAIL; one in double quotes or backticks (QUOTED) is no verdict, single quotes exempt nothing (PS57)
+PREFIXED_FAIL = re.compile(r"(?<![\w-])(?:(QA|VERDICT)[ \t*]*|RE-TEST\b[^:\n]*):[ \t*]*FAIL\b")
+
+
+def record_verdicts(text: str, name: str):
+    """(qa|audit, PASS|FAIL, ids) of each verdict line of a record, in file order (PS57). A PASS counts for the first id
+    of its line's first sentence, else for the one id of its heading; a bare PASS, first under a QA heading, for that one
+    id only. A FAIL counts for every id of its line and heading; ids None, a FAIL that names none or has words before it,
+    fails any. A FAIL with words before it, and a RE-TEST FAIL, is given once more with the ids of its line and heading,
+    if any."""
+    ids_in = lambda t: COMMIT_ID.findall(RANGE_BASE.sub(" ", t))
+    kind = "qa" if name.startswith("qa-") else "audit" if name.startswith("audit") else None
+    fixed, top, under, first, run = kind is not None, [], [], False, None
+    for line in text.splitlines():
+        head = HEADING.match(line)
+        if head:
+            ids = ids_in(head[2])
+            if len(head[1]) <= 2:
+                top = under = ids
+                word = re.match(r"\W*(QA|Audit|Owner words|Brief|Result)\b", head[2], re.I)
+                if word and not fixed:
+                    kind = {"qa": "qa", "audit": "audit"}.get(word[1].lower())
+            else:
+                under = ids or top
+            first, run = True, None
+        if not line.strip():
+            continue
+        m = VERDICT.match(line)
+        opening = first
+        first = bool(head)  # a heading line leaves the next one the opening line
+        word, retest, named, verdict = m.groups() if m else (None,) * 4
+        read = bool(m and (word or retest or opening)) and kind == ("audit" if word and word != "QA" else "qa")
+        late = any(kind == ("audit" if w == "VERDICT" else "qa")  # RE-TEST gives "", a QA line
+                   for w in PREFIXED_FAIL.findall(QUOTED.sub(" ", line[m.end():] if read else line)))
+        # a passing re-test line inside a failed run is no pass
+        if read and not (retest and run == "FAIL" and verdict == "PASS"):
+            one = under if len(set(under)) == 1 else []
+            if retest:
+                ids = ids_in(named)
+            else:
+                run, rest = verdict, line[m.end():]
+                if verdict == "FAIL":
+                    ids = ids_in(rest) + under
+                elif word:
+                    ids = ids_in(re.split(r"\.(?:\s|$)|;", rest)[0])[:1] or one
+                else:
+                    ids = one
+            yield kind, verdict, ids or (None if verdict == "FAIL" else [])
+        if late:
+            run = "FAIL"
+            yield kind, "FAIL", None  # it cancels every earlier PASS of this kind in the record, this line's too
+        if (late or read and retest and verdict == "FAIL") and ids_in(line) + under:
+            yield kind, "FAIL", ids_in(line) + under  # the commit it names, which review_gate stops for
+
+
+def records_only(repo: Path, sha: str, team: bool) -> bool:
+    """A commit that changes only .handoff/ or design/ (in the team repo, plugin.json too) is no code (PS57)."""
+    names = run_git(repo, "diff", "--name-only", "--no-renames", sha + "^1", sha).splitlines()
+    return bool(names) and all(n.startswith((".handoff/", "design/"))
+                               or team and n.endswith(".claude-plugin/plugin.json") for n in names)
+
+
+def judged_commits(repo: Path, base: str, sha: str, team: bool) -> list:
+    """`sha` and the parents down to the commit QA and audit judge, past trailing commits that are no code
+    (records_only); [] when nothing that is not yet on `base` is code."""
+    out = []
+    while subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base]).returncode:
+        out.append(sha)
+        if not records_only(repo, sha, team):
+            return out
+        sha = run_git(repo, "rev-parse", sha + "^1").strip()
+    return []
+
+
+def repo_top(repo: Path):
+    """(the checkout's top folder, whether it is the team repo)."""
+    top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
+    return top, (top / ".claude-plugin" / "marketplace.json").is_file()
+
+
+def record_files(folder: Path):
+    return (f for pattern in ("record-*.md", "qa-*.md", "audit*.md") for f in folder.glob(".handoff/*/" + pattern))
+
+
+def review_gate(repo: Path, base: str, sha: str, project, anyway) -> None:
+    """STOP unless the project's records show a QA PASS and an audit VERDICT: PASS naming the commit, and none shows a
+    FAIL naming it with no later PASS of that kind in the same record (PS57). The records are read from the pushed repo's
+    checkout, and for the team repo from `project`."""
+    if anyway is not None:
+        if not anyway.strip():
+            raise SystemExit("STOP: --ship-anyway needs the owner's words; nothing pushed")
+        print(f'ship anyway, the owner\'s words: "{anyway}" (QA and audit records not checked)')
+        return
+    top, team = repo_top(repo)
+    commits = judged_commits(repo, base, sha, team)
+    if not commits:
+        return
+    if team and not project:
+        raise SystemExit("STOP: a team repo push reads QA and audit from the project's records: add --project <folder> "
+                         "(push-team); nothing pushed")
+    folder = Path(project) if team else top
+    passed, failed = set(), {}
+    for f in record_files(folder):
+        last, named = {}, set()  # named: the kinds with a FAIL naming the commit and no later PASS for it
+        for kind, verdict, ids in record_verdicts(f.read_text(encoding="utf-8", errors="replace"), f.name):
+            hit = any(c.startswith(i) for i in ids or () for c in commits)
+            if hit:
+                (named.add if verdict == "FAIL" else named.discard)(kind)
+            if ids is None or hit:
+                last[kind] = verdict
+        for kind in named:
+            failed.setdefault(kind, []).append(f.relative_to(folder).as_posix())
+        if "FAIL" not in last.values():  # a record whose latest verdict for the commit is a FAIL counts for nothing
+            passed |= set(last)
+    missing = [words + (f" that stands (FAIL in {', '.join(sorted(failed[kind]))})" if kind in failed else "")
+               for kind, words in (("qa", "QA PASS"), ("audit", "audit VERDICT: PASS")) if kind in failed or kind not in passed]
+    if missing:
+        raise SystemExit(f"STOP: no {' and no '.join(missing)} naming {commits[-1][:7]} in {folder.as_posix()}/.handoff; "
+                         "nothing pushed. The commit stands on the verdict line (QA: PASS <commit>, VERDICT: PASS <commit>); "
+                         'or the owner says ship anyway: --ship-anyway "<the owner\'s words>"')
+
+
+LEAD_IDS = re.compile(rf"\s*:\s*({COMMIT_ID.pattern}(?:\s*(?:[,;+]|\band\b)(?:\s*and\b)?\s*{COMMIT_ID.pattern})*)")  # (PS61)
+
+
+def lead_ids(value: str) -> list:
+    """The ids that open the value of a COMMIT line, joined by , ; + or and, bracketed parts dropped, "base..tip" read
+    as the tip (PS61); any other word ends the list, but an id before it stays named (`b1; a1 reverted` names both)."""
+    value, n = RANGE_BASE.sub(" ", re.sub(r"[*`]", "", value)), 1
+    while n:  # nested brackets, the inner ones first (PS61)
+        value, n = re.subn(r"\([^()]*\)", " ", value)
+    m = LEAD_IDS.match(value)
+    return COMMIT_ID.findall(m[1]) if m else []
+
+
+def cover_gate(repo: Path, base: str, sha: str, project) -> None:
+    """PS61: STOP unless every code commit in base..sha is covered and not vetoed. Covered: one record names it, by the
+    ids that open a COMMIT line of its ## Result (lead_ids) or the one id of a PASS, and its latest QA and audit
+    verdicts on a commit that holds it and that `sha` holds are both PASS; a FAIL with no id counts in its own record.
+    Vetoed: any file has a FAIL naming it with no later such PASS of that kind in the same file. The commits
+    judged_commits gives are review_gate's, which runs first."""
+    top, team = repo_top(repo)
+    judged = set(judged_commits(repo, base, sha, team))
+    has = {}  # commit of the range -> the commits of the range it holds, itself too (PS61)
+    for line in run_git(repo, "rev-list", "--reverse", "--topo-order", "--parents", f"{base}..{sha}").splitlines():
+        c, *parents = line.split()
+        has[c] = {c}.union(*(has.get(p, ()) for p in parents))
+    todo = [c for c in has if c not in judged and not records_only(repo, c, team)]
+    if not todo:
+        return
+    folder = Path(project) if team else top
+
+    @functools.lru_cache(maxsize=None)
+    def held(i: str) -> set:  # the commits of the range that the commit `i` names holds; none for one outside it (PS61)
+        return next((has[c] for c in has if c.startswith(i)), set())
+
+    @functools.lru_cache(maxsize=None)
+    def pushed(i: str) -> bool:  # `sha` holds the commit `i` names (PS61)
+        return bool(held(i)) or not subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", i, base],
+                                                   capture_output=True).returncode
+
+    covered, vetoes = set(), {}
+    for f in record_files(folder):
+        text = f.read_text(encoding="utf-8", errors="replace")
+        verdicts = list(record_verdicts(text, f.name))
+        named = {i for label, v in red_values(sections(text)["Result"], ID_HEAD) if label.lower().startswith("commit")
+                 for i in lead_ids(v)}
+        named.update(ids[0] for _, verdict, ids in verdicts if verdict == "PASS" and len(set(ids)) == 1)
+        for c in todo:
+            stands, veto = {}, set()
+            for kind, verdict, ids in verdicts:
+                on = any(c in held(i) for i in ids or ())
+                if verdict == "PASS":
+                    if on and all(map(pushed, ids)):  # a PASS that names a commit not in the push proves nothing (PS61)
+                        stands[kind] = True
+                        veto.discard(kind)
+                    continue
+                if on or ids is None:  # ids None: a FAIL that names no commit (PS61)
+                    stands[kind] = False
+                if any(c.startswith(i) for i in ids or ()):
+                    veto.add(kind)
+            if veto:
+                vetoes.setdefault(c, []).append(f.relative_to(folder).as_posix())
+            if stands.get("qa") and stands.get("audit") and any(c.startswith(i) for i in named):
+                covered.add(c)
+    found = [f"{len(vetoes)} commit(s) with a FAIL that stands: "
+             + ", ".join(f"{c[:7]} (in {', '.join(sorted(files))})" for c, files in vetoes.items())] if vetoes else []
+    bare = [c[:7] for c in todo if c not in covered]
+    if bare:
+        found.append(f"{len(bare)} commit(s) with no record that names it and passes QA and audit: {', '.join(bare)}")
+    if found:
+        raise SystemExit(f"STOP: {'; '.join(found)}; nothing pushed. Name each first on a COMMIT: line of its record's "
+                         "## Result (a rebased copy by its new id), with QA and audit PASS on it or on a later commit that is "
+                         "pushed too; a FAIL stands until its own file has a later such PASS; "
+                         'or the owner says ship anyway: --ship-anyway "<the owner\'s words>"')
+
+
+def receipt_dir(repo: Path) -> Path:
+    """PS61: where a passing dry run leaves <full sha>.json, the proof the hub shows a card in Ready to push on."""
+    return Path(repo) / run_git(repo, "rev-parse", "--git-common-dir").strip() / "claudia-ready"
+
+
+def drop_receipt(repo: Path, sha: str) -> Path:
+    """Delete the receipt of `sha`, so a run that stops leaves no proof behind; the path of it."""
+    full = run_git(repo, "rev-parse", "--verify", sha + "^{commit}").strip()
+    f = receipt_dir(repo) / f"{full}.json"
+    f.unlink(missing_ok=True)
+    return f
+
+
+def void_receipts(project: Path) -> None:
+    """PS61: after a records commit each receipt, of the project and of its team clone, is judged again by the records;
+    one that no longer passes, or stands on an older origin/main, is deleted. Never stops: the commit is already made."""
+    for repo in repos(project):
+        try:
+            found = list(receipt_dir(repo).glob("*.json"))
+        except (SystemExit, OSError):
+            continue
+        for f in found:
+            try:
+                got = json.loads(f.read_text(encoding="utf-8"))
+                if got["base"] != run_git(repo, "rev-parse", "origin/main").strip():
+                    raise ValueError("origin/main moved")
+                review_gate(repo, got["base"], got["sha"], project, None)
+                cover_gate(repo, got["base"], got["sha"], project)
+            except (SystemExit, OSError, ValueError, KeyError, TypeError):
+                try:
+                    f.unlink(missing_ok=True)
+                    print(f"ready receipt removed: {f.stem[:7]} (run the dry run again)")
+                except OSError:
+                    print(f"warning: could not remove the ready receipt {f.stem[:7]}")
+
+
+def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool, project=None, anyway=None) -> str:
+    """Push one exact commit to origin/<branch>: fast-forward only; blocked names checked first, private words too
+    unless the list is the repo's own (own_list), and then QA and audit (review_gate, cover_gate). A passing dry run to
+    main writes the receipt."""
+    sha = run_git(repo, "rev-parse", "--verify", sha + "^{commit}").strip()
+    receipt = drop_receipt(repo, sha)  # PS61
     if words_file and not Path(words_file).is_file():
         raise SystemExit(f"STOP: words file not found: {words_file}")
-    sha = run_git(repo, "rev-parse", "--verify", sha + "^{commit}").strip()
     run_git(repo, "fetch", "-q", "origin", branch)
-    base = f"origin/{branch}"
+    onto = f"origin/{branch}"
+    base = run_git(repo, "rev-parse", "--verify", onto + "^{commit}").strip()  # read once: it may move while the checks run (PS61)
     if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", base, sha]).returncode:
-        raise SystemExit(f"STOP: not a fast-forward of {base}")
+        raise SystemExit(f"STOP: not a fast-forward of {onto}")
     names = run_git(repo, "diff", "--name-only", base, sha).splitlines()
     blocked = [n for n in names if BLOCKED_STAGED.search(n)]
     if blocked:
@@ -2835,10 +3250,17 @@ def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool) -
     hits = 0 if own else word_hits(text, words_file)
     if hits:
         raise SystemExit(f"STOP: {hits} private-word hit(s); nothing pushed")
+    review_gate(repo, base, sha, project, anyway)
+    if anyway is None:
+        cover_gate(repo, base, sha, project)
     n = run_git(repo, "rev-list", "--count", f"{base}..{sha}").strip()
     if dry_run:
+        if branch == "main" and anyway is None:  # PS61
+            receipt.parent.mkdir(exist_ok=True)
+            receipt.write_text(json.dumps({"sha": sha, "branch": branch, "base": base}),
+                               encoding="utf-8")
         checked = "own word list not applied" if own else "0 private-word hits"
-        print(f"ready: {sha[:7]} ({n} commit(s)) fast-forward of {base}, {checked} (dry run, nothing pushed)")
+        print(f"ready: {sha[:7]} ({n} commit(s)) fast-forward of {onto}, {checked} (dry run, nothing pushed)")
         return sha
     run_git(repo, "push", "-q", "origin", f"{sha}:refs/heads/{branch}")
     remote = run_git(repo, "ls-remote", "origin", f"refs/heads/{branch}").split()[:1]
@@ -2897,7 +3319,13 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
         raise SystemExit(f"STOP: {len(new)} Claudia page file(s) not audited (.handoff/page-approved.txt): "
                          + ", ".join(new[:5]) + "; nothing pushed")
     stale = page_stale(sha, top, project)
-    if stale:
+    # PS45: a stale copy stops only a push that carries the page; no origin/main ref (any diff failure) counts as carrying it.
+    # The sync tool itself (sync.mjs, .gitattributes) lives in the page folder but is not the copied page.
+    tool = [f":(exclude){PAGE}/sync.mjs", f":(exclude){PAGE}/.gitattributes"]
+    carries = subprocess.run(["git", "-C", str(top), "diff", "--quiet", "origin/main", sha, "--", PAGE] + tool, stderr=subprocess.DEVNULL).returncode != 0
+    if stale and not carries:
+        print(f"note: the Claudia page copy is {len(stale)} file(s) behind the project; this push does not carry the page")
+    elif stale:
         raise SystemExit(f"STOP: the Claudia page copy is stale for {len(stale)} file(s) (first: {stale[0]}); "
                          "run the page sync (sync.mjs) and commit it; nothing pushed")
 
@@ -2974,11 +3402,65 @@ def page_gate_selftest() -> None:
         assert "stale for 1 file(s) (first: app/s.ts)" in stale(pr), "a changed source file holds the push"
         assert stale(None) == "", "no project, no check"
 
+        # PS45: with origin/main a ref, a stale copy stops only a push that carries the page
+        import contextlib, io
+
+        def origin_here() -> None:
+            subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+
+        def other_commit(name: str) -> None:
+            (r / "plugins" / name).write_text(name, encoding="utf-8")
+            commit()
+
+        def noted() -> tuple:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                got = stale(pr)
+            return got, buf.getvalue()
+
+        origin_here()
+        (r / ".handoff" / "page-approved.txt").write_text("app/a.ts\napp/c.ts\n", encoding="utf-8")
+        (r / PAGE / "app" / "c.ts").write_text("c", encoding="utf-8")
+        commit()
+        assert "stale for 1 file(s) (first: app/s.ts)" in stale(pr), "a push that changes the page with a stale copy is stopped"
+        origin_here()
+        other_commit("o1.txt")
+        got, out = noted()
+        assert got == "" and "1 file(s) behind the project; this push does not carry the page" in out, (got, out)
+        words.with_name("claudia-sync-failed.txt").write_text("x", encoding="utf-8")
+        assert "sync stopped" in stale(pr), "a stopped sync still holds a push that does not carry the page"
+        words.with_name("claudia-sync-failed.txt").unlink()
+        (r / PAGE / "app" / "d.ts").write_text("d", encoding="utf-8")
+        commit()
+        origin_here()
+        other_commit("o2.txt")
+        assert "app/d.ts" in stale(pr) and "not audited" in stale(pr), "an unaudited page file still stops a push that does not carry the page"
+
+        # PS45 fix: the sync tool files are not the page; anything else under the page folder still is
+        (r / ".handoff" / "page-approved.txt").write_text("app/a.ts\napp/c.ts\napp/d.ts\n", encoding="utf-8")
+        origin_here()
+        (r / PAGE / "sync.mjs").write_text("s", encoding="utf-8")
+        (r / PAGE / ".gitattributes").write_text("g", encoding="utf-8")
+        commit()
+        got, out = noted()
+        assert got == "" and "this push does not carry the page" in out, ("sync tool only", got, out)
+        origin_here()
+        (r / PAGE / "sync.mjs").write_text("s2", encoding="utf-8")
+        (r / PAGE / "app" / "c.ts").write_text("c2", encoding="utf-8")
+        commit()
+        assert "stale for 1 file(s)" in stale(pr), "sync tool plus an app file carries the page"
+        origin_here()
+        (r / PAGE / "overlay").mkdir()
+        (r / PAGE / "overlay" / "x").write_text("x", encoding="utf-8")
+        commit()
+        assert "stale for 1 file(s)" in stale(pr), "a new overlay file carries the page"
+
 
 def git_push_team(a) -> None:
     """Push the team repo to main (only after the owner's push word), then update the project's plugin copy."""
+    drop_receipt(Path(a.repo), a.sha)  # PS61: a page gate STOP leaves no proof either
     page_gate(Path(a.repo), a.sha, a.words, a.project)
-    push_checked(Path(a.repo), a.sha, "main", a.words, a.dry_run)
+    push_checked(Path(a.repo), a.sha, "main", a.words, a.dry_run, a.project, a.ship_anyway)
     if a.project and not a.dry_run:
         plugin_update(a.project)
 
@@ -2987,7 +3469,7 @@ def git_push_project(a) -> None:
     """Push the project repo's branch (after the owner's push word or 1)."""
     repo = Path(a.repo).resolve() if a.repo else root()
     branch = a.branch or run_git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
-    push_checked(repo, a.sha or "HEAD", branch, a.words, a.dry_run)
+    push_checked(repo, a.sha or "HEAD", branch, a.words, a.dry_run, anyway=a.ship_anyway)
 
 
 def bump_patch(repo: Path):
@@ -3142,6 +3624,483 @@ def chain_setup_change(a) -> None:
         sys.exit(6)
 
 
+def push_gate_selftest() -> None:
+    """PS57: the push stops unless the records pass QA and audit for the commit it ships."""
+    import contextlib
+    import io
+    import shutil
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        o, c, proj = Path(tmp) / "o.git", Path(tmp) / "c", Path(tmp) / "proj"
+        subprocess.run(["git", "init", "-q", "--bare", str(o)], check=True)
+        subprocess.run(["git", "init", "-q", str(c)], check=True)
+        g = ["git", "-C", str(c), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(g + ["checkout", "-q", "-b", "main"], check=True)
+        subprocess.run(g + ["remote", "add", "origin", str(o)], check=True)
+
+        def commit(*names) -> str:
+            for name in names:
+                (c / name).parent.mkdir(parents=True, exist_ok=True)
+                with (c / name).open("a", encoding="utf-8") as f:
+                    f.write("x\n")
+            subprocess.run(g + ["add", "-f", "--", *names], capture_output=True, check=True)
+            subprocess.run(g + ["commit", "-qm", "c"], check=True)
+            return run_git(c, "rev-parse", "HEAD").strip()
+
+        def records(where: Path, **files) -> None:
+            shutil.rmtree(where / ".handoff" / "t", ignore_errors=True)
+            (where / ".handoff" / "t").mkdir(parents=True)
+            for name, body in files.items():
+                (where / ".handoff" / "t" / (name.replace("_", "-") + ".md")).write_text(body, encoding="utf-8")
+
+        def push(project=None, anyway=None, dry=True) -> str:
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out):
+                    push_checked(c, "HEAD", "main", None, dry, project, anyway)
+            except SystemExit as e:
+                return str(e)
+            return out.getvalue()
+
+        stops = lambda got, what="STOP: no ": got.startswith(what)
+        ready = lambda got: "ready: " in got and "STOP" not in got
+
+        commit("a.txt")
+        subprocess.run(g + ["push", "-q", "origin", "main"], check=True)
+        old = run_git(c, "rev-parse", "HEAD").strip()[:9]
+        sha = commit("app.py")[:7]
+        rec = lambda qa, audit: f"## Result\n\n## QA\n\n{qa}\n\n## Audit\n\n{audit}\n"
+        good = rec(f"QA: PASS {sha}", f"VERDICT: PASS {sha}")
+
+        records(c)
+        got = push()
+        assert stops(got) and "no QA PASS and no audit VERDICT: PASS naming " + sha in got, "PS57: a push with no records stops"
+        got = push(dry=False)
+        assert stops(got) and run_git(o, "rev-parse", "main").strip()[:9] == old, "PS57: a stopped push pushes nothing"
+        records(c, record_p=good)
+        assert ready(push()), "PS57: QA PASS and audit PASS naming the commit push"
+        records(c, record_p=rec(f"QA: PASS {sha}", ""))
+        got = push()
+        assert stops(got) and "no audit VERDICT: PASS" in got and "no QA" not in got, "PS57: QA alone does not push"
+        records(c, record_p=rec("", f"VERDICT: PASS {sha}"))
+        assert stops(push(), "STOP: no QA PASS naming"), "PS57: audit alone does not push"
+        records(c, record_p=f"## Result\n\nQA: PASS {sha}\nVERDICT: PASS {sha}\n")
+        assert stops(push()), "PS57: a verdict outside ## QA and ## Audit does not count"
+        for passing in (rec(f"RE-TEST {sha}: PASS", f"**VERDICT: PASS** for the code of {sha}. More words."),
+                        f"## QA ({sha}, 2026-12-24)\nPASS. All cases.\n## Audit (round 2, {sha})\n\nVERDICT: PASS\n",
+                        f"## QA (diff {old}..{sha})\nQA: PASS\n## Audit\nVERDICT: PASS (auditor, {sha})\n"):
+            records(c, record_p=passing)
+            assert ready(push()), ("PS57: a verdict form the records use", passing)
+        records(c, qa_p=f"QA: PASS {sha}\n", audit=f"VERDICT: PASS {sha}\n")
+        assert ready(push()), "PS57: the older two-file records count"
+        for failing in (rec(f"QA: PASS {sha}\nQA: FAIL {sha}", f"VERDICT: PASS {sha}"),
+                        rec(f"QA: PASS {sha}", f"VERDICT: PASS {sha}\nVERDICT: FAIL {sha}"),
+                        rec(f"QA: PASS {sha}\nQA: FAIL", f"VERDICT: PASS {sha}"),
+                        rec(f"QA: FAIL\nRE-TEST {sha}: PASS", f"VERDICT: PASS {sha}"),
+                        rec(f"QA: PASS {sha}", f"VERDICT: PASS for {old} only. It moved to {sha}, NOT covered."),
+                        rec(f"QA: PASS {sha}", f"VERDICT: PASS. The base ({sha}) is open."),
+                        f"## QA ({old} and {sha})\nPASS on one.\n## Audit ({sha})\nVERDICT: PASS\n",
+                        f"## QA ({sha})\nFAIL: one bug.\n## Audit ({sha})\nVERDICT: PASS\n"):
+            records(c, record_p=failing)
+            assert stops(push()), ("PS57: this record does not pass the commit", failing)
+        for late in (rec(f"QA: PASS {sha}", f"VERDICT: PASS {sha}\nRound 2 (auditor, second look): VERDICT: FAIL"),
+                     rec(f"QA: PASS {sha}\nRound 2, after the fix: QA: FAIL\nRE-TEST {sha}: PASS", f"VERDICT: PASS {sha}")):
+            records(c, record_p=late)
+            assert stops(push()), "PS57: a later FAIL with words before it left an earlier PASS standing"
+        audit = f"VERDICT: PASS {sha}"
+        for late in (rec(f"QA: PASS {sha}, but on the second look QA: FAIL", audit),
+                     rec(f"RE-TEST {sha}: PASS, but on the second look QA: FAIL", audit),
+                     rec(f"QA: PASS {sha}; RE-TEST {sha}: FAIL", audit),
+                     rec(f"QA: PASS {sha} (the VERDICT: FAIL above is fixed), then QA: FAIL", audit),
+                     rec(f"QA: PASS {sha}", f"VERDICT: PASS {sha}, then VERDICT: FAIL"),
+                     rec(f"QA: PASS {sha}\nThe 'QA: FAIL' case.", audit)):
+            records(c, record_p=late)
+            assert stops(push()), ("PS57: a later FAIL on a PASS line, or in single quotes, left the PASS standing", late)
+        records(c, record_p=rec(f"QA: PASS {sha}, no \"QA: FAIL\" and no `RE-TEST {sha}: FAIL` left", audit + ", not `VERDICT: FAIL`"))
+        assert ready(push()), "PS57: a FAIL in double quotes or backticks on a PASS line does not cancel it"
+        records(c, record_p=rec(f"Round 1: QA: FAIL\nQA: PASS {sha}", f"VERDICT: PASS {sha}\nA `VERDICT: FAIL` and an \"earlier VERDICT: FAIL\" are quoted."))
+        assert ready(push()), "PS57: an earlier or quoted FAIL does not cancel a PASS"
+        records(c, record_p=rec(f"QA: PASS {sha}\nQA: FAIL {sha}\nQA: PASS {sha}", f"VERDICT: PASS {sha}"))
+        assert ready(push()), "PS57: the latest verdict counts"
+        records(c, record_p=rec("QA: FAIL", f"VERDICT: PASS {sha}"), record_q=good)
+        assert ready(push()), "PS57: a record with a FAIL counts for nothing and does not stop another one"
+
+        for bad in (rec(f"QA: FAIL {sha}", ""), rec("", f"VERDICT: FAIL {sha}"), rec(f"QA: FAIL {sha}\nQA: FAIL", ""),
+                    rec(f"Round 2: QA: FAIL {sha}", ""), rec(f"QA: PASS {sha}, but then QA: FAIL", ""),
+                    rec("", f"Round 2: VERDICT: FAIL {sha}"), f"## QA ({sha})\nFAIL: one bug.\n",
+                    rec(f"QA: FAIL {sha}", f"VERDICT: PASS {sha}"), rec(f"RE-TEST after the fix: FAIL on {sha}", ""),
+                    f"## QA\n### Re-test at {sha}\nRE-TEST {old}: FAIL\n"):
+            for failing, passing in (("record_p", "record_q"), ("record_q", "record_p")):
+                records(c, **{failing: bad, passing: good})
+                got = push()
+                assert stops(got) and f"/{failing.replace('_', '-')}.md" in got and f"/{passing.replace('_', '-')}.md" not in got, \
+                    ("PS57: a FAIL naming the commit in one record did not stop a pass in another", failing, bad, got)
+        got = push(anyway="ship it, the owner said")
+        assert ready(got), "PS57: ship anyway pushes past a FAIL naming the commit"
+        for cleared in (rec(f"QA: FAIL {sha}\nQA: PASS {sha}", ""), rec(f"QA: FAIL {old}", ""),
+                        rec(f"Round 2: QA: FAIL {sha}\nQA: PASS {sha}", f"VERDICT: FAIL {sha}\nVERDICT: PASS {sha}")):
+            records(c, record_p=good, record_q=cleared)
+            assert ready(push()), ("PS57: a later PASS in the failing record, or a FAIL of another commit, still stops", cleared)
+
+        records(c, record_p=good)
+        commit("design/d.md")
+        commit(".handoff/n.md")
+        assert ready(push()), "PS57: trailing records and design commits are skipped"
+        commit("plugins/p/.claude-plugin/plugin.json")
+        assert stops(push()), "PS57: plugin.json is code outside the team repo"
+        got = push(anyway="ship it, the owner said")
+        assert ready(got) and '"ship it, the owner said"' in got, "PS57: ship anyway prints the words and pushes"
+        assert stops(push(anyway="  "), "STOP: --ship-anyway"), "PS57: ship anyway with no words stops"
+
+        (c / ".claude-plugin").mkdir()
+        (c / ".claude-plugin" / "marketplace.json").write_text("{}", encoding="utf-8")
+        assert stops(push(), "STOP: a team repo push"), "PS57: a team push with no --project stops"
+        records(proj)
+        assert stops(push(proj)), "PS57: a team push does not read its own records"
+        records(proj, record_p=good)
+        assert ready(push(proj)), "PS57: a team push reads the project's records and skips a version bump"
+        commit("app.py")
+        assert stops(push(proj)), "PS57: a newer code commit needs its own QA and audit"
+
+
+def ready_selftest(only=None) -> None:
+    """PS61: only a passing dry run proves a commit Ready to push, and every code commit it ships is named by a passing
+    record. Each case stands alone: ready_selftest("<name>") runs one."""
+    import contextlib
+    import io
+    import tempfile
+
+    @contextlib.contextmanager
+    def world():
+        with tempfile.TemporaryDirectory() as tmp:
+            w = argparse.Namespace(tmp=Path(tmp), c=Path(tmp) / "c")
+            o, c = w.tmp / "o.git", w.c
+            subprocess.run(["git", "init", "-q", "--bare", str(o)], check=True)
+            subprocess.run(["git", "init", "-q", str(c)], check=True)
+            git = lambda *a: run_git(c, "-c", "user.name=t", "-c", "user.email=t@t", *a).strip()
+            git("checkout", "-q", "-b", "main")
+            git("remote", "add", "origin", str(o))
+
+            def commit(name) -> str:
+                (c / name).parent.mkdir(parents=True, exist_ok=True)
+                with (c / name).open("a", encoding="utf-8") as f:
+                    f.write("x\n")
+                git("add", "-f", "--", name)
+                git("commit", "-qm", "c")
+                return git("rev-parse", "HEAD")
+
+            def record(name, result="", qa="", audit="") -> None:
+                (c / ".handoff" / "t").mkdir(parents=True, exist_ok=True)
+                (c / ".handoff" / "t" / f"record-{name}.md").write_text(
+                    f"## Owner words\n\n## Brief\n\n## Result\n\n{result}\n\n## QA\n\n{qa}\n\n## Audit\n\n{audit}\n",
+                    encoding="utf-8")
+
+            def passed(name, sha, result="") -> None:
+                record(name, result, f"QA: PASS {sha[:9]}", f"VERDICT: PASS {sha[:9]}")
+
+            def push(sha="HEAD", branch="main", anyway=None, dry=True) -> str:
+                out = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(out):
+                        push_checked(c, sha, branch, None, dry, None, anyway)
+                except SystemExit as e:
+                    return str(e)
+                return out.getvalue()
+
+            def records_commit(name) -> None:
+                was = os.getcwd()
+                os.chdir(w.c)
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        git_records_commit(argparse.Namespace(files=[f".handoff/t/record-{name}.md"], message="Team records",
+                                                              trailer=""))
+                finally:
+                    os.chdir(was)
+
+            ready_dir = c / ".git" / "claudia-ready"
+
+            def stale(sha) -> None:  # a receipt an earlier run left behind (PS61)
+                ready_dir.mkdir(exist_ok=True)
+                (ready_dir / f"{sha}.json").write_text("{}", encoding="utf-8")
+
+            w.git, w.commit, w.record, w.passed, w.push, w.stale = git, commit, record, passed, push, stale
+            w.records_commit = records_commit
+            w.receipts = lambda: sorted(f.stem for f in ready_dir.glob("*.json"))
+            w.receipt = lambda sha: json.loads((ready_dir / f"{sha}.json").read_text(encoding="utf-8"))
+            w.base = commit("a.txt")
+            git("push", "-q", "origin", "main")
+            yield w
+
+    def proven(w):
+        red, first = w.commit("test_a.py"), w.commit("a.py")
+        w.commit(".handoff/n.md")
+        w.commit("design/d.md")
+        tip = w.commit("a.py")
+        w.record("p", f"COMMIT: {red[:9]} red test\nCOMMIT: {first[:9]} first try",
+                 f"QA: FAIL {first[:9]}\nQA: PASS {tip[:9]}", f"VERDICT: PASS {tip[:9]}")
+        got = w.push()
+        assert "ready: " in got, ("PS61: red-test and failed-round commits under a passing tip are allowed", got)
+        assert w.receipts() == [tip], ("PS61: a passing dry run writes a receipt", w.receipts())
+        assert w.receipt(tip) == {"sha": tip, "branch": "main", "base": w.base}, ("PS61: what the receipt says", w.receipt(tip))
+
+    def unnamed(w):
+        other, tip = w.commit("other.py"), w.commit("a.py")
+        w.passed("p", tip)
+        w.stale(tip)
+        got = w.push()
+        assert got.startswith("STOP: ") and other[:7] in got, ("PS61: an unnamed commit under a passed tip stops the push", got)
+        assert not w.receipts(), ("PS61: a stopped dry run leaves no receipt", w.receipts())
+
+    def late_result(w):
+        a1 = w.commit("a.py")
+        a2 = w.commit("a.py")
+        w.passed("a", a1, f"COMMIT: {a1[:9]}\nCOMMIT: {a2[:9]}")
+        w.passed("b", w.commit("b.py"))
+        got = w.push()
+        assert got.startswith("STOP: ") and a2[:7] in got and a1[:7] not in got, \
+            ("PS61: a commit added to Result after the PASS stops the dry run", got)
+
+    def rebased(w):
+        old = w.commit("a.py")
+        w.git("commit", "-q", "--amend", "-m", "rebased")
+        new = w.git("rev-parse", "HEAD")
+        w.passed("a", old, f"COMMIT: {old[:9]}")
+        w.passed("b", w.commit("b.py"))
+        got = w.push()
+        assert got.startswith("STOP: ") and new[:7] in got, ("PS61: a rebased copy needs its new id", got)
+        w.passed("a", new, f"COMMIT: {new[:9]}")
+        assert "ready: " in w.push(), "PS61: the new id is covered"
+
+    def later_fail(w):
+        a1, a2 = w.commit("a.py"), w.commit("a.py")
+        tip = w.commit("b.py")
+        w.passed("b", tip)
+        verdicts = f"QA: PASS {a2[:9]}\nQA: FAIL"
+        w.record("a", f"COMMIT: {a1[:9]}\nCOMMIT: {a2[:9]}", verdicts, f"VERDICT: PASS {a2[:9]}")
+        got = w.push()
+        assert got.startswith("STOP: ") and a1[:7] in got and a2[:7] in got, ("PS61: a later FAIL cancels the cover", got)
+        w.record("a", f"COMMIT: {a1[:9]}\nCOMMIT: {a2[:9]}", verdicts + f"\nQA: PASS {a2[:9]}", f"VERDICT: PASS {a2[:9]}")
+        assert "ready: " in w.push(), "PS61: a later standing PASS in the same record outweighs an older FAIL"
+
+    def no_receipt(w):
+        tip = w.commit("a.py")
+        w.passed("p", tip)
+        w.push()
+        assert w.receipts() == [tip], ("PS61: a passing dry run writes a receipt", w.receipts())
+        w.push(anyway="ship it, the owner said")
+        assert not w.receipts(), "PS61: --ship-anyway writes none and leaves none"
+        w.git("push", "-q", "origin", "origin/main:refs/heads/other")
+        w.stale(tip)
+        assert "ready: " in w.push(branch="other") and not w.receipts(), "PS61: only a push to main writes one"
+        w.stale(tip)
+        (w.c / ".handoff" / "t" / "record-p.md").unlink()
+        assert w.push().startswith("STOP: ") and not w.receipts(), "PS61: a STOP leaves no receipt"
+        w.stale(tip)
+        assert w.push(anyway="   ").startswith("STOP: ") and not w.receipts(), "PS61: nor does any other STOP"
+
+    def two(w):
+        a = w.commit("a.py")
+        w.passed("a", a)
+        w.push()
+        w.git("checkout", "-q", "-b", "side", w.base)
+        b = w.commit("b.py")
+        w.passed("b", b)
+        w.push()
+        assert w.receipts() == sorted([a, b]), ("PS61: two candidates keep two receipts", w.receipts())
+
+    def page(w):
+        tip = w.commit("a.py")
+        w.stale(tip)
+        words = w.tmp / "words.txt"
+        words.write_text("", encoding="utf-8")
+        (w.tmp / "claudia-sync-failed.txt").write_text("", encoding="utf-8")
+        try:
+            git_push_team(argparse.Namespace(repo=str(w.c), sha="HEAD", words=str(words), dry_run=True, project=None,
+                                             ship_anyway=None))
+            raise AssertionError("the page gate passed")
+        except SystemExit as e:
+            assert "sync stopped" in str(e), e
+        assert not w.receipts(), "PS61: a page gate STOP removes the old receipt"
+
+    def voided(w):
+        a = w.commit("a.py")
+        w.passed("p", a)
+        w.push()
+        assert w.receipts() == [a], ("PS61: a passing dry run writes a receipt", w.receipts())
+
+        w.record("q", qa="no verdict here")
+        w.records_commit("q")
+        assert w.receipts() == [a], "PS61: a receipt that still passes stays"
+        w.record("q", qa=f"QA: FAIL {a[:9]}")
+        w.records_commit("q")
+        assert not w.receipts(), "PS61: a records commit with a FAIL naming the commit removes its receipt"
+        w.record("q", qa=f"QA: PASS {a[:9]}")
+        w.push(a)
+        w.git("push", "-q", "origin", "HEAD:main")
+        w.record("r", qa="moved")
+        w.records_commit("r")
+        assert not w.receipts(), "PS61: a receipt on an older origin/main is removed"
+
+    def voided_clone(w):  # the team clone's receipt is judged by the project's records (PS61)
+        (w.c / ".claude-plugin").mkdir()
+        (w.c / ".claude-plugin" / "marketplace.json").write_text("{}", encoding="utf-8")
+        a = w.commit("a.py")
+        proj = w.tmp / "proj"
+        subprocess.run(["git", "init", "-q", str(proj)], check=True)
+        (proj / "CLAUDE.md").write_text(f"- TEAM REPO CLONE: {w.c}\n", encoding="utf-8")
+        (proj / ".handoff" / "t").mkdir(parents=True)
+        rec = proj / ".handoff" / "t" / "record-p.md"
+        rec.write_text(f"## QA\n\nQA: PASS {a[:9]}\n\n## Audit\n\nVERDICT: PASS {a[:9]}\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            push_checked(w.c, "HEAD", "main", None, True, str(proj))
+        assert w.receipts() == [a], ("PS61: a team dry run writes a receipt in the clone", w.receipts())
+        with contextlib.redirect_stdout(io.StringIO()):
+            void_receipts(proj)
+        assert w.receipts() == [a], "PS61: it stays while the project's records pass it"
+        rec.write_text(rec.read_text(encoding="utf-8") + f"VERDICT: FAIL {a[:9]}\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            void_receipts(proj)
+        assert not w.receipts(), "PS61: and goes when they no longer do"
+
+    def board(w):  # the writer here and the reader in hub.py agree on the receipt (PS61)
+        hub = hub_module()
+        tip = w.commit("a.py")
+        w.passed("p", tip)
+
+        def col() -> str:
+            row = {"col": "ready", "tags": [], "stage": f"audit PASS {tip[:9]}"}
+            hub.drop_pushed(str(w.c), [row])
+            return row["col"]
+
+        assert col() == "qa", "PS61: no dry run, not Ready to push"
+        w.push()
+        assert col() == "ready", "PS61: the receipt the dry run wrote makes the card Ready"
+        w.git("checkout", "-q", "-b", "side", w.base)
+        w.commit("b.py")
+        w.git("push", "-q", "origin", "side:main")
+        assert col() == "qa", "PS61: origin/main moved, so the card leaves Ready with no board edit"
+
+    def side_branch(w):  # piece B branched off piece A before A's fix (PS61)
+        a1 = w.commit("a.py")
+        w.git("checkout", "-q", "-b", "piece-b")
+        b1 = w.commit("b.py")
+        w.git("checkout", "-q", "main")
+        a2 = w.commit("a.py")
+        w.record("a", f"COMMIT: {a1[:9]}\nCOMMIT: {a2[:9]}", f"QA: FAIL {a1[:9]}\nQA: PASS {a2[:9]}", f"VERDICT: PASS {a2[:9]}")
+        w.passed("b", b1, f"COMMIT: {b1[:9]}")
+        got = w.push(b1)
+        assert got.startswith("STOP: ") and a1[:7] in got, \
+            ("PS61: a PASS on a commit the pushed tip does not hold covers nothing in it", got)
+        assert not w.receipts(), ("PS61: a stopped dry run leaves no receipt", w.receipts())
+        assert "ready: " in w.push(a2), "PS61: piece A's own tip still covers its first commit"
+
+    def mentioned(w):  # (PS61) an id beside the ones a record names is not named by it
+        a1, b1 = w.commit("a.py"), w.commit("b.py")
+        a, b = a1[:9], b1[:9]
+        qa, audit = f"QA: PASS {b}", f"VERDICT: PASS {b}"
+        forms = [(line, qa) for line in (
+            f"COMMIT: {b} (base {a})", f"COMMIT: {b}, (base (was {a}) {a})", f"COMMIT: {b} Revert of {a}",
+            f"COMMIT: {b}\nbuilds on {a}", f"COMMIT: {b}\n{a} is not in this piece", f"COMMIT: {b}, on top of {a}",
+            f"COMMIT: {b}\nCommits not in this piece: {a}", f"COMMIT: {a}..{b}")]
+        forms += [(f"COMMIT: {b}", f"QA: FAIL {b}, {a} is open\n{qa}"), (f"COMMIT: {b}", f"RE-TEST {b} (base {a}): PASS")]
+        slipped = []
+        for own in ("", f"QA: FAIL {a}"):
+            w.record("a", f"COMMIT: {a}", own)
+            for result, verdict in forms:
+                w.record("b", result, verdict, audit)
+                got = w.push()
+                if not got.startswith("STOP: ") or a1[:7] not in got or w.receipts():
+                    slipped.append((own, result, verdict))
+        assert not slipped, ("PS61: a commit only mentioned by a passed record stops the push", slipped)
+
+    def listed(w):  # (PS61) every id of the list that opens a COMMIT line is named
+        a, b, c, d = (w.commit(n)[:9] for n in ("a.py", "b.py", "c.py", "d.py"))
+        for line in (f"COMMIT: {a} (P1), {b} (P2, base (x)) and {c}; {d}", f"**COMMITS:** `{a}` + `{b}`, and {c}, {d} tail"):
+            w.passed("p", w.git("rev-parse", "HEAD"), line)
+            got = w.push()
+            assert "ready: " in got, ("PS61: the ids that open a COMMIT line are named", line, got)
+
+    def vetoed(w):  # (PS61) a FAIL naming a covered commit, in any record or audit file
+        a, tip = w.commit("a.py")[:9], w.commit("b.py")
+        w.passed("a", tip, f"COMMIT: {a}\nCOMMIT: {tip[:9]}")
+        for name, kind in (("record-b", "QA"), ("audit-2", "VERDICT"), ("qa-0", "QA")):
+            f = w.c / ".handoff" / "t" / f"{name}.md"
+            head = "## QA\n\n" if name == "record-b" else ""
+            for fail in (f"{kind}: FAIL {a}\n", f"Round 2: {kind}: FAIL {a}\n"):
+                f.write_text(head + fail, encoding="utf-8")
+                w.stale(tip)
+                got = w.push()
+                assert got.startswith("STOP: ") and a[:7] in got and f"/{name}.md" in got and "record-a.md" not in got, \
+                    ("PS61: a FAIL naming a covered commit in another file stops the push, which names the file", fail, got)
+                assert not w.receipts(), "PS61: and leaves no receipt"
+                f.write_text(head + fail + f"{kind}: PASS {tip[:9]}\n", encoding="utf-8")
+                got = w.push()
+                assert "ready: " in got, ("PS61: that file's later PASS on a pushed commit that holds it clears it", fail, got)
+            f.write_text(head + f"{kind}: FAIL\n", encoding="utf-8")
+            assert "ready: " in w.push(), "PS61: a FAIL with no id acts in its own record only"
+            f.unlink()
+
+    def vetoed_later(w):  # (PS61) the same FAIL after the dry run
+        a, tip = w.commit("a.py")[:9], w.commit("b.py")
+        w.passed("a", tip, f"COMMIT: {a}\nCOMMIT: {tip[:9]}")
+        w.push()
+        assert w.receipts() == [tip], ("PS61: a passing dry run writes a receipt", w.receipts())
+        w.record("b", qa=f"QA: FAIL {a}")
+        w.records_commit("b")
+        assert not w.receipts(), "PS61: a FAIL on a middle commit in another record removes the receipt"
+        assert w.push(tip, dry=False).startswith("STOP: ") and w.git("ls-remote", "origin", "main").split()[0] == w.base, \
+            "PS61: and the real push stops"
+        w.record("b", qa=f"QA: FAIL {a}\nQA: PASS {tip[:9]}")
+        w.records_commit("b")
+        assert "ready: " in w.push(tip) and w.receipts() == [tip], "PS61: it is Ready again once that record passes"
+
+    def unpushed_pass(w):  # (PS61) a PASS on a fix that is not in the push clears and covers nothing
+        a, tip = w.commit("a.py")[:9], w.commit("b.py")
+        w.git("checkout", "-q", "-b", "fix")
+        fix = w.commit("a.py")[:9]
+        w.git("checkout", "-q", "main")
+        w.passed("b", tip)
+        for retest in (f"QA: PASS {fix}", f"\nRE-TEST {fix} (base {a}): PASS"):
+            w.record("a", f"COMMIT: {a}", f"QA: FAIL {a}\n" + retest, f"VERDICT: PASS {a}")
+            assert w.push().startswith("STOP: "), ("PS61: the fix is not in the push", retest)
+        w.record("a", f"COMMIT: {a}", f"RE-TEST {fix} (base {a}): PASS", f"VERDICT: PASS {a}")
+        assert w.push().startswith("STOP: "), "PS61: a re-test of a commit not in the push is no pass for its base"
+
+    def base_moves(w):  # (PS61) origin/main moves while the checks run
+        tip = w.commit("a.py")
+        w.passed("p", tip)
+        w.git("checkout", "-q", "-b", "side", w.base)
+        other = w.commit("b.py")
+        w.git("checkout", "-q", "main")
+        real = globals()["cover_gate"]
+
+        def moving(*args):
+            w.git("update-ref", "refs/remotes/origin/main", other)
+            return real(*args)
+
+        globals()["cover_gate"] = moving
+        try:
+            w.push()
+        finally:
+            globals()["cover_gate"] = real
+        assert w.receipt(tip)["base"] == w.base, ("PS61: the receipt's base is the one the checks started from", w.receipt(tip))
+
+    def unpushed_fail(w):  # (PS61) a follow-up that failed and is not pushed
+        a1, a2, a3 = (w.commit("a.py") for _ in range(3))
+        w.record("a", "\n".join(f"COMMIT: {x[:9]}" for x in (a1, a2, a3)), f"QA: PASS {a2[:9]}\nQA: FAIL {a3[:9]}",
+                 f"VERDICT: PASS {a2[:9]}")
+        got = w.push(a2)
+        assert "ready: " in got, ("PS61: a FAIL on a commit that is not pushed does not stop the passed one before it", got)
+        assert w.push(a3).startswith("STOP: ") and w.receipts() == [a2], "PS61: the failed one still stops"
+
+    cases = (proven, unnamed, late_result, rebased, later_fail, no_receipt, two, page, voided, voided_clone, board, side_branch,
+             mentioned, listed, vetoed, vetoed_later, unpushed_pass, base_moves, unpushed_fail)
+    for case in cases:
+        if only in (None, case.__name__):
+            with world() as w:
+                case(w)
+
+
 def git_selftest() -> None:
     import contextlib
     import io
@@ -3292,6 +4251,22 @@ def git_selftest() -> None:
                           ("a.ts", f"  {sc}: string; {tk}: '{typed}' }}"),
                           (".env", f"{sc}: string;"), ("a.yml", f"{sc}: string"), ("notes.txt", f"{sc}: CryptoKey;")):
             assert shaped_secret("+" + bad, path), ("P201 stops", path, bad)
+        # PS63: only a file hash line in the page's sync manifest passes. Messages name no line, so no hash is printed.
+        man, h64, h40 = PAGE + "/sync-manifest.json", "ab12" * 16, "ab12" * 10
+        for n, ok in enumerate((f'   "source": "{h64}"', f'   "clean": "{h64}"', f' "sourceCommit": "{h40}"')):
+            for line in (ok, ok + ",", "+" + ok, "+" + ok + ", \r"):
+                assert not shaped_secret(line, man), ("PS63 passes", n)
+            for path in ("x/" + man, "sync-manifest.json", man + ".bak", ""):
+                assert shaped_secret("+" + ok, path), ("PS63 stops another path", n, path)
+        for n, bad in enumerate((f'"source": "{h64[1:]}",', f'"clean": "{h64}a",', f'"source": "{h40}",',
+                                 f'"sourceCommit": "{h64}",', f'"sourceCommit": "{h40}a",',
+                                 f'"source": "{h64.upper()}",', f'"sourceCommit": "{h40.upper()}",',
+                                 f'"other": "{h64}",', f'"app/x.ts": "{h64}",', f'"{tk}": "{typed}",',
+                                 f'"source": "{h64}-{typed}",', f'"source": "{h64}", "x": 1', f'"source": "{h64}" x',
+                                 f'x "source": "{h64}",',
+                                 *(f'"{k}": "{key}",' for k in ("source", "clean") for key in keys),
+                                 *(f'"sourceCommit": "{key}",' for key in keys if key != "ab" * 20))):
+            assert shaped_secret("+  " + bad, man), ("PS63 stops", n)
         # P124: in test files and task notes a made-up value passes; key formats and settings values still stop
         note = ".handoff/20260101-000000-a/result-P1.md"
         fake, real, inurl, quoted = f"{kw}: 'zq-made-up-1',", "zq-real-9x7", "zq-url-pw-3", "zq-php-pw-5"
@@ -3424,6 +4399,14 @@ def git_selftest() -> None:
         assert run_git(c, "diff", "--cached", "--name-only").split() == ["b.txt"], "given file not staged by a STOP"
         subprocess.run(g + ["reset", "-q", "--", "b.txt"], check=True)
         subprocess.run(g + ["checkout", "-q", "--", "a.txt"], check=True)
+        def judged() -> None:  # PS57: records that pass QA and audit for HEAD
+            head = run_git(c, "rev-parse", "HEAD").strip()
+            (c / ".handoff" / "t").mkdir(parents=True, exist_ok=True)
+            named = "".join(f"COMMIT: {x}\n" for x in run_git(c, "rev-list", "HEAD").split())  # PS61: the range's commits
+            (c / ".handoff" / "t" / "record-p.md").write_text(
+                f"## Result\n\n{named}\n## QA\n\nQA: PASS {head}\n\n## Audit\n\nVERDICT: PASS {head}\n", encoding="utf-8")
+
+        judged()
         push_checked(c, "HEAD", "main", str(words), False)
         assert run_git(o, "rev-parse", "main").strip() == run_git(c, "rev-parse", "HEAD").strip(), "pushed"
         try:
@@ -3434,6 +4417,7 @@ def git_selftest() -> None:
         # P122: the repo's own list does not stop its push; another list and the team repo still do
         (c / "p.txt").write_text("ownbrand secretbrand\n", encoding="utf-8")
         git_commit_team(ns(repo=str(c), files=["p.txt"], message="p", bump=False, words=str(own), trailer=""))
+        judged()
 
         def pushes(listed) -> str:
             out = io.StringIO()
@@ -3538,8 +4522,9 @@ def main() -> None:
     gp.add_argument("sha")
     gp.add_argument("--repo", required=True)
     gp.add_argument("--words", required=True, help="the project's private-words file")
-    gp.add_argument("--project", help="project folder whose local plugin copy is updated after the push")
+    gp.add_argument("--project", help="project folder: its records show QA and audit, its plugin copy is updated after the push")
     gp.add_argument("--dry-run", action="store_true")
+    gp.add_argument("--ship-anyway", metavar="WORDS", help="the owner's own words: push without the QA and audit check")
     gp.set_defaults(fn=git_push_team)
     gc = g.add_parser("commit-team", help="one local commit in the team repo")
     gc.add_argument("files", nargs="+")
@@ -3555,6 +4540,7 @@ def main() -> None:
     gq.add_argument("--branch")
     gq.add_argument("--words")
     gq.add_argument("--dry-run", action="store_true")
+    gq.add_argument("--ship-anyway", metavar="WORDS", help="the owner's own words: push without the QA and audit check")
     gq.set_defaults(fn=git_push_project)
     gs = g.add_parser("status", help="one line per repo")
     gs.add_argument("--repo")
@@ -3563,7 +4549,8 @@ def main() -> None:
     gy = g.add_parser("sync", help="fast-forward the branch to origin, nothing else")
     gy.add_argument("--repo")
     gy.set_defaults(fn=git_sync)
-    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), print("git selftest ok")))
+    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), ready_selftest(), board_hold_selftest(),
+                                                  print("git selftest ok")))
 
     ch = sub.add_parser("chain").add_subparsers(dest="cmd", required=True)
     cs = ch.add_parser("setup-change", help="memory entry + exclude fix + every selftest (records only after a script or hook change, always without git; P208)")

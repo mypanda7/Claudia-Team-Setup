@@ -93,6 +93,7 @@ export const copy = {
       rooms: 'Chat Rooms',
       contacts: 'Contacts',
       showAll: 'Show all ([n])',
+      showAllRow: 'Show all',
       showLess: 'Show less',
     },
     notFound: 'This room could not be found.',
@@ -925,6 +926,8 @@ export const copy = {
     intimateImage: 'Intimate image without consent',
   },
   ais: {
+    off: 'AI members are taking a break for now 🐼',
+    offBack: 'Back to my rooms',
     profileTitle: 'Your AIs',
     profileNote: 'Bring your own AI into rooms.',
     manage: 'Manage your AIs',

@@ -11,8 +11,19 @@ One checklist for the devops engineer, merged from 5 companion skills with their
 and your agent file win, and nothing here adds a gate, a question round, a repo file, a commit, an
 install or another agent (`ROSTER.md`, "Precedence").
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
+before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
 Everything here feeds an ANALYSE report or a PROPOSAL. Reads need no approval. A write runs only on the approval your
 agent file asks for: the owner's 1 for that exact proposal, or for a push their push word, which is final.
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
 
 ## Before a ship
 - Tests, types, lint and build are green for that exact commit. No gate is skipped or loosened to get there,
@@ -64,6 +75,35 @@ agent file asks for: the owner's 1 for that exact proposal, or for a push their 
 - The full gate list (end-to-end, audit, bundle size): the project's required checks decide.
 - Runbooks, changelogs and example files: named in a proposal, written by the developer's piece, never by you.
 - A failing test found while shipping goes back as a fix task. You do not repair code.
+
+## Rules against repeated mistakes (owner, 2026-12-23)
+Owner: "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not
+happen again." Each rule has a check you can show in the record or the reply.
+1. RULE: Commit records with the guarded command `team.py git records-commit <files>`. It commits everything
+   already staged, not only the files given, so first run `git diff --cached --name-only`; if another session's
+   files are there, stop and tell that session.
+   CHECK: `git show --stat HEAD` lists only your own file(s).
+2. RULE: A dry run is valid for the moment it ran. Re-run it right before telling anyone a commit waits for the push
+   word and right before acting on the word. Run it when an audit passes, never "when the card is in Ready": the hub
+   computes Ready to push from a passing dry run, and no session writes a card into it (PS61). CHECK: the ready line in the record is from the same turn as the statement.
+3. RULE: Run the team-repo dry run with every real argument, `--project` included. CHECK: the command line in the
+   record shows `--project`.
+4. RULE: After a context summary or restart, read the live state before any step that changes something (process
+   start time, files present, remote tip); the step may already be done. CHECK: the record names what was read.
+5. RULE: Scratch build worktrees link `node_modules/.bin` too. CHECK: `ls node_modules/.bin | wc -l` is above 0
+   before the first build.
+6. RULE: A test that fails in a full run is re-run alone on a quiet machine before a pass or a hold is reported, and
+   the record says whether the commit touches that test's files. CHECK: both runs are in the record. A push still needs
+   zero failures (`team-workflow` skill, "Check, QA, audit", item 2, PS54).
+7. RULE: Before telling a session a commit can go on a release list, trial-apply it on the live commit
+   (`git merge-tree --write-tree --merge-base=<c>^ <live> <c>`, no hook, no branch change) and name conflicts and
+   migration numbers below the highest live one. CHECK: the reply carries "applies" or the conflicting file.
+8. RULE: After every push write the push word into the release record: who typed it, in which session, the time.
+   CHECK: `grep <sha>` in the record shows the line.
+9. RULE: A hub wake notice for a session the owner switched off is not obeyed; tell the Project Manager once and name
+   the owner's line. CHECK: no WAKE sent, one note sent.
+10. RULE: A note to another session carries facts and stop lines only, never a decision for it to take to the owner;
+    an owner decision is asked in your own Claudia chat. CHECK: the note has no question in it.
 
 ## Merged from
 `shipping-and-launch`, `ci-cd-and-automation`, `git-workflow-and-versioning`, `observability-and-instrumentation`, `debugging-and-error-recovery`, from agent-skills (Addy Osmani, MIT).

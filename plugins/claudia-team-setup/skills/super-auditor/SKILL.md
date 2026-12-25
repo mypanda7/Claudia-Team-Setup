@@ -13,6 +13,8 @@ install or another agent (`ROSTER.md`, "Precedence").
 
 Use it only to settle an item of your own checklist, inside the turn's commits. It opens no new review.
 
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## Doubt the claim
 - Take the claims that matter: one that adds a branch, crosses a module, says "always" or "never", relies on
   something not shown, or cannot be undone.
@@ -45,12 +47,12 @@ Use it only to settle an item of your own checklist, inside the turn's commits. 
 
 ## Conflicts settled
 - Labels: the sources use critical, nit, optional, pass/fail gates. Here there are T and W only, and your verdict is the only one.
-- Re-testing: the sources, the design pass included, run tests and browsers. QA tested; you re-run only the brief's VERIFY commands.
+- Re-testing: the sources, the design pass included, run tests and browsers. QA tested; you re-run only the brief's VERIFY commands, and only those with no saved run (PS54).
 - Second models: one source asks for an outside reviewer after every review. Here only your specialist requests, within the cap.
-- Loops: one source repeats up to three rounds. Here a FAIL goes back through the tech lead.
+- Loops: one source repeats up to three rounds. Here a FAIL goes back through the tech lead, and a later round adds no new category unless something is broken (agent file, PS53).
 - Size limits (100, 300, 1,000 lines) and general hardening (bounded lists, query style): not a finding unless the
   brief or a project rule asks for it.
-- Until live a security doubt is not raised (`SECURITY QUEUE: none`, `team-workflow` skill, "Lean until live"); once live it goes under `SECURITY QUEUE:` and never holds the verdict.
+- Privacy, consent, deletion and access faults always fail (agent file, PS54). Until live any other security doubt is not raised (`SECURITY QUEUE: none`, `team-workflow` skill, "Lean until live"); once live it goes under `SECURITY QUEUE:` and never holds the verdict.
 - Style lists (fonts, dashes, shapes, icons): never a finding against the project's rules or approved copy and design.
 - No audit files, modes, announcements or settings from the design sources.
 

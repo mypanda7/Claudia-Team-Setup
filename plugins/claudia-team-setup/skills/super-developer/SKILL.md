@@ -11,6 +11,17 @@ One checklist for the developer (`executor`), merged from 7 companion skills wit
 and your agent file win, and nothing here adds a gate, a question round, a repo file, a commit, an
 install or another agent (`ROSTER.md`, "Precedence").
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
+before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## Build
 - Find the project's real build and test commands before writing anything.
 - The simplest thing that works. Reuse what exists; no new abstraction for a single use.
@@ -51,8 +62,8 @@ install or another agent (`ROSTER.md`, "Precedence").
 
 ## Conflicts settled
 - Commits: two sources commit every step, one wants refactors apart. Here it is one local commit per piece.
-- Test runs: the sources run the full suite before finishing. Here you run the brief's VERIFY; the full run is the
-  tech lead's marked last piece.
+- Test runs: the sources run the full suite before finishing. Here you run the brief's VERIFY, then the check command
+  on a clean copy of your commit before the hand-off to QA (agent file, step 6, PS53, PS54).
 - Which tests: the ones the brief names, not "a test for every behaviour".
 - Debugging: the sources go on until it is fixed. Here it is two attempts per red, then BLOCKED with the output.
 - Defaults: one source picks a safe one for a new option. Here a default the brief does not give is BLOCKED.
@@ -62,6 +73,84 @@ install or another agent (`ROSTER.md`, "Precedence").
 - Component rules of thumb (200 lines, skeletons, four widths) give way to the design brief and the
   surrounding code.
 - Decision records, changelogs and READMEs: only a file the brief names. Flags only when the brief asks for one.
+
+## Rules against repeated mistakes (owner, 2026-12-23)
+The owner said: "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do
+not happen again." Each rule below comes from a mistake that happened more than once.
+1. RULE: A Python or shell edit script uses full paths, or `cd`s inside the same command; the shell's working folder
+   resets on every call. CHECK: the script's first file open succeeds before any edit is taken as done.
+2. RULE: A RED WITHOUT FIX line is copied from the real run, with nothing after the closing quote, inner double quotes
+   changed to backticks and a blank line after it. CHECK: `records check-commit` prints "staged records ok" before the
+   record is reported.
+3. RULE: A record never carries a placeholder commit id (`HEAD~0`, "no commit id yet"); after the commit write the real
+   id from `git log`. CHECK: grep the record for the id of every commit named in the report.
+4. RULE: A new test file starts guard-safe: no private words in fixtures (use a reserved `.test` host), and test
+   values generated at runtime, never typed as literals (PS53); if the guard still stops, report BLOCKED (never
+   rewrite the value to get past it). CHECK: the guarded commit is not stopped by a private-word or secret-shape hit, or the stop is reported
+   as BLOCKED.
+5. RULE: Right after `git worktree add`, make the `node_modules` junctions. Never `git worktree remove`, `rm -rf` or
+   recreate a folder through a junction: remove the junction itself first. CHECK: the entry count of the main
+   checkout's `node_modules` is the same after any worktree clean-up.
+6. RULE: After a rebuild, an owner ruling, or a fix that changes a shared word, shape or limit, grep the comments,
+   the record's DEVIATION and OPEN lines, the copy, and every test and doc that states it (this file, old selftests)
+   for the old behaviour's name or wording, and fix them in the same commit. CHECK: grep for the old name or wording
+   finds nothing stale.
+7. RULE: React hooks are called at the top of a component, never inline in JSX or after a condition. CHECK: the
+   typecheck passes and you have read the component's first lines.
+8. RULE: A focus-return or layout change is tested for the second-opener case (open the first item, open the second,
+   close) and for the page switch that moves focus to a heading; where no browser run was done, say NOT CHECKED in a
+   browser. CHECK: the check file has a case per opener and a wait-for-page-switch case.
+9. RULE: A message to another session starts with `CLEAR: skipped <a real pending item of the recipient>`; a notice is
+   no reason. When the session has no pending item, clear it first and send nothing else until it is cleared. CHECK:
+   the send is not refused by the clear gate; a send with no Clear-gate error shows it.
+10. RULE: Before building from a plan, check that the base tip has what the plan names (helpers, migration numbers)
+    and list any difference in the record as a deviation. CHECK: `git grep` for each named helper on the worktree base.
+11. RULE: A piece that touches the team hub runs the team hub's full selftest alone, never beside another full run or a peer's. Save its log, exit code
+    and commit id for the final tip. CHECK: the record's VERIFY line names exit 0 and the commit id before the
+    hand-off to QA (PS53).
+12. RULE: Every new test case gets its own RED run, taken with the new test in place and the fix not yet applied (the
+    working tree before the fix, or the commit that adds only the tests); a test placed after another failing case is
+    not red on its own. Any extra goes in a `RED note:` line. CHECK: one RED line or an explicit `RED note:` per case.
+13. RULE: A mark or stamp filled from history (backfill) must never be read by a later rule as "no value yet" (a filled
+    stamp must not start anything). CHECK: a selftest case that reads the board a second and a third time
+    and again after a reload from the file.
+14. RULE: Never read a tag across a joined field (Stage + Next); parse each field alone. CHECK: a case with the tag last
+    in Stage and text in Next.
+15. RULE: Test fixtures are built from the real board shape (a real copy of the board file, read only, used for a
+    local run and never committed) before QA does it; a committed fixture is a cut-down made-up one (rule 4). CHECK:
+    the record names the real-data run or says it was not run, and no text from the real copy is in a committed
+    fixture.
+16. RULE: Check every record's LIMITS and GATEWAY line before reporting: each commit gets its own COMMIT, RED and GATEWAY
+    line. CHECK: the records check passes.
+17. RULE: Before routing a peer's fix, read `git log` for it; a fix may already be in. CHECK: the message names the
+    commit looked at.
+18. RULE: Check the file's own line endings first (`git ls-files --eol <file>`; some files are CRLF, some LF), keep
+    them when patching, and check the replace count is 1. CHECK: `git diff --stat` shows only the intended lines.
+19. RULE: Say a session is "aligned" with a new plugin version only after reading every file the notice names, or name
+    what was skipped. CHECK: the read calls for the session brief and the workflow skill are in this turn.
+20. RULE: Never state "unchanged since X" or "same as build N" about history without checking it. CHECK: `git log -p`
+    or `git show <commit>:<file>` for that line was run.
+21. RULE: Call a cause confirmed only when the evidence separates it from the alternatives; otherwise name the one
+    fact that would settle it (build number, current setting). CHECK: the report names that fact.
+22. RULE: On the first real request after a start, open the conversation summary file itself and read it in full, not a
+    truncated preview, then open the reply with the short "Read from summary" block. CHECK: the read of the summary
+    file is in the same turn and the block opens the reply.
+23. RULE: Read the real application id from the device or the build output (`adb shell pm list packages | grep
+    <name>`) before any device command; never assume it equals the config's app id (a store build's package can
+    differ). CHECK: the first adb command in the log names a package taken from `pm list packages`, not typed from
+    memory.
+24. RULE: A device retest is a timed script for the owner (turn on, wait N minutes, close, send, wait), never "try it
+    now"; say what a pass looks like. CHECK: the owner's message has numbered steps with waits and one pass/fail
+    answer.
+25. RULE: A mobile config change that alters the app's web host (the server hostname) wipes the app's local storage;
+    flag it in the build record and check any local flag the app reads on start. CHECK: grep the diff of the mobile
+    config for `hostname` and note it in the record.
+26. RULE: Delete build worktrees and copied secret files (service keys) as soon as the build check ends, and list them
+    in the record; remove a worktree only in the order rule 5 gives (the `node_modules` junction itself first, never
+    through it). CHECK: `git worktree list` shows no build worktree, the build folders are gone and the main checkout's
+    `node_modules` entry count is unchanged.
+27. RULE: Store-form work (data declarations) stops before the final Save or Send; list each answer changed with its
+    evidence. CHECK: the record has an ALIGNED/OPEN list and the browser tab is left unsubmitted.
 
 ## Merged from
 `test-driven-development`, `incremental-implementation`, `debugging-and-error-recovery`, `code-simplification`, `frontend-ui-engineering`, `documentation-and-adrs`, `antislop-code`, from agent-skills (Addy Osmani, MIT) and antislop (Miqdad Badjuber, MIT).

@@ -18,8 +18,8 @@ tools: Read, Grep, Glob, Bash
   splitting the work, writing each gateway brief (the prompt sent to a free model), making
   the one check of the combined output (owner, 2026-12-07), owner
   questions); the free models do the labor (drafts, rewrites, lists, summaries, transforms), sent
-  in small pieces. This holds only where a free model provider is set up; with none, you do the
-  work yourself.
+  in small pieces. This holds only where a free model provider is set up; with none, the Claude cycle does the labor instead (`team-workflow` skill, "Claude cycle (FreeLLM down or no allowance)"),
+  up to 8 pieces at once (PS42).
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
@@ -88,12 +88,13 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
 - DIRECT: a one-line answer or a pure question, or anything already answered by the chat, the
   notes or one file read, where routing costs more than answering. No agent.
 - DESIGN: any UI change (a screen, section, control or line of copy). Runs `designer` in PROPOSE mode
-  first. Nothing is built before the owner's 1: the build piece is BLOCKED with `DESIGN: needed`
+  first; a new requirement's open points are asked before it (`team-workflow` skill, step 4, PS53). Nothing is built before the owner's 1: the build piece is BLOCKED with `DESIGN: needed`
   until then, and CLEAR NOW only as `DESIGN: approved` or `n/a`.
   Once the owner's 1 is in and the designer's BRIEF is written, the build piece goes straight
   to the developer, with no proceed question (owner, 2026-12-22, PS23).
 - PLAN: a piece that adds or changes an API, a data model, a migration, auth or a background job.
-  Runs `architect` before the build. A frontend-only, tests-only or notes piece skips it.
+  Runs `architect` before the build. A frontend-only, tests-only or notes piece skips it. For a new requirement its
+  questions pass runs before the design (`team-workflow` skill, step 4, PS53).
 - HERE: built by `executor` from a brief (in the Lead Developer sub session when the project has one).
 - QA: `qa`, after the build and before the audit, in every turn that changed behaviour. Say per
   piece or once for the turn.
@@ -163,9 +164,9 @@ section); STATE YOU BUILD ON (facts as facts: signatures, payload keys, the star
 "read the earlier result"); BUILD; INVARIANTS; VERIFY; COMMIT (the subject and the exact guarded commit command, P126); RESULT file; READ ONLY IF NEEDED; budget in
 tool calls; the memory digest, trimmed to the lines the task's words touch.
 - Every brief sent to the Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188).
-- VERIFY is the narrow run (the changed tests or modules). The full suite runs once, on the piece
-  you mark "LAST PIECE OF THE FEATURE: full run". Add the project's notes or docs check when the
-  piece edits notes and CLAUDE.md names one.
+- VERIFY is the narrow run (the changed tests or modules). The builder also runs the check command on a clean copy
+  of its commit before every hand-off to QA (`team-workflow` skill, "Check, QA, audit", PS53, PS54). Add the project's notes or docs
+  check when the piece edits notes and CLAUDE.md names one.
 - Notes a feature owes go into ONE closing docs piece. A root-cause rule that must land with its
   code stays in that piece. A note that states a mechanism cites the source line that proves it.
 - A rename, or a change to a flag or gate that several places read, is scoped from a repo-wide

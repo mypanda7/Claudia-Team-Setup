@@ -15,7 +15,7 @@ export function useAiNotices(): AiNotice[] {
   const { me } = useSession();
   const loc = useLocation();
   const [, rerender] = useState(0);
-  const adult = Boolean(me && !me.isGuest && me.ageBand === 'adult');
+  const adult = Boolean(me && !me.isGuest && me.ageBand === 'adult' && me.aiMembers);
   useEffect(() => {
     if (!adult) return;
     const f = () => rerender((n) => n + 1);

@@ -5,7 +5,7 @@ export const session: SessionValue = {
     id: 1, handle: 'You', avatar: '👤', avatarUrl: null, shoutOut: null, shortIntro: null, hasProviderPhoto: false,
     providerPhotoUrl: null, ageBand: 'adult', isGuest: false, isStaff: false, email: null, facebookEmail: null,
     hasPassword: false, interests: [], accepted: true, emailUnconfirmed: false, ageAsked: true, lastGroupId: null,
-    mode: 'system', findByEmail: false, inviteUrl: null,
+    mode: 'system', findByEmail: false, inviteUrl: null, aiMembers: false,
   },
   acting: null,
   ageBand: 'adult',

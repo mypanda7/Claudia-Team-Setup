@@ -831,7 +831,7 @@ export function Rail({ currentId, drawer, bare, onPick, onShut, search, inputRef
       {bare ? null : me ? (
         rows.map((x) =>
           'head' in x ? <FoldHead key={x.head} words={groupWords(x.head, teams)} open={x.open} dot={x.head === 'unread' && !x.open} n={msgs} acts={acts} unread={x.head === 'unread'} onClick={() => toggle(x.head, x.open)} />
-          : 'more' in x ? <button key={`more-${x.more}`} type="button" className="btn ghost pc-rail-more" aria-expanded={x.expanded} onClick={() => setMore((m) => ({ ...m, [x.more]: !x.expanded }))}>{x.expanded ? copy.list.rail.showLess : fill(copy.list.rail.showAll, { n: x.total })}</button>
+          : 'more' in x ? <button key={`more-${x.more}`} type="button" className="pc-mine-row pc-rail-more" aria-expanded={x.expanded} aria-label={x.expanded ? undefined : fill(copy.list.rail.showAll, { n: x.total })} onClick={() => setMore((m) => ({ ...m, [x.more]: !x.expanded }))}><span className="pc-avatar pc-rail-more-n" aria-hidden="true">{x.expanded ? <ExpandIcon size={16} stroke={3} /> : `+${badge(x.hidden)}`}</span><span className="pc-mine-name">{x.expanded ? copy.list.rail.showLess : copy.list.rail.showAllRow}</span></button>
           : 'state' in x ? (__HUB__ ? null : <RoomsNote key="note" state={x.state} retry={retry} />)
           : 'chat' in x ? <DirectRow key={`d${x.chat.id}`} d={x.chat} />
           : (

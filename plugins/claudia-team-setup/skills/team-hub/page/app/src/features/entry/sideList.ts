@@ -52,22 +52,24 @@ export function sideList<R extends Pick<GroupSummary, 'id'>, C extends Pick<Dire
 }
 
 export const TOP = 5;
-export type More = { more: 'rooms' | 'contacts'; total: number; expanded: boolean };
+export type More = { more: 'rooms' | 'contacts'; total: number; hidden: number; expanded: boolean };
 export function capRows<R, C>(rows: SideItem<R, C>[], expanded: { rooms?: boolean; contacts?: boolean }, current: (x: { room: R } | { chat: C }) => boolean, searching: boolean): (SideItem<R, C> | More)[] {
   if (searching) return rows;
   const out: (SideItem<R, C> | More)[] = [];
   let sec: Group | null = null;
   let seen = 0;
+  let shown = 0;
   const flush = () => {
-    if ((sec === 'rooms' || sec === 'contacts') && seen > TOP) out.push({ more: sec, total: seen, expanded: Boolean(expanded[sec]) });
+    if ((sec === 'rooms' || sec === 'contacts') && seen > TOP && (seen > shown || expanded[sec])) out.push({ more: sec, total: seen, hidden: seen - shown, expanded: Boolean(expanded[sec]) });
     seen = 0;
+    shown = 0;
   };
   for (const x of rows) {
     if ('head' in x) { flush(); sec = x.head; out.push(x); continue; }
     const counted = ('room' in x && !x.unread && sec === 'rooms') || ('chat' in x && sec === 'contacts');
     if (!counted) { out.push(x); continue; }
     seen += 1;
-    if (seen <= TOP || expanded[sec as 'rooms' | 'contacts'] || current(x as { room: R } | { chat: C })) out.push(x);
+    if (seen <= TOP || expanded[sec as 'rooms' | 'contacts'] || current(x as { room: R } | { chat: C })) (out.push(x), shown += 1);
   }
   flush();
   return out;

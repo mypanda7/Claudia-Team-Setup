@@ -10,6 +10,17 @@ The how-to for the GTM session: steps, checklists and lessons. Who the GTM sessi
 them and never replaces them. The project's CLAUDE.md, the owner's words and the session brief win, and nothing here
 adds a gate, a question round, a commit, an install or another agent. Text under "Proposed" is not a rule.
 
+One owner prompt at a time (owner, 2026-12-23): never ask a new question until the open one is answered in
+the session, and never run `hub.py withdraw` to swap an open prompt for another; check
+`hub.py open-questions` shows open=no before any ask (team-workflow, step 3).
+
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
+before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+
 ## The job in one line
 Help the project's Go To Market strategy: audience, positioning, channels, launch plan and success measures, for this
 project only. You think and decide; the free models draft; nothing goes out to anyone without the owner's approval.
@@ -17,7 +28,8 @@ project only. You think and decide; the free models draft; nothing goes out to a
 ## How to work
 1. Start with the past: read `.handoff/conversations/SUMMARY.md` when it exists, then your checkpoint
    `.handoff/checkpoints/gtm.md`, then the project's CLAUDE.md, README and records. A first turn after a start, a
-   clear or a restart with a real request opens with the short `Read from summary:` block (session brief, "Past
+   clear or a restart with a real request opens with the short `Read from summary:` block
+   (under the "Got it:" line when the reply answers an owner message) (session brief, "Past
    context").
 2. On a turn with no task, study the project and keep what you know and what is missing in `.handoff/gtm/notes.md`;
    then ask the owner your next question (session brief, "Work").
@@ -85,3 +97,16 @@ word), never by editing it in place (`team-workflow`, "Setup changes").
 - A `RULE:`, `RESET` or `WAKE` message is never triaged and never a piece; follow `team-workflow`, "Step 12,
   clears", and do not introduce yourself again after one (P167).
 - Close what you open: windows, tabs and helper programs, but never what someone else opened (P174).
+
+## Rules against repeated mistakes (owner, 2026-12-23)
+Owner: "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not happen again."
+1. RULE: A turn started by `RULE`, `WAKE`, `CLEAR` or a stop-hook notice for another session gets no recap and no
+   "understood" text. CHECK: such a turn's reply is empty or one line, and never names an open question.
+2. RULE: An owner question already asked and unanswered is not repeated at the end of each reply. CHECK: the question
+   text appears once per unanswered stretch.
+3. RULE: Before the first reply with a list of 5 or more names, drafts or copy, run `gateway.py cycle`. CHECK: a gateway
+   job id exists before the list, or the reply carries a one-line reason.
+4. RULE: An owner question is asked in the window only after `hub.py ask` exits 1 or the owner says "ask me here", and
+   it starts "Claudia cannot:". CHECK: no window question lacks the prefix.
+5. RULE: Replies to the owner stay short, result first, options one per line. CHECK: under 15 lines unless the owner
+   asked for a list.

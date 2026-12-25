@@ -62,7 +62,8 @@ session adds it either; his typed word counts when it was typed in the session's
 that changes it on that word posts a card note on the board saying so (P240). A session that finds the line changed
 without that note says so to the owner and changes nothing (P240). `ask` queues one question for the owner from stdin, one open question
 per session (exit 0 queued, 1 not queued, 3 another of yours is still open, 4 the text holds an email address or one
-of the secret shapes the check knows) (P202). Those known shapes include an email address, a sign-in link or hub link
+of the secret shapes the check knows, 5 on a project with a board when the question has no open card (PS59): none named,
+one the board does not have or one in Live / Done) (P202). Those known shapes include an email address, a sign-in link or hub link
 carrying a key, a value given to a name that holds secret, password, token or key, a long random key (24 characters or
 more; all hex only when longer than 40), and any run of 24 or more letters, digits, + / _ or - written straight after
 an equals sign (P202). The check is a safety net and not a guarantee: a phone number, a bare 32 or 40 character hex
@@ -83,12 +84,15 @@ nothing from the reply, and `reply` still sends nothing if it cannot load the se
 On exit 1, for example when the hub is not running or has no chat page, ask the
 question in your own session
 instead (P202), starting it `Claudia cannot:` if the hub is up (P274), except on "too many questions": hold it and try
-again later (P271). On exit 4 nothing was sent: remove it and ask again (P202). `note <n>` adds one line from stdin to
+again later (P271). On exit 4 nothing was sent: remove it and ask again (P202). On exit 5 nothing was queued: name the open card with
+`--card`, or make the card first, and ask again; it is never a reason to ask in your own session or to mark a question
+`Claudia cannot:` (PS59). `note <n>` adds one line from stdin to
 card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are the session's hooks: wait for a
 message, send the turn's answer back, with each of those known shapes shown as [hidden] in it (P202).
 `wait` exits 2 and writes the message to stderr when it delivers one, or the hub's wake notice when it is handed one (P272), or, for the Community Manager's listener, the hub's fixed Community notice (it names no work: `hub.py group searches` and `hub.py group answers` read it), and never uses exit 2 for anything else; a flag
 it does not know exits 1 (P202). Any
-other end of a `wait` without `--no-retry` in a team session exits 1 with the line "Team Hub listener ended: run wait again", so run `wait` again; a line
+other end of a `wait` without `--no-retry` in a team session exits 1 with the line "Team Hub listener ended: run wait again"; that line is not an instruction to
+run it by hand: end the turn and the hooks start the listener (PS60). A line
 "Last failure: ..." naming what ended it may come before that line (P202). A second `wait` without `--no-retry` while this session's first
 one still listens exits 1 with "Team Hub listener already running for this session: do not start another"; then do
 not start another (P202). Once listening, a `wait` without `--no-retry` ends after seven failures in a row, about a minute, or at once when
@@ -115,6 +119,8 @@ is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_I
 `hub.py open-questions` (row 677) only reads: it prints one line per session, `<name>: open=yes age=<n>m` or `<name>: open=no`, from the queue `ask` keeps (the database's `waiting` row, read-only; an old waiting file before the first start with the database; the history file only when neither is there or readable), and never a question's text. It writes nothing, starts nothing and sends nothing; it exits 2 only when the state folder cannot be read. `--state-dir` (or `TEAM_HUB_STATE_DIR`) names another state folder.
 
 `hub.py queue` (row 617) also only reads, and prints one JSON line of ids and row names, never a text: `questions` (the ids of the open questions), `answers` (the question ids of answers held and not yet taken) and `rows` (the rows holding a message in the database or a notice; a Push button press is named through its notice alone, because a press is never saved and a restart drops it). A question id in neither list is gone, taken or set aside (P271). The exported waiting file holds the notices alone, so no rule reads questions or messages from it. It exits 2 when the queue exists and cannot be read.
+
+`hub.py delivery-check` (row 724) only reads: it prints one line per row holding an owner message, held or taken (answered or not), `<row-key> <HELD|TAKEN-ANSWERED|TAKEN-NO-REPLY|EXPIRED|UNDELIVERED> age=<n>m id=<message id>` (EXPIRED and UNDELIVERED are in the report, but today's hub does not save them, so they do not appear in practice; row 724), never the message text, and leaving out messages marked unconfirmed (row 724) and, as no reply, the line `hub.py withdraw --answered <question id>` posts when a question was answered in Claude (PS62); then `WAKE <row-key>` for each row holding a HELD message older than 3 minutes, and `ASK <row-key>` for a taken message with no reply after 15 minutes (never for a reaction or a wake notice). It exits 0 when nothing is due, 1 when something is due, and 3 with `db unreadable: <ExceptionType>` (it reads the legacy files when there is no database yet). After that line (exit 3) the lines below it, if any, come from the old files and can still hold WAKE or ASK, so a caller reads the lines and not only the exit code (row 724); exit 3 also comes when there is no state folder or no store at all (row 724). No WAKE does not prove nothing is held: a room message still held for a member, and a held Push press, give no WAKE (row 724). It sends and writes nothing, so a caller decides.
 
 ## Following the project
 
