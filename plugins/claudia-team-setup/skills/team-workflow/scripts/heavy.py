@@ -8,6 +8,10 @@
 
 A job is a numbered ticket file that its own process keeps locked. The lowest locked ticket has the turn (first come,
 first served), and the lock goes when the process ends, however it ends (PS90).
+Up to 2 jobs run at once when there is room, otherwise one after another (owner, 2026-12-26, PS90): see choose(). Room is
+Windows only; without the spill file and folder below, or with unreadable counters, it is one job at a time (PS90, M0759).
+On Windows with LOCALAPPDATA set, each job's TEMP and TMP are set to the normal temp folder or to the folder named on the
+one line of ~/.claude/claudia-team-setup/heavy-spill-dir; elsewhere they are left as they are (PS90, M0759).
 shortcut: a hung job holds the queue until it is reported and stopped, and a heavy.py killed on its own leaves its
 command running while the next one starts; add a time limit or a process group if either happens (PS90).
 
@@ -18,6 +22,7 @@ shortcut: ignored folders (node_modules), databases and services are not part of
 never removed; use `run` where those changed (card 845).
 """
 import contextlib
+import csv
 import hashlib
 import json
 import os
@@ -40,6 +45,9 @@ FAR = 1 << 30  # Windows locks bytes against readers too: lock one far past the 
 NOISE = {HELD, "_", "PWD", "OLDPWD", "SHLVL", "CLAUDE_PID", "CLAUDE_EFFORT",
          *("CLAUDE_CODE_" + name for name in ("SESSION_ID", "HOST_SESSION_ID", "CHILD_NOTES_DIR", "MESSAGING_SOCKET",
                                               "MESSAGING_TOKEN"))}
+SAMPLE = 30  # seconds of readings averaged before a second job (PS90, M0759)
+SETTLE = 60  # seconds the running job has had before they are taken (PS90, M0759)
+FLOOR = 20 << 30  # free bytes the normal temp folder's drive must have (PS90, M0759)
 
 if os.name == "nt":
     import msvcrt
@@ -207,6 +215,71 @@ def check(command: list) -> int:
     return 0 if reuse(command) else run(command, checked)  # a saved pass needs no turn
 
 
+def normal_temp():
+    """The machine's own temp folder, whatever the caller set; None off Windows (PS90, M0759)."""
+    local = os.environ.get("LOCALAPPDATA", "")
+    return Path(local, "Temp") if local and Path(local, "Temp").is_dir() else None
+
+
+def spill_dir():
+    """The folder on the second drive, or None (PS90, M0759)."""
+    try:
+        folder = Path((queue_dir().parent / "heavy-spill-dir").read_text(encoding="utf-8-sig").strip())
+        return folder if folder.is_absolute() and folder.is_dir() else None
+    except (OSError, ValueError):
+        return None
+
+
+def average(text: str, columns: int):
+    """typeperf's CSV to one mean per counter, in the order asked; None with no complete row (PS90, M0759)."""
+    rows = []
+    for row in csv.reader(text.splitlines()):
+        try:
+            values = [float(value) for value in row[1:]]
+        except ValueError:  # the header, or a blank value (PS90, M0759)
+            continue
+        if len(values) == columns:
+            rows.append(values)
+    return [sum(column) / len(rows) for column in zip(*rows)] if rows else None
+
+
+def readings(first: str, second: str):
+    """[processor %, free MB, busy %, waiting for the first drive, the same for the second], or None (PS90, M0759)."""
+    counters = [r"\Processor(_Total)\% Processor Time", r"\Memory\Available MBytes"]
+    for drive in (first, second):
+        counters += [rf"\LogicalDisk({drive})\% Idle Time", rf"\LogicalDisk({drive})\Avg. Disk Queue Length"]
+    try:
+        done = subprocess.run(["typeperf", *counters, "-si", "1", "-sc", str(SAMPLE)], capture_output=True, text=True,
+                              errors="replace", timeout=SAMPLE * 3)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    got = average(done.stdout, len(counters)) if done.returncode == 0 else None
+    if got:
+        got[2], got[4] = 100 - got[2], 100 - got[4]  # busy is what is not idle: "% Disk Time" can pass 100 (PS90, M0759)
+    return got
+
+
+def choose(before: list, temp, spill) -> str:
+    """"C" (the normal temp folder) or "D" (the spill folder) to start now, "" to wait (PS90, M0759)."""
+    low = temp is not None and shutil.disk_usage(temp).free < FLOOR
+    if not before:  # nothing running: always start (PS90, M0759)
+        return "D" if low and spill else "C"
+    if os.name != "nt" or len(before) != 1 or low or not temp or not spill:
+        return ""
+    mark = re.search(r"\nstarted (\d+) ([CD])", before[0])  # none: still waiting, or an older heavy.py's ticket (PS90, M0759)
+    if not mark or time.time() - int(mark[1]) < SETTLE:
+        return ""
+    got = readings(temp.drive, spill.drive)
+    if not got:
+        return ""
+    processor, memory, busy, waiting, spill_busy, spill_waiting = got
+    if processor >= 60 or memory < 6 * 1024:
+        return ""
+    if busy < 60 and waiting < 2:
+        return "C"
+    return "D" if mark[2] != "D" and spill_busy < 50 and spill_waiting < 1 else ""
+
+
 def run(command: list, job=subprocess.call) -> int:
     folder = queue_dir()
     command = [shutil.which(command[0]) or command[0], *command[1:]]  # npm is npm.cmd on Windows (PS90)
@@ -236,15 +309,28 @@ def run(command: list, job=subprocess.call) -> int:
         while True:
             before = ahead(folder, mine)
             paused = (folder / "paused").exists()
-            if not before and not paused:
+            temp, spill = normal_temp(), spill_dir()
+            drive = "" if paused else choose(before, temp, spill)
+            if drive:
+                # the readings take a while: a pause or a change ahead since then means look again (PS90, M0759)
+                if before and ((folder / "paused").exists() or ahead(folder, mine) != before):
+                    continue
                 break
-            state = "team pause" if paused else f"{len(before)} ahead, running: {before[0]}"
+            first = before[0].splitlines()[0] if before and before[0] else ""
+            state = "team pause" if paused else f"{len(before)} ahead, running: {first}"
             if state != said:
                 print("heavy: waiting,", state, file=sys.stderr, flush=True)
                 said = state
             time.sleep(POLL)
         print("heavy: start", time.strftime("%H:%M:%S"), file=sys.stderr, flush=True)
-        return job(command, env={**os.environ, HELD: str(mine)})
+        with gate(folder):  # appended for the next in line (PS90, M0759)
+            handle.write(f"\nstarted {int(time.time())} {drive}".encode("utf-8"))
+            handle.flush()
+        env = {**os.environ, HELD: str(mine)}
+        place = spill if drive == "D" else temp
+        if place:
+            env.update(TEMP=str(place), TMP=str(place))
+        return job(command, env=env)
     finally:
         with gate(folder):
             handle.close()
@@ -253,11 +339,12 @@ def run(command: list, job=subprocess.call) -> int:
 
 
 # A selftest job writes its name when it starts and "name." when it ends, and ends when go-<name> appears (PS90).
-JOB = """import pathlib, sys, time
+JOB = """import os, pathlib, sys, time
 home, name = pathlib.Path(sys.argv[1]), sys.argv[2]
 def say(text):
     with open(home / "order", "a") as log:
         log.write(text + " ")
+(home / ("temp-" + name)).write_text(os.environ.get("TEMP", ""))
 say(name)
 end = time.time() + 60
 while not (home / ("go-" + name)).exists() and time.time() < end:
@@ -430,7 +517,68 @@ def check_selftest(home: Path, env: dict, me: str, job, go, until) -> None:
     expect(1, "a change hidden inside a submodule")
 
 
+# A heavy.py with faked readings and no wait or free-space floor, for the two-job selftest (PS90, M0759).
+FAKED = """import json, sys
+sys.path.insert(0, sys.argv.pop(1))
+import heavy
+got = json.loads(sys.argv.pop(1))
+heavy.SETTLE, heavy.FLOOR, heavy.readings = 0, 0, lambda *drives: got
+heavy.main()
+"""
+# processor %, free MB, then busy % and waiting for each drive: every limit just passed (PS90, M0759)
+FINE = [59, 6144, 59, 1.9, 49, 0.9]
+
+
+def rule_selftest() -> None:
+    """The start rule with faked readings (PS90, M0759)."""
+    global readings, FLOOR
+    real, floor = readings, FLOOR
+    temp, spill = Path(tempfile.gettempdir()), Path(tempfile.gettempdir())
+    old = f"a ticket\nstarted {int(time.time()) - SETTLE - 1} "
+
+    def second(got, before=(old + "C",), spill=spill) -> str:
+        global readings
+        readings = lambda *drives: got
+        return choose(list(before), temp, spill)
+
+    def changed(at: int, value: float, busy: bool = False) -> list:
+        got = list(FINE)
+        got[at] = value
+        if busy:
+            got[2] = 60  # the first drive fails, so the second is asked
+        return got
+
+    try:
+        FLOOR = 0
+        assert choose([], temp, None) == "C", "nothing running did not start"
+        assert second(None, before=()) == "C", "nothing running waited on readings"
+        want = "C" if os.name == "nt" else ""
+        assert second(FINE) == want, "a second job did not start with every limit passed"
+        if os.name == "nt":
+            assert second(None) == "", "unreadable readings let a second job start"
+            assert second(FINE, spill=None) == "", "a second job without a spill folder"
+            assert second(changed(0, 60)) == "", "processor limit"
+            assert second(changed(1, 6143)) == "", "memory limit"
+            assert second(changed(2, 60)) == "D", "busy first drive"
+            assert second(changed(3, 2)) == "D", "waiting on the first drive"
+            assert second(changed(4, 50, busy=True)) == "", "second drive busy limit"
+            assert second(changed(5, 1, busy=True)) == "", "second drive waiting limit"
+            assert second(changed(2, 60), before=(old + "D",)) == "", "two jobs on the second drive"
+            assert second(FINE, before=(old + "C", old + "C")) == "", "a third job"
+            assert second(FINE, before=("a ticket with no start mark",)) == "", "a job passed one that had not started"
+            assert second(FINE, before=(f"a ticket\nstarted {int(time.time())} C",)) == "", "readings before the settle time"
+            FLOOR = 1 << 62
+            assert second(FINE) == "", "a second job under the free-space floor"
+            assert choose([], temp, spill) == "D" and choose([], temp, None) == "C", "low space: the first job's drive"
+        header = '"(PDH-CSV 4.0)","a","b"\n'
+        assert average(header + '"t","1","3"\n"t"," ","5"\n"t","3","5"\nExiting, please wait...\n', 2) == [2, 4]
+        assert average(header, 2) is None and average('"t","1"\n', 2) is None, "a short answer was read"
+    finally:
+        readings, FLOOR = real, floor
+
+
 def selftest() -> None:
+    rule_selftest()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         home, started = Path(tmp), []
         env = {**os.environ, "HOME": tmp, "USERPROFILE": tmp}
@@ -449,8 +597,14 @@ def selftest() -> None:
                 assert time.time() < end, f"{what}; order: {order()!r}"
                 time.sleep(0.05)
 
-        def job(name: str, queued: int, **how) -> subprocess.Popen:
-            process = heavy("run", sys.executable, "-c", JOB, tmp, name, **how)
+        def job(name: str, queued: int, got=None, **how) -> subprocess.Popen:
+            args = ["run", sys.executable, "-c", JOB, tmp, name]
+            if got:
+                started.append(subprocess.Popen(
+                    [sys.executable, "-c", FAKED, str(Path(me).parent), json.dumps(got), *args], env=env, cwd=tmp, **how))
+                process = started[-1]
+            else:
+                process = heavy(*args, **how)
             until(lambda: len(list(folder.glob("*.job"))) >= queued, f"job {name} got no ticket")
             return process
 
@@ -521,6 +675,31 @@ def selftest() -> None:
                 assert stuck.wait(30) == 0 and queued.wait(30) == 0
             check_selftest(home, env, me, job, go, until)
             assert not list(folder.glob("*.job")), "tickets left behind"
+
+            if os.name == "nt":  # two at once, each with its own TEMP (PS90, M0759)
+                (home / "local" / "Temp").mkdir(parents=True)
+                (home / "spill").mkdir()
+                (folder.parent / "heavy-spill-dir").write_text(str(home / "spill") + "\n")
+                env["LOCALAPPDATA"] = str(home / "local")
+                one = job("i", 1, got=FINE)
+                until(lambda: "i" in order(), "the first of two did not start")
+                two = job("j", 2, got=[59, 6144, 90, 1.9, 49, 0.9])
+                until(lambda: "j" in order(), "no second job beside the first")
+                three = job("k", 3, got=FINE)
+                time.sleep(2 * POLL)
+                assert "k" not in order(), f"a third job ran: {order()!r}"
+                assert heavy("pause").wait(30) == 0
+                go("i", "k")
+                assert one.wait(30) == 0
+                time.sleep(2 * POLL)
+                assert "k" not in order(), f"a second job started during the pause: {order()!r}"
+                assert heavy("resume").wait(30) == 0
+                assert three.wait(30) == 0 and "j." not in order(), "no second job after the first finished"
+                go("j")
+                assert two.wait(30) == 0
+                places = [(home / f"temp-{name}").read_text() for name in "ijk"]
+                wanted = [str(home / "local" / "Temp"), str(home / "spill"), str(home / "local" / "Temp")]
+                assert places == wanted, f"wrong TEMP: {places}"
         finally:
             for process in started:
                 process.kill()

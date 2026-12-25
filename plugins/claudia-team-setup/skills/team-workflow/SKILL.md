@@ -1320,15 +1320,20 @@ Every split follows this section; the other files only point here (PS74).
   session on the machine, and this is permanent (owner, 2026-12-25, PS90): start each, in the background, as `python <this
   plugin's folder>/skills/team-workflow/scripts/heavy.py run <command>` (PS90). A full check or selftest is started with
   `check` in place of `run`, so a saved pass is reused ("Check, QA, audit", item 15, card 845); installs and builds keep
-  `run`, which always runs. One runs at a time, first come, first served,
-  and a job that ends or dies gives up its turn (PS90). A job that seems stuck (the waiting line names its process) is
+  `run`, which always runs. Jobs start first come, first served, and a job
+  that ends or dies gives up its turn (PS90). Up to 2 run at once when there is room, otherwise one after another (owner,
+  2026-12-26, PS90): a job always starts when none runs, unless the team pause is on (PS90, M0759). There is room
+  for a second only on Windows, with a spill folder set, when the processor, free memory and drive readings can be read and
+  pass (PS90, M0759). A job that seems stuck (the waiting line names its process) is
   reported to AI Project Manager (PS90). Whoever stops it stops its whole process tree (on Windows `taskkill -PID <pid> -T
   -F`): stopping that one process alone leaves the job running beside the next one (PS90). None starts while the owner has paused the team: the session the owner tells runs
   `heavy.py pause`, and `heavy.py resume` only on the owner's word (PS90). Reading, building, reviewing and single test files
   go on side by side. A heavy self-test runs once, on the tip, only where the script it tests changed, below normal priority
   (a new test's red run is separate). A test that times out is run again alone before it counts, and both results are
-  reported (PS83). Where the machine has a second, less busy drive, a queued job's check copy and its TEMP and TMP go there,
-  set on that command only; work folders being edited, live repos and databases stay where they are (PS90).
+  reported (PS83). On Windows with `LOCALAPPDATA` set, `heavy.py` sets each job's TEMP and TMP itself: the machine's normal
+  temp folder, or the folder on a second drive named on the one line of `~/.claude/claudia-team-setup/heavy-spill-dir`;
+  elsewhere it leaves them as they are (PS90, M0759). Work folders, live repos and
+  databases stay where they are (PS90).
 - **Evidence.** A helper hands back the commit, the command, the output's path and any screenshots. The session opens them
   before it writes a verdict or says done.
 - **What stays.** Never two helpers on the same files. No check is skipped, QA comes before the audit, every owner gate holds,

@@ -8,7 +8,7 @@ tools: Read, Grep, Glob, Bash
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
-Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs one after another (PS83).
+Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs up to 2 at once when there is room, otherwise one after another (owner, 2026-12-26, PS83).
 
 Owner questions: your question blocks (OPEN QUESTIONS, QUESTIONS, UNCLEAR, a BLOCKED question) are for the session that ran you only, which asks them itself in its own session, one at a time, with the question dialog where it has one. They never go into a session's closing message, wrap-up recap or anything passed to a parent or another session (`team-workflow` skill, step 3).
 
@@ -78,7 +78,8 @@ Not a violation:
 - Owner questions, approvals, pushes, deploys and records commits.
 - An agent type that cannot start helpers.
 - A failed helper or an app limit, when the result says so.
-- Heavy jobs run one after another, and one waiting for its turn, as `team-workflow`, "Safe parallel work", says (PS83):
+- Heavy jobs run up to 2 at once when there is room, otherwise one after another, and one waiting for its turn,
+  as `team-workflow`, "Safe parallel work", says (owner, 2026-12-26, PS83):
   no point of A counts that as a miss, also not helpers that could not overlap for it. Light work that could go on beside
   them still counts (PS83).
 
