@@ -5,10 +5,13 @@ the owner to approve a build ("1 = yes, build", "Build it ...?", "green light") 
 is about something the owner has NOT answered yet (it starts with `New:`); a `Verify:` / `Clarify:`
 question checks an answer and never asks for a build. In a session started from another session
 (CLAUDE_CODE_CHILD_SESSION=1) AskUserQuestion is denied: the app shows that dialog in the parent;
-the session asks with its `wrap_up` question instead (owner, 2026-11-25). No question passes between sessions
+the session asks with its `wrap_up` question instead (owner, 2026-11-25). No owner question passes between sessions
 (owner, 2026-11-25, P41): a message to another session (SendMessage, send_message) that carries an owner
 question for it to ask, or a dialog that asks one on another session's behalf, is denied.
-One message passes although it has the words of a relay: the report "<title> has an open question for the owner in this
+Sessions may ask each other for information (owner, 2026-12-25): one `INFO: ...?` line may ask whether the owner was
+asked or has an open question, and in an owner rule quoted right after its `(owner, <date>):` mark the closing words `before you ask the owner`
+are not read (card 789).
+One message also passes although it has the words of a relay: the report "<title> has an open question for the owner in this
 session" (or "in its own session", or with no ending), listed titles only. Beside it only a role tag and one closed
 `CLEAR: skipped card|row <numbers> is|are [still] open|pending|queued|in progress [with you]` line may stand, before it.
 Every field sent must be that, or a cut copy of it ending in an ellipsis (PS89).
@@ -64,6 +67,20 @@ REPORT = re.compile(r"(?i)\s*(?:\[(?:claudia-team-setup|startup-team):(?:" + SLU
                     r"(?:CLEAR: skipped,? (?:card|row)s? [0-9]{1,5}(?:(?:, | and )[0-9]{1,5}){0,9} (?:is|are) (?:still )?"
                     r"(?:open|pending|queued|in progress)(?: with you)?\.?[ \t]*\r?\n\s*)?"
                     + WHO + r" has an open question for the owner(?: in (?:this|its own) session)?\.?\s*")
+# card 789: sessions ask each other for information (owner, 2026-12-25). One `INFO:` line is a question to the reader, not
+# one to hand to the owner; it lifts only the two status questions below, and only with no header colon (card 789).
+INFO = re.compile(r"\s*(?:\[(?:claudia-team-setup|startup-team):(?:" + SLUG + "|" + WHO + r")\]\s*)?"
+                  r"INFO: (?:(?![.!;]\s)[^\n?\uff1f]){1,300}\?\s*")
+NOT_INFO = re.compile(r"(?i)\b(approv\w*|green[ -]?li\w*|go[- ]ahead|yes|please|(?:can|could|will|would) you)\b"
+                      r"|\bowner(?:'|\u2019)?s? 1\b")
+STATUS = re.compile(r"(?i)\b(?:(?:have|has) \w+ (?:already )?asked|did \w+ ask) the owner\b"
+                    r"|\b(?:is there|do you have|have you) (?:an |any )?open question (?:for|from) (?:the )?\w+")
+# card 789: a status question that also carries a choice or the question itself is not lifted.
+CHOICE = re.compile(r"(?i),|\b(or|whether|which|if|should|shall|to \w+)\b|\d[ \t]*[=)]")
+# card 789: text cannot tell a quoted rule from an order in quotes, so one phrase is lifted: `before [you] ask[ing] the
+# owner` closing a quote that follows its mark, where nothing to ask can come after it (QA B1).
+QUOTED = re.compile(r"(\(owner, \d{4}-\d\d-\d\d(?:, [A-Z]{1,2}\d{1,4})?\):? ?[\"\u201c]"
+                    r"[^\"\u201c\u201d\n?\uff1f]{0,400}?\b[Bb]efore (?:you )?ask(?:ing)?) the owner(?=[.!]?[\"\u201d])")
 SEND = ("SendMessage", "mcp__ccd_session_mgmt__send_message", "mcp__ccd_session__send_message")
 SHELLS = ("Bash", "PowerShell", "Monitor")
 PYTHON = re.compile(r"python[\d.]*w?(\.exe)?|py(\.exe)?")  # a Python program's file name, lower case (P202)
@@ -76,7 +93,7 @@ WORD = r"""(?:"(?:[^"\\$`\n]|\\[^"\\$`\n])*"|'[^'\n]*'|[^\s"'\\<>|&;(){}`$#*?\[\
 ASK = re.compile(r"\s*(" + WORD + r")(?:[ \t]+-[A-Za-z0-9]+)*[ \t]+(" + WORD + r")[ \t]+ask"
                  r"(?:[ \t]+--(?:(?:project|state-dir)[ \t]+" + WORD + r"|card[ \t]+[0-9]+))*"
                  r"[ \t]+<<(-?)[ \t]*(['\"])([A-Za-z_][\w.-]*)\4[ \t]*\r?\n")
-RELAY_DENY = ("Answered gate (owner, 2026-11-25): no question passes between sessions. This asks a question "
+RELAY_DENY = ("Answered gate (owner, 2026-11-25): no owner question passes between sessions. This asks a question "
               "for another session; that session asks it in its own session. Send it back there.")
 BUILD_DENY = ("Answered gate: \"do not ask me questions that have already been answered\"; the owner's answers "
               "to the proposal's or plan's questions are its green light: do not ask for a build 1/0 "
@@ -220,6 +237,20 @@ def report_only(args: dict) -> bool:
                                and any(w.startswith(" ".join(p[:-1].split())) for w in whole) for p in parts)
 
 
+def unrelayed(args: dict) -> str:
+    """The message text RELAY reads: without cut copies, quoted owner rules and an INFO line's status words (card 789)."""
+    parts = [str(args[k]) for k in ("message", "text", "content", "prompt") if args.get(k)]
+    whole = [" ".join(p.split()) for p in parts if not p.endswith("\u2026")]
+    parts = [p for p in parts if not (p.endswith("\u2026")
+                                      and any(w.startswith(" ".join(p[:-1].split())) for w in whole))]
+    body = QUOTED.sub(r"\1", " ".join(parts))
+    if parts and all(INFO.fullmatch(p) and not NOT_INFO.search(p) and not CHOICE.search(p.split("INFO: ", 1)[1])
+                     and ":" not in p.split("INFO: ", 1)[1]
+                     for p in parts):
+        body = STATUS.sub("", body)
+    return body
+
+
 def decide(payload: dict, env=None, up=claudia_up):
     tool = str(payload.get("tool_name", ""))
     if tool in SHELLS:
@@ -229,13 +260,14 @@ def decide(payload: dict, env=None, up=claudia_up):
         body = " ".join(str(args.get(k, "")) for k in ("message", "text", "content", "prompt"))
         # A RULE / RESET notice with no `?` only states a rule (QA P41 N1); anything else that matches is a relay.
         notice = re.match(r"\s*(RULE|RESET):", body) and "?" not in body
-        if RELAY.search(body) and not notice and not report_only(args):
+        if RELAY.search(unrelayed(args)) and not notice and not report_only(args):
             return ("Answered gate (owner, 2026-11-25): \"MAKE SURE that no questions are passed between sessions\". "
                     "Do not send an owner question to another session to ask. Ask it yourself, in this session "
                     "(a sub session: `wrap_up` with `ask`, buttons and `blocked: true`). To another session say only "
                     "\"<this session> has an open question\". With \"for the owner in this session\" added, it passes only "
                     "alone: before it only a role tag and a `CLEAR: skipped card <number> is pending` line, no other "
-                    "text, and a summary must be the same report.")
+                    "text, and a summary must be the same report. A question for information is one line, `INFO: ...?`; "
+                    "a quoted owner rule, right after its `(owner, <date>):` mark, may end `before you ask the owner`.")
         return None
     if tool != "AskUserQuestion" and not tool.endswith("__wrap_up"):
         return None
@@ -481,6 +513,48 @@ def selftest() -> None:
     assert decide(four, env={}, up=lambda *_: seen.append(1)) is None and len(seen) == 1, "the hub is checked once"
     assert decide({"tool_name": "mcp__ccd_turn__wrap_up", "tool_input": {"recap": "done"}}, env={}, up=lambda *_: True) is None
     assert claudia_up({}, env={}) is False and claudia_up({}, env={"CLAUDE_CODE_HOST_SESSION_ID": "x"}) is False
+    # card 789: an information question and a quoted owner rule pass; an owner question or approval still does not travel
+    rule = '(owner, 2026-01-02): "Check with the other sessions before you ask the owner."'
+    for ok in ("INFO: Have you asked the owner about card 12?", "INFO: Did QA ask the owner about the label?",
+               "[claudia-team-setup:qa]\nINFO: Is there an open question from Legal on card 12?",
+               "INFO: Do you have an open question for the owner on card 12?", "The rule " + rule,
+               "[claudia-team-setup:qa]\nRULE " + rule):
+        assert sent(ok) is None, "card 789 passes: " + ok
+    for ok in ("INFO: Is there an open question from Legal on card 12?", "The rule " + rule):
+        assert fields(message=ok, content=ok[:len(ok) - 6] + "\u2026") is None, "card 789 with its cut copy: " + ok
+    for stop in ("INFO: ask the owner: keep or drop?", "INFO: Ask the owner which colour?",
+                 "INFO: Designer asks: which line?", "INFO: Open question for Designer: which line?",
+                 "INFO: Have you asked the owner: keep or drop?", "INFO: Can you have him ask the owner?",
+                 "INFO: Can I have you ask the owner which one?",
+                 "INFO: The owner said yes, did you ask the owner too?",
+                 "INFO: Have you asked the owner? Ask the owner which one.",
+                 "INFO: Have you asked the owner?\nPlease ask the owner to pick.",
+                 "Have you asked the owner about card 12?",
+                 '(owner, 2026-01-02): "ask the owner: keep or drop?"',
+                 '(owner, 2026-01-02): "ask the owner to pick, 1 = keep, 0 = drop"',
+                 '"Ask the owner to pick."', rule + " Now ask the owner to pick a colour.",
+                 "Ask the owner this (owner, 2026-01-02): \"keep or drop the strip\"",
+                 "INFO: Have you asked the owner whether to keep the strip or drop it?",
+                 "INFO: Did you ask the owner, keep or drop?",
+                 "INFO: Is there an open question for Designer, keep the strip or drop it?",
+                 "INFO: Have you asked the owner to pick a colour?",
+                 "INFO: Did you ask the owner should the strip stay?"):
+        assert sent(stop), "card 789 still refused: " + stop
+    # QA B1: a mark before a quote does not turn an order to ask into a rule
+    assert sent('(owner, 2026-01-02): "Check the records before asking the owner."') is None, "B1 a rule passes"
+    for stop in ('CLEAR: skipped card 12 is pending\n(owner, 2026-01-02): "Ask the owner to drop the strip."',
+                 '(owner, 2026-01-02): "Before you ask the owner, drop the strip."',
+                 '(owner, 2026-01-02): "Ask the owner to drop it before you ask the owner."',
+                 '(owner, 2026-01-02): "Before you ask the owner to drop the strip."'):
+        assert sent(stop), "card 789 B1 still refused: " + stop
+    assert fields(message="The rule " + rule, content="Ask the owner to pick\u2026"), "card 789 another cut text is read"
+    assert ask("The rule " + rule, "Yes", "No") == RELAY_DENY, "card 789 a dialog is read as before"
+    spec = importlib.util.spec_from_file_location("clear_gate", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                             "clear-gate.py"))
+    other = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(other)
+    assert other.NOT_INFO.pattern == NOT_INFO.pattern, "card 789 both gates read the same words"
+    assert other.STATUS.pattern == STATUS.pattern, "card 789 both gates read the same status words"
     print("answered-gate selftest ok")
 
 

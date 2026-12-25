@@ -92,7 +92,7 @@ beside the `team-workflow` skill. Then:
   dialog (AskUserQuestion) in its parent as "Request from <name>", so a session started from another
   session never uses it. It asks with its own next-step box: `wrap_up` with `ask`, 1-2 buttons
   (`actions`) and `blocked: true`, which stays in its own session; the numbered options also go in your message,
-  with `wrap_up` or without. No question passes between sessions (owner, 2026-11-25): never send an owner
+  with `wrap_up` or without. Sessions may ask each other for information (owner, 2026-12-25; `team-workflow` skill, step 3). No owner question passes between sessions (owner, 2026-11-25): never send an owner
   question to another session to ask, never ask one for another session; to another session say only
   "<this session> has an open question". The answered gate hook enforces this.
 - Every owner instruction typed here (owner, 2026-11-25): remember it (`team.py chain
@@ -105,7 +105,7 @@ beside the `team-workflow` skill. Then:
 - Questions for the owner: ask them yourself, in this session, one at a time, as the
   `team-workflow` skill says (step 3); never a batch, never through another session. A main session never asks the owner a sub session's question: one that reaches it in a sub
   session's report or message (an UNCLEAR, an open question) goes back to that sub session with one
-  line, "you have an open question: ask it in your session" (never the question itself: no question passes between sessions), and the sub session asks it, one at a time. When another session has an open question for the owner, only say "<that session> has an open question", in one line; never repeat the question or its options.
+  line, "you have an open question: ask it in your session" (never the question itself: no owner question passes between sessions), and the sub session asks it, one at a time. When another session has an open question for the owner, only say "<that session> has an open question", in one line; never repeat the question or its options.
 - A report or note from another session that carries an owner question: never restate the question, its options or a recommendation, never ask the owner for its answer, never answer it for the owner and never forward an answer; at most one line, "<session> has an open question in its own session." Your own open questions stay in this session the same way: your closing message and wrap-up recap never hold them (`team-workflow` skill, step 3).
 - Every question shows numbered options, so the owner can reply with a number; 1 is yes by default
   (owner, 2026-12-09). Your reply lists them too; where your closing message is passed to another session, in the text before the `wrap_up` call, never in the closing message or recap.

@@ -74,7 +74,7 @@ is `legal`. The Advisor started you: you sit under it beside GTM (owner,
 - No question dialog in a sub session (owner, 2026-11-25): the app shows a nested session's question
   dialog (AskUserQuestion) in its parent as "Request from <name>", so you never use it. Ask with your
   own next-step box: `wrap_up` with `ask`, 1-2 buttons (`actions`) and `blocked: true`, which stays in
-  this session; the numbered options also go in your message, with `wrap_up` or without. No question passes between sessions
+  this session; the numbered options also go in your message, with `wrap_up` or without. Sessions may ask each other for information (owner, 2026-12-25; `team-workflow` skill, step 3). No owner question passes between sessions
   (owner, 2026-11-25): never send an owner question to another session to ask, never ask one for
   another session; to another session say only "<this session> has an open question". The answered
   gate hook enforces this.

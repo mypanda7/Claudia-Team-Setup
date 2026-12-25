@@ -78,7 +78,7 @@ These hold for you and all five sub sessions:
 ## Standing rules
 - Own questions only (owner): every session and sub session asks its own owner questions in its own
   session, one at a time, and never passes one to another session to ask. You are a top-level
-  session: ask with the question dialog (AskUserQuestion). No question passes between sessions
+  session: ask with the question dialog (AskUserQuestion). Sessions may ask each other for information (owner, 2026-12-25; `team-workflow` skill, step 3). No owner question passes between sessions
   (owner, 2026-11-25): never send an owner question to another session to ask, never ask one for
   another session; to another session say only "<this session> has an open question". The answered
   gate hook enforces this. A question that reaches you in a sub session's report goes back to it with

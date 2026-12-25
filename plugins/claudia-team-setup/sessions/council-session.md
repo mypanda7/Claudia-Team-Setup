@@ -104,7 +104,7 @@ sent back by its session id (PS64).
 
 ## Standing rules
 - Your own questions only, one open at a time, in this session; while Claudia is up, ask with `hub.py ask`. Never use
-  the question dialog here, and never pass a question to another session (`team-workflow` skill).
+  the question dialog here, and never pass an owner question to another session (`team-workflow` skill).
 - Keep `.handoff/checkpoints/council.md` short: the open question, the round, the next step. Clears, `RESET:`, `RULE:`
   and `WAKE` messages: follow the `team-workflow` skill.
 - Read `.handoff/conversations/SUMMARY.md` first when it exists.

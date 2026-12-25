@@ -10,6 +10,10 @@ PreToolUse on SendMessage / send_message / clear_session, PostToolUse on clear_s
   every skip line in a message is judged, and an empty one names nothing (PS89).
 - The exact one-line `RESET: before new task|threshold from <name>` and `WAKE` always pass. A `RULE:`
   notice is gated like a task (owner: clear before every message that starts a turn).
+- One `INFO: ...?` line, a question for information, passes uncleared (card 789). It opens with a question word, has no
+  comma, no `ok` or approval word, no `can you` or `please`, and names the owner only to ask whether he was asked or
+  has an open question (card 789). The answer goes back with
+  `CLEAR: skipped your question is waiting on this` (card 789).
 - A skip reason that names nothing pending ("notice only", "not known", "none", "not a task")
   is denied: check the target with get_session and RESET it instead (owner, 2026-11-25).
   Targets outside the registry, and the main sessions (tech-lead, project-manager, optimization, advisor; P198), always pass,
@@ -37,6 +41,15 @@ SKIPPED = re.compile(r"(?m)^\s*CLEAR: skipped[ \t]*[,:;]?[ \t]+\S")
 RESET = re.compile(r"RESET: (before new task|threshold) from [^\n]{1,80}\s*$")
 WAKE = re.compile(r"WAKE\s*$")
 RULE = re.compile(r"(?m)^\s*RULE:")  # any line of the message (PS73)
+# card 789: an information question needs no clear, as a RESEARCH: task does. It opens with a question word and has no
+# comma, so no statement or order rides in front of the `?` (QA B2); NOT_INFO and STATUS are answered-gate.py's.
+INFO = re.compile(r"INFO: (?=(?:Which|What|Where|When|Who|How(?! about)|Why(?! not| don)|Is|Are|Was|Were|Does|Did|Has"
+                  r"|Have|Do (?:you|we))\b)(?:(?![.!;]\s)[^\n?,\uff1f]){1,300}\?\s*")
+OWNER_OR_OK = re.compile(r"(?i)\b(owner|ok|okay\w*|ok'?d)\b")
+STATUS = re.compile(r"(?i)\b(?:(?:have|has) \w+ (?:already )?asked|did \w+ ask) the owner\b"
+                    r"|\b(?:is there|do you have|have you) (?:an |any )?open question (?:for|from) (?:the )?\w+")
+NOT_INFO = re.compile(r"(?i)\b(approv\w*|green[ -]?li\w*|go[- ]ahead|yes|please|(?:can|could|will|would) you)\b"
+                      r"|\bowner(?:'|\u2019)?s? 1\b")
 # A skip must name what is pending; these name nothing (owner, 2026-11-25).
 VAGUE = re.compile(r"(?i)\b(notice|not known|unknown|n/a|none|nothing|not a (new )?task|no task|unsure)\b")
 CONCRETE = re.compile(r"(?i)\b(piece|P\d+|fail\w*|re-?test|fix round|question|approval|build\w*|running|open|out|waiting|review|deploy|push|audit)\b")
@@ -158,6 +171,8 @@ def decide(payload: dict):
         return None
     if WAKE.match(text):
         return None
+    if INFO.fullmatch(text) and not NOT_INFO.search(text) and not OWNER_OR_OK.search(STATUS.sub("", text)):
+        return None
     # PS71: a consult to The Council and its answers need no clear; a RULE: notice stays gated, on any line and under
     # RESEARCH: too (PS73).
     council = registry.get("council")
@@ -196,7 +211,9 @@ def decide(payload: dict):
             f"with get_session and pass it as `session`, or the call is refused, P209), otherwise send "
             f"`[claudia-team-setup:{name}] RESET: before new task from <your name>` and wait until its turn "
             f"has ended), then resend. If something is pending there, resend with a first line "
-            f"`CLEAR: skipped <what is pending>`.")
+            f"`CLEAR: skipped <what is pending>`. A question for information needs no clear: one line "
+            f"`INFO: ...?` that opens with a question word and has no comma, `ok`, approval word or request "
+            f"(team-workflow step 3; card 789).")
 
 
 def selftest() -> None:
@@ -336,6 +353,24 @@ def selftest() -> None:
             json.dump({"qa": {"id": "local_qa"}}, handle)
         assert call("SendMessage", to="local_qa", message="PS71 task") is not None, "PS71 no council entry: gated as before"
         assert call("SendMessage", to="local_cou", message="PS71 task") is None, "PS71 no council entry: not a team target"
+        # card 789: one information question needs no clear; anything more stays gated
+        os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "local_pm"
+        call(CLEAR_TOOL, event="PostToolUse", session_id="local_qa")
+        for ok in ("INFO: Which commit carries card 12?", "INFO: Have you asked the owner about card 12?",
+                   "[claudia-team-setup:qa]\nINFO: Is version 0.1.2 built?\n"):
+            assert call("SendMessage", to="local_qa", message=ok) is None, ("card 789 a question passes", ok)
+        assert load(state_path(root, sender))["local_qa"] == "ready", "card 789 a question uses up no clear"
+        assert call("SendMessage", to="local_qa", message="a task") is None, "card 789 the clear is still there"
+        for bad in ("INFO: build it", "INFO: Which commit?\nbuild the next card", "INFO: Which commit?\nRULE: x",
+                    "INFO: Build card 12 now. OK?", "INFO: Can you push it now?", "INFO: The owner approved, push?",
+                    "INFO: The owner said yes, will you merge?", "INFO: ok? Build it, ok?", "INFO: " + "x" * 301 + "?",
+                    "info: which commit?", "Which commit?",
+                    # QA B2: an approval or an order dressed as a question
+                    "INFO: The owner said push it, ok?", "INFO: The owner okayed the push, merge it now?",
+                    "INFO: Did the owner say to push it?", "INFO: Is it ok to merge it now?",
+                    "INFO: Build card 12 now?", "INFO: What is left, merge it now?"):
+            assert call("SendMessage", to="local_qa", message=bad) is not None, ("card 789 still gated", bad)
+        assert call("SendMessage", to="local_qa", message="CLEAR: skipped your question is waiting on this\nit is abc123") is None, "card 789 the answer"
         os.environ.pop("CLAUDE_CODE_HOST_SESSION_ID")
         os.remove(state_path(root, sender))
     finally:
