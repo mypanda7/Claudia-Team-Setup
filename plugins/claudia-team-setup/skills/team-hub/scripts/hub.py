@@ -4659,7 +4659,7 @@ class ChatStore:
         self.pw_path, self.rekey = None, None
         self.pw_busy, self.pw_lock = threading.Lock(), threading.Lock()
         self.pin_wrong = {}  # (row 679, G1) wrong PINs in a row per proven browser, for the notice only; under PUSH_PIN_LOCK
-        self.pin_lines = {}  # (row 785) the id of the last "wrong PINs" line per such counter, "" the shared one
+        self.pin_lines = {}  # (row 785) (id, run mark) of the last "wrong PINs" line per such counter, "" the shared one
         self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
         self.group_task = None  # {"id", "at"} of the newest group work waiting for the Community Manager (a search, or submitted answers), or None
         self.group_told = (None, -1e9, 0)  # memory only: id of the work last told to the Community Manager's own listener, when, how often
@@ -5979,12 +5979,13 @@ class ChatStore:
 
     def pin_line(self, row, counter, wrong):
         """(row 785) The line of a run of wrong PINs: each later try of the run takes the earlier line's place, so a long run never pushes older
-        lines out; the new line has a new id, so it is unread again. shortcut: the ids are kept in memory, a run that goes on over a restart
+        lines out; the new line has a new id, so it is unread again, and the run's one random `run` mark, by which a page already open drops
+        the earlier versions. shortcut: the ids are kept in memory, a run that goes on over a restart
         starts a second line."""
         with self.lock:
             if self.closed:
                 return
-            old = self.pin_lines.get(counter)
+            old, run = self.pin_lines.get(counter, (None, None))
             if old and wrong != 1:  # 1 starts a new run: the earlier run's line stays
                 conv = self.convs.get(row, [])
                 ids = [m["id"] for m in conv]
@@ -5998,8 +5999,10 @@ class ChatStore:
                             self.seen.pop(row, None)
                 if row in self.hist:
                     self.hist[row] = [m for m in self.hist[row] if m["id"] != old]
-            self._say(row, "%d wrong PIN%s on Push." % (wrong, "" if wrong == 1 else "s"))
-            self.pin_lines[counter] = self.convs[row][-1]["id"]
+            else:
+                run = secrets.token_hex(8)
+            self._say(row, "%d wrong PIN%s on Push." % (wrong, "" if wrong == 1 else "s"), run=run)
+            self.pin_lines[counter] = (self.convs[row][-1]["id"], run)
 
     def push_result(self, row, text):
         """(row 679) The hub's result message for a row's session: queued, with a normal notice, never saved, never shown as the owner's,
@@ -10448,16 +10451,25 @@ def pin_line_selftest():
                 cs._hflush(True)
             kept = [json.loads(b)["text"] for b, in db.read("SELECT body FROM history WHERE row = ? ORDER BY seq", (PUSH_ROW,))]
             assert kept == run, "the saved conversation is not the one shown: %d lines" % len(kept)
+            # every version of a run's line carries one mark, so an open page can drop the earlier ones; it says nothing of the browser
+            mark = lambda: cs.convs[PUSH_ROW][-1].get("run")
+            first = mark()
+            assert first and one[2:] not in first, "the counted line has no run mark for an open page: %r" % first
             # the next try is unread once: a new line, and the read point did not fall off the conversation
             assert cs.read(PUSH_ROW, cs.convs[PUSH_ROW][-1]["id"])[0] == 200
             pin_check(cs, other, one)
             unread = cs._unread(PUSH_ROW, cs.convs[PUSH_ROW])
             assert unread == 1, "unread after one more try: %d" % unread
+            assert mark() == first, "a later try of the run has another mark"
             # a right PIN ends the run, whose line stays; another browser's tries keep their own line
             pin_check(cs, PIN_TEXT, one)
             pin_check(cs, other, one)
+            second = mark()
+            assert second != first, "a new run has the earlier run's mark"
             pin_check(cs, other, two)
+            assert mark() not in (first, second), "another browser's run has the same mark"
             pin_check(cs, other, one)
+            assert mark() == second
             run = ["an older line", "%d wrong PINs on Push." % (n + 1), "1 wrong PIN on Push.", "2 wrong PINs on Push."]
             assert said() == run, said()
             # tries from a browser with no proof (the shared count) fold the same way
