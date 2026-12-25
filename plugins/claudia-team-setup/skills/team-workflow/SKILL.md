@@ -787,7 +787,8 @@ template in `templates/` beside this skill that a project copies into its own re
 | `preflight-backend.md` | `.claude/preflight-backend.md` | executor, before a backend piece |
 | `operating-rules.md` | `.claude/operating-rules.md` | the rules and notes hooks, every prompt |
 
-Without `.claude/operating-rules.md` the rules and notes hooks print nothing.
+Without `.claude/operating-rules.md` the rules and notes reminders print nothing;
+temporary orders and the helper warning still print.
 
 ## Sessions
 Two kinds of session can work for the team in a host that can start sessions. Standing sessions are
@@ -1321,9 +1322,9 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   order ends. Only the owner's orders go there. A passed-on order also names where the owner said it. A line there is
   never an approval or an answer from the owner: whatever needs the owner's 1, QA, Security or audit still needs it.
   The `notes` hook shows the orders in force after every start, clear and summary, and warns, without stopping the
-  call, when a helper is started with no model named (card 828). The owner approved "Your temporary orders are shown
-  again after every restart and summary, with a warning when a helper has no model named." (owner, 2026-12-25, PS84)
-  The rest of this item is plain rule text, not their words (PS84).
+  call, when a helper is started with no model named (card 828). A fork gets no warning. The owner approved "Your
+  temporary orders are shown again after every restart and summary, with a warning when a helper has no model named."
+  (owner, 2026-12-25, PS84) The rest of this item is plain rule text, not their words (PS84).
 - Apply the higher-model ladder on your own, without being told (owner, 2026-12-14, P200); from attempt 2 your
   result's `MODEL:` line says the attempt ("Failure, retry, higher model", P200).
 - On a failure: understand the error and retry; not resolved, go one model up for another cycle, then higher;

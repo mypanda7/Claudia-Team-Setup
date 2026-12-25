@@ -470,12 +470,20 @@ def selftest() -> None:
                         (("agents", "executor.md"), "\nCLEAN-UP: <")):
         with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
             assert handle.read().count(words) == 1, path[-1] + " does not have the clean-up step once: " + words
+    # the texts say what prints without a rules file, and that a fork gets no warning
+    for path in (("skills", "team-workflow", "SKILL.md"), ("skills", "team-workflow", "templates", "operating-rules.md")):
+        with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
+            words = "temporary orders and the helper warning still print"
+            assert handle.read().count(words) == 1, path[-1] + " does not say what prints without a rules file"
+    assert shared.count("A fork gets no warning.") == 1, "the orders rule does not name the fork exception"
     # (PS80) README and DevOps allow the same clean-up of a session's own leftovers as the shared list
     repo = os.path.dirname(os.path.dirname(PLUGIN_DIR))
     if os.path.isfile(os.path.join(repo, ".claude-plugin", "marketplace.json")):  # an installed copy has no README
         with open(os.path.join(repo, "README.md"), encoding="utf-8") as handle:
             words = "The one exception: what a session made itself"
-            assert " ".join(handle.read().split()).count(words) == 1, "README does not have the clean-up exception"
+            readme = " ".join(handle.read().split())
+            assert readme.count(words) == 1, "README does not have the clean-up exception"
+            assert readme.count("a fork gets no warning") == 1, "README does not name the fork exception"
     with open(os.path.join(PLUGIN_DIR, "agents", "devops.md"), encoding="utf-8") as handle:
         devops = handle.read()
     words = "your own work copy, test database, temporary files or folder, or a background server you started"
