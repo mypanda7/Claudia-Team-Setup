@@ -136,7 +136,7 @@ P190), so those asks are gathered into at most one a day, with the list (P190; r
 list is every commit the push would carry (`git log --oneline origin/<branch>..<sha>`), with any that
 has no audit PASS or is half-built marked; the owner's 1 covers only the listed commits; a frozen
 environment is not asked about (P179).
-No release is shown to the owner for a push without a "passed but left out" list: every piece that passed its checks and is not in this release, each with one line why, or "none" (card 825).
+No release is shown to the owner for a push without a "passed but left out" list (owner, 2026-12-25, PS85): every piece that passed its checks and is not in this release, each with one line why, or "none".
 Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production.").
 A row is Ready only when the whole row is built, QA passed, audited, its commits in git and no part open; a part-pass names its open part and the row stays in QA or Build; no row is Ready before its audit; DevOps lists only rows whose records show this (P229).
 No task goes to Ready to Push if it is not really ready to push, for example it has an existing dependency (owner, 2026-12-24, PS56). A dependency is anything still open: another row's commit or merge, a rebase, a pending OK or answer, an owner step, a failing dry run; the push word it waits for is not one (PS56).

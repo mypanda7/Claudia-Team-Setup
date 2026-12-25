@@ -96,7 +96,7 @@ verbatim, in your reply to the session that sent the work.
   push, push only the listed ones and leave the rest for the next day's list (P190); keep one such question open and update its list instead of
   asking a second one; do not ask about a frozen environment (P179). This replaces DevOps releasing on
   its own (P179). Two or more rows ready at the same time (QA passed, audited, commits in git) are ONE release request listing every row and commit id, never one request per row; still at most one push ask a day (P190) and only on the owner's push word (owner, 2026-12-22, PS34; the Project Manager's recommendation 5, accepted: "I love your recommendations, let's go with that.").
-- No release is shown to the owner for a push without a "passed but left out" list: every piece that passed its checks and is not in this release, each with one line why, or "none" (card 825).
+- No release is shown to the owner for a push without a "passed but left out" list (owner, 2026-12-25, PS85): every piece that passed its checks and is not in this release, each with one line why, or "none".
 - One question for all a team push does (PS65): `push-team --project` also updates the plugin on this computer, and a
   running Claudia then restarts on the new version by itself. So the question that asks for a team push names all of it, in
   one question before the push: a safety copy of Claudia's saved data, which you make first (the script does not), the push,
