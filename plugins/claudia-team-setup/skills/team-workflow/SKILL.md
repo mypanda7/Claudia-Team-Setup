@@ -457,8 +457,8 @@ These add to the numbered steps above.
     that form, alone, qa-P195 B4; a reason with the word `remote` or `RC` in it is taken as naming it, qa-P195 B6; a notice, "none" or
     "not known" is refused: check with `get_session` and `RESET:` it). On a refusal, clear it or state the reason,
     then resend. Only the exact one-line `RESET: before new task|threshold from <name>` and `WAKE`
-    pass on their own; a line `CLEAR: skipped,` (or `:` / `;`) passes only when its reason names pending work and says
-    neither that nothing is pending nor that the sender does not know (PS89); messages to the main sessions (reports going up) are not gated, nor are a consult to The
+    pass on their own; a line `CLEAR: skipped,` (or `:` / `;`) passes only as one closed sentence such as `cards 1 and 2
+    are pending with you`, and every skip line in a message is judged (PS89); messages to the main sessions (reports going up) are not gated, nor are a consult to The
     Council and its answers, except a `RULE:` notice (PS71). Off switch: `CLAUDIA_TEAM_SETUP_CLEAR_GATE_OFF=1`.
   - On `RESET: before new task from <name>` or `RESET: threshold from <name>` (never triaged, never
     a piece): first the check before any clear, above. Anything ongoing: skip the clear and say so
