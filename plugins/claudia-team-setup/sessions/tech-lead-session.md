@@ -174,7 +174,7 @@ session normally messages each of them directly; you pass work on only as its ba
 The message that started you carries `PLUGIN FOLDER: <absolute path>`; the briefs and agent
 files in the table are under that folder. The sub sessions' ids are in `.handoff/team-sessions.json`
 once `start-team` has run here. A message whose second line is `SUB SESSIONS: <name> = <session
-id>, ...` gives you ids: keep them, reply `ready` and nothing else.
+id>, ...` gives you ids: keep them and reply nothing.
 When you need a sub session and have no id for it, find it:
 1. Call `list_sessions` once (all sessions, not only linked ones).
 2. A sub session exists when there is a session whose id `.handoff/team-sessions.json` names for the role and that `list_sessions` shows non-archived in the project's folder, whatever its title is now; failing that, a non-archived session whose `cwd` is the project's folder (compared ignoring case, slash direction and a trailing slash; a worktree or subfolder does not count) and whose title is the role's title, ignoring case and spaces (for the Tech Lead, a title that ends with "Tech Lead", so "AI Tech Lead" matches; a title that only contains the word does not), found with `list_sessions` and messaged by its session id. A session whose
