@@ -80,8 +80,9 @@ Subcommands:
                                            with each email and each secret shape the check knows shown as [hidden] (P202)
                                            (when that check takes more than CHECK_MAX seconds, a short fixed note (P206)
                                            goes in the answer's place, with nothing of the answer in it) (P206)
-                                           Run by hand (no hook_event_name on stdin) with nothing posted: one line and exit 1 (PS65)
-  violation [--project P] [--state-dir D]  run by a session: post the rule notice on stdin (1 to 600 characters) in its own chat;
+                                           Run by hand (no hook_event_name on stdin) with nothing posted, or not proven: one line and exit 1 (PS65)
+  violation [--project P] [--state-dir D]  run by a session: post the rule notice on stdin (1 to 587 characters) in its own chat,
+                                           with "Rule notice: " put before it by the hub;
                                            no question, no reply to the owner, no session woken (exit 0 posted, 4 it holds an
                                            email or a secret shape the check knows, 1 not posted or not proven) (PS65)
   note <n> [--project P] [--state-dir D]   add one line (stdin) to card n's updates
@@ -1185,7 +1186,8 @@ START_TAIL = ("End of the role files. A Claudia Start button started you, and th
               "command and change nothing; wait for a chat message.")
 START_PER_HOUR, START_RUNNING, START_PENDING = 6, 3, 120
 REPORT_PER_HOUR = 6  # (row 631)
-VIOLATION_MAXT, VIOLATION_PER_MIN = 600, 10  # (PS65) a rule notice; its own count, so it never uses up the questions'
+VIOLATION_LABEL = "Rule notice: "  # (PS65) the hub puts it before every rule notice, so the owner never reads one as an answer
+VIOLATION_MAXT, VIOLATION_PER_MIN = 600 - len(VIOLATION_LABEL), 10  # (PS65) 600 with the label; its own count, never the questions'
 PRINTED_ID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?\b")
 
 
@@ -5140,7 +5142,7 @@ class ChatStore:
             if len(self.noticed) >= VIOLATION_PER_MIN:
                 return 429, {"error": "too_many"}
             self.noticed.append(now)
-            self._say(row, t, closing=True)
+            self._say(row, VIOLATION_LABEL + t, closing=True)
             return 200, {}
 
     def awaited(self, row, sid):
@@ -5969,30 +5971,39 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
     return WAIT_ENDED if why is None else (1, "Last failure: %s\n%s" % (why, WAIT_ENDED[1]))
 
 
+# the hub may have posted it and its answer been lost: a blind second try would post it twice (PS65)
+NOT_PROVEN = "NOT proven posted: no proven answer from Team Hub; look in the chat before you try again"
 # (PS65) `reply` run by hand with nothing sent. Exit 1, never 2: from a Stop hook 2 would hold the session
 REPLY_NONE = (1, "Nothing was posted: reply sends only the answer this session owes to an owner message. For a rule notice use hub.py violation.\n")
 
 
 def reply_hook(data, host, project, state_dir):
-    """Send the turn's last message, but only after the proven hub said this session owes an answer. True when it was posted."""
+    """Send the turn's last message, but only after the proven hub said this session owes an answer.
+    (exit code, stderr text) for a run by hand; the Stop hook says neither."""
     host = hook_host(data.get("session_id"), host, project, state_dir)
     sid, text = hook_session(data, host, project), data.get("last_assistant_message")
     st = sid and isinstance(text, str) and _read_state(client_state(state_dir, project))
     if not st or secret_shapes() is None:  # no shapes: nothing is sent (P202)
-        return False
+        return REPLY_NONE
 
     def call(op):
         body, n = json.dumps(op).encode("ascii"), secrets.token_hex(16)
-        got = session_call(st, "POST", "/api/chat/reply", {
+        return session_call(st, "POST", "/api/chat/reply", {
             "Content-Type": "application/json",
             "X-Hub-Proof": proof(st["key"], "y", st["port"], n + "|" + hashlib.sha256(body).hexdigest())}, body, n)
-        return got[1] if got and got[0] == 200 else {}
 
     op = {"sid": sid, "host": host}
-    if not call(op).get("awaited"):
-        return False
+    got = call(op)
+    if not (got and got[0] == 200 and got[1].get("awaited")):
+        return REPLY_NONE
     shown = reply_text(text, lambda t: hide_secrets(t, project))
-    return bool(call(dict(op, text=REPLY_NOTE if shown is None else shown)))  # a check not done in time: the fixed note, nothing of the answer (P206)
+    try:
+        got = call(dict(op, text=REPLY_NOTE if shown is None else shown))  # a check not done in time: the fixed note, nothing of the answer (P206)
+    except Exception:  # sent, and the response lost (PS65)
+        got = None
+    if got and got[0] == 200:
+        return 0, ""
+    return REPLY_NONE if got and got[0] < 500 else (1, NOT_PROVEN + "\n")
 
 
 def ask_hub(text, sid, host, project, state_dir, card="none"):
@@ -6286,11 +6297,7 @@ def violation_hub(text, sid, host, project, state_dir):
            "no_chat_page": "Team Hub has no chat page here"}.get(d.get("error"))
     if why:
         return 1, "NOT posted: %s" % why
-    return 1, VIOLATION_UNPROVEN
-
-
-# the hub may have posted it and its answer been lost: a blind second try would post it twice (PS65)
-VIOLATION_UNPROVEN = "NOT proven posted: no proven answer from Team Hub; look in the chat before you try again"
+    return 1, NOT_PROVEN
 
 
 def note_hub(n, text, sid, host, project, state_dir):
@@ -15455,8 +15462,8 @@ def violation_selftest(hub, port, req, proj, tmp):
     said = lambda row="tech-lead": [m["text"] for m in chat.convs.get(row, []) if m["from"] == "them"]
     try:
         assert run("violation", "Café missed a rule.\nFix: do it.") == (0, "notice posted in your own Claudia chat\n")
-        assert said() == ["Café missed a rule.\nFix: do it."] and list(chat.convs) == ["tech-lead"], ("not once, in its own chat", chat.convs)
-        assert run("violation", "from dev", "s-dev", dev)[0] == 0 and said("developer") == ["from dev"] and len(said()) == 1
+        assert said() == ["Rule notice: Café missed a rule.\nFix: do it."] and list(chat.convs) == ["tech-lead"], ("not once, in its own chat", chat.convs)
+        assert run("violation", "from dev", "s-dev", dev)[0] == 0 and said("developer") == ["Rule notice: from dev"] and len(said()) == 1
 
         # refused: a secret (never echoed), hidden characters inside one too; an unknown session or row; the wrong length
         count, key = len(said()), "Hb7_" + secrets.token_hex(3) + "kQ2x" * 10
@@ -15465,8 +15472,8 @@ def violation_selftest(hub, port, req, proj, tmp):
             assert code == 4 and out == "NOT posted: remove the secret or personal data\n", ("a secret", code, out)
         for who in (dict(sid="s-gone"), dict(host="local_%08x-0000-0000-0000-%012x" % (99, 99)), dict(host="")):
             assert run("violation", "x", **who) == (1, "NOT posted: Team Hub does not know this session\n"), who
-        for bad in ("", " \n\x01", "a" * 601):
-            assert run("violation", bad) == (1, "NOT posted: the notice must be 1 to 600 characters\n"), len(bad)
+        for bad in ("", " \n\x01", "a" * 588):  # the label counts: 600 characters with it
+            assert run("violation", bad) == (1, "NOT posted: the notice must be 1 to 587 characters\n"), len(bad)
             assert chat.violation("tech-lead", bad) == (422, {"error": "bad_text"}), "the hub took it"
         nowhere = os.path.join(tmp, "violation-none")
         code, out = run("violation", "x", state=nowhere)
@@ -15487,7 +15494,7 @@ def violation_selftest(hub, port, req, proj, tmp):
         q = chat.ask("tech-lead", "Which way?")[1]["q"]
         kept = lambda: repr((chat.awaiting, chat.questions, chat.notices, chat.told, chat.waiters, chat.pushed, chat.owner_at, chat._waiting()))
         before = kept()
-        assert run("violation", "b" * 600)[0] == 0 and said()[-1] == "b" * 600
+        assert run("violation", "b" * 587)[0] == 0 and said()[-1] == "Rule notice: " + "b" * 587 and len(said()[-1]) == 600
         assert kept() == before and [x["q"] for x in chat.questions] == [q], "a notice moved something but the chat"
         assert chat.convs["tech-lead"][-1]["closing"] is True, "nothing marks the notice as no answer"
         assert chat.reply("tech-lead", "s-lead", "halfway") and said()[-1] == "halfway", "the notice used up the owed answer"
@@ -15519,6 +15526,33 @@ def reply_hand_selftest(hub, port, req, proj, tmp):
         for n, text in enumerate((hand, hook), 1):
             hand_over(chat, "tech-lead", "s-lead", "question %d" % n)
             assert run("reply", text) == (0, "") and said() == ["the answer"] * n, ("an owed answer", text)
+
+        # the hub took the text, then its response is lost or not proven: by hand it says so, the Stop hook stays silent
+        real, sign = chat.reply, body_proof
+
+        def lost(*a):
+            real(*a)
+            raise ConnectionResetError
+
+        def unproven(*a):
+            globals()["body_proof"] = lambda *b: "0" * 64
+            return real(*a)
+
+        for take in (lost, unproven):
+            for text, want in ((hand, (1, "NOT proven posted: no proven answer from Team Hub; look in the chat before you try again\n")), (hook, (0, ""))):
+                hand_over(chat, "tech-lead", "s-lead", "again?")
+                count, chat.reply = len(said()), take
+                try:
+                    got = run("reply", text)
+                finally:
+                    chat.reply, globals()["body_proof"] = real, sign
+                assert len(said()) == count + 1 and got == want, ("a lost response", take.__name__, got)
+        hand_over(chat, "tech-lead", "s-lead", "too late?")
+        chat.reply = lambda *a: False  # a proven refusal: nothing was stored
+        try:
+            assert run("reply", hand)[1].startswith("Nothing was posted: "), "a proven refusal"
+        finally:
+            chat.reply = real
     finally:
         hub.ui = held
 
@@ -19766,7 +19800,7 @@ def main():
                              else "NOT published: the preview could not be sent" if a.cmd == "preview"
                              else "NOT proven withdrawn: the call failed; check Claudia, the question may be closed" if a.cmd == "withdraw"
                              else "NOT posted: the report could not be sent" if a.cmd == "report"
-                             else VIOLATION_UNPROVEN if a.cmd == "violation"
+                             else NOT_PROVEN if a.cmd == "violation"
                              else "NOT saved: the picture could not be sent" if a.cmd == "picture"
                              else "NOT done: the leads could not be reached" if a.cmd == "lead"
                              else "NOT done: the groups could not be reached" if a.cmd == "group"
@@ -19784,8 +19818,10 @@ def main():
             project = os.path.abspath(project) if project else None
             if a.cmd == "wait":
                 code, said = wait_hook(data, host, project, a.state_dir, retry=not a.no_retry)
-            elif reply_hook(data, host, project, a.state_dir):
-                code, said = 0, ""
+            else:
+                done = reply_hook(data, host, project, a.state_dir)
+                if not data.get("hook_event_name"):
+                    code, said = done
         except Exception:
             try:  # unreadable input names no project: the flag or the environment says if this is a team session (P202)
                 there = a.project or os.environ.get("CLAUDE_PROJECT_DIR")

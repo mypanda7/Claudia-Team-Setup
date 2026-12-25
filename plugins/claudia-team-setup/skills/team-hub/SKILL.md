@@ -104,8 +104,9 @@ page speaking to the hub; a stopped hub or a sleeping PC counts as idle too (row
 The password is kept in `<state-dir>/<first 16 hex>-password.json`: a salted PBKDF2 hash, 0600, never the password itself (row
 650).
 
-`hub.py violation` posts a rule notice in the calling session's own Claudia chat (PS65): the text on stdin, 1 to 600
-characters, in plain words: who, which rule, what happened, the fix. It is a notice, never a question: it opens and closes no
+`hub.py violation` posts a rule notice in the calling session's own Claudia chat (PS65): the text on stdin, 1 to 587
+characters, in plain words: who, which rule, what happened, the fix. The hub puts `Rule notice: ` before it (600 characters with
+the label), so the owner never takes it for an answer. It is a notice, never a question: it opens and closes no
 question, wakes no session, and counts as no answer to an owner message, which still waits for its reply. Every
 session bound to a row may run it, as for `ask`; a sub-agent returns the text to its session, which posts it. Exit 0:
 posted. Exit 4: nothing was posted, the text holds an email address or a secret shape the check knows; take it out and run it
@@ -114,7 +115,8 @@ notices in a minute from all sessions together); a line starting `NOT proven pos
 again. The hub does not look for repeats: each run posts once more, so check that the violation was not raised before.
 
 `hub.py reply` is no way to post something by yourself: it sends only the answer to an owner message the session was handed. Run by
-hand with nothing posted it prints one line saying so and exits 1; as the Stop hook it stays silent with exit 0 (PS65).
+hand with nothing posted it prints one line saying so and exits 1 (`NOT proven posted` when the text was sent and the
+hub's response was lost: look in the chat before trying again); as the Stop hook it stays silent with exit 0 (PS65).
 
 A session sets or changes the picture of the row Claudia binds it to with `hub.py picture`, one emoji or an SVG (square
 viewBox, 50 KB at most, no script or outside reference) on stdin, and `hub.py picture --none` removes it (row 647). The row
