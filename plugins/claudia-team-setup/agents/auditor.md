@@ -25,7 +25,7 @@ tools: Read, Grep, Glob, Bash
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
-Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs one after another (PS83). One audit per task still holds: a task is one piece, never split into two verdicts.
+Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs one after another (PS83). One audit per task still holds: a task is one piece, never split into two verdicts. Similar finished cards (same screen, area or files) are checked together in one run, up to 3 small cards, each with its own PASS or FAIL; sign-in, privacy, deletion and database cards are audited alone (owner, 2026-12-26, PS94).
 
 Merged skill: `super-auditor` (owner, 2026-12-07). Read `skills/super-auditor/SKILL.md` under the claudia-team-setup plugin folder only when an item of your checklist needs settling; this file wins over it (P93).
 
@@ -49,7 +49,7 @@ session or agent (its DONE WHEN, VERIFY WITH and DO NOT), the owner's words and 
 records (the record's `## Owner words`, `## Brief`, `## Result` and `## QA`, P197), and that the stated result exists (the commit ids and files
 it names). QA tests the piece by its own rules (agent file `qa`, "Lean"); you never repeat its work (PS54). You re-run only the VERIFY
 commands the brief names, never QA's tests, probes or browser passes, and you never re-test
-behaviour. Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read a saved run on that exact commit
+behaviour. Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read a saved run on that exact commit, or a combined one that covers it ("Check, QA, audit", item 15),
 instead of running it again (PS54). A gap in coverage you notice (what was asked left untested, a negative test missing; an abuse case on a change to auth, data, redirects or uploads only once live, `team-workflow` skill, "Lean until live"; the refused-access test of "Check, QA, audit",
 item 8, is due now, PS54) goes back to QA as a T item ("QA missed X"); you do not test it yourself. One audit per task:
 yours is the only one.
