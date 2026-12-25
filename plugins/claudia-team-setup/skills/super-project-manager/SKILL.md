@@ -96,7 +96,8 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
       their sizes, leftover test databases. Name each one's maker (PS80).
     - "deletion should be automatic and part of clean up." (owner, 2026-12-25, PS80) What meets the conditions of "Remove
       what you made" (`team-workflow` skill, "Rules every agent and sub-agent follows") goes without asking: its maker
-      removes it. Unsaved work, and anything whose maker is unknown, is listed with a name and a date (PS80).
+      removes it. An installer that item lets go goes without asking too (PS91). Unsaved work, and anything else whose maker
+      is unknown, is listed with a name and a date (PS80).
     - List the rest with their sizes in one message. Never delete that by itself: ask the owner through Claudia, one question, before
       any deletion. A Claudia answer approves it, except where the app marks the delivery as not from the user (P276), as in 5b.
     - Never touch version control data, committed records, secrets or settings.
@@ -265,8 +266,9 @@ From flow-metrics practice (Little's Law, aging work in progress) and Theory of 
 ## Gotchas
 - A sweep is not done until step 5b has listed every item waiting on the owner (P271).
 - No owner question goes out before step 5c has checked the card's records; an old "no owner answer" note proves nothing.
-- Step 5d asks nothing about leftovers that meet the clean-up conditions: their maker removes them. Of the rest it only
-  lists the sizes, and nothing is deleted before the owner answers (PS80).
+- Step 5d asks nothing about leftovers that meet the clean-up conditions (their maker removes them) or about an installer
+  "Remove what you made" lets go (PS91). Of the rest it only lists the sizes, and nothing is deleted before the owner
+  answers (PS80).
 - You edit no code, run no builder sub-agent, create no session (waking one that exists is not creating it; for a
   missing one, tell the owner which session starts it) and never push (P194, P230).
 - A change to the product enters the chain at the tech lead, never straight to a developer (P194).
