@@ -17,9 +17,11 @@ command running while the next one starts; add a time limit or a process group i
 
 A pass is saved and reused only for the same commit, command and environment, at the top of a git work tree with nothing
 changed, untracked or hidden from git status, and no submodule, before and after the run; anything else runs, and `run`
-always runs (card 845).
-shortcut: ignored folders (node_modules), databases and services are not part of the environment, and saved passes are
-never removed; use `run` where those changed (card 845).
+always runs (card 845). It is saved only from a run on the normal temp folder with no other job of this queue beside it
+from start to end, and not from a check inside another job (M0759).
+shortcut: a change made and undone during the run by something outside this queue is not seen, a run that would now get
+the spill folder still reuses a pass from the normal one, ignored folders (node_modules), databases and services are
+not part of the environment, and saved passes are never removed; use `run` where any of these matters (card 845).
 """
 import contextlib
 import csv
@@ -180,6 +182,15 @@ def reuse(command: list) -> bool:
     return True
 
 
+def undisturbed(env) -> bool:
+    """Whether this job started alone on the normal temp folder and no job has started since: see run() (M0759)."""
+    try:
+        mine = Path(env[HELD])
+        return (mine.parent / "alone").read_text() == mine.name
+    except (OSError, TypeError):  # TypeError: no env, a check inside another job, which can have jobs of its own beside it
+        return False
+
+
 def checked(command: list, env=None) -> int:
     """A check's job once it has the turn: reuse a pass saved while it waited, else run it and save a pass (card 845)."""
     if reuse(command):
@@ -199,12 +210,15 @@ def checked(command: list, env=None) -> int:
             code = subprocess.call(command, env=env, stdout=out, stderr=subprocess.STDOUT)
             out.write(f"\nheavy: exit {code}\n".encode())
         show(part)
-        if code == 0 and clean_commit() == commit:
-            os.replace(part, log)
-            print("heavy: saved output:", log, file=sys.stderr, flush=True)
-        else:  # a failed run, or one that changed the tree, is never reused; an interrupted one never gets here
-            print("heavy: not saved for reuse: the check failed, or the tree or commit changed while it ran",
-                  file=sys.stderr, flush=True)
+        # a failed run, or one that changed the tree, is never reused; an interrupted one never gets here
+        why = "the check failed, the tree, commit or an ignored file changed while it ran, or it did not run alone on the normal temp folder"
+        if code == 0 and undisturbed(env) and saved_path(command)[1] == log:
+            try:
+                os.replace(part, log)
+                why = ""
+            except OSError as error:  # the check passed all the same (M0759)
+                why = f"the file could not be put in place ({error})"
+        print(f"heavy: not saved for reuse: {why}" if why else f"heavy: saved output: {log}", file=sys.stderr, flush=True)
         return code
     finally:
         with contextlib.suppress(OSError):
@@ -324,6 +338,8 @@ def run(command: list, job=subprocess.call) -> int:
             time.sleep(POLL)
         print("heavy: start", time.strftime("%H:%M:%S"), file=sys.stderr, flush=True)
         with gate(folder):  # appended for the next in line (PS90, M0759)
+            # names the job a pass may be saved from; any other job empties it before it runs, see undisturbed() (M0759)
+            (folder / "alone").write_text(mine.name if not before and drive == "C" else "")
             handle.write(f"\nstarted {int(time.time())} {drive}".encode("utf-8"))
             handle.flush()
         env = {**os.environ, HELD: str(mine)}
@@ -367,6 +383,8 @@ if mode == "hang":
     time.sleep(60)
 if mode == "dirty":
     pathlib.Path("new.txt").write_text("x")
+if mode == "ignored":
+    pathlib.Path("local.env").write_text("changed")
 if mode == "move":
     subprocess.check_call(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "moved", "--allow-empty"])
 """
@@ -465,6 +483,18 @@ def check_selftest(home: Path, env: dict, me: str, job, go, until) -> None:
     (repo / "new.txt").unlink()
     mode("")
     expect(1, "after a run that dirtied the tree")
+    commit()
+    kept = (repo / "local.env").read_text()
+    mode("ignored")
+    expect(1, "a check during which an ignored file changed")
+    (repo / "local.env").write_text(kept)
+    mode("")
+    expect(1, "after an ignored file changed during the run")
+    commit()
+    log = Path(expect(1, "a check whose saved file is then blocked").stderr.split("saved output: ")[1].strip())
+    log.unlink()
+    log.mkdir()  # nothing can be saved over a folder, as over a file another check holds on Windows
+    expect(1, "a passing check whose pass cannot be saved")
     start = commit()
     mode("move")
     expect(1, "a check during which HEAD moved")
@@ -522,11 +552,102 @@ FAKED = """import json, sys
 sys.path.insert(0, sys.argv.pop(1))
 import heavy
 got = json.loads(sys.argv.pop(1))
-heavy.SETTLE, heavy.FLOOR, heavy.readings = 0, 0, lambda *drives: got
+heavy.SETTLE, heavy.FLOOR, heavy.readings = 0, int(heavy.os.environ.pop("FLOOR", 0)), lambda *drives: got
 heavy.main()
 """
 # processor %, free MB, then busy % and waiting for each drive: every limit just passed (PS90, M0759)
 FINE = [59, 6144, 59, 1.9, 49, 0.9]
+
+
+# Passes only if its argument, a file here or TEMP, says "good" (or names the spill folder) when "read" appears (M0759).
+SHARED_JOB = """import os, pathlib, sys, time
+home, what = pathlib.Path(sys.argv[1]), sys.argv[2]
+def wait(name):
+    end = time.time() + 60
+    while not (home / name).exists() and time.time() < end:
+        time.sleep(0.05)
+def say(text):
+    with open(home / "shared-order", "a") as log:
+        log.write(text + " ")
+say("start")
+wait("read")
+good = "spill" in os.environ["TEMP"] if what == "TEMP" else pathlib.Path(what).read_text() == "good"
+say("read")
+wait("end")
+sys.exit(not good)
+"""
+
+
+def shared_selftest(home: Path, env: dict, me: str, started: list, until) -> None:
+    """A pass made beside another job, or on the spill folder, says nothing about a run on its own (M0759)."""
+    repo, said = home / "shared", home / "shared-order"
+    repo.mkdir()
+
+    def git(*args) -> None:
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=repo, env=env,
+                       check=True, capture_output=True)
+
+    def start(got, *args, floor=0) -> subprocess.Popen:
+        started.append(subprocess.Popen(
+            [sys.executable, "-c", FAKED, str(Path(me).parent), json.dumps(got), *args], cwd=repo,
+            env={**env, "FLOOR": str(floor)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        return started[-1]
+
+    def check(got, what: str, **how) -> subprocess.Popen:
+        return start(got, "check", sys.executable, "-c", SHARED_JOB, str(home), what, **how)
+
+    def count(word: str) -> int:
+        return said.read_text().split().count(word) if said.exists() else 0
+
+    def signs(*names) -> None:
+        for name in ("read", "end"):
+            (home / name).touch() if name in names else (home / name).unlink(missing_ok=True)
+
+    def write(name: str, text: str) -> None:  # another job, in the second slot
+        code = "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2])"
+        assert start(FINE, "run", sys.executable, "-c", code, name, text).wait(30) == 0
+
+    git("init", "-q")
+    (repo / ".gitignore").write_text("local.env\n")
+    for name in ("tracked.txt", "local.env"):
+        (repo / name).write_text("bad")
+    git("add", ".")
+    git("commit", "-qm", "bad")
+    spill = [59, 6144, 90, 1.9, 49, 0.9]  # the first drive is busy
+
+    signs("read", "end")
+    assert check(FINE, "TEMP", floor=1 << 62).wait(30) == 0, "a check on the spill folder did not pass"
+    assert check(FINE, "TEMP").wait(30) == 1, "a pass made alone on the spill folder was reused"
+
+    signs()
+    first = start(FINE, "run", sys.executable, "-c", SHARED_JOB, str(home), "tracked.txt")
+    before = count("start")
+    until(lambda: count("start") > before, "the job beside the check did not start")
+    beside = check(spill, "TEMP")
+    until(lambda: count("start") > before + 1, "the check beside it did not start")
+    signs("read", "end")
+    assert (first.wait(30), beside.wait(30)) == (1, 0)
+    assert check(FINE, "TEMP").wait(30) == 1, "a pass made in the second slot was reused"
+
+    for name in ("tracked.txt", "local.env"):
+        signs()
+        before = count("start"), count("read")
+        judged = check(FINE, name)
+        until(lambda: count("start") > before[0], "the check did not start")
+        write(name, "good")
+        signs("read")
+        until(lambda: count("read") > before[1], "the check did not read")
+        write(name, "bad")
+        signs("read", "end")
+        assert judged.wait(30) == 0
+        assert check(FINE, name).wait(30) == 1, f"a pass was reused though a job beside it changed {name} and put it back"
+
+    (repo / "tracked.txt").write_text("good")
+    git("commit", "-qam", "good")
+    before = count("start")
+    for _ in range(2):
+        assert check(FINE, "tracked.txt").wait(30) == 0
+    assert count("start") == before + 1, "a pass made alone on the normal temp folder was not reused"
 
 
 def rule_selftest() -> None:
@@ -700,6 +821,7 @@ def selftest() -> None:
                 places = [(home / f"temp-{name}").read_text() for name in "ijk"]
                 wanted = [str(home / "local" / "Temp"), str(home / "spill"), str(home / "local" / "Temp")]
                 assert places == wanted, f"wrong TEMP: {places}"
+                shared_selftest(home, env, me, started, until)
         finally:
             for process in started:
                 process.kill()
