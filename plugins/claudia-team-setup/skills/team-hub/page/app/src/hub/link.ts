@@ -140,7 +140,7 @@ async function send(method: 'GET' | 'POST', path: string, data?: object, paired?
     const proved = `team-hub|r|${location.port}|${nonce}|${await sha(got)}`;
     if (!anon && res.headers.get('X-Hub-Body-Proof') !== (paired ? await sign(paired.seal, proved) : await mac(proved))) throw new Error('unproven');
     const body2 = raw && res.status === 200 ? new Blob([got], { type: res.headers.get('Content-Type') ?? '' }) : (JSON.parse(new TextDecoder().decode(got)) as unknown);
-    if (method === 'POST' && res.status === 403 && (body2 as { error?: unknown }).error === 'confirm' && path !== '/api/board/push' && path !== '/api/notices' && !(path === '/api/groups' && (data as { op?: string } | undefined)?.op === 'submit') && !(path === '/api/chat/send' && (data as { row?: string }).row === 'devops'))
+    if (method === 'POST' && res.status === 403 && (body2 as { error?: unknown }).error === 'confirm' && path !== '/api/board/push' && path !== '/api/notices' && path !== '/api/leads' && !(path === '/api/groups' && (data as { op?: string } | undefined)?.op === 'submit') && !(path === '/api/chat/send' && (data as { row?: string }).row === 'devops'))
       dispatchEvent(new Event('pc-hub-confirm'));
     return { status: res.status, body: body2 };
   } catch {

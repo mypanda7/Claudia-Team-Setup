@@ -87,8 +87,8 @@ export function HowToConfirm() {
   return <Unlock open={open} onClose={() => setOpen(false)} wide={matchMedia('(min-width: 768px)').matches} unlocked="Unlocked. Try that again." />;
 }
 
-export function Confirm({ open, onClose, wide, what }: { open: boolean; onClose: () => void; wide: boolean; what: 'push' | 'send to DevOps' | 'submit' }) {
-  return <Unlock open={open} onClose={onClose} wide={wide} unlocked={`Unlocked. Press ${what === 'push' ? 'Push' : what === 'submit' ? 'Submit' : 'Send'} again.`} />;
+export function Confirm({ open, onClose, wide, what }: { open: boolean; onClose: () => void; wide: boolean; what: 'push' | 'send to DevOps' | 'submit' | 'again' }) {
+  return <Unlock open={open} onClose={onClose} wide={wide} unlocked={what === 'again' ? 'Unlocked. Try that again.' : `Unlocked. Press ${what === 'push' ? 'Push' : what === 'submit' ? 'Submit' : 'Send'} again.`} />;
 }
 
 function NewPassword({ change, onClose }: { change: boolean; onClose: () => void }) {

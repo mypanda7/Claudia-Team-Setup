@@ -6,8 +6,11 @@ import { Chip, RetryButton, Sheet, toast } from '../components/ui';
 import { ApiError } from './api';
 import { FlagTag, useWide } from './Board';
 import { showCard } from './CardPanel';
-import { HELD, UnlockForm } from './Confirm';
-import { STAGES, byNext, flagOfLead, matches, originName, postHref, stageName, type Lead, type Stage } from './leads';
+import { Confirm, HELD, UnlockForm } from './Confirm';
+import {
+  BAD_LINK, HOLDERS, ORIGINS, STAGES, TYPES, actsOf, byNext, changed, fieldsOf, flagOfLead, holderName, matches, messaging, originName, postHref, problem,
+  stageName, typeName, type Fields, type Lead, type Stage,
+} from './leads';
 import { downWords, hubPost, hubSigned, isRestarted } from './link';
 import { closePreview } from './Preview';
 import { Scroller } from './Scroller';
@@ -24,12 +27,22 @@ function readTurned(): ReadonlySet<Stage> {
   }
 }
 
+type Op =
+  | { op: 'move'; id: string; to: Stage } | { op: 'note' | 'send'; id: string; text: string } | { op: 'delete'; id: string }
+  | { op: 'add'; lead: Partial<Fields> } | { op: 'edit'; id: string; lead: Partial<Fields> | { vetted: boolean } };
+type Done = { ok: boolean; error?: string; field?: string; id?: string };
+type Form = { id?: string; was: Partial<Fields>; now: Fields };
+
 function useLeads() {
   const [rows, setRows] = useState<Lead[]>();
   const [down, setDown] = useState('');
   const [locked, setLocked] = useState(false);
   const changes = useRef(0);
+  const hold = useRef(false);
+  const [confirming, setConfirming] = useState(false);
+  const unhold = useCallback(() => ((hold.current = false), setConfirming(false)), []);
   const load = useCallback(async () => {
+    if (hold.current) return;
     const before = changes.current;
     try {
       const got = await hubSigned<{ rows: Lead[] }>('/api/leads');
@@ -38,6 +51,7 @@ function useLeads() {
       setDown('');
       setLocked(false);
     } catch (e) {
+      if (hold.current || before !== changes.current) return;
       if (e instanceof ApiError && e.status === 403) (setRows(undefined), setLocked(true));
       else setDown(downWords(OUT_OF_DATE));
     }
@@ -51,7 +65,7 @@ function useLeads() {
     addEventListener('pc-hub-unlocked', unlocked);
     return () => (clearInterval(timer), document.removeEventListener('visibilitychange', seen), removeEventListener('pc-hub-unlocked', unlocked));
   }, [load]);
-  const change = async (op: { op: 'move'; id: string; to: Stage } | { op: 'note'; id: string; text: string } | { op: 'delete'; id: string }) => {
+  const change = async (op: Op, inSheet = false): Promise<Done> => {
     changes.current++;
     let status = 0;
     let body: unknown;
@@ -61,19 +75,26 @@ function useLeads() {
       if (e instanceof ApiError && e.status === 403) status = 403;
     }
     changes.current++;
-    if (status === 200) return (setRows((body as { rows: Lead[] }).rows), true);
-    const held = status === 403 && (body as { error?: unknown } | undefined)?.error === 'confirm';
-    if (held) return (op.op === 'note' && toast(HELD), false);
-    toast(status === 403 ? "This window can't change leads. Open Claudia again with /claudia-team-setup:team-hub."
-      : status === 404 ? 'That lead is gone.'
-      : "Couldn't save that. Try again.");
-    if (status === 404) void load();
-    return false;
+    if (status === 200) return (setRows((body as { rows: Lead[] }).rows), { ok: true });
+    const got = (body ?? {}) as { error?: string; field?: string; id?: string };
+    if (status === 403 && got.error === 'confirm') {
+      hold.current = true;
+      setConfirming(true);
+      if (op.op !== 'move' && op.op !== 'delete') toast(HELD);
+      return { ok: false, error: 'confirm' };
+    }
+    if (status === 404) toast('That lead is gone.');
+    else if (!inSheet) toast(status === 403 ? "This window can't change leads. Open Claudia again with /claudia-team-setup:team-hub." : "Couldn't save that. Try again.");
+    if (status === 404 || status === 409) void load();
+    return { ok: false, error: status === 404 ? 'gone' : got.error, field: got.field, id: got.id };
   };
-  return { rows, down, locked, load, change };
+  return { rows, down, locked, load, change, confirming, unhold };
 }
 
-const typePill = (l: Lead) => <span className="pill">{l.type === 'partner' ? 'Partner' : 'User'}</span>;
+function Pills({ lead }: { lead: Lead }) {
+  const all = [typeName(lead.type), lead.vetted && 'Vetted', lead.holder && `With ${holderName(lead.holder)}`, lead.fit && `Fit ${lead.fit}/5`].filter(Boolean) as string[];
+  return <span className="row wrap-row">{all.map((p) => <span key={p} className="pill">{p}</span>)}</span>;
+}
 const nextStep = (l: Lead) => [l.next, l.nextDate].filter(Boolean).join(' · ');
 
 export function PostLink({ source, children }: { source: string; children?: string }) {
@@ -97,7 +118,9 @@ function salesTiles(rows: Lead[], open: (id: string) => void): Tile[] {
 }
 
 export function Sales() {
-  const { rows, down, locked, load, change } = useLeads();
+  const { rows, down, locked, load, change, confirming, unhold } = useLeads();
+  const [form, setForm] = useState<Form>();
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const wide = useWide();
   const dashboard = useLocation().hash === '#sales-dashboard';
   const [openId, setOpenId] = useState<string>();
@@ -178,6 +201,7 @@ export function Sales() {
           <label htmlFor="sales-q" className="visually-hidden">Search leads</label>
           <input id="sales-q" type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Search leads" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
+        {!isRestarted() && <button type="button" className="btn" onClick={() => setForm({ was: {}, now: fieldsOf() })}>Add lead</button>}
         <a className="icon-btn" href="#sales-dashboard" aria-label="CRM dashboard"><GearIcon /></a>
       </div>
       <div className="pc-board-picker">
@@ -218,7 +242,7 @@ export function Sales() {
                         <button type="button" className="pc-board-open" data-lead={l.id} aria-haspopup="dialog" onClick={() => show(l.id)}>
                           <FlagTag flag={flagOfLead(l)} />
                           <span className="pc-board-piece">{l.name}</span>
-                          <span>{typePill(l)}</span>
+                          <Pills lead={l} />
                           {nextStep(l) && <span className="note pc-board-one">Next: {nextStep(l)}</span>}
                         </button>
                         { }
@@ -233,12 +257,89 @@ export function Sales() {
           );
         })}
       </div>
-      {open && <LeadPanel key={open.id} lead={open} wide={wide} close={close} change={change} />}
+      {open && (
+        <LeadPanel
+          key={open.id} lead={open} wide={wide} close={close} change={change}
+          edit={() => setForm({ id: open.id, was: fieldsOf(open), now: fieldsOf(open) })}
+          draft={drafts[open.id]}
+          setDraft={(text) => setDrafts((d) => (text === undefined ? Object.fromEntries(Object.entries(d).filter(([id]) => id !== open.id)) : { ...d, [open.id]: text }))}
+        />
+      )}
+      {form && (
+        <LeadForm
+          form={form} setForm={setForm} wide={wide} change={change}
+          added={() => setPicked('new')}
+          found={(id) => void load().then(() => id && show(id))}
+        />
+      )}
+      <Confirm open={confirming} onClose={unhold} wide={wide} what="again" />
     </>
   );
 }
 
-function LeadPanel({ lead, wide, close, change }: { lead: Lead; wide: boolean; close: () => void; change: ReturnType<typeof useLeads>['change'] }) {
+const LABELS: Record<keyof Fields, string> = {
+  name: 'Name', type: 'Type', origin: 'Source', source: 'Post link', country: 'Country', why: 'Why', campaign: 'Campaign', next: 'Next step', nextDate: 'Next step date', fit: 'Fit', holder: 'With',
+};
+const CHOICES: Partial<Record<keyof Fields, readonly (readonly [string, string])[]>> = {
+  type: TYPES, origin: ORIGINS, holder: HOLDERS, fit: [['', 'Not set'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5']],
+};
+const MAX: Partial<Record<keyof Fields, number>> = { name: 200, source: 2000, country: 100, why: 1000, campaign: 200, next: 500 };
+
+function LeadForm({ form, setForm, wide, change, added, found }: { form: Form; setForm: (f: Form | undefined) => void; wide: boolean; change: ReturnType<typeof useLeads>['change']; added: () => void; found: (id?: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const close = () => setForm(undefined);
+  const set = (k: keyof Fields, v: string) => (setError(''), setForm({ ...form, now: { ...form.now, [k]: v } }));
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const part = changed(form.was, form.now);
+    const wrong = problem(part);
+    if (wrong) return setError(wrong);
+    if (form.id && !Object.keys(part).length) return close();
+    setBusy(true);
+    setError('');
+    const got = await change(form.id ? { op: 'edit', id: form.id, lead: part } : { op: 'add', lead: part }, true);
+    setBusy(false);
+    if (got.ok) return (form.id || added(), close());
+    if (got.error === 'duplicate') return (close(), toast('That lead is already on the board.'), found(got.id));
+    if (got.error === 'gone') return close();
+    if (got.error !== 'confirm') setError(got.error === 'bad_value' && got.field === 'source' ? BAD_LINK : "That didn't go through. Try again.");
+  };
+  const control = (k: keyof Fields) => {
+    const props = { id: `lead-${k}`, value: form.now[k], maxLength: MAX[k] };
+    const choices = CHOICES[k];
+    if (choices) return <select {...props} onChange={(e) => set(k, e.target.value)}>{choices.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>;
+    if (k === 'why') return <textarea {...props} rows={3} onChange={(e) => set(k, e.target.value)} />;
+    return (
+      <input
+        {...props} type={k === 'nextDate' ? 'date' : k === 'source' ? 'url' : 'text'}
+        {...(k === 'source' ? { inputMode: 'url' as const, autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } : {})}
+        onChange={(e) => set(k, e.target.value)}
+      />
+    );
+  };
+  return (
+    <Sheet open onClose={close} title={form.id ? 'Edit lead' : 'Add lead'} variant={wide ? 'side' : 'bottom'} focusSelf>
+      <form className="stack" noValidate onSubmit={(e) => void save(e)}>
+        {(Object.keys(LABELS) as (keyof Fields)[]).filter((k) => form.id || k !== 'holder').map((k) => (
+          <div className="field" key={k}>
+            <label htmlFor={`lead-${k}`}>{LABELS[k]}</label>
+            {control(k)}
+          </div>
+        ))}
+        {error && <p className="msg err" role="alert">{error}</p>}
+        <button type="submit" className="btn block" disabled={busy} aria-busy={busy}>{form.id ? 'Save' : 'Add lead'}</button>
+      </form>
+    </Sheet>
+  );
+}
+
+type PanelProps = {
+  lead: Lead; wide: boolean; close: () => void; change: ReturnType<typeof useLeads>['change']; edit: () => void;
+    draft?: string; setDraft: (text?: string) => void;
+};
+function LeadPanel({ lead, wide, close, change, edit, draft, setDraft }: PanelProps) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -253,10 +354,10 @@ function LeadPanel({ lead, wide, close, change }: { lead: Lead; wide: boolean; c
     document.body.classList.add('pc-card-open');
     return () => (removeEventListener('keydown', esc), document.body.classList.remove('pc-card-open'));
   }, [wide]);
-  const run = async (op: Parameters<typeof change>[0]) => {
+  const run = async (op: Op) => {
     if (busy) return false;
     setBusy(true);
-    const ok = await change(op);
+    const { ok } = await change(op);
     setBusy(false);
     return ok;
   };
@@ -264,20 +365,55 @@ function LeadPanel({ lead, wide, close, change }: { lead: Lead; wide: boolean; c
     e.preventDefault();
     if (text.trim() && (await run({ op: 'note', id: lead.id, text: text.trim() }))) setText('');
   };
+  const last = lead.last ? new Date(`${lead.last}T00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : 'Not contacted yet';
+  const message = draft ?? lead.msg ?? '';
   const fields: [string, string | undefined][] = [
-    ['Type', lead.type === 'partner' ? 'Partner' : 'User'], ['Stage', stageName(lead.stage)], ['Do not contact', lead.dnc ? 'Yes' : 'No'],
+    ['Type', typeName(lead.type)], ['Stage', stageName(lead.stage)], ['Do not contact', lead.dnc ? 'Yes' : 'No'],
     ['Date added', lead.added], ['Country', lead.country], ['Consent or other basis', lead.basis], ['Contact channel', lead.channel],
-    ['Why a fit', lead.why], ['Campaign', lead.campaign], ['Last contacted', lead.last], ['Next step', lead.next], ['Next step date', lead.nextDate],
+    ['Why a fit', lead.why], ['Campaign', lead.campaign], ['Last contacted', last], ['Next step', lead.next], ['Next step date', lead.nextDate],
   ];
   const body = (
     <div className="pc-board-panel">
       <FlagTag flag={flagOfLead(lead)} />
+      <Pills lead={lead} />
+      <h3>Recommended next step</h3>
+      <p>{lead.dnc ? 'Do not contact' : (lead.rec ?? 'No recommendation yet.')}</p>
+      {messaging(lead) && (
+        <>
+          <div className="field">
+            <label htmlFor="pc-lead-msg">Suggested message</label>
+            <textarea id="pc-lead-msg" rows={4} maxLength={4000} readOnly={draft === undefined || !!lead.okd} value={lead.okd ? lead.msg : message} onChange={(e) => setDraft(e.target.value)} />
+          </div>
+          {lead.okd ? <p className="note">Sent to {holderName(lead.holder) ?? 'Lead Gen'} to send</p>
+            : draft === undefined && !isRestarted() && <button type="button" className="btn ghost" aria-label="Edit message" onClick={() => setDraft(lead.msg)}>Edit</button>}
+        </>
+      )}
+      {!isRestarted() && (
+        <div className="row wrap-row">
+          {actsOf(lead).map((act, i) => {
+            const kind = i ? 'btn ghost' : 'btn';
+            if (act === 'comment') return <button key={act} type="button" className={kind} onClick={() => document.getElementById('pc-lead-note')?.focus()}>Comment</button>;
+            if (act === 'send') {
+              return <button key={act} type="button" className={kind} disabled={busy || !message.trim()} onClick={() => void run({ op: 'send', id: lead.id, text: message.trim() }).then((ok) => ok && setDraft())}>Send</button>;
+            }
+            return <button key={act[0]} type="button" className={kind} disabled={busy} onClick={() => void run({ op: 'move', id: lead.id, to: act[1] })}>{act[0]}</button>;
+          })}
+        </div>
+      )}
       <dl className="pc-lead-fields">
         <dt>Name</dt><dd>{lead.name}</dd>
         <dt>Source</dt><dd>{originName(lead.origin) ?? '—'}</dd>
         <dt>Post link</dt><dd>{lead.source ? <PostLink source={lead.source} /> : '—'}</dd>
         {fields.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value || '—'}</dd></div>)}
       </dl>
+      {!isRestarted() && (
+        <div className="row wrap-row">
+          <button type="button" className="btn ghost" aria-label="Edit lead" onClick={edit}>Edit</button>
+          <button type="button" className="btn ghost" disabled={busy} onClick={() => void run({ op: 'edit', id: lead.id, lead: { vetted: !lead.vetted } })}>
+            {lead.vetted ? 'Remove vetted mark' : 'Mark as vetted'}
+          </button>
+        </div>
+      )}
       {!isRestarted() && (
         <details className="pc-board-move">
           <summary>Move to: {stageName(lead.stage)}</summary>
