@@ -1294,8 +1294,10 @@ def hub_module():
 BOARD_FILE = re.compile(r"\.handoff/[^/]+/tasks\.md$")
 NOT_QUOTED = r"(?<![`'\"\w])"  # a tag a card only quotes is no tag, as the page's hold.ts reads it (PS59)
 # a value that says nobody is no assignment (PS59), nor is the `<session name>` of the line to add (PS76)
-NOBODY = r"(?:none|nobody|no one|unassigned|tbd)\b"
-ASSIGNED = re.compile(r"\b(?-i:Assigned:)(?![ \t]*[-\u2013\u2014]*[ \t]*(?:$|[.;,(<])|\W*" + NOBODY + ")", re.I)
+NOBODY = r"(?:none|nobody|no one|unassigned|tbd)(?![^\W_])"
+# a name starts with a letter or digit, after any marks; a label that is quoted or has another tag right after it names no one (PS76)
+ASSIGNED = re.compile(NOT_QUOTED + r"(?-i:Assigned:)(?![`'\"])(?:_|[^\w.;,(<])*(?!" + NOBODY
+                      + r"|(?:Hold|Needs you|Waiting for|Assigned):)[^\W_]", re.I)
 # a tag ends as the page's hold.ts ends it: a tag it cannot read puts the card on no list (PS59)
 TAG_END = r"(?:\s*\([^)]*\))?(?=\s*(?:[.;|]|Needs you:|Assigned:|Waiting for:|$))"
 OWNER_HOLD = re.compile(NOT_QUOTED + r"Hold:\s*owner" + TAG_END, re.I)
@@ -2171,6 +2173,17 @@ def board_hold_selftest() -> None:
         for value in ("none. waiting on the build", "none yet", "nobody yet", "none (queued, after row 5)", "no one",
                       "unassigned", "TBD", "-", "\u2014. later", "(none)", ""):
             unowned("building", "work. Assigned: " + value)
+        # a label only quoted, left empty in bold or followed by another tag names no one (PS76)
+        for nxt in ("no card may lack `Assigned:`", "rows without `Assigned:` are refused", 'the "Assigned:" part is missing',
+                    "the word `now Assigned:` is missing", "`Assigned: Builder` is the form", "**Assigned:**", "**Assigned:** ",
+                    "**Assigned:** none", "Assigned: _none_", "Assigned: ?", "wait. Assigned: Hold: outside",
+                    "**Assigned:** Hold: session Builder", "Assigned: Waiting for: Builder - a yes"):
+            unowned("building", nxt)
+        assert nobody in stops("Hold: owner", "Assigned: Needs you: a yes")[0]
+        for nxt in ("Assigned: Builder", "**Assigned:** Builder", "**Assigned: Builder**", "Assigned:Builder", "Assigned: `Builder`",
+                    "Assigned: - Builder", "Assigned: Holder", "rows need `Assigned:`. Assigned: Builder",
+                    "Assigned: Hold: outside. Assigned: Builder"):
+            assert said("building", nxt) == ([], []), (nxt, said("building", nxt))
         for stage in ("Hold: session nobody", "Hold: session  none", "Hold: session -", "Hold: outside nothing",
                       "Hold: outside none", "Hold: outside nobody (yet)"):
             unowned(stage)

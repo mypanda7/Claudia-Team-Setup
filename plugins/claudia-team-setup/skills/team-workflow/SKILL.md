@@ -595,7 +595,8 @@ session. The grouped view is a file beside the board (P270).
     <name>`, `Hold: outside`) does not stand in for the name: a held card names the session that watches for the answer. The
     refusal names the row and gives the text to add (PS76).
   - A value that says nobody is no name: one that starts with `none`, `nobody`, `no one`, `unassigned` or `tbd`, or is empty
-    or a bare dash (PS59), or is still the `<session name>` of the text to add (PS76).
+    or a bare dash (PS59), or is still the `<session name>` of the text to add (PS76). An `Assigned:` in quotes or backticks,
+    or with another tag such as `Hold:` right after it, names no one (PS76).
   - A row needs `Hold: owner` in Stage when its Stage or Next says `waiting` or `waits`, then `for` or `on`, then the owner,
     the owner's, or (with `the` or `your` before it) a push or push word, or says `Waiting for: ... Owner`, `owner's call`,
     `your call` or `Needs you:`, or its Next starts with `Owner:`. A wait said right after `not`, `nothing`, `nothing is` or
