@@ -38,7 +38,7 @@ export function Under() {
     const { row, again, drop, restored, discard: waiting, options, preview, show } = mark;
     const shows = show === undefined ? undefined : under.get(show)?.preview;
     const pick = (n: string, label: string) => {
-      if (/\bsay (how|which)\b/i.test(label)) return void document.getElementById('composer')?.focus();
+      if (/\bsay (how|which)\b/i.test(label)) return void (pickAnswer(drop!), document.getElementById('composer')?.focus());
       void answerWith(row, drop!, n);
     };
     return createPortal(

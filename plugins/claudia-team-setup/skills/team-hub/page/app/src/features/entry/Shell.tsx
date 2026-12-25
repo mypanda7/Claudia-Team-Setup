@@ -620,7 +620,7 @@ export function markRequestOpened(id: number) {
 const showDms = () => {
   const opened = reqMe == null ? [] : openedReqs();
   dmsShown = dms.map((d) =>
-    d.id === openDirect && d.unread && d.state !== 'incoming' ? { ...d, unread: false }
+    d.id === openDirect && d.unread && d.state !== 'incoming' && !(d as { asking?: boolean }).asking ? { ...d, unread: false }
     : d.state === 'incoming' && opened.includes(d.id) ? { ...d, unread: false, count: undefined }
     : d,
   );

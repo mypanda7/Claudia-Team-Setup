@@ -26,12 +26,14 @@ export function assign(text: string) {
   pickWho = true;
 }
 
+const needsYou = (r: Contact) => r.session === 'waiting' || !!r.asking;
+
 function Jump({ row }: { row: Contact }) {
   return (
     <Link className="pc-hub-row" to={`/dm/${row.id}`} title={row.other.handle ?? undefined}>
       <Avatar emoji={row.other.avatar} imageUrl={row.other.avatarUrl} status={row.other.status} size={40} />
       <span className="pc-hub-name">{row.other.handle}</span>
-      <span className={row.session === 'waiting' ? 'pill pc-wait-pill' : 'note'}>{WORDS[row.session] ?? 'Unknown'}</span>
+      <span className={needsYou(row) ? 'pill pc-wait-pill' : 'note'}>{needsYou(row) ? WORDS.waiting : WORDS[row.session] ?? 'Unknown'}</span>
     </Link>
   );
 }
@@ -160,8 +162,8 @@ export function Home() {
   const rows = data?.rows ?? [];
   const tasks = data?.tasks ?? [];
   const chosen = rows.some((r) => r.key === who) ? who : '';
-  const waiting = rows.filter((r) => r.session === 'waiting');
-  const busy = rows.filter((r) => r.session === 'busy');
+  const waiting = rows.filter(needsYou);
+  const busy = rows.filter((r) => r.session === 'busy' && !needsYou(r));
   const open = tasks.filter((t) => t.state === 'open');
   const finished = tasks.filter((t) => t.state === 'done');
   const keys = [...new Set([...rows.map((r) => r.key), ...open.map((t) => t.assignee)])];

@@ -234,8 +234,10 @@ export function shownText(m: HubMessage, conv: HubMessage[]) {
 const tried = new Map<string, { row: string; n: string; clientId: string }>();
 const unsentPicks = new Set<string>();
 export const missed = (q: string) => (unsentPicks.has(q) ? tried.get(q) : undefined);
+const dropReply = () => void (typeof dispatchEvent === 'function' && dispatchEvent(new Event('pc-hub-answer')));
 export async function answerWith(row: string, q: string, n: string) {
   if (taken.has(q) || (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-hub-off'))) return;
+  dropReply();
   const last = tried.get(q);
   const clientId = last?.n === n ? last.clientId : crypto.randomUUID();
   tried.set(q, { row, n, clientId });
@@ -346,7 +348,7 @@ export function pickAnswer(q: string) {
     const found = a.all?.find((x) => x.q === q);
     if (found) (a.picked = q), (a.open = a.shown = found), (a.cancelled = undefined);
   }
-  if (typeof dispatchEvent === 'function') dispatchEvent(new Event('pc-hub-answer'));
+  dropReply();
   changed();
 }
 

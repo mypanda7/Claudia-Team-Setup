@@ -49,9 +49,9 @@
 
 .pc-chat:has(> .pc-bg) { isolation: isolate; }
 .pc-bg { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--bg-tint); }
-.pc-bg::before { content: ""; position: absolute; inset: -40px; background: var(--bg-pic) center / cover; filter: blur(28px); }
-.pc-bg::after { content: ""; position: absolute; inset: 0; background: var(--bg-pic) 50% var(--hdr) / auto calc(100lvh - var(--hdr)) no-repeat, color-mix(in srgb, var(--bg-tint) 45%, transparent); }
-@media (min-width: 768px) { .pc-bg::after { background-position: 50% 0, 0 0; background-size: auto 100%, auto; } }
+.pc-bg::before { content: ""; position: absolute; inset: -40px; bottom: calc(-40px - max(0px, var(--full-h, 100dvh) - 100dvh)); background: var(--bg-pic) center / cover; filter: blur(28px); }
+.pc-bg::after { content: ""; position: absolute; inset: 0; background: var(--bg-pic) 50% var(--hdr) / auto calc(max(100lvh, var(--full-h, 0px)) - var(--hdr)) no-repeat, color-mix(in srgb, var(--bg-tint) 45%, transparent); }
+@media (min-width: 768px) { .pc-bg::after { background-position: 50% 0, 0 0; background-size: auto max(100%, calc(100% + var(--full-h, 100dvh) - 100dvh)), auto; } }
 .pc-bg ~ .pc-list .pc-bubble { background: linear-gradient(var(--glass), var(--glass)), color-mix(in srgb, var(--bg) 88%, transparent); }
 .pc-bg ~ .pc-list .pc-bubble.mine { background: linear-gradient(var(--glass-me), var(--glass-me)), color-mix(in srgb, var(--bg) 88%, transparent); }
 .pc-bg ~ .pc-list .pc-bubble.deleted { background: color-mix(in srgb, var(--bg) 85%, transparent); }
