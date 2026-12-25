@@ -232,7 +232,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Every builder commits through the guarded commands below, never plain `git commit` (owner, 2026-12-09, P126);
    `commit-team` uses the previous commit's author. Never write git config.
    Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53). How (PS53, PS54): after the
-   commit the builder runs the check command ("Check, QA, audit", item 1) on a clean copy of that exact commit, with no
+   commit the builder runs the check command ("Check, QA, audit", item 1) on a clean copy of that exact commit (`heavy.py check --commit <id> <command>` makes it, PS53), with no
    hand-made backup copies for red checks (through the project's test queue where it has one), saves the output and
    names the commit id on the record's VERIFY line. A red is not handed to QA (PS53).
    The builder reports the commit id before its long tests (owner, 2026-12-25, PS88): right after the commit it writes
@@ -651,6 +651,8 @@ after QA passed that same commit (PS54). Where an older sentence in this skill o
 disagrees with this list, the list wins (PS54).
 
 1. One check command on a clean copy of the exact commit (typecheck, server tests, app checks, build) before QA (owner, 2026-12-24, PS54).
+   `heavy.py check --commit <id> <command>` makes that copy, runs the check in it and removes it (PS53). The copy has no
+   `node_modules` or ignored files such as `.env`; a project with its own clean check keeps using it (PS53).
    The project names it in its CLAUDE.md; with none, the builder runs compile and the full suite, and a rule-text
    repo with no suite runs its selftests (PS54), a heavy one only where the script it tests changed ("Safe parallel work", PS83). The builder runs it and saves the output where QA, the audit and
    DevOps read it (PS54).
