@@ -2,7 +2,7 @@
 """Team Hub: a small local web page that lists a team's sessions with their status.
 
 Python 3.9+, standard library only, plus the secret shapes of the plugin's own team-workflow/scripts/gateway.py (P202)
-(loaded by `ask`, `note` and `reply` only). One hub per project, bound to 127.0.0.1 and guarded by a random key (P202).
+(loaded by the commands that send a session's text only). One hub per project, bound to 127.0.0.1 and guarded by a random key (P202).
 The rows come from <project>/.handoff/team-sessions.json; the status comes from `claude agents --json`.
 The hub writes only attached files (below), its own state file (port and key) in its state folder (default
 ~/.claude/team-hub) and, in its database there (row 617), its own task list and the remembered browsers (secret, made, last
@@ -50,7 +50,7 @@ picture or video of a conversation's message is returned, and only to a paired w
 sha(project) is of the folder's real path (junctions, links and substituted drives resolved, then lower-cased on Windows), so every spelling
 of one folder names the same state file, start lock, port and proof (P267). A client command whose canonical state file is missing uses
 the one other state file whose `project` is the same folder, else none (P267). A client's check of the hub has 2 s, then is asked again once after a
-second with 5 s (P267). When ask, note, preview or withdraw find no hub, the line they print is followed by a line saying which of
+second with 5 s (P267). When ask, note, preview, violation or withdraw find no hub, the line they print is followed by a line saying which of
 three it is: no state file, a hub that does not answer, or one that refuses the proof (P267). The hub writes one `bound refused: <reason>` line
 to its own <state-dir>-bound.log (the last 200 lines), at most one a minute per reason, when it turns a session away; the reason and counts only, never an id or a path (P267).
 
@@ -80,6 +80,10 @@ Subcommands:
                                            with each email and each secret shape the check knows shown as [hidden] (P202)
                                            (when that check takes more than CHECK_MAX seconds, a short fixed note (P206)
                                            goes in the answer's place, with nothing of the answer in it) (P206)
+                                           Run by hand (no hook_event_name on stdin) with nothing posted: one line and exit 1 (PS65)
+  violation [--project P] [--state-dir D]  run by a session: post the rule notice on stdin (1 to 600 characters) in its own chat;
+                                           no question, no reply to the owner, no session woken (exit 0 posted, 4 it holds an
+                                           email or a secret shape the check knows, 1 not posted or not proven) (PS65)
   note <n> [--project P] [--state-dir D]   add one line (stdin) to card n's updates
   ask [--card <n|none>] [--project P] [--state-dir D]
                                            run by a session: queue the question on stdin for the owner, about card n
@@ -259,7 +263,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
-         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices")
+         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices", "/api/chat/violation")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -337,7 +341,7 @@ def push_enabled(project, fresh=False):
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
 SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/chat/withdraw", "/api/board/note",
                   "/api/window/claim", "/api/chat/preview", "/api/chat/report", "/api/chat/picture", "/api/chat/leads",
-                  "/api/chat/groups")
+                  "/api/chat/groups", "/api/chat/violation")
 # (row 624) what a browser no link has confirmed may POST; every GET the page reads is open to it too (but /api/chat/others)
 OPEN_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows")
 OPEN_POSTS = ("/api/session/start", "/api/chat/send", "/api/chat/file", "/api/chat/read", "/api/chat/react", "/api/chat/media", "/api/chat/history")
@@ -1181,6 +1185,7 @@ START_TAIL = ("End of the role files. A Claudia Start button started you, and th
               "command and change nothing; wait for a chat message.")
 START_PER_HOUR, START_RUNNING, START_PENDING = 6, 3, 120
 REPORT_PER_HOUR = 6  # (row 631)
+VIOLATION_MAXT, VIOLATION_PER_MIN = 600, 10  # (PS65) a rule notice; its own count, so it never uses up the questions'
 PRINTED_ID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?\b")
 
 
@@ -3843,6 +3848,7 @@ class ChatStore:
         # (row 625) memory only: sessions Claudia started (sid -> when), and question id -> the session that asked it
         self.claudia, self.asked_by = {}, {}
         self.reported = collections.deque()  # (row 631) times of DevOps' reports of the last hour
+        self.noticed = collections.deque()  # (PS65) times of the rule notices of the last minute
         self.uhour = collections.deque()  # (row 624) unconfirmed sends and reactions, the last hour
         self.usent, self.uadded = collections.deque(), collections.deque()  # unconfirmed sends and uploads, the last minute
         self.ursent, self.urhour = collections.deque(), collections.deque()  # (row 624 F2) unconfirmed room sends, their own count
@@ -5119,6 +5125,24 @@ class ChatStore:
             self._say("devops", t)
             return 200, {}
 
+    def violation(self, row, text):
+        """(PS65) A rule notice in the row's own chat: (code, body). It touches nothing but the chat; `closing` is the mark an older
+        hub reads too, and says the line is no reply to the owner."""
+        t = reply_text(text)
+        with self.lock:
+            if self.closed:
+                return 503, {"error": "closing"}
+            if not 1 <= len(t) <= VIOLATION_MAXT:
+                return 422, {"error": "bad_text"}
+            now = self.clock()
+            while self.noticed and now - self.noticed[0] >= 60:
+                self.noticed.popleft()
+            if len(self.noticed) >= VIOLATION_PER_MIN:
+                return 429, {"error": "too_many"}
+            self.noticed.append(now)
+            self._say(row, t, closing=True)
+            return 200, {}
+
     def awaited(self, row, sid):
         with self.lock:
             self._expire()
@@ -5945,13 +5969,17 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
     return WAIT_ENDED if why is None else (1, "Last failure: %s\n%s" % (why, WAIT_ENDED[1]))
 
 
+# (PS65) `reply` run by hand with nothing sent. Exit 1, never 2: from a Stop hook 2 would hold the session
+REPLY_NONE = (1, "Nothing was posted: reply sends only the answer this session owes to an owner message. For a rule notice use hub.py violation.\n")
+
+
 def reply_hook(data, host, project, state_dir):
-    """Send the turn's last message, but only after the proven hub said this session owes an answer."""
+    """Send the turn's last message, but only after the proven hub said this session owes an answer. True when it was posted."""
     host = hook_host(data.get("session_id"), host, project, state_dir)
     sid, text = hook_session(data, host, project), data.get("last_assistant_message")
     st = sid and isinstance(text, str) and _read_state(client_state(state_dir, project))
     if not st or secret_shapes() is None:  # no shapes: nothing is sent (P202)
-        return
+        return False
 
     def call(op):
         body, n = json.dumps(op).encode("ascii"), secrets.token_hex(16)
@@ -5961,9 +5989,10 @@ def reply_hook(data, host, project, state_dir):
         return got[1] if got and got[0] == 200 else {}
 
     op = {"sid": sid, "host": host}
-    if call(op).get("awaited"):
-        shown = reply_text(text, lambda t: hide_secrets(t, project))
-        call(dict(op, text=REPLY_NOTE if shown is None else shown))  # a check not done in time: the fixed note, nothing of the answer (P206)
+    if not call(op).get("awaited"):
+        return False
+    shown = reply_text(text, lambda t: hide_secrets(t, project))
+    return bool(call(dict(op, text=REPLY_NOTE if shown is None else shown)))  # a check not done in time: the fixed note, nothing of the answer (P206)
 
 
 def ask_hub(text, sid, host, project, state_dir, card="none"):
@@ -6134,7 +6163,7 @@ def delivery_check(state_dir, project, now=None):
     One line per row with an owner message: `<row> <state> age=<n>m id=<message id>`, of its oldest held message, else its newest one;
     then `WAKE <row>` or `ASK <row>` for each row due (the caller decides and sends). A reaction owes no reply, and an unconfirmed
     message is not known to be the owner's: both are left out, and so is the line of a question answered in Claude, which is no
-    reply (PS62). Exit 0 nothing due, 1 something due, 3 `db unreadable: <ExceptionType>`
+    reply (PS62), and a rule notice's (PS65). Exit 0 nothing due, 1 something due, 3 `db unreadable: <ExceptionType>`
     (then the lines the old JSON files still give)."""
     lines, due, bad, now = [], [], False, time.time() if now is None else now
     try:
@@ -6231,6 +6260,37 @@ def report_hub(text, sid, host, project, state_dir):
     why = {403: "only the DevOps session can report", 422: "the report is empty",
            429: "too many reports, try again later"}.get(code, "no proven answer from Team Hub")
     return 1, "NOT posted: %s" % why
+
+
+def violation_hub(text, sid, host, project, state_dir):
+    """(PS65) (exit code, the one line printed). As ask_hub; the text is cleaned first, so no hidden character splits a secret."""
+    shown = reply_text(text)
+    clean = hide_secrets(shown, project)
+    if clean is None:
+        return 1, "NOT posted: the notice could not be checked"
+    if clean != shown:  # never echo the match
+        return 4, "NOT posted: remove the secret or personal data"
+    if not 1 <= len(shown) <= VIOLATION_MAXT:
+        return 1, "NOT posted: the notice must be 1 to %d characters" % VIOLATION_MAXT
+    st, why = client_hub(state_dir, project)
+    if not st:
+        return 1, "NOT posted: Team Hub is not running\n" + HUB_WHY[why]
+    body, n = json.dumps({"sid": sid, "host": host, "text": shown}).encode("ascii"), secrets.token_hex(16)
+    got = session_call(st, "POST", "/api/chat/violation", {
+        "Content-Type": "application/json", "X-Hub-Proof": proof(
+            st["key"], "b", st["port"], "POST|/api/chat/violation|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+    code, d = got or (0, {})
+    if code == 200:
+        return 0, "notice posted in your own Claudia chat"
+    why = {"forbidden": "Team Hub does not know this session", "too_many": "too many notices, try again in a minute",
+           "no_chat_page": "Team Hub has no chat page here"}.get(d.get("error"))
+    if why:
+        return 1, "NOT posted: %s" % why
+    return 1, VIOLATION_UNPROVEN
+
+
+# the hub may have posted it and its answer been lost: a blind second try would post it twice (PS65)
+VIOLATION_UNPROVEN = "NOT proven posted: no proven answer from Team Hub; look in the chat before you try again"
 
 
 def note_hub(n, text, sid, host, project, state_dir):
@@ -7179,7 +7239,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.js(200, {"key": key} if key else {})
 
     def session(self, hub, path, nonce, given):
-        """/api/chat/wait, /api/chat/reply, /api/chat/ask, /api/chat/withdraw, /api/board/note, /api/window/claim and /api/chat/preview.
+        """The SESSION_ROUTES: /api/chat/wait, /api/chat/reply, /api/chat/ask and the others.
         Sessions only: a request with browser headers is refused before its body is read (P250)."""
         port, raw = self.server.server_address[1], b""
         if self.from_browser() or not HEX32.fullmatch(nonce):
@@ -7193,7 +7253,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             want = (proof(hub.key, "y", port, signed) if path == "/api/chat/reply"
                     else proof(hub.key, {"/api/chat/ask": "a", "/api/chat/withdraw": "x", "/api/board/note": "n", "/api/window/claim": "i",
                                 "/api/chat/preview": "v", "/api/chat/report": "r", "/api/chat/picture": "f",
-                                "/api/chat/leads": "l", "/api/chat/groups": "g"}[path],
+                                "/api/chat/leads": "l", "/api/chat/groups": "g", "/api/chat/violation": "b"}[path],
                                port, "POST|%s|%s" % (path, signed)))
         else:
             sid, host, waiter = (self.headers.get("X-Hub-" + x) or "" for x in ("Session", "Host", "Waiter"))
@@ -7214,7 +7274,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                       "/api/chat/report": ({"sid", "host", "text"},),
                       "/api/chat/picture": ({"sid", "host", "picture"},),
                       "/api/chat/leads": ({"sid", "host", "text"},),
-                      "/api/chat/groups": ({"sid", "host", "text"},)}[path]
+                      "/api/chat/groups": ({"sid", "host", "text"},),
+                      "/api/chat/violation": ({"sid", "host", "text"},)}[path]
             if not (isinstance(op, dict) and set(op) in shapes and all(isinstance(x, str) for x in op.values())):
                 return self.err(400, "bad_request")
             if path == "/api/window/claim":  # one proven boolean, no times; no session id: the caller opens it here
@@ -7261,6 +7322,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if op["host"] == STARTED or found[0] != "devops":
                     return self.err(403, "forbidden")
                 return self.js(*hub.chat.report(op["text"]))
+            if path == "/api/chat/violation":  # (PS65) any bound row, into its own chat only
+                if hub.ui_file("hub.html") is None:  # as `ask`: nobody could read it
+                    return self.err(503, "no_chat_page")
+                return self.js(*hub.chat.violation(found[0], op["text"]))
             if path == "/api/chat/withdraw":  # only the bound row's own question, never another's (P258)
                 return self.js(*hub.chat.withdraw(found[0], op["sid"], op.get("answered"), op.get("text", "")))
             if path == "/api/chat/ask":
@@ -10468,6 +10533,20 @@ def delivery_check_selftest(tmp):
         cs._hsave(True)
     cs.close()
     assert run(sd, pj, later) == want, ("the mark was lost when the history was written again", run(sd, pj, later))
+    # (PS65) nor is a rule notice, before and after a restart
+    sd, _, start, _, _ = hdb_env(os.path.realpath(tmp), "violation")
+    pj = os.path.join(os.path.dirname(sd), "proj")
+    cs = start()
+    w = cs.pair(cs.new_code("n")[1]["code"])[1]["pair"]
+    got = cs.send("developer", mark, WDB_ROWS, w)[1]["msg"]
+    assert cs.listen("developer", "s", "a" * 32, set()) and cs.claim("developer", "a" * 32, True)[1]
+    assert cs.violation("developer", "a rule was missed") == (200, {})
+    later = saved_epoch(got["at"]) + 1205
+    want = (1, ["developer TAKEN-NO-REPLY age=20m id=" + got["id"], "ASK developer"])
+    assert run(sd, pj, later) == want, ("a rule notice was read as a reply", run(sd, pj, later))
+    cs.close()
+    start().close()
+    assert run(sd, pj, later) == want, ("the notice's mark was lost at the restart", run(sd, pj, later))
     assert parse_history(hist_doc({"qa": [hdb_entry(1, closing=True)]})) is not None
     assert parse_history(hist_doc({"qa": [hdb_entry(1, closing=True, **{"from": "me"})]})) is None, "the owner's entry took the mark"
 
@@ -11641,6 +11720,8 @@ def run_selftest():
             row624_selftest(hub, port, req, proj, tmp)
             row625_selftest(hub, port, req, proj, tmp)
             row631_selftest(hub, port, req, proj, tmp)
+            violation_selftest(hub, port, req, proj, tmp)
+            reply_hand_selftest(hub, port, req, proj, tmp)
             waiting_selftest(hub, port, req, proj, tmp)
             notice_selftest(hub, port, req, proj, tmp)
             history_selftest(hub, port, req, proj, tmp)
@@ -15341,6 +15422,107 @@ def row631_selftest(hub, port, req, proj, tmp):
             f.write(before_reg)
 
 
+def ps65_env(hub, port, proj, tmp, name):
+    """(PS65) A fresh chat with two listed sessions, a chat page, and the commands run against the test hub: (lead id, dev id, run)."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    sd, now = os.path.join(tmp, name), [97000.0]
+    os.makedirs(os.path.join(sd, "ui"))
+    with open(os.path.join(sd, "ui", "hub.html"), "wb") as f:
+        f.write(b"<html>built</html>")
+    write_state(state_file(sd, proj), {"project": norm(proj), "port": port, "key": hub.key})
+    agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-lead", "s-dev")]
+    hub.chat, hub.fetch, hub.hold, hub.tick, hub.ui = ChatStore(lambda: now[0]), lambda: agents, 0.05, 0.01, os.path.join(sd, "ui")
+
+    def run(cmd, text, sid="s-lead", host=uid(2), state=sd):
+        env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=host, CLAUDE_CODE_SESSION_ID=sid, PYTHONIOENCODING="cp1252")
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), cmd, "--project", proj, "--state-dir", state], env=env,
+                           timeout=30, input=text.encode("utf-8"), capture_output=True)
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8").replace("\r\n", "\n")
+    return uid(2), uid(4), run
+
+
+def hand_over(chat, row, sid, text):
+    """The owner's message, taken by the session: an answer is owed."""
+    chat.send(row, text, {row})
+    assert chat.listen(row, sid, "a" * 32, set()) and chat.claim(row, "a" * 32, True)[1]["text"] == text
+
+
+def violation_selftest(hub, port, req, proj, tmp):
+    """(PS65) `hub.py violation`: one notice in the caller's own chat, and nothing else moves."""
+    held = hub.ui
+    lead, dev, run = ps65_env(hub, port, proj, tmp, "violation")
+    chat = hub.chat
+    said = lambda row="tech-lead": [m["text"] for m in chat.convs.get(row, []) if m["from"] == "them"]
+    try:
+        assert run("violation", "Café missed a rule.\nFix: do it.") == (0, "notice posted in your own Claudia chat\n")
+        assert said() == ["Café missed a rule.\nFix: do it."] and list(chat.convs) == ["tech-lead"], ("not once, in its own chat", chat.convs)
+        assert run("violation", "from dev", "s-dev", dev)[0] == 0 and said("developer") == ["from dev"] and len(said()) == 1
+
+        # refused: a secret (never echoed), hidden characters inside one too; an unknown session or row; the wrong length
+        count, key = len(said()), "Hb7_" + secrets.token_hex(3) + "kQ2x" * 10
+        for bad in (key, key[:9] + "\u202e" + key[9:], secrets.token_hex(6) + "@" + "example.com"):
+            code, out = run("violation", "see " + bad)
+            assert code == 4 and out == "NOT posted: remove the secret or personal data\n", ("a secret", code, out)
+        for who in (dict(sid="s-gone"), dict(host="local_%08x-0000-0000-0000-%012x" % (99, 99)), dict(host="")):
+            assert run("violation", "x", **who) == (1, "NOT posted: Team Hub does not know this session\n"), who
+        for bad in ("", " \n\x01", "a" * 601):
+            assert run("violation", bad) == (1, "NOT posted: the notice must be 1 to 600 characters\n"), len(bad)
+            assert chat.violation("tech-lead", bad) == (422, {"error": "bad_text"}), "the hub took it"
+        nowhere = os.path.join(tmp, "violation-none")
+        code, out = run("violation", "x", state=nowhere)
+        assert code == 1 and out.startswith("NOT posted: Team Hub is not running\n") and not os.path.exists(nowhere), out
+        page, hub.ui = hub.ui, None
+        assert run("violation", "x") == (1, "NOT posted: Team Hub has no chat page here\n"), "posted where nobody can read it"
+        hub.ui = page
+        assert len(said()) == count, "a refused notice was posted"
+        was = hide_secrets
+        try:
+            globals()["hide_secrets"] = lambda *a, **k: None
+            assert violation_hub("x", "s-lead", lead, proj, tmp) == (1, "NOT posted: the notice could not be checked")
+        finally:
+            globals()["hide_secrets"] = was
+
+        # an owed answer and an open question stay as they are, nobody is woken, and the owed answer still posts after it
+        hand_over(chat, "tech-lead", "s-lead", "how far?")
+        q = chat.ask("tech-lead", "Which way?")[1]["q"]
+        kept = lambda: repr((chat.awaiting, chat.questions, chat.notices, chat.told, chat.waiters, chat.pushed, chat.owner_at, chat._waiting()))
+        before = kept()
+        assert run("violation", "b" * 600)[0] == 0 and said()[-1] == "b" * 600
+        assert kept() == before and [x["q"] for x in chat.questions] == [q], "a notice moved something but the chat"
+        assert chat.convs["tech-lead"][-1]["closing"] is True, "nothing marks the notice as no answer"
+        assert chat.reply("tech-lead", "s-lead", "halfway") and said()[-1] == "halfway", "the notice used up the owed answer"
+
+        # its own limit, so a burst of notices never uses up the questions' one
+        got = [chat.violation("tech-lead", "n")[0] for _ in range(VIOLATION_PER_MIN + 1)]
+        assert got.count(200) < len(got) and got[-1] == 429 and chat.ask("developer", "Still?")[0] == 200, got
+        assert run("violation", "x") == (1, "NOT posted: too many notices, try again in a minute\n")
+    finally:
+        hub.ui = held
+
+
+def reply_hand_selftest(hub, port, req, proj, tmp):
+    """(PS65) `reply` with nothing owed: one line and exit 1 by hand, silent with exit 0 as the Stop hook; an owed answer posts in both."""
+    held = hub.ui
+    lead, dev, run = ps65_env(hub, port, proj, tmp, "reply-hand")
+    chat = hub.chat
+    turn = {"session_id": "s-lead", "cwd": proj, "last_assistant_message": "the answer"}
+    hand, hook = json.dumps(turn), json.dumps(dict(turn, hook_event_name="Stop"))
+    said = lambda: [m["text"] for m in chat.convs.get("tech-lead", []) if m["from"] == "them"]
+    try:
+        none = os.path.join(tmp, "reply-none")  # no hub there
+        for kw in ({}, dict(state=none), dict(host="")):
+            assert run("reply", hook, **kw) == (0, ""), ("the Stop hook spoke", kw)
+        for text, kw in ((hand, {}), ("plain words", {}), ("", {}), ("[1]", {}), (hand, dict(state=none)), (hand, dict(host=""))):
+            code, out = run("reply", text, **kw)
+            assert code == 1 and out.startswith("Nothing was posted: ") and out.count("\n") == 1, ("by hand, nothing owed", text, kw, code, out)
+        assert said() == [], said()
+        for n, text in enumerate((hand, hook), 1):
+            hand_over(chat, "tech-lead", "s-lead", "question %d" % n)
+            assert run("reply", text) == (0, "") and said() == ["the answer"] * n, ("an owed answer", text)
+    finally:
+        hub.ui = held
+
+
 def sales_selftest(tmp):
     """(row 648) The Sales Team room, right after Tech Team, and the sales rows under their manager."""
     five = ["lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager"]
@@ -17849,7 +18031,8 @@ def browser_selftest(hub, port, req, tmp):
     hub.project, hub.chat, hub.notes = pj, ChatStore(), collections.deque()
     hub.fetch, hub.hold, hub.tick = (lambda: [{"kind": "interactive", "cwd": pj, "sessionId": "s-lead", "status": "idle"}]), 0.05, 0.01
     ident = {"sid": "s-lead", "host": lead}
-    labels = {"/api/chat/ask": "a", "/api/chat/withdraw": "x", "/api/board/note": "n", "/api/window/claim": "i", "/api/chat/preview": "v"}
+    labels = {"/api/chat/ask": "a", "/api/chat/withdraw": "x", "/api/board/note": "n", "/api/window/claim": "i", "/api/chat/preview": "v",
+              "/api/chat/violation": "b"}
     # route -> (what the session sends, the answer it gets) (P250)
     routes = {"/api/chat/wait": (None, (200, {"run": hub.run, "message": None})),
               "/api/chat/reply": (dict(ident, text="unasked"), (409, {"error": "not_awaited"})),
@@ -17857,7 +18040,8 @@ def browser_selftest(hub, port, req, tmp):
               "/api/chat/withdraw": (ident, None),
               "/api/board/note": (dict(ident, n="1", text="built"), (200, {})),
               "/api/window/claim": ({}, (200, {"open": True})),
-              "/api/chat/preview": (dict(ident, name="Demo", url="http://localhost:5173/a"), None)}
+              "/api/chat/preview": (dict(ident, name="Demo", url="http://localhost:5173/a"), None),
+              "/api/chat/violation": (dict(ident, text="a rule was missed"), (200, {}))}
 
     def call(path, op, extra=None):
         n = secrets.token_hex(16)
@@ -19489,6 +19673,9 @@ def main():
     p.add_argument("text")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p = sub.add_parser("violation")  # (PS65) a rule notice on stdin, into the caller's own chat
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p = sub.add_parser("note")
     p.add_argument("n")
     p.add_argument("--project")
@@ -19543,7 +19730,7 @@ def main():
         if lines or a.cmd == "open-questions":
             print("\n".join(lines))
         sys.exit(code)
-    if a.cmd in ("ask", "note", "preview", "withdraw", "report", "picture", "lead", "group"):
+    if a.cmd in ("ask", "note", "preview", "withdraw", "report", "violation", "picture", "lead", "group"):
         try:
             project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
             while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
@@ -19554,6 +19741,8 @@ def main():
                 code, said = preview_hub(a.name, a.url, sid, host, project, a.state_dir)
             elif a.cmd == "report":
                 code, said = report_hub(a.text, sid, host, project, a.state_dir)
+            elif a.cmd == "violation":
+                code, said = violation_hub(sys.stdin.buffer.read().decode("utf-8-sig"), sid, host, project, a.state_dir)
             elif a.cmd == "withdraw":
                 line = "" if a.answered is None else sys.stdin.buffer.read().decode("utf-8-sig")  # plain: stdin not read (P258)
                 code, said = withdraw_hub(sid, host, project, a.state_dir, a.answered, line)
@@ -19577,6 +19766,7 @@ def main():
                              else "NOT published: the preview could not be sent" if a.cmd == "preview"
                              else "NOT proven withdrawn: the call failed; check Claudia, the question may be closed" if a.cmd == "withdraw"
                              else "NOT posted: the report could not be sent" if a.cmd == "report"
+                             else VIOLATION_UNPROVEN if a.cmd == "violation"
                              else "NOT saved: the picture could not be sent" if a.cmd == "picture"
                              else "NOT done: the leads could not be reached" if a.cmd == "lead"
                              else "NOT done: the groups could not be reached" if a.cmd == "group"
@@ -19584,20 +19774,22 @@ def main():
         print(said)
         sys.exit(code)
     if a.cmd in ("wait", "reply"):
-        code, said = WAIT_ENDED if a.cmd == "wait" and not a.no_retry else (0, "")
+        code, said = REPLY_NONE if a.cmd == "reply" else WAIT_ENDED if not a.no_retry else (0, "")
         host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or ""
         try:  # a failure never exits 2, so nothing wakes the session; only wait says it ended (P202)
             data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+            if a.cmd == "reply" and data.get("hook_event_name"):  # the Stop hook runs every turn: nothing owed is normal (PS65)
+                code, said = 0, ""
             project = a.project or os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd")
             project = os.path.abspath(project) if project else None
             if a.cmd == "wait":
                 code, said = wait_hook(data, host, project, a.state_dir, retry=not a.no_retry)
-            else:
-                reply_hook(data, host, project, a.state_dir)
+            elif reply_hook(data, host, project, a.state_dir):
+                code, said = 0, ""
         except Exception:
             try:  # unreadable input names no project: the flag or the environment says if this is a team session (P202)
                 there = a.project or os.environ.get("CLAUDE_PROJECT_DIR")
-                if not team_host(host, there and os.path.abspath(there)):
+                if a.cmd == "wait" and not team_host(host, there and os.path.abspath(there)):
                     code, said = 0, ""
             except Exception:
                 pass

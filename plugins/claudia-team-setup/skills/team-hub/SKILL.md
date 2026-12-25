@@ -104,6 +104,18 @@ page speaking to the hub; a stopped hub or a sleeping PC counts as idle too (row
 The password is kept in `<state-dir>/<first 16 hex>-password.json`: a salted PBKDF2 hash, 0600, never the password itself (row
 650).
 
+`hub.py violation` posts a rule notice in the calling session's own Claudia chat (PS65): the text on stdin, 1 to 600
+characters, in plain words: who, which rule, what happened, the fix. It is a notice, never a question: it opens and closes no
+question, wakes no session, and counts as no answer to an owner message, which still waits for its reply. Every
+session bound to a row may run it, as for `ask`; a sub-agent returns the text to its session, which posts it. Exit 0:
+posted. Exit 4: nothing was posted, the text holds an email address or a secret shape the check knows; take it out and run it
+again. Exit 1: not posted (the hub is not running or has no chat page, the hub does not know the session, the length, or more than 10
+notices in a minute from all sessions together); a line starting `NOT proven posted` means it may be in the chat, so look before trying
+again. The hub does not look for repeats: each run posts once more, so check that the violation was not raised before.
+
+`hub.py reply` is no way to post something by yourself: it sends only the answer to an owner message the session was handed. Run by
+hand with nothing posted it prints one line saying so and exits 1; as the Stop hook it stays silent with exit 0 (PS65).
+
 A session sets or changes the picture of the row Claudia binds it to with `hub.py picture`, one emoji or an SVG (square
 viewBox, 50 KB at most, no script or outside reference) on stdin, and `hub.py picture --none` removes it (row 647). The row
 is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_ID to another row's id is bound as that row
@@ -113,7 +125,7 @@ is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_I
 
 `hub.py queue` (row 617) also only reads, and prints one JSON line of ids and row names, never a text: `questions` (the ids of the open questions), `answers` (the question ids of answers held and not yet taken) and `rows` (the rows holding a message in the database or a notice; a Push button press is named through its notice alone, because a press is never saved and a restart drops it). A question id in neither list is gone, taken or set aside (P271). The exported waiting file holds the notices alone, so no rule reads questions or messages from it. It exits 2 when the queue exists and cannot be read.
 
-`hub.py delivery-check` (row 724) only reads: it prints one line per row holding an owner message, held or taken (answered or not), `<row-key> <HELD|TAKEN-ANSWERED|TAKEN-NO-REPLY|EXPIRED|UNDELIVERED> age=<n>m id=<message id>` (EXPIRED and UNDELIVERED are in the report, but today's hub does not save them, so they do not appear in practice; row 724), never the message text, and leaving out messages marked unconfirmed (row 724) and, as no reply, the line `hub.py withdraw --answered <question id>` posts when a question was answered in Claude (PS62); then `WAKE <row-key>` for each row holding a HELD message older than 3 minutes, and `ASK <row-key>` for a taken message with no reply after 15 minutes (never for a reaction or a wake notice). It exits 0 when nothing is due, 1 when something is due, and 3 with `db unreadable: <ExceptionType>` (it reads the legacy files when there is no database yet). After that line (exit 3) the lines below it, if any, come from the old files and can still hold WAKE or ASK, so a caller reads the lines and not only the exit code (row 724); exit 3 also comes when there is no state folder or no store at all (row 724). No WAKE does not prove nothing is held: a room message still held for a member, and a held Push press, give no WAKE (row 724). It sends and writes nothing, so a caller decides.
+`hub.py delivery-check` (row 724) only reads: it prints one line per row holding an owner message, held or taken (answered or not), `<row-key> <HELD|TAKEN-ANSWERED|TAKEN-NO-REPLY|EXPIRED|UNDELIVERED> age=<n>m id=<message id>` (EXPIRED and UNDELIVERED are in the report, but today's hub does not save them, so they do not appear in practice; row 724), never the message text, and leaving out messages marked unconfirmed (row 724) and, as no reply, the line `hub.py withdraw --answered <question id>` posts when a question was answered in Claude (PS62) and a `hub.py violation` notice (PS65); then `WAKE <row-key>` for each row holding a HELD message older than 3 minutes, and `ASK <row-key>` for a taken message with no reply after 15 minutes (never for a reaction or a wake notice). It exits 0 when nothing is due, 1 when something is due, and 3 with `db unreadable: <ExceptionType>` (it reads the legacy files when there is no database yet). After that line (exit 3) the lines below it, if any, come from the old files and can still hold WAKE or ASK, so a caller reads the lines and not only the exit code (row 724); exit 3 also comes when there is no state folder or no store at all (row 724). No WAKE does not prove nothing is held: a room message still held for a member, and a held Push press, give no WAKE (row 724). It sends and writes nothing, so a caller decides.
 
 ## Following the project
 
