@@ -10228,6 +10228,8 @@ def push_press(hub, op, me, now=None):
             late = push_late(hub, rel, rows, rev, now)  # (plan step 6) the cheap checks again, now that nothing else can start a push
             if late:
                 return end(*late)
+            if not cs.confirmed(me):  # (row 784) a browser removed while this press waited starts nothing
+                return end(403, {"error": "confirm"}, "locked")
             if not unlock_valid(key, now):  # again under the lock: a PIN change since the first look cleared it
                 return end(403, {"error": "pin"}, "locked")
             run = {"v": 1, "id": secrets.token_hex(4), "at": utc(), "cards": cards,
@@ -10856,6 +10858,16 @@ def push_route_selftest():
             newrel()
             unlocked()
             assert press(view=tok)[0] == 409, "a view token worked twice"
+            # (row 784) a browser removed while its press waits starts no push, though its one PIN was right
+            newrel()
+            UNLOCK["marks"].clear()
+            tok, pair, n_runs = view_token_issue(state["rel"]["_digest"], now[0] + 4), dict(cs.pairs["pd"]), len(runs)
+            setattr(cs, "check_" + "password", lambda text: cs.pairs.pop("pd") and fake_check(text))  # removed while the PIN is checked
+            got = press(pin=PIN_TEXT, view=tok)
+            setattr(cs, "check_" + "password", fake_check)
+            cs.pairs["pd"] = pair
+            assert got == (403, {"error": "confirm"}), "a removed browser's waiting press answered %s" % (got,)
+            assert len(runs) == n_runs and not push_digest_used(db, state["rel"]["_digest"]), "a removed browser's press spent the release"
             rows[0]["col"] = "doing"
             unlocked()
             assert press() == (409, {"error": "changed"}), "a card not ready"
