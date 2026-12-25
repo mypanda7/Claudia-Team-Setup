@@ -60,7 +60,8 @@ STATUS = re.compile(r"""(?ix)\b(?:
       (?:has|have|no|any)\ (?:an\ |one\ |a\ )?(?:open\ )?(?:owner\ )?question\ for\ the\ owner
     | no\ (?:open|owner)\ question\ (?:for|from)\ (?:you|me)
     | asks\ the\ owner(?=\ in\ (?:its|their|his|her)\ own\ session\b)
-    | (?:asked|(?:is|am|I'm)\ asking)\ the\ owner(?!\ (?:to|for)\b)
+    | (?:I(?:\ have|'ve)?\ asked|(?:is|am|I'm)\ asking)\ the\ owner(?!\ (?:to|for)\b)
+    | asked\ the\ owner(?=\ in\ Claudia\b)
     | I(?:\ (?:have|will|still|now)|'ve|'ll)?\ ask\ the\ owner(?!\ (?:to|for)\b)
     | (?:marked(?:\ as)?|already)\ put\ to\ the\ owner
     | (?:pass\w*|put\w*|relay\w*|forward\w*|checked)\ (?:the\ )?owner(?:['\u2019]s)?(?:\ own)?
@@ -309,6 +310,7 @@ def selftest() -> None:
                "Both points are marked as put to the owner under the result.",
                "Please pass the owner's words to the writer.", "Lead Developer, relaying the owner\u2019s answers from today.",
                "I checked the owner's words in the notes.",
+               "I wrote a short proposal and asked the owner in Claudia.",
                "Propose it first. Ask the owner your own questions one at a time.",
                "Ask the owner any open questions in your own session."):
         assert sent(ok) is None, "PS89 no question is passed: " + ok
@@ -324,6 +326,7 @@ def selftest() -> None:
                  "Pass the owner's words to him as this question: keep or drop.",
                  "Ask the owner your open questions here. Points that look open: the button, the note.",
                  "Ask the owner your own questions.\n\nCover whether the sheet names the address.",
+                 "Nobody has asked the owner, so take it to him.",
                  "I am asking the owner (keep the strip or drop it).",
                  "This needs the owner's 1 before the build.", "Make sure the Designer is asking the owner for a colour."):
         assert sent(stop), "PS89 still a relay: " + stop
