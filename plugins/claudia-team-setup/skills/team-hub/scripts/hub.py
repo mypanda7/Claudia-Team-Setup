@@ -6072,9 +6072,9 @@ class ChatStore:
             if not idle and (since is not None or self._owed(row, cur["sid"]) != owed):
                 return True, None
             wake = wake and since is None
-            if any(r["row"] == row and r["state"] == "out" for r in self.flight.values()):
-                return True, None  # (row 840 P4) the next one waits until this one is seen, so they arrive in order
             for m in self.convs.get(row, []):
+                if self._in(m, "out"):
+                    return True, None  # (row 840 P4) what is newer waits until this one is seen, so they arrive in order
                 # (row 624) marks: the hook frames the unconfirmed mark; an older one never gets such a message
                 # (row 679) results: the hook sends X-Hub-Frame: 2 and is handed the hub's own result message; an older one never is
                 if (m["from"] == "me" and m["state"] == "queued" and (marks or not m.get("unconfirmed")) and (results or not m.get("result"))
@@ -22847,10 +22847,11 @@ def rest_selftest(hub, port, req, proj, tmp, only=None):
             tape(done(20))
             assert (poll() or {}).get("id") == a["id"], "the first was not handed over"
             b = send()
-            tape(put(a), line("assistant", 14), done(10))
+            # (row 840 P4) a real transcript only grows: what was there at the hand-out stays first, so a's line comes after it
+            tape(done(20), put(a), line("assistant", 14), done(10))
             assert later() is None and b["state"] == "queued" and owed() == a["id"], "a second message while the first was still unread"
             if how == "read":
-                tape(put(a), done(14), queue("dequeue", 13), read(a), done(10))
+                tape(done(20), put(a), done(14), queue("dequeue", 13), read(a), done(10))
             else:  # as it always was
                 up["tech-lead"] = "idle"
             assert poll()["id"] == b["id"] and owed() == b["id"], how
