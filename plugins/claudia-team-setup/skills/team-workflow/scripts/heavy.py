@@ -12,7 +12,7 @@ shortcut: a hung job holds the queue until it is reported and stopped, and a hea
 command running while the next one starts; add a time limit or a process group if either happens (PS90).
 
 A pass is saved and reused only for the same commit, command and environment, at the top of a git work tree with nothing
-changed or untracked, before and after the run; anything else runs, and `run` always runs (card 845).
+changed, untracked or hidden from git status, before and after the run; anything else runs, and `run` always runs (card 845).
 shortcut: ignored folders (node_modules), databases and services are not part of the environment, and saved passes are
 never removed; use `run` where those changed (card 845).
 """
@@ -118,6 +118,9 @@ def clean_commit():
         if git("rev-parse", "--show-prefix").strip() or git("status", "--porcelain", "--untracked-files=normal",
                                                            "--ignore-submodules=none"):
             return None
+        # status says nothing about a file flagged assume-unchanged (a lower-case tag) or skip-worktree (S) (card 845)
+        if any(line[0] == "S" or line[0].islower() for line in git("ls-files", "-v").splitlines()):
+            return None
         return git("rev-parse", "HEAD").strip()
     except (OSError, subprocess.CalledProcessError):
         return None
@@ -171,7 +174,7 @@ def checked(command: list, env=None) -> int:
         return 0
     commit, log = saved_path(command)
     if not log:
-        print("heavy: not saved for reuse: that needs the top of a git work tree with nothing changed or untracked",
+        print("heavy: not saved for reuse: that needs the top of a git work tree with nothing changed, untracked or flagged",
               file=sys.stderr, flush=True)
         return subprocess.call(command, env=env)
     log.parent.mkdir(exist_ok=True)
@@ -333,6 +336,19 @@ def check_selftest(home: Path, env: dict, me: str, job, go, until) -> None:
     expect(1, "a changed file")
     (repo / "tracked.txt").write_text("a\n")
     expect(0, "clean again")
+    for flag in ("assume-unchanged", "skip-worktree"):  # git status says nothing about a change to a flagged file
+        git("update-index", "--" + flag, "tracked.txt")
+        (repo / "tracked.txt").write_text("b\n")
+        expect(1, f"a change hidden by {flag}")
+        git("update-index", "--no-" + flag, "tracked.txt")
+        (repo / "tracked.txt").write_text("a\n")
+        commit()
+        git("update-index", "--" + flag, "tracked.txt")
+        (repo / "tracked.txt").write_text("b\n")
+        expect(1, f"a new commit with a change hidden by {flag}")
+        git("update-index", "--no-" + flag, "tracked.txt")
+        (repo / "tracked.txt").write_text("a\n")
+        expect(1, f"after a run with {flag}, which saves nothing")
     (repo / "local.env").write_text("A=1\n")
     expect(1, "a new ignored file")
     expect(0, "the same ignored file")
