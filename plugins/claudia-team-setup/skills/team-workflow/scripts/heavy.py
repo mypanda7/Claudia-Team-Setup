@@ -243,7 +243,7 @@ def check_commit(commit_id: str, command: list) -> int:
     try:
         full = git("rev-parse", "--verify", commit_id + "^{commit}").strip()
         top = git("rev-parse", "--show-toplevel").strip()
-        sources = [git("rev-parse", "--git-common-dir").strip()] + [
+        sources = [top, git("rev-parse", "--git-common-dir").strip()] + [
             line[9:] for line in git("worktree", "list", "--porcelain").splitlines() if line.startswith("worktree ")]
         roots = tuple(filter(None, map(real, sources)))
         for name in git("rev-parse", "--local-env-vars").split():
@@ -625,8 +625,8 @@ def commit_selftest(home: Path, env: dict, me: str) -> None:
         git("commit", "-qm", "next")
         return git("rev-parse", "HEAD")
 
-    def expect(commit_id: str, path: str, code: int, ran: bool, what: str):
-        done = subprocess.run([sys.executable, me, "check", "--commit", commit_id, sys.executable, path], cwd=repo,
+    def expect(commit_id: str, path: str, code: int, ran: bool, what: str, cwd=repo):
+        done = subprocess.run([sys.executable, me, "check", "--commit", commit_id, sys.executable, path], cwd=cwd,
                               env=env, capture_output=True, text=True, timeout=60)
         assert (done.returncode, "ran the check" in done.stdout) == (code, ran), f"{what}: {done}"
         assert not list(made.iterdir()), f"{what}: a folder was left"
@@ -644,6 +644,9 @@ def commit_selftest(home: Path, env: dict, me: str) -> None:
     for path in (str(repo / "job.py"), "--x=" + str(repo / "job.py"), str(tree / "job.py"), str(repo)):
         expect(passing, path, 2, False, f"a path into the source: {path}")
     expect("no-such-commit", "job.py", 2, False, "a bad id")
+    apart = home / "apart"  # its work tree is not in git's work tree list, as with a submodule
+    git("clone", "-q", "--separate-git-dir", str(home / "apart.git"), str(repo), str(apart))
+    expect("HEAD", str(apart / "job.py"), 2, False, "a path into a source kept apart from its git folder", cwd=apart)
     (repo / "job.py").write_text("print('ran the check')\n")
     plain = commit("print('ran the check')\n# saved\n")
     for _ in range(2):
