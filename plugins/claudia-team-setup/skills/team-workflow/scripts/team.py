@@ -1970,6 +1970,8 @@ SOURCE_FILE = re.compile(r"\.(?:py|tsx?|js|mjs|cjs|kt|swift|java|go)$")
 # (P201). Only the word and its colon are dropped, so another secret word on the line still stops (P201).
 TYPE_ONLY = re.compile(r"(?i:password|passwd|secret|token|api[_-]?key)\s*:\s*(?=(?:string|number|boolean|unknown|"
                        r"CryptoKey)(?:\s*\|\s*(?:null|undefined))?\s*(?:[;,})]|$))")
+# A file hash line of the page's sync manifest is no secret shape, in that one file only (PS63).
+MANIFEST_HASH = re.compile(r'\+?\s*"(?:(?:source|clean)": "[0-9a-f]{64}|sourceCommit": "[0-9a-f]{40})",?\s*')
 
 
 def setting_values(text: str) -> set:
@@ -2028,6 +2030,8 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
     a real key format or a value from the repo's secret settings files (owner, 2026-12-09, P124). Those places
     are the MADE_UP_OK paths, and only with the repo given (P124). A commit id in a web link's path is not one
     either (URL_SHA, P158). Nor is a bare literal or a quote-free call (P196, above LITERAL)."""
+    if path == PAGE + "/sync-manifest.json" and MANIFEST_HASH.fullmatch(line):
+        return False
     line = URL_SHA.sub(r"\1gitsha", line)
     if GIT_WORD.search(line):
         line = GIT_SHA.sub("gitsha", line)
@@ -3117,8 +3121,8 @@ LEAD_IDS = re.compile(rf"\s*:\s*({COMMIT_ID.pattern}(?:\s*(?:[,;+]|\band\b)(?:\s
 
 
 def lead_ids(value: str) -> list:
-    """The ids that open the value of a COMMIT line, joined by , ; + or and, bracketed parts dropped (PS61); any other
-    word ends the list, so a base, a reverted commit or a wrapped line under it names nothing."""
+    """The ids that open the value of a COMMIT line, joined by , ; + or and, bracketed parts dropped, "base..tip" read
+    as the tip (PS61); any other word ends the list, but an id before it stays named (`b1; a1 reverted` names both)."""
     value, n = RANGE_BASE.sub(" ", re.sub(r"[*`]", "", value)), 1
     while n:  # nested brackets, the inner ones first (PS61)
         value, n = re.subn(r"\([^()]*\)", " ", value)
@@ -4247,6 +4251,22 @@ def git_selftest() -> None:
                           ("a.ts", f"  {sc}: string; {tk}: '{typed}' }}"),
                           (".env", f"{sc}: string;"), ("a.yml", f"{sc}: string"), ("notes.txt", f"{sc}: CryptoKey;")):
             assert shaped_secret("+" + bad, path), ("P201 stops", path, bad)
+        # PS63: only a file hash line in the page's sync manifest passes. Messages name no line, so no hash is printed.
+        man, h64, h40 = PAGE + "/sync-manifest.json", "ab12" * 16, "ab12" * 10
+        for n, ok in enumerate((f'   "source": "{h64}"', f'   "clean": "{h64}"', f' "sourceCommit": "{h40}"')):
+            for line in (ok, ok + ",", "+" + ok, "+" + ok + ", \r"):
+                assert not shaped_secret(line, man), ("PS63 passes", n)
+            for path in ("x/" + man, "sync-manifest.json", man + ".bak", ""):
+                assert shaped_secret("+" + ok, path), ("PS63 stops another path", n, path)
+        for n, bad in enumerate((f'"source": "{h64[1:]}",', f'"clean": "{h64}a",', f'"source": "{h40}",',
+                                 f'"sourceCommit": "{h64}",', f'"sourceCommit": "{h40}a",',
+                                 f'"source": "{h64.upper()}",', f'"sourceCommit": "{h40.upper()}",',
+                                 f'"other": "{h64}",', f'"app/x.ts": "{h64}",', f'"{tk}": "{typed}",',
+                                 f'"source": "{h64}-{typed}",', f'"source": "{h64}", "x": 1', f'"source": "{h64}" x',
+                                 f'x "source": "{h64}",',
+                                 *(f'"{k}": "{key}",' for k in ("source", "clean") for key in keys),
+                                 *(f'"sourceCommit": "{key}",' for key in keys if key != "ab" * 20))):
+            assert shaped_secret("+  " + bad, man), ("PS63 stops", n)
         # P124: in test files and task notes a made-up value passes; key formats and settings values still stop
         note = ".handoff/20260101-000000-a/result-P1.md"
         fake, real, inurl, quoted = f"{kw}: 'zq-made-up-1',", "zq-real-9x7", "zq-url-pw-3", "zq-php-pw-5"

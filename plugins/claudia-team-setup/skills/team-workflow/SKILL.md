@@ -382,7 +382,9 @@ These add to the numbered steps above.
   there: not a value spelled like a name or method in the code, not up to 5 characters in an `&x=` parameter,
   and not text after the closing mark and a space or `.name(`. A plain type name after the colon, only in
   TypeScript files, is no secret shape either (owner, 2026-12-14): one of `string`, `number`, `boolean`, `unknown`
-  or `CryptoKey`, with at most one `| null` or `| undefined`, then only `;`, `,`, `}`, `)` or the line end (P201). A line
+  or `CryptoKey`, with at most one `| null` or `| undefined`, then only `;`, `,`, `}`, `)` or the line end (P201). In the
+  Team Hub page's `sync-manifest.json`, and in no other file, a line that is only a `source` or `clean` file hash (64
+  lowercase hex) or a `sourceCommit` id (40), with or without its comma, is no secret shape (PS63). A line
   that only reads a password from the environment is no secret shape, and a typed-in value is still
   stopped (owner, 2026-12-09). Such a line is just the name, the read and its closing comma or semicolon.
   In test files and notes, made-up values pass, while real key formats and any value from the project's secret
