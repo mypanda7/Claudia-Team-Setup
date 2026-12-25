@@ -2,7 +2,8 @@
 
 <!--
 Copy this file to .claude/operating-rules.md in your project and fill it in. The claudia-team-setup
-hooks read it; until you replace the <placeholders>, they print nothing.
+hooks read it; until you replace the <placeholders>, its rules and notes reminders print nothing;
+temporary orders and the helper warning still print.
 
 How it is used:
 - The lines under the first heading (this section) are the FULL block. It is shown to the

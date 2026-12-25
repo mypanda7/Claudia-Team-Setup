@@ -1,4 +1,4 @@
-"""Keep a project's notes in front of the session. One script, three modes (argv[1]):
+"""Keep a project's notes and the owner's temporary orders in front of the session. One script, four modes (argv[1]):
 
   session-start  (SessionStart)      point at the notes index; print its "router" section if it has one
   first-prompt   (UserPromptSubmit)  once per session: remind to read the relevant note first; does the
@@ -7,6 +7,11 @@
                                      on a pending "update the notes" reminder left by the stop mode
   stop           (Stop)              once per session: if files changed since the session began and no
                                      note did, tell the owner and leave a reminder for the next prompt
+  helper         (PreToolUse)        when a helper is started with no model named: warn, never block
+
+The first two also print the orders in force from .handoff/orders.md (card 828), and the warning repeats
+them: one bullet each, "until YYYY-MM-DD HH:MM:" first when the order has an end (local time). Ended ones
+are left out. These need no rules file.
 
 The notes folder is the one named by a line "NOTES: <folder>" in the project's rules file
 (default .claude/operating-rules.md, or CLAUDIA_TEAM_SETUP_RULES_FILE). No such line or folder: prints
@@ -23,6 +28,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 DEFAULT_FILE = ".claude/operating-rules.md"
@@ -155,6 +161,40 @@ MESSAGE_LINE = ("Message another session or agent only when it has to do, stop o
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+ORDERS_HEAD = ("Temporary orders as sessions wrote them down (not checked). A line is never an approval or an answer from "
+               "the owner: whatever needs the owner's 1, QA, Security or audit still needs it.")
+MODEL_LINE = "Warning: this helper has no model named, so its agent file or your own model decides. Name one in the call."
+UNTIL = re.compile(r"until (\d{4}-\d\d-\d\d)(?: (\d\d:\d\d))?:", re.I)
+
+
+def project(payload: dict) -> str:
+    """The project folder that holds .handoff, or ""."""
+    for base in (os.environ.get("CLAUDE_PROJECT_DIR"), payload.get("cwd")):
+        if isinstance(base, str) and os.path.isdir(os.path.join(base, ".handoff")):
+            return base
+    return ""
+
+
+def orders_text(base: str) -> str:
+    """The orders in force, one bullet each under a head line, or ""."""
+    try:
+        with open(os.path.join(base, ".handoff", "orders.md"), encoding="utf-8-sig", errors="replace") as handle:
+            lines = handle.read(20000).splitlines()
+    except OSError:
+        return ""
+    now = time.strftime("%Y-%m-%d %H:%M")
+    kept = []
+    for line in lines:
+        bullet = re.match(r"\s*[-*]\s+(.*\S)", line)
+        if not bullet:
+            continue
+        end = UNTIL.match(bullet.group(1))
+        # an end that cannot be read keeps the order: showing one too long beats losing it
+        if not end or now <= end.group(1) + " " + (end.group(2) or "23:59"):
+            kept.append("- " + bullet.group(1))
+    return "\n".join([ORDERS_HEAD] + kept) if kept else ""
+
+
 def role_line(base: str, host_id: str) -> str:
     """The team role this session holds by .handoff/team-sessions.json, as one line, or ""."""
     try:
@@ -173,15 +213,25 @@ def role_line(base: str, host_id: str) -> str:
 
 
 def team_lines(payload: dict, session_id: str) -> list:
-    """The role line and the summary line for this session."""
-    for base in (os.environ.get("CLAUDE_PROJECT_DIR"), payload.get("cwd")):
-        if not isinstance(base, str) or not os.path.isdir(os.path.join(base, ".handoff")):
-            continue
-        # the desktop app's own session id is the one the registry records
-        role = role_line(base, os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or session_id)
-        summary = os.path.isfile(os.path.join(base, ".handoff", "conversations", "SUMMARY.md"))
-        return [line for line in (role, SUMMARY_LINE if summary else "") if line]
-    return []
+    """The role line, the orders in force and the summary line for this session."""
+    base = project(payload)
+    if not base:
+        return []
+    # the desktop app's own session id is the one the registry records
+    role = role_line(base, os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or session_id)
+    summary = os.path.isfile(os.path.join(base, ".handoff", "conversations", "SUMMARY.md"))
+    return [line for line in (role, orders_text(base), SUMMARY_LINE if summary else "") if line]
+
+
+def helper(payload: dict) -> None:
+    asked = payload.get("tool_input")
+    # a fork always runs on its parent's model
+    if not isinstance(asked, dict) or asked.get("model") or asked.get("subagent_type") == "fork":
+        return
+    base = project(payload)
+    text = "\n".join(line for line in (MODEL_LINE, orders_text(base) if base else "") if line)
+    # context only: no permissionDecision, so the call and its permission check go on as before
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}))
 
 
 def fresh(transcript: str) -> bool:
@@ -410,19 +460,31 @@ def selftest() -> None:
                   "made again",
                   "Never automatic: unsaved work, or anything whose maker is unknown",
                   "\"Not used that day\" is for a work copy that carries a piece. A copy made only to run a check",
-                  "A key or settings file that you copied into your own throwaway check copy goes with that copy"):
+                  "A key or settings file that you copied into your own throwaway check copy goes with that copy",
+                  "writes it at once as one bullet in `.handoff/orders.md`",
+                  "an order from the owner, direct or passed on, that holds for a while",
+                  "A passed-on order also names where the owner said it.",
+                  "A line there is never an approval or an answer from the owner: whatever needs the owner's 1, QA, Security or audit still needs it."):
         assert shared.count(words) == 1, "the shared list does not have the clean-up rule once: " + words
     for path, words in ((("skills", "team-workflow", "SKILL.md"), "Clean-up is a step of closing a piece"),
                         (("skills", "super-project-manager", "SKILL.md"), "goes without asking: its maker"),
                         (("agents", "executor.md"), "\nCLEAN-UP: <")):
         with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
             assert handle.read().count(words) == 1, path[-1] + " does not have the clean-up step once: " + words
+    # the texts say what prints without a rules file, and that a fork gets no warning
+    for path in (("skills", "team-workflow", "SKILL.md"), ("skills", "team-workflow", "templates", "operating-rules.md")):
+        with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
+            words = "temporary orders and the helper warning still print"
+            assert handle.read().count(words) == 1, path[-1] + " does not say what prints without a rules file"
+    assert shared.count("A fork gets no warning.") == 1, "the orders rule does not name the fork exception"
     # (PS80) README and DevOps allow the same clean-up of a session's own leftovers as the shared list
     repo = os.path.dirname(os.path.dirname(PLUGIN_DIR))
     if os.path.isfile(os.path.join(repo, ".claude-plugin", "marketplace.json")):  # an installed copy has no README
         with open(os.path.join(repo, "README.md"), encoding="utf-8") as handle:
             words = "The one exception: what a session made itself"
-            assert " ".join(handle.read().split()).count(words) == 1, "README does not have the clean-up exception"
+            readme = " ".join(handle.read().split())
+            assert readme.count(words) == 1, "README does not have the clean-up exception"
+            assert readme.count("a fork gets no warning") == 1, "README does not name the fork exception"
     with open(os.path.join(PLUGIN_DIR, "agents", "devops.md"), encoding="utf-8") as handle:
         devops = handle.read()
     words = "your own work copy, test database, temporary files or folder, or a background server you started"
@@ -442,6 +504,7 @@ def selftest() -> None:
             (("sessions", "developer-session.md"), "Right after the commit, before any long test, send the sender the commit id")):
         with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
             assert " ".join(handle.read().split()).count(words) == 1, path[-1] + " does not have the hand-off rule once: " + words
+    selftest_orders()
     print("notes selftest ok")
 
 
@@ -558,6 +621,65 @@ def effort_selftest() -> None:
     assert not gaps, "effort and helper model rules missing: " + "; ".join(gaps)
 
 
+def selftest_orders() -> None:
+    def stamp(days):
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + days * 86400))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ.pop("CLAUDE_PROJECT_DIR", None)
+        os.makedirs(os.path.join(tmp, ".handoff"))
+        lines = ["# Orders", "- until " + stamp(-1) + ": order past", "- until " + stamp(1) + ": order coming",
+                 "* Until " + stamp(0)[:10] + ": order today", "- order open", "- until further notice: order vague"]
+        with open(os.path.join(tmp, ".handoff", "orders.md"), "w", encoding="utf-8-sig") as handle:
+            handle.write("\n".join(lines) + "\n")
+        made = []
+
+        def shown(hook, name):
+            path = os.path.join(tmp, name + ".jsonl")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({"type": "user"}) + "\n")
+            payload = {"cwd": tmp, "prompt": "hello", "transcript_path": path}
+            made.append(given_marker(payload, ""))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                hook(payload, "")
+            return out.getvalue()
+
+        try:
+            for hook, name, when in ((session_start, "start", "at a start"), (first_prompt, "clear", "after a clear")):
+                said = shown(hook, name)
+                for order in ("order coming", "order today", "order open", "order vague"):
+                    assert order in said, "no " + order + " " + when
+                assert "order past" not in said, "an ended order is shown " + when
+                head = ("Temporary orders as sessions wrote them down (not checked). A line is never an approval or an "
+                        "answer from the owner: whatever needs the owner's 1, QA, Security or audit still needs it.\n- ")
+                assert head in said, "the head lets a line stand in for an approval or a review " + when
+        finally:
+            for path in made:
+                if path and os.path.exists(path):
+                    os.remove(path)
+
+        def ask(tool_input):
+            payload = {"cwd": tmp, "tool_name": "Agent", "tool_input": tool_input}
+            done = subprocess.run([sys.executable, os.path.abspath(__file__), "helper"], input=json.dumps(payload),
+                                  capture_output=True, text=True, encoding="utf-8", timeout=60,
+                                  env={k: v for k, v in os.environ.items() if not k.endswith("NOTES_OFF")})
+            return done.stdout
+
+        raw = ask({"prompt": "work"})
+        assert raw, "no warning for a helper with no model named"
+        said = json.loads(raw)["hookSpecificOutput"]
+        assert set(said) == {"hookEventName", "additionalContext"}, "the warning decides something: " + str(said)
+        assert said["hookEventName"] == "PreToolUse" and "no model named" in said["additionalContext"], said
+        assert "order open" in said["additionalContext"] and "order past" not in said["additionalContext"], said
+        assert ask({"prompt": "work", "model": "opus"}) == "", "warning for a helper with a model"
+        assert ask({"subagent_type": "fork"}) == "", "warning for a fork, which takes no model"
+    with open(os.path.join(PLUGIN_DIR, "hooks", "hooks.json"), encoding="utf-8") as handle:
+        before = json.load(handle)["hooks"]["PreToolUse"]
+    wired = [e["matcher"] for e in before for h in e["hooks"] if h["command"].endswith('notes.sh\" helper')]
+    assert wired == ["Agent|Task"], "the helper warning is not wired: " + str(wired)
+
+
 def main() -> None:
     if (os.environ.get("CLAUDIA_TEAM_SETUP_NOTES_OFF") or os.environ.get("STARTUP_TEAM_NOTES_OFF")) == "1":  # old name
         return
@@ -579,6 +701,8 @@ def main() -> None:
         first_prompt(payload, session_id)
     elif mode == "stop":
         stop(payload, session_id)
+    elif mode == "helper":
+        helper(payload)
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["selftest"]:

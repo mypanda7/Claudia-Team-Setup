@@ -103,6 +103,16 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/notes.sh\" helper",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "SendMessage|mcp__ccd_session_mgmt__send_message|mcp__ccd_session_mgmt__clear_session",
         "hooks": [
           {
