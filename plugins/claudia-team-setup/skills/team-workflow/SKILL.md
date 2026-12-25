@@ -609,7 +609,7 @@ disagrees with this list, the list wins (PS54).
    release skills are narrowed by this (PS54).
 3. The push script stops unless QA and audit passed that exact commit, or the owner says ship anyway (owner, 2026-12-24, PS54). `team.py git push-team`
    and `push-project` check it, `--dry-run` included (PS57). They read `.handoff/*/record-*.md`, `qa-*.md` and `audit*.md` of the
-   project: the pushed repo's folder, and for the team repo the `--project` folder (PS57). Trailing commits that change only
+   project: the pushed repo's folder, and for the team repo the `--project` or `--records` folder (PS57); only `--project` updates the plugin after the push (QA B1). Trailing commits that change only
    `.handoff/` or `design/` (in the team repo, `plugin.json` too) are skipped, and the newest commit left is the one judged (PS57). A
    verdict names it on its own line, as `QA: PASS <commit>`, `RE-TEST <commit>: PASS` or `VERDICT: PASS <commit>` (the first id of the
    first sentence), or, with none there, by a heading that names one commit (PS57). A `PASS` with no `QA:` opening the text under a QA

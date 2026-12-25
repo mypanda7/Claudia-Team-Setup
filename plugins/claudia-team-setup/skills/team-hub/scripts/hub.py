@@ -2704,7 +2704,8 @@ def push_team_py(project):
 
 
 def push_argv(project, repo, sha, dry):
-    """The fixed argument list of plan 4 for repo "project" or "team"; ValueError for anything else. Nothing from a request is in it."""
+    """The fixed argument list of plan 4 for repo "project" or "team"; ValueError for anything else. Nothing from a request is in it.
+    The team list names this project with --records, so its QA and audit are read; never --project, which updates the plugin."""
     if not (isinstance(sha, str) and PUSH_SHA.fullmatch(sha)):
         raise ValueError("sha")
     py = os.path.join(os.path.dirname(sys.executable), "python.exe") if WIN else sys.executable  # pythonw would flash windows
@@ -2714,7 +2715,7 @@ def push_argv(project, repo, sha, dry):
     words = os.path.join(project, ".handoff", "private-words.txt")
     a = [py, "-I", "-B", push_team_py(project), "git"]
     a += ["push-project", sha, "--repo", d, "--branch", "main", "--words", words] if repo == "project" else \
-         ["push-team", sha, "--repo", d, "--words", words]
+         ["push-team", sha, "--repo", d, "--words", words, "--records", project]
     return a + ["--dry-run"] if dry else a
 
 
@@ -2852,7 +2853,7 @@ def push_run_selftest():
             a, b, c = push_argv(proj, "project", SP, False), push_argv(proj, "team", ST, False), push_argv(proj, "project", SP, True)
             assert a[1:3] == ["-I", "-B"] and a[3] == os.path.normpath(a[3]) and a[3].endswith("team.py") and a[4:] == [
                 "git", "push-project", SP, "--repo", proj, "--branch", "main", "--words", d], a
-            assert b[4:] == ["git", "push-team", ST, "--repo", os.path.join(tmp, "team"), "--words", d], b
+            assert b[4:] == ["git", "push-team", ST, "--repo", os.path.join(tmp, "team"), "--words", d, "--records", proj], b
             assert c[:-1] == a and c[-1] == "--dry-run" and "--project" not in a + b and not any("force" in x for x in a + b)
             for bad in (SP[:39], SP.upper(), SP + "0", "", None, "abc; rm"):
                 try:
@@ -2983,6 +2984,42 @@ def push_run_selftest():
             assert run_push([sys.executable, "-c", "pass"], tmp, 0) == (None, "") and run_push(["no-such-program-xyz"], tmp, 5) == (None, "")
     finally:
         g["PUSH_RUNNER"], g["git_exe"], g["PUSH_HERE"] = saved
+
+
+def push_team_real_selftest():
+    """The real team.py run with the real push_argv, dry runs only: a throwaway team repo, project and bare origin."""
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+
+    def g(cwd, *a):
+        r = subprocess.run(["git", "-C", cwd] + list(a), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        assert r.returncode == 0, "FAIL git setup: " + " ".join(a)
+        return r.stdout.strip()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        proj, team, bare = (os.path.join(tmp, n) for n in ("proj", "team", "team.git"))
+        g(tmp, "init", "-q", "--bare", "-b", "main", bare), g(tmp, "clone", "-q", bare, team), g(team, "checkout", "-q", "-B", "main")
+        os.makedirs(os.path.join(team, ".claude-plugin"))
+        pathlib.Path(team, ".claude-plugin", "marketplace.json").write_text("{}", encoding="utf-8")  # this file makes it the team repo
+        g(team, "add", "."), g(team, "commit", "-q", "-m", "base"), g(team, "push", "-q", "origin", "main")
+        base = g(team, "rev-parse", "HEAD")
+        pathlib.Path(team, "a.py").write_text("x", encoding="utf-8")
+        g(team, "add", "."), g(team, "commit", "-q", "-m", "piece")
+        sha = g(team, "rev-parse", "HEAD")
+        turn = pathlib.Path(proj, ".handoff", "t")
+        turn.mkdir(parents=True)
+        pathlib.Path(proj, "CLAUDE.md").write_text("- TEAM REPO CLONE: %s\n" % team, encoding="utf-8")
+        pathlib.Path(proj, ".handoff", "private-words.txt").write_text("", encoding="utf-8")
+        argv = push_argv(proj, "team", sha, True)
+        assert argv[-1] == "--dry-run", argv
+        (turn / "record-p.md").write_text("## QA\n\nQA: PASS %s\n\n## Audit\n\nVERDICT: PASS %s\n" % (sha, sha), encoding="utf-8")
+        code, text = run_push(argv, proj, 60)
+        assert code == 0 and re.search(r"(?m)^ready: " + sha[:7], text), ("the project's PASS records clear a team release", code, text)
+        (turn / "record-p.md").unlink()
+        code, text = run_push(argv, proj, 60)
+        assert code == 1 and "STOP: no QA PASS and no audit VERDICT: PASS naming " + sha[:7] in text, ("no records, no push", code, text)
+        assert g(bare, "rev-parse", "main") == base, "a dry run pushed"
+
+
 PUBLIC_ADDED_MAX = 2 * 1024 * 1024  # added text past this is refused unread (row 679 P6)
 
 
@@ -10775,6 +10812,7 @@ def selftest():
         run_selftest()
         release_selftest()
         push_run_selftest()
+        push_team_real_selftest()
         pin_throttle_selftest()
         pin_check_selftest()
         pin_queue_selftest()

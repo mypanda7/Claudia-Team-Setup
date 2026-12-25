@@ -3093,8 +3093,8 @@ def review_gate(repo: Path, base: str, sha: str, project, anyway) -> None:
     if not commits:
         return
     if team and not project:
-        raise SystemExit("STOP: a team repo push reads QA and audit from the project's records: add --project <folder> "
-                         "(push-team); nothing pushed")
+        raise SystemExit("STOP: a team repo push reads QA and audit from the project's records: add --project <folder>, "
+                         "or --records <folder> to leave the plugin alone (push-team); nothing pushed")
     folder = Path(project) if team else top
     passed, failed = set(), {}
     for f in record_files(folder):
@@ -3457,10 +3457,12 @@ def page_gate_selftest() -> None:
 
 
 def git_push_team(a) -> None:
-    """Push the team repo to main (only after the owner's push word), then update the project's plugin copy."""
+    """Push the team repo to main (only after the owner's push word); --project then updates that project's plugin copy,
+    --records only names the project whose records and page the checks read."""
+    project = a.project or a.records
     drop_receipt(Path(a.repo), a.sha)  # PS61: a page gate STOP leaves no proof either
-    page_gate(Path(a.repo), a.sha, a.words, a.project)
-    push_checked(Path(a.repo), a.sha, "main", a.words, a.dry_run, a.project, a.ship_anyway)
+    page_gate(Path(a.repo), a.sha, a.words, project)
+    push_checked(Path(a.repo), a.sha, "main", a.words, a.dry_run, project, a.ship_anyway)
     if a.project and not a.dry_run:
         plugin_update(a.project)
 
@@ -3754,7 +3756,7 @@ def push_gate_selftest() -> None:
 
         (c / ".claude-plugin").mkdir()
         (c / ".claude-plugin" / "marketplace.json").write_text("{}", encoding="utf-8")
-        assert stops(push(), "STOP: a team repo push"), "PS57: a team push with no --project stops"
+        assert stops(push(), "STOP: a team repo push"), "PS57: a team push with no project folder stops"
         records(proj)
         assert stops(push(proj)), "PS57: a team push does not read its own records"
         records(proj, record_p=good)
@@ -3916,7 +3918,7 @@ def ready_selftest(only=None) -> None:
         (w.tmp / "claudia-sync-failed.txt").write_text("", encoding="utf-8")
         try:
             git_push_team(argparse.Namespace(repo=str(w.c), sha="HEAD", words=str(words), dry_run=True, project=None,
-                                             ship_anyway=None))
+                                             records=None, ship_anyway=None))
             raise AssertionError("the page gate passed")
         except SystemExit as e:
             assert "sync stopped" in str(e), e
@@ -3961,6 +3963,40 @@ def ready_selftest(only=None) -> None:
         with contextlib.redirect_stdout(io.StringIO()):
             void_receipts(proj)
         assert not w.receipts(), "PS61: and goes when they no longer do"
+
+    def records_only_push(w):  # --records shows QA and audit as --project does, but never updates the plugin
+        (w.c / ".claude-plugin").mkdir()
+        (w.c / ".claude-plugin" / "marketplace.json").write_text("{}", encoding="utf-8")
+        proj, words, updated = w.tmp / "proj", w.tmp / "words.txt", []
+        proj.mkdir()
+        words.write_text("", encoding="utf-8")
+
+        def push_team(option, *more) -> str:
+            out, argv, real = io.StringIO(), sys.argv, plugin_update
+            globals()["plugin_update"] = updated.append  # the real one would update this PC's plugin
+            sys.argv = ["team.py", "git", "push-team", w.git("rev-parse", "HEAD"), "--repo", str(w.c), "--words", str(words),
+                        option, str(proj), *more]
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    main()
+            except SystemExit as e:
+                return out.getvalue() + str(e)
+            finally:
+                sys.argv, globals()["plugin_update"] = argv, real
+            return out.getvalue()
+
+        for option, updates in (("--records", []), ("--project", [str(proj)])):
+            tip = w.commit("a.py")
+            (proj / ".handoff" / "t").mkdir(parents=True, exist_ok=True)
+            rec = proj / ".handoff" / "t" / "record-p.md"
+            rec.write_text("## QA\n\n## Audit\n", encoding="utf-8")
+            got = push_team(option)
+            assert "STOP: no QA PASS and no audit" in got and not updated, (option + " stops with no PASS in the records", got)
+            rec.write_text(f"## QA\n\nQA: PASS {tip[:9]}\n\n## Audit\n\nVERDICT: PASS {tip[:9]}\n", encoding="utf-8")
+            assert "ready: " in push_team(option, "--dry-run") and not updated, option + " passes a dry run and updates nothing"
+            got = push_team(option)
+            assert "pushed " in got and run_git(w.tmp / "o.git", "rev-parse", "main").strip() == tip, (option + " pushes", got)
+            assert updated == updates, ("only --project updates the plugin", option, updated)
 
     def board(w):  # the writer here and the reader in hub.py agree on the receipt (PS61)
         hub = hub_module()
@@ -4093,8 +4129,8 @@ def ready_selftest(only=None) -> None:
         assert "ready: " in got, ("PS61: a FAIL on a commit that is not pushed does not stop the passed one before it", got)
         assert w.push(a3).startswith("STOP: ") and w.receipts() == [a2], "PS61: the failed one still stops"
 
-    cases = (proven, unnamed, late_result, rebased, later_fail, no_receipt, two, page, voided, voided_clone, board, side_branch,
-             mentioned, listed, vetoed, vetoed_later, unpushed_pass, base_moves, unpushed_fail)
+    cases = (proven, unnamed, late_result, rebased, later_fail, no_receipt, two, page, voided, voided_clone,
+             records_only_push, board, side_branch, mentioned, listed, vetoed, vetoed_later, unpushed_pass, base_moves, unpushed_fail)
     for case in cases:
         if only in (None, case.__name__):
             with world() as w:
@@ -4523,6 +4559,7 @@ def main() -> None:
     gp.add_argument("--repo", required=True)
     gp.add_argument("--words", required=True, help="the project's private-words file")
     gp.add_argument("--project", help="project folder: its records show QA and audit, its plugin copy is updated after the push")
+    gp.add_argument("--records", metavar="PROJECT", help="project folder: its records show QA and audit; no plugin update")
     gp.add_argument("--dry-run", action="store_true")
     gp.add_argument("--ship-anyway", metavar="WORDS", help="the owner's own words: push without the QA and audit check")
     gp.set_defaults(fn=git_push_team)
