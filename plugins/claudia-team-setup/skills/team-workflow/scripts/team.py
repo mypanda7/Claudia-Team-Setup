@@ -3319,7 +3319,7 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
             blobs[path[len(PAGE) + 1:]] = meta.split()[2]
     ok = top / ".handoff" / "page-approved.txt"
     approved = set(ok.read_text(encoding="utf-8").splitlines()) if ok.is_file() else set()
-    names = set(listed) | {n for n in blobs if n.startswith(("app/", "shared/"))}
+    names = set(listed) | {n for n in blobs if n.split("/")[0] in ("app", "shared")}
     new = sorted(n for n in names if n and (n not in blobs or f"{blobs[n]} {n}" not in approved))
     if new:
         gone = "; a FILES.txt name with no file in the commit needs a page sync" if any(n not in blobs for n in new) else ""
@@ -3395,6 +3395,12 @@ def page_gate_selftest() -> None:
         commit()
         assert "app/b.ts" in stop(), "a file FILES.txt does not name still needs the audit"
         (r / PAGE / "app" / "b.ts").unlink()
+        subprocess.run(git + ["add", "-A", "--", "plugins"], check=True)
+        commit()
+        (r / PAGE / "shared").write_text("s", encoding="utf-8")
+        commit()
+        assert "shared" in stop(), "a file in the place of a copied folder still needs the audit"
+        (r / PAGE / "shared").unlink()
         subprocess.run(git + ["add", "-A", "--", "plugins"], check=True)
         commit()
         words.with_name("claudia-sync-failed.txt").write_text("x", encoding="utf-8")
