@@ -41,7 +41,7 @@ REMINDER = """Team gate (claudia-team-setup): before starting this task, triage 
    Optimization session (the `optimization` entry, or else that title), triage here by its own brief,
    with no Tech Lead step: only its HEADS-UP line before the Developer or QA. If it is the AI Advisory
    Committee (the `advisor` entry, or else that title or "Advisor") or one of its sub sessions (`legal`, `gtm`,
-   `researcher`), work by its own brief, with
+   `researcher`, `council`), work by its own brief, with
    no Tech Lead step; the same for the AI Sales Manager (`sales-manager`) and its five Sales sub sessions. Otherwise send the
    request to the project's Tech Lead session (see the team-workflow skill for how to find it) if
    there is one, by its session id; otherwise run the tech-lead agent.

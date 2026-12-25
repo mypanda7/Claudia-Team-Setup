@@ -171,7 +171,7 @@ COMMON = (("X-Content-Type-Options", "nosniff"), ("Cross-Origin-Resource-Policy"
 REFUSE = {403: "forbidden", 404: "not found", 405: "method not allowed"}
 ALIAS = {"developer": "developer", "advisor": "advisor"}
 CHILDREN = {"tech-lead": ["business-analyst", "designer", "developer", "qa", "devops", "security"],
-            "developer": ["fullstack", "android", "apple"], "advisor": ["legal", "gtm", "researcher"],
+            "developer": ["fullstack", "android", "apple"], "advisor": ["legal", "gtm", "researcher", "council"],
             "sales-manager": ["lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager"]}
 TOP = ["tech-lead", "sales-manager", "advisor", "optimization", "project-manager"]
 CHAT_MAXT, CHAT_MAXBODY, CHAT_KEEP, CHAT_PER_MIN = 4000, 65536, 200, 30
@@ -365,7 +365,7 @@ ROOMS = {"entire": ("Entire Team", None),
                                 "qa", "devops", "security")),
          "sales": ("Sales Team", ("sales-manager", "lead-gen", "lead-manager", "lead-nurturer", "account-manager",
                                   "community-manager")),
-         "advisors": ("Advisors", ("advisor", "legal", "gtm", "researcher"))}
+         "advisors": ("Advisors", ("advisor", "legal", "gtm", "researcher", "council"))}
 
 
 def room_members(room, keys):
@@ -1165,7 +1165,7 @@ def group_do(db, op, by, who="Community Manager", now=None, busy=False):
 # (row 625) the only rows Claudia can start, each with the role file that goes in with its start: a fixed table, nothing from the request
 START_ROWS = dict({k: k + "-session.md" for k in (
     "business-analyst", "designer", "developer", "devops", "security", "advisor", "legal", "gtm", "researcher",
-    "project-manager", "fullstack", "android", "apple", "tech-lead", "optimization")}, qa="qa-session.md")
+    "council", "project-manager", "fullstack", "android", "apple", "tech-lead", "optimization")}, qa="qa-session.md")
 STARTED = "started"  # (row 625) the fixed host of a session Claudia started: it has no desktop session id
 # (row 625 F1) reading a file outside the project stops a started session at a prompt Claudia cannot answer, so the role text
 # goes in with the start. A fixed table, never parsed out of a file: what a role file goes on to read, beside the sessions folder
@@ -15346,10 +15346,11 @@ def sales_selftest(tmp):
     five = ["lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager"]
     assert list(ROOMS) == ["entire", "tech", "sales", "advisors"], "no Sales Team room after Tech Team: %s" % list(ROOMS)
     assert ROOMS["sales"] == ("Sales Team", ("sales-manager",) + tuple(five)), ROOMS["sales"]
-    reg = {k: {"title": k} for k in ["advisor", "researcher", "tech-lead", "qa", "sales-manager"] + five[::-1]}
+    reg = {k: {"title": k} for k in ["advisor", "council", "researcher", "tech-lead", "qa", "sales-manager"] + five[::-1]}
     got = [(r["key"], r["depth"]) for r in team_rows(reg, None, tmp)]
     assert got == ([("tech-lead", 0), ("qa", 1), ("sales-manager", 0)] + [(k, 1) for k in five]
-                   + [("advisor", 0), ("researcher", 1)]), got
+                   + [("advisor", 0), ("researcher", 1), ("council", 1)]), got
+    assert room_members("advisors", reg) == ["advisor", "council", "researcher"], room_members("advisors", reg)
     chat = ChatStore()
     assert chat.send("sales", "hi", set(reg))[0] == 200 and sorted(r for r, _ in chat._waiting()) == sorted(["sales-manager"] + five), \
         "the room did not reach its members alone"

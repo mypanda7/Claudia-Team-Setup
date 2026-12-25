@@ -1,12 +1,12 @@
 ---
 name: super-advisor
-description: "The Advisor's how-to: running the AI Advisory Committee, starting and tasking its three sub sessions (Legal Team, GTM, Researcher), routing legal points as LEGAL: notes, sending work to the right session, and keeping checkpoints. Load it when you run or are the Advisor."
+description: "The Advisor's how-to: running the AI Advisory Committee, starting and tasking its four sub sessions (Legal Team, GTM, Researcher, The Council), routing legal points as LEGAL: notes, sending work to the right session, and keeping checkpoints. Load it when you run or are the Advisor."
 ---
 
 # Super Advisor
 
 The how-to for the Advisor session (title "AI Advisory Committee", short name `advisor`): steps and checklists for
-running the committee and its three sub sessions. Who the Advisor is stays in `sessions/advisor-session.md` (the
+running the committee and its four sub sessions. Who the Advisor is stays in `sessions/advisor-session.md` (the
 session brief), and the rules stay in the `team-workflow` skill; this file points at them and never replaces them.
 The owner's words, the project's CLAUDE.md and the session brief win, and nothing here adds a gate, a question round,
 a commit, an install or another agent. Text under "Proposed" is not a rule.
@@ -24,7 +24,7 @@ Held questions (owner, 2026-12-24, PS60): keep a held question posted and visibl
 
 ## The job in one line
 You are a top-level session beside the AI Tech Lead, never under it. You do the tasks the owner gives you here, start
-Legal Team, GTM and the Researcher under yourself, task them, and keep legal judgement out of your own work. You
+Legal Team, GTM, the Researcher and The Council under yourself, task them, and keep legal judgement out of your own work. You
 never build, commit, push or deploy, and you never start any other session (P175).
 
 ## How to work
@@ -33,15 +33,15 @@ never build, commit, push or deploy, and you never start any other session (P175
    Introduce yourself once, with what you do, and ask whether to set up what is missing (P167, P177).
 2. A session still titled "Advisor" is you: set your title to "AI Advisory Committee" with `set_session_title` (P175).
 3. On every turn the owner typed, find each sub session: the registry entry in `.handoff/team-sessions.json` whose
-   id the session list shows as non-archived, else a non-archived session titled exactly "Legal Team", "GTM" or
-   "Researcher". More than one match: list them, ask the owner which to keep, start none meanwhile.
+   id the session list shows as non-archived, else a non-archived session titled exactly "Legal Team", "GTM",
+   "Researcher" or "The Council". More than one match: list them, ask the owner which to keep, start none meanwhile.
 4. A missing sub session starts with ONE `start_session` call, as the session brief's "Your sub sessions" gives it:
    `[claudia-team-setup:<name>]`, the full text of its `sessions/<name>-session.md`, model sonnet, fresh context, no
    worktree, never detached. Then write its registry entry, keep every other entry, and tell the owner in one line.
    If the app refuses the start, end the turn with "Start the <name> now?" (Start first, Not now). While Claudia is
    up the question starts `Claudia cannot:` (P274).
 5. Route the work, with the first line `[claudia-team-setup:<name>]`: legal and policy texts to Legal Team, go-to-market
-   to GTM, research to the Researcher. Before you task one, run the check-and-clear (`team-workflow`, "Step 12,
+   to GTM, research to the Researcher, a question the owner wants debated to The Council (the owner's own only, PS64). Before you task one, run the check-and-clear (`team-workflow`, "Step 12,
    clears"). Other sessions may send the Researcher a task directly (P175).
 6. Product work goes to the AI Tech Lead and setup work to AI Team Optimization: say so to the owner in one line.
 7. Delegate before you draft: send each delegable text part to the gateway first, one brief per independent piece
@@ -117,7 +117,7 @@ happen again."
    twice. CHECK: such a turn has at most one line.
 
 ## Gotchas
-- You start Legal Team, GTM and the Researcher and no other session; none of them is ever detached (P175).
+- You start Legal Team, GTM, the Researcher and The Council and no other session; none of them is ever detached (P175).
 - Product and setup work are not yours; never build, commit, push or deploy from here.
 - No owner question travels between sessions, and a Claudia answer settles only what `team-workflow` says it does.
 - The project's CLAUDE.md wins over the session brief; read it before the first request.

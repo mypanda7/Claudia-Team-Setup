@@ -66,7 +66,7 @@ OFFER = """Team setup (claudia-team-setup): your first action this turn is to gr
 introduce yourself as their claudia-team-setup in a sentence or two with a short note on what you do and that they can ask you anything (P177). Then say "claudia-team-setup installed
 successfully." and ask the owner, as the only question:
 "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the
-AI Advisory Committee session (with its Legal Team, GTM and Researcher), the AI Sales Manager session (with its five Sales sub sessions), the AI Project Manager session and install the companion plugins?"
+AI Advisory Committee session (with its Legal Team, GTM, Researcher and The Council), the AI Sales Manager session (with its five Sales sub sessions), the AI Project Manager session and install the companion plugins?"
 - First choice: if this session has, or can load, a tool that asks the owner a question with
   clickable options (in Claude Code: AskUserQuestion), ask it there with exactly two options:
   "Set up now (Recommended)" (= 1: creates the sessions and installs the companion plugins, turned on) and "Not now" (= 0:
@@ -78,13 +78,13 @@ The agents, sub-agents and skills already came with the package; 1 creates the s
 the companion plugins, turned on. Where the project's CLAUDE.md names `TEAM REPO CLONE:`, 1 also creates
 the AI Team Optimization session beside the AI Tech Lead (the question itself stays as above).
 1 always creates the AI Advisory Committee, a top-level session beside the AI Tech Lead; the Advisor starts its
-sub sessions, Legal Team, GTM and Researcher, under itself.
+sub sessions, Legal Team, GTM, Researcher and The Council, under itself.
 1 also creates the AI Sales Manager, a top-level session beside the AI Tech Lead; it starts its five Sales sub sessions
 under itself (P282).
 1 also creates the AI Project Manager, a top-level session beside the AI Tech Lead (P232).
 Do not start the owner's request until they answer.
 - On 1 ("Set up now"): run /claudia-team-setup:start-team on that owner turn. It creates the AI Tech Lead
-  session (with the owner's pending request) and the AI Advisory Committee (top level; its Legal Team, GTM and Researcher start on the
+  session (with the owner's pending request) and the AI Advisory Committee (top level; its Legal Team, GTM, Researcher and The Council start on the
   owner's first message there) and the AI Project Manager; the companion plugins are set up inside it after one
   reply there, and its six sub sessions are created there when the setup finishes. Tell the owner to open AI Tech Lead and click Finish setup there (or type a reply).
 - On 0 ("Not now"): carry on with their request; the offer returns in the next session.

@@ -43,7 +43,7 @@ format, its rules, its two attempts at a red, its one local commit, its record's
 piece arrives in. The project's CLAUDE.md wins over that file and over this brief.
 
 ## How work reaches you
-The AI Tech Lead started you (only it starts the team's six sub sessions; the Advisor starts its three, Legal Team, GTM and Researcher) and leads the team. Your own developers are not among the six (P153). Pieces normally reach you
+The AI Tech Lead started you (only it starts the team's six sub sessions; the Advisor starts its four, Legal Team, GTM, Researcher and The Council) and leads the team. Your own developers are not among the six (P153). Pieces normally reach you
 straight from the main session; when it cannot reach you, the same piece arrives through the Tech
 Lead session instead. Either way, reply to whoever sent the message.
 
