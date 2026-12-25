@@ -1558,6 +1558,8 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   - First: what a check or audit still needs is in the record folder, and nobody else works there.
   - Never deleted: unsaved or uncommitted work, commits that are on no branch, version control data, committed records,
     secrets, settings, a database or folder you did not make. In doubt: keep it and list it.
+    The one way to remove a folder you did not make is the owner-approved list under "Old session temp folders" below
+    (M0754).
     "Secrets" and "settings", here and in the work copy line below, are files that are someone's or that something
     uses. A key or settings file that you copied into your own throwaway check copy goes with that copy; the
     original stays.
@@ -1577,6 +1579,15 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   - A downloaded installer that is already installed or unpacked and can be downloaded again is deleted, not moved or
     kept, whoever downloaded it, and the report names what went. Not an installer cache an app needs to repair or remove
     itself (such as Package Cache). In doubt: keep it (PS91).
+  - Every clean-up sweep, Marshall's included, starts its heavy commands (such as sizing or deleting many folders) with
+    `heavy.py run` ("Machine load", M0754).
+  - Old session temp folders (under `%TEMP%\claude`) are part of the clean-up check: count folders and GB against the last
+    sweep (owner, 2026-12-26, M0754: "ask marshal to ensure that we include this in checking clean ups."). Deleting there
+    (M0754): only from an exact list of paths the owner approved by a typed yes, never a parent folder. At delete time
+    check each path again: nothing written in it in the last 24 hours; no running process uses it; it is not the folder of
+    an unarchived or recent session; it is not a junction or link and holds none; it is not a git work copy, unless its
+    files are saved or it is empty; it holds no secrets. A path that fails a check is skipped and named. Confirm that each
+    deleted path is gone, and end with a `CLEAN-UP:` line. Loose files and probe folders are reported as not looked at.
   - The record names what was cleaned up and what is left (`CLEAN-UP:` under `## Result`).
 - At most two advisor checks per piece, and fewer plan updates (owner, 2026-12-14, P190).
 - Scope is the request: nothing beyond it.
