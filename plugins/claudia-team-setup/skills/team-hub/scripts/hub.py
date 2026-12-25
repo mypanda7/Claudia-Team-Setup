@@ -1689,6 +1689,9 @@ STAGE_MAP = tuple((re.compile(rx, re.I), col) for rx, col in (  # first match wi
     (r"\bdesign", "design"),
     (r"\b(?:found by|from audit)\b", "triage"),
     (r"\bqueued\b", "backlog")))
+# (card 843) an audit the current part says has passed, in the words the ready rule of STAGE_MAP does not read
+AUDITED = re.compile(r"\baudit passed\b|\bpassed (?:its |the )?(?:(?:QA|checks) and )?audit\b", re.I)
+UNAUDITED = re.compile(r"\b(?:not|never)(?: yet)? passed\b|\baudit (?:has )?(?:not|never)(?: yet)? passed\b", re.I)
 # the fixed tag `Hold: owner | session <name> | outside <what>` holds a card like the words (PS34)
 HELD = re.compile(r"\bheld until\b|\bwaiting\b|\bowner's call\b|\bHold:", re.I)
 # in a card that would be Ready to push any "held" or "on hold" holds it; the Held tag of the other columns keeps HELD's words (P277, row 638)
@@ -1733,6 +1736,11 @@ def stage_col(stage):
         text = NEG.sub(" ", MARK.sub(" ", stage))
         head = re.split(r" was: ", text, 1, re.I)[0]  # an audit pass named only in the history is not the card's state now (P277, row 638)
         col = next((c for rx, c in STAGE_MAP if rx.search(head if c == "ready" else text)), None)
+        if col == "audit" and not re.search(r"\bqa pass|\baudit fail", head, re.I):  # (card 843) Audit from the history alone
+            if AUDITED.search(UNAUDITED.sub(" ", head)):  # it waits for no audit; "qa" as a held audited card, never "ready" by these words
+                col = "qa"
+            elif not re.search(r"\baudit", head, re.I):  # the current part's own stage wins, else it stays
+                col = next((c for rx, c in STAGE_MAP if rx.search(head)), col)
         if col is None:
             return "backlog", tags + ["unsorted"]
         if col == "audit" and re.search(r"\baudit fail", text, re.I):
@@ -4714,7 +4722,7 @@ class ChatStore:
         # while the file is read or written and acted on
         self.pw_path, self.rekey = None, None
         self.pw_busy, self.pw_lock = threading.Lock(), threading.Lock()
-        self.pin_wrong = {}  # (row 679, G1) wrong PINs in a row per proven browser, for the notice only; under PUSH_PIN_LOCK
+        self.pin_wrong = {}  # (row 679, G1) wrong PINs in a row per proven browser ("" all others while there is no database), for the notice only; under PUSH_PIN_LOCK
         self.pin_lines = {}  # (row 785) (id, run mark) of the last "wrong PINs" line per such counter, "" the shared one
         self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
         self.group_task = None  # {"id", "at"} of the newest group work waiting for the Community Manager (a search, or submitted answers), or None
@@ -7324,11 +7332,19 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
     if not st:
         return 1, "NOT queued: Team Hub is not running. Ask the question here.\n" + HUB_WHY[why]
     about = {} if card == "none" else {"n": card}
-    body, n = json.dumps(dict(about, sid=sid, host=host, text=text)).encode("ascii"), secrets.token_hex(16)
-    got = session_call(st, "POST", "/api/chat/ask", {
-        "Content-Type": "application/json", "X-Hub-Proof": proof(
-            st["key"], "a", st["port"], "POST|/api/chat/ask|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+    body, lost = json.dumps(dict(about, sid=sid, host=host, text=text)).encode("ascii"), None
+    for _ in range(2):  # (card 812) a lost answer may follow a saved question: the very same text gets its id back, never a second one
+        n = secrets.token_hex(16)
+        try:
+            got = session_call(st, "POST", "/api/chat/ask", {
+                "Content-Type": "application/json", "X-Hub-Proof": proof(
+                    st["key"], "a", st["port"], "POST|/api/chat/ask|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+            break
+        except Exception as e:
+            got, lost = None, type(e).__name__
     code, d = got or (0, {})
+    if lost and (not got or code == 503):
+        return 1, "Not known whether the question was queued (%s). Asking again with the very same text is safe." % lost
     if code == 409 and "q" not in d:
         return 3, "NOT queued: another question from you is open (hub.py withdraw closes it)"
     if code == 503 and d.get("error") == "no_chat_page":
@@ -9987,12 +10003,13 @@ def pin_check(cs, text, proven=None):
             if not go:
                 return "gate", None, 0, wait
         said, gen = cs.check_password(text)
-        if proven:
+        mine = proven or ("" if cs.db is None else None)  # (card 850) no database: the shared count is kept in memory too, under ""
+        if mine is not None:
             if said == "ok":
-                cs.pin_wrong.pop(proven, None)
+                cs.pin_wrong.pop(mine, None)
             elif said == "wrong":
-                wrong = cs.pin_wrong[proven] = cs.pin_wrong.get(proven, 0) + 1
-        elif said in ("ok", "wrong") and cs.db is not None:
+                wrong = cs.pin_wrong[mine] = cs.pin_wrong.get(mine, 0) + 1
+        elif said in ("ok", "wrong"):
             wrong = pin_try_result(cs.db, now, said == "ok")
         if said == "wrong":  # inside the lock: an earlier try's count never takes a later one's place
             cs.pin_line(PUSH_ROW, proven or "", wrong)
@@ -10641,7 +10658,7 @@ def push_address_answer(error, rows, key, now):
 def push_confirm(hub, op, me, now=None):
     """POST /api/board/push/confirm {view}: the owner confirms the push addresses he was shown (row 679, F3): (code, body). The only writer
     of the `meta` row `push.remote`. It takes no address from the request, needs a PIN typed after they were shown (push_address_answer) and never pushes."""
-    now = time.time() if now is None else now
+    now, asked = time.time() if now is None else now, time.monotonic()
     cs, project = hub.chat, hub.project
     ok, key, wid = cs.push_who(me)
 
@@ -10662,6 +10679,8 @@ def push_confirm(hub, op, me, now=None):
         return end(403, {"error": "pin"}, "locked")
     try:
         with cs.push_lock:
+            if not unlock_valid(key, now + time.monotonic() - asked):  # (card 850) again: the wait for a turn may have ended the window
+                return end(403, {"error": "pin"}, "locked")
             rows = push_address(project, push_stored(cs.db))
             if not all(r["now"] for r in rows.values()):
                 return end(409, push_address_answer("address", rows, key, now), "remote")
@@ -11064,6 +11083,15 @@ def pin_line_selftest():
                 push_doc_put(db, "pin", {"last": time.time() - PIN_GAP_SLOW - 1, "wrong": wrong})
                 pin_check(cs, other)
             assert said() == run + ["%d wrong PINs on Push." % (PIN_WRONG_RUN + 2)], said()
+            # (card 850) with no database the tries are counted in memory, so the line never says 0; a right PIN ends the run
+            cs.db = None
+            pin_check(cs, other)
+            pin_check(cs, other)
+            assert said()[-1] == "2 wrong PINs on Push.", "no database: %s" % said()[-1]
+            pin_check(cs, PIN_TEXT)
+            pin_check(cs, other)
+            assert said()[-2:] == ["2 wrong PINs on Push.", "1 wrong PIN on Push."], "no database, after a right PIN: %s" % said()[-2:]
+            cs.db = db
         finally:
             db.close()
 
@@ -11756,6 +11784,21 @@ def push_address_selftest():
             typed()
             now[0] += UNLOCK_SECONDS + 1
             assert confirm(tok) == (403, {"error": "pin"}), "an old unlock"
+            # (card 850) the window ends while the confirm waits its turn
+            unlock_set("d:" + dev, now[0] - UNLOCK_SECONDS + 0.2)
+            turn = cs.push_lock
+
+            class Late:
+                def __enter__(self):
+                    time.sleep(0.4)
+                    return turn.__enter__()
+
+                def __exit__(self, *a):
+                    return turn.__exit__(*a)
+            cs.push_lock = Late()
+            got = confirm(tok)
+            cs.push_lock = turn
+            assert got == (403, {"error": "pin"}), "confirmed on a window that ended while it waited: %s" % (got,)
             unlock_set("d:" + dev, now[0])
             cs.db = None
             assert confirm(tok) == (503, {"error": "store"}), "no database"
@@ -15203,6 +15246,17 @@ def kanban_selftest(hub, port, req, proj, tmp):
     for n, (cid, name) in enumerate(COLS):
         assert stage_col("built; " + moved(name)) == (cid, []), (cid, n)
     assert [c for c, _ in COLS] == ["backlog", "triage", "design", "plan", "build", "qa", "audit", "ready", "done"]
+    # (card 843) a QA pass or audit FAIL named only in the history moves no card to Audit when the current part names its stage
+    for stage, col in (("built. Was: QA PASS", "qa"), ("queued again. Was: QA passed; built", "backlog"), ("QA PASS. Was: built", "audit"),
+                       ("sent to the auditor. Was: QA PASS", "audit"), ("waiting for audit. Was: QA PASS; built", "audit"),
+                       ("checked. Was: QA PASS", "audit"),
+                       # an audit that has passed waits for no audit; it is never Ready to push by these words
+                       ("checks and audit passed. Hold: owner (type the push word). Was: QA PASS", "qa"),
+                       ("re-audit passed; goes in a release. Was: QA PASS", "qa"), ("passed its audit. Was: QA PASS", "qa"),
+                       ("passed QA and audit. Was: QA PASS", "qa"), ("audit not passed yet. Was: QA PASS", "audit"),
+                       ("not yet passed audit. Was: QA PASS", "audit"), ("passed its checks; audit next. Was: QA PASS", "audit")):
+        assert stage_col(stage)[0] == col, (stage, stage_col(stage))
+    assert stage_col("checks and audit passed. Hold: owner (type the push word). Was: QA PASS")[1] == ["held"]
     assert stage_col("AUDIT FAIL")[1] == ["fixes"]
     for stage, want in (("audit PASS", ("ready", [])), ("done local", ("ready", [])),
                         ("hub half audit PASS", ("qa", ["partial"])), ("S1 audit PASS", ("qa", ["partial"])),
@@ -20641,6 +20695,38 @@ def question_selftest(hub, port, req, proj, tmp):
     assert ask(5)[0] == 400
     assert not hub.chat.questions and conv() == [], "something was queued"
 
+    # (card 812) a lost answer: ask sends the very same question once more, so a saved question is never called not queued
+    real, keep, sent = session_call, hub.chat, []
+    hub.chat = ChatStore(lambda: now[0])
+
+    def drop(times):
+        def call(*a):
+            sent.append(a[2])
+            got = real(*a)  # the hub has had it; only the answer is lost
+            if len(sent) <= times:
+                raise TimeoutError("a path or a value")
+            return got
+        del sent[:]
+        globals()["session_call"] = call
+    try:
+        drop(1)
+        out = ask_hub("Lost once?", "s-lead", lead, proj, sdir, card_n)
+        assert len(hub.chat.questions) == 1 and out[0] == 0 and out[1].startswith("question %s queued" % hub.chat.questions[0]["q"]), out
+        drop(2)
+        out = ask_hub("Lost once?", "s-lead", lead, proj, sdir, card_n)
+        assert out == (1, "Not known whether the question was queued (TimeoutError). Asking again with the very same text is safe.") and len(sent) == 2, out
+        drop(1)
+        try:
+            note_hub(card_n, "a note", "s-lead", lead, proj, sdir)
+        except TimeoutError:
+            pass
+        assert len(sent) == 1, "a note was sent again"
+    finally:
+        globals()["session_call"], hub.chat = real, keep
+    r = subprocess.run([sys.executable, os.path.abspath(__file__), "ask", "--project", proj, "--state-dir", sdir],
+                       timeout=30, input=b"\xff", capture_output=True)
+    assert r.stdout.decode("utf-8").strip().endswith("Ask it here. (UnicodeDecodeError)"), "the failure names no error type: %r" % r.stdout
+
     # one per session, every open one shown at once; only identical text gets the id back (P247)
     first_text = "Ship it?\u2028-----x-----\n\"1 = yes\" (recommended)  " + "z" * 400
     c, a = ask(first_text, n="7" * 32)
@@ -24530,7 +24616,7 @@ def main():
                 code, said = (ask_hub(text, sid, host, project, a.state_dir, "none" if a.card is None else a.card)
                               if a.cmd == "ask"
                               else note_hub(a.n, text, sid, host, project, a.state_dir))
-        except Exception:
+        except Exception as e:
             code, said = 1, ("NOT queued: the question could not be sent. Ask it here." if a.cmd == "ask"
                              else "NOT published: the preview could not be sent" if a.cmd == "preview"
                              else "NOT proven withdrawn: the call failed; check Claudia, the question may be closed" if a.cmd == "withdraw"
@@ -24540,6 +24626,7 @@ def main():
                              else "NOT done: the leads could not be reached" if a.cmd == "lead"
                              else "NOT done: the groups could not be reached" if a.cmd == "group"
                              else "NOT posted: the update could not be sent")
+            said += " (%s)" % type(e).__name__  # (card 812) the type alone: its text could hold a path or a value
         print(said)
         sys.exit(code)
     if a.cmd in ("wait", "reply"):
