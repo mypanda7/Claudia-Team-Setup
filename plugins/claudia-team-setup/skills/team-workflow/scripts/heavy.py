@@ -493,13 +493,13 @@ def check_selftest(home: Path, env: dict, me: str, job, go, until) -> None:
 
     commit()
     before = runs()
-    blocker = job("k", 1)
-    until(lambda: (home / "order").read_text().endswith("k "), "the blocker did not start")
+    blocker = job("l", 1)  # a name of its own: the two-job test below uses i, j and k
+    until(lambda: (home / "order").read_text().endswith("l "), "the blocker did not start")
     twins = [subprocess.Popen([sys.executable, me, "check", *command], cwd=repo, env=env, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL) for _ in range(2)]
     queue = home / ".claude" / "claudia-team-setup" / "heavy-queue"
     until(lambda: len(list(queue.glob("*.job"))) >= 3, "the two checks got no tickets")
-    go("k")
+    go("l")
     assert [p.wait(30) for p in (blocker, *twins)] == [0, 0, 0]
     assert runs() - before == 1, f"two queued identical checks ran {runs() - before} times"
 
