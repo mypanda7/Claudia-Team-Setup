@@ -6347,7 +6347,8 @@ class ChatStore:
             self.codes.clear()
             self.autos.clear()
             kept = self.pairs[keep].get("device") if keep else None
-            self._cut([i for i in self.pairs if i != keep], True, lambda device: device != kept)
+            self._cut([i for i in self.pairs if i != keep], True,
+                      lambda r: r["pair"] != keep and (r["device"] is None or r["device"] != kept))
             return self.rekey() if self.rekey else None
 
     def set_password(self, text, pid):
@@ -6611,13 +6612,13 @@ class ChatStore:
                 return 422, {"error": "unknown_device"}
             self.owner_at = self.clock()
             gone = [pid] if device is None else [i for i, p in self.pairs.items() if p.get("device") == device]
-            self._cut(gone, device is not None, lambda d: d == device)
+            self._cut(gone, device is not None, lambda r: device is not None and r["device"] == device)
             return 200, {"pairings": self._pairings(me)}
 
-    def _cut(self, gone, free, removed=lambda device: False):  # lock held: these windows are revoked; free: their link slots come back at once (row 650)
+    def _cut(self, gone, free, removed=lambda record: False):  # lock held: these windows are revoked; free: their link slots come back at once (row 650)
         # (row 840 P4, Security C) what they sent and was not yet seen is never given again. A restart forgets the windows, so the record's
-        # browser is matched too (removed: whether that browser was put out)
-        dead = [i for i, r in self.flight.items() if r["pair"] in gone or r["device"] is not None and removed(r["device"])]
+        # browser is matched too (removed: whether this puts out the record's sender)
+        dead = [i for i, r in self.flight.items() if r["pair"] in gone or removed(r)]
         for i in dead:
             m = self._msg(i)
             if m and self.flight[i]["state"] != "unproven":
@@ -7250,6 +7251,9 @@ def read_queue(state_dir, project):
             queue, records = parse_waiting(bytes(got[0])), parse_handed(held[0]) if held else {}
             if queue is None or records is None:
                 return None
+            for m in queue[0]:
+                if records.get(m["id"], {}).get("state") == "held":
+                    m["held"] = True  # it waits for Try again
             return [m for m in queue[0] if records.get(m["id"], {}).get("state") != "out"], queue[1]
     try:
         with open(waiting_file(state_dir, project), "rb") as f:
@@ -7267,7 +7271,7 @@ def queue_ids(state_dir, project):
     if got is None and (os.path.isfile(db_file(state_dir, project)) or os.path.exists(waiting_file(state_dir, project))):
         return 2, "queue not readable"
     messages, questions = got or ([], [])
-    rows = {m["row"] for m in messages}
+    rows = {m["row"] for m in messages if not m.get("held")}  # no wake hands a held one over
     try:
         with open(waiting_file(state_dir, project), "rb") as f:
             rows |= {n["row"] for n in json.loads(f.read(WAIT_FILE_MAX + 1)).get("notices", []) if isinstance(n["row"], str)}
@@ -7316,7 +7320,7 @@ HELD_DUE_MIN, TAKEN_DUE_MIN = 3, 15  # (row 724) minutes after which `delivery-c
 
 
 def delivery_stores(state_dir, project, legacy=False):
-    """(held messages, {row: [history entry]}, {message id: unproven record}) read without writing or creating anything; raises when a store
+    """(held messages, {row: [history entry]}, {message id: hand-out record}) read without writing or creating anything; raises when a store
     is not readable or is not what the hub writes. A message on its way to its session is not held (row 840 P4). Each store comes from the database, else (legacy: always) from its old JSON file."""
     def old(path, limit, parse, empty):
         try:
@@ -7364,8 +7368,7 @@ def delivery_stores(state_dir, project, legacy=False):
         waiting = old(waiting_file(state_dir, project), WAIT_FILE_MAX, parse_waiting, ([], []))
     if rows is None:
         rows = old(history_file(state_dir, project), HIST_FILE_MAX, parse_history, {})
-    return ([m for m in waiting[0] if records.get(m["id"], {}).get("state") != "out"], rows,
-            {i: r for i, r in records.items() if r["state"] == "unproven"})
+    return [m for m in waiting[0] if records.get(m["id"], {}).get("state") != "out"], rows, records
 
 
 def delivery_check(state_dir, project, now=None):
@@ -7378,11 +7381,11 @@ def delivery_check(state_dir, project, now=None):
     (then the lines the old JSON files still give)."""
     lines, due, bad, now = [], [], False, time.time() if now is None else now
     try:
-        held, convs, doubt = delivery_stores(state_dir, project)
+        held, convs, records = delivery_stores(state_dir, project)
     except Exception as e:
         lines, bad = ["db unreadable: " + type(e).__name__], True
         try:
-            held, convs, doubt = delivery_stores(state_dir, project, legacy=True)
+            held, convs, records = delivery_stores(state_dir, project, legacy=True)
         except Exception:
             return 3, lines
     ids = {m["id"] for m in held}  # a held message is in the history too
@@ -7390,6 +7393,8 @@ def delivery_check(state_dir, project, now=None):
         conv = [e for e in convs.get(row, []) if e["id"] not in ids and not e.get("react") and not {"unconfirmed", "closing"} & e.keys()]
         mine = [n for n, e in enumerate(conv) if e["from"] == "me"]
         waits = [m for m in held if m["row"] == row] + [conv[n] for n in mine if conv[n].get("state") == "queued"]
+        # (row 840 P4) one that waits for Try again is handed over by no wake
+        wake = [m["at"] for m in waits if records.get(m["id"], {}).get("state") != "held"]
         if waits:
             m, state = min(waits, key=lambda m: m["at"]), "HELD"
         elif mine:
@@ -7400,12 +7405,12 @@ def delivery_check(state_dir, project, now=None):
             continue
         age = max(0, now - saved_epoch(m["at"])) / 60
         lines.append("%s %s age=%dm id=%s" % (row, state, age, m["id"]))
-        if state == "HELD" and age > HELD_DUE_MIN:
+        if state == "HELD" and wake and (now - saved_epoch(min(wake))) / 60 > HELD_DUE_MIN:
             due.append("WAKE " + row)
         elif state == "TAKEN-NO-REPLY" and age > TAKEN_DUE_MIN:
             due.append("ASK " + row)
-    for mid, r in doubt.items():
-        if now - r["at"] > HAND_LOST and wake_rows([r["row"]]):  # any other key could forge a line
+    for mid, r in records.items():
+        if r["state"] == "unproven" and now - r["at"] > HAND_LOST and wake_rows([r["row"]]):  # any other key could forge a line
             lines.append("%s TAKEN-UNPROVEN age=%dm id=%s" % (r["row"], (now - r["at"]) / 60, mid))
             due.append("ASK " + r["row"])
     return 3 if bad else 1 if due else 0, lines + list(dict.fromkeys(due))
@@ -23376,18 +23381,26 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
         tape(other(), key="devops")
         looks()
         assert m["state"] == "queued" and state(m) == "held" and take("devops") is None, ("given again by itself", state(m))
+        code, lines = delivery_check(sd[0], proj, now=wall[0] + HELD_DUE_MIN * 60 + 60)  # no wake hands it over, so none is asked for
+        assert lines[0].startswith("devops HELD ") and "WAKE devops" not in lines, ("a wake for a message held for Try again", lines)
+        assert json.loads(queue_ids(sd[0], proj)[1])["rows"] == [], ("its row is named to be woken", queue_ids(sd[0], proj))
         assert hub.chat.retry(m["id"], window()["pair"]) == (200, {})
         got = take("devops")
         assert given(got) == m["id"] and got["again"] is True, got
 
     def a_removed_browser_gets_nothing_again():  # Security C: after a restart the window is gone, the browser is what is removed
-        for how, when in (("removed", "before"), ("removed", "after"), ("password", "before")):
+        for how, when in (("removed", "before"), ("removed", "after"), ("password", "before"), ("password", "no browser")):
             rig()
             devices = lambda: Devices(os.path.join(sd[0], "devices.json"), db=hub.chat.db)
             hub.chat.devices = devices()
+            if when == "no browser":  # it could not be written, so the link's window has none
+                hub.chat.devices.add = lambda gen=None: None
             own = window()
             m = send(pair=own["pair"])
             assert given(take()) == m["id"]
+            if when == "no browser":
+                hub.chat._reset(secrets.token_hex(8), own["pair"])
+                assert state(m) == "out", "the window that changed the password lost its own message"
             boot()
             hub.chat.devices = devices()
             tape(other())
