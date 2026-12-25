@@ -359,7 +359,7 @@ These add to the numbered steps above.
   Every other slip (a reason line, a title that leaves a piece out, MODEL, RED WITHOUT FIX, GATEWAY, FILES, a memory id or owner quote, a task-board row, a result with no
   commit id, an unpushed code commit that no result names) only prints a `warning:` line and the commit goes through (PS22). A records commit still carries only its own
   piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01).
-  Scripts first (owner): `team.py git records-commit <files> -m "Team records: <task>"` does the stage, check and commit in one call; when its check finds a problem it puts `<redacted-fixture>` in
+  Scripts first (owner): `team.py git records-commit <files> -m "Team records: <task>"` does the stage, check and commit in one call; only when its check finds a secret shape (PS76) it puts `<redacted-fixture>` in
   place of each secret shape in the staged `.handoff/` records, and of any settings value or key format on the same line (P124), and prints the count, never the value.
   `team.py git push-team <sha> --repo
   <team repo> --words <private-words file> --project <dir>` pushes the team repo only after the
@@ -595,8 +595,8 @@ session. The grouped view is a file beside the board (P270).
     <name>`, `Hold: outside`) does not stand in for the name: a held card names the session that watches for the answer. The
     refusal names the row and gives the text to add (PS76).
   - A value that says nobody is no name: one that starts with `none`, `nobody`, `no one`, `unassigned` or `tbd`, or is empty
-    or a bare dash (PS59), or is still the `<session name>` of the text to add (PS76). An `Assigned:` in quotes or backticks,
-    or with another tag such as `Hold:` right after it, names no one (PS76).
+    or a bare dash (PS59), or is still the `<session name>` of the text to add (PS76). An `Assigned:` with a quote mark or
+    backtick right beside it, or another tag such as `Hold:` right after it, names no one (PS76).
   - A row needs `Hold: owner` in Stage when its Stage or Next says `waiting` or `waits`, then `for` or `on`, then the owner,
     the owner's, or (with `the` or `your` before it) a push or push word, or says `Waiting for: ... Owner`, `owner's call`,
     `your call` or `Needs you:`, or its Next starts with `Owner:`. A wait said right after `not`, `nothing`, `nothing is` or
