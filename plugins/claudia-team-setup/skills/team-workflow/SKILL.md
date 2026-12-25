@@ -1726,7 +1726,7 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     names the first judges; a failed executor launch, a refused launch, or the `--max-cycles` cap, stops it
     with no answer (P86).
   - Judges are picked by their judging record, from a wider pool of models (owner, 2026-12-07). The final
-    check, `gateway.py review <id> pass|wrong|partly|unusable|unused`, gives every judge that approved that answer the same verdict; a
+    check, `gateway.py review <id> pass|wrong|partly|unusable|unused`, records every judge that approved that answer `pass`, `wrong` (any kind of fail) or `unused`; a
     failed judge call or a reply with no verdict counts against the judge. Models with 3 or more reviewed
     verdicts and a good record judge first, counted under the model that answered; then the general scores.
     A model with a poor judging record is not picked. A judge with no verdict is asked once more before it
