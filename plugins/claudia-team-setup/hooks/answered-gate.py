@@ -8,6 +8,9 @@ question checks an answer and never asks for a build. In a session started from 
 the session asks with its `wrap_up` question instead (owner, 2026-11-25). No question passes between sessions
 (owner, 2026-11-25, P41): a message to another session (SendMessage, send_message) that carries an owner
 question for it to ask, or a dialog that asks one on another session's behalf, is denied.
+In a message, a phrase that only reports a question (`has an open question for the owner`, `I have asked the owner`),
+carries the owner's words or answer, or tells the other session to ask its own questions passes no question (PS89);
+anything that cannot be told apart from a relay stays denied, and a dialog or `hub.py ask` is read as before (PS89).
 A Team Hub question (`hub.py ask`) gets the same checks (P202): only the session itself runs it, never a sub-agent
 (the hook input carries `agent_id`), only from Bash, and only as one command of its own with the text in one quoted
 heredoc the gate can read (P202); a sub-agent's `hub.py note` or `hub.py preview` is denied too (P202); `ask --card <digits>` is allowed (P231). A hub call is a Python program
@@ -48,6 +51,25 @@ NEW = re.compile(r"(?i)^\s*(\*\*)?new:")
 RELAY = re.compile(r"(?i)(\b(ask|put|pass|relay|forward|check)\w* (it |this |that |this question |the question |these )?(to |with )?(the )?owner\b"
                    r"|\b(owner|open) question (for|from) \w+\b|\bquestion for the owner\b|\bneeds? the owner'?s? (answer|1)\b"
                    r"|\bon behalf of\b|^\s*(request|question) from \w+|\b\w+ (asks|is asking|wants to know)\s*:)")
+# What brings a question along after such a phrase: it then stays for RELAY to read.
+CARRIED = r"(?!(?:(?!\.(?:\s|$))[^\n])*?(?::(?!\d)|\b(?:whether|which|what|if|how|or|please|ask)\b))"
+# PS89: phrases in a message that only report a question or carry the owner's answer pass no question. Each is blanked
+# before RELAY reads the message, so other relaying words in it still count. A phrase stays when its paragraph holds a
+# `?`, or the rest of its sentence holds a `:` or a word that brings the question itself (whether, which, ask, please).
+STATUS = re.compile(r"""(?ix)\b(?:
+      (?:has|have|no|any)\ (?:an\ |one\ |a\ )?(?:open\ )?(?:owner\ )?question\ for\ the\ owner
+    | no\ (?:open|owner)\ question\ (?:for|from)\ (?:you|me)
+    | asks\ the\ owner(?=\ in\ (?:its|their|his|her)\ own\ session\b)
+    | (?:asked|(?:is|am|I'm)\ asking)\ the\ owner(?!\ (?:to|for)\b)
+    | I(?:\ (?:have|will|still|now)|'ve|'ll)?\ ask\ the\ owner(?!\ (?:to|for)\b)
+    | (?:marked(?:\ as)?|already)\ put\ to\ the\ owner
+    | (?:pass\w*|put\w*|relay\w*|forward\w*|checked)\ (?:the\ )?owner(?:['\u2019]s)?(?:\ own)?
+      \ (?:words?|answers?|yes|repl(?:y|ies))\b(?![/-])
+    )""" + CARRIED)
+# "Ask your own questions" hands none over, unless the message also lists what to ask.
+OWN = re.compile(r"""(?ix)\bask\ the\ owner\ (?:your\ (?:own\ )?(?:open\ )?questions?\b
+    |any\ (?:open\ )?questions?\ in\ your\ own\ session\b)""" + CARRIED)
+LISTED = re.compile(r"(?i)\?|\bwhether\b|\bopen points?\b|\bpoints? (?:that|to)\b")
 SEND = ("SendMessage", "mcp__ccd_session_mgmt__send_message", "mcp__ccd_session__send_message")
 SHELLS = ("Bash", "PowerShell", "Monitor")
 PYTHON = re.compile(r"python[\d.]*w?(\.exe)?|py(\.exe)?")  # a Python program's file name, lower case (P202)
@@ -136,6 +158,13 @@ def question_reason(question: str, opts):
     return None
 
 
+def unreported(body: str) -> str:
+    """The message with its reporting phrases blanked, for the relay check (PS89)."""
+    if not LISTED.search(body):
+        body = OWN.sub(" . ", body)
+    return "".join(p if "?" in p else STATUS.sub(" . ", p) for p in re.split(r"(\n[ \t\r]*\n)", body))
+
+
 def name(word: str) -> str:
     """A path's file name, lower case, read both with and without its backslashes (P202)."""
     return "/".join((re.split(r"[/\\]", word)[-1], word.replace("\\", "").split("/")[-1])).lower()
@@ -205,7 +234,7 @@ def decide(payload: dict, env=None, up=claudia_up):
         body = " ".join(str(args.get(k, "")) for k in ("message", "text", "content", "prompt"))
         # A RULE / RESET notice with no `?` only states a rule (QA P41 N1); anything else that matches is a relay.
         notice = re.match(r"\s*(RULE|RESET):", body) and "?" not in body
-        if RELAY.search(body) and not notice:
+        if RELAY.search(unreported(body)) and not notice:
             return ("Answered gate (owner, 2026-11-25): \"MAKE SURE that no questions are passed between sessions\". "
                     "Do not send an owner question to another session to ask. Ask it yourself, in this session "
                     "(a sub session: `wrap_up` with `ask`, buttons and `blocked: true`). To another session say only "
@@ -267,6 +296,38 @@ def selftest() -> None:
     for miss in ("Ask owner: which?", "Check with the owner whether X?", "Put this question to the owner: A or B?",
                  "Please ask the owner whether to keep the strip.", "RULE: ask the owner: A or B?"):
         assert decide({"tool_name": "SendMessage", "tool_input": {"message": miss}}), miss
+    def sent(text):
+        return decide({"tool_name": "SendMessage", "tool_input": {"to": "x", "message": text}})
+
+    # PS89: a report that a question exists, and the owner's answer carried on, pass no question
+    for ok in ("Designer has an open question for the owner in this session.",
+               "DevOps has an open question for the owner.\nCLEAR: skipped its work is pending",
+               "Claudia shows no open question from you and nothing held.",
+               "DevOps asks the owner in its own session.",
+               "I am asking the owner here first.", "I'm asking the owner about the wording from here.",
+               "If the commit changes, I ask the owner again.", "I have asked the owner.",
+               "Both points are marked as put to the owner under the result.",
+               "Please pass the owner's words to the writer.", "Lead Developer, relaying the owner\u2019s answers from today.",
+               "I checked the owner's words in the notes.",
+               "Propose it first. Ask the owner your own questions one at a time.",
+               "Ask the owner any open questions in your own session."):
+        assert sent(ok) is None, "PS89 no question is passed: " + ok
+    # PS89 still stopped: the words beside a report, a question in them or after them, and what cannot be told apart
+    for stop in ("Designer has an open question for the owner: keep the strip",
+                 "Designer has an open question for the owner in this session. Keep or drop the strip?",
+                 "Keep or drop the strip? I have asked the owner.",
+                 "Designer has an open question for the owner in this session.\nPlease ask the owner to pick a colour.",
+                 "I have a question for the owner, please ask it for me.",
+                 "I asked the owner whether to keep the strip.", "DevOps asks the owner to pick a colour.",
+                 "Ask the owner your own questions, starting with this one: keep the strip.",
+                 "Ask the owner one question with these words: keep the strip.",
+                 "Pass the owner's words to him as this question: keep or drop.",
+                 "Ask the owner your open questions here. Points that look open: the button, the note.",
+                 "Ask the owner your own questions.\n\nCover whether the sheet names the address.",
+                 "I am asking the owner (keep the strip or drop it).",
+                 "This needs the owner's 1 before the build.", "Make sure the Designer is asking the owner for a colour."):
+        assert sent(stop), "PS89 still a relay: " + stop
+    assert ask("I have asked the owner. Keep the strip", "Yes", "No") == RELAY_DENY, "PS89 a dialog is read as before"
     assert ask("Request from Designer: which line?", "A", "B"), "asked for another session"
     assert ask("The Designer asks: which line?", "A", "B"), "asked for another session"
     legal = "[claudia-team-setup:legal]\nLEGAL: Does the terms page need an age clause? Context: sign-up asks the age."

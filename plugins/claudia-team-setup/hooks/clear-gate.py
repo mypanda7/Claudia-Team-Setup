@@ -6,6 +6,8 @@ PreToolUse on SendMessage / send_message / clear_session, PostToolUse on clear_s
   message has a line `CLEAR: skipped <reason>` (something is pending there, or `Remote Control on, owner away`, P195; a reason naming Remote Control passes only
   as that form, alone, qa-P195 B4; one with the word `remote` or `RC` in it is taken as naming it, qa-P195 B6). Otherwise it is
   denied once with the steps, and the sender clears or states the reason and resends.
+- `CLEAR: skipped,` (or `:` / `;`) passes only when the reason names pending work and says neither that nothing is
+  pending nor that the sender does not know (PS89).
 - The exact one-line `RESET: before new task|threshold from <name>` and `WAKE` always pass. A `RULE:`
   notice is gated like a task (owner: clear before every message that starts a turn).
 - A skip reason that names nothing pending ("notice only", "not known", "none", "not a task")
@@ -30,7 +32,7 @@ import time
 SEND_TOOLS = ("SendMessage", "mcp__ccd_session_mgmt__send_message")
 CLEAR_TOOL = "mcp__ccd_session_mgmt__clear_session"
 PREFIX = re.compile(r"^\s*\[(?:claudia-team-setup|startup-team):[^\]]*\]\s*")  # old name
-SKIPPED = re.compile(r"(?m)^\s*CLEAR: skipped[ \t]+\S")
+SKIPPED = re.compile(r"(?m)^\s*CLEAR: skipped[ \t]*[,:;]?[ \t]+\S")
 # Only the exact one-line forms pass, so no task rides in on them.
 RESET = re.compile(r"RESET: (before new task|threshold) from [^\n]{1,80}\s*$")
 WAKE = re.compile(r"WAKE\s*$")
@@ -39,6 +41,14 @@ RULE = re.compile(r"(?m)^\s*RULE:")  # any line of the message (PS73)
 VAGUE = re.compile(r"(?i)\b(notice|not known|unknown|n/a|none|nothing|not a (new )?task|no task|unsure)\b")
 CONCRETE = re.compile(r"(?i)\b(piece|P\d+|fail\w*|re-?test|fix round|question|approval|build\w*|running|open|out|waiting|review|deploy|push|audit)\b")
 SKIP_LINE = re.compile(r"(?im)^\s*CLEAR: skipped\b([^\n]*)$")
+# PS89: `skipped,` (or `:` / `;`) was refused whatever it named. It passes only on a sign of pending work, with no word
+# that names nothing and no "I do not know" or "no piece": stricter than the form with a space, so nothing that was
+# rightly stopped gets through on punctuation.
+PUNCT = re.compile(r"[ \t]*[,:;]")
+PENDING = re.compile(r"(?i)\b(pending|queued|waits for|in progress|mid-task|uncommitted|partial)\b")
+UNSURE = re.compile(r"(?i)\b(?:do not|don't|did not|didn't|cannot|can't|have not|haven't)\s+(?:know|see|clear|check)\w*"
+                    r"|\bnot (?:checked|sure)\b|\bwhether\b"
+                    r"|\bno\s+(?:\w+\s+){0,2}(?:pending|open|out|running|task|work|question|piece)\b")
 
 
 # Remote Control is a reason only with the owner away (P195): "Remote Control on" alone is the replaced habit (P181).
@@ -54,6 +64,10 @@ def vague_skip(text: str) -> bool:
     m = SKIP_LINE.search(text)
     if m and REMOTE.search(m.group(1)):
         return not AWAY.fullmatch(m.group(1))
+    if m and PUNCT.match(m.group(1)):
+        reason = m.group(1)
+        return bool(VAGUE.search(reason) or UNSURE.search(reason)
+                    or not (CONCRETE.search(reason) or PENDING.search(reason)))
     return bool(m and VAGUE.search(m.group(1)) and not CONCRETE.search(m.group(1)))
 # Reports go up to these; they clear themselves at close, or each other past the written Threshold (P198).
 MAIN = ("tech-lead", "project-manager", "optimization", "advisor", "sales-manager")
@@ -176,7 +190,8 @@ def decide(payload: dict):
         return None
     return (f"Clear gate: {name} was not cleared since your last task message to it. If nothing is "
             f"pending there, clear it first, Remote Control on or off (on: switch it off, clear, on again "
-            f"after its next turn; team-workflow Step 12): clear_session for a session you started, otherwise send "
+            f"after its next turn; team-workflow Step 12): clear_session for a session you started (read its `label` "
+            f"with get_session and pass it as `session`, or the call is refused, P209), otherwise send "
             f"`[claudia-team-setup:{name}] RESET: before new task from <your name>` and wait until its turn "
             f"has ended), then resend. If something is pending there, resend with a first line "
             f"`CLEAR: skipped <what is pending>`.")
@@ -243,6 +258,17 @@ def selftest() -> None:
                     "R.C. on, piece P3 out", "remote ctrl on (P181)", "Remote  Control on, owner away"):
             assert vague_skip("CLEAR: skipped " + bad), ("any spelling of Remote Control is refused (qa-P195 B6)", bad)
         assert not vague_skip("CLEAR: skipped piece P3 out, source review open"), "rc inside a word is no Remote Control (qa-P195 B6)"
+        # PS89: a comma, colon or semicolon after `skipped` passes when the reason names pending work
+        for n, real in enumerate((", your running checks are pending with you", ": the card 9 full check is pending",
+                                  "; piece P3 is out", ", you are waiting on this reply", ", your work is in progress")):
+            assert call("SendMessage", to="local_qa", message=f"CLEAR: skipped{real}\ntask {n}") is None, ("PS89 pending named", real)
+        for bad in (", nothing pending, the last build is done", ", not cleared this turn", ", I did not clear your session",
+                    ", I do not know whether you have a piece out", ", I can't see what is pending in your session",
+                    ", a wrap-up only, no clear", ", no piece is out", ": notice only", ", reply only",
+                    ", Remote Control on", ": Remote Control on, piece P3 out", ", Remote Control on, owner away"):
+            said = call("SendMessage", to="local_qa", message=f"CLEAR: skipped{bad}\ntask")
+            assert said and "must name what is pending" in said, ("PS89 names nothing pending", bad)
+        assert "as `session`" in call("SendMessage", to="local_qa", message="a new task"), "PS89 the clear needs its label (P209)"
         assert call(CLEAR_TOOL, session_id="local_abc") is None
         assert call("mcp__ccd_session_mgmt__send_message", session_id="local_abc", message="t") is not None, "Pre clear only"
         call(CLEAR_TOOL, event="PostToolUse", session_id="local_abc")
