@@ -7449,7 +7449,7 @@ def read_password(path):
         return "skip"
 
 
-UNLOCK_SECONDS = 900  # (row 679, U2) a typed PIN opens a window for a push this long, counted from the typing, never sliding
+UNLOCK_SECONDS = 86400  # (row 679, owner 2026-12-25: a right PIN once a day) a typed PIN opens a window for pushes this long, counted from the typing, never sliding
 UNLOCK_BLOCK = 86400  # (row 679, U3) after any PIN change no mark counts for a day
 UNLOCK = {"marks": {}, "block": 0.0}  # memory only: lost at a restart (U1)
 UNLOCK_LOCK = threading.Lock()
@@ -7470,14 +7470,6 @@ def _unlock_ok(me, now):  # lock held
 def unlock_valid(me, now):
     with UNLOCK_LOCK:
         return _unlock_ok(me, now)
-
-
-def unlock_use(me, now):
-    """(row 679, U2) True once per typed PIN: the mark is taken whether or not it was valid."""
-    with UNLOCK_LOCK:
-        ok = _unlock_ok(me, now)
-        UNLOCK["marks"].pop(me, None)
-        return ok
 
 
 def unlock_clear_all():
@@ -7535,12 +7527,9 @@ def unlock_selftest():
         t = 1000.0
         assert not unlock_valid("w1", t), "a window nobody typed the PIN in has no mark"
         unlock_set("w1", t)
-        assert unlock_valid("w1", t + 899) and not unlock_valid("w1", t + 901), "valid 14:59, not 15:01"
-        assert unlock_valid("w1", t + 899), "not sliding and not used up by a look"
-        assert unlock_use("w1", t + 10) and not unlock_use("w1", t + 11), "one push per unlock"
-        unlock_set("w1", t)
-        assert not unlock_use("w1", t + 901) and not unlock_valid("w1", t + 5), "a late use takes the mark"
-        unlock_set("w1", t)
+        assert unlock_valid("w1", t + 86399) and not unlock_valid("w1", t + 86400), "valid for one day, not a second more"
+        assert unlock_valid("w1", t + 86399), "not sliding and not used up by a look"
+        assert not unlock_valid("w1", t - 1), "a mark from after now"
         unlock_set("w2", t)
         pin_changed(t + 5)
         assert not unlock_valid("w1", t + 6) and not unlock_valid("w2", t + 6), "a PIN change clears every mark"
@@ -10007,6 +9996,8 @@ def push_worker(hub, project, rel, run, wid, stored):
         res = None
     try:
         got = (res or {}).get("repos") or {}
+        if any(r.get("word") == "remote" for r in got.values()):
+            unlock_clear_all()  # (row 679, Security) a push address nobody confirmed, or one that changed: the PIN is asked again
         for name, r in run["repos"].items():
             st = (got.get(name) or {}).get("state")
             r["state"] = "pushed" if st == "pushed" else "unknown" if st in (None, "unknown") else "stopped"
@@ -10054,7 +10045,7 @@ def push_late(hub, rel, rows, rev, now):
 def push_press(hub, op, me, now=None):
     """POST /api/board/push with the new body {rows, rev, release: {digest, view}, pin} (or any body while the new line is on): (code, body).
     The order of plan 3 with Security's U1 to U4, M1b, M4, M5, A1: the first refusal answers, nothing has run, and every press leaves one line
-    in the attempt log. A window with a valid unlock (its PIN typed in the last 15 minutes, one push per unlock) is not asked for the PIN
+    in the attempt log. A window with a valid unlock (its PIN typed there in the last day) is not asked for the PIN
     again; any other proven browser window types it here. A window opened by a link has no device key: it is never unlocked and never gets as far as the PIN."""
     now = time.time() if now is None else now
     cs, project = hub.chat, hub.project
@@ -10126,7 +10117,7 @@ def push_press(hub, op, me, now=None):
             late = push_late(hub, rel, rows, rev, now)  # (plan step 6) the cheap checks again, now that nothing else can start a push
             if late:
                 return end(*late)
-            if not unlock_use(key, now):  # one push per unlock
+            if not unlock_valid(key, now):  # again under the lock: a PIN change since the first look cleared it
                 return end(403, {"error": "pin"}, "locked")
             run = {"v": 1, "id": secrets.token_hex(4), "at": utc(), "cards": cards,
                    "repos": {r["name"]: {"sha": r["tip"][:7], "state": "running"} for r in rel["repos"]}, "state": "running", "told": False}
@@ -10660,21 +10651,36 @@ def push_route_selftest():
             got = press(pin=PIN_TEXT)
             assert got == (409, {"error": "changed"}) and not runs and len(tries) == 2 and unlock_valid("d:" + dev, now[0]), got
             assert push_doc(db, "pin", None) == row, "a proven press changed the shared row"
-            # 6 the page asks again and the press goes without the PIN; the unlock is then used up, so the next press needs the PIN again
+            typed_at = now[0]  # step 7 counts the day from here
+            # 6 the page asks again and the press goes without the PIN; so does the next release that day (owner, once a day)
             assert press() == (200, {"state": "pushing"}) and len(runs) == 1 and len(tries) == 2, "an unlocked window was asked for the PIN again, or did not push"
             assert any(m["text"].startswith("Push started from window") for m in cs.convs["devops"]), "no start notice"
             assert push_run_load(db)["state"] == "done" and push_run_load(db)["told"] is True, push_run_load(db)
             assert any(m.get("result") for m in cs.convs["devops"]), "DevOps was not told"
             newrel()
-            assert press() == (403, {"error": "pin"}) and len(runs) == 1, "a second press in the same unlock went without the PIN"
-            # 7 an unlocked window pushes with no PIN at all
-            unlock_set("d:" + dev, now[0])
-            tr = len(tries)
-            assert press() == (200, {"state": "pushing"}) and len(runs) == 2 and len(tries) == tr, "an unlocked press asked for the PIN or did not push"
+            assert press() == (200, {"state": "pushing"}) and len(runs) == 2 and len(tries) == 2, "a second release the same day asked for the PIN or did not push"
+            assert press()[0] == 409 and len(runs) == 2, "the same release went twice in one unlock"
+            # 7 the day counts from the typing: a push late in it still goes and does not make it longer; another browser has no part in it
             newrel()
+            now[0] = typed_at + UNLOCK_SECONDS - 10
+            assert press() == (200, {"state": "pushing"}) and len(runs) == 3 and len(tries) == 2, "a press late in the day asked for the PIN or did not push"
+            newrel()
+            cs.pairs["po"] = {"revoked": False, "closed": False, "via": "device", "device": "c" * 16}
+            now[0] -= 4
+            assert press("po") == (403, {"error": "pin"}) and len(runs) == 3, "another browser used this one's PIN"
+            now[0] = typed_at + UNLOCK_SECONDS - 4
+            assert press() == (403, {"error": "pin"}) and len(runs) == 3, "a push made the day longer"
+            # 7b a push address that is new or changed stops the run, and the PIN is asked again in every window
             unlock_set("d:" + dev, now[0])
-            now[0] += 901
-            assert press() == (403, {"error": "pin"}) and len(runs) == 2, "an old unlock still counted"
+            unlock_set("d:" + "c" * 16, now[0])
+            globals()["push_release"] = lambda p, rel, say, again=None, stored=None: {"state": "stopped", "repos": {"project": {"sha": "aaaaaaa", "state": "not_pushed", "word": "remote"}}}
+            assert press() == (200, {"state": "pushing"}) and len(runs) == 3
+            assert not UNLOCK["marks"], "an unknown push address kept an unlock"
+            globals()["push_release"] = fake_push
+            newrel()
+            assert press() == (403, {"error": "pin"}) and len(runs) == 3, "a press after an unknown push address went without the PIN"
+            now[0] = typed_at + 1000
+            runs.pop()
             # 8 the press refusals, each with the unlock in place
             def unlocked():
                 unlock_set("d:" + dev, now[0] + 4)
@@ -10732,6 +10738,14 @@ def push_route_selftest():
             cs.db = None
             assert press() == (503, {"error": "store"}) and len(runs) == n_runs
             cs.db = db
+            # 11b a PIN change between the first look and the start: the mark is looked at again under the lock
+            unlocked()
+            real_late = globals()["push_late"]
+            globals()["push_late"] = lambda *a: unlock_clear_all()
+            try:
+                assert press() == (403, {"error": "pin"}) and len(runs) == n_runs, "a PIN change during a press did not stop it"
+            finally:
+                globals()["push_late"] = real_late
             # 12 a PIN change blocks for a day
             pin_changed(now[0])
             assert not unlock_valid("d:" + dev, now[0] + 1)
