@@ -401,7 +401,7 @@ def selftest() -> None:
                 (home / "spill").mkdir()
                 (folder.parent / "heavy-spill-dir").write_text(str(home / "spill") + "\n")
                 env["LOCALAPPDATA"] = str(home / "local")
-                one = job("i", 1)
+                one = job("i", 1, got=FINE)
                 until(lambda: "i" in order(), "the first of two did not start")
                 two = job("j", 2, got=[59, 6144, 90, 1.9, 49, 0.9])
                 until(lambda: "j" in order(), "no second job beside the first")
