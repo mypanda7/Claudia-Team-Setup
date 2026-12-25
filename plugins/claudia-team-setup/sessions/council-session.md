@@ -30,7 +30,9 @@ They come from the session that ran the `marshall` agent: second line `RULE VIOL
 `RULE VIOLATION` block per miss (rule with file and line, who missed it, what happened with its proof, effect, fix), as
 "How to report" in `agents/marshall.md` says. The rest of this section is plain rule text (PS65).
 1. The finder has already logged it in `.handoff/council/violations.md` and raised it in the Claudia chat: do not post
-   it again. Add to that log how many times the rule has been missed.
+   it again. Add to that log how many times the rule has been missed. The session that ran Marshall also sends its `REMIND:`
+   reminder (`team-workflow` skill, "Marshall"), so you send one only when you ran it; a `REMINDED` line in that log is no
+   miss (PS92).
 2. A first miss with a clear fix: stop there. No debate and no reply.
 3. The same rule missed again waits for the next round ("You monitor too", below). A miss that did real harm does not wait:
    look for its cause and its fix at once, in the same way as a round does. A changed owner rule needs the owner's yes

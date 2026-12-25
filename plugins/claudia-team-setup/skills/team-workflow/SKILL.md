@@ -710,6 +710,25 @@ Council never posts it. In this order, in the same turn, also when the miss is i
 Fix the miss without waiting for The Council. An agent that ran Marshall returns the blocks in its result, and its session
 does these steps.
 
+The reminder (PS92). A `REMIND:` line in Marshall's answer, on any verdict, has the session that ran it send the named
+session one reminder, in the same turn. This is the one exception to every "never send" line about Marshall, here, in
+`agents/marshall.md` and in `sessions/council-session.md`; nothing else Marshall may or may not do changes (PS92). An
+agent that ran Marshall returns the line in its result, and its session sends it (PS92).
+1. Look in `.handoff/council/violations.md` for the last `REMINDED` line of that session. No new piece in its queue since
+   that line: send nothing.
+2. Send it, by session id, as these three lines:
+   ```
+   [claudia-team-setup:<its name>]
+   CLEAR: skipped <how many> pieces waiting
+   REMINDER from Marshall: <their card or piece ids> wait and no helper runs. Start one helper for each independent piece, all at once, or write an `ALONE: <reason>` line. No reply needed.
+   ```
+   It is no task and no owner question, and it holds none. The gates apply to it as they are, and a refusal is not
+   worked around (PS92).
+3. Once it is sent, add `REMINDED <date> <session>: <ids>` at the end of that log. It is not a miss and is not counted,
+   and the reminder is not posted in the chat or sent to The Council (PS92).
+A session that ran Marshall and is itself the one with the queue sends nothing and starts its helpers. A miss is still
+raised as above (PS92).
+
 On the other verdicts (PS65): FOLLOWED needs nothing. A CONFLICT is not a violation and goes in no log: the session that
 asked follows "Conflicts go to the owner". A `GAP:` line blames no one: look for it in the same log file, add it when it is
 new, and send it once to AI Team Optimization (the registry's `optimization` entry, first line
