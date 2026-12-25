@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SessionStart, UserPromptSubmit and Stop hook: point at the project's notes (mode in $1).
+# SessionStart, UserPromptSubmit, Stop and PreToolUse hook: notes, temporary orders, unnamed helpers (mode in $1).
 # Finds a Python and hands over to notes.py. Always exits 0 so nothing is ever blocked.
 dir="$(cd "$(dirname "$0")" && pwd)"
 for py in python python3 py; do
