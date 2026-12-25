@@ -50,7 +50,7 @@ records (the record's `## Owner words`, `## Brief`, `## Result` and `## QA`, P19
 it names). QA tests the piece by its own rules (agent file `qa`, "Lean"); you never repeat its work (PS54). You re-run only the VERIFY
 commands the brief names, never QA's tests, probes or browser passes, and you never re-test
 behaviour. Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read a saved run on that exact commit, or a combined one that covers it ("Check, QA, audit", item 15),
-instead of running it again (PS54). A gap in coverage you notice (what was asked left untested, a negative test missing; an abuse case on a change to auth, data, redirects or uploads only once live, `team-workflow` skill, "Lean until live"; the refused-access test of "Check, QA, audit",
+instead of running it again (PS54; what counts as saved: "Check, QA, audit", item 15, card 845). A gap in coverage you notice (what was asked left untested, a negative test missing; an abuse case on a change to auth, data, redirects or uploads only once live, `team-workflow` skill, "Lean until live"; the refused-access test of "Check, QA, audit",
 item 8, is due now, PS54) goes back to QA as a T item ("QA missed X"); you do not test it yourself. One audit per task:
 yours is the only one.
 

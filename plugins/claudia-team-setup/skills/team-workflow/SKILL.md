@@ -697,7 +697,11 @@ disagrees with this list, the list wins (PS54).
 13. A badly written proof line is only a note; a bug fix with no failing test still fails (owner, 2026-12-24, PS54).
 14. No fix rounds for comments alone (except item 12) (owner, 2026-12-24, PS54).
 15. Tests run once per commit and the result is shared (owner, 2026-12-24, PS54). A saved run on the exact commit is read, not run
-    again; QA still walks its own cases (PS54).
+    again; QA still walks its own cases (PS54). Apart from the combined check below, a saved result is reused only for the same commit, command and environment on a
+    clean tree, when it ran and now (card 845). Nobody judges that by eye: run the check as `heavy.py check <command>` ("Safe
+    parallel work") at the top of a git work tree checked out at the commit (a `git archive` copy has no commit to prove).
+    It prints the saved output of a matching pass, else runs it; a failed or interrupted run is never reused (card 845).
+    Name files in the command by paths from the repo's top, so another copy matches (card 845).
     One full check may cover several finished cards: run it on the combined commit; its record names each card's commit it
     covers, with each step timed, and QA and the auditor accept it as that commit's saved run. QA still tests each card. If
     the combined check fails, check the cards one by one. Only the exact version that passed is released; any change means
@@ -1314,7 +1318,9 @@ Every split follows this section; the other files only point here (PS74).
 - **Machine load.** Start with 8 helpers; there is no cap. Only heavy jobs wait their turn: a fresh dependency install (such
   as `npm install`), a full check or a plugin selftest, and an Android build (PS83). They wait in one queue shared by every
   session on the machine, and this is permanent (owner, 2026-12-25, PS90): start each, in the background, as `python <this
-  plugin's folder>/skills/team-workflow/scripts/heavy.py run <command>` (PS90). One runs at a time, first come, first served,
+  plugin's folder>/skills/team-workflow/scripts/heavy.py run <command>` (PS90). A full check or selftest is started with
+  `check` in place of `run`, so a saved pass is reused ("Check, QA, audit", item 15, card 845); installs and builds keep
+  `run`, which always runs. One runs at a time, first come, first served,
   and a job that ends or dies gives up its turn (PS90). A job that seems stuck (the waiting line names its process) is
   reported to AI Project Manager (PS90). Whoever stops it stops its whole process tree (on Windows `taskkill -PID <pid> -T
   -F`): stopping that one process alone leaves the job running beside the next one (PS90). None starts while the owner has paused the team: the session the owner tells runs

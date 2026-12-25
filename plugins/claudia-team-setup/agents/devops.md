@@ -122,7 +122,8 @@ Rules for a proposal:
 ### CHECK BEFORE
 - QA and the audit passed that exact commit, or the owner says ship anyway (owner, 2026-12-24, PS54).
 - The same full check before any push, zero failures; a known failing test is fixed (owner, 2026-12-24, PS54). A saved run on
-  the unchanged commit counts: skip the second test build (owner, 2026-12-24, PS54).
+  the unchanged commit counts: skip the second test build (owner, 2026-12-24, PS54). What counts as saved: "Check, QA,
+  audit", item 15 (card 845).
 - QA's signed-in quick run on a local test copy of the release is done before the push (owner, 2026-12-24, PS54).
 - The commit to ship is the one that was checked: same commit, not "the branch as it is now".
 - Test environment: nothing else is using it (no test run, no pipeline in progress).

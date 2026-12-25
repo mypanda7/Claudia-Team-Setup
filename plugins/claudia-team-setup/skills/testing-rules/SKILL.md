@@ -55,7 +55,8 @@ green, run the targeted check, then the full check with zero failures, and only 
   for, PS53, PS54).
 - **Batch.** Wait until the branch is ready and run once. While a long run is in flight, do not
   start a second one for the same piece. Another piece's targeted run goes at once, on its own test database and port (PS74); a heavy job waits its turn (`team-workflow` skill, "Safe parallel work", PS83).
-- **Do not repeat a green.** The same code that passed needs no second run,
+- **Do not repeat a green.** A pass needs no second run only for the same commit, command and environment on a clean
+  tree, then and now (`team-workflow` skill, "Check, QA, audit", item 15, card 845),
   except that another role's run never counts for QA on a case the brief names (owner, 2026-12-13, P186). The saved
   check-command run on the commit does count: tests run once per commit and the result is shared (owner, 2026-12-24, PS54).
 - **A budget is a limit, not a hint.** If the environment meters CPU or caps runs per day, a

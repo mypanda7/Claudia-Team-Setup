@@ -119,8 +119,8 @@ brief names.
    a message tool, also send the id in one line to whoever briefed you, so that check can start (PS88). QA still waits for
    the check command's clean run (PS53).
    Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53): after the commit, run the check
-   command on a clean copy of that exact commit (such as `git archive <id>` unpacked into a new folder), through the
-   project's test queue where it has one (PS54). It is one check command (typecheck, server tests, app checks, build)
+   command on a clean copy of that exact commit (such as `git worktree add --detach <new folder> <id>`), through the
+   project's test queue where it has one (PS54; `heavy.py check <command>`, so a pass is saved and reused, card 845). It is one check command (typecheck, server tests, app checks, build)
    (owner, 2026-12-24, PS54); with none named in the project's CLAUDE.md, run compile and the full suite, or the
    selftests of a rule-text repo (PS54; a heavy one only where the script it tests changed, PS83). Save its output for QA, the audit and DevOps (PS54). A red there is not handed
    to QA: return BLOCKED or FAILED with the output (PS53). Nor is an acceptance point or fix with neither a test nor a
