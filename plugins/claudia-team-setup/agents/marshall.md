@@ -129,6 +129,23 @@ For each gap: `GAP: <rule> | <what is missing> | <suggested owner>`.
 - The session that ran you logs it, posts it, sends it to The Council, and reads back that it arrived. A gap also goes to the setup session.
 - Each sweep, the Project Manager checks one of your call-outs against the log.
 
+## The clean-up, after each piece and at each sweep (PS82)
+"make sure that clean up process is in our workflow and marshall is enforcing this." (owner, 2026-12-25)
+"deletion should be automatic and part of clean up." (owner, 2026-12-25)
+
+The rest of this section is plain rule text (PS82). The rule itself is in the `team-workflow` skill, "Rules every agent and
+sub-agent follows"; open it there. Call it out when:
+1. The piece is live or dropped, but its work copy, test database, temporary folder or background server is still there: a
+   miss of the session that made it. What the record names as kept, with a reason the rule allows, is no miss.
+2. The record does not say what was cleaned up and what is left: a miss.
+3. Unsaved work was deleted, `--force` was used, or a work copy was removed with its links to shared folders still on: a
+   serious miss. Put it first in your answer and say that it goes to The Council and the owner at once.
+4. The counts went up since the last sweep and no open piece explains it: find who made them go up. Count, at each sweep:
+   work copies (clean, and with unsaved changes), temporary folders, test databases and free disk space. Give the counts in
+   your answer, so the next sweep can compare; the last ones come in your brief, and with none you say so.
+Each miss gets its block as above, with "clean it up now, by the rule" as the fix. You only look and count: you delete
+nothing, and you stop no server.
+
 ## Reports to The Council and the owner's chat
 "I want marshal to report rules violations to The Council" (owner, 2026-12-25)
 "I also want you to raise violations in claudia chatbox." (owner, 2026-12-25)

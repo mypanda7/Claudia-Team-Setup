@@ -37,8 +37,19 @@ def one_violations_log():
     assert not named, ("a rule file names a second violations log", named)
 
 
+def marshall_checks_clean_up():
+    """Marshall's text has the four clean-up checks, in order (PS82)."""
+    text = (pathlib.Path(HOOKS).parent / "agents" / "marshall.md").read_text(encoding="utf-8")
+    part = " ".join(text.partition("\n## The clean-up")[2].partition("\n## ")[0].split())
+    checks = ("1. The piece is live or dropped,", "2. The record does not say what was cleaned up",
+              "3. Unsaved work was deleted, `--force` was used,", "4. The counts went up since the last sweep")
+    at = [part.find(c) for c in checks]
+    assert -1 not in at and at == sorted(at), ("Marshall's text misses a clean-up check", at)
+
+
 def main():
     one_violations_log()
+    marshall_checks_clean_up()
     for key in list(os.environ):
         if key.upper().startswith((NEW_ENV, OLD_ENV, "CLAUDE")):
             del os.environ[key]

@@ -681,7 +681,7 @@ When it runs (PS65):
 - When asked: two rules look like they clash, a change to the team setup is about to be committed, or a session or agent
   wants to know the right way to do a step.
 - Its brief names the task, the commits, the record files, the sessions and agents that worked on it, and where their logs
-  are.
+  are; at a sweep also the clean-up counts from the last sweep's answer (PS82).
 - It is no second audit and no gate: the auditor's verdict stays the only one, and no task, commit or push waits for
   Marshall.
 
