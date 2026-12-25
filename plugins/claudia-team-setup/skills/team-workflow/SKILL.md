@@ -228,6 +228,19 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    commit the builder runs the check command ("Check, QA, audit", item 1) on a clean copy of that exact commit, with no
    hand-made backup copies for red checks (through the project's test queue where it has one), saves the output and
    names the commit id on the record's VERIFY line. A red is not handed to QA (PS53).
+   The builder reports the commit id before its long tests (owner, 2026-12-25, PS88): right after the commit it writes
+   the `COMMIT:` line under the record's `## Result` and, where the piece has a security check and it has a message tool,
+   sends the id in one line to whoever briefed it (PS88). An `executor` run has no such tool, so a session that runs one
+   in the background watches the record for the new `COMMIT:` line (a background `until` loop that greps for it) (PS88).
+   Where the piece has a security check, the session starts it on that commit then, without waiting for the builder to
+   finish; a later fix commit is reported and checked again, and QA still waits for the check command's clean run (PS88).
+   Before a piece is handed on, the builder runs `team.py records handoff <record>` (owner, 2026-12-25, PS88): it
+   names each missing proof line (COMMIT, VERIFY, RED WITHOUT FIX) and exits non-zero until none is missing (PS88).
+   It also refuses a VERIFY line that does not say `exit 0` or that writes a failed or unrun check, a COMMIT line that does
+   not start with a commit, and a record where no VERIFY line names the newest COMMIT line's commit, so the newest COMMIT
+   line stays last (PS88). The one other COMMIT form that passes is `COMMIT: not applicable: <why>`, for a piece with no
+   commit (PS88). Its ok is about what the lines say: it runs no check, and QA still reads the check command's own run
+   (PS88).
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
    project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with no screenshots report line
    ("Check, QA, audit", item 18, PS54).
@@ -1440,6 +1453,10 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   - A helper's result holds what the session needs to go on, with the rest in the record.
   - It is about messages between sessions and agents. What the owner is told does not get shorter or fewer because of
     it.
+- Say done, passed or sent only with the line that shows it quoted (owner, 2026-12-25, PS88): the exit line, the
+  result line or the tool's own answer, read before you say it (PS88). No such line: say what is still open (PS88). A tool
+  or script that was to send something and sent nothing fails loudly (owner, 2026-12-25, PS88): it says so and exits
+  non-zero (PS88).
 - Apply the higher-model ladder on your own, without being told (owner, 2026-12-14, P200); from attempt 2 your
   result's `MODEL:` line says the attempt ("Failure, retry, higher model", P200).
 - On a failure: understand the error and retry; not resolved, go one model up for another cycle, then higher;
