@@ -2094,26 +2094,46 @@ def rec_check_commit(a) -> None:
 VERIFY_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**VERIFY\b\**([^:\n]*):\**(.*)")
 
 
-def handoff_problems(r: Path, n: str, text: str) -> list:
-    """The proof lines a builder's result still misses before it is handed on: COMMIT, VERIFY and RED WITHOUT FIX.
-    It reads their form, not whether the run happened (PS88)."""
-    def named(s: str) -> bool:
-        return any(commit_repo(r, x) for x in re.findall(r"\b[0-9a-f]{7,40}\b", s))
+# A VERIFY line says its check passed with "exit 0", and writes no failure beside it (PS88). Free text: it refuses what
+# is written plainly, not every way to say it (PS88).
+VERIFY_PASS = re.compile(r"(?i)\bexit(?:ed)?(?: with)?(?: code| status)?[ :=]+0(?![\d.])")
+VERIFY_BAD = re.compile(
+    r"(?i:\bexit(?:ed|s)?(?:\s|:|=|code|status|with)+-?0*[1-9]"
+    r"|(?<![\w.])[1-9]\d*\s+(?:tests?\s+)?(?:failed|failing|failures?|errors)\b"
+    r"|\b(?:fail|failed|failures|errors)(?:\s*[:=]\s*|\s+)[1-9]"
+    r"|->\s*fail|\bnot (?:yet )?run\b|\bqueued\b|\bstill running\b|\btimed out\b)"
+    r"|\bFAIL(?:ED)?\b")
 
-    out = []
+
+def handoff_problems(r: Path, n: str, text: str) -> list:
+    """The proof lines a builder's result still misses or gets wrong before it is handed on: COMMIT (the newest line
+    last), VERIFY and RED WITHOUT FIX. It reads what the lines say and runs no check (PS88)."""
+    def full(s: str) -> str:
+        repo = commit_repo(r, s)
+        return run_git(repo, "rev-parse", s + "^{commit}").strip() if repo else ""
+
+    out, built = [], []
     commits = [v for _, v in red_values(text, re.compile(r"()COMMIT:(.*)"))]
     if not commits:
         out.append(f"no COMMIT line in {n}: write COMMIT: <id> <subject>")
-    built = [v for v in commits if not re.match(r"not applicable:\s*\w", v, re.I)]
-    out += [f"COMMIT line names no commit here in {n}: {v[:50]}" for v in built if not named(v)]
-    verify = " ".join(v for _, v in red_values(text, VERIFY_HEAD))
-    if not verify:
+    for v in commits:
+        if re.match(r"not applicable:\s*\w", v, re.I):
+            continue
+        m = re.match(r"`?([0-9a-f]{7,40})\b", v)
+        built.append(full(m.group(1)) if m else "")
+        if not built[-1]:
+            out.append(f"COMMIT line does not start with a commit here in {n}: {v[:50]}")
+    values = [f"{label} {v}".strip() for label, v in red_values(text, VERIFY_HEAD)]
+    if not values:
         out.append(f"no VERIFY line in {n}: write each check and what it printed")
-    else:
-        if not re.search(r'(?i)["\u201c][^"\u201d]{3,}["\u201d]|\bexit(?: code)?[ :=]+\d', verify):
-            out.append(f"VERIFY quotes no result line in {n}: put the output's own result line in double quotes, or its exit code (exit 0)")
-        if built and not named(verify):
-            out.append(f"VERIFY names no commit it ran on in {n}: add the commit id")
+    for v in values:
+        if VERIFY_BAD.search(v):
+            out.append(f"VERIFY writes a failed or unrun check in {n}: {v[:60]}; a check not run goes under NOT DONE")
+        elif not VERIFY_PASS.search(v):
+            out.append(f"VERIFY does not say exit 0 in {n}: {v[:60]}")
+    last = built[-1] if built else ""
+    if values and last and not any(full(x) == last for v in values for x in re.findall(r"\b[0-9a-f]{7,40}\b", v)):
+        out.append(f"no VERIFY line names the last COMMIT in {n}: run the check on {last[:9]} and write its line")
     return out + red_line_problems(r, n, text)
 
 
@@ -2131,7 +2151,7 @@ def rec_handoff(a) -> None:
     if probs:
         print("NOT ready to hand on: add what is named above and run again")
         sys.exit(5)
-    print(f"hand-off ok: {len(a.files)} record(s) checked")
+    print(f"hand-off ok: {len(a.files)} record(s), proof lines present and no failure written in them (it runs no check)")
 
 
 def lean_selftest() -> None:
@@ -2179,10 +2199,14 @@ def handoff_selftest() -> None:
         git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
         subprocess.run(git + ["init", "-q"], check=True)
         (r / ".gitignore").write_text(".handoff/\n", encoding="utf-8")
-        (r / "a.test.ts").write_text("expect(1)\n", encoding="utf-8")
-        subprocess.run(git + ["add", "."], check=True)
-        subprocess.run(git + ["commit", "-qm", "a test"], check=True)
-        sha = run_git(r, "rev-parse", "HEAD").strip()[:9]
+
+        def commit(name: str, text: str) -> str:
+            (r / name).write_text(text, encoding="utf-8")
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["commit", "-qm", name], check=True)
+            return run_git(r, "rev-parse", "HEAD").strip()[:9]
+
+        sha, later = commit("a.test.ts", "expect(1)\n"), commit("b.txt", "a fix\n")
         (r / ".handoff" / "t1").mkdir(parents=True)
 
         def handoff_of(result: str) -> tuple:
@@ -2192,24 +2216,39 @@ def handoff_selftest() -> None:
                                capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             return p.returncode, p.stdout + p.stderr
 
-        verify = f'VERIFY: check -> "3 passed, exit 0"; on {sha}\n'
+        one = f"COMMIT: {sha} a test\n"
+        two = one + f"COMMIT: {later} a fix\n"
+        verify = f'VERIFY: check -> exit 0 on {sha}: "3 passed"\n'
+        after = f"VERIFY: check -> exit 0 on {later}\n"
         red = f'RED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
-        code, said = handoff_of(f"COMMIT: {sha} a test\n" + verify + red)
-        assert code == 0 and "hand-off ok" in said, (code, said)
-        code, said = handoff_of(f"COMMIT: {sha}\nVERIFY:\n- on {sha}: every selftest, exit 0\n\n" + red)
-        assert code == 0, (code, said)
+        for result in (one + verify + red,
+                       one + f"VERIFY:\n- on {sha}: every selftest, EXIT 0\n\n" + red,
+                       one + f'VERIFY: check -> exit code 0 on {sha}: "10 passed, 0 failed", "# fail 0", 0 errors\n' + red,
+                       two + verify + after + red):
+            code, said = handoff_of(result)
+            assert code == 0 and "hand-off ok" in said and "it runs no check" in said, (result, code, said)
+        failed, unsaid, old = "failed or unrun", "does not say exit 0", "names the last COMMIT"
         for result, want in (
                 ("", "nothing to check"),
                 (verify + red, "no COMMIT line"),
-                ("COMMIT: 1234abc\n" + verify + red, "names no commit here"),
-                (f"COMMIT: {sha}\n" + red, "no VERIFY line"),
-                (f"COMMIT: {sha}\nVERIFY:\n\n" + red, "no VERIFY line"),
-                (f"COMMIT: {sha}\nVERIFY: check -> pass on {sha}\n" + red, "quotes no result line"),
-                (f'COMMIT: {sha}\nVERIFY: check -> "exit 0"\n' + red, "names no commit it ran on"),
-                (f"COMMIT: {sha}\n" + verify, "no RED WITHOUT FIX line"),
-                (f"COMMIT: {sha}\n" + verify + "RED WITHOUT FIX: not applicable: none written\n", "adds tests")):
+                ("COMMIT: 1234abc\n" + verify + red, "does not start with a commit"),
+                (f"COMMIT: 1234abc on top of {sha}\n" + verify + red, "does not start with a commit"),
+                (one + red, "no VERIFY line"),
+                (one + "VERIFY:\n\n" + red, unsaid),
+                (one + f'VERIFY: check -> "3 passed" on {sha}\n' + red, unsaid),
+                (one + f"VERIFY: check -> exit 1 on {sha}\n" + red, failed),
+                (one + f"VERIFY: check -> exited with code 2 on {sha}, the first run exit 0\n" + red, failed),
+                (one + f'VERIFY: check -> exit 0 on {sha}: "2 failed, 1 passed"\n' + red, failed),
+                (one + f"VERIFY: check -> exit 0 on {sha}, failures: 1\n" + red, failed),
+                (one + f'VERIFY: check -> exit 0 on {sha}: "FAIL team.py"\n' + red, failed),
+                (one + verify + f"VERIFY: lint -> exit 1 on {sha}\n" + red, failed),
+                (one + verify + f"VERIFY: selftest -> not run yet, queued; lint exit 0 on {sha}\n" + red, failed),
+                (two + verify + red, old),
+                (one + 'VERIFY: check -> exit 0: "3 passed"\n' + red, old),
+                (one + verify, "no RED WITHOUT FIX line"),
+                (one + verify + "RED WITHOUT FIX: not applicable: none written\n", "adds tests")):
             code, said = handoff_of(result)
-            assert code == 5 and want in said and "NOT ready" in said, (want, code, said)
+            assert code == 5 and want in said and "NOT ready" in said, (want, result, code, said)
 
 
 def board_hold_selftest() -> None:
@@ -4594,7 +4633,7 @@ def main() -> None:
     c = rc.add_parser("check-commit")
     c.add_argument("files", nargs="*")
     c.set_defaults(fn=rec_check_commit)
-    h = rc.add_parser("handoff", help="name the proof lines a result still misses before it is handed on")
+    h = rc.add_parser("handoff", help="name the proof lines a result still misses or gets wrong before it is handed on (form only)")
     h.add_argument("files", nargs="+")
     h.set_defaults(fn=rec_handoff)
     rc.add_parser("selftest").set_defaults(fn=rec_selftest)

@@ -235,6 +235,10 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    finish; a later fix commit is reported and checked again, and QA still waits for the check command's clean run (PS88).
    Before a piece is handed on, the builder runs `team.py records handoff <record>` (owner, 2026-12-25, PS88): it
    names each missing proof line (COMMIT, VERIFY, RED WITHOUT FIX) and exits non-zero until none is missing (PS88).
+   It also refuses a VERIFY line that does not say `exit 0` or that writes a failed or unrun check, a COMMIT line that does
+   not start with a commit, and a record where no VERIFY line names the newest COMMIT line's commit, so the newest COMMIT
+   line stays last. Its ok is about what the lines say: it runs no check, and QA still reads the check command's own run
+   (PS88).
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
    project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with no screenshots report line
    ("Check, QA, audit", item 18, PS54).

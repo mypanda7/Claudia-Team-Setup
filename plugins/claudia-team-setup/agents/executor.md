@@ -131,7 +131,7 @@ MODEL: <the model that did the work> (<Name> session)<from attempt 2 add: , atte
   attempt ran on>; a fix is attempt 2 or later; `team-workflow` skill, "Failure, retry, higher model" (P200)>
 COMMIT: <hash> <subject>
 FILES: <path — what changed>
-VERIFY: <command> -> <pass | fail + the failing lines>, with the output's own result or exit line quoted (owner, 2026-12-25, PS88); the check command's run, the commit id it ran on and the saved output's path (PS54);
+VERIFY: <command> -> exit <code> (and the failing lines, if any), with the output's own result or exit line quoted (owner, 2026-12-25, PS88); the check command's run, the commit id it ran on and the saved output's path (PS54);
   then each acceptance point or fix of the brief -> <the test that covers it | none: a one-line reason why none can> (PS69)
 RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert or check, quoted,
   and the commit it ran on (owner); for each commit that adds tests (every one on a FIX or COMMIT line, and every one not pushed yet written anywhere in the result; a commit you started from needs none when, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), it is named only as `on top of <commit>` and your own commit built on it, never written that way itself, is named there too) (P178), where a line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file counts as adding tests (P183), one line of exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks, nothing after it: the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is read as malformed), the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next proves nothing to the records check (P178), and to QA and the audit a badly written line that shows the failed run is a note (PS53) | <commit>: none: <why>, for a test of something that already worked (owner, 2026-12-13, P182), which the auditor judges, never for a commit a FIX line names, nor when a FIX line names no commit (P182) | not applicable: <why>, never for a commit that adds tests (P178)>
@@ -169,7 +169,9 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    First run `team.py records handoff <turn folder>/record-<piece>.md` before you report the piece
    (owner, 2026-12-25, PS88). It takes the path from the project root, names each missing proof line (COMMIT, VERIFY, RED
    WITHOUT FIX), reads the file on disk, so it also works where git ignores `.handoff/`, and exits non-zero until none is
-   missing; fix what it names (PS88).
+   missing; fix what it names (PS88). It also refuses a VERIFY line that does not say `exit 0` or that writes a failed or
+   unrun check (one line per check; a check not run goes under NOT DONE), and wants the newest COMMIT line last and named
+   by a VERIFY line. Its ok is about what the lines say: it runs no check (PS88).
    Then run the records check before handing the piece over (owner, 2026-12-14, P191): `team.py records check-commit
    <turn folder>/record-<piece>.md <your other record files>`, paths from the project root; it stages nothing (P191, P197).
    Fix what your own files cause and run it again (a `warning:` line stops nothing, PS22); report anything else it lists, such as the missing QA re-test of
