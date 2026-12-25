@@ -671,17 +671,25 @@ def add_pictures(db, rows):
 # (row 649) Personal data: kept in the database, its backups and any `.bad-*` copy set aside after damage; no value goes to a
 # log, an error or a card, and `hub.py lead list` alone prints values, to the console of the session that ran it (row 649 B2).
 
-LEAD_CHOICES = {"type": ("user", "partner"),
+LEAD_STAGES = {"new": "New", "contacted": "Contacted", "discovery": "Discovery", "proposal": "Proposal Sent", "closing": "Closing",
+               "won": "Won", "nurture": "Nurture", "lost": "Lost", "invalid": "Not Valid"}
+LEAD_HOLDERS = {"lead-gen": "Lead Gen", "lead-manager": "Lead Manager", "lead-nurturer": "Nurturer", "account-manager": "Account Manager"}
+LEAD_CHOICES = {"type": ("user", "partner", "community"), "holder": tuple(LEAD_HOLDERS), "fit": ("", "1", "2", "3", "4", "5"),
                 "origin": ("website", "linkedin", "facebook", "viber", "whatsapp", "telegram", "call", "sms"),
-                "stage": ("new", "contacted", "discovery", "proposal", "closing", "won", "nurture", "lost", "invalid")}
-LEAD_TEXT = {"name": 200, "source": 2000, "country": 100, "basis": 500, "channel": 200, "why": 1000, "campaign": 200, "next": 500}
+                "stage": tuple(LEAD_STAGES)}
+LEAD_TEXT = {"name": 200, "source": 2000, "country": 100, "basis": 500, "channel": 200, "why": 1000, "campaign": 200, "next": 500,
+             "rec": 500, "msg": 4000}  # (card 660) the recommended next step and the suggested message, written by the sessions
+LEAD_FLAGS = ("dnc", "vetted")
 LEAD_DATES = ("last", "nextDate")
 LEAD_NOTE_MAX, LEADS_MAX, LEAD_NOTES_MAX = 4000, 2000, 200  # (row 649) the page's note box takes 4000
-# (row 649) the keys each operation takes besides "op"; the session route takes all but delete from a row bound to the Sales
-# Team, the window route the three of them from a confirmed window (who can become either: row 649 B1, at the two routes)
+# (row 649) the keys each operation takes besides "op"; the session route takes LEAD_SESSION_OPS from a row bound to the Sales
+# Team, the window route LEAD_WINDOW_OPS from a confirmed window (who can become either: row 649 B1, at the two routes)
 LEAD_OPS = {"list": {"stage"}, "add": {"lead"}, "set": {"id", "field", "value"}, "move": {"id", "to"}, "note": {"id", "text"},
-            "delete": {"id"}}
-LEAD_WINDOW_OPS = ("move", "note", "delete")
+            "delete": {"id"}, "edit": {"id", "lead"}, "send": {"id", "text"}, "sent": {"id"}}
+LEAD_WINDOW_OPS = ("add", "edit", "move", "note", "delete", "send")
+LEAD_SESSION_OPS = ("list", "add", "set", "move", "note", "sent")  # (card 660) never `send`: that is the owner's OK
+LEAD_EDIT = {"name", "type", "origin", "source", "country", "why", "campaign", "next", "nextDate", "fit", "holder", "vetted"}
+LEAD_NO_SEND = ("won", "lost", "invalid")
 
 
 class LeadRefused(Exception):
@@ -697,8 +705,8 @@ def lead_op(op, allowed, table=LEAD_OPS):
 def lead_value(field, v):
     """(row 649) The value to store, "" for an optional field that is cleared."""
     got = None
-    known = field == "dnc" or field in LEAD_CHOICES or field in LEAD_TEXT or field in LEAD_DATES
-    if field == "dnc":
+    known = field in LEAD_FLAGS or field in LEAD_CHOICES or field in LEAD_TEXT or field in LEAD_DATES
+    if field in LEAD_FLAGS:
         got = v if type(v) is bool else None
     elif known and isinstance(v, str) and not any("\ud800" <= c <= "\udfff" for c in v):
         t = v.strip()
@@ -714,7 +722,7 @@ def lead_value(field, v):
                 pass
         else:
             t = clean_text(v, LEAD_TEXT[field])
-            got = t if t and (field == "why" or "\n" not in t and "\t" not in t) else None
+            got = t if t and (field in ("why", "msg") or "\n" not in t and "\t" not in t) else None
     if got is None:
         raise LeadRefused(400, {"error": "bad_value", "field": field if known else "unknown"})
     return got
@@ -725,8 +733,8 @@ def lead_new(given):
         raise LeadRefused(400, {"error": "bad_request"})
     lead = {"source": "", "stage": "new", "dnc": False}
     lead.update((k, lead_value(k, v)) for k, v in given.items())
-    for k in ("name", "type", "origin"):
-        if k not in lead:
+    for k in ("name", "type", "origin", "vetted"):
+        if (k in lead) == (k == "vetted"):  # a new lead is never vetted yet
             raise LeadRefused(400, {"error": "bad_value", "field": k})
     return dict({k: v for k, v in lead.items() if v != "" or k == "source"}, added=time.strftime("%Y-%m-%d"))
 
@@ -741,10 +749,40 @@ def lead_rows(db):
     for i, body, at, who, text in got:
         row = rows.get(i)
         if row is None:
-            row = rows[i] = dict(json.loads(body), id=i, notes=[])
+            row = rows[i] = dict({"holder": "lead-gen"}, **dict(json.loads(body), id=i, notes=[]))  # (card 660) an older lead has no holder
         if at:
             row["notes"].append({"at": at, "who": who, "text": text})
     return list(rows.values())
+
+
+def lead_contacted(body):
+    body["last"] = max(body.get("last", ""), time.strftime("%Y-%m-%d"))
+
+
+def lead_change(body, fields, by):
+    """(card 660) Puts the fields that differ into `body`; the note lines that say so."""
+    new, old, lines = {k: v for k, v in fields.items() if (body.get(k) or "") != (v or "")}, body["stage"], []
+    body.update(new)
+    for k, v in new.items():
+        if v == "" and k != "source":
+            del body[k]
+    to = new.get("stage")
+    if to:
+        valid = (old, to) in (("new", "contacted"), ("invalid", "new"))
+        lines.append("%s by %s" % ("Marked valid" if valid else "Marked invalid" if to == "invalid" else "Moved to " + LEAD_STAGES[to], by))
+        if to == "contacted":
+            lead_contacted(body)
+        elif to == "invalid":
+            body.pop("vetted", None)
+    if set(new) - {"holder", "vetted"} and by == "you" and not to:
+        lines.append("Edited by you")
+    if "holder" in new:
+        lines.append("Handed to %s by %s" % (LEAD_HOLDERS[new["holder"]], by))
+    if "vetted" in new:
+        lines.append("%s by %s" % ("Marked as vetted" if new["vetted"] else "Vetted mark removed", by))
+    if "msg" in new or body["dnc"] or body["stage"] in LEAD_NO_SEND:
+        body.pop("okd", None)  # the owner's OK is for one text, on a lead that may still be written to
+    return lines
 
 
 NOTICE_KEY = re.compile(r"[a-z][a-z0-9-]{0,31}")
@@ -774,30 +812,40 @@ def notice_do(db, op):
     return gone if rows is None else (200, {"seen": [k[7:] for (k,) in rows]})
 
 
-def lead_do(db, op, who):
-    """(row 649) (status, answer) of one operation whose keys `lead_op` has checked."""
+def lead_do(db, op, who, row=None):
+    """(row 649) (status, answer) of one operation whose keys `lead_op` has checked. `row`: the session's row, None for a window."""
     try:
-        kind = op["op"]
+        kind, by, fields = op["op"], "you" if row is None else who, {}
         if kind == "list":
             stage = op["stage"] and lead_value("stage", op["stage"])
             return 200, {"rows": [r for r in lead_rows(db) if not stage or r["stage"] == stage]}
         if kind == "add":
             lead, new, same = lead_new(op["lead"]), secrets.token_hex(8), {}
+            fields = lead
         else:
             lid = op["id"]
             if not (isinstance(lid, str) and TID_RE.fullmatch(lid)):
                 raise LeadRefused(400, {"error": "bad_value", "field": "id"})
         if kind == "move":
-            field, value = "stage", lead_value("stage", op["to"])
+            fields = {"stage": lead_value("stage", op["to"])}
         elif kind == "set":
-            field, value = op["field"], lead_value(op["field"] if isinstance(op["field"], str) else "", op["value"])
-        elif kind == "note":
+            fields = {op["field"]: lead_value(op["field"], op["value"])} if isinstance(op["field"], str) else lead_value("", "")
+            if "vetted" in fields and row != "lead-manager":
+                raise LeadRefused(403, {"error": "not_lead_manager"})
+        elif kind == "edit":
+            if not (isinstance(op["lead"], dict) and op["lead"] and set(op["lead"]) <= LEAD_EDIT):
+                raise LeadRefused(400, {"error": "bad_request"})
+            fields = {k: lead_value(k, v) for k, v in op["lead"].items()}
+        elif kind in ("note", "send"):
             text = op["text"]
             text = clean_text(text, LEAD_NOTE_MAX) if isinstance(text, str) else None
             if not text or any("\ud800" <= c <= "\udfff" for c in text):
                 raise LeadRefused(400, {"error": "bad_value", "field": "text"})
+        if row is None and fields.get("source") and not group_key(fields["source"]):  # (card 660) the owner's form takes web links only
+            raise LeadRefused(400, {"error": "bad_value", "field": "source"})
 
         def change(c):  # (row 649) one transaction
+            say = lambda t: c.execute("INSERT INTO lead_notes (lead, at, who, text) VALUES (?, ?, ?, ?)", (lid, utc(), who, t))
             if kind == "add":
                 old = [(i, json.loads(body)) for i, body in c.execute("SELECT id, body FROM leads ORDER BY rowid")]
                 if len(old) >= LEADS_MAX:
@@ -805,6 +853,8 @@ def lead_do(db, op, who):
                 key = lambda v: " ".join((v or "").split()).casefold()
                 for f in ("source", "name"):
                     same[f] = [i for i, x in old if lead[f] and key(x.get(f)) == key(lead[f])]
+                if row is None and same["source"]:
+                    raise LeadRefused(409, {"error": "duplicate", "id": same["source"][0]})
                 c.execute("INSERT INTO leads (id, body) VALUES (?, ?)", (new, json.dumps(lead)))
                 return
             got = c.execute("SELECT body FROM leads WHERE id = ?", (lid,)).fetchone()
@@ -816,17 +866,30 @@ def lead_do(db, op, who):
             elif kind == "note":
                 if c.execute("SELECT count(*) FROM lead_notes WHERE lead = ?", (lid,)).fetchone()[0] >= LEAD_NOTES_MAX:
                     raise LeadRefused(409, {"error": "full"})
-                c.execute("INSERT INTO lead_notes (lead, at, who, text) VALUES (?, ?, ?, ?)", (lid, utc(), who, text))
+                say(text)
             else:
-                body = dict(json.loads(got[0]), **{field: value})
-                if value == "" and field != "source":
-                    del body[field]
+                body = dict({"holder": "lead-gen"}, **json.loads(got[0]))
+                if kind == "send":
+                    if body["dnc"] or body["stage"] in LEAD_NO_SEND or body.get("okd"):
+                        raise LeadRefused(409, {"error": "no_send"})
+                    body.update(msg=text, okd=utc())
+                    lines = ["Message OK'd by you:\n" + text]
+                elif kind == "sent":
+                    if not body.get("okd") or body["holder"] != row:
+                        raise LeadRefused(409, {"error": "not_okd"})
+                    del body["okd"], body["msg"]
+                    lead_contacted(body)
+                    lines = ["Sent"]
+                else:
+                    lines = lead_change(body, fields, by)
+                for t in lines:  # outside the note limit, so a full lead can still be moved
+                    say(t)
                 c.execute("UPDATE leads SET body = ? WHERE id = ?", (json.dumps(body), lid))
 
         if not (db and db.write(change)):
             raise LeadRefused(503, {"error": "not_saved"})
         if kind == "add":
-            return 200, {"id": new, "same": same}
+            return 200, {"id": new, "same": same} if row else {"id": new, "rows": lead_rows(db)}
         if kind == "delete":  # (row 649) for good: the backup and the write-ahead file still hold it until these
             db.backup()
             db.read("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -7695,10 +7758,12 @@ def lead_args(action, args, read):
         return {"op": "move", "id": args[0], "to": args[1]}
     if action == "note" and len(args) == 1:
         return {"op": "note", "id": args[0], "text": read()}
+    if action == "sent" and len(args) == 1:
+        return {"op": "sent", "id": args[0]}
     if action == "set" and len(args) == 2:
         value = read().strip()
         return {"op": "set", "id": args[0], "field": args[1],
-                "value": {"true": True, "false": False}.get(value, value) if args[1] == "dnc" else value}
+                "value": {"true": True, "false": False}.get(value, value) if args[1] in LEAD_FLAGS else value}
     if action == "list" and len(args) <= 1:
         return {"op": "list", "stage": args[0] if args else ""}
     return None
@@ -7768,7 +7833,7 @@ def lead_hub(action, args, read, sid, host, project, state_dir):
     except ValueError:
         return 1, "NOT done: stdin is not a JSON object"
     if op is None:
-        return 1, "NOT done: use lead add | move <id> <stage> | note <id> | set <id> <field> | list [stage]"
+        return 1, "NOT done: use lead add | move <id> <stage> | note <id> | set <id> <field> | sent <id> | list [stage]"
     body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op, ensure_ascii=False)}).encode("ascii")
     if len(body) > CHAT_MAXBODY:
         return 1, "NOT done: too long"
@@ -7783,13 +7848,14 @@ def lead_hub(action, args, read, sid, host, project, state_dir):
     if code != 200:
         why = {"forbidden": "Team Hub does not know this session", "not_sales": "Team Hub binds this session to a row outside the Sales Team",
                "bad_value": "bad value for %s" % d.get("field"), "bad_request": "bad request", "gone": "no lead with that id",
+               "not_lead_manager": "the owner or the Lead Manager sets that mark", "not_okd": "no OK'd message on that lead for this session",
                "full": "no room for more", "unavailable": "the database is not available",
                "not_saved": "Team Hub could not store it"}.get(d.get("error"), "no proven answer from Team Hub")
         return 1, "NOT done: %s" % why
     if action == "list":
         return 0, json.dumps(d["rows"], ensure_ascii=True)  # (row 649) safe in every console
     if action != "add":
-        return 0, {"move": "lead moved", "note": "note added", "set": "lead updated"}[action]
+        return 0, {"move": "lead moved", "note": "note added", "set": "lead updated", "sent": "message marked sent"}[action]
     said = ["lead added: %s" % d["id"]]
     said += ["warning: the same %s as lead %s" % (name, ", ".join(d["same"][f][:5]))
              for f, name in (("source", "post link"), ("name", "name")) if d["same"][f]]
@@ -8917,17 +8983,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.js(*set_picture(hub.chat.db, found[0], op["picture"]))
             if path == "/api/chat/leads":  # (row 649) rows bound to the Sales Team, and a session that sets CLAUDE_CODE_HOST_SESSION_ID
                 # to a sales row's id is bound as that row; this route has no delete, but a process that can read the hub's state
-                # file can pair itself as a window and read, move, note and delete there (row 649 B1)
+                # file can pair itself as a window and read, add, edit, move, note, delete and OK a message there (row 649 B1)
                 if found[0] not in ROOMS["sales"][1]:
                     return self.err(403, "not_sales")
                 try:
                     lead = json.loads(op["text"])
                 except ValueError:
                     lead = None
-                if not lead_op(lead, [k for k in LEAD_OPS if k != "delete"]):
+                if not lead_op(lead, LEAD_SESSION_OPS):
                     return self.err(400, "bad_request")
                 who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or found[0]
-                return self.js(*lead_do(hub.chat.db, lead, who))
+                return self.js(*lead_do(hub.chat.db, lead, who, found[0]))
             if path == "/api/chat/groups":  # the Community Manager row alone: it adds (always to For Review), lists, and reads or reports the entry questions, answers and searches, nothing else
                 if found[0] != GROUP_ROW:
                     return self.err(403, "not_community")
@@ -9070,7 +9136,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.js(*hub.start(op.get("row"), me))
         if path == "/api/notices":  # (row 735) a confirmed window (the gate before this) marks one notice pressed
             return self.js(*notice_do(hub.chat.db, op))
-        if path == "/api/leads":  # (row 649) a window moves, notes and deletes; `add` and `set` are taken by the session route
+        if path == "/api/leads":  # (row 649) a window adds, edits, moves, notes, deletes and OKs a message (card 660); `set` and `sent` are the session route's
             if not lead_op(op, LEAD_WINDOW_OPS):
                 return self.err(400, "bad_request")
             code, body = lead_do(hub.chat.db, op, "You")
@@ -20452,9 +20518,9 @@ def notices_selftest(hub, port, req, proj, tmp):
 def leads_selftest(hub, port, req, proj, tmp):
     """(row 649) Sales leads in the database: an older file keeps its data, a session bound to a Sales Team row adds and changes
     but its route has no delete, a session bound to another row or to none is refused, and of the windows these requests use a
-    confirmed one reads, moves, notes and deletes and the others are refused. Two limits, not tested here (row 649 B1): a
+    confirmed one reads, adds, edits, moves, notes, deletes and OKs a message and the others are refused. Two limits, not tested here (row 649 B1): a
     session that sets CLAUDE_CODE_HOST_SESSION_ID to a sales row's id is bound as that row, and a process that can read the
-    hub's state file can pair itself as a confirmed window and read, move, note and delete. Invented leads only."""
+    hub's state file can pair itself as a confirmed window and do all of that. Invented leads only."""
     uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
     gen, dev = uid(11), uid(4)
 
@@ -20502,7 +20568,7 @@ def leads_selftest(hub, port, req, proj, tmp):
         assert c == 200 and TID_RE.fullmatch(d.get("id", "")) and d["same"] == {"source": [], "name": []}, (c, d)
         lid = d["id"]
         today = time.strftime("%Y-%m-%d")
-        assert window() == (200, {"rows": [dict(new, id=lid, stage="new", dnc=False, added=today, notes=[])]}), window()
+        assert window() == (200, {"rows": [dict(new, id=lid, holder="lead-gen", stage="new", dnc=False, added=today, notes=[])]}), window()
 
         # (row 649) the session route refuses a delete, and refuses everything from a session bound to another row or to none; a
         # process that can read the hub's state file can still pair itself as a window and read, move, note and delete (row 649 B1)
@@ -20539,7 +20605,7 @@ def leads_selftest(hub, port, req, proj, tmp):
         row = d["rows"][0]
         assert c == 200 and row["stage"] == "won" and row["dnc"] is True and row["next"] == "Send the deck" and row["why"] == "a\nb" \
             and row["nextDate"] == "2026-02-03" and "country" not in row, row
-        assert [(x["who"], x["text"][:6]) for x in row["notes"]] == [("Lead Gen", "invent"), ("You", "\U0001F43C" * 6)], row["notes"]
+        assert [(x["who"], x["text"][:6]) for x in row["notes"]] == [("Lead Gen", "Marked"), ("Lead Gen", "invent"), ("You", "\U0001F43C" * 6), ("You", "Moved ")], row["notes"]
         assert all(TIME_RE.fullmatch(x["at"]) for x in row["notes"])
         assert session({"op": "list", "stage": "won"})[1]["rows"] == d["rows"] and session({"op": "list", "stage": "new"}) == (200, {"rows": []})
         # (card 660) Not Valid: the stage is accepted and the lead leaves its old one
@@ -20547,6 +20613,22 @@ def leads_selftest(hub, port, req, proj, tmp):
         assert [r["id"] for r in session({"op": "list", "stage": "invalid"})[1]["rows"]] == [lid]
         assert session({"op": "list", "stage": "won"}) == (200, {"rows": []})
         assert session({"op": "move", "id": lid, "to": "won"})[0] == 200
+
+        # (card 660) the owner adds, OKs the suggested message, and the holder's Sent sets Last contacted
+        link = "https://example.com/post/660"
+        c, d = window({"op": "add", "lead": {"name": "Invented Club", "type": "community", "origin": "viber", "source": link, "fit": "4"}})
+        cid = d["id"]
+        row = lambda: next(x for x in window()[1]["rows"] if x["id"] == cid)
+        assert c == 200 and (row()["holder"], row()["fit"], row()["stage"]) == ("lead-gen", "4", "new"), (c, d)
+        assert session({"op": "set", "id": cid, "field": "msg", "value": "Hello invented"})[0] == 200
+        assert window({"op": "send", "id": cid, "text": "Hello, edited"})[0] == 200 and row()["okd"] and row()["msg"] == "Hello, edited"
+        assert session({"op": "sent", "id": cid})[0] == 200
+        assert row()["last"] == today and "msg" not in row() and "okd" not in row() and row()["notes"][-1]["text"] == "Sent", row()
+        # a session cannot give the owner's OK
+        assert session({"op": "send", "id": cid, "text": "x"}) == (400, {"error": "bad_request"}) and "okd" not in row()
+        # the same post link is not added twice from the page
+        assert window({"op": "add", "lead": {"name": "Other", "type": "user", "origin": "sms", "source": link}}) == (409, {"error": "duplicate", "id": cid})
+        assert window({"op": "delete", "id": cid})[0] == 200
 
         # (row 649) a repeated post link or name is added and named
         c, two = session({"op": "add", "lead": dict(new, name="  INVENTED   person ", source="", channel="chat")})
@@ -20566,7 +20648,7 @@ def leads_selftest(hub, port, req, proj, tmp):
             assert session({"op": "add", "lead": {k: v for k, v in new.items() if k != gone}}) == (400, {"error": "bad_value", "field": gone})
         for op in ({"op": "add", "lead": []}, {"op": "move", "id": lid}, {"op": "drop"}, [], {"op": ["add"]}):
             assert session(op)[0] == 400, op
-        for op in ({"op": "add", "lead": new}, {"op": "set", "id": lid, "field": "name", "value": "x"}, {"op": "list", "stage": ""},
+        for op in ({"op": "set", "id": lid, "field": "name", "value": "x"}, {"op": "sent", "id": lid}, {"op": "list", "stage": ""},
                    {"op": "move", "id": lid, "to": "nowhere"}, {"op": "move", "id": 5, "to": "won"}, {"op": "note", "id": lid, "text": " "},
                    {"op": "note", "id": lid, "text": "a" * 4001}, {"op": "delete", "id": lid, "x": 1}):
             assert window(op)[0] == 400, op
@@ -20592,7 +20674,7 @@ def leads_selftest(hub, port, req, proj, tmp):
         assert cli("true\n", "set", cid, "dnc") == (0, "lead updated")
         code, said = cli("", "list", "closing")
         got = json.loads(said)
-        assert code == 0 and [(x["name"], x["dnc"], x["notes"][0]["text"]) for x in got] == [("Jos\u00e9 Invented", True, "Called, invented \u00e9")], said
+        assert code == 0 and [(x["name"], x["dnc"], x["notes"][-1]["text"]) for x in got] == [("Jos\u00e9 Invented", True, "Called, invented \u00e9")], said
         assert cli("", "set", cid, "origin") == (1, "NOT done: bad value for origin")
         assert cli("not json", "add")[0] == 1 and cli("", "delete", cid)[0] != 0 and cli("", "move", cid)[0] == 1
         assert cid in [x["id"] for x in window()[1]["rows"]], "the command deleted a lead"
@@ -24550,7 +24632,7 @@ def main():
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p = sub.add_parser("lead")  # (row 649) Sales Team sessions; lead values on stdin, the id, field name and stage as arguments (row 649 B3)
-    p.add_argument("action", choices=("add", "move", "note", "set", "list"))
+    p.add_argument("action", choices=("add", "move", "note", "set", "sent", "list"))
     p.add_argument("args", nargs="*")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
