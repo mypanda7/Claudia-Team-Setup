@@ -478,7 +478,8 @@ These add to the numbered steps above.
        wait until its turn has ended (a background command of about a minute, then `get_session`
        shows it not running; a message that arrives before its turn ends cancels its clear), then
        send the task.
-  - One `INFO: ...?` line, a question for information, needs no check and no clear (card 789; step 3).
+  - One `INFO: ...?` line, a question for information that opens with a question word and has no comma, `ok`,
+    approval word or request, needs no check and no clear (card 789; step 3).
   - The clear gate (`hooks/clear-gate.py`) enforces this: a message to a session in the registry is
     refused unless, since your last task message to it, you cleared it or sent it `RESET:`, or the
     message has a line `CLEAR: skipped <what is pending>` naming real pending work, or `Remote Control on, owner away` (P195; a reason naming Remote Control passes only as

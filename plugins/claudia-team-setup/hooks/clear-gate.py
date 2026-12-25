@@ -212,7 +212,8 @@ def decide(payload: dict):
             f"`[claudia-team-setup:{name}] RESET: before new task from <your name>` and wait until its turn "
             f"has ended), then resend. If something is pending there, resend with a first line "
             f"`CLEAR: skipped <what is pending>`. A question for information needs no clear: one line "
-            f"`INFO: ...?` (card 789).")
+            f"`INFO: ...?` that opens with a question word and has no comma, `ok`, approval word or request "
+            f"(team-workflow step 3; card 789).")
 
 
 def selftest() -> None:
