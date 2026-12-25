@@ -92,6 +92,8 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 5d. Storage check, every sweep (owner words: "I am running out of storage for this project, check if there are not needed files for this project that can be deleted." then "I want project manager to include this in it's activities." (owner, 2026-12-22, PS20))
     - Measure the size of the project's folders, largest first, and find files that are not needed and can be made again:
       package or tool caches, leftover temporary folders, build output, logs.
+    - Look for downloaded installers too, the Downloads folder included, and delete each one "Remove what you made" lets
+      go (PS91).
     - Count what is left too: work copies (how many are clean, how many have unsaved changes), temporary folders with
       their sizes, leftover test databases. Name each one's maker (PS80).
     - "deletion should be automatic and part of clean up." (owner, 2026-12-25, PS80) What meets the conditions of "Remove
