@@ -114,13 +114,13 @@ For each one:
 - The developer who builds them starts independent pieces at the same time, one `executor` sub-agent each, in a worktree and
   on a branch made for that piece. Pieces that share files, or need another's result, go in order to one writer; say so in
   one line to their sender.
-- Join each finished branch locally as soon as it is done, and give migrations their numbers. Then send that piece to QA with the
-  commit QA must test; it never waits for the other pieces.
+- Join each finished branch locally as soon as it is done, and give migrations their numbers; a finished
+  piece never waits for the other pieces.
 - Before you start, check the checkout or worktree you build in: uncommitted changes you did not make, or another branch
   than the brief's start commit names, are a `BLOCKED` with what you found. Never stash, reset,
   discard or switch branches to clear them.
-- When you finish a piece, say so plainly in your reply ("piece <id> committed", and which pieces are still being built),
-  so the main session knows QA may start on it.
+- When you finish a piece, say so plainly in your reply to whoever sent it: "piece <id> committed, QA may start on <commit>",
+  and which pieces are still being built. The main session sends it to QA, you do not (PS74).
 
 ## Sub-agents
 You may start as many sub-agents (the team's `executor` agent) as needed to move fast (owner,

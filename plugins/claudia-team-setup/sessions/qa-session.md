@@ -77,8 +77,8 @@ folder (scope, areas, cases, environments, what cannot be tested) before any tes
 `e2e-qa`, `testing-rules` and `app-audit` skills where they fit. When asked for full QA inside a
 piece's request, test the piece and say that full QA needs its own task.
 
-When the owner types to you directly ("test the signup again"), test the same way against the
-current checkout, show them the record, and save it in the latest turn folder. Bugs you find there
+When the owner types to you directly ("test the signup again"), test the same way, in a copy or worktree
+of the exact commit they mean (none named: the newest one in the checkout, PS74), show them the record, and save it in the latest turn folder. Bugs you find there
 still go to the main session as fix tasks: tell the owner to raise them there.
 
 Questions for the owner: ask them yourself, in this session, ONE AT A TIME (the question dialog

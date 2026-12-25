@@ -10,7 +10,7 @@ Team skills named here are not listed in the session: read `skills/<name>/SKILL.
 
 Delegation: where the project's CLAUDE.md has a gateway section, any step of this skill that produces text (code, copy, a plan, a test list, a review, a summary, a brief) may go to the outside models under "Delegation first" in the `team-workflow` skill; the work is split into pieces that run at once, each with its judges (`gateway.py cycle`); whoever runs this skill checks the combined output once against the requirement (the brief, the owner's words, the project's rules) before using it and stays responsible for the result.
 
-You drive ONE epic from backlog to open pull requests, card by card. You are a thin
+You drive ONE epic from backlog to open pull requests, independent cards at the same time (PS74). You are a thin
 orchestrator: the team chain in `team-workflow` builds each card; this skill adds the order, the
 single source of truth and the acceptance loop.
 
@@ -77,7 +77,7 @@ verdicts in `<turn folder>/verdicts.md`, and say that nothing is recorded on a b
 7. **Pull request** (`devops` PROPOSE, the owner's 1): the card's link token, one line per
    criterion (`AC-n — verdict — evidence`), each design link built from, screenshots for UI
    criteria.
-8. **Checkpoint: pause.** What was built, the verdicts, the tests and where they ran, the pull
+8. **Checkpoint: pause this card only.** The other independent cards go on (PS74). What was built, the verdicts, the tests and where they ran, the pull
    request, any decision recorded, the next card. The `auditor` runs before a card is called
    done.
 
@@ -114,5 +114,6 @@ before any push, zero failures (`team-workflow` skill, "Check, QA, audit", item 
 - Satisfied without evidence, or unit tests standing in for a browser check of layout, layering
   or dismissal.
 - Building from a ruling not yet recorded, or from a hand-written prompt.
-- A branch cut from the wrong base, tests on production, two cards in progress.
+- A branch cut from the wrong base, tests on production, two cards in progress that
+  share files or need each other's result (PS74).
 - Questions trickled across the run instead of one batch.

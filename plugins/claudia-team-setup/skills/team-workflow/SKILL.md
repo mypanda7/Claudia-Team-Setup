@@ -1194,8 +1194,8 @@ A piece that fails is taken out of the batch and handled on its own (P217). Othe
 line why (P217). Batching and splitting do not clash: split the work into small pieces that run side by side (P207), and
 batch the steps they share, such as one QA request (the QA session gives each piece its own helper, PS74), one audit request and one records commit
 for pieces of the same area (P217).
-The one-builder-per-group order, two writers never on the same files (P78) and any audit limit the project sets
-stay as they are (P217). A brief to an agent or sub-agent carries this paragraph's one-line meaning when it holds more than
+One group goes to one builder, who splits it into independent pieces and keeps an order only where they share files or
+need each other (P212, PS74). Two writers never on the same files (P78) and any audit limit the project sets stay as they are (P217). A brief to an agent or sub-agent carries this paragraph's one-line meaning when it holds more than
 one piece (P217).
 
 ## Answered-check (before any question goes out)

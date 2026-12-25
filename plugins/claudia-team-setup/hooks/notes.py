@@ -392,6 +392,27 @@ def without_split_step(folder: str) -> list:
     return missing
 
 
+# Lines that said the opposite of "Safe parallel work" or named a second sender to QA; they must not come back (PS74).
+RETIRED = (
+    ("skills/team-workflow/SKILL.md", "The one-builder-per-group order"),
+    ("skills/start-epic/SKILL.md", "to open pull requests, card by card"),
+    ("skills/start-epic/SKILL.md", "**Checkpoint: pause.**"),
+    ("skills/start-epic/SKILL.md", "two cards in progress."),
+    ("sessions/developer-session.md", "send that piece to QA"),
+    ("sessions/qa-session.md", "against the current checkout"),
+)
+
+
+def retired_lines(root: str) -> list:
+    """The RETIRED lines still in the files under this folder, line breaks ignored (PS74)."""
+    found = []
+    for name, words in RETIRED:
+        with open(os.path.join(root, name), encoding="utf-8") as handle:
+            if words in " ".join(handle.read().split()):
+                found.append(f"{name}: {words}")
+    return found
+
+
 def split_step_selftest() -> None:
     step = 'Split first (PS74): one helper per piece (`team-workflow` skill, "Safe parallel work").\n'
     with tempfile.TemporaryDirectory() as tmp:
@@ -405,6 +426,7 @@ def split_step_selftest() -> None:
     assert not missing, "session files without the split step: " + ", ".join(missing)
     with open(os.path.join(PLUGIN_DIR, "skills", "team-workflow", "SKILL.md"), encoding="utf-8") as handle:
         assert "\n### Safe parallel work\n" in handle.read(), "the split step points at a section that is not there"
+    assert not retired_lines(PLUGIN_DIR), "retired lines are back: " + "; ".join(retired_lines(PLUGIN_DIR))
 
 
 def main() -> None:
