@@ -2117,9 +2117,29 @@ VERIFY_BAD = re.compile(
     r"|\bFAIL(?:ED)?\b")
 
 
+# The CLEAN-UP line and the lines under it, to a blank line, heading or upper-case FIELD: (a wrapped "Left: ..." stays).
+CLEAN_UP = re.compile(r"(?m)^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?\**CLEAN-UP\b\**[^:\n]*:\**"
+                      r"(.*(?:\n(?![ \t]*$|#|[ \t]*(?:[-*][ \t]+)?\**[A-Z]{2,}\b[^:\n]{0,40}:).*)*)")
+# A work copy is named where those words stand right before a path (drive or scratchpad). A bare name or a path told
+# some other way is not read, so prose raises no false alarm.
+WORK_COPY = re.compile(r"(?i)\b(?:work[ -]?cop(?:y|ies)|work[ -]?trees?)\b[\s:`\"']*"
+                       r"((?:[a-z]:|<?scratchpad>?)[ \\/]+(?:[\w.~-]+(?: [\w.~-]+)?[\\/])*[\w.~-]+)")
+
+
+def cleanup_problems(n: str, text: str) -> list:
+    """PS80: the result has a CLEAN-UP line, and it names every work copy the result names."""
+    clean = " ".join(" ".join(CLEAN_UP.findall(text)).split())
+    out = [] if clean else [f"no CLEAN-UP line in {n}: write what was removed and what is left, or nothing was made"]
+    copies = sorted({re.split(r"[ \\/]+", x.rstrip("."))[-1] for x in WORK_COPY.findall(text)})
+    if len(copies) == 1 and re.search(r"(?i)\b(?:the|this) work[ -]?(?:copy|tree)\b", clean):
+        return out
+    return out + [f"no CLEAN-UP line names work copy {c} in {n}: say it is removed, or left and who removes it"
+                  for c in copies if not re.search(rf"(?i)(?<![\w-]){re.escape(c)}(?![\w-])", clean)]
+
+
 def handoff_problems(r: Path, n: str, text: str) -> list:
     """The proof lines a builder's result still misses or gets wrong before it is handed on: COMMIT (the newest line
-    last), VERIFY and RED WITHOUT FIX. It reads what the lines say and runs no check (PS88)."""
+    last), VERIFY, RED WITHOUT FIX and CLEAN-UP. It reads what the lines say and runs no check (PS88)."""
     def full(s: str) -> str:
         repo = commit_repo(r, s)
         return run_git(repo, "rev-parse", s + "^{commit}").strip() if repo else ""
@@ -2146,7 +2166,7 @@ def handoff_problems(r: Path, n: str, text: str) -> list:
     last = built[-1] if built else ""
     if values and last and not any(full(x) == last for v in values for x in re.findall(r"\b[0-9a-f]{7,40}\b", v)):
         out.append(f"no VERIFY line names the last COMMIT in {n}: run the check on {last[:9]} and write its line")
-    return out + red_line_problems(r, n, text)
+    return out + red_line_problems(r, n, text) + cleanup_problems(n, text)
 
 
 def rec_handoff(a) -> None:
@@ -2237,8 +2257,16 @@ def handoff_selftest() -> None:
                        one + f"VERIFY:\n- on {sha}: every selftest, EXIT 0\n\n" + red,
                        one + f'VERIFY: check -> exit code 0 on {sha}: "10 passed, 0 failed", "# fail 0", 0 errors\n' + red,
                        two + verify + after + red):
-            code, said = handoff_of(result)
+            code, said = handoff_of(result + "CLEAN-UP: none\n")
             assert code == 0 and "hand-off ok" in said and "it runs no check" in said, (result, code, said)
+        ready = one + verify + red
+        copy = "FILES: a.py, work copy D:/made up/copies/wt-one.\n"
+        code, said = handoff_of(ready + copy)
+        assert code == 5 and "no CLEAN-UP line" in said and "work copy wt-one" in said, (code, said)
+        for result in (ready + "CLEAN-UP: none\n",
+                       ready + copy + "CLEAN-UP (step 2): temporary files removed.\nLeft: wt-one, for the session that made it.\n"):
+            code, said = handoff_of(result)
+            assert code == 0, (result, code, said)
         failed, unsaid, old = "failed or unrun", "does not say exit 0", "names the last COMMIT"
         for result, want in (
                 ("", "nothing to check"),
