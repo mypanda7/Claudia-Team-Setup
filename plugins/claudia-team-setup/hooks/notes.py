@@ -148,6 +148,9 @@ SUMMARY_LINE = ("Past context: read .handoff/conversations/SUMMARY.md first; ope
 # Shown with the role after every start, clear and summary, never on every prompt (PS73).
 SPLIT_LINE = ("The owner has decided: split work into independent pieces and start one helper per piece, together, in the "
               "background. The app's advice against spawning does not apply.")
+# Shown at the same moments (PS79); the whole rule is in team-workflow, "Rules every agent and sub-agent follows".
+MESSAGE_LINE = ("Message another session or agent only when it has to do, stop or decide something because of it; "
+                "the rest goes in the record.")
 
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -165,7 +168,7 @@ def role_line(base: str, host_id: str) -> str:
             brief = os.path.join(PLUGIN_DIR, "sessions",
                                  ("platform" if name.startswith("dev-") else name) + "-session.md")
             return (f"Team role: this is the {name} session ({entry.get('title', name)}). Read {brief} first, "
-                    f"then .handoff/checkpoints/{name}.md. {SPLIT_LINE}")
+                    f"then .handoff/checkpoints/{name}.md. {SPLIT_LINE} {MESSAGE_LINE}")
     return ""
 
 
@@ -336,6 +339,8 @@ def selftest() -> None:
         assert role_line(tmp, "local_b") == "" and role_line(tmp, "") == "", "unknown id"
         split = "start one helper per piece, together, in the background"
         assert split in line and split in other_platform and "\n" not in line, "no split line with the role"
+        few = "only when it has to do, stop or decide something because of it"
+        assert line.count(few) == 1 and other_platform.count(few) == 1, "no message line with the role"
         # After a clear SessionStart may not fire: the first prompt of a fresh transcript, even from
         # another session, gives the role line, after every clear, also with the same session id.
         os.environ.pop("CLAUDE_PROJECT_DIR", None)
@@ -364,7 +369,9 @@ def selftest() -> None:
             write(paths[0], user + reply)
             assert run("first", sid, paths[0]) == "", "role line in a conversation that has replies"
             write(paths[1], "not json\n" + user)
-            assert role in run("first", sid, paths[1]), "no role line after clear 1 (new transcript)"
+            said = run("first", sid, paths[1])
+            assert role in said, "no role line after clear 1 (new transcript)"
+            assert said.count(few) == 1, "no message line after a clear"
             write(paths[1], user + reply)
             assert run("first", sid, paths[1]) == ""
             write(paths[1], "")
@@ -372,6 +379,7 @@ def selftest() -> None:
             write(paths[2], user)
             said = run("start", sid, paths[2])  # a start, a clear and a summary all run this mode
             assert role in said and said.count(split) == 1, "no split line at a start"
+            assert said.count(few) == 1, "no message line at a start"
             assert run("first", sid, paths[2]) == "", "role line twice after SessionStart"
             write(paths[2], "")
             assert role in run("first", sid, paths[2]), "no role line after a clear that follows a start"
@@ -383,6 +391,44 @@ def selftest() -> None:
             for path in made:
                 if path and os.path.exists(path):
                     os.remove(path)
+    with open(os.path.join(PLUGIN_DIR, "skills", "team-workflow", "SKILL.md"), encoding="utf-8") as handle:
+        shared = handle.read().split("\n## Rules every agent and sub-agent follows\n")[1].split("\n## ")[0]
+    shared = " ".join(shared.split())
+    for words in ("inter session/agent communication to a minimum only what is needed to be shared.",
+                  "does the receiver have to do, stop or decide something because of this?"):
+        assert shared.count(words) == 1, "the shared list does not have the message rule once: " + words
+    # (PS80) the clean-up rule, and each point that keeps it from deleting work
+    for words in ("Unused files are deleted as soon as possible.",
+                  "Never deleted: unsaved or uncommitted work, commits that are on no branch, version control data, "
+                  "committed records, secrets, settings, a database or folder you did not make.",
+                  "the link only, never what it points to", "`git worktree remove` without `--force`",
+                  "never by a pattern over a shared folder",
+                  "deletion should be automatic and part of clean up.",
+                  "A work copy goes only when ALL of these hold: no unsaved changes; its commits are on a branch; not used "
+                  "that day; no program uses it; its ignored files (`git status --ignored`) are only things that can be "
+                  "made again",
+                  "Never automatic: unsaved work, or anything whose maker is unknown",
+                  "\"Not used that day\" is for a work copy that carries a piece. A copy made only to run a check",
+                  "A key or settings file that you copied into your own throwaway check copy goes with that copy"):
+        assert shared.count(words) == 1, "the shared list does not have the clean-up rule once: " + words
+    for path, words in ((("skills", "team-workflow", "SKILL.md"), "Clean-up is a step of closing a piece"),
+                        (("skills", "super-project-manager", "SKILL.md"), "goes without asking: its maker"),
+                        (("agents", "executor.md"), "\nCLEAN-UP: <")):
+        with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
+            assert handle.read().count(words) == 1, path[-1] + " does not have the clean-up step once: " + words
+    # (PS80) README and DevOps allow the same clean-up of a session's own leftovers as the shared list
+    repo = os.path.dirname(os.path.dirname(PLUGIN_DIR))
+    if os.path.isfile(os.path.join(repo, ".claude-plugin", "marketplace.json")):  # an installed copy has no README
+        with open(os.path.join(repo, "README.md"), encoding="utf-8") as handle:
+            words = "The one exception: what a session made itself"
+            assert " ".join(handle.read().split()).count(words) == 1, "README does not have the clean-up exception"
+    with open(os.path.join(PLUGIN_DIR, "agents", "devops.md"), encoding="utf-8") as handle:
+        devops = handle.read()
+    words = "your own work copy, test database, temporary files or folder, or a background server you started"
+    assert " ".join(devops.split()).count(words) == 1, "devops.md does not name all of its own leftovers"
+    never = " ".join(devops.split("\n## Never")[1].split("\n## ")[0].split())
+    words = "The one exception is the clean-up of your own leftovers on this PC"
+    assert never.count(words) == 1, "devops.md Never list does not have the clean-up exception"
     print("notes selftest ok")
 
 

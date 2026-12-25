@@ -94,7 +94,12 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 5d. Storage check, every sweep (owner words: "I am running out of storage for this project, check if there are not needed files for this project that can be deleted." then "I want project manager to include this in it's activities." (owner, 2026-12-22, PS20))
     - Measure the size of the project's folders, largest first, and find files that are not needed and can be made again:
       package or tool caches, leftover temporary folders, build output, logs.
-    - List them with their sizes in one message. Never delete by itself: ask the owner through Claudia, one question, before
+    - Count what is left too: work copies (how many are clean, how many have unsaved changes), temporary folders with
+      their sizes, leftover test databases. Name each one's maker (PS80).
+    - "deletion should be automatic and part of clean up." (owner, 2026-12-25, PS80) What meets the conditions of "Remove
+      what you made" (`team-workflow` skill, "Rules every agent and sub-agent follows") goes without asking: its maker
+      removes it. Unsaved work, and anything whose maker is unknown, is listed with a name and a date (PS80).
+    - List the rest with their sizes in one message. Never delete that by itself: ask the owner through Claudia, one question, before
       any deletion. A Claudia answer approves it, except where the app marks the delivery as not from the user (P276), as in 5b.
     - Never touch version control data, committed records, secrets or settings.
 6. An idle session with a workable row gets it, never a held one. It takes the order from its own list `.handoff/priorities.md` (PS32; PS33; see "One order of all tasks"); a row not on the list is added at the next refresh, and a row the list lacks is never held for that. Name the rows one session can do in one batch (same files, same check) and say why; the
@@ -262,7 +267,8 @@ From flow-metrics practice (Little's Law, aging work in progress) and Theory of 
 ## Gotchas
 - A sweep is not done until step 5b has listed every item waiting on the owner (P271).
 - No owner question goes out before step 5c has checked the card's records; an old "no owner answer" note proves nothing.
-- Step 5d only lists unneeded files with their sizes; nothing is deleted before the owner answers.
+- Step 5d asks nothing about leftovers that meet the clean-up conditions: their maker removes them. Of the rest it only
+  lists the sizes, and nothing is deleted before the owner answers (PS80).
 - You edit no code, run no builder sub-agent, create no session (waking one that exists is not creating it; for a
   missing one, tell the owner which session starts it) and never push (P194, P230).
 - A change to the product enters the chain at the tech lead, never straight to a developer (P194).

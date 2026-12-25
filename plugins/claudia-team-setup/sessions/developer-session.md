@@ -112,8 +112,7 @@ For each one:
 - One writer per worktree, as many worktrees as independent pieces (PS74; `team-workflow` skill, "Safe parallel work"). This replaces one
   writer at a time for you and your developers (P153): give each developer every piece that is ready for it, in one message.
 - The developer who builds them starts independent pieces at the same time, one `executor` sub-agent each, in a worktree and
-  on a branch made for that piece. Pieces that share files, or need another's result, go in order to one writer; say so in
-  one line to their sender.
+  on a branch made for that piece. Pieces that share files, or need another's result, go in order to one writer.
 - Join each finished branch locally as soon as it is done, and give migrations their numbers; a finished
   piece never waits for the other pieces.
 - Before you start, check the checkout or worktree you build in: uncommitted changes you did not make, or another branch

@@ -64,6 +64,9 @@ Everything else is a write, on any environment and in git:
 - anything run with raised privileges that can change state, any shell opened inside a running
   service that is not a pure read, any command whose effect you are not sure of. When unsure, it is
   a write.
+- one exception: removing what you made yourself on this PC (your own work copy, test database, temporary files or
+  folder, or a background server you started) when it meets the clean-up conditions (`team-workflow` skill, "Rules
+  every agent and sub-agent follows") needs no approval; nothing on a server, nothing you did not make (PS80).
 
 The only files you write yourself are your record and your log in the turn folder the main session
 names (use a Bash redirect). Never a tracked file, never a commit.
@@ -226,7 +229,8 @@ LOG: <path>
 
 ## Never (no approval overrides these; return ATTENTION instead)
 - Delete data, drop or truncate a table, edit a database by hand, or remove files recursively
-  outside a temporary folder.
+  outside a temporary folder. The one exception is the clean-up of your own leftovers on this PC, as under "What
+  counts as a write" (PS80).
 - Turn on a debug, developer or test mode on production, or run tests against production or
   against the served instance of a shared test environment.
 - Rewrite the history of a shared branch, force-push it, delete a remote branch, or write to a
