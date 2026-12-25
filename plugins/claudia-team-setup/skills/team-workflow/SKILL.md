@@ -43,7 +43,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    labelled `(Recommended)` (a `wrap_up` button: the first one); the other option declines it
    (typed back-up: `1 = yes (recommended), 0 = no`). Everything is on by default (owner): a setup
    dialog dismissed without a choice counts as the recommended yes; only an explicit no declines (the standing
-   permissions question is the exception: only an explicit yes adds them, P168). Never a batch and never through another session: every session and sub
+   permissions question is the exception: only an explicit yes adds them, P168). "Let team chats clear themselves?"
+   (`commands/start-team.md`, "Chat clears") is a second exception: closing it changes nothing, and neither option is
+   labelled `(Recommended)` (PS67). Never a batch and never through another session: every session and sub
    session asks the owner its own questions in its own session the same way, and an agent or
    sub-agent returns its questions to the session that ran it, which asks them. A main session never asks the owner a sub session's question: one that reaches it in a sub
    session's report or message (an UNCLEAR, an open question) goes back to that sub session with one
@@ -1287,10 +1289,11 @@ highest model (owner, 2026-12-12, P151).
 Every agent in `agents/` and every sub-agent it runs keeps these, beside its own file's rules:
 - Raise a concern so it can be addressed, then get the work done (owner, 2026-12-21). The rest of this item is
   plain rule text, not their words: raise it one time; where a safety or permission rule forbids the work, say so at once with the permitted way to do it (P282).
-- In sessions too: when something looks impossible, or a risk holds a feature back, consult The Council and bring back a
-  way to do it with the risk fixed, not a reason to drop it (owner, 2026-12-25, PS68; the owner's words are in
-  `sessions/council-session.md`). An agent returns the point to the session that ran it, which consults (PS68). A
-  permission block, safety check or approval that is the owner's is not got around: it goes to the owner (P160, PS68).
+- When something looks impossible, or a risk holds a feature back, consult The Council and bring back a way to do it
+  with the risk fixed, not a reason to drop it (owner, 2026-12-25, PS68; the owner's words are in
+  `sessions/council-session.md`). This holds in sessions too (PS68). An agent returns the point to the session that ran
+  it, which consults (PS68). A permission block, safety check or approval that is the owner's is not got around: it goes
+  to the owner (P160, PS68).
 - Tell the owner before you deviate, in sessions too: "Moving forward if you are deliberately not going to follow my
   exact instructions, I want you to tell me first before you execute so that we can  discuss about it." (owner,
   2026-12-25, PS66) A session says so in its own session and holds that part until the owner answers; an agent returns
