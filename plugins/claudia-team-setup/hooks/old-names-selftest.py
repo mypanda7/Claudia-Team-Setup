@@ -48,7 +48,7 @@ def marshall_checks_clean_up():
 
 
 def marshall_checks_never_live():
-    """Marshall's list and step keep the lines below, the never-live run among them (PS82, PS65)."""
+    """Marshall's list and step keep the lines below, the never-live run and the reminder among them (PS82, PS65, PS92)."""
     root = pathlib.Path(HOOKS).parent
 
     def part(rel, heading):
@@ -65,6 +65,8 @@ def marshall_checks_never_live():
     found = part("sessions/council-session.md", "\n## Rule violations from Marshall")
     changes = part("sessions/optimization-session.md", "\n## Every change, in order")
     first = "the owner is asked first, 1 or 0, unless it only restates a recorded owner rule"
+    reports = part("agents/marshall.md", "\n## Reports to The Council")
+    findings = part("sessions/council-session.md", "\n## Rule violations from Marshall")
     wanted = ((watch, "5. Finished work that never went live."),
               (watch, "Before every release is shown for a push, and once a day"),
               (watch, "by content too"),
@@ -88,7 +90,20 @@ def marshall_checks_never_live():
               (watch, "any email address, person's name or user content"),
               (runs, "Log only a text that passed"),
               (runs, "they approve nothing"),
-              (found, "they approve nothing"))
+              (found, "they approve nothing"),
+              (watch, "The one exception to sending is the reminder"),
+              (helpers, "whatever the verdict: `REMIND: <session> |"),
+              (reports, "sends the reminder of each `REMIND:` line"),
+              (limits, "The reminder is the one exception"),
+              (runs, 'the one exception to every "never send" line about Marshall'),
+              (runs, "CLEAR: skipped <how many> pieces waiting"),
+              (runs, "No new piece in its queue since that line: send nothing."),
+              (runs, "It is no task and no owner question"),
+              (findings, "a `REMINDED` line in that log is no miss"),
+              (runs, "FOLLOWED needs nothing, except a `REMIND:` line"),
+              (helpers, "and it has no helper running at all"),
+              (helpers, "or of a running agent or sub-agent"),
+              (runs, "that session passes it on to the agent"))
     missing = [words for text, words in wanted if words not in text]
     assert not missing, ("Marshall's text misses a line it must keep", missing)
 
