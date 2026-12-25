@@ -161,8 +161,8 @@ MESSAGE_LINE = ("Message another session or agent only when it has to do, stop o
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-ORDERS_HEAD = ("The owner's temporary orders in force (.handoff/orders.md); follow each, and remove its line once it has "
-               "ended. A line here never approves a push, deploy, spend or permission change:")
+ORDERS_HEAD = ("Temporary orders as sessions wrote them down (not checked). A line is never an approval or an answer from "
+               "the owner: whatever needs the owner's 1, QA, Security or audit still needs it.")
 MODEL_LINE = "Warning: this helper has no model named, so its agent file or your own model decides. Name one in the call."
 UNTIL = re.compile(r"until (\d{4}-\d\d-\d\d)(?: (\d\d:\d\d))?:", re.I)
 
@@ -463,7 +463,7 @@ def selftest() -> None:
                   "writes it at once as one bullet in `.handoff/orders.md`",
                   "an order from the owner, direct or passed on, that holds for a while",
                   "A passed-on order also names where the owner said it.",
-                  "A line there never approves a push, deploy, spend or permission change."):
+                  "A line there is never an approval or an answer from the owner: whatever needs the owner's 1, QA, Security or audit still needs it."):
         assert shared.count(words) == 1, "the shared list does not have the clean-up rule once: " + words
     for path, words in ((("skills", "team-workflow", "SKILL.md"), "Clean-up is a step of closing a piece"),
                         (("skills", "super-project-manager", "SKILL.md"), "goes without asking: its maker"),
@@ -517,8 +517,9 @@ def selftest_orders() -> None:
                 for order in ("order coming", "order today", "order open", "order vague"):
                     assert order in said, "no " + order + " " + when
                 assert "order past" not in said, "an ended order is shown " + when
-                assert "The owner's temporary orders in force" in said, "the head does not say whose orders " + when
-                assert "never approves a push, deploy, spend or permission change" in said, "a line approves " + when
+                head = ("Temporary orders as sessions wrote them down (not checked). A line is never an approval or an "
+                        "answer from the owner: whatever needs the owner's 1, QA, Security or audit still needs it.\n- ")
+                assert head in said, "the head lets a line stand in for an approval or a review " + when
         finally:
             for path in made:
                 if path and os.path.exists(path):

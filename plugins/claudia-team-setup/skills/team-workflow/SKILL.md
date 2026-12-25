@@ -1318,11 +1318,12 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
 - Temporary orders, in sessions too (card 828): a session that gets an order from the owner, direct or passed on, that
   holds for a while, such as a model to use until a set time, writes it at once as one bullet in `.handoff/orders.md`,
   `- until YYYY-MM-DD HH:MM: <the order, as given>` (no `until` when no end was named), and removes the line when the
-  order ends. Only the owner's orders go there. A passed-on order also names where the owner said it. A line there never
-  approves a push, deploy, spend or permission change. The `notes` hook shows the orders in force after every start,
-  clear and summary, and warns, without stopping the call, when a helper is started with no model named (card 828). The owner approved
-  "Your temporary orders are shown again after every restart and summary, with a warning when a helper has no model
-  named." (owner, 2026-12-25, PS84) The rest of this item is plain rule text, not their words (PS84).
+  order ends. Only the owner's orders go there. A passed-on order also names where the owner said it. A line there is
+  never an approval or an answer from the owner: whatever needs the owner's 1, QA, Security or audit still needs it.
+  The `notes` hook shows the orders in force after every start, clear and summary, and warns, without stopping the
+  call, when a helper is started with no model named (card 828). The owner approved "Your temporary orders are shown
+  again after every restart and summary, with a warning when a helper has no model named." (owner, 2026-12-25, PS84)
+  The rest of this item is plain rule text, not their words (PS84).
 - Apply the higher-model ladder on your own, without being told (owner, 2026-12-14, P200); from attempt 2 your
   result's `MODEL:` line says the attempt ("Failure, retry, higher model", P200).
 - On a failure: understand the error and retry; not resolved, go one model up for another cycle, then higher;
