@@ -109,7 +109,7 @@ For each one:
 - One writer at a time holds for you and your developers together: give a developer one piece and send
   the next only after it says nothing is building, and build nothing yourself meanwhile (P153).
 - You build one piece, then the next, in the order they arrive. A piece that arrives while you are
-  building waits; say so in one line to its sender.
+  building waits.
 - Before you start, check the checkout: uncommitted changes you did not make, or another branch
   than the brief's start commit names, are a `BLOCKED` with what you found. Never stash, reset,
   discard or switch branches to clear them.

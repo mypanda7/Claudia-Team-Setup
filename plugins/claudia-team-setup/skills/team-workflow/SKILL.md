@@ -1299,6 +1299,18 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   2026-12-25, PS66) A session says so in its own session and holds that part until the owner answers; an agent returns
   it to the session that ran it before doing it (PS66). A DEVIATIONS line and the deviation sweep are for what is only
   noticed afterwards, never in place of telling first (PS66).
+- Few messages, in sessions too: "Let's keep inter session/agent communication to a minimum only what is needed to be
+  shared." (owner, 2026-12-25, PS79) The rest of this item is plain rule text, not their words (PS79):
+  - Before sending: does the receiver have to do, stop or decide something because of this? If not, it goes in the
+    record, not in a message.
+  - No thank-you, no "received", no repeat of what a record or the board already says: name the record. Everything for
+    one session goes in one message, as short as it can be and still be acted on.
+  - It never drops something a rule asks for: an owner's words passed on as given, a brief, a finished or BLOCKED
+    report and a verdict, a safety or permission point, a rule violation, a legal point, `RULE:`, `WAKE`, `RESET:` and
+    `CLEAR:` lines. When in doubt whether somebody is stuck without it, send it.
+  - A helper's result holds what the session needs to go on, with the rest in the record.
+  - It is about messages between sessions and agents. What the owner is told does not get shorter or fewer because of
+    it.
 - Apply the higher-model ladder on your own, without being told (owner, 2026-12-14, P200); from attempt 2 your
   result's `MODEL:` line says the attempt ("Failure, retry, higher model", P200).
 - On a failure: understand the error and retry; not resolved, go one model up for another cycle, then higher;
