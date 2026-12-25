@@ -370,6 +370,12 @@ RETELL, TELL_MAX = 90, 3
 # a message typed to a row the session list says is off: told this many seconds after its own time, and again this many seconds
 # after the row's last tell (Security T1, A1); TELL_MAX stays
 QUICK_TELL, QUICK_RETELL = 10, 30
+# a session listed as busy whose turn has ended (its helpers still run) is at rest (PS70): the end of its own transcript says so, nothing has
+# happened in it for REST_QUIET seconds (Security C1), and only lines of these kinds came after the turn's end; at most REST_TAIL bytes are read
+# shortcut: Claude Code's own format, measured on 2.1.354; when it changes, resting sessions count as busy again
+REST_QUIET, REST_TAIL = 5, 256 * 1024
+REST_OK = (("queue-operation", "enqueue"), ("queue-operation", "remove"), ("system", "subagent_file_changes"))
+REST_NOT = ("hookErrors", "failedHookErrorIndexes", "hookAdditionalContext", "stopReason", "preventedContinuation")  # the turn went on (Security C4)
 RETRY_GAP, RETRY_PER_HOUR = 300, 6  # Try again: one a row in RETRY_GAP seconds, and an hour over all rows (Security C1)
 # fixed rooms: id -> (shown name, member registry keys; None is every key). A key missing from the registry is skipped.
 ROOMS = {"entire": ("Entire Team", None),
@@ -5857,9 +5863,11 @@ class ChatStore:
         with self.lock:
             return bool(self._wake(row, off))
 
-    def claim(self, row, waiter, idle, wake=False, marks=False, group=False, results=False, off=()):
+    def claim(self, row, waiter, idle, wake=False, marks=False, group=False, results=False, off=(), rest=False, owed=None):
         """(still the listener, the owner's oldest queued message or None). A message is handed out once, and only to
-        an idle session: the turn a busy one is in was not started by the owner, so its end is no answer. wake: the
+        an idle session or one at rest: the turn a busy one is in was not started by the owner, so its end is no answer. rest: the session is
+        busy with its helpers alone (Hub.at_rest); it gets no press, push result or notice, one Claudia started gets nothing, and owed, the
+        message it was last handed and has read, must still be the one owed an answer (PS70, Security C5). wake: the
         hook reads wake notices (W4); an idle listener that is handed no message may then get {"wake": rows}, the rows _wake names; a session Claudia started never does (P272).
         group: the hook reads the Community notice; the Community Manager's idle listener, owed no answer and handed no message, may then get {"group": True} while group work is due (RETELL apart, at most TELL_MAX times for one piece of work; newer work coming up starts a new count, and a direct tell can restart the wake count); the work itself is never in it."""
         with self.lock:
@@ -5869,15 +5877,21 @@ class ChatStore:
             now = cur["seen"] = self.clock()
             self._expire()
             # a Stop starts this waiter and the reply hook together: the answer owed goes in before the next message goes out
-            if not idle or row in self.awaiting and now - cur["since"] < REPLY_GRACE:
+            if not (idle or rest) or row in self.awaiting and now - cur["since"] < REPLY_GRACE:
                 return True, None
             since = self.claudia.get(cur["sid"])  # (row 625) set: a session Claudia started
+            if not idle and (since is not None or self._owed(row, cur["sid"]) != owed):
+                return True, None
             wake = wake and since is None
             for m in self.convs.get(row, []):
                 # (row 624) marks: the hook frames the unconfirmed mark; an older one never gets such a message
                 # (row 679) results: the hook sends X-Hub-Frame: 2 and is handed the hub's own result message; an older one never is
                 if m["from"] == "me" and m["state"] == "queued" and (marks or not m.get("unconfirmed")) and (results or not m.get("result")):
                     press = m["id"] in self.presses
+                    if not idle and m.get("result"):
+                        continue
+                    if not idle and press:  # never stepped over: a later "no" would arrive before it
+                        return True, None
                     asked = self.meta[m["id"]][3]
                     # (row 625) it gets what was sent after its start: no press, nothing held over, no other session's answer
                     if since is not None and (press or m.get("result") or m.get("restored") or saved_epoch(m["at"]) < since
@@ -5923,6 +5937,8 @@ class ChatStore:
                         self._say(row, "DevOps has your Push to Prod for cards %s." % ", ".join(nums))
                         got["push"] = True  # built by the hub on a Push button press, never typed (P202)
                     return True, got
+            if not idle:
+                return True, None
             if group and row == GROUP_ROW and since is None and row not in self.awaiting:
                 task = self._group_due(now)
                 if task:  # told, not saved: the session reads the work itself with `group searches` and `group answers`
@@ -5986,13 +6002,19 @@ class ChatStore:
             self._say("devops", t)
             return 200, {}
 
+    def _owed(self, row, sid):  # lock held
+        owed = self.awaiting.get(row, ("",))
+        return owed[1] if owed[0] == sid else None
+
     def awaited(self, row, sid):
+        """The id of the message the session owes an answer to, or None."""
         with self.lock:
             self._expire()
-            return self.awaiting.get(row, ("",))[0] == sid
+            return self._owed(row, sid)
 
     def reply(self, row, sid, text, title=None):
-        """Store the answer of the session that was handed a message and has not answered it; nothing else gets in.
+        """Store the answer of the session that was handed a message and has not answered it; nothing else gets in. The hook asks first, and
+        while the message still waits in the session's queue it is told no: that turn was a helper's (Hub.still_queued, PS70).
         The answer to a room message goes into the room under title, and is queued to no session. True, or the number of
         the card whose comment box the message came from (the handler copies the answer onto it)."""
         t = reply_text(text)
@@ -6868,7 +6890,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
 
 
 def reply_hook(data, host, project, state_dir):
-    """Send the turn's last message, but only after the proven hub said this session owes an answer."""
+    """Send the turn's last message, but only after the proven hub said this session owes an answer and has read the message (PS70)."""
     host = hook_host(data.get("session_id"), host, project, state_dir)
     sid, text = hook_session(data, host, project), data.get("last_assistant_message")
     st = sid and isinstance(text, str) and _read_state(client_state(state_dir, project))
@@ -7749,6 +7771,7 @@ class Hub:
         # (row 625) serve sets these: the record file, the claude it may start and the folder of the role files
         self.started_path, self.claude, self.launch = None, None, run_start
         self.roles, self.start_lock = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "sessions"), threading.Lock()
+        self.transcripts = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"), "projects")
         self.log_dir, self.refused_at = None, {}  # (P267) serve gives the state folder; a refusal is logged once a minute per reason
 
     def refused(self, why):
@@ -7946,6 +7969,54 @@ class Hub:
     def idle(self, sid):
         return any(isinstance(a, dict) and a.get("sessionId") == sid and a.get("status") == "idle"
                    for a in getattr(self.fetch, "current", self.fetch)() or [])
+
+    def _tail(self, sid):
+        """(PS70) The last lines of the session's one transcript, newest first, as (kind, line, its raw bytes). Only a line's own fields say
+        what it is (Security C2). Raises on all it cannot read or parse: its callers answer False, and nothing of it is logged (Security C3)."""
+        path, = pathlib.Path(self.transcripts).glob("*/%s.jsonl" % sid)
+        with open(path, "rb") as f:
+            cut = max(0, f.seek(0, os.SEEK_END) - REST_TAIL)
+            f.seek(cut)
+            raws = f.read().split(b"\n")
+        if not raws[-1]:
+            raws.pop()
+        for raw in reversed(raws[1:] if cut else raws):
+            d = json.loads(raw.decode("utf-8"))
+            yield (d.get("type"), d.get("operation" if d.get("type") == "queue-operation" else "subtype")), d, raw
+
+    def at_rest(self, sid):
+        """(PS70) True when the session is listed as busy but its turn has ended and no new one has begun: its helpers run. Any doubt is busy."""
+        try:
+            if [a.get("status") for a in fresh_agents(self) if a.get("sessionId") == sid] != ["busy"]:
+                return False
+            for kind, d, _ in self._tail(sid):
+                end = kind == ("system", "stop_hook_summary")
+                if not end and "timestamp" not in d:
+                    continue
+                # a time with no zone raises here, and so counts as busy
+                age = (datetime.now(timezone.utc) - datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00"))).total_seconds()
+                if age < REST_QUIET or not end and kind not in REST_OK:
+                    return False
+                if end:
+                    return not any(d.get(k) for k in REST_NOT)
+        except Exception:  # nothing of a transcript may reach a log or a trace (Security C3)
+            pass
+        return False
+
+    def still_queued(self, sid, mid, secs=3):
+        """(PS70) True when the message handed to the session waits in its queue and no turn has read it; looked at again for secs seconds,
+        as lines are written late. Any doubt is False, so a changed format can never keep an answer back."""
+        mark, end = b"(id %s)" % mid.encode("ascii"), time.monotonic() + secs
+        try:
+            while True:
+                kinds = [kind for kind, _, raw in self._tail(sid) if mark in raw]
+                if ("queue-operation", "enqueue") not in kinds or any(k[0] in ("user", "attachment") or k == ("queue-operation", "remove") for k in kinds):
+                    return False
+                if time.monotonic() >= end:
+                    return True
+                time.sleep(0.5)
+        except Exception:
+            return False
 
     def page(self):
         if self.index is None:
@@ -8350,7 +8421,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or found[0]
                 return self.js(*board_note(hub.project, who, op["n"], op["text"], hub.notes))
             if "text" not in op:
-                return self.js(200, {"run": hub.run, "awaited": hub.chat.awaited(found[0], op["sid"])})
+                mid = hub.chat.awaited(found[0], op["sid"])
+                return self.js(200, {"run": hub.run, "awaited": bool(mid) and not hub.still_queued(op["sid"], mid)})
             title = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title")
             done = hub.chat.reply(found[0], op["sid"], op["text"], title)
             if not done:
@@ -8385,8 +8457,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             group = self.headers.get("X-Hub-Group") == "1"  # an older hook sends none and is handed no group notice
             # the agents list is asked only when something waits
             off = hub.off_rows(hub.chat.quick_rows(row)) if wake else ()
-            idle = (hub.chat.queued(row, marks, results) or wake and hub.chat.wake_due(row, off) or group and hub.chat.group_pending(row)) and hub.idle(sid)
-            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group, results, off)
+            queued = hub.chat.queued(row, marks, results)
+            idle = (queued or wake and hub.chat.wake_due(row, off) or group and hub.chat.group_pending(row)) and hub.idle(sid)
+            rest, owed = False, None
+            if queued and not idle:  # (PS70) no chat lock is held while it reads; at_rest last, right before the hand-out
+                owed = hub.chat.awaited(row, sid)
+                rest = not (owed and hub.still_queued(sid, owed, 0)) and hub.at_rest(sid)
+            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group, results, off, rest, owed)
             if not mine:
                 return 409, {"error": "superseded"}
             if m and m.get("group"):  # beside "message", never in it: the hook shows the fixed GROUP_NOTE
@@ -19821,7 +19898,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
     assert ids[1] in hub.chat.via and ids[1] in hub.chat.meta
     hub.chat = ChatStore(lambda: now[0])
 
-    # only an idle session is handed a message: busy or waiting, it stays queued
+    # busy, with no transcript to say its turn has ended, or waiting: the message stays queued
     got = wait(limit=0.1)
     assert got == WAIT_ENDED, ("wait ended silently", got)
     hub.chat.waiters.clear()
