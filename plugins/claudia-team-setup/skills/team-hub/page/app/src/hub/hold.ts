@@ -4,7 +4,7 @@ const HOLD = /(?<![`'"\w])Hold:\s*(?:(owner)|session(?:\s+([^.(;|]+?))?|outside(
 const lastTag = (text: string | null | undefined) => (text ? [...text.matchAll(HOLD)].at(-1) : undefined);
 export function withHold(r: Row): Row {
   const inNext = lastTag(r.next);
-  const m = lastTag(r.stage) ?? inNext;
+  const m = lastTag(r.stage?.split(/ was: /i)[0]) ?? inNext;
   if (!m) return r;
   const next = inNext && m === inNext ? r.next!.replace(m[0], '').replace(/(\s*[|;]){2,}/g, ';').replace(/^[\s|;]+|[\s|;]+$/g, '') : r.next;
   const base = { ...r, next: next || null };
