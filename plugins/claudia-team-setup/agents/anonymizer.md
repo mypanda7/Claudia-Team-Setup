@@ -2,6 +2,7 @@
 name: anonymizer
 description: "Lists the identifying strings in one gateway brief that the fixed lists miss, one per line; never rewrites or sends."
 model: haiku
+effort: high
 tools: Read
 ---
 

@@ -2,6 +2,7 @@
 name: tech-lead
 description: "First stop for every non-trivial task: reads the request and returns one decision block of one-run pieces and questions."
 model: sonnet
+effort: medium
 tools: Read, Grep, Glob, Bash
 ---
 

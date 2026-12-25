@@ -2,6 +2,7 @@
 name: designer
 description: "UI/UX expert: PROPOSE a design before any UI change, BRIEF an approved one for the build, or REVIEW existing UI."
 model: sonnet
+effort: medium
 tools: Read, Grep, Glob, Bash, WebFetch, Write
 maxTurns: 15
 color: cyan

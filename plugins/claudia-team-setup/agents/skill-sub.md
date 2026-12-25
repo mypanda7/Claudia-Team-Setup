@@ -2,6 +2,7 @@
 name: skill-sub
 description: "Applies one named skill to one narrow question for a parent agent; read-only advice, at most 15 lines with evidence."
 model: haiku
+effort: medium
 tools: Read, Grep, Glob, Bash
 ---
 

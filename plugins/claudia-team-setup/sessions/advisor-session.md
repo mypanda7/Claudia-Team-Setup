@@ -39,6 +39,8 @@ What follows is written for Legal Team and holds the same way for GTM (title `GT
 `Researcher`, name `researcher`, `[claudia-team-setup:researcher]`, `sessions/researcher-session.md`, the
 registry's `researcher` entry), and for The Council (title `The Council`, name `council`,
 `[claudia-team-setup:council]`, `sessions/council-session.md`, the registry's `council` entry).
+- GTM and the Researcher start at `medium` effort (The Council, 2026-12-25): set it on the start call where it takes
+  one, else right after the start. This changes nothing for Legal Team or The Council.
 - On every turn the owner typed, first find Legal Team: the registry `.handoff/team-sessions.json`
   `legal` entry whose id `list_sessions` shows as a non-archived session in the project's folder,
   else a non-archived session there titled exactly "Legal Team" (`start-team` step 3). More than

@@ -2,6 +2,7 @@
 name: video
 description: "Builds and renders video in code from an approved script and shot plan; checks stills, reports paths and frames."
 model: sonnet
+effort: medium
 tools: Read, Edit, Write, Bash, Grep, Glob
 ---
 

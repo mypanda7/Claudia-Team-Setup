@@ -2,6 +2,7 @@
 name: security
 description: "Authorized security analysis of the owner's own project: finds, verifies and documents risks; never remediates."
 model: opus
+effort: medium
 tools: Read, Grep, Glob, Bash, Write, WebFetch, WebSearch
 ---
 

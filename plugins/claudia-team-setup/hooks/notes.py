@@ -436,6 +436,53 @@ def split_step_selftest() -> None:
     assert not retired_lines(PLUGIN_DIR), "retired lines are back: " + "; ".join(retired_lines(PLUGIN_DIR))
 
 
+# Effort and helper models, from The Council's list (2026-12-25): the lines that must stay, line breaks ignored.
+KEPT = (
+    ("commands/start-team.md", "the AI Sales Manager and its five Sales sub sessions start at `medium` effort"),
+    ("sessions/sales-manager-session.md", "model sonnet, effort medium"),
+    ("sessions/advisor-session.md", "GTM and the Researcher start at `medium` effort"),
+    ("skills/team-workflow/SKILL.md", "is always started with a named `model`"),
+    ("skills/team-workflow/SKILL.md", "`sonnet` for browser checks and log reading"),
+    ("skills/team-workflow/SKILL.md", "`fable` at `max` effort is only the last step of this ladder"),
+)
+
+
+def without_effort(folder: str) -> list:
+    """The agent files in this folder whose frontmatter lacks its effort line: high for the anonymizer, else medium."""
+    missing = []
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".md"):
+            with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                head = handle.read().split("\n---", 1)[0].splitlines()
+            if ("effort: high" if name == "anonymizer.md" else "effort: medium") not in head:
+                missing.append(name)
+    return missing
+
+
+def effort_gaps(root: str) -> list:
+    """Every agent file without its effort line and every KEPT line that is gone."""
+    gaps = without_effort(os.path.join(root, "agents"))
+    for name, words in KEPT:
+        with open(os.path.join(root, name), encoding="utf-8") as handle:
+            if words not in " ".join(handle.read().split()):
+                gaps.append(f"{name}: {words}")
+    return gaps
+
+
+def effort_selftest() -> None:
+    cases = (("good", "medium", ""), ("anonymizer", "high", ""), ("none", "", ""), ("wrong", "high", ""),
+             ("body", "", "effort: medium\n"))
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, effort, body in cases:
+            line = f"effort: {effort}\n" if effort else ""
+            with open(os.path.join(tmp, name + ".md"), "w", encoding="utf-8") as handle:
+                handle.write(f"---\nname: {name}\n{line}---\n{body}")
+        assert without_effort(tmp) == ["body.md", "none.md", "wrong.md"], without_effort(tmp)
+    assert os.path.isfile(os.path.join(PLUGIN_DIR, "agents", "anonymizer.md")), "no agent files found"
+    gaps = effort_gaps(PLUGIN_DIR)
+    assert not gaps, "effort and helper model rules missing: " + "; ".join(gaps)
+
+
 def main() -> None:
     if (os.environ.get("CLAUDIA_TEAM_SETUP_NOTES_OFF") or os.environ.get("STARTUP_TEAM_NOTES_OFF")) == "1":  # old name
         return
@@ -461,6 +508,7 @@ def main() -> None:
 
 if __name__ == "__main__" and sys.argv[1:2] == ["selftest"]:
     split_step_selftest()
+    effort_selftest()
     selftest()
 elif __name__ == "__main__":
     try:
