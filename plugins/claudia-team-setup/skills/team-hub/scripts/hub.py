@@ -5026,10 +5026,13 @@ class ChatStore:
                         for w in self.waiters)
             return mine[1] < TELL_MAX and now - last >= RETELL and now - mine[0] >= RETELL * (2 if other else 1)
 
-        # (card 846) a row mid-turn has the WAKE unread and its own listener takes the message when the turn ends: once told of, no repeat until it is free
-        unread = {k[1] for k in self.told}.intersection(busy)
-        return wake_rows(r for r, n in self.notices.items() if r != row and r not in unread
+        held_back = self._held_back(now, busy)
+        return wake_rows(r for r, n in self.notices.items() if r != row and r not in held_back
                          and (first or now - self.notice_at.get(r, now) >= RETELL) and due(r, n))
+
+    def _held_back(self, now, busy):  # lock held. (card 846) Rows no listener is told of now: mid-turn, and already told of a message or press still held
+        held = {m["id"] for _, m in self._held(now)}
+        return {k[1] for k in self.told if k[2] in held}.intersection(busy)
 
     def wake_due(self, row, busy=()):
         with self.lock:
@@ -5186,7 +5189,7 @@ class ChatStore:
             self._keep(room or row, conv[-1])
             return card or True
 
-    def _push_state(self):  # lock held. None, "waiting", "waking", "asked" or "expired" (never handed out)
+    def _push_state(self, busy=()):  # lock held. None, "waiting", "waking", "asked" or "expired" (never handed out)
         m = self.pushed
         if not m:
             return None
@@ -5200,8 +5203,8 @@ class ChatStore:
             now, n = self.clock(), self.notices.get("devops")
             k = ("devops", n["id"]) if n else None
             doing = any(key[1:] == k and now - t[0] < RETELL for key, t in self.told.items())
-            can = n and any(r != "devops" and self._row_waits(r, now) and self.told.get((r,) + k, (0, 0))[1] < TELL_MAX
-                            for r in self.waiters)
+            can = n and "devops" not in self._held_back(now, busy) and any(  # (card 846) held back: no tell is left to wait for
+                r != "devops" and self._row_waits(r, now) and self.told.get((r,) + k, (0, 0))[1] < TELL_MAX for r in self.waiters)
             return "waking" if doing or can else "waiting"
         if self.pushed_taken is not None and self.clock() - self.pushed_taken <= OWED_HOLD:
             return "asked"
@@ -5439,14 +5442,14 @@ class ChatStore:
         at = next((n for n, m in enumerate(conv) if m["id"] == self.seen.get(row)), -1)
         return min(100, sum(m["from"] == "them" and not m.get("dropped") for m in conv[at + 1:]))
 
-    def view(self, me):
+    def view(self, me, busy=()):
         with self.lock:
             self._expire()
             unread = {row: self._unread(row, conv) for row, conv in self.convs.items()}
             convs = {k: [dict(m, other=True) if m.get("unconfirmed") or m.get("pair") not in (None, me) else m for m in v if "via" not in m]
                      for k, v in self.convs.items()}
             doc = {"convs": convs, "pairings": self._pairings(me),
-                   "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state(),
+                   "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state(busy),
                             "confirm": not self._confirmed(me)},
                    "unread": {k: n for k, n in unread.items() if n}}
             # (row 650) told to a window a link opened alone: the page offers Set or Change there, and opens Set while none is set
@@ -7163,7 +7166,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/team":
             return self.js(200, hub.team())
         if path == "/api/chat":
-            return self.js(*hub.chat.view(me))
+            return self.js(*hub.chat.view(me, busy_rows(hub) if hub.chat.pushed else ()))  # the agents list only for a press
         if path == "/api/chat/windows":
             return self.js(*hub.chat.windows(me))
         if path == "/api/chat/others":
@@ -12565,6 +12568,25 @@ def push_selftest(hub, pairing, signed, req, tmp):
         cs._notices_gc(now[0])  # (P272) as a save does in a store that keeps a waiting file and is not closed; this store keeps none
         assert not cs.notices
         assert cs.reply("devops", "s", "pushed") and state()["state"] is None
+
+        # (card 846) a busy DevOps already told of is told nothing more, so "waking" ends once the first wake is out
+        cs.waiters.clear()
+        now[0] += NOTICE_COOLDOWN + 1
+        fetch, hub.fetch = hub.fetch, lambda: [{"kind": "interactive", "name": "DevOps", "cwd": pj, "sessionId": "s-do",
+                                                "status": "busy"}]
+        try:
+            assert push(["2"])[0] == 200 and cs.listen("project-manager", "s-pm", "e" * 32, set())
+            assert state()["state"] == "waking", "a busy DevOps not yet told of has its first wake still to come"
+            assert cs.claim("project-manager", "e" * 32, True, True, busy={"devops"})[1] == {"wake": ["devops"]}
+            assert state()["state"] == "waking", "waiting while a session is doing the wake"
+            now[0] += RETELL + 1
+            assert cs.listen("project-manager", "s-pm", "e" * 32, set())
+            got = state()["state"]
+            assert got == "waiting", "the button still says %s with every retell held back" % got
+        finally:
+            hub.fetch = fetch
+        now[0] += UNDELIVERED + 1
+        assert state()["state"] == "expired"
 
         # never handed out: expired, its notice goes at the next _notices_gc (P272), and the next press is taken
         cs.waiters.clear()
