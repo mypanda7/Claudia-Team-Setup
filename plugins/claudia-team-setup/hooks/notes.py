@@ -436,9 +436,9 @@ def split_step_selftest() -> None:
         workflow = handle.read()
     assert "\n### Safe parallel work\n" in workflow, "the split step points at a section that is not there"
     assert "Only heavy jobs wait their turn" in " ".join(workflow.split()), "the heavy jobs line is gone (PS83)"
-    assert "scripts/heavy.py run" in workflow, "the heavy jobs line does not name the queue script (PS83)"
-    assert os.path.isfile(os.path.join(PLUGIN_DIR, "skills", "team-workflow", "scripts", "heavy.py")), "no queue script (PS83)"
-    assert "**One work folder per session.**" in workflow, "the one work folder rule is gone (PS83)"
+    assert "scripts/heavy.py run" in workflow, "the heavy jobs line does not name the queue script (PS90)"
+    assert os.path.isfile(os.path.join(PLUGIN_DIR, "skills", "team-workflow", "scripts", "heavy.py")), "no queue script (PS90)"
+    assert "**One work folder per session.**" in workflow, "the one work folder rule is gone (PS90)"
     assert not retired_lines(PLUGIN_DIR), "retired lines are back: " + "; ".join(retired_lines(PLUGIN_DIR))
 
 

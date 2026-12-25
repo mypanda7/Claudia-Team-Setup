@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""The one queue for heavy jobs (installs, full checks, Android builds), shared by every session on this machine (PS83).
+"""The one queue for heavy jobs (installs, full checks, Android builds), shared by every session on this machine (PS90).
 
   heavy.py run <command> [args...]   wait for your turn, run it, exit with its code
   heavy.py pause | resume            the team pause: no job starts while it is on; a running one finishes
   heavy.py selftest
 
 A job is a numbered ticket file that its own process keeps locked. The lowest locked ticket has the turn (first come,
-first served), and the lock goes when the process ends, however it ends.
+first served), and the lock goes when the process ends, however it ends (PS90).
 shortcut: a hung job holds the queue until it is reported and stopped, and a heavy.py killed on its own leaves its
-command running while the next one starts; add a time limit or a process group if either happens.
+command running while the next one starts; add a time limit or a process group if either happens (PS90).
 """
 import contextlib
 import os
@@ -19,9 +19,9 @@ import tempfile
 import time
 from pathlib import Path
 
-HELD = "CLAUDIA_HEAVY_TICKET"  # set for the job, so a heavy.py inside it does not wait for itself
+HELD = "CLAUDIA_HEAVY_TICKET"  # set for the job, so a heavy.py inside it does not wait for itself (PS90)
 POLL = 1.0
-FAR = 1 << 30  # Windows locks bytes against readers too: lock one far past the text
+FAR = 1 << 30  # Windows locks bytes against readers too: lock one far past the text (PS90)
 
 if os.name == "nt":
     import msvcrt
@@ -51,14 +51,14 @@ else:
 
 
 def queue_dir() -> Path:
-    folder = Path.home() / ".claude" / "claudia-team-setup" / "heavy-queue"  # the same for every plugin copy
+    folder = Path.home() / ".claude" / "claudia-team-setup" / "heavy-queue"  # the same for every plugin copy (PS90)
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
 
 @contextlib.contextmanager
 def gate(folder: Path):
-    """Held for a moment, so tickets are numbered and cleared by one process at a time."""
+    """Held for a moment, so tickets are numbered and cleared by one process at a time (PS90)."""
     with open(folder / "gate", "a+b") as handle:
         while not lock(handle):
             time.sleep(0.05)
@@ -69,7 +69,7 @@ def gate(folder: Path):
 
 
 def ahead(folder: Path, mine: Path) -> list:
-    """What the live tickets before mine say; an unlocked one belongs to a process that is gone, and is removed."""
+    """What the live tickets before mine say; an unlocked one belongs to a process that is gone, and is removed (PS90)."""
     live = []
     with gate(folder):
         for other in sorted(folder.glob("*.job")):
@@ -85,14 +85,14 @@ def ahead(folder: Path, mine: Path) -> list:
                 other.unlink()
             except FileNotFoundError:
                 pass
-            except OSError:  # cannot tell whether it is alive: wait for it
+            except OSError:  # cannot tell whether it is alive: wait for it (PS90)
                 live.append(f"ticket {other.name}, which cannot be opened or removed")
     return live
 
 
 def run(command: list) -> int:
     folder = queue_dir()
-    command = [shutil.which(command[0]) or command[0], *command[1:]]  # npm is npm.cmd on Windows
+    command = [shutil.which(command[0]) or command[0], *command[1:]]  # npm is npm.cmd on Windows (PS90)
     held = Path(os.environ.get(HELD, ""))
     if held.parent == folder and held.is_file():
         return subprocess.call(command)
@@ -101,7 +101,7 @@ def run(command: list) -> int:
         mine = folder / f"{number:012d}.job"
         handle = open(mine, "a+b")
         lock(handle)
-        # no arguments: they can hold a secret
+        # no arguments: they can hold a secret (PS90)
         handle.write(f"process {os.getpid()} since {time.strftime('%H:%M:%S')} in {os.getcwd()}".encode("utf-8"))
         handle.flush()
     try:
@@ -125,7 +125,7 @@ def run(command: list) -> int:
                 mine.unlink()
 
 
-# A selftest job writes its name when it starts and "name." when it ends, and ends when go-<name> appears.
+# A selftest job writes its name when it starts and "name." when it ends, and ends when go-<name> appears (PS90).
 JOB = """import pathlib, sys, time
 home, name = pathlib.Path(sys.argv[1]), sys.argv[2]
 def say(text):

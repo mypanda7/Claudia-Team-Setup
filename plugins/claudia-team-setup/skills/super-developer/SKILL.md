@@ -152,7 +152,7 @@ not happen again." Each rule below comes from a mistake that happened more than 
     config for `hostname` and note it in the record.
 26. RULE: Delete the build check's clean copy and copied secret files (service keys) as soon as the check ends, and list
     them in the record; the session's one work folder stays for the next piece (`team-workflow` skill, "Safe parallel
-    work", PS83). Remove a worktree only in the order rule 5 gives (the `node_modules` junction itself first, never through
+    work", PS90). Remove a worktree only in the order rule 5 gives (the `node_modules` junction itself first, never through
     it). CHECK: no clean copy of the check is left, the copied secret files are gone and the main checkout's
     `node_modules` entry count is unchanged.
 27. RULE: Store-form work (data declarations) stops before the final Save or Send; list each answer changed with its
