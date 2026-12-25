@@ -616,7 +616,7 @@ session. The grouped view is a file beside the board (P270).
     <name>`, `Hold: outside`) does not stand in for the name: a held card names the session that watches for the answer. The
     refusal names the row and gives the text to add (PS76).
   - A value that says nobody is no name: one that starts with `none`, `nobody`, `no one`, `unassigned` or `tbd`, or is empty
-    or a bare dash (PS59), or is still the `<session name>` of the text to add (PS76). An `Assigned:` with a quote mark or
+    or a bare dash (PS59), or is still the `<session name>` of the text to add (PS76). An `Assigned:` with a straight quote mark or
     backtick right beside it, or another tag such as `Hold:` right after it, names no one (PS76).
   - A row needs `Hold: owner` in Stage when its Stage or Next says `waiting` or `waits`, then `for` or `on`, then the owner,
     the owner's, or (with `the` or `your` before it) a push or push word, or says `Waiting for: ... Owner`, `owner's call`,
@@ -1726,7 +1726,7 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     names the first judges; a failed executor launch, a refused launch, or the `--max-cycles` cap, stops it
     with no answer (P86).
   - Judges are picked by their judging record, from a wider pool of models (owner, 2026-12-07). The final
-    check, `gateway.py review <id> pass|fail`, gives every judge that approved that answer the same verdict; a
+    check, `gateway.py review <id> pass|wrong|partly|unusable|unused`, gives every judge that approved that answer the same verdict; a
     failed judge call or a reply with no verdict counts against the judge. Models with 3 or more reviewed
     verdicts and a good record judge first, counted under the model that answered; then the general scores.
     A model with a poor judging record is not picked. A judge with no verdict is asked once more before it
@@ -1760,7 +1760,7 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     For the most efficiency, activate as many sub-agents as possible while using the free models as much as
     possible (owner, 2026-12-21).
   - The main session makes one final check on the combined output of the smaller tasks (owner,
-    2026-12-07). The command writes that file; record `gateway.py review <id> pass|fail` for each id it
+    2026-12-07). The command writes that file; record `gateway.py review <id> pass|wrong|partly|unusable|unused` for each id it
     prints. A piece marked NOT APPROVED is split smaller or redone; only a result the judges settled on
     and that check passed is used (P96).
 - Thinking here, labor outside (owner, 2026-12-01): the aim is to use the free models as much as

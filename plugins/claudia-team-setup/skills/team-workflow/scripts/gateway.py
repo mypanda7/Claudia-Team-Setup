@@ -1495,12 +1495,11 @@ def selftest_words() -> None:
         s = score_table(read_ledger(project))[("review", "m")]
         assert (s["reviewed"], s.get("wrong", 0), s["unused"]) == (4, 0, 2), s
 
-    # the rule text asks for the words; the two lines left in the old form sit in owner-marked bullets
+    # the rule text asks for the words
     plugin = Path(__file__).resolve().parents[3]
-    kept = ("`, gives every judge", "` for each id it")
     old = [f"{f.name}: {line.strip()}" for f in plugin.rglob("*.md")
            for line in f.read_text(encoding="utf-8").splitlines()
-           if re.search(r"review (<id> )?pass\|fail", line) and not any(k in line for k in kept)]
+           if re.search(r"review (<id> )?pass\|fail", line)]
     assert not old, ("(card 823) the old command form is left", old)
     rules = " ".join((plugin / "skills" / "team-workflow" / "SKILL.md").read_text(encoding="utf-8").split())
     assert "a second opinion only" in rules and "last look from Claude" in rules, "(card 823) the rule is missing"
