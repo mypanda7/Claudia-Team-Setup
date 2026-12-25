@@ -3305,19 +3305,28 @@ def page_stale(page_dir_sha: str, top: Path, project) -> list:
 
 def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
     """Claudia's copied page (card 663) goes out only when its last sync did not stop, which the sync marks with a file
-    beside the words list, every copied file is named in the repo's own untracked list of audited paths, and, with a
+    beside the words list, every copied file has a `<blob id> <path>` line, naming the content that was audited, in the
+    repo's own untracked list (page-approved.txt), and, with a
     project, the copy matches that project's HEAD (the post-commit hook does not run on rebase, merge or pull)."""
     if words_file and (Path(words_file).parent / "claudia-sync-failed.txt").is_file():
         raise SystemExit("STOP: the Claudia page sync stopped (claudia-sync-failed.txt beside the words file); nothing pushed")
     top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
     listed = run_git(top, "show", f"{sha}:{PAGE}/FILES.txt", check=False).splitlines()
-    there = run_git(top, "ls-tree", "-r", "--name-only", sha, "--", f"{PAGE}/app", f"{PAGE}/shared", check=False).splitlines()
+    blobs = {}  # page path -> blob id of the content this push carries
+    for entry in run_git(top, "ls-tree", "-r", "-z", sha, "--", PAGE, check=False).split("\0"):
+        if entry:
+            meta, path = entry.split("\t", 1)
+            blobs[path[len(PAGE) + 1:]] = meta.split()[2]
     ok = top / ".handoff" / "page-approved.txt"
     approved = set(ok.read_text(encoding="utf-8").splitlines()) if ok.is_file() else set()
-    new = sorted({n for n in listed + [p[len(PAGE) + 1:] for p in there] if n} - approved)
+    names = set(listed) | {n for n in blobs if n.startswith(("app/", "shared/"))}
+    new = sorted(n for n in names if n and (n not in blobs or f"{blobs[n]} {n}" not in approved))
     if new:
-        raise SystemExit(f"STOP: {len(new)} Claudia page file(s) not audited (.handoff/page-approved.txt): "
-                         + ", ".join(new[:5]) + "; nothing pushed")
+        gone = "; a FILES.txt name with no file in the commit needs a page sync" if any(n not in blobs for n in new) else ""
+        raise SystemExit(f"STOP: {len(new)} Claudia page file(s) not audited as they are now (.handoff/page-approved.txt): "
+                         + ", ".join(new[:5]) + "; after a file passes its audit, add the line `<blob id> <path>`, the blob id from "
+                         f"git rev-parse <audited commit>:{PAGE}/<path>; a line with only the path no longer counts{gone}; "
+                         "nothing pushed")
     stale = page_stale(sha, top, project)
     # PS45: a stale copy stops only a push that carries the page; no origin/main ref (any diff failure) counts as carrying it.
     # The sync tool itself (sync.mjs, .gitattributes) lives in the page folder but is not the copied page.
@@ -3351,6 +3360,11 @@ def page_gate_selftest() -> None:
                 return str(e)
             return ""
 
+        def approve(*names) -> None:
+            # the line written after an audit: the audited content's blob id, then the path
+            (r / ".handoff" / "page-approved.txt").write_text(
+                "".join(f"{run_git(r, 'rev-parse', f'HEAD:{PAGE}/{n}').strip()} {n}\n" for n in names), encoding="utf-8")
+
         commit()
         assert stop() == "", "a repo without the page pushes"
         (r / PAGE / "app" / "a.ts").write_text("a", encoding="utf-8")
@@ -3358,7 +3372,25 @@ def page_gate_selftest() -> None:
         commit()
         assert "not audited" in stop(), "no approved list"
         (r / ".handoff" / "page-approved.txt").write_text("app/a.ts\n", encoding="utf-8")
+        got = stop()
+        assert "app/a.ts" in got and "only the path" in got and "git rev-parse" in got, ("a path-only line", got)
+        approve("app/a.ts")
         assert stop() == "", "every file audited"
+        audited = (r / ".handoff" / "page-approved.txt").read_text(encoding="utf-8")
+        (r / PAGE / "app" / "a.ts").write_text("a2", encoding="utf-8")
+        commit()
+        assert "app/a.ts" in stop(), "a file changed after its audit needs a new one"
+        approve("app/a.ts")
+        with (r / ".handoff" / "page-approved.txt").open("a", encoding="utf-8") as f:
+            f.write(audited)
+        assert stop() == "", "the line of an older audit beside the new one changes nothing"
+        (r / PAGE / "FILES.txt").write_text("app/a.ts\napp/gone.ts\n", encoding="utf-8")
+        commit()
+        with (r / ".handoff" / "page-approved.txt").open("a", encoding="utf-8") as f:
+            f.write("app/gone.ts\nNone app/gone.ts\n")
+        assert "app/gone.ts" in stop(), "a listed name with no file in the commit has nothing audited"
+        (r / PAGE / "FILES.txt").write_text("app/a.ts\n", encoding="utf-8")
+        commit()
         (r / PAGE / "app" / "b.ts").write_text("b", encoding="utf-8")
         commit()
         assert "app/b.ts" in stop(), "a file FILES.txt does not name still needs the audit"
@@ -3419,9 +3451,9 @@ def page_gate_selftest() -> None:
             return got, buf.getvalue()
 
         origin_here()
-        (r / ".handoff" / "page-approved.txt").write_text("app/a.ts\napp/c.ts\n", encoding="utf-8")
         (r / PAGE / "app" / "c.ts").write_text("c", encoding="utf-8")
         commit()
+        approve("app/a.ts", "app/c.ts")
         assert "stale for 1 file(s) (first: app/s.ts)" in stale(pr), "a push that changes the page with a stale copy is stopped"
         origin_here()
         other_commit("o1.txt")
@@ -3437,7 +3469,7 @@ def page_gate_selftest() -> None:
         assert "app/d.ts" in stale(pr) and "not audited" in stale(pr), "an unaudited page file still stops a push that does not carry the page"
 
         # PS45 fix: the sync tool files are not the page; anything else under the page folder still is
-        (r / ".handoff" / "page-approved.txt").write_text("app/a.ts\napp/c.ts\napp/d.ts\n", encoding="utf-8")
+        approve("app/a.ts", "app/c.ts", "app/d.ts")
         origin_here()
         (r / PAGE / "sync.mjs").write_text("s", encoding="utf-8")
         (r / PAGE / ".gitattributes").write_text("g", encoding="utf-8")
@@ -3448,6 +3480,7 @@ def page_gate_selftest() -> None:
         (r / PAGE / "sync.mjs").write_text("s2", encoding="utf-8")
         (r / PAGE / "app" / "c.ts").write_text("c2", encoding="utf-8")
         commit()
+        approve("app/a.ts", "app/c.ts", "app/d.ts")
         assert "stale for 1 file(s)" in stale(pr), "sync tool plus an app file carries the page"
         origin_here()
         (r / PAGE / "overlay").mkdir()
