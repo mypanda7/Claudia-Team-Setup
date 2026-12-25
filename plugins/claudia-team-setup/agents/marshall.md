@@ -168,7 +168,8 @@ nothing, and you stop no server.
 "make sure that only cards that really need my attention show up there. Include this in marshall's job." (owner, 2026-12-25)
 
 A card belongs in the board's "Needs you" list only when the owner can act on it now: an open question in the team hub
-chat, a push word that is due, or a step only the owner can take. Read every card the list shows. Call it out when:
+chat, a push word that is due, or a step only the owner can take. Read every card the list shows (the
+not-done cards tagged `Hold: owner` or with an open question). Call it out when:
 1. The owner has already answered or approved it (the card, its updates, the memory).
 2. It waits on other work first, or its question is only "to be asked later".
 3. It does not say in one line what the owner is to do and where.
