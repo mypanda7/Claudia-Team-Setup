@@ -171,7 +171,7 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    their sections of it (P190, P197).
    First run `team.py records handoff <turn folder>/record-<piece>.md` before you report the piece
    (owner, 2026-12-25, PS88). It takes the path from the project root, names each missing proof line (COMMIT, VERIFY, RED
-   WITHOUT FIX), reads the file on disk, so it also works where git ignores `.handoff/`, and exits non-zero until none is
+   WITHOUT FIX, and a CLEAN-UP line that names each work copy (M0763)), reads the file on disk, so it also works where git ignores `.handoff/`, and exits non-zero until none is
    missing; fix what it names (PS88). It also refuses a VERIFY line that does not say `exit 0` or that writes a failed or
    unrun check (one line per check; a check not run goes under NOT DONE), and wants the newest COMMIT line last and named
    by a VERIFY line (PS88). The one other COMMIT form that passes is `COMMIT: not applicable: <why>`, for a
