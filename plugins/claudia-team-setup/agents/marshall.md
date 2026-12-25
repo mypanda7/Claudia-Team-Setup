@@ -113,7 +113,7 @@ Report a GAP, not a violation, when:
 Name the missing check and suggest who should own it. No one is blamed for a gap.
 
 **Where to look**
-- **Session logs:** tool calls that start helpers, with their times. Count from the log, never from what a session says. Use the team's scripts for counts and the side-by-side share; do not read whole logs.
+- **Session logs:** tool calls that start helpers, with their times. Count from the log, never from what a session says. Where the team has a script for counts or the side-by-side share, use it; do not read whole logs.
 - **Messages:** sent time against start time.
 - **The board:** owner, hold, and pieces held at that time.
 - **Records:** which commit each verdict names, and the evidence paths.

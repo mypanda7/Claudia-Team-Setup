@@ -51,9 +51,9 @@ cause on.
 - Check whether one is due at every start (after a restart or a clear too), when Marshall's blocks arrive, and when a
   message with the second line `MONITOR: round due` comes. No session starts by itself after an app restart: a round missed
   that way is due at the first start or sweep after it.
-- A round reads Marshall's blocks and gaps, that log and the side-by-side share. It gives the causes ranked by how often,
-  one fix per cause, sent to the session that builds it (a setup fix to AI Team Optimization), and whether each earlier fix
-  made its miss go away. Write one line `ROUND <date>` with those results at the end of the log.
+- A round reads Marshall's blocks and gaps, that log and, where a team script gives it, the side-by-side share. It gives the
+  causes ranked by how often, one fix per cause, sent to the session that builds it (a setup fix to AI Team Optimization), and
+  whether each earlier fix made its miss go away. Write one line `ROUND <date>` with those results at the end of the log.
 - A miss that comes back after its fix goes to the owner, with what was tried.
 - Call in the two members only when a cause has no plain fix, or the fix needs an owner's choice.
 - On Marshall's first run, then once a week, check that Marshall reports by its instructions (`agents/marshall.md`).

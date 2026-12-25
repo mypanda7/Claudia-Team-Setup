@@ -48,7 +48,7 @@ def marshall_checks_clean_up():
 
 
 def marshall_checks_never_live():
-    """Marshall's list has points 5 to 7, and point 5 runs before a release and daily (PS82)."""
+    """Marshall's list and step keep the lines below, the never-live run among them (PS82, PS65)."""
     root = pathlib.Path(HOOKS).parent
 
     def part(rel, heading):
@@ -57,6 +57,11 @@ def marshall_checks_never_live():
 
     watch = part("agents/marshall.md", "\n## What you watch")
     runs = part("skills/team-workflow/SKILL.md", "\n## Marshall\n")
+    limits = part("agents/marshall.md", "\n## Limits")
+    when = watch.partition("**When you run**")[2].partition("**A. Helpers")[0]
+    helpers = watch.partition("**A. Helpers")[2].partition("**B. Unsafe speed**")[0]
+    misses = watch.partition("**C. Misses**")[2].partition("**D. Gaps")[0]
+    council = part("sessions/council-session.md", "\n## You monitor too")
     wanted = ((watch, "5. Finished work that never went live."),
               (watch, "Before every release is shown for a push, and once a day"),
               (watch, "by content too"),
@@ -66,9 +71,17 @@ def marshall_checks_never_live():
               (watch, "a card closed while its commit is not live"),
               (watch, "6. Clean-up not done"),
               (watch, "7. A heavy job (fresh install, full check, app build) started while another one ran"),
-              (runs, "Before every release is shown for a push, and once a day"))
+              (runs, "Before every release is shown for a push, and once a day"),
+              (when, "- Before every release is shown for a push, and once a day, for finished work that never went live"),
+              (helpers, "1. Two or more independent pieces waited at the same time"),
+              (misses, "1. An open card has no named owner."),
+              (limits, "Read-only: you edit, commit, push and send nothing."),
+              (runs, "at most 587 characters"),
+              (runs, "NOT proven posted"),
+              (watch, "Where the team has a script for counts or the side-by-side share"),
+              (council, "where a team script gives it, the side-by-side share"))
     missing = [words for text, words in wanted if words not in text]
-    assert not missing, ("Marshall's text misses a never-live or heavy-job check", missing)
+    assert not missing, ("Marshall's text misses a line it must keep", missing)
 
 
 def main():

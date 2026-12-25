@@ -698,14 +698,15 @@ Council never posts it. In this order, in the same turn, also when the miss is i
    there: stop, it was raised.
 2. Add it there, at the end: date, rule with file and line, who missed it, what happened, the fix, who raised it.
 3. Raise it once in its own Claudia chat, one notice per miss, with `hub.py violation` (`team-hub` skill), the text on
-   stdin, at most 600 characters, in plain words: who, which rule, what happened, the fix. It is a notice, never a question. Exit 4 with a
-   secret shape: take that out and post it again. Exit 1, whatever the cause: say "not posted" in the closing message instead,
-   give the line the command printed, and note both in the log (PS82).
+   stdin, at most 587 characters, in plain words: who, which rule, what happened, the fix. It is a notice, never a question. Exit 4 with a
+   secret shape: take that out and post it again. Exit 1: a printed line starting `NOT proven posted` means it may be in the
+   chat, so look before trying again; seen there, it is posted. Not there and still exit 1, whatever the cause: say "not
+   posted" in the closing message instead, give the line the command printed, and note both in the log (PS82).
 4. Send The Council (the registry's `council` entry, by session id) the `RULE VIOLATION` blocks word for word, several in
    one message: first line `[claudia-team-setup:council]`, second line `RULE VIOLATIONS: <how many> from Marshall`. It needs
    no clear (PS71). No Council in the registry: put the blocks in the result and tell the main session.
-5. Read back that both arrived: the command's exit 0 and the send's own result. Only then write "reported to The Council"
-   in the task's result.
+5. Read back that both arrived: the command's exit 0 (or the notice seen in the chat, step 3) and the send's own result. Only then write
+   "reported to The Council" in the task's result.
 Fix the miss without waiting for The Council. An agent that ran Marshall returns the blocks in its result, and its session
 does these steps.
 
