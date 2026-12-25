@@ -621,7 +621,7 @@ disagrees with this list, the list wins (PS54).
 
 1. One check command on a clean copy of the exact commit (typecheck, server tests, app checks, build) before QA (owner, 2026-12-24, PS54).
    The project names it in its CLAUDE.md; with none, the builder runs compile and the full suite, and a rule-text
-   repo with no suite runs its selftests (PS54). The builder runs it and saves the output where QA, the audit and
+   repo with no suite runs its selftests (PS54), a heavy one only where the script it tests changed ("Safe parallel work", PS83). The builder runs it and saves the output where QA, the audit and
    DevOps read it (PS54).
 2. The same full check before any push, zero failures; a known failing test is fixed (owner, 2026-12-24, PS54). The hotfix and
    release skills are narrowed by this (PS54).
@@ -1236,8 +1236,14 @@ Every split follows this section; the other files only point here (PS74).
   browser tools in its `tools:` line. A piece that needs them goes to a built-in type that gets every tool of the session,
   `claude` or `general-purpose`, with the role's agent file named in the brief. A scripted browser test needs only Bash, so
   `qa` can run it.
-- **Machine load.** Start with 8 helpers; there is no cap. A test that times out is run again alone before it counts, and both
-  results are reported. Queue runs only when one really fails for lack of memory.
+- **Machine load.** Start with 8 helpers; there is no cap. Only heavy jobs wait their turn: a fresh dependency install (such
+  as `npm install`), a full check or a plugin selftest, and an Android build (PS83). Each session runs its own heavy jobs
+  one after another, and looks before it starts one: if any session's heavy job is running, it waits and looks again every
+  minute; after 15 minutes it goes ahead only if at most one is still running, otherwise it keeps looking and reports a job
+  that seems stuck to AI Project Manager. None starts while the owner has paused the team. Reading, building, reviewing and
+  single test files go on side by side. A heavy self-test runs once, on the tip, only where the script it tests changed,
+  below normal priority (a new test's red run is separate). A test that times out is run again alone before it counts, and
+  both results are reported. This is temporary, until the owner decides on one shared queue (PS83).
 - **Evidence.** A helper hands back the commit, the command, the output's path and any screenshots. The session opens them
   before it writes a verdict or says done.
 - **What stays.** Never two helpers on the same files. No check is skipped, QA comes before the audit, every owner gate holds,

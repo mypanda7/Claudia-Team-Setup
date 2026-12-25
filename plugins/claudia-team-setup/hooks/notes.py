@@ -445,7 +445,8 @@ def without_split_step(folder: str) -> list:
     return missing
 
 
-# Lines that said the opposite of "Safe parallel work" or named a second sender to QA; they must not come back (PS74).
+# Lines that said the opposite of "Safe parallel work" or named a second sender to QA (PS74), or let heavy jobs run
+# side by side (PS83); they must not come back.
 RETIRED = (
     ("skills/team-workflow/SKILL.md", "The one-builder-per-group order"),
     ("skills/start-epic/SKILL.md", "to open pull requests, card by card"),
@@ -453,6 +454,10 @@ RETIRED = (
     ("skills/start-epic/SKILL.md", "two cards in progress."),
     ("sessions/developer-session.md", "send that piece to QA"),
     ("sessions/qa-session.md", "against the current checkout"),
+    ("skills/team-workflow/SKILL.md", "Queue runs only when one really fails for lack of memory"),
+    ("skills/testing-rules/SKILL.md", "Another piece's run starts at once"),
+    ("skills/testing-rules/SKILL.md", "so runs go at the same time. Only"),
+    ("skills/super-developer/SKILL.md", "also beside other runs"),
 )
 
 
@@ -478,7 +483,9 @@ def split_step_selftest() -> None:
     missing = without_split_step(folder)
     assert not missing, "session files without the split step: " + ", ".join(missing)
     with open(os.path.join(PLUGIN_DIR, "skills", "team-workflow", "SKILL.md"), encoding="utf-8") as handle:
-        assert "\n### Safe parallel work\n" in handle.read(), "the split step points at a section that is not there"
+        workflow = handle.read()
+    assert "\n### Safe parallel work\n" in workflow, "the split step points at a section that is not there"
+    assert "Only heavy jobs wait their turn" in " ".join(workflow.split()), "the heavy jobs line is gone (PS83)"
     assert not retired_lines(PLUGIN_DIR), "retired lines are back: " + "; ".join(retired_lines(PLUGIN_DIR))
 
 
