@@ -9,7 +9,9 @@ the session asks with its `wrap_up` question instead (owner, 2026-11-25). No que
 (owner, 2026-11-25, P41): a message to another session (SendMessage, send_message) that carries an owner
 question for it to ask, or a dialog that asks one on another session's behalf, is denied.
 One message passes although it has the words of a relay: the report "<title> has an open question for the owner in this
-session", with listed titles only, as the whole of every field sent (PS89).
+session" (or "in its own session", or with no ending), listed titles only. Beside it only a role tag and one closed
+`CLEAR: skipped card|row <numbers> is|are [still] open|pending|queued|in progress [with you]` line may stand, before it.
+Every field sent must be that, or a cut copy of it ending in an ellipsis (PS89).
 A Team Hub question (`hub.py ask`) gets the same checks (P202): only the session itself runs it, never a sub-agent
 (the hook input carries `agent_id`), only from Bash, and only as one command of its own with the text in one quoted
 heredoc the gate can read (P202); a sub-agent's `hub.py note` or `hub.py preview` is denied too (P202); `ask --card <digits>` is allowed (P231). A hub call is a Python program
@@ -232,7 +234,8 @@ def decide(payload: dict, env=None, up=claudia_up):
                     "Do not send an owner question to another session to ask. Ask it yourself, in this session "
                     "(a sub session: `wrap_up` with `ask`, buttons and `blocked: true`). To another session say only "
                     "\"<this session> has an open question\". With \"for the owner in this session\" added, it passes only "
-                    "as the whole message, with no other text or summary.")
+                    "alone: before it only a role tag and a `CLEAR: skipped card <number> is pending` line, no other "
+                    "text, and a summary must be the same report.")
         return None
     if tool != "AskUserQuestion" and not tool.endswith("__wrap_up"):
         return None
@@ -253,6 +256,7 @@ def decide(payload: dict, env=None, up=claudia_up):
 
 
 def selftest() -> None:
+    import subprocess
     def ask(q, *labels):
         return decide({"tool_name": "AskUserQuestion", "tool_input": {"questions": [
             {"question": q, "options": [{"label": l, "description": ""} for l in labels]}]}}, env={})
@@ -317,6 +321,17 @@ def selftest() -> None:
                  {"message": "Ask the owner: keep or drop?", "content": say},
                  {"message": say, "summary": "Ask him: keep or drop"}):
         assert fields(**stop), "PS89 another field is read too: " + str(stop)
+    # PS89: the program reads the hook's bytes as UTF-8, whatever the code page (the cp1252 one is forced here)
+    def piped(**args):
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+        env.pop("CLAUDIA_TEAM_SETUP_ANSWERED_GATE_OFF", None)
+        env.pop("STARTUP_TEAM_ANSWERED_GATE_OFF", None)
+        raw = json.dumps({"tool_name": "SendMessage", "tool_input": args}, ensure_ascii=False).encode("utf-8")
+        return subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], input=raw, env=env,
+                              capture_output=True, check=True).stdout
+
+    assert not piped(message=say, content=say[:40] + "\u2026"), "PS89 a cut copy sent as raw UTF-8 passes"
+    assert piped(message="Please ask the owner\u2014keep the strip?"), "PS89 a relay with a dash is refused"
     # PS89: any other wording stays stopped. A report, or the owner's answer carried on, cannot be told from a relay
     for stop in ("DevOps has an open question for the owner.\nCLEAR: skipped its work is pending",
                "Claudia shows no open question from you and nothing held.",
@@ -473,7 +488,8 @@ def main() -> None:
     if (os.environ.get("CLAUDIA_TEAM_SETUP_ANSWERED_GATE_OFF") or os.environ.get("STARTUP_TEAM_ANSWERED_GATE_OFF")) == "1":  # old name
         return
     try:
-        reason = decide(json.load(sys.stdin))
+        # bytes, then UTF-8: text stdin is the console's code page on Windows, which misreads the message (PS89)
+        reason = decide(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")))
     except Exception:
         return
     if reason:
