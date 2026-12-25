@@ -148,6 +148,7 @@ claude plugin update claudia-team-setup@claudia-team-setup
 | `tech-lead-gate` | every prompt | Reminds the session to triage first: the full text once per session, two lines after. |
 | `operating-rules` | every prompt | Prints the project's own non-negotiable rules and points at the most relevant project note. |
 | `notes` | session start, first prompt, stop | Points at the project's notes index, and reminds the session to update notes when code changed and no note did. |
+| `split-ask` | after each batch of tool calls, stop | In a team session: at 30 tool calls in a turn without a helper, reminds it to split the work; from 40, holds that turn's end once and asks it to start helpers for what is left or to write `ALONE: <reason>`. |
 
 No hook ever blocks a prompt. They need Python on the PATH; without one they do nothing.
 
