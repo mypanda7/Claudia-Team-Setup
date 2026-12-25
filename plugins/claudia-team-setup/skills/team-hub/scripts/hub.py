@@ -4707,6 +4707,7 @@ class ChatStore:
         self.pw_path, self.rekey = None, None
         self.pw_busy, self.pw_lock = threading.Lock(), threading.Lock()
         self.pin_wrong = {}  # (row 679, G1) wrong PINs in a row per proven browser, for the notice only; under PUSH_PIN_LOCK
+        self.pin_lines = {}  # (row 785) (id, run mark) of the last "wrong PINs" line per such counter, "" the shared one
         self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
         self.group_task = None  # {"id", "at"} of the newest group work waiting for the Community Manager (a search, or submitted answers), or None
         self.group_told = (None, -1e9, 0)  # memory only: id of the work last told to the Community Manager's own listener, when, how often
@@ -6210,6 +6211,33 @@ class ChatStore:
                 return False
             self._say(row, text)
             return True
+
+    def pin_line(self, row, counter, wrong):
+        """(row 785) The line of a run of wrong PINs: each later try of the run takes the earlier line's place, so a long run never pushes older
+        lines out; the new line has a new id, so it is unread again, and the run's one random `run` mark, by which a page already open drops
+        the earlier versions. shortcut: the ids are kept in memory, a run that goes on over a restart
+        starts a second line."""
+        with self.lock:
+            if self.closed:
+                return
+            old, run = self.pin_lines.get(counter, (None, None))
+            if old and wrong != 1:  # 1 starts a new run: the earlier run's line stays
+                conv = self.convs.get(row, [])
+                ids = [m["id"] for m in conv]
+                if old in ids:
+                    at = ids.index(old)
+                    del conv[at]
+                    if self.seen.get(row) == old:  # the read point moves back to the message before it
+                        if at:
+                            self.seen[row] = ids[at - 1]
+                        else:
+                            self.seen.pop(row, None)
+                if row in self.hist:
+                    self.hist[row] = [m for m in self.hist[row] if m["id"] != old]
+            else:
+                run = secrets.token_hex(8)
+            self._say(row, "%d wrong PIN%s on Push." % (wrong, "" if wrong == 1 else "s"), run=run)
+            self.pin_lines[counter] = (self.convs[row][-1]["id"], run)
 
     def push_result(self, row, text):
         """(row 679) The hub's result message for a row's session: queued, with a normal notice, never saved, never shown as the owner's,
@@ -9929,7 +9957,7 @@ def pin_try_result(db, now, right):
 def pin_check(cs, text, proven=None):
     """(row 679, F1) The one place a typed PIN is checked, for Push and for sign-in: the M1b gate, the check and its result are one step under
     PUSH_PIN_LOCK. Returns (said, gen, wrong in a row, wait seconds): said is "gate" (too soon: nothing was read or counted, `wait` is set), or
-    what check_password said ("ok", "wrong", "wait", "none"). A wrong try tells the owner. (row 679, G1) `proven` is the key of a remembered
+    what check_password said ("ok", "wrong", "wait", "none"). A wrong try tells the owner, in one counted line per run (row 785). (row 679, G1) `proven` is the key of a remembered
     browser, only ever one the caller has just proved: its try skips the gate and neither reads nor writes the shared row; its wrong tries are
     counted in memory for the notice. (Security G1) A try can wait long for the lock: the browser must still be remembered when its turn comes,
     else it is a try like any other, and the time is taken then, not when the request came. Raises PushStoreError when the throttle state cannot be read or kept.
@@ -9951,8 +9979,8 @@ def pin_check(cs, text, proven=None):
                 wrong = cs.pin_wrong[proven] = cs.pin_wrong.get(proven, 0) + 1
         elif said in ("ok", "wrong") and cs.db is not None:
             wrong = pin_try_result(cs.db, now, said == "ok")
-    if said == "wrong":
-        cs.push_line(PUSH_ROW, "%d wrong PIN%s on Push." % (wrong, "" if wrong == 1 else "s"))
+        if said == "wrong":  # inside the lock: an earlier try's count never takes a later one's place
+            cs.pin_line(PUSH_ROW, proven or "", wrong)
     return said, gen, wrong, 0
 
 
@@ -10775,6 +10803,8 @@ def push_press(hub, op, me, now=None):
             late = push_late(hub, rel, rows, rev, now)  # (plan step 6) the cheap checks again, now that nothing else can start a push
             if late:
                 return end(*late)
+            if not cs.confirmed(me):  # (row 784) a browser removed while this press waited starts nothing
+                return end(403, {"error": "confirm"}, "locked")
             if not unlock_valid(key, now):  # again under the lock: a PIN change since the first look cleared it
                 return end(403, {"error": "pin"}, "locked")
             run = {"v": 1, "id": secrets.token_hex(4), "at": utc(), "cards": cards,
@@ -10914,7 +10944,7 @@ def pin_check_selftest():
                 got = [signin("0000") for _ in range(3)]
                 assert got == [(403, {"error": "wrong"})] * 3 and len(hashed) == n + 4, "a proven browser's wrong PIN waited at the gate: %s" % (got,)
                 said = [m["text"] for m in cs.convs["devops"][told:]]
-                assert said == ["%d wrong PIN%s on Push." % (i, "" if i == 1 else "s") for i in (1, 2, 3)], said
+                assert said == ["3 wrong PINs on Push."], said  # (row 785) one counted line, not one per try
                 assert words()[logged:] == ["wrong"] * 3, words()[logged:]
                 assert push_doc(db, "pin", None) == row, "a proven try changed the shared row"
                 proven[0] = False
@@ -10962,6 +10992,65 @@ def pin_check_selftest():
         finally:
             db.close()
             UNLOCK["marks"], UNLOCK["block"] = saved
+
+
+def pin_line_selftest():
+    """(row 785) A long run of wrong PINs stays one counted line in the DevOps chat: it pushes no older line out, in memory or on disk, and no
+    try is refused or made to wait. A made-up PIN, throwaway folders."""
+    PIN_TEXT = "%04d" % secrets.randbelow(10000)
+    other = "%04d" % ((int(PIN_TEXT) + 1) % 10000)
+    with tempfile.TemporaryDirectory() as base:
+        pj, sd = os.path.join(base, "acmeproj"), os.path.join(base, "state")
+        os.makedirs(pj)
+        os.makedirs(sd)
+        db = Db(db_file(sd, pj))
+        try:
+            cs = ChatStore(time.monotonic, project=pj)
+            cs.db = cs.hist_db = db
+            cs._take_history(os.path.join(sd, "history.json"), {}, b"")
+            cs.devices = type("D", (), {"known": lambda self, d: True})()
+            fake_check = lambda text: ("ok", "g") if text == PIN_TEXT else ("wrong", None)
+            setattr(cs, "check_" + "password", fake_check)  # built at run time: the guard reads the plain assignment as a secret
+            one, two = "d:" + "a" * 16, "d:" + "b" * 16
+            said = lambda: [m["text"] for m in cs.convs[PUSH_ROW]]
+            cs.push_line(PUSH_ROW, "an older line")
+            n = CHAT_KEEP + 5
+            got = [pin_check(cs, other, one) for _ in range(n)]
+            assert all(g[0] == "wrong" and g[3] == 0 for g in got), "a try was refused or made to wait"
+            run = ["an older line", "%d wrong PINs on Push." % n]
+            assert said() == run, "the run pushed older lines out or left many lines: %d lines, first %r" % (len(said()), said()[0])
+            with cs.lock:
+                cs._hflush(True)
+            kept = [json.loads(b)["text"] for b, in db.read("SELECT body FROM history WHERE row = ? ORDER BY seq", (PUSH_ROW,))]
+            assert kept == run, "the saved conversation is not the one shown: %d lines" % len(kept)
+            # every version of a run's line carries one mark, so an open page can drop the earlier ones; it says nothing of the browser
+            mark = lambda: cs.convs[PUSH_ROW][-1].get("run")
+            first = mark()
+            assert first and one[2:] not in first, "the counted line has no run mark for an open page: %r" % first
+            # the next try is unread once: a new line, and the read point did not fall off the conversation
+            assert cs.read(PUSH_ROW, cs.convs[PUSH_ROW][-1]["id"])[0] == 200
+            pin_check(cs, other, one)
+            unread = cs._unread(PUSH_ROW, cs.convs[PUSH_ROW])
+            assert unread == 1, "unread after one more try: %d" % unread
+            assert mark() == first, "a later try of the run has another mark"
+            # a right PIN ends the run, whose line stays; another browser's tries keep their own line
+            pin_check(cs, PIN_TEXT, one)
+            pin_check(cs, other, one)
+            second = mark()
+            assert second != first, "a new run has the earlier run's mark"
+            pin_check(cs, other, two)
+            assert mark() not in (first, second), "another browser's run has the same mark"
+            pin_check(cs, other, one)
+            assert mark() == second
+            run = ["an older line", "%d wrong PINs on Push." % (n + 1), "1 wrong PIN on Push.", "2 wrong PINs on Push."]
+            assert said() == run, said()
+            # tries from a browser with no proof (the shared count) fold the same way
+            for wrong in (PIN_WRONG_RUN, PIN_WRONG_RUN + 1):
+                push_doc_put(db, "pin", {"last": time.time() - PIN_GAP_SLOW - 1, "wrong": wrong})
+                pin_check(cs, other)
+            assert said() == run + ["%d wrong PINs on Push." % (PIN_WRONG_RUN + 2)], said()
+        finally:
+            db.close()
 
 
 def pin_queue_selftest():
@@ -11353,6 +11442,16 @@ def push_route_selftest():
             newrel()
             unlocked()
             assert press(view=tok)[0] == 409, "a view token worked twice"
+            # (row 784) a browser removed while its press waits starts no push, though its one PIN was right
+            newrel()
+            UNLOCK["marks"].clear()
+            tok, pair, n_runs = view_token_issue(state["rel"]["_digest"], now[0] + 4), dict(cs.pairs["pd"]), len(runs)
+            setattr(cs, "check_" + "password", lambda text: cs.pairs.pop("pd") and fake_check(text))  # removed while the PIN is checked
+            got = press(pin=PIN_TEXT, view=tok)
+            setattr(cs, "check_" + "password", fake_check)
+            cs.pairs["pd"] = pair
+            assert got == (403, {"error": "confirm"}), "a removed browser's waiting press answered %s" % (got,)
+            assert len(runs) == n_runs and not push_digest_used(db, state["rel"]["_digest"]), "a removed browser's press spent the release"
             rows[0]["col"] = "doing"
             unlocked()
             assert press() == (409, {"error": "changed"}), "a card not ready"
@@ -11737,6 +11836,7 @@ def selftest():
         push_team_real_selftest()
         pin_throttle_selftest()
         pin_check_selftest()
+        pin_line_selftest()
         pin_queue_selftest()
         pin_audit_selftest()
         pin_file_selftest()
