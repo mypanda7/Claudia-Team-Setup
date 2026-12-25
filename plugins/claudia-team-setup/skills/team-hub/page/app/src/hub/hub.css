@@ -55,6 +55,7 @@
 @media (max-width: 767.98px) { .pc-board-thumb { display: none; } }
 .pc-card-side { position: fixed; top: 0; right: 0; bottom: 0; z-index: 30; width: 320px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; padding: 16px; border-left: 1px solid var(--line); background: var(--card); }
 .pc-card-side h2 { margin: 0; font-size: 1rem; }
+.pc-card-side h2, .pc-sheet-head h2 { min-width: 0; overflow-wrap: anywhere; }
 :root { --pc-preview-col: clamp(320px, var(--pc-preview-w, min(40vw, 640px)), 100vw - 400px); }
 .pc-card-side.pc-preview-side { width: var(--pc-preview-col); }
 body.pc-preview-open { padding-right: var(--pc-preview-col); }

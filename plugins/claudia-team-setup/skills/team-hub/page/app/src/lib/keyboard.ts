@@ -1,3 +1,5 @@
+import { isAndroidApp, plugin } from './oauthApp.ts';
+
 export function onKeyboard(fit: (seen: VisualViewport | null) => void): () => void {
   const vv = window.visualViewport;
   if (!vv) return () => undefined;
@@ -15,4 +17,14 @@ export function onKeyboard(fit: (seen: VisualViewport | null) => void): () => vo
     vv.removeEventListener('scroll', check);
     window.removeEventListener('scroll', check);
   };
+}
+
+if (typeof window !== 'undefined' && isAndroidApp()) {
+  const keep = () => {
+    void Promise.resolve(plugin('PandaScreen')?.fullHeight())
+      .then((r) => r && document.documentElement.style.setProperty('--full-h', `${(r as { height: number }).height}px`))
+      .catch(() => {});
+  };
+  keep();
+  window.addEventListener('resize', keep);
 }

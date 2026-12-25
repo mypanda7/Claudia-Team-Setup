@@ -1,7 +1,7 @@
 import type { DirectSummary, DirectView, SyncResponse, UserStatus } from '@app/shared';
 import { ApiError } from '../lib/api';
 import { toast } from '../components/ui';
-import { bubbles, chats, hasOlder, keep, kept, loadMedia, marks, newestPage, olderPage, options, react, read, quoteOf, removeMessage, send, showing, shownText, take, type Chats } from './chat';
+import { bubbles, chats, hasOlder, isOpen, keep, kept, loadMedia, marks, newestPage, olderPage, options, react, read, quoteOf, removeMessage, send, showing, shownText, take, type Chats } from './chat';
 import { publish, sendFailed, sendHeld } from './Line';
 import { isHeld } from './Confirm';
 import { hubGet } from './link';
@@ -31,9 +31,11 @@ export function initials(name: string) {
   return first.slice(0, 2).join('');
 }
 
-export type Contact = DirectSummary & { key: string; session: string; link?: string; room?: true; canStart?: boolean; attach?: string };
+export type Contact = DirectSummary & { key: string; session: string; link?: string; room?: true; canStart?: boolean; attach?: string; asking?: boolean };
 const ATTACH = /^[0-9a-f][0-9a-f-]{5,35}$/;
-const contact = (row: Row, i: number, chat: Chats): Contact => ({
+export const contact = (row: Row, i: number, chat: Chats): Contact => {
+  const asking = (chat.convs[row.key] ?? []).some((m, _, c) => isOpen(m, c));
+  return {
   key: row.key,
   session: row.status,
   link: typeof row.link === 'string' && LINK.test(row.link) ? row.link : undefined,
@@ -42,10 +44,12 @@ const contact = (row: Row, i: number, chat: Chats): Contact => ({
   id: i + 1,
   other: { id: i + 2, handle: row.name, ...picture(row, initials(row.name)), status: (STATUS[row.status] ?? null) as UserStatus | null, shoutOut: null, shortIntro: null },
   state: 'open',
-  unread: !!chat.unread[row.key],
+  asking,
+  unread: !!chat.unread[row.key] || asking,
   count: chat.unread[row.key],
   lastAt: chat.convs[row.key]?.findLast((m) => m.from === 'them')?.at ?? '',
-});
+  };
+};
 
 export { roomId };
 
