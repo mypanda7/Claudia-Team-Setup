@@ -4714,7 +4714,7 @@ class ChatStore:
         # while the file is read or written and acted on
         self.pw_path, self.rekey = None, None
         self.pw_busy, self.pw_lock = threading.Lock(), threading.Lock()
-        self.pin_wrong = {}  # (row 679, G1) wrong PINs in a row per proven browser, for the notice only; under PUSH_PIN_LOCK
+        self.pin_wrong = {}  # (row 679, G1) wrong PINs in a row per proven browser ("" all others while there is no database), for the notice only; under PUSH_PIN_LOCK
         self.pin_lines = {}  # (row 785) (id, run mark) of the last "wrong PINs" line per such counter, "" the shared one
         self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
         self.group_task = None  # {"id", "at"} of the newest group work waiting for the Community Manager (a search, or submitted answers), or None
@@ -9995,12 +9995,13 @@ def pin_check(cs, text, proven=None):
             if not go:
                 return "gate", None, 0, wait
         said, gen = cs.check_password(text)
-        if proven:
+        mine = proven or ("" if cs.db is None else None)  # (card 850) no database: the shared count is kept in memory too, under ""
+        if mine is not None:
             if said == "ok":
-                cs.pin_wrong.pop(proven, None)
+                cs.pin_wrong.pop(mine, None)
             elif said == "wrong":
-                wrong = cs.pin_wrong[proven] = cs.pin_wrong.get(proven, 0) + 1
-        elif said in ("ok", "wrong") and cs.db is not None:
+                wrong = cs.pin_wrong[mine] = cs.pin_wrong.get(mine, 0) + 1
+        elif said in ("ok", "wrong"):
             wrong = pin_try_result(cs.db, now, said == "ok")
         if said == "wrong":  # inside the lock: an earlier try's count never takes a later one's place
             cs.pin_line(PUSH_ROW, proven or "", wrong)
@@ -10649,7 +10650,7 @@ def push_address_answer(error, rows, key, now):
 def push_confirm(hub, op, me, now=None):
     """POST /api/board/push/confirm {view}: the owner confirms the push addresses he was shown (row 679, F3): (code, body). The only writer
     of the `meta` row `push.remote`. It takes no address from the request, needs a PIN typed after they were shown (push_address_answer) and never pushes."""
-    now = time.time() if now is None else now
+    now, asked = time.time() if now is None else now, time.monotonic()
     cs, project = hub.chat, hub.project
     ok, key, wid = cs.push_who(me)
 
@@ -10670,6 +10671,8 @@ def push_confirm(hub, op, me, now=None):
         return end(403, {"error": "pin"}, "locked")
     try:
         with cs.push_lock:
+            if not unlock_valid(key, now + time.monotonic() - asked):  # (card 850) again: the wait for a turn may have ended the window
+                return end(403, {"error": "pin"}, "locked")
             rows = push_address(project, push_stored(cs.db))
             if not all(r["now"] for r in rows.values()):
                 return end(409, push_address_answer("address", rows, key, now), "remote")
@@ -11072,6 +11075,15 @@ def pin_line_selftest():
                 push_doc_put(db, "pin", {"last": time.time() - PIN_GAP_SLOW - 1, "wrong": wrong})
                 pin_check(cs, other)
             assert said() == run + ["%d wrong PINs on Push." % (PIN_WRONG_RUN + 2)], said()
+            # (card 850) with no database the tries are counted in memory, so the line never says 0; a right PIN ends the run
+            cs.db = None
+            pin_check(cs, other)
+            pin_check(cs, other)
+            assert said()[-1] == "2 wrong PINs on Push.", "no database: %s" % said()[-1]
+            pin_check(cs, PIN_TEXT)
+            pin_check(cs, other)
+            assert said()[-2:] == ["2 wrong PINs on Push.", "1 wrong PIN on Push."], "no database, after a right PIN: %s" % said()[-2:]
+            cs.db = db
         finally:
             db.close()
 
@@ -11764,6 +11776,21 @@ def push_address_selftest():
             typed()
             now[0] += UNLOCK_SECONDS + 1
             assert confirm(tok) == (403, {"error": "pin"}), "an old unlock"
+            # (card 850) the window ends while the confirm waits its turn
+            unlock_set("d:" + dev, now[0] - UNLOCK_SECONDS + 0.2)
+            turn = cs.push_lock
+
+            class Late:
+                def __enter__(self):
+                    time.sleep(0.4)
+                    return turn.__enter__()
+
+                def __exit__(self, *a):
+                    return turn.__exit__(*a)
+            cs.push_lock = Late()
+            got = confirm(tok)
+            cs.push_lock = turn
+            assert got == (403, {"error": "pin"}), "confirmed on a window that ended while it waited: %s" % (got,)
             unlock_set("d:" + dev, now[0])
             cs.db = None
             assert confirm(tok) == (503, {"error": "store"}), "no database"
