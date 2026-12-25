@@ -1191,7 +1191,8 @@ Every split follows this section; the other files only point here (PS74).
   `heavy.py pause`, and `heavy.py resume` only on the owner's word (PS90). Reading, building, reviewing and single test files
   go on side by side. A heavy self-test runs once, on the tip, only where the script it tests changed, below normal priority
   (a new test's red run is separate). A test that times out is run again alone before it counts, and both results are
-  reported (PS83).
+  reported (PS83). Where the machine has a second, less busy drive, a queued job's check copy and its TEMP and TMP go there,
+  set on that command only; work folders being edited, live repos and databases stay where they are (PS90).
 - **Evidence.** A helper hands back the commit, the command, the output's path and any screenshots. The session opens them
   before it writes a verdict or says done.
 - **What stays.** Never two helpers on the same files. No check is skipped, QA comes before the audit, every owner gate holds,
