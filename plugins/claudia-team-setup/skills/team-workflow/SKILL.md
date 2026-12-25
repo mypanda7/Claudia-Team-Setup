@@ -1363,10 +1363,16 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   - First: what a check or audit still needs is in the record folder, and nobody else works there.
   - Never deleted: unsaved or uncommitted work, commits that are on no branch, version control data, committed records,
     secrets, settings, a database or folder you did not make. In doubt: keep it and list it.
+    "Secrets" and "settings", here and in the work copy line below, are files that are someone's or that something
+    uses. A key or settings file that you copied into your own throwaway check copy goes with that copy; the
+    original stays.
   - Never automatic: unsaved work, or anything whose maker is unknown. List it with a name and a date.
   - A work copy goes only when ALL of these hold: no unsaved changes; its commits are on a branch; not used that day; no
     program uses it; its ignored files (`git status --ignored`) are only things that can be made again (packages, build
     output). Anything else among them (settings, a database, pictures, notes) stops the deletion.
+  - "Not used that day" is for a work copy that carries a piece. A copy made only to run a check (an export or
+    archive in a temporary folder, or a build or gate worktree made for that check) goes at once, as soon as the
+    check ends.
   - Then: its links to shared folders go first, the link only, never what it points to (a recursive delete
     through a link empties the real folder); then `git worktree remove` without `--force`, ever. Its refusal is an
     answer: keep the copy and list it. Afterwards the branch is still there and the main checkout's packages are

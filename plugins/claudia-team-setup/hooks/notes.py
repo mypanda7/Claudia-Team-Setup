@@ -407,7 +407,9 @@ def selftest() -> None:
                   "A work copy goes only when ALL of these hold: no unsaved changes; its commits are on a branch; not used "
                   "that day; no program uses it; its ignored files (`git status --ignored`) are only things that can be "
                   "made again",
-                  "Never automatic: unsaved work, or anything whose maker is unknown"):
+                  "Never automatic: unsaved work, or anything whose maker is unknown",
+                  "\"Not used that day\" is for a work copy that carries a piece. A copy made only to run a check",
+                  "A key or settings file that you copied into your own throwaway check copy goes with that copy"):
         assert shared.count(words) == 1, "the shared list does not have the clean-up rule once: " + words
     for path, words in ((("skills", "team-workflow", "SKILL.md"), "Clean-up is a step of closing a piece"),
                         (("skills", "super-project-manager", "SKILL.md"), "goes without asking: its maker"),
