@@ -6683,8 +6683,9 @@ class ChatStore:
             # (row 840 P3) a confirmed direct message keeps one id per clientId, so "Try again" after a hub restart finds it
             mid = hashlib.sha256(("%s|%s" % (row, cid)).encode("utf-8", "replace")).hexdigest()[:16] if cid and not un and members is None else None
             had = mid and self._find(row, mid)
-            # another window that still exists is a new send, never a retry: after a restart none of the old windows is left
-            if had and had.get("pair") != pair and had.get("pair") in self.pairs:
+            # another window that is still open is a new send, never a retry: a lapsed one signed in again, and a restart leaves none
+            old = had and had.get("pair") != pair and self.pairs.get(had.get("pair"))
+            if old and not old["closed"]:
                 had, mid = None, None
             if had:
                 if had["from"] == "me" and had["text"] == t and had["state"] != "expired" and not had.get("unconfirmed"):
@@ -18443,8 +18444,8 @@ def row840_selftest(tmp):
         cs.restore(os.path.join(home, "p3-waiting.json"), rows)
         return cs, lambda: cs.pair(cs.new_code(secrets.token_hex(8))[1]["code"])[1]["pair"]
 
-    def say(cs, window):
-        return cs.send("developer", "the same words", rows, window, cid="c9")[1]["msg"]
+    def say(cs, window, cid="c9"):
+        return cs.send("developer", "the same words", rows, window, cid=cid)[1]["msg"]
 
     cs, window = boot()
     a, b = say(cs, window()), say(cs, window())
@@ -18452,6 +18453,10 @@ def row840_selftest(tmp):
     cs.close()
     cs, window = boot()
     assert say(cs, window())["id"] == a["id"] and len(cs._waiting()) == 2, "a retry after a hub restart added a copy"
+    old = window()
+    one = say(cs, old, "c10")
+    cs.pairs[old]["closed"] = True  # it lapsed, the page signed in again and its "Try again" sends the same
+    assert say(cs, window(), "c10")["id"] == one["id"] and len(cs._waiting()) == 3, "a retry after its window lapsed added a copy"
     cs.close()
 
 
@@ -23385,6 +23390,9 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
         assert lines[0].startswith("devops HELD ") and "WAKE devops" not in lines, ("a wake for a message held for Try again", lines)
         assert json.loads(queue_ids(sd[0], proj)[1])["rows"] == [], ("its row is named to be woken", queue_ids(sd[0], proj))
         assert hub.chat.retry(m["id"], window()["pair"]) == (200, {})
+        now[0] += RETELL
+        said = take()
+        assert said == ["devops"], ("Try again wakes nobody", said)
         got = take("devops")
         assert given(got) == m["id"] and got["again"] is True, got
 
