@@ -54,8 +54,9 @@ RELAY = re.compile(r"(?i)(\b(ask|put|pass|relay|forward|check)\w* (it |this |tha
 # What brings a question along after such a phrase: it then stays for RELAY to read.
 CARRIED = r"(?!(?:(?!\.(?:\s|$))[^\n])*?(?::(?!\d)|\b(?:whether|which|what|if|how|or|please|ask)\b))"
 # PS89: phrases in a message that only report a question or carry the owner's answer pass no question. Each is blanked
-# before RELAY reads the message, so other relaying words in it still count. A phrase stays when its paragraph holds a
-# `?`, or the rest of its sentence holds a `:` or a word that brings the question itself (whether, which, ask, please).
+# before RELAY reads the message, so other relaying words in it still count. A phrase stays when the rest of its sentence
+# holds a `:` or a word that brings the question itself (whether, which, ask, please), and every phrase stays in a
+# message that holds a `?` or a `1 = ` option anywhere.
 STATUS = re.compile(r"""(?ix)\b(?:
       (?:has|have|no|any)\ (?:an\ |one\ |a\ )?(?:open\ )?(?:owner\ )?question\ for\ the\ owner
     | no\ (?:open|owner)\ question\ (?:for|from)\ (?:you|me)
@@ -70,7 +71,8 @@ STATUS = re.compile(r"""(?ix)\b(?:
 # "Ask your own questions" hands none over, unless the message also lists what to ask.
 OWN = re.compile(r"""(?ix)\bask\ the\ owner\ (?:your\ (?:own\ )?(?:open\ )?questions?\b
     |any\ (?:open\ )?questions?\ in\ your\ own\ session\b)""" + CARRIED)
-LISTED = re.compile(r"(?i)\?|\bwhether\b|\bopen points?\b|\bpoints? (?:that|to)\b")
+ASKED = re.compile(r"\?|\b\d[ \t]*=[ \t]")
+LISTED = re.compile(r"(?i)\bwhether\b|\bopen points?\b|\bpoints? (?:that|to)\b")
 SEND = ("SendMessage", "mcp__ccd_session_mgmt__send_message", "mcp__ccd_session__send_message")
 SHELLS = ("Bash", "PowerShell", "Monitor")
 PYTHON = re.compile(r"python[\d.]*w?(\.exe)?|py(\.exe)?")  # a Python program's file name, lower case (P202)
@@ -161,9 +163,11 @@ def question_reason(question: str, opts):
 
 def unreported(body: str) -> str:
     """The message with its reporting phrases blanked, for the relay check (PS89)."""
+    if ASKED.search(body):
+        return body
     if not LISTED.search(body):
         body = OWN.sub(" . ", body)
-    return "".join(p if "?" in p else STATUS.sub(" . ", p) for p in re.split(r"(\n[ \t\r]*\n)", body))
+    return STATUS.sub(" . ", body)
 
 
 def name(word: str) -> str:
@@ -327,6 +331,9 @@ def selftest() -> None:
                  "Ask the owner your open questions here. Points that look open: the button, the note.",
                  "Ask the owner your own questions.\n\nCover whether the sheet names the address.",
                  "Nobody has asked the owner, so take it to him.",
+                 "Designer has an open question for the owner in this session.\n\nKeep or drop the strip?",
+                 "Designer has an open question for the owner in this session.\n1 = keep the strip\n0 = drop it",
+                 "Ask the owner your own questions in your own session.\n1 = keep the strip\n0 = drop it",
                  "I am asking the owner (keep the strip or drop it).",
                  "This needs the owner's 1 before the build.", "Make sure the Designer is asking the owner for a colour."):
         assert sent(stop), "PS89 still a relay: " + stop
