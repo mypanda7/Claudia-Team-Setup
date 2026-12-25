@@ -13886,6 +13886,7 @@ def run_selftest():
         open(bp, "w").write(fixture)
         json.dump(reg, open(os.path.join(hd, "team-sessions.json"), "w"))
         hub = Hub(proj, secrets.token_urlsafe(16), TaskStore(os.path.join(tmp, "door"), th), lambda: agents)
+        hub.transcripts = os.path.join(tmp, "no-transcripts")  # no test looks in the real folder
         hub.index_path = os.path.join(tmp, "index.html")
         srv = make_server(hub, 0)
         port = srv.server_address[1]
@@ -14126,6 +14127,7 @@ def run_selftest():
             waiting_selftest(hub, port, req, proj, tmp)
             notice_selftest(hub, port, req, proj, tmp)
             quick_wake_selftest(hub, port, req, proj, tmp)
+            rest_selftest(hub, port, req, proj, tmp)
             history_selftest(hub, port, req, proj, tmp)
             p4_selftest(hub, port, req, proj, tmp)
             try:
@@ -21785,6 +21787,379 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
     finally:
         hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path = was
         globals()["load_registry"] = real
+
+
+def rest_selftest(hub, port, req, proj, tmp, only=None):
+    """(PS70, Security C1 to C5) A session whose turn has ended gets the owner's message while its helpers still run; in a turn it gets
+    nothing; and the end of a helper's turn is never posted as the answer. Every case is on its own and first shows a hand-out or an answer
+    that works, so none passes by finding nothing; only: the name of one case. The transcripts are made up here."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    reg = {k: {"id": uid(n), "title": t} for n, (k, t) in enumerate((
+        ("tech-lead", "Lead"), ("developer", "Builder"), ("devops", "Shipper"), (GROUP_ROW, "Groups")), 1)}
+    rows, now, up, waiter, seen = set(reg), [5000.0], {}, {}, []
+    tx, sd = os.path.join(tmp, "rest-projects"), os.path.join(tmp, "rest-state")
+    os.makedirs(sd)
+    write_state(state_file(sd, proj), {"project": norm(proj), "port": port, "key": hub.key})
+
+    def rig(**status):  # a new store and no transcript; the tech lead is listed as busy, a row not named is off
+        shutil.rmtree(tx, ignore_errors=True)
+        hub.chat, hub.transcripts, hub.started_path = ChatStore(lambda: now[0]), tx, None
+        for d in (up, waiter):
+            d.clear()
+        up.update({"tech-lead": "busy"}, **status)
+        hub.fetch = lambda: [{"kind": "interactive", "name": reg[k]["title"], "cwd": proj, "sessionId": "s-" + k, "status": s} for k, s in up.items()]
+        return hub.chat
+
+    def poll(key="tech-lead"):  # one ask of the row's own listener, as its hook sends it; the same listener until it is handed something
+        w, n = waiter.setdefault(key, secrets.token_hex(16)), secrets.token_hex(16)
+        hd = {"X-Hub-Session": "s-" + key, "X-Hub-Host": reg[key]["id"], "X-Hub-Waiter": w, "X-Hub-Nonce": n, "X-Hub-Wake": "1", "X-Hub-Frame": "2",
+              "X-Hub-Group": "1", "X-Hub-Proof": proof(hub.key, "w", port, "|".join((n, reg[key]["id"], "s-" + key, w)))}
+        c, d, _ = req("GET", "/api/chat/wait", hd)
+        seen.append(d)
+        d = json.loads(d)
+        return d.get("wake") or d.get("group") or d.get("message") if c == 200 else c
+
+    def send(row="tech-lead", text="typed", **kw):
+        c, b = hub.chat.send(row, text, rows, **kw)
+        assert c == 200, (c, b)
+        return b["msg"]
+
+    # one line of a transcript; ago: how many seconds old, None: undated
+    stamp = lambda ago: datetime.fromtimestamp(time.time() - ago, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    line = lambda kind, ago=None, **kw: json.dumps(dict({"type": kind}, **(dict(kw) if ago is None else dict({"timestamp": stamp(ago)}, **kw))), ensure_ascii=False)
+    done = lambda ago, **kw: line("system", ago, **dict({"subtype": "stop_hook_summary", "hookErrors": [], "preventedContinuation": False, "stopReason": ""}, **kw))
+    queue = lambda op, ago, text="": line("queue-operation", ago, operation=op, content=text)
+    named = lambda m: "Team Hub message typed by the owner (id %s)." % m["id"]
+    put = lambda m, ago=15: queue("enqueue", ago, named(m))  # handed over, waiting in the session's own queue
+    read = lambda m, ago=12, kind="user": line(kind, ago, message={"content": named(m)})  # its turn has begun
+    big = queue("enqueue", 25, "x" * 300 * 1024)
+
+    def tape(*lines, key="tech-lead", folder="p", end="\n"):
+        os.makedirs(os.path.join(tx, folder), exist_ok=True)
+        with open(os.path.join(tx, folder, "s-%s.jsonl" % key), "wb") as f:
+            f.write(("\n".join(lines) + end).encode("utf-8", "surrogateescape"))
+
+    def hands(*lines, end="\n"):  # does a busy session with this transcript get the message that waits?
+        rig()
+        m = send()
+        if lines:
+            tape(*lines, end=end)
+        got = poll()
+        assert (got["id"], m["state"]) == (m["id"], "sent") if got else m["state"] == "queued", (got, m)
+        return bool(got)
+
+    def later(key="tech-lead"):  # the same listener asks again once an answer still owed holds it back no more
+        got = poll(key)
+        now[0] += REPLY_GRACE
+        return got or poll(key)
+
+    def owes():  # a message handed over the way it always was, to an idle session
+        rig(**{"tech-lead": "idle"})
+        m = send()
+        assert poll()["id"] == m["id"]
+        up["tech-lead"] = "busy"
+        return m
+
+    answer = lambda text: reply_hook({"session_id": "s-tech-lead", "cwd": proj, "last_assistant_message": text}, uid(1), proj, sd)
+    said = lambda: [m["text"] for m in hub.chat.convs["tech-lead"] if m["from"] == "them"]
+    owed = lambda: hub.chat.awaiting.get("tech-lead", ("", None))[1]
+
+    def it_gets_the_message_once():
+        cs = rig()
+        m = send()
+        tape(line("user", 30), line("assistant", 25), done(20), queue("enqueue", 6, "a helper is ready"))
+        got = poll()
+        assert got and got["id"] == m["id"] and m["state"] == "sent", "a session at rest got nothing while a helper runs"
+        cs.awaiting.clear()
+        assert poll() is None, "handed out twice"
+
+    def a_turn_that_began_gets_nothing():
+        assert hands(done(20), line("summary"), queue("enqueue", 12), queue("remove", 11), line("system", 10, subtype="subagent_file_changes"))
+        for last in (line("assistant", 10), line("user", 10), line("attachment", 10), queue("dequeue", 10), line("api-request", 10), line("odd-kind", 10),
+                     line("system", 10, subtype="odd"), line("system", 10), line("queue-operation", 10)):
+            assert not hands(done(20), last) and not hands(done(20), last, queue("enqueue", 9)), last
+
+    def it_is_quiet_for_5_seconds_first():  # Security C1
+        assert hands(done(6)) and hands(done(20), queue("enqueue", 6))
+        for lines in ((done(1),), (done(3.5),), (done(20), queue("enqueue", 1)), (done(20), queue("enqueue", 3.5)), (done(-60),),
+                      (done(20), queue("enqueue", -60)), (done(20), queue("enqueue", 1), queue("enqueue", 9))):
+            assert not hands(*lines), lines
+
+    def a_transcript_in_doubt_gets_nothing():
+        assert hands(done(20), queue("enqueue", 10)) and hands(big, done(20)), "a long transcript, cut in the middle of a line"
+        half = queue("enqueue", 10)[:40]
+        for why, lines, end in (("no file", (), ""), ("empty", ("",), ""), ("half a last line", (done(20), half), ""), ("no turn end", (queue("enqueue", 10),), "\n"),
+                                ("the turn end is further back than is read", (done(30), big), "\n"), ("an undated turn end", (done(20), done(None)), "\n"),
+                                ("a time with no zone", (done(None, timestamp=stamp(20)[:-1]),), "\n")):
+            assert not hands(*lines, end=end), why
+        rig()
+        send()
+        tape(done(20))
+        tape(done(20), folder="q")
+        assert poll() is None, "two transcripts of one id"
+
+    def only_a_session_listed_as_busy_counts():
+        assert hands(done(20))
+        for status in ("waiting", "odd"):
+            rig(**{"tech-lead": status})
+            send()
+            tape(done(20))
+            assert poll() is None, status
+        rig()
+        real = hub.fetch
+        hub.fetch = type("F", (), {"__call__": lambda self: real(), "current": lambda self: None})()  # the last run failed: only the kept list is there
+        send()
+        tape(done(20))
+        assert poll() is None, "an old list was believed"
+
+    def only_whole_lines_and_their_own_fields_decide():  # Security C2
+        assert hands(done(20), queue("enqueue", 10, "a\u2028b\u0085c\rd")), "a line was cut at a character of its text"
+        assert hands("{cut", done(20)), "a line before the turn end counted"
+        end = json.loads(done(10))
+        for lines in ((line("user", 10, message=end),), (line("assistant", 10, message={"content": done(10)}),), (line("user", 10, message="\u2028%s\u2028" % done(10)),),
+                      (line("system", 10, operation="stop_hook_summary"),), (line("queue-operation", 10, subtype="enqueue"),),
+                      (queue("enqueue", 10, "\udcff"),)):
+            assert not hands(done(20), *lines), lines
+        for bad in ("{cut", "[1]", "5", '"x"', "null", "", " "):
+            assert not hands(done(20), bad, queue("enqueue", 10)), bad
+
+    def a_stop_that_went_on_is_no_rest():  # Security C4
+        assert hands(done(20), done(10, failedHookErrorIndexes=[], hookAdditionalContext=[], hasOutput=True))
+        for field, value in (("hookErrors", ["e"]), ("failedHookErrorIndexes", [0]), ("hookAdditionalContext", ["go on"]), ("stopReason", "why"),
+                             ("preventedContinuation", True)):
+            assert not hands(done(20), done(10, **{field: value})), field
+
+    def a_turn_that_begins_while_it_listens():
+        for begun in (False, True):
+            cs, got = rig(), []
+            tape(done(20))
+            hub.hold = 1
+            t = threading.Thread(target=lambda: got.append(poll()))
+            t.start()
+            while "tech-lead" not in cs.waiters:
+                time.sleep(0.01)
+            time.sleep(0.1)
+            if begun:
+                tape(done(20), queue("dequeue", 10))
+            m = send()
+            t.join(10)
+            hub.hold = 0
+            assert got == [None] and m["state"] == "queued" if begun else got and got[0] and got[0]["id"] == m["id"], (begun, got)
+        assert poll() is None
+        tape(done(20), queue("dequeue", 18), line("user", 17), line("assistant", 9), done(6))
+        assert poll()["id"] == m["id"] and later() is None, "not once after the turn"
+
+    def a_press_is_not_passed_or_lost():
+        cs = rig(devops="busy")
+        cs.project = proj
+        tape(done(20), key="devops")
+        send("devops")
+        assert poll("devops"), "a typed message alone was not handed over"
+        for on in (True, False):  # the button switched off since: a rest does not decide that either
+            globals()["push_enabled"], globals()["still_ready"] = (lambda *a: on), (lambda *a: True)
+            cs = rig(devops="busy")
+            cs.project = proj
+            tape(done(20), key="devops")
+            press, m = send("devops", press=["1"]), send("devops", "no, wait")
+            assert poll("devops") is None and press["state"] == m["state"] == "queued", (on, "a press was handed out, passed or lost at rest")
+            up["devops"] = "idle"
+            if on:
+                assert poll("devops")["id"] == press["id"]
+                cs.awaiting.clear()
+                assert poll("devops")["id"] == m["id"]
+
+    def notices_and_a_push_result_wait_for_idle():
+        cs = rig()
+        assert cs.push_result("tech-lead", "pushed")
+        m = send()
+        tape(done(20))
+        assert (poll() or {}).get("id") == m["id"], "a push result held the typed message back"
+        cs.awaiting.clear()
+        assert poll() is None
+        up["tech-lead"] = "idle"
+        assert poll()["result"] is True
+        cs = rig()
+        send("developer")
+        now[0] += RETELL
+        tape(done(20))
+        assert poll() is None, "a wake notice at rest"
+        up["tech-lead"] = "idle"
+        assert poll() == ["developer"]
+        cs = rig(**{GROUP_ROW: "busy"})
+        cs.group_task = {"id": "work", "at": time.time()}
+        assert cs.push_result(GROUP_ROW, "pushed")
+        tape(done(20), key=GROUP_ROW)
+        assert poll(GROUP_ROW) is None, "a Community notice at rest"
+        up[GROUP_ROW] = "idle"
+        assert poll(GROUP_ROW)["result"] is True
+        cs.awaiting.clear()
+        assert poll(GROUP_ROW) is True
+
+    def a_session_claudia_started_waits_for_idle():
+        assert hands(done(20))
+        cs = rig()
+        cs.claudia["s-tech-lead"] = time.time() - 60
+        m = send()
+        tape(done(20))
+        assert poll() is None, "handed over at rest"
+        up["tech-lead"] = "idle"
+        assert poll()["id"] == m["id"]
+
+    def no_second_message_before_the_first_is_read():  # Security C5
+        for how in ("read", "idle"):
+            rig()
+            a = send()
+            tape(done(20))
+            assert (poll() or {}).get("id") == a["id"], "the first was not handed over"
+            b = send()
+            tape(put(a), line("assistant", 14), done(10))
+            assert later() is None and b["state"] == "queued" and owed() == a["id"], "a second message while the first was still unread"
+            if how == "read":
+                tape(put(a), done(14), queue("dequeue", 13), read(a), done(10))
+            else:  # as it always was
+                up["tech-lead"] = "idle"
+            assert poll()["id"] == b["id"] and owed() == b["id"], how
+
+    def the_owed_message_is_looked_at_again_in_the_claim():  # Security C5
+        assert hands(done(20))
+        cs = rig()
+        assert later() is None
+        m, look = send(), hub.at_rest
+        tape(done(20))
+
+        def meanwhile(sid):  # another message was handed over after the look at the one owed
+            cs.awaiting["tech-lead"] = ("s-tech-lead", "0" * 16, now[0])
+            return look(sid)
+        hub.at_rest = meanwhile
+        try:
+            assert poll() is None and m["state"] == "queued" and owed() == "0" * 16, "it took the place of a message nobody had looked at"
+        finally:
+            del hub.at_rest
+
+    def an_unconfirmed_message_keeps_its_frame():
+        rig()
+        assert send(pair="f" * 16)["unconfirmed"]
+        tape(done(20))
+        code, text = wait_hook({"session_id": "s-tech-lead", "cwd": proj}, uid(1), proj, sd, pause=0.02, limit=1)
+        assert code == 2 and "from a browser no link has confirmed (id " in text and "typed by the owner" not in text, (code, text)
+
+    def the_end_of_a_helpers_turn_is_no_answer():
+        for before in ((), (big,)):
+            m = owes()
+            tape(*before, put(m), line("user", 9), line("assistant", 8), done(7), queue("dequeue", 6), line("assistant", 5))
+            answer("a helper's report")
+            assert not said() and owed() == m["id"], "the end of a helper's turn was posted as the answer"
+            tape(*before, put(m), done(14), queue("dequeue", 13), read(m), line("assistant", 5))
+            answer("the answer")
+            assert said() == ["the answer"] and owed() is None, said()
+
+    def a_late_line_is_waited_for():
+        m = owes()
+        tape(put(m), done(14))
+        answer("a helper's report")
+        assert not said(), "posted while the message was unread"
+        t = threading.Timer(1, lambda: tape(put(m), done(14), read(m)))
+        t.start()
+        answer("the answer")
+        t.join()
+        assert said() == ["the answer"], "one look only"
+
+    def a_read_message_or_any_doubt_is_answered():
+        m = owes()
+        tape(put(m))
+        answer("early")
+        assert not said(), "posted while the message was unread"
+        for why, lines in (("read", lambda m: (put(m), read(m))), ("read in a running turn", lambda m: (put(m), read(m, kind="attachment"))),
+                           ("taken off the queue", lambda m: (put(m), queue("remove", 9, named(m)))), ("another message waits", lambda m: (queue("enqueue", 9, "(id 0)"),)),
+                           ("never queued", lambda m: (line("assistant", 9, message=named(m)),)), ("no file", None), ("a broken line", lambda m: (put(m), "{cut")),
+                           ("no object", lambda m: (put(m), "[1]")), ("queued further back than is read", lambda m: (put(m), big))):
+            m = owes()
+            if lines:
+                tape(*lines(m))
+            answer("a")
+            assert said() == ["a"] and owed() is None, why
+        m = owes()
+        tape(put(m))
+        tape(put(m), folder="q")
+        answer("a")
+        assert said() == ["a"], "two transcripts of one id"
+
+    def only_the_resting_row_gets_its_message():
+        rig(developer="busy")
+        a, b = send(), send("developer")
+        tape(done(20))
+        tape(done(20), line("assistant", 10), key="developer")
+        assert (poll() or {}).get("id") == a["id"] and poll("developer") is None and b["state"] == "queued"
+        assert hub.chat.awaiting.keys() == {"tech-lead"}
+
+    def nothing_of_a_transcript_gets_out():  # Security C3
+        mark, out, kept, logs = "mk" + secrets.token_hex(8), io.StringIO(), (sys.stdout, sys.stderr, hub.log_dir), os.path.join(tmp, "rest-logs")
+        os.makedirs(logs)
+        seen.clear()
+
+        def owed_said():  # the reply hook's first call, as it goes over the wire
+            n, body = secrets.token_hex(16), json.dumps({"sid": "s-tech-lead", "host": uid(1)}).encode()
+            hd = {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(hub.key, "y", port, n + "|" + hashlib.sha256(body).hexdigest())}
+            c, d, _ = req("POST", "/api/chat/reply", hd, body)
+            seen.append(d)
+            return c == 200 and json.loads(d)["awaited"]
+        sys.stdout, sys.stderr, hub.log_dir = out, out, logs
+        try:
+            assert hands(done(20), queue("enqueue", 10, mark))
+            for lines in ((done(20), "{" + mark), (done(20), line("queue-operation", None, operation="enqueue", timestamp=mark)), (done(None, timestamp=mark),),
+                          (done(20), line(mark, 10)), (done(20), line("user", 10, message=mark)), None):
+                rig()
+                send()
+                if lines:
+                    tape(*lines)
+                else:  # a file that cannot be read
+                    os.makedirs(os.path.join(tx, mark, "s-tech-lead.jsonl"))
+                assert poll() is None, lines
+                m = owes()
+                if lines:
+                    tape(put(m), read(m), *lines)
+                else:
+                    os.makedirs(os.path.join(tx, mark, "s-tech-lead.jsonl"))
+                assert owed_said() is True, lines
+            seen.append(req("GET", "/api/chat", {"Sec-Fetch-Site": "same-origin"})[1])
+        finally:
+            sys.stdout, sys.stderr, hub.log_dir = kept
+        for name in os.listdir(logs):
+            with open(os.path.join(logs, name), "rb") as f:
+                seen.append(f.read())
+        assert mark not in out.getvalue() and not [d for d in seen if mark.encode() in d], "a word of a transcript got out"
+
+    def it_looks_in_claudes_own_folder():
+        held = os.environ.get("CLAUDE_CONFIG_DIR")
+        try:
+            for home in (tmp, None):
+                os.environ.pop("CLAUDE_CONFIG_DIR", None)
+                if home:
+                    os.environ["CLAUDE_CONFIG_DIR"] = home
+                want = os.path.join(home or os.path.join(os.path.expanduser("~"), ".claude"), "projects")
+                assert getattr(Hub(proj, "k", None, lambda: []), "transcripts", None) == want, home
+        finally:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            if held is not None:
+                os.environ["CLAUDE_CONFIG_DIR"] = held
+
+    cases = (it_gets_the_message_once, a_turn_that_began_gets_nothing, it_is_quiet_for_5_seconds_first, a_transcript_in_doubt_gets_nothing,
+             only_a_session_listed_as_busy_counts, only_whole_lines_and_their_own_fields_decide, a_stop_that_went_on_is_no_rest,
+             a_turn_that_begins_while_it_listens, a_press_is_not_passed_or_lost, notices_and_a_push_result_wait_for_idle,
+             a_session_claudia_started_waits_for_idle, no_second_message_before_the_first_is_read, the_owed_message_is_looked_at_again_in_the_claim,
+             an_unconfirmed_message_keeps_its_frame, the_end_of_a_helpers_turn_is_no_answer, a_late_line_is_waited_for,
+             a_read_message_or_any_doubt_is_answered, only_the_resting_row_gets_its_message, nothing_of_a_transcript_gets_out, it_looks_in_claudes_own_folder)
+    names = ("load_registry", "push_enabled", "still_ready")
+    was, real = (hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path, hub.transcripts), [globals()[n] for n in names]
+    try:
+        for case in cases:
+            if only in (None, case.__name__):
+                now[0], hub.hold, hub.tick = 5000.0, 0, 0.01
+                globals().update(zip(names, [lambda project: reg] + real[1:]))
+                case()
+    finally:
+        hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path, hub.transcripts = was
+        globals().update(zip(names, real))
 
 
 def p4_selftest(hub, port, req, proj, tmp):
