@@ -70,7 +70,8 @@ beside the `team-workflow` skill. Then:
 ## Every change, in order
 1. Record it as a setup change (`team-workflow` skill, "Setup changes", step 1, with `--source
    optimization`), then send every other standing session in the registry
-   `[claudia-team-setup:<name>]` + `RULE: <the rule in one line>`.
+   `[claudia-team-setup:<name>]` + `RULE: <the rule in one line>`. For a fix that comes from a `GAP:` line or a Council
+   round, the owner is asked first, 1 or 0, unless it only restates a recorded owner rule: no `RULE:` goes out before that (PS65).
 2. The Lead Developer builds it in the clone named by `TEAM REPO CLONE:`, in generic words only, as ONE
    commit on `main` that raises the plugin's patch version.
 3. The QA Engineer, or a QA helper sub-agent you start (owner, 2026-12-09), tests it; you audit it,

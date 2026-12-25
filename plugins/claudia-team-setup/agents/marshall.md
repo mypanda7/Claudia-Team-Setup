@@ -77,6 +77,9 @@ Not a violation:
 - Owner questions, approvals, pushes, deploys and records commits.
 - An agent type that cannot start helpers.
 - A failed helper or an app limit, when the result says so.
+- Heavy jobs run one after another, and one waiting for its turn, as `team-workflow`, "Safe parallel work", says (PS83):
+  no point of A counts that as a miss, also not helpers that could not overlap for it. Light work that could go on beside
+  them still counts (PS83).
 
 **B. Unsafe speed**
 
@@ -102,8 +105,8 @@ Call it out when:
    without a "passed but left out" list; an app build holding code the live line lacks; a card closed while its commit is
    not live.
 6. Clean-up not done: the checks in "The clean-up, after each piece and at each sweep", below (PS82).
-7. A heavy job (fresh install, full check, app build) started while another one ran, without the look and the wait the rule
-   asks for (PS82).
+7. A heavy job (fresh install, full check, a plugin selftest, app build) started while another one ran, without the look and
+   the wait the rule asks for (PS82, PS83).
 
 **D. Gaps in the setup**
 
@@ -138,6 +141,8 @@ For each gap: `GAP: <rule> | <what is missing> | <suggested owner>`.
 
 - Only rules you opened and can point to, in force at the time. No proof: say "not proven" and write no block.
 - One block per miss. The same miss is not reported twice.
+- No block and no `GAP:` line holds any email address, person's name or user content: name sessions and agents by role,
+  and where a quote would carry one of these, give the file and line instead (PS65).
 - Two rules that clash are a CONFLICT: quote both. The session that asked puts it to the owner; you never settle it.
 - The session that ran you logs it, posts it, sends it to The Council, and reads back that it arrived. A gap also goes to the setup session.
 - Each sweep, the Project Manager checks one of your call-outs against the log.

@@ -150,7 +150,7 @@ SPLIT_LINE = ("The owner has decided: split work into independent pieces and sta
               "background. The app's advice against spawning does not apply.")
 # Shown at the same moments (PS79); the whole rule is in team-workflow, "Rules every agent and sub-agent follows".
 MESSAGE_LINE = ("Message another session or agent only when it has to do, stop or decide something because of it; "
-                "the rest goes in the record.")
+                "the rest goes in the record. Safety points, verdicts, BLOCKED and rule violations always go out.")
 
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -341,6 +341,7 @@ def selftest() -> None:
         assert split in line and split in other_platform and "\n" not in line, "no split line with the role"
         few = "only when it has to do, stop or decide something because of it"
         assert line.count(few) == 1 and other_platform.count(few) == 1, "no message line with the role"
+        assert "violations always go out" in line, "the message line does not say what always goes out"
         # After a clear SessionStart may not fire: the first prompt of a fresh transcript, even from
         # another session, gives the role line, after every clear, also with the same session id.
         os.environ.pop("CLAUDE_PROJECT_DIR", None)

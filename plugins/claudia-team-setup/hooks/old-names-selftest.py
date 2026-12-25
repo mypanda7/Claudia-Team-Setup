@@ -62,6 +62,9 @@ def marshall_checks_never_live():
     helpers = watch.partition("**A. Helpers")[2].partition("**B. Unsafe speed**")[0]
     misses = watch.partition("**C. Misses**")[2].partition("**D. Gaps")[0]
     council = part("sessions/council-session.md", "\n## You monitor too")
+    found = part("sessions/council-session.md", "\n## Rule violations from Marshall")
+    changes = part("sessions/optimization-session.md", "\n## Every change, in order")
+    first = "the owner is asked first, 1 or 0, unless it only restates a recorded owner rule"
     wanted = ((watch, "5. Finished work that never went live."),
               (watch, "Before every release is shown for a push, and once a day"),
               (watch, "by content too"),
@@ -70,7 +73,7 @@ def marshall_checks_never_live():
               (watch, "an app build holding code the live line lacks"),
               (watch, "a card closed while its commit is not live"),
               (watch, "6. Clean-up not done"),
-              (watch, "7. A heavy job (fresh install, full check, app build) started while another one ran"),
+              (watch, "7. A heavy job (fresh install, full check, a plugin selftest, app build) started while another one ran"),
               (runs, "Before every release is shown for a push, and once a day"),
               (when, "- Before every release is shown for a push, and once a day, for finished work that never went live"),
               (helpers, "1. Two or more independent pieces waited at the same time"),
@@ -79,7 +82,13 @@ def marshall_checks_never_live():
               (runs, "at most 587 characters"),
               (runs, "NOT proven posted"),
               (watch, "Where the team has a script for counts or the side-by-side share"),
-              (council, "where a team script gives it, the side-by-side share"))
+              (council, "where a team script gives it, the side-by-side share"),
+              (helpers, "Heavy jobs run one after another, and one waiting for its turn"),
+              (runs, first), (council, first), (changes, first),
+              (watch, "any email address, person's name or user content"),
+              (runs, "Log only a text that passed"),
+              (runs, "they approve nothing"),
+              (found, "they approve nothing"))
     missing = [words for text, words in wanted if words not in text]
     assert not missing, ("Marshall's text misses a line it must keep", missing)
 
