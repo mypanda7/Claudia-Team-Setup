@@ -74,6 +74,8 @@ NOT_INFO = re.compile(r"(?i)\b(approv\w*|green[ -]?li\w*|go[- ]ahead|yes|please|
                       r"|\bowner(?:'|\u2019)?s? 1\b")
 STATUS = re.compile(r"(?i)\b(?:(?:have|has) \w+ (?:already )?asked|did \w+ ask) the owner\b"
                     r"|\b(?:is there|do you have|have you) (?:an |any )?open question (?:for|from) (?:the )?\w+")
+# card 789: a status question that also carries a choice or the question itself is not lifted.
+CHOICE = re.compile(r"(?i),|\b(or|whether|which|if|should|shall|to \w+)\b|\d[ \t]*[=)]")
 # card 789: an owner rule quoted after its mark is not an order; a quote holding a question or options is read as before.
 QUOTED = re.compile(r"(\(owner, \d{4}-\d\d-\d\d(?:, [A-Z]{1,2}\d{1,4})?\):? ?)"
                     r"[\"\u201c](?:(?!\d[ \t]*[=)])[^\"\u201c\u201d\n?\uff1f]){1,400}[\"\u201d]")
@@ -240,7 +242,8 @@ def unrelayed(args: dict) -> str:
     parts = [p for p in parts if not (p.endswith("\u2026")
                                       and any(w.startswith(" ".join(p[:-1].split())) for w in whole))]
     body = QUOTED.sub(r"\1", " ".join(parts))
-    if parts and all(INFO.fullmatch(p) and not NOT_INFO.search(p) and ":" not in p.split("INFO: ", 1)[1]
+    if parts and all(INFO.fullmatch(p) and not NOT_INFO.search(p) and not CHOICE.search(p.split("INFO: ", 1)[1])
+                     and ":" not in p.split("INFO: ", 1)[1]
                      for p in parts):
         body = STATUS.sub("", body)
     return body
@@ -528,7 +531,12 @@ def selftest() -> None:
                  '(owner, 2026-01-02): "ask the owner: keep or drop?"',
                  '(owner, 2026-01-02): "ask the owner to pick, 1 = keep, 0 = drop"',
                  '"Ask the owner to pick."', rule + " Now ask the owner to pick a colour.",
-                 "Ask the owner this (owner, 2026-01-02): \"keep or drop the strip\""):
+                 "Ask the owner this (owner, 2026-01-02): \"keep or drop the strip\"",
+                 "INFO: Have you asked the owner whether to keep the strip or drop it?",
+                 "INFO: Did you ask the owner, keep or drop?",
+                 "INFO: Is there an open question for Designer, keep the strip or drop it?",
+                 "INFO: Have you asked the owner to pick a colour?",
+                 "INFO: Did you ask the owner should the strip stay?"):
         assert sent(stop), "card 789 still refused: " + stop
     assert fields(message="The rule " + rule, content="Ask the owner to pick\u2026"), "card 789 another cut text is read"
     assert ask("The rule " + rule, "Yes", "No") == RELAY_DENY, "card 789 a dialog is read as before"

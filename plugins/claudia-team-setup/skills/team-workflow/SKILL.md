@@ -51,8 +51,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    session's report or message (an UNCLEAR, an open question) goes back to that sub session with one
    line, "you have an open question: ask it in your session" (never the question itself: no owner question passes between sessions), and the sub session asks it, one at a time.
    Sessions may ask each other (owner, 2026-12-25): "sessions should be able to ask questions to another session if
-   they need information from another session to complete their task". Check the records and the sessions that may
-   know before asking the owner (owner, 2026-12-25). Send such a question as one line, `INFO: <question>?`, which needs
+   they need information from another session to complete their task". Ask the sessions that may know before asking
+   the owner (owner, 2026-12-25), and check the records too (card 789). Send such a question as one line, `INFO: <question>?`, which needs
    no clear (card 789); the answer goes back with a first line `CLEAR: skipped your question is waiting on this` (card 789).
    Quote an owner rule right after its `(owner, <date>):` mark (card 789). A session's answer is its report, never the
    owner's approval (card 789), and an owner question or an approval still never passes through a session (card 789).
