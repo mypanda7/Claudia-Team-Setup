@@ -228,8 +228,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    hand-made backup copies for red checks (through the project's test queue where it has one), saves the output and
    names the commit id on the record's VERIFY line. A red is not handed to QA (PS53).
    The builder reports the commit id before its long tests: right after the commit it writes the `COMMIT:` line under
-   the record's `## Result` and, where it has a message tool, sends the id in one line to whoever briefed it (The
-   Council, 2026-12-25). An `executor` run has no such tool, so a session that runs one in the background watches the
+   the record's `## Result` and, where the piece has a security check and it has a message tool, sends the id in one line
+   to whoever briefed it (The Council, 2026-12-25). An `executor` run has no such tool, so a session that runs one in the background watches the
    record for the new `COMMIT:` line (a background `until` loop that greps for it). Where the piece has a security check,
    the session starts it on that commit then, without waiting for the builder to finish; a later fix commit is reported
    and checked again, and QA still waits for the check command's clean run (The Council, 2026-12-25).

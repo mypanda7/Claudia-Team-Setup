@@ -112,8 +112,8 @@ brief names.
    If the project marks an audit or another run as in flight (the brief says how), wait for it
    before committing. No commit while a check is red or a point is open.
    Right after the commit and before any long test, report its id: write the `COMMIT: <hash> <subject>` line under the
-   record's `## Result` and, where you have a message tool, send the id in one line to whoever briefed you, so a
-   security check can start (The Council, 2026-12-25). QA still waits for the check command's clean run (PS53).
+   record's `## Result`. Where the piece has a security check and you have a message tool, also send the id in one line
+   to whoever briefed you, so that check can start (The Council, 2026-12-25). QA still waits for the check command's clean run (PS53).
    Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53): after the commit, run the check
    command on a clean copy of that exact commit (such as `git archive <id>` unpacked into a new folder), through the
    project's test queue where it has one (PS54). It is one check command (typecheck, server tests, app checks, build)

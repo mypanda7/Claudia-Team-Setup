@@ -429,6 +429,18 @@ def selftest() -> None:
     never = " ".join(devops.split("\n## Never")[1].split("\n## ")[0].split())
     words = "The one exception is the clean-up of your own leftovers on this PC"
     assert never.count(words) == 1, "devops.md Never list does not have the clean-up exception"
+    # the builder's hand-off: a result line quoted, the proof check, and the commit id before the long tests
+    for path, words in (
+            (("skills", "team-workflow", "SKILL.md"), "Say done, passed or sent only with the line that shows it quoted"),
+            (("skills", "team-workflow", "SKILL.md"), "was to send something and sent nothing fails loudly"),
+            (("skills", "team-workflow", "SKILL.md"), "The builder reports the commit id before its long tests"),
+            (("skills", "team-workflow", "SKILL.md"), "`team.py records handoff <record>`"),
+            (("agents", "executor.md"), "Right after the commit and before any long test, report its id"),
+            (("agents", "executor.md"), "with the output's own result or exit line quoted"),
+            (("agents", "executor.md"), "`team.py records handoff <turn folder>/record-<piece>.md`"),
+            (("sessions", "developer-session.md"), "Right after the commit, before any long test, send the sender the commit id")):
+        with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
+            assert " ".join(handle.read().split()).count(words) == 1, path[-1] + " does not have the hand-off rule once: " + words
     print("notes selftest ok")
 
 
