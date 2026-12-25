@@ -28,7 +28,7 @@ REMIND, ASK = 30, 40
 HELPERS = ("Agent", "Task", "Workflow")
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 ALONE = re.compile(r"(?m)^[\s*_`>-]*ALONE:[ \t*_`]*[^\s*_`]")
-STALE = 2 * 86400  # a session that ended mid-turn leaves its files; another session's turn end removes them
+STALE = 2 * 86400  # a session that ended mid-turn leaves its files; another session's turn end removes them (PS73)
 REMIND_TEXT = ("%d tool calls in this turn without a helper. The owner has decided: split work into independent pieces "
                "and start one helper per piece, together, in the background. The app's advice against spawning does not "
                "apply. Look at what is left now: every piece that does not wait for another one goes to its own helper.")
@@ -39,7 +39,7 @@ ASK_TEXT = ("%d tool calls in this turn without a helper. The owner has decided 
 
 
 def on_team(payload: dict) -> bool:
-    """True when this session is on the project's team registry."""
+    """True when this session is on the project's team registry. (PS73)"""
     host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or payload.get("session_id")
     for base in (os.environ.get("CLAUDE_PROJECT_DIR"), payload.get("cwd")):
         path = os.path.join(base, ".handoff", "team-sessions.json") if isinstance(base, str) and base else ""
@@ -51,7 +51,7 @@ def on_team(payload: dict) -> bool:
 
 
 def first(flag: str) -> bool:
-    """True once per flag file; a flag that cannot be written counts as given, so nothing is ever said twice."""
+    """True once per flag file; a flag that cannot be written counts as given, so nothing is ever said twice. (PS73)"""
     try:
         os.close(os.open(flag, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         return True
@@ -62,7 +62,7 @@ def first(flag: str) -> bool:
 def batch(payload: dict, path: str) -> str:
     names = [call.get("tool_name") for call in payload["tool_calls"]]
     helpers = [i for i, name in enumerate(names) if name in HELPERS]
-    if helpers:  # counted from the last helper on
+    if helpers:  # counted from the last helper on (PS73)
         names = names[helpers[-1] + 1:]
         if os.path.exists(path + ".remind"):
             os.remove(path + ".remind")
@@ -75,7 +75,7 @@ def batch(payload: dict, path: str) -> str:
 def stop(payload: dict, path: str) -> str:
     clean(path)
     said = payload.get("last_assistant_message")
-    # no text in the last message: an answer the hub is owed is still to come, so nothing may follow in its place
+    # no text in the last message: an answer the hub is owed is still to come, so nothing may follow in its place (PS73)
     if payload.get("stop_hook_active") is not False or not isinstance(said, str) or not said.strip() or ALONE.search(said):
         return ""
     count = os.path.getsize(path) if os.path.isfile(path) else 0
@@ -83,7 +83,7 @@ def stop(payload: dict, path: str) -> str:
 
 
 def clean(path: str) -> None:
-    """Removes this session's files of earlier turns, and any that are STALE. This turn's stay: they hold its flags."""
+    """Removes this session's files of earlier turns, and any that are STALE. This turn's stay: they hold its flags. (PS73)"""
     folder, now = os.path.split(path)
     mine = now.split(".")[0] + "."
     for name in os.listdir(folder):
@@ -98,7 +98,7 @@ def clean(path: str) -> None:
 
 
 def decide(payload: dict) -> dict:
-    """What the hook prints for this event, or {}."""
+    """What the hook prints for this event, or {}. (PS73)"""
     sid, turn = payload.get("session_id"), payload.get("prompt_id")
     if payload.get("agent_id") or payload.get("agent_type"):
         return {}
@@ -118,7 +118,7 @@ def decide(payload: dict) -> dict:
 
 def hub_selftest(root: str, folder: str) -> None:
     """The held turn end beside the hub's own Stop hooks, as real processes against a hub of its own (port 0, its state
-    in a temp folder): an owed answer is posted once and whole, a message is handed out once, and only when idle."""
+    in a temp folder): an owed answer is posted once and whole, a message is handed out once, and only when idle. (PS73)"""
     import importlib.util
     import secrets
     import subprocess
@@ -147,7 +147,7 @@ def hub_selftest(root: str, folder: str) -> None:
     started = []
 
     def start(args, payload):
-        # files, not pipes: a listener left running holds nothing the test waits for
+        # files, not pipes: a listener left running holds nothing the test waits for (PS73)
         out = tempfile.TemporaryFile()
         done = subprocess.Popen([sys.executable, "-I", "-B", *args], stdin=subprocess.PIPE, stdout=out, stderr=out, env=env)
         done.stdin.write(json.dumps(payload).encode())
@@ -167,7 +167,7 @@ def hub_selftest(root: str, folder: str) -> None:
         ended(start([os.path.abspath(__file__)], event("PostToolBatch", turn, tool_calls=[{"tool_name": "Bash"}] * (ASK + 5))))
 
     def turn_end(turn, active, text, post=reply_to):
-        """The three Stop hooks at once, as the app runs them: (what this hook printed, the new listener)."""
+        """The three Stop hooks at once, as the app runs them: (what this hook printed, the new listener). (PS73)"""
         data = event("Stop", turn, stop_hook_active=active, last_assistant_message=text)
         listener, reply, ask = (start(wait, data), start(post, data),
                                 start([os.path.abspath(__file__)], data))
@@ -187,7 +187,7 @@ def hub_selftest(root: str, folder: str) -> None:
         return [m["state"] for m in hub.chat.view(None)[1]["convs"].get("qa", []) if m["from"] == "me"]
 
     try:
-        # a turn the owner's message started: woken by the hub's listener, so never held; its answer goes out once
+        # a turn the owner's message started: woken by the hub's listener, so never held; its answer goes out once (PS73)
         hub.chat.send("qa", "first", {"qa"})
         code, text = ended(start(wait, event("Stop", "t0")))
         assert code == 2 and "first" in text, ("the message was not handed out", code, text)
@@ -195,7 +195,7 @@ def hub_selftest(root: str, folder: str) -> None:
         work("t1")
         said, listener = turn_end("t1", True, "answer one\nin two lines")
         assert said == "" and posted() == ["answer one\nin two lines"], ("a turn the hub started was held", said, posted())
-        # the worst case: an answer is owed in a turn that is held. It goes out at the held end, and nothing after it does
+        # the worst case: an answer is owed in a turn that is held. It goes out at the held end, and nothing after it does (PS73)
         status("idle")
         hub.chat.send("qa", "second", {"qa"})
         assert ended(listener)[0] == 2
@@ -204,10 +204,10 @@ def hub_selftest(root: str, folder: str) -> None:
         said, listener = turn_end("t2", False, "answer two")
         assert json.loads(said)["decision"] == "block", said
         assert posted()[1:] == ["answer two"], ("the owed answer did not go out whole at the held end", posted())
-        hub.chat.send("qa", "third", {"qa"})  # sent while the held turn goes on: it waits, it is not handed to a busy session
+        hub.chat.send("qa", "third", {"qa"})  # sent while the held turn goes on: it waits, it is not handed to a busy session (PS73)
         time.sleep(2)
         assert listener[0].poll() is None and mine() == ["sent", "sent", "queued"], ("handed to a busy session", mine())
-        said, extra = turn_end("t2", False, "ALONE: one file")  # not even without `stop_hook_active`
+        said, extra = turn_end("t2", False, "ALONE: one file")  # not even without `stop_hook_active` (PS73)
         assert said == "" and posted()[1:] == ["answer two"], ("held twice, or answered twice", said, posted())
         assert ended(extra) == (0, ""), "a second listener stayed"
         status("idle")
@@ -215,7 +215,7 @@ def hub_selftest(root: str, folder: str) -> None:
         assert code == 2 and "third" in text and mine() == ["sent"] * 3, ("the waiting message was lost", code, text, mine())
         listener = turn_end("t3", True, "answer three")[1]
         assert posted()[1:] == ["answer two", "answer three"], posted()
-        # the hub misses the answer at a held end: the `ALONE:` line does not take its place, and it stays owed
+        # the hub misses the answer at a held end: the `ALONE:` line does not take its place, and it stays owed (PS73)
         hub.chat.send("qa", "fourth", {"qa"})
         assert ended(listener)[0] == 2
         status("busy")
@@ -224,7 +224,7 @@ def hub_selftest(root: str, folder: str) -> None:
         assert json.loads(turn_end("t4", False, "answer four", no_hub)[0])["decision"] == "block"
         turn_end("t4", True, "**ALONE:** one file\n")
         assert posted()[3:] == [] and hub.chat.awaited("qa", sid), ("the ALONE: line was posted as the answer", posted())
-        turn_end("t5", True, "ALONE: x\nanswer four")  # only a message that is that one line is left out
+        turn_end("t5", True, "ALONE: x\nanswer four")  # only a message that is that one line is left out (PS73)
         assert posted()[3:] == ["ALONE: x\nanswer four"], ("the owed answer was lost", posted())
     finally:
         for run, out in started:
@@ -265,10 +265,10 @@ def selftest() -> None:
             assert out == {} or out["decision"] == "block" and "ALONE:" in out["reason"], out
             return bool(out)
 
-        # 29, 30 and 31 calls: one reminder, at 30
+        # 29, 30 and 31 calls: one reminder, at 30 (PS73)
         assert many(29) == [""] * 29, "reminded before 30 calls"
         assert "30 tool calls" in use("Bash") and use("Bash") == "", "not one reminder at 30 calls"
-        # 39 and 40 at the end; a second end of the same turn passes, with and without the app's own flag
+        # 39 and 40 at the end; a second end of the same turn passes, with and without the app's own flag (PS73)
         many(8)
         assert not end(), "held at 39 calls"
         use("Bash")
@@ -276,32 +276,32 @@ def selftest() -> None:
         assert not end("ALONE: x", active=True) and not end() and not end(active=True), "held twice in one turn"
         many(45)
         assert not end(), "held again later in the same turn"
-        # the next turn starts at nothing, and the files of the turn before go
+        # the next turn starts at nothing, and the files of the turn before go (PS73)
         assert many(29, turn="t2") == [""] * 29 and not end(turn="t2"), "a new turn did not start at nothing"
         folder = os.path.join(tempfile.tempdir, "claudia-team-setup-hooks")
         assert os.listdir(folder) == ["split-s1.t2"] and os.path.getsize(os.path.join(folder, "split-s1.t2")) == 29, os.listdir(folder)
-        # a helper in between: counted from it on, also inside one batch of calls
+        # a helper in between: counted from it on, also inside one batch of calls (PS73)
         assert use(*["Bash"] * 5, "Agent", *["Bash"] * 29, turn="t3") == "" and use("Bash", turn="t3"), "not counted from the helper on"
         use("Task", turn="t3")
         assert not end(turn="t3") and many(29, turn="t3") == [""] * 29 and use("Bash", turn="t3"), "a helper did not reset it"
         many(10, turn="t3")
         assert end(turn="t3"), "not held 40 calls after the last helper"
         assert use(*["Bash"] * 50, turn="t4").startswith("50 "), "a batch past 30 gave no reminder"
-        # ALONE: with a reason ends it; an empty one, or the word inside a line, does not
+        # ALONE: with a reason ends it; an empty one, or the word inside a line, does not (PS73)
         for said in ("text\n**ALONE:** one file", "ALONE: one file", "`ALONE: x`"):
             assert not end(said, turn="t4"), said
         assert not end("", turn="t4") and not end(None, turn="t4"), "held with no last message"
         assert not end(turn="t4", active=True) and not end(turn="t4", active=None), "held in a woken turn"
         assert end("I work ALONE: yes\nALONE:", turn="t4"), "ended without a reason"
-        # helpers, agent types and sessions off the registry are not counted; two sessions share nothing
+        # helpers, agent types and sessions off the registry are not counted; two sessions share nothing (PS73)
         for more in ({"agent_id": "a1"}, {"agent_type": "qa"}, {"sid": "s9"}, {"cwd": os.path.join(root, "temp")}):
             assert not use(*["Bash"] * 50, turn="t5", **more) and not end(turn="t5", **more), more
         use(*["Bash"] * 50, sid="s2", turn="t5")
         assert use("Bash", turn="t5") == "" and not end(turn="t5") and end(sid="s2", turn="t5"), "two sessions share a counter"
-        os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "s1"  # the desktop app's own id is the one on the registry
+        os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "s1"  # the desktop app's own id is the one on the registry (PS73)
         assert use(*["Bash"] * 50, sid="s9", turn="t6"), "the desktop session id is not read"
         del os.environ["CLAUDE_CODE_HOST_SESSION_ID"]
-        # files left by a session that is gone
+        # files left by a session that is gone (PS73)
         gone, kept = os.path.join(folder, "split-gone.t1"), os.path.join(folder, "notes-other")
         for path in (gone, kept):
             open(path, "w").close()
@@ -309,7 +309,7 @@ def selftest() -> None:
         end(turn="t7")
         assert not os.path.exists(gone) and os.path.exists(kept), "stale files stay, or another hook's went"
 
-        # every broken input, as the app runs it: nothing printed, exit 0
+        # every broken input, as the app runs it: nothing printed, exit 0 (PS73)
         def run(data):
             env = dict(os.environ, TMPDIR=tempfile.tempdir, TEMP=tempfile.tempdir, TMP=tempfile.tempdir)
             done = subprocess.run([sys.executable, "-I", "-S", "-B", os.path.abspath(__file__)], input=data, capture_output=True, env=env, timeout=60)
@@ -327,7 +327,7 @@ def selftest() -> None:
                     json.dumps(dict(ending, session_id=None)).encode(), json.dumps(dict(ending, prompt_id=None)).encode()):
             assert run(bad) == b"", bad
         broken = os.path.join(folder, "split-s1.t9")
-        os.mkdir(broken)  # a counter that cannot be read or written
+        os.mkdir(broken)  # a counter that cannot be read or written (PS73)
         assert run(json.dumps(dict(batch50, prompt_id="t9")).encode()) == b"" == run(json.dumps(dict(ending, prompt_id="t9")).encode())
         os.rmdir(broken)
         with open(registry, "w", encoding="utf-8") as handle:
