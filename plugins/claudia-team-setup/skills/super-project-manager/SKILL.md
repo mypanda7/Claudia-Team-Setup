@@ -240,6 +240,19 @@ once per sweep. `hub.py` is the team-hub skill's script (`skills/team-hub/script
   oldest rows too.
 - Rows folded off the board stay in history: they count for throughput, not for open work. Where cards are marked
   done when pushed, the push wait reads near 0 h; the real wait shows as the Ready column and the push backlog.
+- Side-by-side share (PS75, The Council's advice): is the work split over helpers that run at the same time? Add
+  `--logs <session logs folder> [--since T] [--until T] [--leave-out <session id>]` to the same command, every sweep.
+  The folder is the project's own under `~/.claude/projects/`. T is an ISO time, local without a zone; without them it
+  takes the last 24 hours. Leave out the session that maintains this setup, which splits most and hides the rest: its id
+  is the file name of its log there. `scripts/side_by_side.py` prints the share alone, with the same options.
+  - The number: minutes with two or more workers busy, divided by minutes with at least one, summed over all sessions. A
+    worker is a session or one of its helpers. A finished turn, a gap over 15 minutes and the wait for its own helper
+    do not count as busy.
+  - Report `without_left_out.share_pct` and `cards_closed` side by side, with `helpers_started`; compare windows of the
+    same length. Share up and cards closed up: the split works. Share up and cards closed not: the split is wrong (pieces
+    that wait on each other, or busywork), so look at what the helpers did before asking for more of them.
+  - It is no target per session: one small piece is rightly 0%, and a script running in the background counts as
+    working alone. It reads only times, types, ids and tool names, never the text of a chat.
 
 ## Rules against repeated mistakes (owner, 2026-12-23)
 Owner (owner, 2026-12-23): "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not happen again."

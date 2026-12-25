@@ -1,17 +1,28 @@
 """PM efficiency snapshot.
 
 python pm_metrics.py <hub.py> <board.md> <metrics.jsonl> [idle_sessions] [open_questions]
+    [--logs <session logs folder> [--since T] [--until T] [--leave-out <session id> ...]]
 
 Reads the board's whole git history once (git log -p), takes each row's column from the hub's own stage_col, and
 reports two clocks per row: made -> Ready to push (the team's clock) and Ready to push -> Live/Done (the push wait).
 Times come from commit dates, and records commits are batched: read them to the hour, not the minute.
+With --logs it adds the side-by-side share (side_by_side.py) and the cards closed in the same window.
 Appends one line to <metrics.jsonl>. Generic: knows nothing about the product.
 """
-import importlib.util, json, re, subprocess, sys, os, datetime as dt, statistics as st
+import argparse, importlib.util, json, re, subprocess, sys, os, datetime as dt, statistics as st
+import side_by_side
 
-hub, board, out = sys.argv[1:4]
-idle = int(sys.argv[4]) if len(sys.argv) > 4 else None
-asks = int(sys.argv[5]) if len(sys.argv) > 5 else None
+p = argparse.ArgumentParser(description='PM efficiency snapshot.')
+for name in ('hub', 'board', 'out'):
+    p.add_argument(name)
+p.add_argument('idle', nargs='?', type=int)
+p.add_argument('asks', nargs='?', type=int)
+p.add_argument('--logs')
+side_by_side.options(p)
+a = p.parse_args()
+if not a.logs and (a.since is not None or a.until is not None or a.leave_out):
+    p.error('--since, --until and --leave-out need --logs')
+hub, board, out, idle, asks = a.hub, a.board, a.out, a.idle, a.asks
 spec = importlib.util.spec_from_file_location('hubmod', hub)
 H = importlib.util.module_from_spec(spec); spec.loader.exec_module(H)
 now = dt.datetime.now(dt.timezone.utc)
@@ -76,5 +87,10 @@ snap = {'at': now.isoformat(timespec='minutes'), 'columns_now': cols,
         'closed_last_7d': len(week), 'open': len(age), 'oldest_open': sorted(age.items(), key=lambda x: -x[1])[:5],
         'open_older_than_team_p85': sorted(i for i, a in age.items() if p85 and a > p85)[:40],
         'idle_sessions': idle, 'open_questions': asks}
+if a.logs:
+    since, until = side_by_side.window(a)
+    closed = [d for i, c in alltime.items() if c == 'done' and (d := first(hist[i], ('done',)))]
+    snap['side_by_side'] = {'cards_closed': sum(since <= d.timestamp() < until for d in closed),
+                            **side_by_side.measure(a.logs, since, until, a.leave_out)}
 open(out, 'a', encoding='utf-8').write(json.dumps(snap) + '\n')
 print(json.dumps(snap, indent=1))
