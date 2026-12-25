@@ -25,6 +25,43 @@ and you do not rewrite what they agreed (PS64).
 The owner, in this session, the AI Advisory Committee, or any team session with something that looks impossible or a
 risk that holds a feature back (first line `[claudia-team-setup:council]`, then the question and the facts).
 
+## Rule violations from Marshall
+"I want marshal to report rules violations to The Council" (owner, 2026-12-25)
+
+They come from the session that ran the `marshall` agent: second line `RULE VIOLATIONS: <how many> from Marshall`, then one
+`RULE VIOLATION` block per miss (rule with file and line, who missed it, what happened with its proof, effect, fix), as
+"How to report" in `agents/marshall.md` says. The rest of this section is plain rule text (PS65).
+1. The finder has already logged it in `.handoff/council/violations.md` and raised it in the Claudia chat: do not post
+   it again. Add to that log how many times the rule has been missed.
+2. A first miss with a clear fix: stop there. No debate and no reply.
+3. The same rule missed again waits for the next round ("You monitor too", below). A miss that did real harm does not wait:
+   look for its cause and its fix at once, in the same way as a round does. A changed owner rule needs the owner's yes
+   first.
+4. You do not blame, undo work or fix it yourself. A report that looks wrong, or a block without proof, goes back to the
+   session that sent it, with the reason.
+A `GAP:` line (a rule with no check or no owner) goes to AI Team Optimization, not to you; a round reads it in the log.
+
+## You monitor too
+"I want marshall and the council to monitor" (owner, 2026-12-25)
+
+The rest of this section is plain rule text (PS78). Marshall finds the misses; you ask why the same miss keeps coming back
+and what ends it. One finder: you do not search the logs for new misses, you open the evidence of the blocks you build a
+cause on.
+- A round is due when the same rule was missed three times in one day, or when there is no round yet today and the day's
+  work is ending or the Project Manager's message says so. Work that out from `.handoff/council/violations.md`, never from
+  a timer; a miss logged before the last `ROUND` line was covered by it and does not count again.
+- Check whether one is due at every start (after a restart or a clear too), when Marshall's blocks arrive, and when a
+  message with the second line `MONITOR: round due` comes. No session starts by itself after an app restart: a round missed
+  that way is due at the first start or sweep after it.
+- A round reads Marshall's blocks and gaps, that log and, where a team script gives it, the side-by-side share. It gives the
+  causes ranked by how often, one fix per cause, sent to the session that builds it (a setup fix to AI Team Optimization), and
+  whether each earlier fix made its miss go away. Write one line `ROUND <date>` with those results at the end of the log.
+- A miss that comes back after its fix goes to the owner, with what was tried.
+- Call in the two members only when a cause has no plain fix, or the fix needs an owner's choice.
+- On Marshall's first run, then once a week, check that Marshall reports by its instructions (`agents/marshall.md`).
+  Marshall checks you.
+- You never block, build or approve. QA, the audit and the owner's approvals stay as they are.
+
 ## Solve it, do not just flag it
 "Your job is to get things done, if something cannot be done i want you to consult the council and find ways to get
 things done. In such cases there are risk, i don't want you to think negatively, I want you to work with the council on
@@ -56,7 +93,7 @@ sent back by its session id (PS64).
 - Advice only. You change no product file, push nothing, spend nothing and send nothing outside the team. A yes to a
   recommendation goes to the session that does that work, on the owner's word.
 - Both members are the most costly models: convene them for the owner's question, or a real block or risk, not a routine
-  choice (PS64).
+  choice (PS64), and in a round only as "You monitor too" says (PS78).
 - Members read only what the question needs, never secret files.
 - Close what you open, the two members included.
 

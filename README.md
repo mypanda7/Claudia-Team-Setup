@@ -129,6 +129,7 @@ claude plugin update claudia-team-setup@claudia-team-setup
 | `agents/devops` | Read-only analysis, and proposals for every push, deploy or server change. |
 | `agents/security` | Security analysis of the owner's own project. Findings only, no fixes. |
 | `agents/paralegal` | Reads the project's legal documents for conflicts and writes a review. Changes no legal document. |
+| `agents/marshall` | Checks whether the team's rules were followed, and calls out who missed one, two rules that clash, or a rule nobody checks. Read-only; never holds a task. |
 | `agents/activator` | A cheap sub-agent that switches this project's plugins on only when a task needs them and off after, with `team.py loadout`, and names the sub sessions a task needs. Never uninstalls or edits settings. |
 | `agents/skill-sub` | A read-only helper that answers one narrow question for another agent, using one named skill. |
 | `agents/dispatcher` | Launches and watches pieces delegated to cheaper outside models through a gateway. Does nothing without one. |
@@ -173,7 +174,8 @@ names another rules file.
 5. The executor builds each piece and commits it locally.
 6. QA runs the product and reports bugs with steps. Fixes go back to the tech lead.
 7. The auditor checks the whole turn. Fixes go back to the tech lead.
-8. Devops proposes the push or deploy. The owner approves it.
+8. Marshall checks the task against the team's rules and calls out a miss. It holds nothing back.
+9. Devops proposes the push or deploy. The owner approves it.
 
 ## Sessions
 
@@ -188,7 +190,7 @@ In a host that can start sessions (the Claude desktop app), the team works in tw
 They fit together like this. When the project has a Tech Lead session, the tech lead, designer, executor
 (as the Lead Developer and its developers), QA, devops and security work in the standing team, and no role session is
 opened for them; otherwise they open a role session like the others. The architect's and auditor's
-work goes to the Tech Lead session, and opens a role session only when there is none. `skill-sub` is always a sub-agent, and the Business Analyst is only ever a sub session.
+work goes to the Tech Lead session, and opens a role session only when there is none. `skill-sub` and `marshall` are always sub-agents, and the Business Analyst is only ever a sub session.
 
 ### Standing sessions
 

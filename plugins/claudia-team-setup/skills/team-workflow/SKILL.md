@@ -268,7 +268,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
     Ready to push means pushable now (PS45). The hub computes that column from DevOps's passing dry run; no session writes or drags a card into it (PS61). DevOps runs the dry run when an audit passes, never waiting for the card to be in Ready to push (PS61). A passing dry run to `main` without `--ship-anyway` writes a receipt in the repo's git folder (PS61). A card shows in Ready to push while its Stage names commit ids, each of them on `origin/main`, proven by a receipt made on the current `origin/main`, or a commit of `.handoff/` or `design/` alone, and at least one is proven by a receipt; otherwise it shows in QA, tagged partial (PS61). A STOP removes the receipt; write `not ready: <the STOP line>` in the card's Stage (PS45), and take that part out after a new passing dry run (PS61).
 12. **Close.** "Make this part of our workflow." (owner, 2026-12-25, PS80) Clean-up is a step of closing a piece: once it
     is live, or dropped, remove what was made for it by "Remove what you made" ("Rules every agent and sub-agent
-    follows") and bring the record's `CLEAN-UP:` line up to date (PS80). Record outcomes (below), mark open items done, collect the tech lead's LEARN
+    follows") and bring the record's `CLEAN-UP:` line up to date (PS80).
+    After the audit and before the task is called done, run `marshall` once for the task or the batch that closes
+    together; it calls out missed rules and never holds the task ("Marshall", below, PS65). Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
     nothing approved is left unbuilt, tell the owner once, in one line. Run `team.py conversations
     build`, add one row to the summary's table and update its "Where things stand" ("Conversation
@@ -671,6 +673,54 @@ disagrees with this list, the list wins (PS54).
 18. Drop the screenshots and free-models report lines; skip DevOps' second test build when the commit is unchanged
     (owner, 2026-12-24, PS54). The records check asks for neither line (PS57).
 
+## Marshall
+`marshall` (`agents/marshall.md`) reads the team's rules, checks whether they were followed and calls out who missed one.
+"Check everything for now, just monitor and call out any agent who violates any rule." (owner, 2026-12-25) In this
+section only the quotes with an owner mark are the owner's words; the rest is plain rule text (PS65).
+
+When it runs (PS65):
+- Per task: one run per task, or per batch that closes together, after the audit and before the task is called done. The
+  session that closes the task runs it, as a sub-agent on sonnet; it may raise the model for a hard case.
+- Per sweep: the Project Manager runs it once for what no single task shows (waiting pieces, cards without an owner, lost
+  handovers), and checks one of its call-outs against the log.
+- Before every release is shown for a push, and once a day, for finished work that never went live: the session that shows
+  the release runs it before it shows it, and the Project Manager runs the daily one with a sweep (PS82).
+- When asked: two rules look like they clash, a change to the team setup is about to be committed, or a session or agent
+  wants to know the right way to do a step.
+- Its brief names the task, the commits, the record files, the sessions and agents that worked on it, and where their logs
+  are; at a sweep also the clean-up counts from the last sweep's answer (PS82). For finished work that never went live it
+  names the live line, what the release holds and leaves out, and the commits in each app build (PS82).
+- It is no second audit and no gate: the auditor's verdict stays the only one, and no task, commit or push waits for
+  Marshall.
+
+The Council monitors too: it looks for why the same miss keeps coming back (`sessions/council-session.md`, "You monitor too",
+PS78).
+
+On MISSED (PS65). "I want marshal to report rules violations to The Council" and "I also want you to raise violations in
+claudia chatbox." (owner, 2026-12-25) One session raises a miss: the one that found it, because it ran Marshall. The
+Council never posts it. In this order, in the same turn, also when the miss is its own:
+1. Look in `.handoff/council/violations.md` for the same rule, the same session and the same task or commit. Already
+   there: stop, it was raised.
+2. Add it there, at the end: date, rule with file and line, who missed it, what happened, the fix, who raised it.
+3. Raise it once in its own Claudia chat, one notice per miss, with `hub.py violation` (`team-hub` skill), the text on
+   stdin, at most 587 characters, in plain words: who, which rule, what happened, the fix. It is a notice, never a question. Exit 4 with a
+   secret shape: take that out and post it again. Exit 1: a printed line starting `NOT proven posted` means it may be in the
+   chat, so look before trying again; seen there, it is posted. Not there and still exit 1, whatever the cause: say "not
+   posted" in the closing message instead, give the line the command printed, and note both in the log (PS82).
+4. Send The Council (the registry's `council` entry, by session id) the `RULE VIOLATION` blocks word for word, several in
+   one message: first line `[claudia-team-setup:council]`, second line `RULE VIOLATIONS: <how many> from Marshall`. It needs
+   no clear (PS71). No Council in the registry: put the blocks in the result and tell the main session.
+5. Read back that both arrived: the command's exit 0 (or the notice seen in the chat, step 3) and the send's own result. Only then write
+   "reported to The Council" in the task's result.
+Fix the miss without waiting for The Council. An agent that ran Marshall returns the blocks in its result, and its session
+does these steps.
+
+On the other verdicts (PS65): FOLLOWED needs nothing. A CONFLICT is not a violation and goes in no log: the session that
+asked follows "Conflicts go to the owner". A `GAP:` line blames no one: look for it in the same log file, add it when it is
+new, and send it once to AI Team Optimization (the registry's `optimization` entry, first line
+`[claudia-team-setup:optimization]`), which takes it through "Setup changes"; without that session, to the main session. A
+gap is not posted in the chat and not sent to The Council.
+
 ## Lean until live
 The owner said (typed in AI Team Optimization, 2026-12-22): "There's a lot of overkill security measures for the build, consult fable, let's just implement what is really necessary." Then: "Unecessary security check is costing time and token, we'll have a review of the app security before we launch." Then: "We are running lean and we should operate lean, we can have all the security measure once we are live." (owner, 2026-12-22, PS21)
 
@@ -693,7 +743,7 @@ The rest is plain rule text, not their words:
 
 The owner then said (via the owner's chat, 2026-12-22): "Each agent should be able to update their own skills." (owner, 2026-12-22, PS27) This extends the rules above from sessions to the plugin's agents (the files under `agents/`, each with its role skill under `skills/`). The rest is plain rule text, not their words:
 - Only an agent whose own agent file allows both the edit and a commit (today the executor) applies an owner instruction that should last to its own skill file and, where the instruction changes how it works, its own agent file, the same turn, by the same guarded commit as a session: `commit-team`, its own files only, `--bump`, never plain `git commit`, never a push.
-- Every other agent (the read-only ones such as auditor, tech-lead and skill-sub, and the ones whose agent file forbids writes or commits, such as qa, designer, architect, security and devops) never gets new tools for this. It returns the lasting instruction as a line `SKILL UPDATE: <file> <text>` in its report, and the session that ran it applies it to that file the same turn by the same guarded commit.
+- Every other agent (the read-only ones such as auditor, tech-lead, skill-sub and marshall, and the ones whose agent file forbids writes or commits, such as qa, designer, architect, security and devops) never gets new tools for this. It returns the lasting instruction as a line `SKILL UPDATE: <file> <text>` in its report, and the session that ran it applies it to that file the same turn by the same guarded commit.
 - An agent's efficiency idea goes in its report as `RECOMMEND: <what, saving, risk>`. The running session forwards it to the Optimization session, which brings it to the owner as a 1/0 proposal. An agent never changes its files on its own idea.
 - This rule changes no agent's tool list or permission.
 
@@ -984,7 +1034,7 @@ session by message, and no new one is started. So `tech-lead`, `designer`, `qa`,
 standing session when one exists, and `executor` runs go to the Lead Developer session when one
 exists; otherwise they open a role session like the others. `architect` and `auditor` runs go to the
 Tech Lead session when one exists, and otherwise open a role session.
-`skill-sub` and `activator` stay sub-agents: their answers are short and are needed at once.
+`skill-sub`, `activator` and `marshall` stay sub-agents: their answers are short and are needed at once.
 Fall back to sub-agents, for the whole task, when there is no such tool, when a start is refused,
 or when the owner says "here" or "no sessions". In that fallback the main session also asks the
 owner's questions itself, one at a time.
@@ -1085,6 +1135,11 @@ These apply once Team Hub's session hooks are installed (P205).
   answered counts as showing when its id is under `questions` in `hub.py queue` and `hub.py open-questions` says
   `open=yes` for the session's own row: read-only commands only. A session never opens a chat in a browser to check,
   since reading a chat can clear the owner's unread mark.
+- Next open item. "make sure your raise open items to me when you no longer have any question queued for me." (owner,
+  2026-12-25, PS72) The rest of this item is plain rule text, not their words, and it holds for every session (PS72). When
+  none of a session's questions is open with the owner, it raises its next one at that same idle check: the oldest held
+  question first, then an open item of its own that needs the owner. Records first: an item the records settle is closed
+  with one line, not asked ("Closing a topic", PS60). One at a time. Nothing open: it says nothing.
 - Answered in Claude. When the owner answers in Claude a question this session has open in Claudia, the same turn the
   session runs `hub.py withdraw --answered <question id>` with one short line on stdin (a quoted heredoc) saying it was
   answered in Claude and what the answer was (PS62). That closes the question, which is then no longer held, and shows the
@@ -1350,7 +1405,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   session reruns you one rung up (`team-workflow` skill, "Failure, retry, higher model", P151).
 - Delegation loop (in a project whose CLAUDE.md has a gateway section): split the task into pieces ->
   `cycle --job <job> --brief <one file per piece>` -> your one check of the combined output ->
-  `review pass|fail` (P96). The anonymizer and the activator never delegate;
+  `review pass|fail` (P96). The anonymizer, the activator and `marshall` never delegate;
   the messenger follows the gateway section in its own file.
 - Before a question goes out, search what is already answered ("Answered-check"); ask only what is not (P273).
 - Before you wait on something (a command, a file, another process), check that it is really coming; if it is not,

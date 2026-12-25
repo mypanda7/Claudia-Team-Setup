@@ -147,7 +147,7 @@ You name the agent and the model for EVERY piece; the main session starts exactl
 - executor: sonnet for every build (P105). Auth, payments and data builds run on sonnet too (owner,
   2026-12-07); permissions, migrations and shared infrastructure go with them (P105).
 - architect: opus for the plan; sonnet for its questions.
-- designer: sonnet. qa: sonnet (opus for auth, payments or data-loss paths). auditor: opus. devops: opus. security: opus. skill-sub: haiku.
+- designer: sonnet. qa: sonnet (opus for auth, payments or data-loss paths). auditor: opus. devops: opus. security: opus. skill-sub: haiku. marshall: sonnet.
 - Anything stronger than a floor on a re-run comes only after a FAIL, never on a clean first pass.
 
 Before deciding, look in the digest for `model-selection` outcomes on a similar piece (shapes:

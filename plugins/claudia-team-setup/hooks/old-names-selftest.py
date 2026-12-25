@@ -30,7 +30,64 @@ def write(path, text):
         handle.write(text)
 
 
+def one_violations_log():
+    """The rules name one log of missed rules; a second name would start a second log (PS78)."""
+    wrong = "rule-" + "violations.md"
+    named = [f.name for f in pathlib.Path(HOOKS).parent.rglob("*.md") if wrong in f.read_text(encoding="utf-8")]
+    assert not named, ("a rule file names a second violations log", named)
+
+
+def marshall_checks_clean_up():
+    """Marshall's text has the four clean-up checks, in order (PS82)."""
+    text = (pathlib.Path(HOOKS).parent / "agents" / "marshall.md").read_text(encoding="utf-8")
+    part = " ".join(text.partition("\n## The clean-up")[2].partition("\n## ")[0].split())
+    checks = ("1. The piece is live or dropped,", "2. The record does not say what was cleaned up",
+              "3. Unsaved work was deleted, `--force` was used,", "4. The counts went up since the last sweep")
+    at = [part.find(c) for c in checks]
+    assert -1 not in at and at == sorted(at), ("Marshall's text misses a clean-up check", at)
+
+
+def marshall_checks_never_live():
+    """Marshall's list and step keep the lines below, the never-live run among them (PS82, PS65)."""
+    root = pathlib.Path(HOOKS).parent
+
+    def part(rel, heading):
+        text = (root / rel).read_text(encoding="utf-8")
+        return " ".join(text.partition(heading)[2].partition("\n## ")[0].split())
+
+    watch = part("agents/marshall.md", "\n## What you watch")
+    runs = part("skills/team-workflow/SKILL.md", "\n## Marshall\n")
+    limits = part("agents/marshall.md", "\n## Limits")
+    when = watch.partition("**When you run**")[2].partition("**A. Helpers")[0]
+    helpers = watch.partition("**A. Helpers")[2].partition("**B. Unsafe speed**")[0]
+    misses = watch.partition("**C. Misses**")[2].partition("**D. Gaps")[0]
+    council = part("sessions/council-session.md", "\n## You monitor too")
+    wanted = ((watch, "5. Finished work that never went live."),
+              (watch, "Before every release is shown for a push, and once a day"),
+              (watch, "by content too"),
+              (watch, "passed work older than 24 hours with no named release and no written reason with an owner"),
+              (watch, 'a release without a "passed but left out" list'),
+              (watch, "an app build holding code the live line lacks"),
+              (watch, "a card closed while its commit is not live"),
+              (watch, "6. Clean-up not done"),
+              (watch, "7. A heavy job (fresh install, full check, app build) started while another one ran"),
+              (runs, "Before every release is shown for a push, and once a day"),
+              (when, "- Before every release is shown for a push, and once a day, for finished work that never went live"),
+              (helpers, "1. Two or more independent pieces waited at the same time"),
+              (misses, "1. An open card has no named owner."),
+              (limits, "Read-only: you edit, commit, push and send nothing."),
+              (runs, "at most 587 characters"),
+              (runs, "NOT proven posted"),
+              (watch, "Where the team has a script for counts or the side-by-side share"),
+              (council, "where a team script gives it, the side-by-side share"))
+    missing = [words for text, words in wanted if words not in text]
+    assert not missing, ("Marshall's text misses a line it must keep", missing)
+
+
 def main():
+    one_violations_log()
+    marshall_checks_clean_up()
+    marshall_checks_never_live()
     for key in list(os.environ):
         if key.upper().startswith((NEW_ENV, OLD_ENV, "CLAUDE")):
             del os.environ[key]

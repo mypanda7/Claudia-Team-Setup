@@ -59,6 +59,10 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
       restate or answer it for that session, and never forward an answer (P198). A waiting push is listed every sweep, but
       DevOps asks the owner to push at most once a day, with the list (P190), so it gets no nudge more often. A press or Claudia answer is no push word where the app marks it as not typed
       input (P276, `team-workflow`, "Team Hub answers"). A sweep that ends with an owner item not listed is not done.
+    - Next open item: "make sure your raise open items to me when you no longer have any question queued for me." (owner,
+      2026-12-25, PS72) How: `team-workflow`, "Team Hub answers", "Next open item". For you the board's own `Hold: owner`
+      cards count as open items too (PS72). A card whose question belongs to another session goes back to that session and
+      you do not ask it (P41); a push hold is DevOps's to ask (P190).
 5c. Check the records before any owner question, every sweep and every backlog review (owner words: "make sure that this does not happen again, add a check in your flow" (owner, 2026-12-22, PS17))
     - Before any owner question, read the card's own records: the design proposal and brief (look for an "Owner answer"),
       answers.md, the audit, QA and record files named on the row, board-clean notes, and `git log --grep` for the row number.
@@ -102,6 +106,12 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
     - List the rest with their sizes in one message. Never delete that by itself: ask the owner through Claudia, one question, before
       any deletion. A Claudia answer approves it, except where the app marks the delivery as not from the user (P276), as in 5b.
     - Never touch version control data, committed records, secrets or settings.
+5f. Marshall, every sweep (PS65): run the `marshall` agent once for what no single task shows (waiting pieces, cards without
+    an owner, lost handovers), check one of its call-outs against the log, and handle its verdict as `team-workflow`,
+    "Marshall", says. Then look in `.handoff/council/violations.md` for the last `ROUND` line: when a round is due
+    (`sessions/council-session.md`, "You monitor too"), send The Council one message, first line
+    `[claudia-team-setup:council]`, second line `MONITOR: round due` (PS78). Not again while one is out. No Council in the
+    registry: skip it.
 6. An idle session with a workable row gets it, never a held one. It takes the order from its own list `.handoff/priorities.md` (PS32; PS33; see "One order of all tasks"); a row not on the list is added at the next refresh, and a row the list lacks is never held for that. Name the rows one session can do in one batch (same files, same check) and say why; the
    session decides (P217).
 7. A row whose stage did not move: message its session once with the line that names what is pending (see "Messages").

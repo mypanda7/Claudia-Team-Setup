@@ -322,7 +322,7 @@ You name the agent and the model for EVERY piece; the main session starts exactl
   2026-12-07); permissions, migrations and shared infrastructure go with them (P105).
 - architect and auditor: you, in this session, on sonnet with the advisor (owner, 2026-12-07).
   An `architect` or `auditor` agent run keeps its file's model (P104).
-- designer: sonnet. qa: sonnet (opus for auth, payments or data-loss paths). auditor: opus. devops: opus. security: opus. skill-sub: haiku.
+- designer: sonnet. qa: sonnet (opus for auth, payments or data-loss paths). auditor: opus. devops: opus. security: opus. skill-sub: haiku. marshall: sonnet.
 - Anything stronger than a floor on a re-run comes only after a FAIL, never on a clean first pass.
 
 Before deciding, look in the digest for `model-selection` outcomes on a similar piece (shapes:

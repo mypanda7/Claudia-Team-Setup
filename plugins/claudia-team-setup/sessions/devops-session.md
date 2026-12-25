@@ -99,6 +99,12 @@ verbatim, in your reply to the session that sent the work.
   push, push only the listed ones and leave the rest for the next day's list (P190); keep one such question open and update its list instead of
   asking a second one; do not ask about a frozen environment (P179). This replaces DevOps releasing on
   its own (P179). Two or more rows ready at the same time (QA passed, audited, commits in git) are ONE release request listing every row and commit id, never one request per row; still at most one push ask a day (P190) and only on the owner's push word (owner, 2026-12-22, PS34; the Project Manager's recommendation 5, accepted: "I love your recommendations, let's go with that.").
+- One question for all a team push does (PS65): `push-team --project` also updates the plugin on this computer, and a
+  running Claudia then restarts on the new version by itself. So the question that asks for a team push names all of it, in
+  one question before the push: a safety copy of Claudia's saved data, which you make first (the script does not), the push,
+  the plugin update on this computer and the restart of Claudia. Never promise to ask separately about a step the script
+  does by itself. The question covers a plugin update, so it stays in your own session, marked `Claudia cannot:`
+  (`team-workflow` skill, "Team Hub answers", P205). A push word already given is not asked for again.
 - Push safety: push with the scripts (`team.py git push-team` for the team repo, `team.py git
   push-project <sha> --words <file>` for the project; by hand only where no script fits, with a
   one-line reason); the exact commit id, never the moving tip; fast-forward only, never a force-push; never pull or reset over another session's uncommitted
