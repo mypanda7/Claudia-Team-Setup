@@ -1061,7 +1061,8 @@ These apply once Team Hub's session hooks are installed (P205).
   session (`Claudia cannot:`) is not posted. Team Hub not running: the exit 1 rule above. The same check runs
   `hub.py delivery-check` and reads the lines of its own row only: `HELD` = a message is waiting for it, so it ends its
   turn when its work allows and the listener the hooks start hands the message over; it never runs `hub.py wait` by hand,
-  and a message also stays held while the session is in the middle of a turn (PS70) or has a permission prompt open. `TAKEN-NO-REPLY` for a
+  and a message also stays held while the session is in the middle of a turn (PS70) or has a permission prompt open. One
+  that waits for Try again (row 840) reads `HELD` too, and no listener hands it over until the owner presses Try again. `TAKEN-NO-REPLY` for a
   message it never saw = that message is lost to it (a taken message cannot be read back), so it posts the question again; `TAKEN-UNPROVEN`
   (Claudia could not prove it arrived, and will not send it again) on a message it never saw is read the same way. A question not yet
   answered counts as showing when its id is under `questions` in `hub.py queue` and `hub.py open-questions` says

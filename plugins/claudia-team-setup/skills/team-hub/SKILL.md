@@ -121,12 +121,16 @@ is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_I
 `hub.py queue` (row 617) also only reads, and prints one JSON line of ids and row names, never a text: `questions` (the ids of the open questions), `answers` (the question ids of answers held and not yet taken) and `rows` (the rows holding a message in the database or a notice; a Push button press is named through its notice alone, because a press is never saved and a restart drops it). A question id in neither list is gone, taken or set aside (P271); a message on its way to its session counts as taken, and one that waits for Try again names no row under `rows` (row 840). The exported waiting file holds the notices alone, so no rule reads questions or messages from it. It exits 2 when the queue exists and cannot be read.
 
 A typed message or an answer counts as delivered only once the session's own transcript shows it (row 840). From the hand-out the hub looks
-for its id there, every few seconds; until it is seen, the message stays saved and the row's next one waits. When two looks, both 60 seconds
+for its id there, every few seconds; until it is seen, the row's next one waits and, with a database, the message stays saved (without one it
+leaves the saved file at the hand-out, so a restart loses it). When two looks, both 60 seconds
 or more after the hand-out, find it absent, it is given once more, after one last look, and says it is given again. Lost twice, or once for
 DevOps, it waits for Try again and is not given out by itself. When it cannot be told (no transcript yet, two of them, a read error) it is not
-sent again: `delivery-check` reports it as TAKEN-UNPROVEN. A hook that reads a message more than 30 seconds after the hand-out prints nothing.
+sent again: `delivery-check` reports it as TAKEN-UNPROVEN. A hook that reads a message the hub is looking for more than 30 seconds after the
+hand-out prints nothing; one the hub cannot look for is printed however late.
 While a message is still looked for and its line stays away, no turn's end is posted as its answer. Only yes, no or unknown leaves the look.
-Deleting a message, or removing the window or browser that sent it, stops it. `<state folder>-hand.log` (the hub) and
+Deleting a message, or removing the window or browser that sent it, stops it. With a database the hub saves which window and browser sent a
+waiting message, so removing that browser or changing the password stops it after a restart too; one with no saved sender (queued by an earlier
+version, or restored without a database) is handed out once and never again. `<state folder>-hand.log` (the hub) and
 `<state folder>-hand-hook.log` (the hooks) say which listener took each message and what became of it: ids, row keys and short prefixes only.
 A Push press, a push result, a reaction, a room copy and an unconfirmed message are logged and never sent again.
 

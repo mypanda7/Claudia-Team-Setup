@@ -3978,6 +3978,17 @@ def parse_handed(text):
         return None
 
 
+def parse_senders(text):
+    """(row 840 P4) {message id: [window, browser]} of the saved messages, or None when it is not exactly what the hub writes."""
+    try:
+        d = json.loads(text) if isinstance(text, str) else None
+        ok = isinstance(d, dict) and all(TID_RE.fullmatch(i) and isinstance(w, list) and len(w) == 2
+                                         and all(x is None or isinstance(x, str) for x in w) for i, w in d.items())
+        return d if ok else None
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
 def parse_history(raw):
     """{row: [entry]} of a history file, or None when it is not exactly what the hub writes. It holds only what was said:
     no state, window, queue record or answer link, so nothing in it can be delivered or count as an approval."""
@@ -4707,6 +4718,9 @@ class ChatStore:
         # state (HAND_STATES), pair, device}: typed messages handed out and not yet seen there; saved with the queue, in the meta row `handed`.
         # looks: id -> [last look, absent looks] and said: log lines not yet written, both memory only
         self.wall, self.flight, self.looks, self.said, self.handed_kept = time.time, {}, {}, collections.deque(maxlen=100), b"{}"
+        # message id -> [window, browser] that sent it: a restart forgets the windows, so it is saved with the queue (meta row `senders`,
+        # which an older hub leaves alone)
+        self.senders, self.senders_kept = {}, b"{}"
         # memory only (P272): row -> notice, which only a save that runs _notices_gc writes to the notices export (P266); when notices were made (hourly cap); when a row's notice was last made or moved by a send;
         # how often _notice has returned at the hourly cap; _notices_gc sets it back to 0 before its own _notice calls (P272)
         self.notices, self.notice_log, self.notice_at, self.dropped = {}, collections.deque(), {}, 0
@@ -4816,10 +4830,13 @@ class ChatStore:
             return "stop", None
         held = self.db.read("SELECT v FROM meta WHERE k = 'handed'")
         records = None if held is None else parse_handed(held[0][0]) if held else {}
-        if records is None:  # (row 840 P4, Security D) as an unreadable queue: nothing of it is loaded, given or written over
+        said = self.db.read("SELECT v FROM meta WHERE k = 'senders'")
+        senders = None if said is None else parse_senders(said[0][0]) if said else {}
+        if records is None or senders is None:  # (row 840 P4, Security D) as an unreadable queue: nothing of it is loaded, given or written over
             self.restore_failed = True
             return "stop", None
         self.flight, self.handed_kept = records, (held[0][0] if held else "{}").encode("utf-8")
+        self.senders, self.senders_kept = senders, (said[0][0] if said else "{}").encode("utf-8")
         self.wdb, self.keep, self.noexport = self.db, path, blocked
         return "db", got[0] if got else None
 
@@ -4872,6 +4889,7 @@ class ChatStore:
             self.convs.setdefault(s["row"], []).append(m)
         have = {m["id"] for conv in self.convs.values() for m in conv}  # (row 840 P4) a record with no saved message goes, unless unproven
         self.flight = {i: r for i, r in self.flight.items() if i in have or r["state"] == "unproven" and self.wall() - r["at"] < HAND_KEEP}
+        self.senders = {i: w for i, w in self.senders.items() if i in have}
         for s in questions:  # a question has no time limit; one dated in the future was not written by the hub
             if (not rows or s["row"] in rows) and saved_epoch(s["at"]) <= wall and all(x["row"] != s["row"] for x in self.questions):  # one per row (P247)
                 self.questions.append(dict(s, state="open", restored=True))
@@ -5593,14 +5611,17 @@ class ChatStore:
         if self.wdb:  # (P266) the queue is the `docs` row; the file at the old name holds the notices only
             data = json.dumps(doc, ensure_ascii=False).encode("utf-8")
             records = json.dumps(self.flight, sort_keys=True).encode("utf-8")
-            if data != self.kept or records != self.handed_kept:
+            senders = json.dumps({m["id"]: self.senders[m["id"]] for m in messages if m["id"] in self.senders}, sort_keys=True).encode("utf-8")
+            if data != self.kept or records != self.handed_kept or senders != self.senders_kept:
                 def put(c):  # one transaction: the queue and what was handed out of it
                     doc_put(c, "waiting", data)
                     if records != self.handed_kept:
                         c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('handed', ?)", (records.decode("utf-8"),))
+                    if senders != self.senders_kept:
+                        c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('senders', ?)", (senders.decode("utf-8"),))
                 if not self.wdb.write(put):
                     return False
-                self.kept, self.handed_kept = data, records
+                self.kept, self.handed_kept, self.senders_kept = data, records, senders
             self._export()
             return True
         if self.notices:  # keys only when there is something to say: the file stays as it was otherwise
@@ -6097,10 +6118,12 @@ class ChatStore:
                         return True, None  # its last look comes first
                     m["state"] = "sent"
                     if tape is not None and self._tracks(m):
-                        # (Security C) the window that sent it, and its browser, stay on the record: a restart forgets the window
-                        self.flight[m["id"]] = {"row": row, "sid": cur["sid"], "at": self.wall(), "off": tape, "n": (was["n"] if was else 0) + 1,
-                                                "state": "out" if tape >= 0 else "unproven", "pair": was["pair"] if was else pid,
-                                                "device": was["device"] if was else (self.pairs.get(pid) or {}).get("device")}
+                        # (Security C) the window that sent it, and its browser, stay on the record. Queued by an earlier version: its sender
+                        # cannot be told, so no removal could stop a second hand-out, and it is never given again
+                        by = [was["pair"], was["device"]] if was else self.senders.get(m["id"])
+                        off = tape if by else -1
+                        self.flight[m["id"]] = {"row": row, "sid": cur["sid"], "at": self.wall(), "off": off, "n": (was["n"] if was else 0) + 1,
+                                                "state": "out" if off >= 0 else "unproven", "pair": by and by[0], "device": by and by[1]}
                         self.looks.pop(m["id"], None)
                     if not self._save():  # saved first, so a restart cannot hand it out twice; else it waits (P202)
                         m["state"] = "queued"
@@ -6348,7 +6371,7 @@ class ChatStore:
             self.autos.clear()
             kept = self.pairs[keep].get("device") if keep else None
             self._cut([i for i in self.pairs if i != keep], True,
-                      lambda r: r["pair"] != keep and (r["device"] is None or r["device"] != kept))
+                      lambda p, d: (keep is None or p != keep) and (d is None or d != kept))
             return self.rekey() if self.rekey else None
 
     def set_password(self, text, pid):
@@ -6612,20 +6635,25 @@ class ChatStore:
                 return 422, {"error": "unknown_device"}
             self.owner_at = self.clock()
             gone = [pid] if device is None else [i for i, p in self.pairs.items() if p.get("device") == device]
-            self._cut(gone, device is not None, lambda r: device is not None and r["device"] == device)
+            self._cut(gone, device is not None, lambda p, d: device is not None and d == device)
             return 200, {"pairings": self._pairings(me)}
 
-    def _cut(self, gone, free, removed=lambda record: False):  # lock held: these windows are revoked; free: their link slots come back at once (row 650)
-        # (row 840 P4, Security C) what they sent and was not yet seen is never given again. A restart forgets the windows, so the record's
-        # browser is matched too (removed: whether this puts out the record's sender)
-        dead = [i for i, r in self.flight.items() if r["pair"] in gone or removed(r)]
+    def _cut(self, gone, free, removed=lambda pair, device: False):  # lock held: these windows are revoked; free: their link slots come back at once (row 650)
+        # (row 840 P4, Security C) what they sent and was not yet seen is never given again, and what still waits from before a restart is
+        # never given. A restart forgets the windows, so the saved sender's browser is matched too (removed: whether this puts out a sender)
+        waiting = [m for conv in self.convs.values() for m in conv
+                   if m["state"] == "queued" and m["id"] in self.senders and removed(*self.senders[m["id"]])]
+        for m in waiting:
+            self._lose(m)
+            self.said.append("cut %s" % m["id"])
+        dead = [i for i, r in self.flight.items() if r["pair"] in gone or removed(r["pair"], r["device"])]
         for i in dead:
             m = self._msg(i)
             if m and self.flight[i]["state"] != "unproven":
                 self._lose(m)
             self.flight.pop(i, None)
             self.said.append("cut %s" % i)
-        if dead:
+        if dead or waiting:
             self._save()
         for i in gone:
             self.pairs[i]["revoked"] = True
@@ -6727,6 +6755,7 @@ class ChatStore:
                 self.questions.remove(answered)
                 answered["state"], m["answers"] = "answered", q
             self.meta[m["id"]] = (now, pair, [f["path"] for f in held], answered)
+            self.senders[m["id"]] = [pair, (self.pairs.get(pair) or {}).get("device")]
             missed = []
             for r in members or ():  # one copy per member, hidden from its own chat; a full queue leaves that member out
                 if full[r] >= cap:
@@ -23430,6 +23459,35 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
             boot()
             looks()
             assert take() is None, (how, when, "and after one more restart")
+        # (QA B1) still queued at the restart, so it is handed out in a later run than the one its window lived in
+        for how, when in (("removed", "after"), ("removed", "before"), ("password", "after"), ("password", "before"), ("kept", "before"),
+                          ("unknown", "after")):
+            rig()
+            devices = lambda: Devices(os.path.join(sd[0], "devices.json"), db=hub.chat.db)
+            hub.chat.devices = devices()
+            own = window()
+            m = send(pair=own["pair"])
+            boot()
+            if how == "unknown":  # as an earlier version queued it: with no sender saved
+                assert hub.chat.db.write(lambda c: c.execute("DELETE FROM meta WHERE k = 'senders'"))
+                boot()
+            hub.chat.devices = devices()
+            if when == "after":  # handed out first, then removed
+                assert given(take()) == m["id"], (how, when)
+                tape(other())
+            if how == "removed":
+                assert hub.chat.revoke(None, window()["pair"], own["device"])[0] == 200
+            elif how == "password":
+                hub.chat._reset(secrets.token_hex(8))
+            elif how == "kept":  # the password changed from the same browser: its message stays
+                hub.chat._reset(secrets.token_hex(8), hub.chat.device_pair(own["device"])[1]["pair"])
+            if when == "before":
+                got = take()
+                assert (given(got) == m["id"]) if how == "kept" else got is None, (how, when, "what still waited", got)
+                tape(other())
+            looks()
+            got = take()
+            assert (given(got) == m["id"]) if how == "kept" else got is None, (how, when, "given again after a restart", got)
 
     cases = (the_log_names_who_took_it, a_lost_one_is_given_once_more, a_restart_changes_nothing, an_unrelated_turn_is_no_answer_to_a_lost_one,
              lost_twice_waits_for_try_again, the_next_one_waits_for_the_first, a_late_hook_prints_nothing, the_log_says_what_became_of_it,
