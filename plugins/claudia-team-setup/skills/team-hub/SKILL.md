@@ -129,8 +129,8 @@ sent again: `delivery-check` reports it as TAKEN-UNPROVEN. A hook that reads a m
 hand-out prints nothing; one the hub cannot look for is printed however late.
 While a message is still looked for and its line stays away, no turn's end is posted as its answer. Only yes, no or unknown leaves the look.
 Deleting a message, or removing the window or browser that sent it, stops it. With a database the hub saves which window and browser sent a
-waiting message, so removing that browser or changing the password stops it after a restart too; one with no saved sender (queued by an earlier
-version, or restored without a database) is handed out once and never again. `<state folder>-hand.log` (the hub) and
+waiting message, so removing that browser, or changing the password from another browser, stops it after a restart too; one
+with no saved sender (queued by an earlier version, or restored without a database) is handed out once and never again. `<state folder>-hand.log` (the hub) and
 `<state folder>-hand-hook.log` (the hooks) say which listener took each message and what became of it: ids, row keys and short prefixes only.
 A Push press, a push result, a reaction, a room copy and an unconfirmed message are logged and never sent again.
 

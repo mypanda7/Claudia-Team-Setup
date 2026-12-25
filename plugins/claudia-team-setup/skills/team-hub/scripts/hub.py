@@ -6118,8 +6118,8 @@ class ChatStore:
                         return True, None  # its last look comes first
                     m["state"] = "sent"
                     if tape is not None and self._tracks(m):
-                        # (Security C) the window that sent it, and its browser, stay on the record. Queued by an earlier version: its sender
-                        # cannot be told, so no removal could stop a second hand-out, and it is never given again
+                        # (Security C) the window that sent it, and its browser, stay on the record. No saved sender (queued by an earlier
+                        # version, or restored without a database): no removal could stop a second hand-out, so it is never given again
                         by = [was["pair"], was["device"]] if was else self.senders.get(m["id"])
                         off = tape if by else -1
                         self.flight[m["id"]] = {"row": row, "sid": cur["sid"], "at": self.wall(), "off": off, "n": (was["n"] if was else 0) + 1,
@@ -6639,8 +6639,8 @@ class ChatStore:
             return 200, {"pairings": self._pairings(me)}
 
     def _cut(self, gone, free, removed=lambda pair, device: False):  # lock held: these windows are revoked; free: their link slots come back at once (row 650)
-        # (row 840 P4, Security C) what they sent and was not yet seen is never given again, and what still waits from before a restart is
-        # never given. A restart forgets the windows, so the saved sender's browser is matched too (removed: whether this puts out a sender)
+        # (row 840 P4, Security C) what they sent and was not yet seen is never given again, and a message still waiting whose saved sender is
+        # put out is never given. A restart forgets the windows, so the saved sender's browser is matched too (removed: whether this puts out one)
         waiting = [m for conv in self.convs.values() for m in conv
                    if m["state"] == "queued" and m["id"] in self.senders and removed(*self.senders[m["id"]])]
         for m in waiting:
