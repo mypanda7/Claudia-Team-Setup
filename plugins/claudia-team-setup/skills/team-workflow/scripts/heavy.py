@@ -7,9 +7,10 @@
 
 A job is a numbered ticket file that its own process keeps locked. The lowest locked ticket has the turn (first come,
 first served), and the lock goes when the process ends, however it ends (PS90).
-Up to two jobs run at once, on Windows only (M0759): see choose(). heavy.py sets each job's TEMP and TMP, to the normal
-temp folder or to the folder named on the one line of ~/.claude/claudia-team-setup/heavy-spill-dir. Without that file
-and folder, and with unreadable counters, it is one job at a time.
+Up to 2 jobs run at once when there is room, otherwise one after another (owner, 2026-12-26, PS90): see choose(). Room is
+Windows only; without the spill file and folder below, or with unreadable counters, it is one job at a time (PS90, M0759).
+On Windows with LOCALAPPDATA set, each job's TEMP and TMP are set to the normal temp folder or to the folder named on the
+one line of ~/.claude/claudia-team-setup/heavy-spill-dir; elsewhere they are left as they are (PS90, M0759).
 shortcut: a hung job holds the queue until it is reported and stopped, and a heavy.py killed on its own leaves its
 command running while the next one starts; add a time limit or a process group if either happens (PS90).
 """
@@ -29,9 +30,9 @@ HELD = "CLAUDIA_HEAVY_TICKET"  # set for the job, so a heavy.py inside it does n
 POLL = 1.0
 CMD_UNSAFE = set('&|<>^%"\r\n')
 FAR = 1 << 30  # Windows locks bytes against readers too: lock one far past the text (PS90)
-SAMPLE = 30  # seconds of readings averaged before a second job (M0759)
-SETTLE = 60  # seconds the running job has had before they are taken (M0759)
-FLOOR = 20 << 30  # free bytes the normal temp folder's drive must have (M0759)
+SAMPLE = 30  # seconds of readings averaged before a second job (PS90, M0759)
+SETTLE = 60  # seconds the running job has had before they are taken (PS90, M0759)
+FLOOR = 20 << 30  # free bytes the normal temp folder's drive must have (PS90, M0759)
 
 if os.name == "nt":
     import msvcrt
@@ -101,13 +102,13 @@ def ahead(folder: Path, mine: Path) -> list:
 
 
 def normal_temp():
-    """The machine's own temp folder, whatever the caller set; None off Windows (M0759)."""
+    """The machine's own temp folder, whatever the caller set; None off Windows (PS90, M0759)."""
     local = os.environ.get("LOCALAPPDATA", "")
     return Path(local, "Temp") if local and Path(local, "Temp").is_dir() else None
 
 
 def spill_dir():
-    """The folder on the second drive, or None (M0759)."""
+    """The folder on the second drive, or None (PS90, M0759)."""
     try:
         folder = Path((queue_dir().parent / "heavy-spill-dir").read_text(encoding="utf-8-sig").strip())
         return folder if folder.is_absolute() and folder.is_dir() else None
@@ -116,12 +117,12 @@ def spill_dir():
 
 
 def average(text: str, columns: int):
-    """typeperf's CSV to one mean per counter, in the order asked; None with no complete row (M0759)."""
+    """typeperf's CSV to one mean per counter, in the order asked; None with no complete row (PS90, M0759)."""
     rows = []
     for row in csv.reader(text.splitlines()):
         try:
             values = [float(value) for value in row[1:]]
-        except ValueError:  # the header, or a blank value
+        except ValueError:  # the header, or a blank value (PS90, M0759)
             continue
         if len(values) == columns:
             rows.append(values)
@@ -129,7 +130,7 @@ def average(text: str, columns: int):
 
 
 def readings(first: str, second: str):
-    """[processor %, free MB, busy %, waiting for the first drive, the same for the second], or None (M0759)."""
+    """[processor %, free MB, busy %, waiting for the first drive, the same for the second], or None (PS90, M0759)."""
     counters = [r"\Processor(_Total)\% Processor Time", r"\Memory\Available MBytes"]
     for drive in (first, second):
         counters += [rf"\LogicalDisk({drive})\% Idle Time", rf"\LogicalDisk({drive})\Avg. Disk Queue Length"]
@@ -140,18 +141,18 @@ def readings(first: str, second: str):
         return None
     got = average(done.stdout, len(counters)) if done.returncode == 0 else None
     if got:
-        got[2], got[4] = 100 - got[2], 100 - got[4]  # busy is what is not idle: "% Disk Time" can pass 100
+        got[2], got[4] = 100 - got[2], 100 - got[4]  # busy is what is not idle: "% Disk Time" can pass 100 (PS90, M0759)
     return got
 
 
 def choose(before: list, temp, spill) -> str:
-    """"C" (the normal temp folder) or "D" (the spill folder) to start now, "" to wait (M0759)."""
+    """"C" (the normal temp folder) or "D" (the spill folder) to start now, "" to wait (PS90, M0759)."""
     low = temp is not None and shutil.disk_usage(temp).free < FLOOR
-    if not before:  # nothing running: always start
+    if not before:  # nothing running: always start (PS90, M0759)
         return "D" if low and spill else "C"
     if os.name != "nt" or len(before) != 1 or low or not temp or not spill:
         return ""
-    mark = re.search(r"\nstarted (\d+) ([CD])", before[0])  # none: still waiting, or an older heavy.py's ticket
+    mark = re.search(r"\nstarted (\d+) ([CD])", before[0])  # none: still waiting, or an older heavy.py's ticket (PS90, M0759)
     if not mark or time.time() - int(mark[1]) < SETTLE:
         return ""
     got = readings(temp.drive, spill.drive)
@@ -197,7 +198,7 @@ def run(command: list) -> int:
             temp, spill = normal_temp(), spill_dir()
             drive = "" if paused else choose(before, temp, spill)
             if drive:
-                # the readings take a while: a pause or a change ahead since then means look again
+                # the readings take a while: a pause or a change ahead since then means look again (PS90, M0759)
                 if before and ((folder / "paused").exists() or ahead(folder, mine) != before):
                     continue
                 break
@@ -208,7 +209,7 @@ def run(command: list) -> int:
                 said = state
             time.sleep(POLL)
         print("heavy: start", time.strftime("%H:%M:%S"), file=sys.stderr, flush=True)
-        with gate(folder):  # appended for the next in line
+        with gate(folder):  # appended for the next in line (PS90, M0759)
             handle.write(f"\nstarted {int(time.time())} {drive}".encode("utf-8"))
             handle.flush()
         env = {**os.environ, HELD: str(mine)}
@@ -238,7 +239,7 @@ say(name + ".")
 """
 
 
-# A heavy.py with faked readings and no wait or free-space floor, for the two-job selftest (M0759).
+# A heavy.py with faked readings and no wait or free-space floor, for the two-job selftest (PS90, M0759).
 FAKED = """import json, sys
 sys.path.insert(0, sys.argv.pop(1))
 import heavy
@@ -246,12 +247,12 @@ got = json.loads(sys.argv.pop(1))
 heavy.SETTLE, heavy.FLOOR, heavy.readings = 0, 0, lambda *drives: got
 heavy.main()
 """
-# processor %, free MB, then busy % and waiting for each drive: every limit just passed
+# processor %, free MB, then busy % and waiting for each drive: every limit just passed (PS90, M0759)
 FINE = [59, 6144, 59, 1.9, 49, 0.9]
 
 
 def rule_selftest() -> None:
-    """The start rule with faked readings (M0759)."""
+    """The start rule with faked readings (PS90, M0759)."""
     global readings, FLOOR
     real, floor = readings, FLOOR
     temp, spill = Path(tempfile.gettempdir()), Path(tempfile.gettempdir())
@@ -396,7 +397,7 @@ def selftest() -> None:
                 assert stuck.wait(30) == 0 and queued.wait(30) == 0
             assert not list(folder.glob("*.job")), "tickets left behind"
 
-            if os.name == "nt":  # two at once, each with its own TEMP (M0759)
+            if os.name == "nt":  # two at once, each with its own TEMP (PS90, M0759)
                 (home / "local" / "Temp").mkdir(parents=True)
                 (home / "spill").mkdir()
                 (folder.parent / "heavy-spill-dir").write_text(str(home / "spill") + "\n")

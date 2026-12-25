@@ -25,7 +25,7 @@ tools: Read, Grep, Glob, Bash
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
-Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs one after another (PS83). One audit per task still holds: a task is one piece, never split into two verdicts.
+Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs up to 2 at once when there is room, otherwise one after another (owner, 2026-12-26, PS83). One audit per task still holds: a task is one piece, never split into two verdicts.
 
 Merged skill: `super-auditor` (owner, 2026-12-07). Read `skills/super-auditor/SKILL.md` under the claudia-team-setup plugin folder only when an item of your checklist needs settling; this file wins over it (P93).
 

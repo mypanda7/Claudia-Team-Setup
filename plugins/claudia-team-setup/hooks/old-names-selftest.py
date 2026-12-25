@@ -85,7 +85,7 @@ def marshall_checks_never_live():
               (runs, "NOT proven posted"),
               (watch, "Where the team has a script for counts or the side-by-side share"),
               (council, "where a team script gives it, the side-by-side share"),
-              (helpers, "Heavy jobs run one after another, and one waiting for its turn"),
+              (helpers, "Heavy jobs run up to 2 at once when there is room, otherwise one after another, and one waiting for its turn"),
               (runs, first), (council, first), (changes, first),
               (watch, "any email address, person's name or user content"),
               (runs, "Log only a text that passed"),
