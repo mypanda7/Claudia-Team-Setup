@@ -2322,6 +2322,14 @@ def fresh_agents(hub):
     return getattr(hub.fetch, "current", hub.fetch)()
 
 
+def busy_rows(hub):
+    """(card 846) Rows whose session is mid-turn (busy, or waiting on a dialog) by the fresh agent list; an unreadable list is none."""
+    agents = fresh_agents(hub)
+    if agents is None:
+        return set()
+    return {r["key"] for r in team_rows(load_registry(hub.project), agents, hub.project) if r["status"] in ("busy", "waiting")}
+
+
 def group_busy(hub):
     """True while the Community Manager's registry row is busy by the fresh agent list (never the list kept after a failure); an
     unreadable list or a missing row is False, as working_marks."""
@@ -6027,7 +6035,7 @@ class ChatStore:
             return any(m["from"] == "me" and m["state"] == "queued" and (marks or not m.get("unconfirmed"))
                        and (results or not m.get("result")) and not self._in(m, "held") for m in self.convs.get(row, []))
 
-    def _wake(self, row, off=()):  # lock held: the rows this listener may be told of now (P226, P272). off: the rows known to be off (Security A1)
+    def _wake(self, row, off=(), busy=()):  # lock held: the rows this listener may be told of now (P226, P272). off: the rows known to be off (Security A1); busy: those mid-turn (card 846)
         if row in self.awaiting or any(r == row and not m.get("unconfirmed") and not self._in(m, "held") for r, m in self._waiting()):
             return []
         now = self.clock()
@@ -6050,12 +6058,17 @@ class ChatStore:
                         for w in self.waiters)
             return mine[1] < TELL_MAX and now - last >= RETELL and now - mine[0] >= RETELL * (2 if other else 1)
 
-        return wake_rows(r for r, n in self.notices.items() if r != row
+        held_back = self._held_back(now, busy)
+        return wake_rows(r for r, n in self.notices.items() if r != row and r not in held_back
                          and (r in quick or (first or now - self.notice_at.get(r, now) >= RETELL) and due(r, n)))
 
-    def wake_due(self, row, off=()):
+    def _held_back(self, now, busy):  # lock held. (card 846) Rows no listener is told of now: mid-turn, and already told of a message or press still held
+        held = {m["id"] for _, m in self._held(now)}
+        return {k[1] for k in self.told if k[2] in held}.intersection(busy)
+
+    def wake_due(self, row, off=(), busy=()):
         with self.lock:
-            return bool(self._wake(row, off))
+            return bool(self._wake(row, off, busy))
 
     def start_mark(self, row, at):
         """(row 840, Security S1 A) `at`: the start of `row` came from a confirmed window; None: it did not. Its own `meta` row,
@@ -6082,7 +6095,7 @@ class ChatStore:
         return self._before(m, sid) and (sid not in self.lifted or bool(m.get("unconfirmed") or "via" in m or m.get("react")))
 
     def claim(self, row, waiter, idle, wake=False, marks=False, group=False, results=False, off=(), rest=False, owed=None, tape=None,
-              looked=()):
+              looked=(), busy=()):
         """(still the listener, the owner's oldest queued message or None). (row 840 P4) tape: the size of the session's transcript now, -1
         when it cannot be known; with it a typed message is tracked until it is seen there, and None tracks nothing. looked: the messages the
         last look has just proven absent, the only ones given a second time. While one of the row is on its way the row gets nothing more.
@@ -6189,7 +6202,7 @@ class ChatStore:
                     self.group_told = (task["id"], now, (n if run == task["id"] else 0) + 1)
                     del self.waiters[row]
                     return True, {"group": True}
-            rows = self._wake(row, off) if wake else []
+            rows = self._wake(row, off, busy) if wake else []
             if rows:  # in no conversation, never saved, owes no answer
                 del self.waiters[row]
                 # (P272) a tell counts for every message and press its row holds, so an older one starts no fresh count when a newer press expires
@@ -6332,11 +6345,12 @@ class ChatStore:
             self._keep(room or row, conv[-1])
             return card or True
 
-    def _waking(self, row, mid, now):
+    def _waking(self, row, mid, now, busy=()):
         # lock held. (P272) True while a session was told of this message or press of the row within RETELL, or a listening one has
-        # had fewer than TELL_MAX tells of it
+        # had fewer than TELL_MAX tells of it; a row held back has none to wait for (card 846)
         return (any(k[1:] == (row, mid) and now - t[0] < RETELL for k, t in self.told.items())
-                or any(r != row and self._row_waits(r, now) and self.told.get((r, row, mid), (0, 0))[1] < TELL_MAX for r in self.waiters))
+                or row not in self._held_back(now, busy) and any(
+                    r != row and self._row_waits(r, now) and self.told.get((r, row, mid), (0, 0))[1] < TELL_MAX for r in self.waiters))
 
     def _held_view(self):
         # lock held. Per row, for the page, its newest typed message still held: {"id", "state"} and "restored" until Try again; an
@@ -6378,7 +6392,7 @@ class ChatStore:
                     self.told[k] = (t[0], 0)
             return 200, {}
 
-    def _push_state(self):  # lock held. None, "waiting", "waking", "asked" or "expired" (never handed out)
+    def _push_state(self, busy=()):  # lock held. None, "waiting", "waking", "asked" or "expired" (never handed out)
         m = self.pushed
         if not m:
             return None
@@ -6388,7 +6402,7 @@ class ChatStore:
             if self._listening():
                 return "asked"
             n = self.notices.get("devops")
-            return "waking" if n and self._waking("devops", n["id"], self.clock()) else "waiting"
+            return "waking" if n and self._waking("devops", n["id"], self.clock(), busy) else "waiting"
         if self.pushed_taken is not None and self.clock() - self.pushed_taken <= OWED_HOLD:
             return "asked"
         self.pushed = None  # DevOps did get it: nothing left to show
@@ -6645,14 +6659,14 @@ class ChatStore:
         at = next((n for n, m in enumerate(conv) if m["id"] == self.seen.get(row)), -1)
         return min(100, sum(m["from"] == "them" and not m.get("dropped") for m in conv[at + 1:]))
 
-    def view(self, me):
+    def view(self, me, busy=()):
         with self.lock:
             self._expire()
             unread = {row: self._unread(row, conv) for row, conv in self.convs.items()}
             convs = {k: [dict(m, other=True) if m.get("unconfirmed") or m.get("pair") not in (None, me) else m for m in v if "via" not in m and not m.get("result")]
                      for k, v in self.convs.items()}
             doc = {"convs": convs, "pairings": self._pairings(me), "held": self._held_view(),
-                   "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state(),
+                   "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state(busy),
                             "confirm": not self._confirmed(me)},
                    "unread": {k: n for k, n in unread.items() if n}}
             # (row 650) told to a window a link opened alone: the page offers Set or Change there, and opens Set while none is set
@@ -8719,7 +8733,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/team":
             return self.js(200, hub.team())
         if path == "/api/chat":
-            code, doc = hub.chat.view(me)
+            code, doc = hub.chat.view(me, busy_rows(hub) if hub.chat.pushed else ())  # the agents list only for a press
             if code == 200 and "push" in doc:
                 doc["push"] = push_view(hub, me, doc["push"])
             return self.js(code, doc)
@@ -8979,10 +8993,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             group = self.headers.get("X-Hub-Group") == "1"  # an older hook sends none and is handed no group notice
             # the agents list is asked only when something waits
             off = hub.off_rows(hub.chat.quick_rows(row)) if wake else ()
+            busy = busy_rows(hub) if wake and hub.chat.wake_due(row, off) else ()
             queued = hub.chat.queued(row, marks, results)
             if queued:
                 hub.receipts(row)  # (row 840 P4) one on its way holds the row's next message back
-            idle = (queued or wake and hub.chat.wake_due(row, off) or group and hub.chat.group_pending(row)) and hub.idle(sid)
+            idle = (queued or wake and hub.chat.wake_due(row, off, busy) or group and hub.chat.group_pending(row)) and hub.idle(sid)
             rest, owed = False, None
             if queued and not idle:  # (PS70) no chat lock is held while it reads; at_rest last, right before the hand-out
                 owed = hub.chat.awaited(row, sid)
@@ -8990,7 +9005,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             since = hub.chat.waiters.get(row, {}).get("since")  # read first: a hand-out drops the waiter
             # (row 840 P4) only where a message can go out: the last look at one to be sent again, then where the transcript ends now
             looked, tape = (hub.last_look(row, sid), hub.tape_size(sid)) if idle or rest else ((), None)
-            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group, results, off, rest, owed, tape, looked)
+            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group, results, off, rest, owed, tape, looked, busy)
             if not mine:
                 return 409, {"error": "superseded"}
             if m and m.get("group"):  # beside "message", never in it: the hook shows the fixed GROUP_NOTE
@@ -15895,6 +15910,25 @@ def push_selftest(hub, pairing, signed, req, tmp):
         assert not cs.notices
         assert cs.reply("devops", "s", "pushed") and state()["state"] is None
 
+        # (card 846) a busy DevOps already told of is told nothing more, so "waking" ends once the first wake is out
+        cs.waiters.clear()
+        now[0] += NOTICE_COOLDOWN + 1
+        fetch, hub.fetch = hub.fetch, lambda: [{"kind": "interactive", "name": "DevOps", "cwd": pj, "sessionId": "s-do",
+                                                "status": "busy"}]
+        try:
+            assert push(["2"])[0] == 200 and cs.listen("project-manager", "s-pm", "e" * 32, set())
+            assert state()["state"] == "waking", "a busy DevOps not yet told of has its first wake still to come"
+            assert cs.claim("project-manager", "e" * 32, True, True, busy={"devops"})[1] == {"wake": ["devops"]}
+            assert state()["state"] == "waking", "waiting while a session is doing the wake"
+            now[0] += RETELL + 1
+            assert cs.listen("project-manager", "s-pm", "e" * 32, set())
+            got = state()["state"]
+            assert got == "waiting", "the button still says %s with every retell held back" % got
+        finally:
+            hub.fetch = fetch
+        now[0] += UNDELIVERED + 1
+        assert state()["state"] == "expired"
+
         # never handed out: expired, its notice goes at the next _notices_gc (P272), and the next press is taken
         cs.waiters.clear()
         now[0] += NOTICE_COOLDOWN + 1
@@ -22447,9 +22481,9 @@ def notice_selftest(hub, port, req, proj, tmp):
     cs = start()
     now[0] += 3700
 
-    def take(row=pm, idle=True, wake=True):
+    def take(row=pm, idle=True, wake=True, **more):
         assert cs.listen(row, "s", waiter, set()), row
-        got = cs.claim(row, waiter, idle, wake)[1]
+        got = cs.claim(row, waiter, idle, wake, **more)[1]
         cs.drop(row, waiter)
         return got
 
@@ -22634,6 +22668,26 @@ def notice_selftest(hub, port, req, proj, tmp):
         assert take("tech-lead") == {"wake": ["devops"]}, "a press with a later typed message was lost to the hourly cap"
     finally:
         globals()["NOTICE_HOURLY"] = real_cap
+    # (card 846) a row mid-turn holds the WAKE it was sent unread: told of once, it is not told again while busy
+    put(empty)
+    cs = start()
+    now[0] += 3700
+    doing = {"developer"}
+    cs.send("developer", "first", rows)
+    assert take("tech-lead", busy=doing) == {"wake": ["developer"]}, "a busy row's first wake was lost"
+    now[0] += RETELL + 1
+    assert take("designer", busy=doing) is None, "a second wake while the busy row has the first unread"
+    now[0] += NOTICE_COOLDOWN + 1
+    cs.send("developer", "second", rows)
+    assert take("tech-lead", busy=doing) is None, "a newer message repeated the unread wake"
+    assert take("designer") == {"wake": ["developer"]}, "no wake once the row is free and still holds its message"
+    with cs.lock:  # the first wake is read: the row took its messages
+        for x in cs.convs["developer"]:
+            x["state"] = "sent"
+        cs._save()
+    now[0] += NOTICE_COOLDOWN + 1
+    cs.send("developer", "after it was read", rows)
+    assert take("tech-lead", busy=doing) == {"wake": ["developer"]}, "a new wake did not go out after the first was read"
     put(empty)
     text = wake_text(["developer"])
     assert "Team Hub message" not in text and "(id " not in text and "zebra" not in text, text
@@ -22667,6 +22721,19 @@ def notice_selftest(hub, port, req, proj, tmp):
         assert "zebra" not in json.dumps(d), "message text in a wake"
         c, d, _ = poll("1")
         assert c == 200 and "wake" not in d, ("told twice over the route", d)
+        # (card 846) the route reads the row's status from the agents list
+        clock, doing = [5000.0], ["busy"]
+        title = load_registry(proj)["developer"]["title"]
+        hub.fetch = lambda: [{"kind": "interactive", "name": name, "cwd": proj, "sessionId": sid, "status": status}
+                             for name, sid, status in (("any", "s-pm", "idle"), (title, "s-dev", doing[0]))]
+        hub.chat = ChatStore(lambda: clock[0])
+        hub.chat.send("developer", "secret zebra words", {"developer"})
+        assert poll("1")[1].get("wake") == ["developer"], "a busy row's first wake was lost over the route"
+        clock[0] += RETELL + 1
+        d = poll("1")[1]
+        assert "wake" not in d, ("a second wake over the route for a busy session", d)
+        doing[0] = "idle"
+        assert poll("1")[1].get("wake") == ["developer"], "no wake over the route once the row is free"
     finally:
         hub.chat, hub.fetch, hub.hold, hub.tick = was
 
