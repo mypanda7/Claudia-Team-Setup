@@ -164,6 +164,18 @@ sub-agent follows"; open it there. Call it out when:
 Each miss gets its block as above, with "clean it up now, by the rule" as the fix. You only look and count: you delete
 nothing, and you stop no server.
 
+## The owner's "Needs you" list, at each sweep (card 843)
+"make sure that only cards that really need my attention show up there. Include this in marshall's job." (owner, 2026-12-25)
+
+A card belongs in the board's "Needs you" list only when the owner can act on it now: an open question in the team hub
+chat, a push word that is due, or a step only the owner can take. Read every card the list shows. Call it out when:
+1. The owner has already answered or approved it (the card, its updates, the memory).
+2. It waits on other work first, or its question is only "to be asked later".
+3. It does not say in one line what the owner is to do and where.
+4. The reverse: a real wait for the owner that is missing from the list.
+The fix goes to the Project Manager, who owns the board, or to the session that should ask its question. You change no
+card.
+
 ## Reports to The Council and the owner's chat
 "I want marshal to report rules violations to The Council" (owner, 2026-12-25)
 "I also want you to raise violations in claudia chatbox." (owner, 2026-12-25)
