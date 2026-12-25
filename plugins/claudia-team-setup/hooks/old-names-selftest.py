@@ -30,7 +30,15 @@ def write(path, text):
         handle.write(text)
 
 
+def one_violations_log():
+    """The rules name one log of missed rules; a second name would start a second log (PS78)."""
+    wrong = "rule-" + "violations.md"
+    named = [f.name for f in pathlib.Path(HOOKS).parent.rglob("*.md") if wrong in f.read_text(encoding="utf-8")]
+    assert not named, ("a rule file names a second violations log", named)
+
+
 def main():
+    one_violations_log()
     for key in list(os.environ):
         if key.upper().startswith((NEW_ENV, OLD_ENV, "CLAUDE")):
             del os.environ[key]

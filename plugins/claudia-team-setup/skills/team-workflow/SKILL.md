@@ -685,12 +685,15 @@ When it runs (PS65):
 - It is no second audit and no gate: the auditor's verdict stays the only one, and no task, commit or push waits for
   Marshall.
 
+The Council monitors too: it looks for why the same miss keeps coming back (`sessions/council-session.md`, "You monitor too",
+PS78).
+
 On MISSED (PS65). "I want marshal to report rules violations to The Council" and "I also want you to raise violations in
 claudia chatbox." (owner, 2026-12-25) One session raises a miss: the one that found it, because it ran Marshall. The
 Council never posts it. In this order, in the same turn, also when the miss is its own:
-1. Look in `.handoff/council/rule-violations.md` for the same rule, the same session and the same task or commit. Already
+1. Look in `.handoff/council/violations.md` for the same rule, the same session and the same task or commit. Already
    there: stop, it was raised.
-2. Add it there: date, rule with file and line, who missed it, what happened, the fix, who raised it.
+2. Add it there, at the end: date, rule with file and line, who missed it, what happened, the fix, who raised it.
 3. Raise it once in its own Claudia chat, one notice per miss, with `hub.py violation` (`team-hub` skill), the text on
    stdin, at most 600 characters, in plain words: who, which rule, what happened, the fix. It is a notice, never a question. Exit 4 with a
    secret shape: take that out and post it again. Exit 1 (Team Hub not running): say it in the closing message instead and

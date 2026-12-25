@@ -101,7 +101,10 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
     - Never touch version control data, committed records, secrets or settings.
 5f. Marshall, every sweep (PS65): run the `marshall` agent once for what no single task shows (waiting pieces, cards without
     an owner, lost handovers), check one of its call-outs against the log, and handle its verdict as `team-workflow`,
-    "Marshall", says.
+    "Marshall", says. Then look in `.handoff/council/violations.md` for the last `ROUND` line: when a round is due
+    (`sessions/council-session.md`, "You monitor too"), send The Council one message, first line
+    `[claudia-team-setup:council]`, second line `MONITOR: round due` (PS78). Not again while one is out. No Council in the
+    registry: skip it.
 6. An idle session with a workable row gets it, never a held one. It takes the order from its own list `.handoff/priorities.md` (PS32; PS33; see "One order of all tasks"); a row not on the list is added at the next refresh, and a row the list lacks is never held for that. Name the rows one session can do in one batch (same files, same check) and say why; the
    session decides (P217).
 7. A row whose stage did not move: message its session once with the line that names what is pending (see "Messages").
