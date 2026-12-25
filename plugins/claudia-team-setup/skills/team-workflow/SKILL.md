@@ -428,7 +428,7 @@ These add to the numbered steps above.
   folder `.handoff/<date>-<time>-.../`, except `answers.md` and `record-*.md` (P197); the settings files are the untracked `.env`, `.env.*`,
   `settings.local.json` and `.private/` files. Read from them, at 6 or more characters: `name=value` and
   `name: value` lines, quoted strings, a URL's password, and a bare value (the file's only line, or a line with a
-  digit and no space); anything else in them is not recognised. The check cannot tell
+  digit and no space); anything else in them is not recognised. A database address, user or name is not read (owner, 2026-12-26, M0760): only an upper-case DB_ or DATABASE_ HOST, USER, USERNAME or NAME setting, with or without a prefix (APP_DB_HOST), alone on its line (a trailing comma or a spaced # comment is fine), with "=" or ": " and a plain value (no space, quote, backtick or @ ; , = #); every other line is read as before (M0760). The check cannot tell
   made-up from real: there, a typed value with no key format that is not one of the values read passes (P124).
   A builder that a guard stops reports it, and never rewrites the line to get past (owner, 2026-12-09).
   Every builder (a Developer session, an `executor`) commits only through the guarded commit command, never

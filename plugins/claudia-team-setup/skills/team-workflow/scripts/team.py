@@ -1979,10 +1979,17 @@ TYPE_ONLY = re.compile(r"(?i:password|passwd|secret|token|api[_-]?key)\s*:\s*(?=
 MANIFEST_HASH = re.compile(r'\+?\s*"(?:(?:source|clean)": "[0-9a-f]{64}|sourceCommit": "[0-9a-f]{40})",?\s*')
 
 
+# Card 620: a database host, user or name alone on its line is no secret; a line with "@", ";" or a second field is read.
+DB_PLACE = re.compile(
+    r"""(?m)^[ \t]*(?:export[ \t]+|-[ \t]+)?["']?(?:\w*_)?(?:DB|DATABASE)_(?:HOST|USERNAME|USER|NAME)["']?"""
+    r"""[ \t]*(?:=|:(?=[ \t]))[ \t]*(["']?)[^\s"'`@;,=#]+\1[ \t]*,?(?=(?:[ \t]+#.*)?[ \t\r]*$)""")
+
+
 def setting_values(text: str) -> set:
     """The values of 6 or more characters in one settings file: NAME=value and NAME: value lines, quoted strings
     that are not keys, the password inside a URL, and a bare value: the file's only line, or a line with no space
-    and a digit in it."""
+    and a digit in it. A database host, user or name (DB_PLACE) is not read."""
+    text = DB_PLACE.sub("", text)
     lines = [x.strip() for x in text.splitlines() if x.strip()]
     out = [x for x in lines if len(lines) == 1 or (" " not in x and any(c.isdigit() for c in x))]
     for v in re.findall(r"""(?m)^[ \t]*(?:export[ \t]+|-[ \t]+)?["']?[A-Za-z_][\w.\-]*["']?[ \t]*(?:=|:(?=[ \t]))[ \t]*(.*)$""",
@@ -4581,6 +4588,21 @@ def git_selftest() -> None:
             assert shaped_secret(f"{kw}: '{key}',", "a.test.ts", c), "P124: a key format stops"
         assert [n for n, _ in added_by_file("diff --git a/x b/x\n+++ b/x\n@@ -0 +1 @@\n+++ b/a.test.ts\n+v\n")] == ["x", "x"], \
             "P124: an added line cannot name a file"
+
+        # card 620: a database host, user or name line is not read; passwords, two fields and URLs still are
+        word, url = kw.upper(), "zq-db-url-6"
+        host, user, name, pre = "zq-db-host-1", "zq-db-user-2", "zq-db-name-3", "zq-db-pre-4"
+        both, one, two = "zq-db-both-5", "zq-db-two-7", "zq-db-two-8"
+        (c / ".env.db").write_bytes(
+            (f"DB_HOST={host}\r\nexport DB_USER='{user}'  # local\r\nDB_NAME: \"{name}\",\r\n"
+             f"APP_DATABASE_USERNAME={pre}\r\nDB_USER={both}\r\nDB_{word}={both}\r\n"
+             f"DB_USER='{one}', DB_{word}='{two}'\r\nDB_HOST=db://u:{url}@h\r\n").encode())
+        settings_values.cache_clear()
+        for value in (host, user, name, pre):
+            for line in (f"{kw}: '{value}',", f"{kw} = {value}"):
+                assert not shaped_secret(line, "a.test.ts", c), ("620: a database setting passes", line)
+        for value in (both, one, two, url):
+            assert shaped_secret(f"{kw}: '{value}',", "a.test.ts", c), ("620: still stops", value)
 
         words = Path(tmp) / "w.txt"
         words.write_text("secretbrand\n", encoding="utf-8")
