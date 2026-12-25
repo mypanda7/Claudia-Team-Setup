@@ -92,6 +92,9 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
 5d. Storage check, every sweep (owner words: "I am running out of storage for this project, check if there are not needed files for this project that can be deleted." then "I want project manager to include this in it's activities." (owner, 2026-12-22, PS20))
     - Measure the size of the project's folders, largest first, and find files that are not needed and can be made again:
       package or tool caches, leftover temporary folders, build output, logs.
+    - Count what is left too: work copies (how many are clean, how many have unsaved changes), temporary folders with
+      their sizes, leftover test databases. Name each one's maker, who removes it (`team-workflow` skill, "Rules every
+      agent and sub-agent follows"). What has no maker left is listed and asked about, as below (PS80).
     - List them with their sizes in one message. Never delete by itself: ask the owner through Claudia, one question, before
       any deletion. A Claudia answer approves it, except where the app marks the delivery as not from the user (P276), as in 5b.
     - Never touch version control data, committed records, secrets or settings.

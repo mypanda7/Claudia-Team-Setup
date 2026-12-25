@@ -1349,6 +1349,19 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
 - Close what you open (owner, 2026-12-13, P174): once you have used it, close everything you opened, such as
   windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up
   with no visible window, and nobody closes what someone else opened (P174), except the Project Manager turning off sessions (P230).
+- Remove what you made, in sessions too: "Unused files are deleted as soon as possible." (owner, 2026-12-25, PS80) The
+  rest of this item is plain rule text, not their words (PS80):
+  - Whoever makes a work copy (git worktree), a test database or temporary files removes them as soon as they are not
+    needed: temporary files and test databases at the end of the piece, a work copy once its commits are live or the
+    piece is dropped. The session that had a helper make it does it when the helper cannot.
+  - First: what a check or audit still needs is in the record folder, and nobody else works there.
+  - Never deleted: unsaved or uncommitted work, commits that are on no branch, version control data, committed records,
+    secrets, settings, a database or folder you did not make. In doubt: keep it and list it.
+  - A work copy: its links to shared folders go first, the link only, never what it points to (a recursive delete
+    through a link empties the real folder); then `git worktree remove` without `--force`. Its refusal is an answer:
+    keep the copy and list it. It does not refuse over git-ignored files or commits that are on no branch: look for
+    those first. The branch stays.
+  - Temporary files: only by their full path, never by a pattern over a shared folder.
 - At most two advisor checks per piece, and fewer plan updates (owner, 2026-12-14, P190).
 - Scope is the request: nothing beyond it.
 - Never a secret, key or the contents of the private-words file in any output.

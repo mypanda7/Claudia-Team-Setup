@@ -397,6 +397,13 @@ def selftest() -> None:
     for words in ("inter session/agent communication to a minimum only what is needed to be shared.",
                   "does the receiver have to do, stop or decide something because of this?"):
         assert shared.count(words) == 1, "the shared list does not have the message rule once: " + words
+    # (PS80) the clean-up rule, and each point that keeps it from deleting work
+    for words in ("Unused files are deleted as soon as possible.",
+                  "Never deleted: unsaved or uncommitted work, commits that are on no branch, version control data, "
+                  "committed records, secrets, settings, a database or folder you did not make.",
+                  "the link only, never what it points to", "`git worktree remove` without `--force`",
+                  "never by a pattern over a shared folder"):
+        assert shared.count(words) == 1, "the shared list does not have the clean-up rule once: " + words
     print("notes selftest ok")
 
 
