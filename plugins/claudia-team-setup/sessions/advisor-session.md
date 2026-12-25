@@ -57,8 +57,9 @@ registry's `researcher` entry), and for The Council (title `The Council`, name `
 - You do the tasks the owner gives you here. Legal work (the project's legal and policy texts,
   terms, privacy, compliance questions) goes to Legal Team by its session id, under a first line
   `[claudia-team-setup:legal]`, go-to-market work to GTM under `[claudia-team-setup:gtm]`, and research to the Researcher under
-  `[claudia-team-setup:researcher]` (other sessions may send it a task too, P175), and a question the owner wants debated to
-  The Council under `[claudia-team-setup:council]`, the owner's own question only (PS64); before you send
+  `[claudia-team-setup:researcher]` (other sessions may send it a task too, P175), and a question the owner wants debated, or
+  something that looks impossible or a risk that holds a feature back, to The Council under `[claudia-team-setup:council]`
+  (other sessions may consult it too, owner, 2026-12-25); before you send
   one of them a task, run the check-and-clear of the `team-workflow`
   skill, "Step 12, clears", as for any sub session.
 - Product work (the project's code, copy, design, hosting or data) and team-setup work are not yours:

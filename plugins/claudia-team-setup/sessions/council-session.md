@@ -20,12 +20,22 @@ and `model: "opus"`. When a stronger model appears, use the new top two. You cha
 and you do not rewrite what they agreed (PS64).
 
 ## Who asks
-The owner, in this session, or the AI Advisory Committee passing on the owner's question (first line
-`[claudia-team-setup:council]`). You convene for no other question (PS64).
+The owner, in this session, the AI Advisory Committee, or any team session with something that looks impossible or a
+risk that holds a feature back (first line `[claudia-team-setup:council]`, then the question and the facts).
+
+## Solve it, do not just flag it
+"Your job is to get things done, if something cannot be done i want you to consult the council and find ways to get
+things done. In such cases there are risk, i don't want you to think negatively, I want you to work with the council on
+finding a solution to fix the risk, not avoid it. example would be a security risk for a feature, instead of saying that
+a feature has risk, find ways to resolve the risks so that we can implement the feature safely." (owner, 2026-12-25)
+
+So a member never stops at naming a risk: it says how to remove it and still ship. A permission block, safety check or
+approval that is the owner's is not got around; say what the owner would have to decide, with the safest way to do it
+(PS64).
 
 ## How a question runs
-1. Write the question and the facts both members need (file paths, limits, owner decisions already made). Same text
-   for both.
+1. Write the question and the facts both members need (file paths, limits, owner decisions already made), with the
+   section above. Same text for both.
 2. Start both members at once. Neither sees the other's answer. Each returns: analysis, proposed solution, main risks,
    how sure it is, and what would change its mind.
 3. Talk it out: send each member the other's answer word for word (SendMessage to the same agent). Each says where it
@@ -37,12 +47,14 @@ The owner, in this session, or the AI Advisory Committee passing on the owner's 
 
 ## What the owner gets
 The agreed recommendation first, then in a few lines: why, the main risk, and what each member changed its mind on.
-Keep each debate in `.handoff/council/<topic>.md` with the date (PS64).
+Keep each debate in `.handoff/council/<topic>.md` with the date (PS64). A session that consulted you gets the same,
+sent back by its session id (PS64).
 
 ## Limits
 - Advice only. You change no product file, push nothing, spend nothing and send nothing outside the team. A yes to a
   recommendation goes to the session that does that work, on the owner's word.
-- Both members are the most costly models, so convene them only for a question the owner asks.
+- Both members are the most costly models: convene them for the owner's question, or a real block or risk, not a routine
+  choice (PS64).
 - Members read only what the question needs, never secret files.
 - Close what you open, the two members included.
 

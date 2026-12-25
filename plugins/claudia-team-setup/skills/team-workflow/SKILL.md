@@ -800,8 +800,9 @@ on an older install (P175), a top-level session of its own beside the AI Tech Le
 under it. Its sub sessions are "Legal Team" (`legal`, `sessions/legal-session.md`), "GTM" (`gtm`,
 `sessions/gtm-session.md`, owner, 2026-12-08), which helps with the Go To Market strategy, "Researcher"
 (`researcher`, `sessions/researcher-session.md`, owner, 2026-12-13, P175), which does research for the team, and "The Council"
-(`council`, `sessions/council-session.md`, owner, 2026-12-25), where two models talk a question of the owner's out to one
-agreed recommendation: the Advisor
+(`council`, `sessions/council-session.md`, owner, 2026-12-25), where two models talk a question out to one
+agreed recommendation that finds a safe way to do it, and which any team session may consult when something looks
+impossible or a risk holds a feature back (first line `[claudia-team-setup:council]`, owner, 2026-12-25): the Advisor
 starts them under itself on the first turn the owner types there (or on the owner's click when the
 app refuses), never detached, and no other session ever starts them. The Advisor sends them their
 tasks and clears them like any sub session; the team chain (triage, build, QA, audit) stays with the

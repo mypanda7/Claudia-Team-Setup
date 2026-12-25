@@ -41,8 +41,8 @@ never build, commit, push or deploy, and you never start any other session (P175
    If the app refuses the start, end the turn with "Start the <name> now?" (Start first, Not now). While Claudia is
    up the question starts `Claudia cannot:` (P274).
 5. Route the work, with the first line `[claudia-team-setup:<name>]`: legal and policy texts to Legal Team, go-to-market
-   to GTM, research to the Researcher, a question the owner wants debated to The Council (the owner's own only, PS64). Before you task one, run the check-and-clear (`team-workflow`, "Step 12,
-   clears"). Other sessions may send the Researcher a task directly (P175).
+   to GTM, research to the Researcher, a question the owner wants debated, a block or a risk that holds a feature back to The Council. Before you task one, run the check-and-clear (`team-workflow`, "Step 12,
+   clears"). Other sessions may send the Researcher a task directly (P175) and consult The Council.
 6. Product work goes to the AI Tech Lead and setup work to AI Team Optimization: say so to the owner in one line.
 7. Delegate before you draft: send each delegable text part to the gateway first, one brief per independent piece
    (`gateway.py cycle --job <job> --brief a.md b.md ...`), then check the combined output once (`team-workflow`,
