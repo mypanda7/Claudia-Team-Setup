@@ -122,6 +122,14 @@ is bound as for `ask` and `note`: a session that sets CLAUDE_CODE_HOST_SESSION_I
 
 `hub.py delivery-check` (row 724) only reads: it prints one line per row holding an owner message, held or taken (answered or not), `<row-key> <HELD|TAKEN-ANSWERED|TAKEN-NO-REPLY|EXPIRED|UNDELIVERED> age=<n>m id=<message id>` (EXPIRED and UNDELIVERED are in the report, but today's hub does not save them, so they do not appear in practice; row 724), never the message text, and leaving out messages marked unconfirmed (row 724) and, as no reply, the line `hub.py withdraw --answered <question id>` posts when a question was answered in Claude (PS62); then `WAKE <row-key>` for each row holding a HELD message older than 3 minutes, and `ASK <row-key>` for a taken message with no reply after 15 minutes (never for a reaction or a wake notice). It exits 0 when nothing is due, 1 when something is due, and 3 with `db unreadable: <ExceptionType>` (it reads the legacy files when there is no database yet). After that line (exit 3) the lines below it, if any, come from the old files and can still hold WAKE or ASK, so a caller reads the lines and not only the exit code (row 724); exit 3 also comes when there is no state folder or no store at all (row 724). No WAKE does not prove nothing is held: a room message still held for a member, and a held Push press, give no WAKE (row 724). It sends and writes nothing, so a caller decides.
 
+`/api/chat` tells the page, under `held`, for each row that holds a typed message the message's id and one state word: `waking` (a session listens that can still be
+told, or one was told in the last 90 seconds), `waiting` (none) or `undelivered` (still held 10 minutes after it was sent or last tried again), with `restored` on one
+kept over a hub restart; it never says which session was told (Security A2). A row that holds only an unconfirmed message has `unconfirmed` and no state,
+because that message wakes nobody (Security A4). A signed `POST /api/chat/retry` with `{"id": "<message id>"}`, from a confirmed window only, gives
+that same held message a fresh set of tells; it makes no copy and starts no session (Security A3). It is taken once per row in 5 minutes and 6 times an
+hour over all rows, counted apart from the Start button in `<state-dir>/<first 16 hex>-retries.json`, which a hub restart keeps; a file that
+cannot be read or written refuses it (Security C1, C2). When a session is told, and how often: `team-workflow`, "Waking a session".
+
 ## Following the project
 
 No update goes from Claudia to the project's product: Claudia follows the product, and a change in the product is

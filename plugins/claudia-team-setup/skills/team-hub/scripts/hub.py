@@ -260,7 +260,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
-         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices")
+         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices", "/api/chat/retry")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -354,7 +354,8 @@ UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F
 # other routes are signed when X-Hub-Pair is sent
 SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
-          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set", "/api/notices")
+          "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set", "/api/notices",
+          "/api/chat/retry")
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
 # answers and questions still fit beside them
 QUEUE_MAX = 100
@@ -366,6 +367,10 @@ NOTICE_COOLDOWN, NOTICE_HOURLY = 3, 100
 # while a notice stays with one message or press, at most TELL_MAX tells of it to each listening row, counted in memory only (P272);
 # a notice follows its row's newest confirmed message or press, so a later confirmed one starts a fresh count (P272)
 RETELL, TELL_MAX = 90, 3
+# a message typed to a row the session list says is off: told this many seconds after its own time, and again this many seconds
+# after the row's last tell (Security T1, A1); TELL_MAX stays
+QUICK_TELL, QUICK_RETELL = 10, 30
+RETRY_GAP, RETRY_PER_HOUR = 300, 6  # Try again: one a row in RETRY_GAP seconds, and an hour over all rows (Security C1)
 # fixed rooms: id -> (shown name, member registry keys; None is every key). A key missing from the registry is skipped.
 ROOMS = {"entire": ("Entire Team", None),
          "tech": ("Tech Team", ("tech-lead", "business-analyst", "designer", "developer", "fullstack", "android", "apple",
@@ -3761,6 +3766,28 @@ def count_open(path):
     return True
 
 
+def count_retry(path, row):
+    """(Security C1, C2) True, and noted in the file, when the caps allow the row one more Try again; False at a cap; None when the
+    file cannot be read or written (it is left as it is). The caller holds one lock around it, so two presses are counted apart."""
+    now = time.time()
+    try:
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+        except FileNotFoundError:
+            d = []
+        if not (isinstance(d, list) and all(isinstance(e, list) and len(e) == 2 and isinstance(e[0], str)
+                                            and type(e[1]) in (int, float) for e in d)):
+            return None
+        d = [e for e in d if abs(now - e[1]) < 3600]
+        if len(d) >= RETRY_PER_HOUR or any(e[0] == row and abs(now - e[1]) < RETRY_GAP for e in d):
+            return False
+        write_state(path, d + [[row, now]])
+    except (OSError, ValueError, TypeError):
+        return None
+    return True
+
+
 def mac(key, msg):
     return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).hexdigest()
 
@@ -4633,6 +4660,7 @@ class ChatStore:
         self.pushed, self.push_lock = None, threading.Lock()
         self.pushed_rows, self.pushed_taken = [], None  # its card numbers; when DevOps took it
         self.told = {}  # memory only: (listening row, row, id of a message or press that row held at a tell) -> (when that listener was last told of the row, how often) (P272)
+        self.retried, self.retry_file = {}, None  # memory only: message id -> when the owner pressed Try again for it (Security A3); the file of its caps, set by serve_run
         self.presses = set()  # ids of Push button messages: a press is not typed, and a late one is stale
         # (row 625) memory only: sessions Claudia started (sid -> when), and question id -> the session that asked it
         self.claudia, self.asked_by = {}, {}
@@ -5291,6 +5319,22 @@ class ChatStore:
     def _waiting(self):  # lock held: the owner's messages not yet handed out, as (row, message)
         return [(row, m) for row, conv in self.convs.items() for m in conv if m["from"] == "me" and m["state"] == "queued"]
 
+    def _typed(self, un=False):
+        # lock held. (Security T1) the one check of what a faster tell, a state for the page and Try again are about: a message typed to
+        # the row itself, never a press, a room copy, a reaction or the hub's push result. un: the unconfirmed ones instead
+        return [(r, m) for r, m in self._waiting() if bool(m.get("unconfirmed")) == un and m["id"] not in self.presses
+                and "via" not in m and not m.get("react") and not m.get("result")]
+
+    def _quick(self, row):  # lock held: the typed messages this listener could be told of faster, were their row off. A restored one only after Try again
+        return [(r, m) for r, m in self._typed() if r != row and (m["id"] in self.retried or not m.get("restored"))
+                and self.told.get((row, r, m["id"]), (0, 0))[1] < TELL_MAX]
+
+    def quick_rows(self, row):
+        """(Security A1) The rows whose status the caller reads, with no lock held, before wake_due and claim; none: the list is not asked."""
+        with self.lock:
+            now = self.clock()
+            return {r for r, _ in self._quick(row) if not self._row_waits(r, now)}
+
     def _group_due(self, now):  # lock held: the group work to tell the Community Manager of, unless it was told within RETELL or TELL_MAX times already
         t, (run, when, n) = self.group_task, self.group_told
         return t if t and not (t["id"] == run and (now - when < RETELL or n >= TELL_MAX)) else None
@@ -5783,7 +5827,7 @@ class ChatStore:
             return any(m["from"] == "me" and m["state"] == "queued" and (marks or not m.get("unconfirmed"))
                        and (results or not m.get("result")) for m in self.convs.get(row, []))
 
-    def _wake(self, row):  # lock held: the rows this listener may be told of now (P226, P272)
+    def _wake(self, row, off=()):  # lock held: the rows this listener may be told of now (P226, P272). off: the rows known to be off (Security A1)
         if row in self.awaiting or any(r == row and not m.get("unconfirmed") for r, m in self._waiting()):
             return []
         now = self.clock()
@@ -5791,6 +5835,10 @@ class ChatStore:
         # (P272) gone with its notice, but kept while its message is held: a notice made again for it starts no fresh TELL_MAX (for group work a direct tell can drop the entry, so the count can restart)
         held = {m["id"] for _, m in self._held(now)}
         self.told = {k: t for k, t in self.told.items() if k[2] in held or self.notices.get(k[1], {}).get("id") == k[2]}
+        self.retried = {i: t for i, t in self.retried.items() if i in held}
+        # (Security T1, A1) timed from the message, never from the notice, which a press or a room copy can hold
+        quick = {r for r, m in self._quick(row) if r in off and now - self.meta[m["id"]][0] >= QUICK_TELL
+                 and now - max((t[0] for k, t in self.told.items() if k[1] == r), default=-1e9) >= QUICK_RETELL}
         # (P272) the Project Manager's own listener may be told of a notice of any age; any other listener only of one that waited RETELL, unless the Project Manager has no listener
         first = row == "project-manager" or not self._row_waits("project-manager", now)
 
@@ -5803,13 +5851,13 @@ class ChatStore:
             return mine[1] < TELL_MAX and now - last >= RETELL and now - mine[0] >= RETELL * (2 if other else 1)
 
         return wake_rows(r for r, n in self.notices.items() if r != row
-                         and (first or now - self.notice_at.get(r, now) >= RETELL) and due(r, n))
+                         and (r in quick or (first or now - self.notice_at.get(r, now) >= RETELL) and due(r, n)))
 
-    def wake_due(self, row):
+    def wake_due(self, row, off=()):
         with self.lock:
-            return bool(self._wake(row))
+            return bool(self._wake(row, off))
 
-    def claim(self, row, waiter, idle, wake=False, marks=False, group=False, results=False):
+    def claim(self, row, waiter, idle, wake=False, marks=False, group=False, results=False, off=()):
         """(still the listener, the owner's oldest queued message or None). A message is handed out once, and only to
         an idle session: the turn a busy one is in was not started by the owner, so its end is no answer. wake: the
         hook reads wake notices (W4); an idle listener that is handed no message may then get {"wake": rows}, the rows _wake names; a session Claudia started never does (P272).
@@ -5882,7 +5930,7 @@ class ChatStore:
                     self.group_told = (task["id"], now, (n if run == task["id"] else 0) + 1)
                     del self.waiters[row]
                     return True, {"group": True}
-            rows = self._wake(row) if wake else []
+            rows = self._wake(row, off) if wake else []
             if rows:  # in no conversation, never saved, owes no answer
                 del self.waiters[row]
                 # (P272) a tell counts for every message and press its row holds, so an older one starts no fresh count when a newer press expires
@@ -5967,6 +6015,44 @@ class ChatStore:
             self._keep(room or row, conv[-1])
             return card or True
 
+    def _waking(self, row, mid, now):
+        # lock held. (P272) True while a session was told of this message or press of the row within RETELL, or a listening one has
+        # had fewer than TELL_MAX tells of it
+        return (any(k[1:] == (row, mid) and now - t[0] < RETELL for k, t in self.told.items())
+                or any(r != row and self._row_waits(r, now) and self.told.get((r, row, mid), (0, 0))[1] < TELL_MAX for r in self.waiters))
+
+    def _held_view(self):
+        # lock held. Per row, for the page, its newest typed message still held: {"id", "state"} and "restored" until Try again; an
+        # unconfirmed one, only where no confirmed one is held, has "unconfirmed" and no state, as it wakes nobody (Security A4).
+        # A state word only, nothing on who was told: a browser with no link reads this too (Security A2)
+        now, out = self.clock(), {r: {"id": m["id"], "unconfirmed": True} for r, m in self._typed(True)}
+        for r, m in self._typed():
+            coming = r in self.notices and self._waking(r, m["id"], now) or self._row_waits(r, now)
+            late = now - self.retried.get(m["id"], self.meta[m["id"]][0]) > UNDELIVERED
+            out[r] = {"id": m["id"], "state": "undelivered" if late else "waking" if coming else "waiting"}
+            if m.get("restored") and m["id"] not in self.retried:
+                out[r]["restored"] = True
+        return out
+
+    def retry(self, mid, me):
+        """(Security A3) The owner's Try again: a typed message still held gets a fresh set of tells. No copy, and nothing starts."""
+        with self.lock:
+            if self.closed:
+                return 503, {"error": "closing"}
+            if not self._confirmed(me):
+                return 403, {"error": "confirm"}
+            row = next((r for r, m in self._typed() if m["id"] == mid), None)
+            if row is None:
+                return 422, {"error": "unknown_message"}
+            said = count_retry(self.retry_file, row)
+            if not said:
+                return (500, {"error": "save_failed"}) if said is None else (429, {"error": "too_many"})
+            self.retried[mid] = self.owner_at = self.clock()
+            for k, t in self.told.items():  # the count alone: the gap since the last tell still holds
+                if k[1:] == (row, mid):
+                    self.told[k] = (t[0], 0)
+            return 200, {}
+
     def _push_state(self):  # lock held. None, "waiting", "waking", "asked" or "expired" (never handed out)
         m = self.pushed
         if not m:
@@ -5976,14 +6062,8 @@ class ChatStore:
         if m["state"] == "queued" and m in self.convs.get("devops", []):
             if self._listening():
                 return "asked"
-            # (P272) waking while a session was told of the devops notice's own message or press within RETELL, or a
-            # listening one has had fewer than TELL_MAX tells of it; else waiting (P272)
-            now, n = self.clock(), self.notices.get("devops")
-            k = ("devops", n["id"]) if n else None
-            doing = any(key[1:] == k and now - t[0] < RETELL for key, t in self.told.items())
-            can = n and any(r != "devops" and self._row_waits(r, now) and self.told.get((r,) + k, (0, 0))[1] < TELL_MAX
-                            for r in self.waiters)
-            return "waking" if doing or can else "waiting"
+            n = self.notices.get("devops")
+            return "waking" if n and self._waking("devops", n["id"], self.clock()) else "waiting"
         if self.pushed_taken is not None and self.clock() - self.pushed_taken <= OWED_HOLD:
             return "asked"
         self.pushed = None  # DevOps did get it: nothing left to show
@@ -6244,7 +6324,7 @@ class ChatStore:
             unread = {row: self._unread(row, conv) for row, conv in self.convs.items()}
             convs = {k: [dict(m, other=True) if m.get("unconfirmed") or m.get("pair") not in (None, me) else m for m in v if "via" not in m and not m.get("result")]
                      for k, v in self.convs.items()}
-            doc = {"convs": convs, "pairings": self._pairings(me),
+            doc = {"convs": convs, "pairings": self._pairings(me), "held": self._held_view(),
                    "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state(),
                             "confirm": not self._confirmed(me)},
                    "unread": {k: n for k, n in unread.items() if n}}
@@ -7853,6 +7933,16 @@ class Hub:
             board_note(self.project, "Claudia", n, said, self.notes)
         return 200, {"id": e["id"]}
 
+    def off_rows(self, rows):
+        """(Security A1) Those of rows the session list says are off. Called with no chat lock held; a list or start record that cannot be
+        read, an unknown status and a row whose session Claudia started are not off."""
+        d = rows and (self._record() if self.started_path else {"live": []})
+        if not d:
+            return set()
+        up = {e["row"] for e in d["live"]}
+        return {r["key"] for r in team_rows(load_registry(self.project), fresh_agents(self), self.project)
+                if r["status"] == "off" and r["key"] in rows and r["key"] not in up}
+
     def idle(self, sid):
         return any(isinstance(a, dict) and a.get("sessionId") == sid and a.get("status") == "idle"
                    for a in getattr(self.fetch, "current", self.fetch)() or [])
@@ -8294,8 +8384,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             marks, results = hook in ("1", "2"), hook == "2"  # (row 679) 2: the hook also reads the hub's push result message
             group = self.headers.get("X-Hub-Group") == "1"  # an older hook sends none and is handed no group notice
             # the agents list is asked only when something waits
-            idle = (hub.chat.queued(row, marks, results) or wake and hub.chat.wake_due(row) or group and hub.chat.group_pending(row)) and hub.idle(sid)
-            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group, results)
+            off = hub.off_rows(hub.chat.quick_rows(row)) if wake else ()
+            idle = (hub.chat.queued(row, marks, results) or wake and hub.chat.wake_due(row, off) or group and hub.chat.group_pending(row)) and hub.idle(sid)
+            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group, results, off)
             if not mine:
                 return 409, {"error": "superseded"}
             if m and m.get("group"):  # beside "message", never in it: the hook shows the fixed GROUP_NOTE
@@ -8420,6 +8511,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.js(*hub.chat.clear_row(op["row"] if set(op) == {"row"} else None, keys()))
         if path == "/api/chat/discard" and strings("id"):
             return self.js(*hub.chat.discard(op["id"]))
+        if path == "/api/chat/retry" and strings("id"):
+            return self.js(*hub.chat.retry(op["id"], me))
         if (path == "/api/chat/media" and set(op) == {"row", "message", "index"} and isinstance(op["row"], str)
                 and isinstance(op["message"], str) and type(op["index"]) is int):
             found = hub.chat.media(op["row"], op["message"], op["index"])
@@ -8912,6 +9005,7 @@ def serve_run(project, claude, state_dir):
     hub.chat.restore(waiting_file(state_dir, project),
                      {r["key"] for r in team_rows(load_registry(project), None, project)}, history_file(state_dir, project))
     hub.chat.opens_file = path[:-len(".json")] + "-opens.json"
+    hub.chat.retry_file = path[:-len(".json")] + "-retries.json"
     def rekey():  # (row 650) after a password change; the session commands read the new key from the state file
         st["key"] = hub.key = secrets.token_urlsafe(32)
         for last in (False,) * 19 + (True,):
@@ -14031,6 +14125,7 @@ def run_selftest():
             row631_selftest(hub, port, req, proj, tmp)
             waiting_selftest(hub, port, req, proj, tmp)
             notice_selftest(hub, port, req, proj, tmp)
+            quick_wake_selftest(hub, port, req, proj, tmp)
             history_selftest(hub, port, req, proj, tmp)
             p4_selftest(hub, port, req, proj, tmp)
             try:
@@ -21384,6 +21479,312 @@ def notice_selftest(hub, port, req, proj, tmp):
         assert c == 200 and "wake" not in d, ("told twice over the route", d)
     finally:
         hub.chat, hub.fetch, hub.hold, hub.tick = was
+
+
+def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
+    """(Security T1, A1 to A4, C1, C2) A message typed to a session that is off: told after QUICK_TELL seconds over the real wait route,
+    its state for the page, and Try again. Every case is on its own; only: the name of one case."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    reg = {k: {"id": uid(n), "title": t} for n, (k, t) in enumerate((
+        ("tech-lead", "Lead"), ("project-manager", "Manager"), ("developer", "Builder"), ("designer", "Drawer"), ("devops", "Shipper"),
+        ("security", "Guard"), ("qa", "Checker"), (GROUP_ROW, "Groups")), 1)}
+    rows, now, up = set(reg), [5000.0], {}
+    J, own = {"Content-Type": "application/json"}, "http://127.0.0.1:%d" % port
+    page = {"Sec-Fetch-Site": "same-origin"}
+    sd = os.path.join(tmp, "quick-state")
+    os.makedirs(sd)
+
+    def rig(**status):  # a new store; the Project Manager listens but is busy, the tech lead listens and is idle, all else is off
+        hub.chat = ChatStore(lambda: now[0])
+        hub.chat.retry_file = os.path.join(sd, secrets.token_hex(4) + "-retries.json")
+        hub.started_path = None
+        up.clear()
+        up.update({"project-manager": "busy", "tech-lead": "idle"}, **status)
+        hub.fetch = lambda: [{"kind": "interactive", "name": reg[k]["title"], "cwd": proj, "sessionId": "s-" + k, "status": s} for k, s in up.items()]
+        return hub.chat
+
+    def poll(key="tech-lead"):  # one ask of the row's own listener, as its hook sends it
+        w, n = secrets.token_hex(16), secrets.token_hex(16)
+        hub.chat.waiters.pop(key, None)
+        hd = {"X-Hub-Session": "s-" + key, "X-Hub-Host": reg[key]["id"], "X-Hub-Waiter": w, "X-Hub-Nonce": n, "X-Hub-Wake": "1", "X-Hub-Frame": "2",
+              "X-Hub-Proof": proof(hub.key, "w", port, "|".join((n, reg[key]["id"], "s-" + key, w)))}
+        c, d, _ = req("GET", "/api/chat/wait", hd)
+        d = json.loads(d)
+        return d.get("wake") or d.get("message") if c == 200 else c
+
+    def told(secs, start=0):  # the seconds after start at which the tech lead is told, both listeners asking every second
+        out, t0 = [], now[0] - start
+        while now[0] - t0 <= secs:
+            assert poll("project-manager") is None, "a busy session was told"
+            got = poll()
+            if got:
+                out.append((int(now[0] - t0), got))
+            now[0] += 1
+        return out
+
+    def send(row, text="typed", **kw):
+        c, b = hub.chat.send(row, text, rows, **kw)
+        assert c == 200, (c, b)
+        return b["msg"]
+
+    def held(row):  # as a browser with no link reads it
+        c, d, _ = req("GET", "/api/chat", page)
+        assert c == 200
+        return json.loads(d).get("held", {}).get(row)
+
+    def again(obj, hd=None):  # Try again from a window a link opened
+        c, d, _ = req("POST", "/api/chat/retry", dict(J, **(hd or {"Test-Signer": hub.key, "Test-Confirmed": "1"})), json.dumps(obj).encode())
+        try:
+            return c, json.loads(d)
+        except ValueError:
+            return c, d
+
+    def restarted(row):  # a message held over a hub restart, in the store that loaded it
+        d = tempfile.mkdtemp(dir=tmp)
+        sub = os.path.join(d, "state")
+        os.makedirs(sub)
+        old = ChatStore(lambda: now[0], files_dir(sub, proj), proj)
+        old.restore(waiting_file(sub, proj), rows)
+        old.send(row, "held over", rows)
+        cs = rig()
+        cs.folder, cs.project = files_dir(sub, proj), proj
+        cs.restore(waiting_file(sub, proj), rows)
+        return cs, cs.convs[row][0]
+
+    def off_row_is_told_at_10_s():
+        rig()
+        send("developer")
+        assert told(200) == [(10, ["developer"]), (40, ["developer"]), (70, ["developer"])], "an off row was not told at 10, 40 and 70 s"
+
+    def later_messages_do_not_hold_it_back():
+        rig()
+        send("developer")
+        seen = told(4)
+        send("developer")
+        seen += told(9, 5)
+        send("developer")
+        assert seen + told(39, 10) == [(10, ["developer"])], "a later message moved the 10 s, or the row was told twice in 30 s"
+        assert told(40, 40) == [(40, ["developer"])]
+
+    def a_press_or_room_copy_beside_it_does_not_hide_it():
+        rig()
+        send("devops")
+        send("devops", press=["1"])
+        assert told(12) == [(10, ["devops"])], "a typed message under a newer press was not told at 10 s"
+        rig()
+        send("developer")
+        send("tech")
+        poll()
+        hub.chat.awaiting.clear()
+        assert (10, ["developer"]) in told(12), "a typed message under a newer room copy was not told at 10 s"
+
+    def only_an_off_row_is_faster():
+        rig(developer="busy")
+        send("developer")
+        assert [t for t, _ in told(95)] == [90], "a busy row did not keep 90 s"
+        rig(developer="odd")  # not one the hub knows: unknown
+        send("developer")
+        assert [t for t, _ in told(95)] == [90], "an unknown status did not keep 90 s"
+        rig()
+        real = hub.fetch
+        hub.fetch = type("F", (), {"__call__": lambda self: real(), "current": lambda self: None})()  # the last run failed: only the kept list is there
+        send("developer")
+        assert not told(60) and not hub.off_rows({"developer"}), "an unreadable list counted as off"
+        for body in (b'{"starts": [], "live": [{"row": "developer", "sid": "x", "id": "x", "at": 1}]}', b"{}"):
+            rig()
+            send("developer")
+            hub.started_path = os.path.join(sd, "started.json")
+            with open(hub.started_path, "wb") as f:
+                f.write(body)
+            assert not told(60), ("a row Claudia started, or a record that cannot be read, counted as off", body)
+
+    def only_a_typed_message_is_faster():
+        def none(what, row):
+            assert row in hub.chat.notices or what in ("reaction", "unconfirmed"), (what, "no notice")
+            assert not [t for t in told(60) if row in t[1]], what + " was told before 90 s"
+            assert held(row) is None or what in ("unconfirmed", "restored"), (what, held(row))
+
+        rig()
+        send("tech", "to the room")
+        poll()  # the tech lead takes its own copy
+        hub.chat.awaiting.clear()
+        none("a room copy", "developer")
+        rig()
+        send("devops", press=["1"])
+        none("a press", "devops")
+        rig()
+        assert hub.chat.push_result("devops", "pushed")
+        none("a push result", "devops")
+        cs = rig()
+        with cs.lock:
+            cs._say("designer", "an answer")
+        assert cs.react("designer", cs.convs["designer"][0]["id"], REACTIONS[0], rows)[0] == 200 and cs._waiting()
+        none("reaction", "designer")
+        cs = rig()
+        cs.group_task = {"id": "work", "at": time.time()}
+        poll("project-manager")
+        with cs.lock:
+            cs._notices_gc(now[0])
+        none("group work", GROUP_ROW)
+        rig()
+        assert send("developer", pair="f" * 16)["unconfirmed"]
+        none("unconfirmed", "developer")
+        rig()  # the row has a notice, for its room copy: the unconfirmed message beside it makes nothing faster
+        send("tech")
+        poll()
+        hub.chat.awaiting.clear()
+        send("developer", pair="f" * 16)
+        assert "developer" in hub.chat.notices and not told(60), "an unconfirmed message was told before 90 s"
+        cs, m = restarted("developer")
+        assert m["restored"]
+        poll("project-manager")
+        with cs.lock:
+            cs._notices_gc(now[0])
+        none("restored", "developer")
+
+    def the_page_is_told_a_state():
+        cs = rig()
+        m = send("developer")
+        assert held("developer") == {"id": m["id"], "state": "waiting"}, held("developer")
+        poll("project-manager")  # it listens, and is busy: told nothing yet
+        assert held("developer") == {"id": m["id"], "state": "waking"}, held("developer")
+        now[0] += WAITER_TTL + 1
+        assert held("developer")["state"] == "waiting", "a listener that went away still counts"
+        now[0] += UNDELIVERED
+        poll()
+        assert held("developer") == {"id": m["id"], "state": "undelivered"}, held("developer")
+        stray = send("developer", pair="f" * 16)
+        assert held("developer")["id"] == m["id"], "an unconfirmed message hid the confirmed one"
+        send("designer", pair="f" * 16)
+        got = held("designer")
+        assert got == {"id": cs.convs["designer"][0]["id"], "unconfirmed": True} and stray["unconfirmed"], got
+        cs.convs["developer"][0]["state"] = "sent"
+        assert held("developer") == {"id": stray["id"], "unconfirmed": True} and held("qa") is None
+        assert not [s for s in reg if "s-" + s in json.dumps(cs.view(None)[1]["held"])], "a session id in the state"
+        cs, m = restarted("developer")
+        assert held("developer") == {"id": m["id"], "state": "waiting", "restored": True}, held("developer")
+
+    def a_retry_tells_again():
+        cs = rig()
+        m = send("developer")
+        assert len(told(200)) == TELL_MAX
+        now[0] += UNDELIVERED
+        assert held("developer")["state"] == "undelivered"
+        assert again({"id": m["id"]}) == (200, {}), "Try again was refused"
+        poll("project-manager")
+        assert held("developer") == {"id": m["id"], "state": "waking"}, held("developer")
+        assert told(200) == [(t, ["developer"]) for t in (0, 30, 60)], "a retry gave no fresh set of tells"
+        assert [x["id"] for x in cs.convs["developer"]] == [m["id"]] and m["state"] == "queued" and list(cs.notices) == ["developer"], "a copy was made"
+        now[0] += UNDELIVERED
+        assert held("developer")["state"] == "undelivered"
+        # pressed just after a tell: the 30 s since that tell still hold
+        rig()
+        m = send("developer")
+        assert told(10) == [(10, ["developer"])] and again({"id": m["id"]})[0] == 200
+        assert told(45, 11) == [(40, ["developer"])], "a retry told again within 30 s"
+        cs, m = restarted("developer")
+        now[0] += 11
+        assert again({"id": m["id"]})[0] == 200 and held("developer") == {"id": m["id"], "state": "waiting"}
+        assert told(0) == [(0, ["developer"])], "a restored message was not told after Try again"
+
+    def a_retry_is_refused():
+        cs = rig()
+        m, press = send("developer"), send("devops", press=["1"])
+        room, stray = send("tech"), send("designer", pair="f" * 16)
+        copy = next(x for x in cs.convs["qa"] if x.get("via"))
+        shut = (403, {"error": "confirm"})
+        assert "/api/chat/retry" in SIGNED and "/api/chat/retry" not in OPEN_POSTS + SESSION_ROUTES
+        real, ChatStore._confirmed = ChatStore._confirmed, REAL_CONFIRMED
+        try:
+            assert again({"id": m["id"]}, dict(page, Origin=own)) == shut, "a browser with no link was let in"
+            cs.pairs["d" * 16] = {"secret": b"s" * 32, "seq": 0, "at": utc(), "revoked": False, "seen": now[0], "closed": False, "via": "device", "device": "e" * 16}
+            body, n = json.dumps({"id": m["id"]}).encode(), secrets.token_hex(16)
+            sig = sign_request(b"s" * 32, "POST", "/api/chat/retry", port, "d" * 16, "1", n, body)
+            signed = {"Test-Signer": hub.key, "X-Hub-Nonce": n, "X-Hub-Pair": "d" * 16, "X-Hub-Seq": "1", "X-Hub-Sig": sig}
+            assert again({"id": m["id"]}, signed) == shut, "a window no link confirmed was let in"
+            assert cs.retry(m["id"], "d" * 16) == shut and cs.retry(m["id"], None) == shut
+            assert again({"id": m["id"]}, {"Test-Signer": hub.key})[0] == 403, "the hub key alone was let in"
+        finally:
+            ChatStore._confirmed = real
+        assert again({"id": m["id"], "row": "developer"}) == (400, {"error": "bad_request"}) and again({"id": 5})[0] == 400 and again({})[0] == 400
+        gone = send("security")
+        gone["state"] = "sent"
+        for bad in (press, room, copy, stray, gone, {"id": "0" * 16}):
+            assert again({"id": bad["id"]}) == (422, {"error": "unknown_message"}), bad
+        assert not cs.retried and not os.path.exists(cs.retry_file), "a refused press counted"
+
+    def retries_are_capped():
+        cs = rig()
+        path = cs.retry_file
+        kept = lambda: json.load(open(path, encoding="utf-8"))
+        ids = {r: send(r)["id"] for r in sorted(rows - {"tech-lead"})}
+        assert len(ids) == 7 and again({"id": ids["developer"]}) == (200, {})
+        assert again({"id": ids["developer"]}) == (429, {"error": "too_many"}) and len(kept()) == 1, "the same row twice in 5 minutes"
+        write_state(path, [["developer", time.time() - RETRY_GAP - 1]])
+        assert again({"id": ids["developer"]})[0] == 200 and len(kept()) == 2, "refused after 5 minutes"
+        for r in ("designer", "devops", "qa", "security"):
+            assert again({"id": ids[r]})[0] == 200, r
+        full = kept()
+        assert len(full) == RETRY_PER_HOUR and again({"id": ids[GROUP_ROW]}) == (429, {"error": "too_many"}) and kept() == full, "a seventh in the hour"
+        rig()  # a hub restart: a new store, the same file
+        hub.chat.retry_file = path
+        m = send(GROUP_ROW)
+        assert again({"id": m["id"]})[0] == 429 and kept() == full, "a restart emptied the count"
+        write_state(path, [[r, t - 3600] for r, t in full])
+        assert again({"id": m["id"]})[0] == 200 and len(kept()) == 1, "still full after an hour"
+        # a file that cannot be read or written refuses, stays as it is and gives no tells
+        real = globals()["write_state"]
+        for bad in (b"{}", b"[1]", b"\xff", b'[["qa", true]]', b"", None):
+            cs = rig()
+            m = send("developer")
+            told(10)
+            tells = dict(cs.told)
+            if bad is None:
+                def refuse(p, st):
+                    raise PermissionError("held")
+                globals()["write_state"] = refuse
+            else:
+                with open(cs.retry_file, "wb") as f:
+                    f.write(bad)
+            try:
+                assert again({"id": m["id"]}) == (500, {"error": "save_failed"}), bad
+            finally:
+                globals()["write_state"] = real
+            assert cs.told == tells and not cs.retried, ("a refused retry changed the tells", bad)
+            assert not os.path.exists(cs.retry_file) if bad is None else open(cs.retry_file, "rb").read() == bad, bad
+        # counted apart from Start presses, in its own file
+        cs = rig()
+        m = send("developer")
+        hub.started_path = os.path.join(sd, "started.json")
+        starts = {"starts": [time.time()] * START_PER_HOUR, "live": []}
+        write_state(hub.started_path, starts)
+        assert again({"id": m["id"]})[0] == 200 and read_started(hub.started_path) == starts, "Start presses used up the retries, or the other way round"
+
+    def it_is_handed_out_once():
+        cs = rig()
+        m = send("developer")
+        assert told(10) == [(10, ["developer"])]
+        up["project-manager"] = "idle"
+        now[0] += 30
+        assert poll("project-manager") == ["developer"], "the Project Manager was not told 30 s later"
+        up["developer"] = "idle"
+        assert poll("developer")["id"] == m["id"] and m["state"] == "sent"
+        cs.awaiting.clear()
+        assert poll("developer") is None and not cs.notices and held("developer") is None, "one message, two deliveries"
+
+    cases = (off_row_is_told_at_10_s, later_messages_do_not_hold_it_back, a_press_or_room_copy_beside_it_does_not_hide_it, only_an_off_row_is_faster,
+             only_a_typed_message_is_faster, the_page_is_told_a_state, a_retry_tells_again, a_retry_is_refused, retries_are_capped, it_is_handed_out_once)
+    was, real = (hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path), globals()["load_registry"]
+    hub.hold, hub.tick = 0, 0.01
+    globals()["load_registry"] = lambda project: reg
+    try:
+        for case in cases:
+            if only in (None, case.__name__):
+                now[0] = 5000.0
+                case()
+    finally:
+        hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path = was
+        globals()["load_registry"] = real
 
 
 def p4_selftest(hub, port, req, proj, tmp):
