@@ -120,7 +120,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    recommendation, and the 15 minutes are without an answer (P190). Design approvals, pushes, deploys, deletions
    and security still wait for the owner (owner, 2026-12-14, P190). They are never on a timer (P190). "Deletions" here
    is every deletion but one: for your own leftovers that meet the clean-up conditions ("Rules every agent and sub-agent
-   follows"), "deletion should be automatic and part of clean up." (owner, 2026-12-25, PS80) Nor does anything a rule already makes wait for an explicit yes, such as
+   follows"), "deletion should be automatic and part of clean up." (owner, 2026-12-25, PS80) An installer those rules let
+   go does not wait either (PS91). Nor does anything a rule already makes wait for an explicit yes, such as
    permissions, settings, hooks, CLAUDE.md, installs, money or legal points, nor a design proposal's questions
    (their answers are its green light), nor a conflict ("Conflicts go to the owner") (P190). Only a choice with a
    recommendation counts, and in doubt whether it is small, it waits (P190). It is asked without the question
@@ -1354,8 +1355,9 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up
   with no visible window, and nobody closes what someone else opened (P174), except the Project Manager turning off sessions (P230).
 - Remove what you made, in sessions too: "Unused files are deleted as soon as possible." and "deletion should be
-  automatic and part of clean up." (owner, 2026-12-25, PS80) The rest of this item is plain rule text, not their words
-  (PS80):
+  automatic and part of clean up." (owner, 2026-12-25, PS80) Installers too: "we can delete installers since we can just
+  download it again." and "make the installer deletion part of our regular workflow." (owner, 2026-12-25, PS91) The rest
+  of this item is plain rule text, not their words (PS80):
   - Whoever makes a work copy (git worktree), a test database, temporary files or a background server removes it, with
     no question to the owner each time: temporary files, test databases and servers at the end of the piece, a work copy
     once its commits are live or the piece is dropped. The session that had a helper make it does it when the helper
@@ -1378,6 +1380,9 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
     answer: keep the copy and list it. Afterwards the branch is still there and the main checkout's packages are
     unchanged.
   - Temporary files: only by their full path, never by a pattern over a shared folder.
+  - A downloaded installer that is already installed or unpacked and can be downloaded again is deleted, not moved or
+    kept, whoever downloaded it, and the report names what went. Not an installer cache an app needs to repair or remove
+    itself (such as Package Cache). In doubt: keep it (PS91).
   - The record names what was cleaned up and what is left (`CLEAN-UP:` under `## Result`).
 - At most two advisor checks per piece, and fewer plan updates (owner, 2026-12-14, P190).
 - Scope is the request: nothing beyond it.
