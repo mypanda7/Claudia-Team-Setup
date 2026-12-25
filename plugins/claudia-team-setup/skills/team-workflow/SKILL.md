@@ -1285,7 +1285,7 @@ highest model (owner, 2026-12-12, P151).
 Every agent in `agents/` and every sub-agent it runs keeps these, beside its own file's rules:
 - Raise a concern so it can be addressed, then get the work done (owner, 2026-12-21). The rest of this item is
   plain rule text, not their words: raise it one time; where a safety or permission rule forbids the work, say so at once with the permitted way to do it (P282).
-  In sessions too: when something looks impossible, or a risk holds a feature back, consult The Council and bring back a
+- In sessions too: when something looks impossible, or a risk holds a feature back, consult The Council and bring back a
   way to do it with the risk fixed, not a reason to drop it (owner, 2026-12-25, PS68; the owner's words are in
   `sessions/council-session.md`). An agent returns the point to the session that ran it, which consults (PS68). A
   permission block, safety check or approval that is the owner's is not got around: it goes to the owner (P160, PS68).

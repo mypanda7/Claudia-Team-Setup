@@ -96,7 +96,7 @@ clearing: it asks "Let team chats clear themselves?" (PS67).
 To say yes to clearing, you add one line yourself to the `permissions.allow` list in `~/.claude/settings.json`:
 `"mcp__ccd_session_mgmt__clear_session"`. Setup shows copy-ready examples and never writes it. The line lets any
 session clear without the safety check; delete it to undo. Say no, or close the question, and nothing changes: you type
-`/clear`. What Remote Control costs: a chat with it on cannot clear until it is switched off. The team switches it off,
+`/clear`. What Remote Control costs: a chat with it on cannot clear itself until it is switched off. The team switches it off,
 clears and switches it on again, but the app may block that switch or ask you first, and until then the chat keeps growing and
 uses more tokens (PS67).
 

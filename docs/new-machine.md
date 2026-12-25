@@ -66,7 +66,7 @@ which has no chat and takes no questions; sessions then ask you in their own win
 Set these in the desktop app if you want the team to keep working the way it did: keep the computer awake,
 Remote Control for new sessions, and auto-archive of old sessions (7 days).
 
-Remote Control has a cost: a chat with it on cannot clear until it is switched off, and the app may block that switch or
+Remote Control has a cost: a chat with it on cannot clear itself until it is switched off, and the app may block that switch or
 ask you first. Until then the chat keeps growing and uses more tokens (PS67).
 
 To let team chats clear themselves, add `"mcp__ccd_session_mgmt__clear_session"` yourself to the `permissions.allow` list in
