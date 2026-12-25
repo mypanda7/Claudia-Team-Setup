@@ -12,6 +12,7 @@ command running while the next one starts; add a time limit or a process group i
 """
 import contextlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from pathlib import Path
 
 HELD = "CLAUDIA_HEAVY_TICKET"  # set for the job, so a heavy.py inside it does not wait for itself (PS90)
 POLL = 1.0
+CMD_UNSAFE = set('&|<>^%"\r\n')
 FAR = 1 << 30  # Windows locks bytes against readers too: lock one far past the text (PS90)
 
 if os.name == "nt":
@@ -93,6 +95,12 @@ def ahead(folder: Path, mine: Path) -> list:
 def run(command: list) -> int:
     folder = queue_dir()
     command = [shutil.which(command[0]) or command[0], *command[1:]]  # npm is npm.cmd on Windows (PS90)
+    # Windows runs a batch file through cmd.exe, which reads the arguments again: ^ is lost and & starts a command (PS90)
+    batch = os.name == "nt" and command[0].rstrip(". ").lower().endswith((".cmd", ".bat"))
+    if batch and any(CMD_UNSAFE & set(arg) for arg in command[1:]):
+        print('heavy: refused: cmd.exe would change these in an argument of a .cmd or .bat file: & | < > ^ % " or a new line. '
+              "Leave them out (such as a version range in package.json instead).", file=sys.stderr, flush=True)
+        return 2
     held = Path(os.environ.get(HELD, ""))
     if held.parent == folder and held.is_file():
         return subprocess.call(command)
@@ -101,8 +109,12 @@ def run(command: list) -> int:
         mine = folder / f"{number:012d}.job"
         handle = open(mine, "a+b")
         lock(handle)
+        # the job is this process's child: stopping this process alone would leave it running beside the next one (PS90)
+        pid = os.getpid()
+        tree = f"taskkill -PID {pid} -T -F" if os.name == "nt" else f"process {pid} and every process it started"
         # no arguments: they can hold a secret (PS90)
-        handle.write(f"process {os.getpid()} since {time.strftime('%H:%M:%S')} in {os.getcwd()}".encode("utf-8"))
+        handle.write(f"process {pid} since {time.strftime('%H:%M:%S')} in {os.getcwd()} "
+                     f"(to stop it, stop its whole process tree: {tree})".encode("utf-8"))
         handle.flush()
     try:
         said = None
@@ -145,8 +157,8 @@ def selftest() -> None:
         env = {**os.environ, "HOME": tmp, "USERPROFILE": tmp}
         folder, me = home / ".claude" / "claudia-team-setup" / "heavy-queue", str(Path(__file__).resolve())
 
-        def heavy(*args) -> subprocess.Popen:
-            started.append(subprocess.Popen([sys.executable, me, *args], env=env, stderr=subprocess.DEVNULL))
+        def heavy(*args, err=subprocess.DEVNULL) -> subprocess.Popen:
+            started.append(subprocess.Popen([sys.executable, me, *args], env=env, cwd=tmp, stderr=err))
             return started[-1]
 
         def order() -> str:
@@ -158,8 +170,8 @@ def selftest() -> None:
                 assert time.time() < end, f"{what}; order: {order()!r}"
                 time.sleep(0.05)
 
-        def job(name: str, queued: int) -> subprocess.Popen:
-            process = heavy("run", sys.executable, "-c", JOB, tmp, name)
+        def job(name: str, queued: int, **how) -> subprocess.Popen:
+            process = heavy("run", sys.executable, "-c", JOB, tmp, name, **how)
             until(lambda: len(list(folder.glob("*.job"))) >= queued, f"job {name} got no ticket")
             return process
 
@@ -199,6 +211,35 @@ def selftest() -> None:
             assert heavy("run", sys.executable, "-c", "raise SystemExit(7)").wait(30) == 7, "exit code lost"
             inner = [sys.executable, me, "run", sys.executable, "-c", "raise SystemExit(3)"]
             assert heavy("run", *inner).wait(20) == 3, "a job inside a job waited for itself"
+            if os.name == "nt":  # cmd.exe would reread these, so a batch file is not given them (PS90)
+                (home / "t.cmd").write_text("@exit /b 0\n")
+                batch = str(home / "t.cmd")
+                for bad in ("a@^1.2", "pkg@>=1.2", "x&echo.>INJECTED", "a|b", "<a", "%PATH%", 'a"b', "a\nb"):
+                    assert heavy("run", batch, bad).wait(30) == 2, f"a batch file was given {bad!r}"
+                assert not (home / "INJECTED").exists(), "an argument ran as a second command"
+                assert heavy("run", batch, "install", "a@1.2").wait(30) == 0, "a plain batch call was refused"
+            same = "import sys; sys.exit(sys.argv[1] != 'a^&b')"
+            assert heavy("run", sys.executable, "-c", same, "a^&b").wait(30) == 0, "a program's argument changed"
+
+            stuck = job("g", 1)  # the waiting line must say how to stop all of it (PS90)
+            until(lambda: "g" in order(), "the stuck job did not start")
+            go("h")
+            with open(home / "h.err", "w") as err:
+                queued = job("h", 2, err=err)
+            until(lambda: "waiting" in (home / "h.err").read_text(), "no waiting line")
+            line = (home / "h.err").read_text()
+            assert "whole process tree" in line, f"the waiting line does not say to stop the whole tree: {line!r}"
+            if os.name == "nt":
+                stop = re.search(r"taskkill -PID (\d+) -T -F", line)
+                assert stop, f"no tree stop command in: {line!r}"
+                assert subprocess.run(stop.group(0).split(), capture_output=True).returncode == 0, "the stop command failed"
+                assert stuck.wait(30) != 0 and queued.wait(30) == 0
+                go("g")
+                time.sleep(2 * POLL)
+                assert "g." not in order(), "the stuck job went on after the stop"
+            else:
+                go("g")
+                assert stuck.wait(30) == 0 and queued.wait(30) == 0
             assert not list(folder.glob("*.job")), "tickets left behind"
         finally:
             for process in started:

@@ -1186,7 +1186,8 @@ Every split follows this section; the other files only point here (PS74).
   session on the machine, and this is permanent (owner, 2026-12-25, PS90): start each, in the background, as `python <this
   plugin's folder>/skills/team-workflow/scripts/heavy.py run <command>` (PS90). One runs at a time, first come, first served,
   and a job that ends or dies gives up its turn (PS90). A job that seems stuck (the waiting line names its process) is
-  reported to AI Project Manager (PS90). None starts while the owner has paused the team: the session the owner tells runs
+  reported to AI Project Manager (PS90). Whoever stops it stops its whole process tree (on Windows `taskkill -PID <pid> -T
+  -F`): stopping that one process alone leaves the job running beside the next one (PS90). None starts while the owner has paused the team: the session the owner tells runs
   `heavy.py pause`, and `heavy.py resume` only on the owner's word (PS90). Reading, building, reviewing and single test files
   go on side by side. A heavy self-test runs once, on the tip, only where the script it tests changed, below normal priority
   (a new test's red run is separate). A test that times out is run again alone before it counts, and both results are
