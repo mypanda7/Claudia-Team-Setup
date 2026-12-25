@@ -4693,6 +4693,8 @@ class ChatStore:
         self.presses = set()  # ids of Push button messages: a press is not typed, and a late one is stale
         # (row 625) memory only: sessions Claudia started (sid -> when), and question id -> the session that asked it
         self.claudia, self.asked_by = {}, {}
+        # (row 840) row -> its started session, and those whose Start came from a confirmed window (both memory: bound() sets them again)
+        self.started, self.lifted = {}, set()
         self.reported = collections.deque()  # (row 631) times of DevOps' reports of the last hour
         self.uhour = collections.deque()  # (row 624) unconfirmed sends and reactions, the last hour
         self.usent, self.uadded = collections.deque(), collections.deque()  # unconfirmed sends and uploads, the last minute
@@ -5391,9 +5393,12 @@ class ChatStore:
         """(row 625) A desktop session of the row waits now, or owes an answer."""
         with self.lock:
             self._expire()  # (row 625 F2) an answer owed past OWED_HOLD blocks no start
-            w = self.waiters.get(row)
-            return (bool(w) and w["sid"] not in self.claudia and self.clock() - w["seen"] <= WAITER_TTL
-                    or row in self.awaiting and self.awaiting[row][0] not in self.claudia)
+            return self._desk(row)
+
+    def _desk(self, row):  # lock held, nothing expired here
+        w = self.waiters.get(row)
+        return (bool(w) and w["sid"] not in self.claudia and self.clock() - w["seen"] <= WAITER_TTL
+                or row in self.awaiting and self.awaiting[row][0] not in self.claudia)
 
     def _notice(self, row, m, now):  # lock held. m is held for row: one notice per row, the Project Manager's too (P272)
         if self._row_waits(row, now):
@@ -5886,6 +5891,30 @@ class ChatStore:
         with self.lock:
             return bool(self._wake(row, off))
 
+    def start_mark(self, row, at):
+        """(row 840, Security S1 A) `at`: the start of `row` came from a confirmed window; None: it did not. Its own `meta` row,
+        as an older hub reads a start record entry only as it was. With no database, or a failed write, nothing is lifted."""
+        with self.lock:
+            if self.db:
+                self.db.write(lambda c: c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", ("started.ok." + row, str(at or ""))))
+
+    def bind_started(self, row, sid, at):
+        """(rows 625, 840) The session Claudia started for `row`. DevOps is never lifted (Security S3)."""
+        with self.lock:
+            got = self.db.read("SELECT v FROM meta WHERE k = ?", ("started.ok." + row,)) if self.db and row != "devops" else None
+            self.claudia[sid], self.started[row] = at, sid
+            (self.lifted.add if got and got[0][0] == str(at) else self.lifted.discard)(sid)
+
+    def _before(self, m, sid):  # lock held. Typed before this started session began, or restored after a restart
+        return bool(m.get("restored")) or saved_epoch(m["at"]) < self.claudia[sid]
+
+    def _skips(self, m, sid):  # lock held. (rows 625, 840) What a session Claudia started is never given
+        asked = self.meta[m["id"]][3]
+        if m["id"] in self.presses or m.get("result") or asked and self.asked_by.get(asked["q"]) != sid:
+            return True
+        # what was typed before it: the owner's own typed words alone, and only after a confirmed window's Start (Security S1)
+        return self._before(m, sid) and (sid not in self.lifted or bool(m.get("unconfirmed") or "via" in m or m.get("react")))
+
     def claim(self, row, waiter, idle, wake=False, marks=False, group=False, results=False, off=(), rest=False, owed=None):
         """(still the listener, the owner's oldest queued message or None). A message is handed out once, and only to
         an idle session or one at rest: the turn a busy one is in was not started by the owner, so its end is no answer. rest: the session is
@@ -5916,9 +5945,7 @@ class ChatStore:
                     if not idle and press:  # never stepped over: a later "no" would arrive before it
                         return True, None
                     asked = self.meta[m["id"]][3]
-                    # (row 625) it gets what was sent after its start: no press, nothing held over, no other session's answer
-                    if since is not None and (press or m.get("result") or m.get("restored") or saved_epoch(m["at"]) < since
-                                              or asked and self.asked_by.get(asked["q"]) != cur["sid"]):
+                    if since is not None and self._skips(m, cur["sid"]):
                         continue
                     if press and not (self.project and push_enabled(self.project, True)
                                       and still_ready(self.project, self.pushed_rows)):
@@ -5952,6 +5979,8 @@ class ChatStore:
                     for k in ("restored", "lostFile", "unconfirmed", "result"):
                         if m.get(k):
                             got[k] = True
+                    if since is not None and self._before(m, cur["sid"]):
+                        got["early"] = True  # (row 840, Security S1 B) frame() says it approves nothing
                     if pid:  # the sending window's id, as the panel lists it, and how many could send now
                         got["window"] = {"pair": pid, "count": self._live()}
                     if press:
@@ -6077,6 +6106,9 @@ class ChatStore:
             out[r] = {"id": m["id"], "state": "undelivered" if late else "waking" if coming else "waiting"}
             if m.get("restored") and m["id"] not in self.retried:
                 out[r]["restored"] = True
+            sid = self.started.get(r)
+            if sid and not self._desk(r) and self._skips(m, sid):
+                out[r]["skipped"] = True  # (row 840, Security S2) its started session will not read it
         return out
 
     def retry(self, mid, me):
@@ -6467,6 +6499,13 @@ class ChatStore:
             held = [self.files.get(i) for i in ids]
             if len(set(ids)) != len(ids) or not all(f and f["msg"] is None and f["pair"] == pair for f in held):
                 return 422, {"error": "unknown_file"}
+            # (row 840 P3) a confirmed direct message keeps one id per clientId, so "Try again" after a hub restart finds it
+            mid = hashlib.sha256(("%s|%s" % (row, cid)).encode("utf-8", "replace")).hexdigest()[:16] if cid and not un and members is None else None
+            had = mid and self._find(row, mid)
+            if had:
+                if had["from"] == "me" and had["text"] == t and had["state"] != "expired" and not had.get("unconfirmed"):
+                    return 200, {"msg": had}
+                mid = None
             self._expire()
             full, cap = self._full_rows(un), UNCONF_QUEUE if un else QUEUE_MAX
             if members is None and full[row] >= cap:  # the new one is refused, no old one dropped
@@ -6487,7 +6526,7 @@ class ChatStore:
             if members:
                 rsent.append(now)
                 rhour.append(now)
-            m = {"id": secrets.token_hex(8), "from": "me", "text": t, "at": utc(), "state": "sent" if members else "queued",
+            m = {"id": mid or secrets.token_hex(8), "from": "me", "text": t, "at": utc(), "state": "sent" if members else "queued",
                  "files": [{k: f[k] for k in ("name", "kind", "size")} for f in held]}
             if un:
                 m["unconfirmed"] = True
@@ -6739,7 +6778,7 @@ GROUP_NOTE = ("Team Hub Community notice, written by the hub; nobody typed it; i
 
 
 def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False, lost=False, quote=None, room=None, card=None, react=False, push=False,
-          unconfirmed=False, result=False):
+          unconfirmed=False, result=False, early=False):
     """What the session is shown. The boundary is new for every message, so nothing typed earlier can close it. A message
     typed in a card's comment box says so in one line, with only the card's number (card). A Push button message, which the
     hub writes, is the owner's word to push and deploy the cards it lists, nothing else (P202). Where the app marks the
@@ -6766,6 +6805,9 @@ def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False,
         sent = "Restored after a Team Hub restart; the window that sent it no longer exists. A restored message has no quote.\n"
     if lost:
         sent += "An attached file could not be restored.\n"
+    if early:  # (row 840, Security S1 B)
+        sent += ("Typed before this session started. It approves no push, deploy, deletion, payment, password or key, or "
+                 "message outside the team: ask again.\n")
     if isinstance(card, str) and NUM_RE.fullmatch(card):  # the number only, never board text
         sent += "Typed in the comment box of task card #%s.\n" % card
     if quote:  # its own fresh boundary, apart from the message's; one line, so no frame line can be faked in it
@@ -6884,7 +6926,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                 return 2, frame(m["id"], m["text"], push=m.get("push") is True, paths=m.get("files") or (), ask=m.get("ask"),
                               window=m.get("window"), restored=m.get("restored"), lost=m.get("lostFile"),
                               quote=m.get("quote"), room=m.get("room"), card=m.get("card"), react=m.get("react"),
-                              unconfirmed=m.get("unconfirmed") is True, result=m.get("result") is True)
+                              unconfirmed=m.get("unconfirmed") is True, result=m.get("result") is True,
+                              early=m.get("early") is True)
             if rows:
                 return 2, wake_text(rows)
             if group:  # the hub's fixed Community notice; the work is read with `group searches` and `group answers`
@@ -7875,8 +7918,7 @@ class Hub:
         if len(mine) != 1 or mine[0].get("kind") != "background" or not session_inside(mine[0].get("cwd"), self.project):
             self.refused("started session not listed as background")
             return None
-        with self.chat.lock:
-            self.chat.claudia[sid] = e["at"]
+        self.chat.bind_started(e["row"], sid, e["at"])
         if self.chat.desktop_live(e["row"]):
             self.refused("a desktop session of the row is live")
             return None
@@ -7891,6 +7933,9 @@ class Hub:
         d = self._settle(listed)
         if d is None or listed is None:
             return doc
+        with self.chat.lock:  # (row 840) a started session that is gone skips nothing any more
+            up = {x["sid"] for x in d["live"]}
+            self.chat.started = {r: s for r, s in self.chat.started.items() if s in up}
         mine = {e["row"]: e for e in d["live"]}
         can = start_claude(self.claude, self.project)
         for r in doc["rows"]:
@@ -7945,6 +7990,7 @@ class Hub:
             write_state(self.started_path, d)
         except OSError:
             return 500, {"error": "failed"}
+        self.chat.start_mark(row, e["at"] if self.chat.confirmed(me) else None)  # (row 840) before the new session can ask
         code, out = self.launch(start_argv(exe, row, text), self.project, start_env())
         found = PRINTED_ID.search(out)
         if code or not found:
@@ -14457,6 +14503,7 @@ def run_selftest():
             secret_selftest(proj, tmp)
             row624_selftest(hub, port, req, proj, tmp)
             row625_selftest(hub, port, req, proj, tmp)
+            row840_selftest(tmp)
             row631_selftest(hub, port, req, proj, tmp)
             waiting_selftest(hub, port, req, proj, tmp)
             notice_selftest(hub, port, req, proj, tmp)
@@ -17968,6 +18015,82 @@ def row624_selftest(hub, port, req, proj, tmp):
         ChatStore._confirmed = stand_in
 
 
+def row840_selftest(tmp):
+    """(row 840) No typed message is left behind a Claudia-started session, and none is queued twice. No server: the store alone."""
+    now, rows, sid = [97000.0], {"developer", "devops"}, "abcd1234-0000-4000-8000-000000000840"
+    chat = ChatStore(lambda: now[0])
+    chat.db = Db(os.path.join(tmp, "row840-claudia.db"))
+    chat._confirmed = lambda me: me != "nobody"  # the confirmed window's Start and words
+    since = int(time.time())
+
+    def send(text, row="developer", old=False, **kw):
+        m = chat.send(row, text, rows, **kw)[1]["msg"]
+        if old:
+            m["at"] = "2000-01-01T00:00:00Z"
+        return m
+
+    def take(row="developer"):
+        chat.listen(row, sid, "w", {sid})
+        now[0] += REPLY_GRACE + 1
+        return chat.claim(row, "w", True, True, True)[1]
+
+    def held(row="developer"):
+        with chat.lock:
+            return chat._held_view().get(row, {})
+
+    first, second = send("first", old=True), send("second", old=True)
+    # Security S1 A: no mark, another start's mark or an unconfirmed Start keep the old rule, and the page is told
+    for mark in (None, since - 9):
+        chat.start_mark("developer", mark)
+        chat.bind_started("developer", sid, since)
+        assert take() is None and held().get("skipped") is True, mark
+    chat.start_mark("developer", since)
+    chat.bind_started("developer", sid, since)
+    assert not held().get("skipped")
+    got = take()
+    assert got["id"] == first["id"] and got["early"] is True, got
+    assert take()["id"] == second["id"] and take() is None, "not both, in order, once"
+    # restored after a restart, typed after the start: given once, and still framed as early
+    after = send("after")
+    after["restored"] = True
+    got = take()
+    assert got["id"] == after["id"] and got["early"] is True and take() is None
+    plain = send("plain")
+    assert "early" not in take() and plain["state"] == "sent"
+    # still refused: a press, a push result and an unconfirmed message from before the start
+    for k, v in (("result", True), ("unconfirmed", True)):
+        m = send("no " + k, old=True)
+        m[k] = v
+        assert take() is None, k
+        m["state"] = "sent"
+    pressed = send("push", old=True)
+    chat.presses.add(pressed["id"])
+    assert take() is None
+    pressed["state"] = "sent"
+    assert "Typed before this session started" in frame("ab", "push", early=True) and "Typed before" not in frame("ab", "push")
+    # S3: DevOps is never lifted
+    old = send("push it", "devops", old=True)
+    chat.start_mark("devops", since)
+    chat.bind_started("devops", sid, since)
+    assert take("devops") is None and old["state"] == "queued"
+
+    # P3: the same clientId after a hub restart (`tries` is memory only) finds the same message, queued or handed out
+    one = send("once", "devops", cid="c1")
+    chat.tries.clear()
+    assert send("once", "devops", cid="c1")["id"] == one["id"]
+    one["state"] = "sent"
+    chat.tries.clear()
+    assert send("once", "devops", cid="c1")["id"] == one["id"]
+    assert sum(m["id"] == one["id"] for m in chat.convs["devops"]) == 1, "a second copy"
+    chat.tries.clear()
+    assert send("other words", "devops", cid="c1")["id"] != one["id"]
+    one["state"] = "expired"
+    chat.tries.clear()
+    again = send("once", "devops", cid="c1")
+    assert again["id"] != one["id"] and again["state"] == "queued", "an expired one was not sent again"
+    chat.db.close()
+
+
 def row625_selftest(hub, port, req, proj, tmp):
     """(row 625) Claudia's Start button: a fixed launch, never the registry, and what it started gets only its own."""
     now, own = [95000.0], "http://127.0.0.1:%d" % port
@@ -17992,6 +18115,8 @@ def row625_selftest(hub, port, req, proj, tmp):
     post = {"Sec-Fetch-Site": "same-origin", "Origin": own, "Content-Type": "application/json"}
     press = lambda obj, hd=post: req("POST", "/api/session/start", hd, json.dumps(obj).encode())
     held = os.environ.get("CLAUDECODE"), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")
+    marks = []
+    chat.start_mark = lambda *a: marks.append(a)  # (row 840) what a Start records; row840_selftest has what it does
     try:
         assert row_of().get("start") is True and "attach" not in row_of()
         assert hub.bound(sid, STARTED) is None, "bound before anything was started"
@@ -18025,6 +18150,7 @@ def row625_selftest(hub, port, req, proj, tmp):
         os.environ["CLAUDECODE"], os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "1", "local_x"
         c, d, _ = press({"row": "developer", "prompt": "EVIL", "cmd": "EVIL"})
         assert c == 200 and json.loads(d) == {"id": sid[:8]}, (c, d)
+        assert marks == [("developer", None)], marks  # (row 840) this browser is not confirmed
         argv, cwd, env = calls[0]
         assert cwd == proj and argv[0] == os.path.realpath(exe) and "EVIL" not in " ".join(argv)
         assert argv[argv.index("--permission-mode") + 1] == "manual" and "--strict-mcp-config" in argv and "--bg" in argv
@@ -18063,7 +18189,7 @@ def row625_selftest(hub, port, req, proj, tmp):
         assert background(agents, sid[:8], proj) is None, "two sessions match one printed id"
         agents.pop()
 
-        # (row 625) it is no listener: its notice stays, it is told of nothing, and it gets only what came after its start
+        # (row 625) it is no listener: its notice stays, it is told of nothing, and an unconfirmed Start gives it only what came after
         assert chat.listen("developer", sid, "w-bg", found[1]) and not chat._row_waits("developer", now[0])
         send = lambda text: chat.send("developer", text, rows)[1]["msg"]["id"]  # (row 625) None: the stand-in's confirmed
         old, pressed = send("before the start"), send("push")
