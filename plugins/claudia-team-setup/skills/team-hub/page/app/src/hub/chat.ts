@@ -12,19 +12,33 @@ export interface HubMessage {
   who?: string;
   key?: string;
   other?: boolean;
+  unconfirmed?: true;
   restored?: boolean;
   quote?: string;
   reaction?: string;
+  run?: string;
   preview?: { name: string; url: string; v: number };
 }
 export interface Chats {
   readable: boolean; convs: Record<string, HubMessage[]>; unread: Record<string, number>;
-  push?: { on?: boolean; listening: boolean; confirm?: boolean; state: 'waiting' | 'waking' | 'asked' | 'expired' | 'unanswered' | null };
+  push?: {
+    on?: boolean; listening: boolean; confirm?: boolean; state: 'waiting' | 'waking' | 'asked' | 'expired' | 'unanswered' | 'pushing' | null;
+    direct?: boolean; blocked?: boolean; unlock?: { left: number }; release?: PushRelease | null;
+  };
+  held?: Record<string, { id: string; state?: string; restored?: true; unconfirmed?: true; skipped?: true }>;
   history?: 'aside' | 'blocked' | 'full' | 'write_failed';
   restoreFailed?: true;
   password?: boolean;
   noPassword?: boolean;
 }
+
+export interface PushRelease { digest: string; cards: string[]; repos: Partial<Record<PushRepo, string>>; view?: string; view_detail?: PushDetail }
+export type PushRepo = 'project' | 'team';
+export interface PushDetail {
+  repos: { name: PushRepo; count: number; commits: { sha: string; subject: string }[]; paths: string[]; more: number; risky: string[]; cards: string[]; word?: string }[];
+  public?: { commits: number; check: string };
+}
+export type PushAddresses = Partial<Record<PushRepo, { now: string | null; was: string | null }>>;
 
 let cache: Promise<Chats> | undefined;
 let until = 0;
@@ -155,8 +169,14 @@ function quoted(row: string, quote: string, reply: MessageInfo): MessageInfo['re
 type Sender = { id: number | null; handle: string | null; avatar: string | null; avatarUrl?: string | null };
 
 const rowOf = new Map<number, string>();
+const runs = new Map<string, Set<number>>();
 export function bubbles(row: string, m: HubMessage, them: Sender): MessageInfo[] {
   const out = bubbles0(row, m, them);
+  if (m.run) {
+    const all = runs.get(m.run) ?? new Set<number>();
+    runs.set(m.run, all.add(out[0]!.id));
+    Object.assign(out[0]!, { replaces: [...all].filter((n) => n < out[0]!.id) });
+  }
   if (m.quote) out[0] = { ...out[0]!, replyTo: quoted(row, m.quote, out[0]!) ?? { id: 0, handle: them.handle, body: m.quote, deleted: false, removedByStaff: false } };
   for (const b of out) {
     rowOf.set(b.id, row);
@@ -308,14 +328,18 @@ export async function removeMessage(n: number) {
   for (const [k, v] of ids) if (v.split(':')[0] === id) gone(k);
 }
 export const sendAgain = (row: string, text: string) => act('/api/chat/send', { row, text: plain(text), clientId: crypto.randomUUID() });
-export async function askPush(rows: string[], rev: string) {
-  const { status, body } = await hubPost('/api/board/push', { rows, rev });
+async function pushPost(path: string, data: object) {
+  const { status, body } = await hubPost(path, data);
   cache = undefined;
   const error = (body as { error?: unknown } | null)?.error;
-  if (status !== 200) throw new ApiError(status, typeof error === 'string' ? error : 'server');
+  if (status !== 200) throw new ApiError(status, typeof error === 'string' ? error : 'server', body);
 }
+export const askPush = (rows: string[], rev: string, release?: { digest: string; view: string }) =>
+  pushPost('/api/board/push', release ? { rows, rev, release, pin: '' } : { rows, rev });
+export const confirmAddress = (view: string) => pushPost('/api/board/push/confirm', { view });
 export const dismiss = (q: string) => act('/api/chat/drop', { q });
 export const discard = async (id: string) => (await act('/api/chat/discard', { id }), gone(num(id)));
+export const retry = (id: string) => act('/api/chat/retry', { id });
 
 interface Question { q: string; line: string }
 const asks = new Map<number, { open?: Question; shown?: Question; cancelled?: string; all?: Question[]; picked?: string }>();

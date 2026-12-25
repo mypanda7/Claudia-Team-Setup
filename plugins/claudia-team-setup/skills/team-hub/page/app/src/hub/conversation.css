@@ -3,6 +3,8 @@
 
 .pc-hub-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; width: 100%; max-width: 640px; margin: 0 auto; padding: 0 16px; text-align: center; }
 .pc-hub-line p { margin: 0; overflow-wrap: anywhere; }
+.pc-hub-line p:has(> .pc-working-dot) { display: flex; gap: 8px; text-align: left; }
+.pc-hub-line .pc-working-dot { flex: none; margin-top: calc((1lh - 8px) / 2); }
 .pc-hub-line.pc-start { justify-content: space-between; text-align: left; }
 .pc-hub-line.pc-start .btn { min-height: 44px; }
 .pc-hub-line.pc-start > div { width: 100%; }

@@ -80,7 +80,7 @@ body.pc-card-open { padding-right: 320px; }
 .pc-board-move[open] summary::after { content: "▴"; }
 .pc-board-push { min-height: 44px; }
 .pc-board-push .pc-working-dot { background: currentColor; }
-.pc-board-push .pc-working-dot.still { animation: none; }
+:is(.pc-board-push, .pc-hub-line) .pc-working-dot.still { animation: none; }
 .pc-board-pushlist { display: grid; gap: 8px; margin: 0; padding: 0 0 0 16px; overflow-wrap: anywhere; }
 .pc-board-col ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .pc-board-rail { flex: 0 0 40px; display: flex; justify-content: center; align-items: flex-start; padding: 12px 0; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: inherit; cursor: pointer; }

@@ -53,7 +53,7 @@ export const contact = (row: Row, i: number, chat: Chats): Contact => {
 
 export { roomId };
 
-interface Team { rows: Row[]; rooms?: Record<string, string[] | undefined> }
+interface Team { project?: string; rows: Row[]; rooms?: Record<string, string[] | undefined> }
 let team: Promise<Team> | undefined;
 let until = 0;
 function rows() {
@@ -66,6 +66,7 @@ function rows() {
     },
   )));
 }
+export const projectName = () => rows().then((t) => t.project);
 export const staleTeam = () => void (until = 0);
 export async function contacts() {
   const [{ rows: all }, chat] = await Promise.all([rows(), chats()]);
@@ -102,7 +103,9 @@ async function conversation(id: string, visit = false) {
   const chat = await chats();
   const conv = chat.convs[who.key] ?? [];
   showing(who.id, conv);
-  publish(who.id, { name: who.other.handle!, status: who.session, row: who.key, link: who.link, canStart: who.canStart, attach: who.attach, readable: chat.readable, last: conv.at(-1), history: chat.history, restoreFailed: chat.restoreFailed });
+  const last = conv.at(-1);
+  const wake = chat.held?.[who.key];
+  publish(who.id, { name: who.other.handle!, status: who.session, row: who.key, link: who.link, canStart: who.canStart, attach: who.attach, readable: chat.readable, last, history: chat.history, restoreFailed: chat.restoreFailed, wake: wake?.id === last?.id ? wake : undefined, tellsHeld: !!chat.held, unconfirmed: chat.push?.confirm });
   await loadMedia(who.key, conv);
   const said = (m: (typeof conv)[number]) => {
     const asked = m.answers && conv.find((x) => x.ask === m.answers);

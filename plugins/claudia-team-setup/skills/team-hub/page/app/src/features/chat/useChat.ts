@@ -25,7 +25,8 @@ export interface Draft {
 const quoteDeleted = (m: MessageInfo): MessageInfo => (m.replyTo ? { ...m, replyTo: { ...m.replyTo, body: null, deleted: true } } : m);
 
 export function mergeItems(prev: Item[], msgs: MessageInfo[], hasOlder: boolean): Item[] {
-  const next = [...prev];
+  const replaced = new Set(msgs.flatMap((m) => (m as { replaces?: number[] }).replaces ?? []));
+  const next = prev.filter((x) => !(x.kind === 'message' && replaced.has(x.m.id)));
   const loaded = prev.flatMap((x) => (x.kind === 'message' && x.m.id > 0 ? [x.m.id] : []));
   const oldest = loaded.length ? Math.min(...loaded) : 0;
   for (const m of msgs) {
