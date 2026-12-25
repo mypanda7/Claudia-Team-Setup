@@ -1754,7 +1754,8 @@ STAGE_MAP = tuple((re.compile(rx, re.I), col) for rx, col in (  # first match wi
     (r"\bqueued\b", "backlog")))
 # (card 843) an audit the current part says has passed, in the words the ready rule of STAGE_MAP does not read
 AUDITED = re.compile(r"\baudit passed\b|\bpassed (?:its |the )?(?:(?:QA|checks) and )?audit\b", re.I)
-UNAUDITED = re.compile(r"\b(?:not|never)(?: yet)? passed\b|\baudit (?:has )?(?:not|never)(?: yet)? passed\b", re.I)
+# any negated or not-yet word spoils its whole clause, so a doubtful one stays in Audit
+UNAUDITED = re.compile(r"[^.;]*(?:\b(?:no|not|never|yet|once|when|if|unless|until|before|after)\b|n['’]t\b)[^.;]*", re.I)
 # the fixed tag `Hold: owner | session <name> | outside <what>` holds a card like the words (PS34)
 HELD = re.compile(r"\bheld until\b|\bwaiting\b|\bowner's call\b|\bHold:", re.I)
 # in a card that would be Ready to push any "held" or "on hold" holds it; the Held tag of the other columns keeps HELD's words (P277, row 638)
@@ -15320,7 +15321,9 @@ def kanban_selftest(hub, port, req, proj, tmp):
                        ("checks and audit passed. Hold: owner (type the push word). Was: QA PASS", "qa"),
                        ("re-audit passed; goes in a release. Was: QA PASS", "qa"), ("passed its audit. Was: QA PASS", "qa"),
                        ("passed QA and audit. Was: QA PASS", "qa"), ("audit not passed yet. Was: QA PASS", "audit"),
-                       ("not yet passed audit. Was: QA PASS", "audit"), ("passed its checks; audit next. Was: QA PASS", "audit")):
+                       ("not yet passed audit. Was: QA PASS", "audit"), ("passed its checks; audit next. Was: QA PASS", "audit"),
+                       ("no audit passed yet. Was: QA PASS", "audit"), ("hasn't passed audit. Was: QA PASS", "audit"),
+                       ("not audit passed. Was: QA PASS", "audit"), ("goes live once it has passed audit. Was: QA PASS", "audit")):
         assert stage_col(stage)[0] == col, (stage, stage_col(stage))
     assert stage_col("checks and audit passed. Hold: owner (type the push word). Was: QA PASS")[1] == ["held"]
     assert stage_col("AUDIT FAIL")[1] == ["fixes"]
