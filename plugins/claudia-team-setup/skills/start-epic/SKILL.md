@@ -1,6 +1,6 @@
 ---
 name: start-epic
-description: Build an epic's cards into pull requests, one card at a time, through the team chain, judging each card against its recorded acceptance criteria with a checkpoint after each. Use when the owner says to start, continue or plan an epic, or names a card to build from the board.
+description: Build an epic's cards into pull requests, independent cards at the same time, through the team chain, judging each card against its recorded acceptance criteria with a checkpoint after each. Use when the owner says to start, continue or plan an epic, or names a card to build from the board.
 disable-model-invocation: true
 ---
 
@@ -10,7 +10,7 @@ Team skills named here are not listed in the session: read `skills/<name>/SKILL.
 
 Delegation: where the project's CLAUDE.md has a gateway section, any step of this skill that produces text (code, copy, a plan, a test list, a review, a summary, a brief) may go to the outside models under "Delegation first" in the `team-workflow` skill; the work is split into pieces that run at once, each with its judges (`gateway.py cycle`); whoever runs this skill checks the combined output once against the requirement (the brief, the owner's words, the project's rules) before using it and stays responsible for the result.
 
-You drive ONE epic from backlog to open pull requests, card by card. You are a thin
+You drive ONE epic from backlog to open pull requests, independent cards at the same time (PS74). You are a thin
 orchestrator: the team chain in `team-workflow` builds each card; this skill adds the order, the
 single source of truth and the acceptance loop.
 
@@ -29,8 +29,8 @@ verdicts in `<turn folder>/verdicts.md`, and say that nothing is recorded on a b
 - **The board is the source.** Build from what the epic's record says. Chat, memory and
   hand-written prompts are not sources. If the owner tells you something the record lacks, record
   it first (Rulings, below), then build.
-- **One card in progress at a time, one checkpoint per card.** One `executor` piece writes source
-  at a time, as `team-workflow` requires.
+- **One checkpoint per card, independent cards at the same time.** One writer per worktree, as many worktrees as
+  independent cards; a card that needs another's result waits for it (`team-workflow` skill, "Safe parallel work", PS74).
 - **Never push the release branch. Never route around a gate.** Design approval and "build ahead
   of design" are the owner's switches. Every push, merge and board write on a live system needs
   the owner's 1, through `devops` PROPOSE.
@@ -77,7 +77,7 @@ verdicts in `<turn folder>/verdicts.md`, and say that nothing is recorded on a b
 7. **Pull request** (`devops` PROPOSE, the owner's 1): the card's link token, one line per
    criterion (`AC-n — verdict — evidence`), each design link built from, screenshots for UI
    criteria.
-8. **Checkpoint: pause.** What was built, the verdicts, the tests and where they ran, the pull
+8. **Checkpoint: pause this card only.** The other independent cards go on (PS74). What was built, the verdicts, the tests and where they ran, the pull
    request, any decision recorded, the next card. The `auditor` runs before a card is called
    done.
 
@@ -114,5 +114,6 @@ before any push, zero failures (`team-workflow` skill, "Check, QA, audit", item 
 - Satisfied without evidence, or unit tests standing in for a browser check of layout, layering
   or dismissal.
 - Building from a ruling not yet recorded, or from a hand-written prompt.
-- A branch cut from the wrong base, tests on production, two cards in progress.
+- A branch cut from the wrong base, tests on production, two cards in progress that
+  share files or need each other's result (PS74).
 - Questions trickled across the run instead of one batch.

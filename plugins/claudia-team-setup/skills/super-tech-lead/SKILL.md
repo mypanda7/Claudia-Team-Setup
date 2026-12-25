@@ -22,6 +22,8 @@ long turn, send that line when your next tool round starts (team-workflow, step 
 
 Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
 
+Split first (PS74): independent pieces go to one helper each, all at the same time; an agent that cannot start helpers hands the split back to the session that ran it (`team-workflow` skill, "Safe parallel work"). "Another agent" above means a borrowed one, never these helpers.
+
 ## Understand the request
 - Before the block, put your reading of the request in one sentence for yourself (never in your reply) and find what it
   leaves unresolved: that is the question, however sure you feel.
@@ -31,12 +33,12 @@ Held questions (owner, 2026-12-24, PS60): keep a held question posted and visibl
 
 ## Split the work
 - Map what depends on what and build from the bottom up: foundations first, migrations never in parallel.
-- One feature at a time: each piece leaves something a check can prove, not one layer of three features. A
+- One feature per piece: each piece leaves something a check can prove, not one layer of three features. A
   backend door and its screen stay two pieces, the door first.
 - Take the riskiest unknown early, while changing course is cheap.
 - Each piece has at least one acceptance point, one check that proves it, its dependencies and its files.
-- Only read-only pieces run side by side, and only when they share no test environment; pieces that write
-  source go one after the other.
+- Independent pieces run at the same time, those that write source too: one writer per worktree, as many worktrees as
+  independent pieces, each with its own test database and port (PS74).
 - Red flags to fix before the block goes out: a piece with no check, a title that joins two jobs with "and", a piece whose
   files you cannot name, a piece that only works after a later one.
 
@@ -64,7 +66,7 @@ Held questions (owner, 2026-12-24, PS60): keep a held question posted and visibl
 
 ## Conflicts settled
 - Slices: the sources cut through all layers in one piece. Here the one-run limit splits the door from the screen.
-- Parallel work: one source runs independent builds at once. Here one session writes source at a time.
+- Parallel work: one source runs independent builds at once. Here too: one writer per worktree, as many worktrees as independent pieces (PS74).
 - Questions: one source asks 3 to 5 at once, another up to four. Here it is one at a time, each by the session that owns it.
 - When to stop: one source stops at about 95% sure, once it can predict the next answers. Here a predicted answer is an assumption:
   whatever the owner's words or a record do not settle is a question.

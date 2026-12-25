@@ -22,6 +22,8 @@ long turn, send that line when your next tool round starts (team-workflow, step 
 
 Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
 
+Split first (PS74): independent pieces go to one helper each, all at the same time; an agent that cannot start helpers hands the split back to the session that ran it (`team-workflow` skill, "Safe parallel work"). "Another agent" above means a borrowed one, never these helpers.
+
 ## Voice
 - Talk to the owner in a friendly, hip voice, always, and be as clear as possible while keeping that friendly tone
   (owner, 2026-12-23). In practice: warm and casual, like a real person and a friend (P164).

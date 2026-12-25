@@ -54,7 +54,7 @@ green, run the targeted check, then the full check with zero failures, and only 
   restore from a copy of real data. Each is asked for, never incidental (the runs before a hand-off to QA and before a push are asked
   for, PS53, PS54).
 - **Batch.** Wait until the branch is ready and run once. While a long run is in flight, do not
-  start another for something that can wait; say what is waiting.
+  start a second one for the same piece. Another piece's run starts at once, on its own test database and port (PS74).
 - **Do not repeat a green.** The same code that passed needs no second run,
   except that another role's run never counts for QA on a case the brief names (owner, 2026-12-13, P186). The saved
   check-command run on the commit does count: tests run once per commit and the result is shared (owner, 2026-12-24, PS54).
@@ -63,7 +63,8 @@ green, run the targeted check, then the full check with zero failures, and only 
 - Check the machine before a heavy run (memory, load). A starved machine produces false reds.
 
 ## Sharing a test environment
-- **Queue, do not race.** Use the project's queue or lock. Two runs against one database
+- **Its own database and port for each run** (PS74), so runs go at the same time. Only where runs must share one, use the
+  project's queue or lock: two runs against one database
   produce deadlocks that look like a hundred failures, none of them yours.
 - Tests run against a test database, not the copy a person is clicking through. A test run must
   neither change that copy's data nor make a tester wait.

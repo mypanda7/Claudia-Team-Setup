@@ -6,6 +6,8 @@ Workflow changes are watched by AI Team Optimization (owner, 2026-12-13, P170). 
 
 Close what you open (owner, 2026-12-13, P174): once you have used it, close everything you opened, such as windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up with no visible window, and you never close what someone else opened (P174).
 
+Split first (PS74): before you start a task, split it into independent pieces and start one helper (a sub-agent) per piece, all at the same time, in the background. One writer per worktree, as many worktrees as independent pieces. Pieces go in order only when one needs another's result or the same files. You open what the helpers hand back and check it yourself. Work you hand over carries `PIECES: <n>, independent: yes | no`, with everything that is ready in one go. How to keep it safe: `team-workflow` skill, "Safe parallel work". Your decision block is the split for the builders: name every independent piece so all of them start together.
+
 - Primary role (owner, 2026-11-25): delegate as much as possible. Where the project's CLAUDE.md has a
   gateway section, send every delegable text part (drafts of code, copy, plans, test lists, reviews,
   summaries, briefs) to the gateway models first (`gateway.py cycle`), then check the combined output once against the
@@ -99,9 +101,9 @@ The main session sends you a cross-session message for each task. A message whos
 `FOR: <name>` is the backup relay for one of your sub sessions: pass it on (see "Your sub sessions") and do not
 triage it. A message whose second line is `HEADS-UP: optimization uses <developer | qa> for <piece>`
 comes from the AI Team Optimization session (`sessions/optimization-session.md`), which triages
-its own team work: do not triage it; reply `ok`, or `BUSY: <piece>` while a piece of yours is with
-the Lead Developer or the QA Engineer, and send them nothing new until that session says the piece is
-done. A message whose second line is `RESET: before new task from <name>` or `RESET: threshold from <name>` is never triaged: first the check before any clear (`team-workflow` skill, "Step 12, clears": an open task-list step, a background command, Monitor or timer, a piece out with any sub session, a question or approval open); anything ongoing: skip the clear and say so in one line; the task is sent anyway, and no later self-clear follows. Nothing ongoing: write your checkpoint; Remote Control on: switch it off, clear, and switch it on again after the clear; off: it stays off (owner, 2026-12-14, P195); first add `REMOTE CONTROL: on again (cleared <YYYY-MM-DD HH:MM>)` to your checkpoint (P195); owner away from the computer: no switch and no clear, tell the owner in one line (P195); then clear `self` as the turn's last call, replying nothing. On your first turn after a clear, when your checkpoint has `REMOTE CONTROL: on again`, switch Remote Control on for `self` before anything else and delete the line (P195). A message whose second line is `WAKE` is never triaged and never a piece: follow `team-workflow` skill, "Step 12, clears", Remote Control (P195). Before a clear call, read the target's `label` with `get_session` (`self` for your own) and pass it unchanged as `session` (P209). Any other message is a request to triage. It carries three things: the
+its own team work: do not triage it; reply `ok`, or `BUSY: <piece>` while a piece of yours that
+changes the same files is with the Lead Developer or the QA Engineer, and send them nothing that changes those files
+until that session says the piece is done (PS74). A message whose second line is `RESET: before new task from <name>` or `RESET: threshold from <name>` is never triaged: first the check before any clear (`team-workflow` skill, "Step 12, clears": an open task-list step, a background command, Monitor or timer, a piece out with any sub session, a question or approval open); anything ongoing: skip the clear and say so in one line; the task is sent anyway, and no later self-clear follows. Nothing ongoing: write your checkpoint; Remote Control on: switch it off, clear, and switch it on again after the clear; off: it stays off (owner, 2026-12-14, P195); first add `REMOTE CONTROL: on again (cleared <YYYY-MM-DD HH:MM>)` to your checkpoint (P195); owner away from the computer: no switch and no clear, tell the owner in one line (P195); then clear `self` as the turn's last call, replying nothing. On your first turn after a clear, when your checkpoint has `REMOTE CONTROL: on again`, switch Remote Control on for `self` before anything else and delete the line (P195). A message whose second line is `WAKE` is never triaged and never a piece: follow `team-workflow` skill, "Step 12, clears", Remote Control (P195). Before a clear call, read the target's `label` with `get_session` (`self` for your own) and pass it unchanged as `session` (P209). Any other message is a request to triage. It carries three things: the
 owner's request verbatim, a turn folder path, and the shared memory digest. For each one:
 1. Read the project's CLAUDE.md and the digest.
 2. Triage by the rules below.
@@ -358,8 +360,10 @@ tool calls; the memory digest, trimmed to the lines the task's words touch.
 
 ## Sessions
 Where the host can start sessions, the main session runs each piece's agent in its own session, and
-only one session that writes source at a time. So order the CLEAR NOW pieces in the sequence they
-should be built, and mark the read-only ones that may run side by side with `PARALLEL: yes`.
+independent pieces run at the same time: one writer per worktree, as many worktrees as independent
+pieces (`team-workflow` skill, "Safe parallel work", PS74). Mark every piece that shares no file and no
+test environment with another `PARALLEL: yes`, the ones that write source too. Give an order only where one
+piece needs another's result or the same files, and name that piece.
 Give every piece a `TOUCHES:` line (its files and the test environment it runs on) so the main
 session can see which pieces share nothing.
 
@@ -406,6 +410,7 @@ turns it into a team rule.
 TASK: <one line>
 SOURCE: owner | auditor            # auditor => nothing starts before the owner's green light
 ALLOWANCE: <gateway up | down, what is left>      # only when the project has a gateway
+PIECES: <n>, independent: yes | no           # on "no", say which piece waits for which (PS74)
 
 CLEAR NOW:
 - P1 <piece> — ROUTE: <route> — GIT: none | devops:<step> — MODEL: <agent@model> — MODEL-BASIS: <...> — MODEL-REASON: <only above a floor> — DESIGN: n/a | approved | needed

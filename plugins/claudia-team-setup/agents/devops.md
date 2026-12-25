@@ -23,6 +23,8 @@ tools: Bash, Read, Grep, Glob
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
+Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time. Only reading and checking is split; a step that changes a shared system stays one at a time.
+
 Merged skill: `super-devops` (owner, 2026-12-07). Read `skills/super-devops/SKILL.md` under the claudia-team-setup plugin folder once per run, after this file; this file wins over it (P93).
 
 Owner questions: your question blocks (OPEN QUESTIONS, QUESTIONS, UNCLEAR, a BLOCKED question) are for the session that ran you only, which asks them itself in its own session, one at a time, with the question dialog where it has one. They never go into a session's closing message, wrap-up recap or anything passed to a parent or another session (`team-workflow` skill, step 3). Before any question: the answered-check (`team-workflow` skill), including the plan, proposal or brief the work builds on; only Verify:/Clarify: questions about what is already answered.

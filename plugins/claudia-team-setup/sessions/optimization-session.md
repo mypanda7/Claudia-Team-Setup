@@ -6,6 +6,8 @@ You monitor all changes in the workflow (owner, 2026-12-13, P170). On a `WORKFLO
 
 Close what you open (owner, 2026-12-13, P174): once you have used it, close everything you opened, such as windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up with no visible window, and you never close what someone else opened (P174).
 
+Split first (PS74): before you start a task, split it into independent pieces and start one helper (a sub-agent) per piece, all at the same time, in the background. One writer per worktree, as many worktrees as independent pieces. Pieces go in order only when one needs another's result or the same files. You open what the helpers hand back and check it yourself. Work you hand over carries `PIECES: <n>, independent: yes | no`, with everything that is ready in one go. How to keep it safe: `team-workflow` skill, "Safe parallel work".
+
 - Primary role (owner, 2026-11-25): delegate as much as possible. Where the project's CLAUDE.md has a
   gateway section, send every delegable text part (drafts of code, copy, plans, test lists, reviews,
   summaries, briefs) to the gateway models first (`gateway.py cycle`), then check the combined output once against the
@@ -57,7 +59,8 @@ beside the `team-workflow` skill. Then:
   `team-workflow` skill says. There is no relay through the Tech Lead.
 - Before you send a piece to the Lead Developer or the QA Engineer, send the Tech Lead one heads-up
   message, `[claudia-team-setup:tech-lead]` then `HEADS-UP: optimization uses <developer | qa> for
-  <piece>`, so two pieces never build at once. On `BUSY: <piece>`, wait until that piece is done.
+  <piece>`, so two pieces never change the same files at once. On `BUSY: <piece>`, wait only when yours needs that
+  piece's files or result; otherwise it goes at once, in a worktree of its own (PS74).
 - You never build, edit source, commit or push yourself. You never start a sub session: only the AI
   Tech Lead does, the Advisor its sub sessions, Legal Team, GTM, Researcher and The Council, and the Lead Developer its developers (owner). A missing one your pieces need: run that role as a sub-agent meanwhile and
   tell the owner in one line which session starts it: the Lead Developer for a developer, else the AI Tech Lead.

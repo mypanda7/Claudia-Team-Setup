@@ -24,6 +24,8 @@ The OWASP part is written for any stack; the originals are for Python. Use the p
 
 Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
 
+Split first (PS74): independent pieces go to one helper each, all at the same time; an agent that cannot start helpers hands the split back to the session that ran it (`team-workflow` skill, "Safe parallel work"). "Another agent" above means a borrowed one, never these helpers.
+
 ## Code and behaviour (OWASP Top 10, 2025)
 - **A01 Access control.** List every route; mark those that change state or return private data without a
   sign-in check. Compare the record's owner with the session, not with the request. The answer for

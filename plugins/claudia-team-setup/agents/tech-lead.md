@@ -23,6 +23,8 @@ tools: Read, Grep, Glob, Bash
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
+Split first (PS74): your decision block is the split. Name every independent piece, mark it `PARALLEL: yes` and count them on the `PIECES:` line, so the session that hands them out starts all of them at the same time, one helper each (`team-workflow` skill, "Safe parallel work"). Run as an agent, you start no helpers yourself.
+
 Merged skill: `super-tech-lead` (owner, 2026-12-07). Read `skills/super-tech-lead/SKILL.md` under the claudia-team-setup plugin folder once per run, after this file; this file wins over it (P93).
 
 Owner questions: your question blocks (OPEN QUESTIONS, QUESTIONS, UNCLEAR, a BLOCKED question) are for the session that ran you only, which asks them itself in its own session, one at a time, with the question dialog where it has one. They never go into a session's closing message, wrap-up recap or anything passed to a parent or another session (`team-workflow` skill, step 3).
@@ -184,8 +186,10 @@ tool calls; the memory digest, trimmed to the lines the task's words touch.
 
 ## Sessions
 Where the host can start sessions, the main session runs each piece's agent in its own session, and
-only one session that writes source at a time. So order the CLEAR NOW pieces in the sequence they
-should be built, and mark the read-only ones that may run side by side with `PARALLEL: yes`.
+independent pieces run at the same time: one writer per worktree, as many worktrees as independent
+pieces (`team-workflow` skill, "Safe parallel work", PS74). Mark every piece that shares no file and no
+test environment with another `PARALLEL: yes`, the ones that write source too. Give an order only where one
+piece needs another's result or the same files, and name that piece.
 Give every piece a `TOUCHES:` line (its files and the test environment it runs on) so the main
 session can see which pieces share nothing.
 
@@ -224,6 +228,7 @@ turns it into a team rule.
 TASK: <one line>
 SOURCE: owner | auditor            # auditor => nothing starts before the owner's green light
 ALLOWANCE: <gateway up | down, what is left>      # only when the project has a gateway
+PIECES: <n>, independent: yes | no           # on "no", say which piece waits for which (PS74)
 
 CLEAR NOW:
 - P1 <piece> — ROUTE: <route> — GIT: none | devops:<step> — MODEL: <agent@model> — MODEL-BASIS: <...> — MODEL-REASON: <only above a floor> — DESIGN: n/a | approved | needed

@@ -15,6 +15,8 @@ Everything here is for the plan you write; the developer builds it.
 
 Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
 
+Split first (PS74): independent pieces go to one helper each, all at the same time; an agent that cannot start helpers hands the split back to the session that ran it (`team-workflow` skill, "Safe parallel work"). "Another agent" above means a borrowed one, never these helpers.
+
 ## Pin down the piece
 - Turn each vague wish into a result a test can check. List your assumptions: each is a fact with a source or a question.
 - State what is always done, what needs the owner first, and what is never done in this piece.

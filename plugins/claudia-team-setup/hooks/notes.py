@@ -386,6 +386,56 @@ def selftest() -> None:
     print("notes selftest ok")
 
 
+def without_split_step(folder: str) -> list:
+    """The session files in this folder that lack the split step in their first 20 lines (PS74)."""
+    missing = []
+    for name in sorted(os.listdir(folder)):
+        if name.endswith("-session.md"):
+            with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                top = handle.read().splitlines()[:20]
+            if not any(line.startswith("Split first (PS74): ") and "one helper" in line
+                       and '"Safe parallel work"' in line for line in top):
+                missing.append(name)
+    return missing
+
+
+# Lines that said the opposite of "Safe parallel work" or named a second sender to QA; they must not come back (PS74).
+RETIRED = (
+    ("skills/team-workflow/SKILL.md", "The one-builder-per-group order"),
+    ("skills/start-epic/SKILL.md", "to open pull requests, card by card"),
+    ("skills/start-epic/SKILL.md", "**Checkpoint: pause.**"),
+    ("skills/start-epic/SKILL.md", "two cards in progress."),
+    ("sessions/developer-session.md", "send that piece to QA"),
+    ("sessions/qa-session.md", "against the current checkout"),
+)
+
+
+def retired_lines(root: str) -> list:
+    """The RETIRED lines still in the files under this folder, line breaks ignored (PS74)."""
+    found = []
+    for name, words in RETIRED:
+        with open(os.path.join(root, name), encoding="utf-8") as handle:
+            if words in " ".join(handle.read().split()):
+                found.append(f"{name}: {words}")
+    return found
+
+
+def split_step_selftest() -> None:
+    step = 'Split first (PS74): one helper per piece (`team-workflow` skill, "Safe parallel work").\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, text in (("good", "# A\n\n" + step), ("none", "# A\n"), ("late", "# A\n" * 20 + step)):
+            with open(os.path.join(tmp, name + "-session.md"), "w", encoding="utf-8") as handle:
+                handle.write(text)
+        assert without_split_step(tmp) == ["late-session.md", "none-session.md"], without_split_step(tmp)
+    folder = os.path.join(PLUGIN_DIR, "sessions")
+    assert os.path.isfile(os.path.join(folder, "qa-session.md")), "no session files found"
+    missing = without_split_step(folder)
+    assert not missing, "session files without the split step: " + ", ".join(missing)
+    with open(os.path.join(PLUGIN_DIR, "skills", "team-workflow", "SKILL.md"), encoding="utf-8") as handle:
+        assert "\n### Safe parallel work\n" in handle.read(), "the split step points at a section that is not there"
+    assert not retired_lines(PLUGIN_DIR), "retired lines are back: " + "; ".join(retired_lines(PLUGIN_DIR))
+
+
 def main() -> None:
     if (os.environ.get("CLAUDIA_TEAM_SETUP_NOTES_OFF") or os.environ.get("STARTUP_TEAM_NOTES_OFF")) == "1":  # old name
         return
@@ -410,6 +460,7 @@ def main() -> None:
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["selftest"]:
+    split_step_selftest()
     selftest()
 elif __name__ == "__main__":
     try:

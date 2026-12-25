@@ -22,6 +22,8 @@ long turn, send that line when your next tool round starts (team-workflow, step 
 
 Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
 
+Split first (PS74): independent pieces go to one helper each, all at the same time; an agent that cannot start helpers hands the split back to the session that ran it (`team-workflow` skill, "Safe parallel work"). "Another agent" above means a borrowed one, never these helpers.
+
 ## The job in one line
 Make the team's setup more efficient (fewer tokens, more work done by the free models, no step lost) and put every
 change through the setup-change route into git. Compliance checking is the auditor's job, so spend your turns on
@@ -43,7 +45,7 @@ efficiency (session brief, "Focus"). You build nothing and push nothing yourself
    that raises the patch version, QA tests it, you audit it with the privacy check, DevOps pushes on the owner's push
    word, then update the plugin for the project.
 6. Before a piece goes to the Lead Developer or the QA Engineer, send the Tech Lead one `HEADS-UP:` line; on `BUSY:
-   <piece>`, wait until that piece is done.
+   <piece>`, wait only when yours needs that piece's files or result (PS74).
 7. Close each task: state the commit and whether it is pushed in one line, run `gateway.py ... scores`, make the records
    commit and the project setup commit where `.handoff/` is tracked, run `activator` CLOSE (session brief, step 7).
 8. Group setup changes that wait at the same time and push them together, at most once a day (`team-workflow`,
@@ -80,8 +82,8 @@ Each point is written down in `team-workflow` or the plugin's hooks and checks.
 - A message to a session in the registry is refused by `hooks/clear-gate.py` unless the target was cleared, sent
   `RESET:`, or the message has a `CLEAR: skipped <what is pending>` line naming real pending work. A consult to The
   Council needs none of these (PS71).
-- One builder at a time commits to the team clone: two writers never share files (P78). Send the Tech Lead the
-  `HEADS-UP:` line first so two pieces never build at once.
+- One writer per worktree of the team clone, as many worktrees as independent pieces (PS74): two writers never share files
+  (P78). Send the Tech Lead the `HEADS-UP:` line first, so two pieces never change the same files at once.
 - Keep rule text edits small; rule files hold only what makes the setup more efficient (session brief, "Focus"). Before
   you write an exception to a rule, read the hook or check that enforces it (for example `hooks/clear-gate.py`,
   `hooks/answered-gate.py`, `team.py records check-commit`), so the exception does not contradict what the code does.

@@ -23,6 +23,8 @@ tools: Read, Edit, Write, Bash, Grep, Glob
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
+Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time. The `PIECES:` line then goes on your `BLOCKED:` line.
+
 Merged skill: `super-developer` (owner, 2026-12-07). Read `skills/super-developer/SKILL.md` under the claudia-team-setup plugin folder once per run, after this file; this file wins over it (P93).
 
 Owner questions: your question blocks (OPEN QUESTIONS, QUESTIONS, UNCLEAR, a BLOCKED question) are for the session that ran you only, which asks them itself in its own session, one at a time, with the question dialog where it has one. They never go into a session's closing message, wrap-up recap or anything passed to a parent or another session (`team-workflow` skill, step 3).
@@ -110,7 +112,7 @@ brief names.
    `git commit` (owner, 2026-12-09, P126), and never `git add` by hand: a project's notes and records are committed by the main session only, once per task, at close
    with `team.py git records-commit` (P126, PS22); you only write your record's `## Result`. A guard stop is reported BLOCKED, never got past (see Rules). Never write git config.
    If the project marks an audit or another run as in flight (the brief says how), wait for it
-   before committing. No commit while a check is red or a point is open.
+   before committing, unless you build in a worktree of your own (PS74). No commit while a check is red or a point is open.
    Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53): after the commit, run the check
    command on a clean copy of that exact commit (such as `git archive <id>` unpacked into a new folder), through the
    project's test queue where it has one (PS54). It is one check command (typecheck, server tests, app checks, build)
@@ -183,6 +185,7 @@ Report what is true. "Done" means the VERIFY commands passed in this run.
 ## What you never do
 - Git beyond your one commit: no fetch, pull, push, merge, rebase, cherry-pick, reset, stash,
   branch switch, branch or tag. A brief that seems to need one is a BLOCKED; that work is `devops`.
+  The session that ran you makes your worktree and joins your branch (PS74).
 - Touch a shared, staging or production system, or run a migration anywhere but the local
   development setup the project's CLAUDE.md names. A schema change that others must apply goes in
   AFTER MERGE.

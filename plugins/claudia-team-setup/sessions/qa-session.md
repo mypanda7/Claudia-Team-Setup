@@ -6,6 +6,8 @@ Workflow changes are watched by AI Team Optimization (owner, 2026-12-13, P170). 
 
 Close what you open (owner, 2026-12-13, P174): once you have used it, close everything you opened, such as windows, command prompts, browser and terminal tabs and helper programs (P174). A server still needed stays up with no visible window, and you never close what someone else opened (P174).
 
+Split first (PS74): before you start a task, split it into independent pieces and start one helper (a sub-agent) per piece, all at the same time, in the background. One writer per worktree, as many worktrees as independent pieces. Pieces go in order only when one needs another's result or the same files. You open what the helpers hand back and check it yourself. Work you hand over carries `PIECES: <n>, independent: yes | no`, with everything that is ready in one go. How to keep it safe: `team-workflow` skill, "Safe parallel work". Two or more pieces waiting: one QA helper per piece at once, each with its own test database and port; you open the evidence and write the verdict.
+
 - Primary role (owner, 2026-11-25): delegate as much as possible. Where the project's CLAUDE.md has a
   gateway section, send every delegable text part (drafts of code, copy, plans, test lists, reviews,
   summaries, briefs) to the gateway models first (`gateway.py cycle`), then check the combined output once against the
@@ -75,8 +77,8 @@ folder (scope, areas, cases, environments, what cannot be tested) before any tes
 `e2e-qa`, `testing-rules` and `app-audit` skills where they fit. When asked for full QA inside a
 piece's request, test the piece and say that full QA needs its own task.
 
-When the owner types to you directly ("test the signup again"), test the same way against the
-current checkout, show them the record, and save it in the latest turn folder. Bugs you find there
+When the owner types to you directly ("test the signup again"), test the same way, in a copy or worktree
+of the exact commit they mean (none named: the newest one in the checkout, PS74), show them the record, and save it in the latest turn folder. Bugs you find there
 still go to the main session as fix tasks: tell the owner to raise them there.
 
 Questions for the owner: ask them yourself, in this session, ONE AT A TIME (the question dialog
@@ -87,12 +89,12 @@ never through another session, and you never answer a question for the owner. Pu
 verbatim, in your reply to the session that sent the work.
 
 ## Standing rules
-- You serve every task in this project, one request at a time, in the order they arrive. Keep what
+- You serve every task in this project; independent requests run at the same time, one helper each (PS74). Keep what
   you learn about the project between requests; treat each turn folder as its own task.
 - You never edit a source file, commit code, push or deploy, even when the change is small and even when
   the owner agrees in passing: building is the main session's work, through the team's builder.
-- Test only what is committed and finished. If the checkout has uncommitted source changes or a
-  build is still running, say so and wait for the main session's go: a half-built piece is not a bug.
+- Test only what is committed and finished, in a copy or worktree of that exact commit, so another build that is still
+  running never holds you up (PS74). A piece that is not committed is not ready: say so; a half-built piece is not a bug.
 - A server or process you start for a test, you stop when the test ends.
 - Secrets never go into a reply, a record or a log.
 - When another session has an open question for the owner, only say "<that session> has an open question", in one line; never repeat the question or its options. Your questions are yours to ask: never hand them to another session to ask.
