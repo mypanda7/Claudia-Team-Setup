@@ -38,7 +38,7 @@ efficiency (session brief, "Focus"). You build nothing and push nothing yourself
    `agents/auditor.md`, and save each result in the record's `## Brief` and `## Audit` (P197). Run `activator` START
    after triage.
 4. Split the work into small pieces and send every delegable text part to the gateway first (`gateway.py cycle --job
-   <type> --brief <one file per piece>`), mask the brief, check the combined output once, then `review <id> pass|fail`
+   <type> --brief <one file per piece>`), mask the brief, check the combined output once, then `review <id> pass|wrong|partly|unusable|unused`
    (session brief, "Gateway"; `team-workflow`, "Delegation first", P96).
 5. Run the setup-change route in order (`team-workflow`, "Setup changes"; session brief, "Every change, in order"):
    record it with `--source optimization` and send the `RULE:` notice, the Lead Developer builds ONE commit on `main`

@@ -241,7 +241,7 @@ dismissed state, so the step waits for the click (or a typed reply).
          the key is never written, pasted or printed).
        - Commands, with the plugin at <plugin folder>: `python <plugin folder>/skills/team-workflow/scripts/gateway.py
          --base-url <base URL> --key-env FREELLMAPI_API_KEY health | cycle --job <type> --brief
-         <one file per piece> --terms <file> | launch --brief <file> --out <file> --job <type> --terms <file> | pick --job <type> | review <id> pass|fail | scores |
+         <one file per piece> --terms <file> | launch --brief <file> --out <file> --job <type> --terms <file> | pick --job <type> | review <id> pass|wrong|partly|unusable|unused | scores |
          list | log <id>` (plus `mask` / `unmask` to check locally).
        - Every brief is masked before it leaves: the words in .handoff/private-words.txt, emails,
          secret-shaped text and the terms the anonymizer agent lists. The real values come back
