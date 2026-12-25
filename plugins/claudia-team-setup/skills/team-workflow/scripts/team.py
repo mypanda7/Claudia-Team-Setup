@@ -3594,7 +3594,8 @@ def chain_setup_change(a) -> None:
     tests = [[me, "records", "selftest"], [me, "git", "selftest"], [me, "loadout", "selftest"], [me, "conversations", "selftest"],
              [str(plug / "hooks" / "notes.py"), "selftest"], [str(plug / "hooks" / "clear-gate.py"), "selftest"], [str(plug / "hooks" / "version-sync.py"), "--selftest"], [str(plug / "hooks" / "answered-gate.py"), "selftest"],
              [str(plug / "hooks" / "split-ask.py"), "selftest"],
-             [str(Path(me).with_name("gateway.py")), "selftest"], [str(plug / "hooks" / "old-names-selftest.py"), "selftest"]]
+             [str(Path(me).with_name("gateway.py")), "selftest"], [str(plug / "hooks" / "old-names-selftest.py"), "selftest"],
+             [str(Path(me).with_name("heavy.py")), "selftest"]]
     # P208: records selftest takes minutes, so it runs only when a script or hook changed since it last passed.
     # The stamp sits in the project's git folder, so it outlives plugin updates; with no git folder it always runs (P208).
     at = run_git(r, "rev-parse", "--git-path", "records-selftest.sha256", check=False).strip()

@@ -113,8 +113,8 @@ Call it out when:
    without a "passed but left out" list; an app build holding code the live line lacks; a card closed while its commit is
    not live.
 6. Clean-up not done: the checks in "The clean-up, after each piece and at each sweep", below (PS82).
-7. A heavy job (fresh install, full check, a plugin selftest, app build) started while another one ran, without the look and
-   the wait the rule asks for (PS82, PS83).
+7. A heavy job (fresh install, full check, a plugin selftest, app build) started while another one ran, outside the queue
+   (PS82, PS83).
 
 **D. Gaps in the setup**
 
@@ -163,6 +163,7 @@ The rest of this section is plain rule text (PS82). The rule itself is in the `t
 sub-agent follows"; open it there. Call it out when:
 1. The piece is live or dropped, but its work copy, test database, temporary folder or background server is still there: a
    miss of the session that made it. What the record names as kept, with a reason the rule allows, is no miss.
+   Nor is a work folder a session reuses (`team-workflow` skill, "Safe parallel work") (PS90).
 2. The record does not say what was cleaned up and what is left: a miss.
 3. Unsaved work was deleted, `--force` was used, or a work copy was removed with its links to shared folders still on: a
    serious miss. Put it first in your answer and say that it goes to The Council and the owner at once.

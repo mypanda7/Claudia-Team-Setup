@@ -1258,6 +1258,10 @@ Every split follows this section; the other files only point here (PS74).
   clash, such as migrations and versions. Pushes and release merges stay with DevOps and the owner's 1.
 - **Worktrees.** Each has its own install; where packages are linked instead, remove the link itself before the clean-up. A
   worktree may not contain `.handoff/`, so the brief gives the turn folder's absolute path.
+- **One work folder per session.** A session reuses one work folder (owner, 2026-12-25, PS90), with its install, for piece
+  after piece: before the next one it checks that the folder is clean and the last commit is on a branch, then takes the new
+  branch there (PS90). Pieces that run side by side still get one worktree each (PS74), reused the same way (PS90). The full
+  check before QA keeps its own fresh, clean copy, removed when it ends (PS90).
 - **Test databases and ports.** The session gives each helper its own, and the helper removes them when it is done. A
   dev-server port in a check is given for that run or picked from the free ports, never fixed; the check itself stays on.
 - **Browser.** Each helper starts its own browser process; two helpers never share a window. None of this plugin's agents has
@@ -1265,13 +1269,17 @@ Every split follows this section; the other files only point here (PS74).
   `claude` or `general-purpose`, with the role's agent file named in the brief. A scripted browser test needs only Bash, so
   `qa` can run it.
 - **Machine load.** Start with 8 helpers; there is no cap. Only heavy jobs wait their turn: a fresh dependency install (such
-  as `npm install`), a full check or a plugin selftest, and an Android build (PS83). Each session runs its own heavy jobs
-  one after another, and looks before it starts one: if any session's heavy job is running, it waits and looks again every
-  minute; after 15 minutes it goes ahead only if at most one is still running, otherwise it keeps looking and reports a job
-  that seems stuck to AI Project Manager. None starts while the owner has paused the team. Reading, building, reviewing and
-  single test files go on side by side. A heavy self-test runs once, on the tip, only where the script it tests changed,
-  below normal priority (a new test's red run is separate). A test that times out is run again alone before it counts, and
-  both results are reported. This is temporary: the owner has decided on one shared queue, and it ships next (PS83).
+  as `npm install`), a full check or a plugin selftest, and an Android build (PS83). They wait in one queue shared by every
+  session on the machine, and this is permanent (owner, 2026-12-25, PS90): start each, in the background, as `python <this
+  plugin's folder>/skills/team-workflow/scripts/heavy.py run <command>` (PS90). One runs at a time, first come, first served,
+  and a job that ends or dies gives up its turn (PS90). A job that seems stuck (the waiting line names its process) is
+  reported to AI Project Manager (PS90). Whoever stops it stops its whole process tree (on Windows `taskkill -PID <pid> -T
+  -F`): stopping that one process alone leaves the job running beside the next one (PS90). None starts while the owner has paused the team: the session the owner tells runs
+  `heavy.py pause`, and `heavy.py resume` only on the owner's word (PS90). Reading, building, reviewing and single test files
+  go on side by side. A heavy self-test runs once, on the tip, only where the script it tests changed, below normal priority
+  (a new test's red run is separate). A test that times out is run again alone before it counts, and both results are
+  reported (PS83). Where the machine has a second, less busy drive, a queued job's check copy and its TEMP and TMP go there,
+  set on that command only; work folders being edited, live repos and databases stay where they are (PS90).
 - **Evidence.** A helper hands back the commit, the command, the output's path and any screenshots. The session opens them
   before it writes a verdict or says done.
 - **What stays.** Never two helpers on the same files. No check is skipped, QA comes before the audit, every owner gate holds,
@@ -1477,6 +1485,8 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
     no question to the owner each time: temporary files, test databases and servers at the end of the piece, a work copy
     once its commits are live or the piece is dropped. The session that had a helper make it does it when the helper
     cannot. Every other deletion still waits for the owner where a rule says so.
+  - The exception (PS90): a work folder a session reuses ("Safe parallel work", "One work folder per session") is not
+    removed: it stays for the next piece.
   - First: what a check or audit still needs is in the record folder, and nobody else works there.
   - Never deleted: unsaved or uncommitted work, commits that are on no branch, version control data, committed records,
     secrets, settings, a database or folder you did not make. In doubt: keep it and list it.
