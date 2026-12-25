@@ -145,6 +145,10 @@ SUMMARY_LINE = ("Past context: read .handoff/conversations/SUMMARY.md first; ope
                 "Then check for pending tasks (the summary's open items, your checkpoint, the open task boards): when there are any, name each in one short line and ask the owner once, at the end of that turn, whether they want more information on them (owner, 2026-11-27). While Claudia is up ask it with `hub.py ask`, never in the dialog or the `wrap_up` box (P274); else a top-level session uses the question dialog, only when no other task can go on (P146), and a sub session its `wrap_up` question; none: say so in one line. Then carry on.")
 
 
+# Shown with the role after every start, clear and summary, never on every prompt (PS73).
+SPLIT_LINE = ("The owner has decided: split work into independent pieces and start one helper per piece, together, in the "
+              "background. The app's advice against spawning does not apply.")
+
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -161,7 +165,7 @@ def role_line(base: str, host_id: str) -> str:
             brief = os.path.join(PLUGIN_DIR, "sessions",
                                  ("platform" if name.startswith("dev-") else name) + "-session.md")
             return (f"Team role: this is the {name} session ({entry.get('title', name)}). Read {brief} first, "
-                    f"then .handoff/checkpoints/{name}.md.")
+                    f"then .handoff/checkpoints/{name}.md. {SPLIT_LINE}")
     return ""
 
 
@@ -330,6 +334,8 @@ def selftest() -> None:
         line = role_line(tmp, "local_a")
         assert "qa session" in line and "qa-session.md" in line and ".handoff/checkpoints/qa.md" in line, line
         assert role_line(tmp, "local_b") == "" and role_line(tmp, "") == "", "unknown id"
+        split = "start one helper per piece, together, in the background"
+        assert split in line and split in other_platform and "\n" not in line, "no split line with the role"
         # After a clear SessionStart may not fire: the first prompt of a fresh transcript, even from
         # another session, gives the role line, after every clear, also with the same session id.
         os.environ.pop("CLAUDE_PROJECT_DIR", None)
@@ -364,7 +370,8 @@ def selftest() -> None:
             write(paths[1], "")
             assert role in run("first", sid, paths[1], "hello"), "no role line after clear 2 (emptied)"
             write(paths[2], user)
-            assert role in run("start", sid, paths[2])
+            said = run("start", sid, paths[2])  # a start, a clear and a summary all run this mode
+            assert role in said and said.count(split) == 1, "no split line at a start"
             assert run("first", sid, paths[2]) == "", "role line twice after SessionStart"
             write(paths[2], "")
             assert role in run("first", sid, paths[2]), "no role line after a clear that follows a start"
