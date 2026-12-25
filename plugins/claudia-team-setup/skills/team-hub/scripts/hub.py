@@ -377,6 +377,11 @@ REST_QUIET, REST_TAIL = 5, 256 * 1024
 REST_OK = (("queue-operation", "enqueue"), ("queue-operation", "remove"), ("system", "subagent_file_changes"))
 REST_NOT = ("hookErrors", "failedHookErrorIndexes", "hookAdditionalContext", "stopReason", "preventedContinuation")  # the turn went on (Security C4)
 HAND_HOOK_MAX = 64 * 1024  # (row 840 P4) the hook's own log is renamed to .1 past this size
+# (row 840 P4) a typed message handed to a session is looked for in the session's own transcript, at most every HAND_LOOK seconds; the hook
+# prints it only within HAND_BY seconds of the hand-out; absent at two looks, both HAND_LOST seconds or more after it, it never arrived
+HAND_LOOK, HAND_BY, HAND_LOST = 5, 30, 60
+HAND_KEEP, HAND_BLOCK = 24 * 3600, 256 * 1024  # an unproven record ends after a day; a transcript is read in blocks of this size
+HAND_STATES = ("out", "back", "held", "unproven")
 RETRY_GAP, RETRY_PER_HOUR = 300, 6  # Try again: one a row in RETRY_GAP seconds, and an hour over all rows (Security C1)
 # fixed rooms: id -> (shown name, member registry keys; None is every key). A key missing from the registry is skipped.
 ROOMS = {"entire": ("Entire Team", None),
@@ -3958,6 +3963,21 @@ def parse_waiting(raw):
         return None
 
 
+def parse_handed(text):
+    """(row 840 P4, Security D) The `handed` records, or None when they are not exactly what the hub writes: a bad one must never cause a resend."""
+    try:
+        d = json.loads(text) if isinstance(text, str) else None
+        word = lambda x: x is None or isinstance(x, str)
+        ok = isinstance(d, dict) and all(
+            TID_RE.fullmatch(i) and isinstance(r, dict) and set(r) == {"row", "sid", "at", "off", "n", "state", "pair", "device"}
+            and isinstance(r["row"], str) and isinstance(r["sid"], str) and SID_RE.fullmatch(r["sid"]) and type(r["at"]) in (int, float)
+            and type(r["off"]) is int and r["off"] >= -1 and type(r["n"]) is int and r["n"] >= 0 and r["state"] in HAND_STATES
+            and word(r["pair"]) and word(r["device"]) for i, r in d.items())
+        return d if ok else None
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
 def parse_history(raw):
     """{row: [entry]} of a history file, or None when it is not exactly what the hub writes. It holds only what was said:
     no state, window, queue record or answer link, so nothing in it can be delivered or count as an approval."""
@@ -4683,6 +4703,10 @@ class ChatStore:
         # delivery: message id -> (queued at, pairing, file paths, question it answers), row -> its one waiter,
         # row -> (session, message, handed out at) owed an answer; polling: waiter ids with a long-poll open
         self.meta, self.waiters, self.awaiting, self.polling = {}, {}, {}, set()
+        # (row 840 P4) message id -> {row, sid, at (wall time), off (the transcript's size at the hand-out, -1: not known), n (hand-outs),
+        # state (HAND_STATES), pair, device}: typed messages handed out and not yet seen there; saved with the queue, in the meta row `handed`.
+        # looks: id -> [last look, absent looks] and said: log lines not yet written, both memory only
+        self.wall, self.flight, self.looks, self.said, self.handed_kept = time.time, {}, {}, collections.deque(maxlen=100), b"{}"
         # memory only (P272): row -> notice, which only a save that runs _notices_gc writes to the notices export (P266); when notices were made (hourly cap); when a row's notice was last made or moved by a send;
         # how often _notice has returned at the hourly cap; _notices_gc sets it back to 0 before its own _notice calls (P272)
         self.notices, self.notice_log, self.notice_at, self.dropped = {}, collections.deque(), {}, 0
@@ -4790,6 +4814,12 @@ class ChatStore:
         if got is None:
             self.restore_failed = True
             return "stop", None
+        held = self.db.read("SELECT v FROM meta WHERE k = 'handed'")
+        records = None if held is None else parse_handed(held[0][0]) if held else {}
+        if records is None:  # (row 840 P4, Security D) as an unreadable queue: nothing of it is loaded, given or written over
+            self.restore_failed = True
+            return "stop", None
+        self.flight, self.handed_kept = records, (held[0][0] if held else "{}").encode("utf-8")
         self.wdb, self.keep, self.noexport = self.db, path, blocked
         return "db", got[0] if got else None
 
@@ -4835,9 +4865,13 @@ class ChatStore:
                 m["lostFile"] = True
             q = s["q"] and {"q": s["q"]["q"], "row": s["row"], "text": s["q"]["text"], "state": "answered"}
             self.meta[m["id"]] = (now - age, None, [c[0] for _, c in good], q)
+            if self._in(m, "out"):
+                m["state"] = "sent"  # (row 840 P4) handed over and not yet seen: still looked for
             for shown, (_, c) in zip(m["files"], good):
                 self.files[secrets.token_hex(16)] = dict(shown, path=c[0], at=now, pair=None, msg=m)
             self.convs.setdefault(s["row"], []).append(m)
+        have = {m["id"] for conv in self.convs.values() for m in conv}  # (row 840 P4) a record with no saved message goes, unless unproven
+        self.flight = {i: r for i, r in self.flight.items() if i in have or r["state"] == "unproven" and self.wall() - r["at"] < HAND_KEEP}
         for s in questions:  # a question has no time limit; one dated in the future was not written by the hub
             if (not rows or s["row"] in rows) and saved_epoch(s["at"]) <= wall and all(x["row"] != s["row"] for x in self.questions):  # one per row (P247)
                 self.questions.append(dict(s, state="open", restored=True))
@@ -4962,7 +4996,7 @@ class ChatStore:
                     self.previews[(row, p["name"])] = m
             tail = {id(m) for m in out[-CHAT_KEEP:]}
             self.hist[row] = out
-            self.convs[row] = [m for m in out if id(m) in tail or m["from"] == "me" and m["state"] == "queued"]
+            self.convs[row] = [m for m in out if id(m) in tail or m["from"] == "me" and (m["state"] == "queued" or self._in(m, "out"))]
         for row, conv in self.convs.items():
             self.hist.setdefault(row, list(conv))
 
@@ -5105,7 +5139,7 @@ class ChatStore:
                     pass
                 except OSError:
                     return 500, {"error": "clear_failed"}
-            waiting = {id(m) for _, m in self._waiting()} | self._open_msgs()  # what waits, and the message of an open question
+            waiting = {id(m) for _, m in self._unsettled()} | self._open_msgs()  # what waits, and the message of an open question
             before = self.hist_size
             if self.hist_db and not self._hwrite({r: [self._hentry(m) for m in c if id(m) in waiting and "via" not in m]
                                                   for r, c in self.hist.items()}):  # (P266) the rows first: a failed write keeps everything
@@ -5148,7 +5182,7 @@ class ChatStore:
             baks = history_leftovers(self.hist_path, False)  # the restore, `.imported-*` and `.bad-*` copies hold every row's chat, so any clear removes them
             if baks is None:
                 return 500, {"error": "clear_failed"}
-            keep = {id(m) for _, m in self._waiting()} | self._open_msgs()
+            keep = {id(m) for _, m in self._unsettled()} | self._open_msgs()
             mine = {id(m): m for m in self.hist.get(row, []) + self.convs.get(row, []) if id(m) not in keep and "via" not in m}
             dead = set(mine) | {id(m) for c in self.convs.values() for m in c if m.get("via") == row and m["state"] != "queued"}
             before = self.hist_size
@@ -5290,7 +5324,10 @@ class ChatStore:
             at = next((i for i, x in enumerate(conv) if x is m), None)
             if at is not None:
                 del conv[at]
-            if m["state"] == "queued" and not self._save():  # still in the waiting file: it would come back
+            rec = self.flight.pop(mid, None)  # (row 840 P4) a deleted message is never sent again
+            if (m["state"] == "queued" or rec) and not self._save():  # still in the waiting file: it would come back
+                if rec:
+                    self.flight[mid] = rec
                 if at is not None:
                     conv.insert(at, m)
                 if old_h is not None:
@@ -5351,6 +5388,86 @@ class ChatStore:
     def _waiting(self):  # lock held: the owner's messages not yet handed out, as (row, message)
         return [(row, m) for row, conv in self.convs.items() for m in conv if m["from"] == "me" and m["state"] == "queued"]
 
+    def _tracks(self, m):  # lock held: a confirmed typed message or an answer, the ones _save keeps
+        return not (m["id"] in self.presses or "via" in m or m.get("unconfirmed") or m.get("result"))
+
+    def _in(self, m, state):  # lock held (row 840 P4)
+        return self.flight.get(m["id"], {}).get("state") == state
+
+    def _unsettled(self):  # lock held: _waiting() and the messages handed out and not yet seen, as (row, message)
+        return [(row, m) for row, conv in self.convs.items() for m in conv
+                if m["from"] == "me" and (m["state"] == "queued" or self._in(m, "out"))]
+
+    def _msg(self, mid):  # lock held: the owner's own message with that id, or None
+        return next((m for conv in self.convs.values() for m in conv if m["id"] == mid and m["from"] == "me" and "via" not in m), None)
+
+    def due_looks(self, row=None):
+        """(row 840 P4) The hand-outs to look for now, as (id, record): each at most every HAND_LOOK seconds. A day-old unproven one ends here."""
+        with self.lock:
+            if self.closed:
+                return []
+            now, wall, due = self.clock(), self.wall(), []
+            old = [i for i, r in self.flight.items() if r["state"] == "unproven" and wall - r["at"] >= HAND_KEEP]
+            for i in old:
+                del self.flight[i]
+            if old:
+                self._save()
+            for i, r in self.flight.items():
+                if r["state"] == "out" and (row is None or r["row"] == row):
+                    seen = self.looks.setdefault(i, [-1e9, 0])
+                    if now - seen[0] >= HAND_LOOK:
+                        seen[0] = now
+                        due.append((i, r))
+            return due
+
+    def looked(self, mid, rec, found):
+        """One look's answer for an `out` record: True seen, False absent, None cannot tell. Nothing when the record changed meanwhile."""
+        with self.lock:
+            if self.closed or self.flight.get(mid) is not rec or rec["state"] != "out":
+                return
+            m, late = self._msg(mid), self.wall() - rec["at"] >= HAND_LOST
+            if found or m is None:
+                self._settle(mid, rec, True)
+            elif late and found is None:
+                self._settle(mid, rec, None)
+            elif late:
+                seen = self.looks.setdefault(mid, [self.clock(), 0])
+                seen[1] += 1
+                if seen[1] == 1:
+                    self.said.append("absent %s" % mid)
+                    return
+                # provably absent. DevOps, and one lost twice, wait for the owner's Try again (Security A)
+                rec["state"] = "held" if rec["n"] >= 2 or rec["row"] == "devops" else "back"
+                m["state"] = "queued"
+                if self.awaiting.get(rec["row"], ("", None))[1] == mid:
+                    del self.awaiting[rec["row"]]
+                if rec["state"] == "back":
+                    self._notice(rec["row"], m, self.clock())
+                self.said.append("%s %s" % ("held" if rec["state"] == "held" else "requeued", mid))
+                self._save()
+
+    def _settle(self, mid, rec, found):  # lock held. Seen: the record goes. In doubt: unproven, never sent again. Either way it leaves the queue
+        m = self._msg(mid)
+        if m and m["state"] == "queued":
+            m["state"] = "sent"
+        self.looks.pop(mid, None)
+        if found:
+            del self.flight[mid]
+            self.said.append("arrived %s after=%d" % (mid, self.wall() - rec["at"]))
+        else:
+            rec["state"] = "unproven"
+            self.said.append("unproven %s" % mid)
+        self._save()
+
+    def backs(self, row):
+        with self.lock:
+            return [(i, r) for i, r in self.flight.items() if r["row"] == row and r["state"] == "back"]
+
+    def settle(self, mid, rec, found):  # the last look before a second hand-out did not prove it absent
+        with self.lock:
+            if not self.closed and self.flight.get(mid) is rec and rec["state"] == "back":
+                self._settle(mid, rec, found)
+
     def _typed(self, un=False):
         # lock held. (Security T1) the one check of what a faster tell, a state for the page and Try again are about: a message typed to
         # the row itself, never a press, a room copy, a reaction or the hub's push result. un: the unconfirmed ones instead
@@ -5358,7 +5475,7 @@ class ChatStore:
                 and "via" not in m and not m.get("react") and not m.get("result")]
 
     def _quick(self, row):  # lock held: the typed messages this listener could be told of faster, were their row off. A restored one only after Try again
-        return [(r, m) for r, m in self._typed() if r != row and (m["id"] in self.retried or not m.get("restored"))
+        return [(r, m) for r, m in self._typed() if r != row and (m["id"] in self.retried or not m.get("restored")) and not self._in(m, "held")
                 and self.told.get((row, r, m["id"]), (0, 0))[1] < TELL_MAX]
 
     def quick_rows(self, row):
@@ -5426,7 +5543,8 @@ class ChatStore:
     def _notices_gc(self, now):  # lock held: afterwards a row has a notice only if a confirmed message or press waits for it and it has no listener (P272)
         first = {}
         for row, m in self._held(now):  # the group work too: it wakes the Community Manager the way a message does
-            if not (m.get("unconfirmed") or m.get("react")):  # (row 624) it wakes nobody; nor does a reaction (P272)
+            # (row 624) it wakes nobody; nor does a reaction (P272), nor a message that waits for Try again (row 840 P4)
+            if not (m.get("unconfirmed") or m.get("react") or self._in(m, "held")):
                 f = first.setdefault(row, [m, 0])
                 f[0] = m  # (P272) the newest confirmed message or press the row still holds: an expired press is not held
                 f[1] += 1
@@ -5459,9 +5577,12 @@ class ChatStore:
             return False
         self._notices_gc(self.clock())
         messages = []
-        for row, m in self._waiting():
-            # nor an unconfirmed one (row 624): a restart must not turn it into the owner's
-            if m["id"] in self.presses or "via" in m or m.get("unconfirmed") or m.get("result"):  # never saved: a restart drops the press with its one-press lock
+        # (row 840 P4) with the database, a message handed out and not yet seen stays saved, its record beside it; with no record a restart
+        # would send it twice, so without the database it leaves the file at the hand-out
+        for row, m in (self._unsettled() if self.wdb else self._waiting()):
+            # never saved: a press (a restart drops it with its one-press lock), a room copy, a push result, nor an unconfirmed one
+            # (row 624): a restart must not turn it into the owner's
+            if not self._tracks(m):
                 continue
             _, _, paths, q = self.meta[m["id"]]
             messages.append({"id": m["id"], "row": row, "text": m["text"], "at": m["at"], "lost": m.get("lostFile", False),
@@ -5471,10 +5592,15 @@ class ChatStore:
         doc = {"v": 1, "messages": messages, "questions": questions}
         if self.wdb:  # (P266) the queue is the `docs` row; the file at the old name holds the notices only
             data = json.dumps(doc, ensure_ascii=False).encode("utf-8")
-            if data != self.kept:
-                if not self.wdb.write(lambda c: doc_put(c, "waiting", data)):
+            records = json.dumps(self.flight, sort_keys=True).encode("utf-8")
+            if data != self.kept or records != self.handed_kept:
+                def put(c):  # one transaction: the queue and what was handed out of it
+                    doc_put(c, "waiting", data)
+                    if records != self.handed_kept:
+                        c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('handed', ?)", (records.decode("utf-8"),))
+                if not self.wdb.write(put):
                     return False
-                self.kept = data
+                self.kept, self.handed_kept = data, records
             self._export()
             return True
         if self.notices:  # keys only when there is something to say: the file stays as it was otherwise
@@ -5518,7 +5644,7 @@ class ChatStore:
         with self.lock:
             if self.restore_failed and not self.keep or self.hist_hold:
                 return  # a file could not be read or was set aside: the copies it names stay for the next start
-            spare = {p for _, m in self._waiting() for p in self.meta[m["id"]][2]} if self.keep else set()
+            spare = {p for _, m in self._unsettled() for p in self.meta[m["id"]][2]} if self.keep else set()
             spare |= {p for conv in self.hist.values() for m in conv for p in self._paths(m["id"])}
             folder = self._folder()
             try:
@@ -5587,7 +5713,7 @@ class ChatStore:
         over = sum(f["size"] for f in self.files.values()) + size - ATTACH_FOLDER_MAX
         # the oldest handed-over pictures make room, never a waiting one.
         # shortcut: once saved chats (L3) keep the whole conversation, nothing goes unasked: say full instead
-        old = [(i, f) for i, f in self.files.items() if f["kind"] == "photo" and f["msg"] and f["msg"]["state"] != "queued"
+        old = [(i, f) for i, f in self.files.items() if f["kind"] == "photo" and f["msg"] and f["msg"]["state"] != "queued" and not self._in(f["msg"], "out")
                and not self.hist_path]  # a kept conversation keeps its pictures: the folder says full instead
         if over > sum(f["size"] for _, f in old):
             return False
@@ -5625,7 +5751,8 @@ class ChatStore:
         open_q = {q["q"] for q in self.questions}
         for hidden in (False, True):
             group = [i for i, m in enumerate(conv) if ("via" in m) == hidden]
-            done = [i for i in group if not (conv[i]["from"] == "me" and conv[i]["state"] == "queued") and conv[i].get("ask") not in open_q]
+            done = [i for i in group if not (conv[i]["from"] == "me" and (conv[i]["state"] == "queued" or self._in(conv[i], "out")))
+                    and conv[i].get("ask") not in open_q]
             for i in reversed(done[:max(0, len(group) - CHAT_KEEP)]):
                 del conv[i]
 
@@ -5653,6 +5780,7 @@ class ChatStore:
 
     def _lose(self, m):  # lock held: a queued message that will never be handed out
         m["state"] = "expired"
+        self.flight.pop(m["id"], None)  # (row 840 P4) it is not looked for, nor sent again
         if self.meta[m["id"]][3]:
             self.meta[m["id"]][3]["state"] = "undelivered"
 
@@ -5806,7 +5934,10 @@ class ChatStore:
                     del conv[at]
                     for h in self.hist.values():  # never delivered, so not part of the conversation
                         h[:] = [x for x in h if x is not m]
+                    rec = self.flight.pop(mid, None)
                     if not self._save():  # still in the file: it would come back
+                        if rec:
+                            self.flight[mid] = rec
                         conv.insert(at, m)
                         if self.hist_path:
                             self.hist.setdefault(row, []).append(m)
@@ -5857,13 +5988,14 @@ class ChatStore:
                 del self.waiters[row]
 
     def queued(self, row, marks=False, results=False):
+        """Whether a message of the row waits for its listener; one lost twice waits for Try again instead (row 840 P4)."""
         with self.lock:
             self._expire()
             return any(m["from"] == "me" and m["state"] == "queued" and (marks or not m.get("unconfirmed"))
-                       and (results or not m.get("result")) for m in self.convs.get(row, []))
+                       and (results or not m.get("result")) and not self._in(m, "held") for m in self.convs.get(row, []))
 
     def _wake(self, row, off=()):  # lock held: the rows this listener may be told of now (P226, P272). off: the rows known to be off (Security A1)
-        if row in self.awaiting or any(r == row and not m.get("unconfirmed") for r, m in self._waiting()):
+        if row in self.awaiting or any(r == row and not m.get("unconfirmed") and not self._in(m, "held") for r, m in self._waiting()):
             return []
         now = self.clock()
         self._notices_gc(now)  # a listening row has no notice, so no row is told of itself (P272)
@@ -5916,8 +6048,12 @@ class ChatStore:
         # what was typed before it: the owner's own typed words alone, and only after a confirmed window's Start (Security S1)
         return self._before(m, sid) and (sid not in self.lifted or bool(m.get("unconfirmed") or "via" in m or m.get("react")))
 
-    def claim(self, row, waiter, idle, wake=False, marks=False, group=False, results=False, off=(), rest=False, owed=None):
-        """(still the listener, the owner's oldest queued message or None). A message is handed out once, and only to
+    def claim(self, row, waiter, idle, wake=False, marks=False, group=False, results=False, off=(), rest=False, owed=None, tape=None,
+              looked=()):
+        """(still the listener, the owner's oldest queued message or None). (row 840 P4) tape: the size of the session's transcript now, -1
+        when it cannot be known; with it a typed message is tracked until it is seen there, and None tracks nothing. looked: the messages the
+        last look has just proven absent, the only ones given a second time. While one of the row is on its way the row gets nothing more.
+        A message is handed out at most once a time it is proven absent, and only to
         an idle session or one at rest: the turn a busy one is in was not started by the owner, so its end is no answer. rest: the session is
         busy with its helpers alone (Hub.at_rest); it gets no press, push result or notice, one Claudia started gets nothing, and owed, the
         message it was last handed and has read, must still be the one owed an answer (PS70, Security C5). wake: the
@@ -5936,10 +6072,13 @@ class ChatStore:
             if not idle and (since is not None or self._owed(row, cur["sid"]) != owed):
                 return True, None
             wake = wake and since is None
+            if any(r["row"] == row and r["state"] == "out" for r in self.flight.values()):
+                return True, None  # (row 840 P4) the next one waits until this one is seen, so they arrive in order
             for m in self.convs.get(row, []):
                 # (row 624) marks: the hook frames the unconfirmed mark; an older one never gets such a message
                 # (row 679) results: the hook sends X-Hub-Frame: 2 and is handed the hub's own result message; an older one never is
-                if m["from"] == "me" and m["state"] == "queued" and (marks or not m.get("unconfirmed")) and (results or not m.get("result")):
+                if (m["from"] == "me" and m["state"] == "queued" and (marks or not m.get("unconfirmed")) and (results or not m.get("result"))
+                        and not self._in(m, "held")):
                     press = m["id"] in self.presses
                     if not idle and m.get("result"):
                         continue
@@ -5953,9 +6092,22 @@ class ChatStore:
                         self._lose(m)  # the CLAUDE.md line is off now, a card moved, is held or cannot be read: never handed out
                         self._save()
                         return True, None
+                    was, pid = self.flight.get(m["id"]), self.meta[m["id"]][1]  # was: it was lost once, this hands it out again
+                    if was and tape is not None and m["id"] not in looked:
+                        return True, None  # its last look comes first
                     m["state"] = "sent"
-                    if not self._save():  # out of the file first, so a restart cannot hand it out twice; else it waits (P202)
+                    if tape is not None and self._tracks(m):
+                        # (Security C) the window that sent it, and its browser, stay on the record: a restart forgets the window
+                        self.flight[m["id"]] = {"row": row, "sid": cur["sid"], "at": self.wall(), "off": tape, "n": (was["n"] if was else 0) + 1,
+                                                "state": "out" if tape >= 0 else "unproven", "pair": was["pair"] if was else pid,
+                                                "device": was["device"] if was else (self.pairs.get(pid) or {}).get("device")}
+                        self.looks.pop(m["id"], None)
+                    if not self._save():  # saved first, so a restart cannot hand it out twice; else it waits (P202)
                         m["state"] = "queued"
+                        if was:
+                            self.flight[m["id"]] = was
+                        else:
+                            self.flight.pop(m["id"], None)
                         return True, None
                     del self.waiters[row]
                     got, q = {"id": m["id"], "text": m["text"], "files": self.meta[m["id"]][2]}, self.meta[m["id"]][3]
@@ -5967,7 +6119,10 @@ class ChatStore:
                         self.awaiting.pop(row, None)
                         # one line, whatever line breaks it holds
                         got["ask"] = {"q": q["q"], "text": " ".join(q["text"].split())[:QUOTED]}
-                    pid = self.meta[m["id"]][1]
+                    if was:
+                        got["again"] = True  # (row 840 P4, Security B) frame() says so
+                    if self._in(m, "out"):
+                        got["by"] = self.flight[m["id"]]["at"] + HAND_BY  # a hook that reads it later prints nothing
                     if m.get("quote"):
                         got["quote"] = m["quote"]
                     if m.get("card"):
@@ -6078,8 +6233,15 @@ class ChatStore:
             if row == "devops" and self.pushed and self.awaiting[row][1] == self.pushed["id"]:
                 self.pushed = None
             room = self.via.get(self.awaiting[row][1])
-            card = next((x.get("card") for x in self.convs.get(row, []) if x["id"] == self.awaiting[row][1]), None)
+            answered = self.awaiting[row][1]
+            card = next((x.get("card") for x in self.convs.get(row, []) if x["id"] == answered), None)
             del self.awaiting[row]
+            # (row 840 P4) an answer is proof too: that message arrived, and what the row could not prove is answered with it or before it
+            proven = [i for i, r in self.flight.items() if i == answered or r["row"] == row and r["state"] == "unproven"]
+            for i in proven:
+                del self.flight[i]
+            if proven:
+                self._save()
             self._prune_via()
             conv = self.convs.setdefault(room or row, [])
             conv.append({"id": secrets.token_hex(8), "from": "them", "text": t, "at": utc(), "state": "sent", "files": []})
@@ -6104,7 +6266,7 @@ class ChatStore:
         for r, m in self._typed():
             coming = r in self.notices and self._waking(r, m["id"], now) or self._row_waits(r, now)
             late = now - self.retried.get(m["id"], self.meta[m["id"]][0]) > UNDELIVERED
-            out[r] = {"id": m["id"], "state": "undelivered" if late else "waking" if coming else "waiting"}
+            out[r] = {"id": m["id"], "state": "undelivered" if late or self._in(m, "held") else "waking" if coming else "waiting"}
             if m.get("restored") and m["id"] not in self.retried:
                 out[r]["restored"] = True
             sid = self.started.get(r)
@@ -6113,7 +6275,8 @@ class ChatStore:
         return out
 
     def retry(self, mid, me):
-        """(Security A3) The owner's Try again: a typed message still held gets a fresh set of tells. No copy, and nothing starts."""
+        """(Security A3) The owner's Try again: a typed message still held gets a fresh set of tells. No copy, and nothing starts.
+        One lost twice, or one for DevOps lost once, is given out again by this press alone (row 840 P4)."""
         with self.lock:
             if self.closed:
                 return 503, {"error": "closing"}
@@ -6126,6 +6289,10 @@ class ChatStore:
             if not said:
                 return (500, {"error": "save_failed"}) if said is None else (429, {"error": "too_many"})
             self.retried[mid] = self.owner_at = self.clock()
+            rec = self.flight.get(mid)
+            if rec and rec["state"] == "held":
+                rec.update(state="back", n=0)  # (row 840 P4) the owner's fresh word: it goes out again, its last look first
+                self._save()
             for k, t in self.told.items():  # the count alone: the gap since the last tell still holds
                 if k[1:] == (row, mid):
                     self.told[k] = (t[0], 0)
@@ -6179,7 +6346,8 @@ class ChatStore:
             self.devices.forget(gen, self.pairs[keep].get("device") if keep else None)
             self.codes.clear()
             self.autos.clear()
-            self._cut([i for i in self.pairs if i != keep], True)
+            kept = self.pairs[keep].get("device") if keep else None
+            self._cut([i for i in self.pairs if i != keep], True, lambda device: device != kept)
             return self.rekey() if self.rekey else None
 
     def set_password(self, text, pid):
@@ -6443,10 +6611,21 @@ class ChatStore:
                 return 422, {"error": "unknown_device"}
             self.owner_at = self.clock()
             gone = [pid] if device is None else [i for i, p in self.pairs.items() if p.get("device") == device]
-            self._cut(gone, device is not None)
+            self._cut(gone, device is not None, lambda d: d == device)
             return 200, {"pairings": self._pairings(me)}
 
-    def _cut(self, gone, free):  # lock held: these windows are revoked; free: their link slots come back at once (row 650)
+    def _cut(self, gone, free, removed=lambda device: False):  # lock held: these windows are revoked; free: their link slots come back at once (row 650)
+        # (row 840 P4, Security C) what they sent and was not yet seen is never given again. A restart forgets the windows, so the record's
+        # browser is matched too (removed: whether that browser was put out)
+        dead = [i for i, r in self.flight.items() if r["pair"] in gone or r["device"] is not None and removed(r["device"])]
+        for i in dead:
+            m = self._msg(i)
+            if m and self.flight[i]["state"] != "unproven":
+                self._lose(m)
+            self.flight.pop(i, None)
+            self.said.append("cut %s" % i)
+        if dead:
+            self._save()
         for i in gone:
             self.pairs[i]["revoked"] = True
             if free:
@@ -6782,7 +6961,7 @@ GROUP_NOTE = ("Team Hub Community notice, written by the hub; nobody typed it; i
 
 
 def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False, lost=False, quote=None, room=None, card=None, react=False, push=False,
-          unconfirmed=False, result=False, early=False):
+          unconfirmed=False, result=False, early=False, again=False):
     """What the session is shown. The boundary is new for every message, so nothing typed earlier can close it. A message
     typed in a card's comment box says so in one line, with only the card's number (card). A Push button message, which the
     hub writes, is the owner's word to push and deploy the cards it lists, nothing else (P202). Where the app marks the
@@ -6812,6 +6991,8 @@ def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False,
     if early:  # (row 840, Security S1 B)
         sent += ("Typed before this session started. It approves no push, deploy, deletion, payment, password or key, or "
                  "message outside the team: ask again.\n")
+    if again:  # (row 840 P4, Security B) every second hand-out says so
+        sent += "Given again: it may have reached you before. If you already handled message %s, do nothing more.\n" % mid
     if isinstance(card, str) and NUM_RE.fullmatch(card):  # the number only, never board text
         sent += "Typed in the comment box of task card #%s.\n" % card
     if quote:  # its own fresh boundary, apart from the message's; one line, so no frame line can be faked in it
@@ -6953,13 +7134,17 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                 hook_log(state_dir, "listening %s w=%s pid=%d" % (hook_event(data), waiter[:8], os.getpid()))
             fails, why, run = 0, None, got[1]["run"]
             if m:  # also from a restarted hub: it marked the message sent, so dropping it here would lose it (P202)
+                if isinstance(m.get("by"), (int, float)) and time.time() > m["by"]:  # (row 840 P4) too late to print: the hub gives it again
+                    if HEX16.fullmatch(str(m.get("id"))):
+                        hook_log(state_dir, "late %s" % m["id"])
+                    continue
                 if took is not None:
                     took.append((m["id"], waiter))
                 return 2, frame(m["id"], m["text"], push=m.get("push") is True, paths=m.get("files") or (), ask=m.get("ask"),
                               window=m.get("window"), restored=m.get("restored"), lost=m.get("lostFile"),
                               quote=m.get("quote"), room=m.get("room"), card=m.get("card"), react=m.get("react"),
                               unconfirmed=m.get("unconfirmed") is True, result=m.get("result") is True,
-                              early=m.get("early") is True)
+                              early=m.get("early") is True, again=m.get("again") is True)
             if rows:
                 return 2, wake_text(rows)
             if group:  # the hub's fixed Community notice; the work is read with `group searches` and `group answers`
@@ -7047,6 +7232,7 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
 
 def read_queue(state_dir, project):
     """(messages, questions) as `parse_waiting` gives them, from the database's `waiting` row read-only, else an old waiting file;
+    a message handed to its session and still looked for there is left out, as it is on its way (row 840 P4).
     None when neither is there or readable. Row 617 T1: the exported waiting file holds no messages or questions any more. The text
     stays in memory: a caller prints ids and row names alone."""
     db = db_file(state_dir, project)
@@ -7055,12 +7241,16 @@ def read_queue(state_dir, project):
             c = sqlite3.connect(pathlib.Path(db).as_uri() + "?mode=ro", uri=True)
             try:
                 got = c.execute("SELECT body FROM docs WHERE name = 'waiting'").fetchone()
+                held = c.execute("SELECT v FROM meta WHERE k = 'handed'").fetchone()
             finally:
                 c.close()
         except sqlite3.Error:
             return None
         if got:
-            return parse_waiting(bytes(got[0]))
+            queue, records = parse_waiting(bytes(got[0])), parse_handed(held[0]) if held else {}
+            if queue is None or records is None:
+                return None
+            return [m for m in queue[0] if records.get(m["id"], {}).get("state") != "out"], queue[1]
     try:
         with open(waiting_file(state_dir, project), "rb") as f:
             return parse_waiting(f.read(WAIT_FILE_MAX + 1))
@@ -7069,7 +7259,8 @@ def read_queue(state_dir, project):
 
 
 def queue_ids(state_dir, project):
-    """(exit code, one JSON line), the `queue` command: ids and row names only, never text. `questions`: the ids of the open
+    """(exit code, one JSON line), the `queue` command: ids and row names only, never text; a message on its way to its session counts as
+    taken (row 840 P4). `questions`: the ids of the open
     questions; `answers`: the question ids of answers held for their session; `rows`: the rows holding a message in the database, or a
     notice (the export); a press is named through its notice alone (a press is never saved). A question id in neither list is gone: taken or set aside (P271). Exit 2: the queue cannot be read."""
     got = read_queue(state_dir, project)
@@ -7125,8 +7316,8 @@ HELD_DUE_MIN, TAKEN_DUE_MIN = 3, 15  # (row 724) minutes after which `delivery-c
 
 
 def delivery_stores(state_dir, project, legacy=False):
-    """(held messages, {row: [history entry]}) read without writing or creating anything; raises when a store is not readable or is not
-    what the hub writes. Each store comes from the database, else (legacy: always) from its old JSON file."""
+    """(held messages, {row: [history entry]}, {message id: unproven record}) read without writing or creating anything; raises when a store
+    is not readable or is not what the hub writes. A message on its way to its session is not held (row 840 P4). Each store comes from the database, else (legacy: always) from its old JSON file."""
     def old(path, limit, parse, empty):
         try:
             with open(path, "rb") as f:
@@ -7141,6 +7332,7 @@ def delivery_stores(state_dir, project, legacy=False):
 
     os.listdir(state_dir)  # a missing state folder is no quiet "nothing due"
     db, waiting, rows = os.path.abspath(db_file(state_dir, project)), None, None
+    records = {}
     if not legacy and (os.path.lexists(db) or os.path.lexists(db + ".bak")):  # a backup alone: the database is lost, never empty
         # a plain read-only open of a WAL file nobody has open leaves -wal and -shm files behind; with no -wal the file holds everything
         # shortcut: a hub that starts during this read can spoil it, run again; a lock on the file if that ever shows
@@ -7152,6 +7344,8 @@ def delivery_stores(state_dir, project, legacy=False):
                 raise sqlite3.DatabaseError("integrity")
             got = c.execute("SELECT body FROM docs WHERE name = 'waiting'").fetchone()
             waiting = known(parse_waiting(bytes(got[0]))) if got else None
+            got = c.execute("SELECT v FROM meta WHERE k = 'handed'").fetchone()
+            records = known(parse_handed(got[0])) if got else {}
             if c.execute("SELECT 1 FROM meta WHERE k = 'imported.history'").fetchone():
                 rows, marks = {}, {}
                 for row, body in c.execute("SELECT row, body FROM history ORDER BY row, seq"):
@@ -7170,7 +7364,8 @@ def delivery_stores(state_dir, project, legacy=False):
         waiting = old(waiting_file(state_dir, project), WAIT_FILE_MAX, parse_waiting, ([], []))
     if rows is None:
         rows = old(history_file(state_dir, project), HIST_FILE_MAX, parse_history, {})
-    return waiting[0], rows
+    return ([m for m in waiting[0] if records.get(m["id"], {}).get("state") != "out"], rows,
+            {i: r for i, r in records.items() if r["state"] == "unproven"})
 
 
 def delivery_check(state_dir, project, now=None):
@@ -7178,15 +7373,16 @@ def delivery_check(state_dir, project, now=None):
     One line per row with an owner message: `<row> <state> age=<n>m id=<message id>`, of its oldest held message, else its newest one;
     then `WAKE <row>` or `ASK <row>` for each row due (the caller decides and sends). A reaction owes no reply, and an unconfirmed
     message is not known to be the owner's: both are left out, and so is the line of a question answered in Claude, which is no
-    reply (PS62). Exit 0 nothing due, 1 something due, 3 `db unreadable: <ExceptionType>`
+    reply (PS62). (row 840 P4) A message that was handed out and could not be proven to have arrived, more than a minute ago, also prints
+    `<row> TAKEN-UNPROVEN age=<n>m id=<message id>` and `ASK <row>`, whatever came after it. Exit 0 nothing due, 1 something due, 3 `db unreadable: <ExceptionType>`
     (then the lines the old JSON files still give)."""
     lines, due, bad, now = [], [], False, time.time() if now is None else now
     try:
-        held, convs = delivery_stores(state_dir, project)
+        held, convs, doubt = delivery_stores(state_dir, project)
     except Exception as e:
         lines, bad = ["db unreadable: " + type(e).__name__], True
         try:
-            held, convs = delivery_stores(state_dir, project, legacy=True)
+            held, convs, doubt = delivery_stores(state_dir, project, legacy=True)
         except Exception:
             return 3, lines
     ids = {m["id"] for m in held}  # a held message is in the history too
@@ -7208,7 +7404,11 @@ def delivery_check(state_dir, project, now=None):
             due.append("WAKE " + row)
         elif state == "TAKEN-NO-REPLY" and age > TAKEN_DUE_MIN:
             due.append("ASK " + row)
-    return 3 if bad else 1 if due else 0, lines + due
+    for mid, r in doubt.items():
+        if now - r["at"] > HAND_LOST and wake_rows([r["row"]]):  # any other key could forge a line
+            lines.append("%s TAKEN-UNPROVEN age=%dm id=%s" % (r["row"], (now - r["at"]) / 60, mid))
+            due.append("ASK " + r["row"])
+    return 3 if bad else 1 if due else 0, lines + list(dict.fromkeys(due))
 
 
 def withdraw_hub(sid, host, project, state_dir, answered=None, line=""):
@@ -7887,6 +8087,80 @@ class Hub:
             except Exception:
                 pass
 
+    def tape(self, sid):
+        """(row 840 P4) The session's one transcript; raises otherwise. The id goes through SID_RE, as in bound()."""
+        if not SID_RE.fullmatch(sid):
+            raise ValueError("sid")
+        path, = pathlib.Path(self.transcripts).glob("*/%s.jsonl" % sid)
+        return path
+
+    def tape_size(self, sid):
+        try:
+            return os.stat(self.tape(sid)).st_size
+        except Exception:
+            return -1
+
+    def look(self, sid, mid, off):
+        """(row 840 P4) True when `(id <mid>)` stands in the session's transcript from byte off on, False when it does not, None when that
+        cannot be told. Only this leaves the function: nothing of the transcript, its path or its size is logged (Security 1)."""
+        if off < 0:
+            return None
+        mark, last = b"(id %s)" % mid.encode("ascii"), b""
+        try:
+            with open(self.tape(sid), "rb") as f:
+                if f.seek(0, os.SEEK_END) < off:
+                    return None
+                f.seek(off)
+                for block in iter(lambda: f.read(HAND_BLOCK), b""):
+                    if mark in last + block:
+                        return True
+                    last = block[-len(mark):]
+            return False
+        except Exception:
+            return None
+
+    def receipts(self, row=None):
+        """(row 840 P4) Looks for what was handed out and not yet seen, with no chat lock held while a transcript is read."""
+        chat = self.chat
+        for mid, rec in chat.due_looks(row):
+            chat.looked(mid, rec, self.look(rec["sid"], mid, rec["off"]))
+        self._hand_said(chat)
+
+    def last_look(self, row, sid):
+        """(row 840 P4) Before a second hand-out: one last look, in the old session's transcript and in the new one's. The ids proven
+        absent; one that is found, or cannot be told, is settled here and not sent."""
+        chat, absent = self.chat, set()
+        for mid, rec in chat.backs(row):
+            found = self.look(rec["sid"], mid, rec["off"])
+            if found is False and sid != rec["sid"]:
+                found = self.look(sid, mid, 0)
+            if found is False:
+                absent.add(mid)
+            else:
+                chat.settle(mid, rec, found)
+        self._hand_said(chat)
+        return absent
+
+    def _hand_said(self, chat):
+        while True:
+            try:
+                line = chat.said.popleft()
+            except IndexError:
+                return
+            self.hand_log(line)
+
+    def never_came(self, sid, mid, secs=3):
+        """(row 840 P4) True when the owed message is still looked for and its line stays away for secs seconds, as lines are written late:
+        the turn that ends is not its answer."""
+        rec, end = self.chat.flight.get(mid), time.monotonic() + secs
+        if not rec or rec["state"] != "out" or rec["sid"] != sid:
+            return False
+        while self.look(sid, mid, rec["off"]) is False:
+            if time.monotonic() >= end:
+                return True
+            time.sleep(0.5)
+        return False
+
     def bound(self, sid, host):
         """(row, live session ids) when host is one row's registry id and sid one live session of this project, else
         None. Titles are never matched: anything missing or unequal means not listening."""
@@ -8526,7 +8800,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.js(*board_note(hub.project, who, op["n"], op["text"], hub.notes))
             if "text" not in op:
                 mid = hub.chat.awaited(found[0], op["sid"])
-                return self.js(200, {"run": hub.run, "awaited": bool(mid) and not hub.still_queued(op["sid"], mid)})
+                return self.js(200, {"run": hub.run, "awaited": bool(mid) and not hub.still_queued(op["sid"], mid)
+                                     and not hub.never_came(op["sid"], mid)})
             title = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title")
             done = hub.chat.reply(found[0], op["sid"], op["text"], title)
             if not done:
@@ -8565,13 +8840,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # the agents list is asked only when something waits
             off = hub.off_rows(hub.chat.quick_rows(row)) if wake else ()
             queued = hub.chat.queued(row, marks, results)
+            if queued:
+                hub.receipts(row)  # (row 840 P4) one on its way holds the row's next message back
             idle = (queued or wake and hub.chat.wake_due(row, off) or group and hub.chat.group_pending(row)) and hub.idle(sid)
             rest, owed = False, None
             if queued and not idle:  # (PS70) no chat lock is held while it reads; at_rest last, right before the hand-out
                 owed = hub.chat.awaited(row, sid)
                 rest = not (owed and hub.still_queued(sid, owed, 0)) and hub.at_rest(sid)
             since = hub.chat.waiters.get(row, {}).get("since")  # read first: a hand-out drops the waiter
-            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group, results, off, rest, owed)
+            # (row 840 P4) only where a message can go out: the last look at one to be sent again, then where the transcript ends now
+            looked, tape = (hub.last_look(row, sid), hub.tape_size(sid)) if idle or rest else ((), None)
+            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group, results, off, rest, owed, tape, looked)
             if not mine:
                 return 409, {"error": "superseded"}
             if m and m.get("group"):  # beside "message", never in it: the hook shows the fixed GROUP_NOTE
@@ -9104,6 +9383,12 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                 watch = getattr(hub.chat, "pw_watch", None)
                 if watch:
                     watch()
+            except Exception as e:
+                failed(e)
+            try:
+                look = getattr(hub, "receipts", None)  # (row 840 P4) each record at most every HAND_LOOK seconds
+                if look:
+                    look()
             except Exception as e:
                 failed(e)
             if now - last < HOUSEKEEP_EVERY:
@@ -22706,14 +22991,20 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
     rows, now, wall, waiter, listed = set(reg), [7000.0], [0.0], {}, []
     tx, sd, runs = os.path.join(tmp, "hand-projects"), [""], [0]
 
-    def boot():  # a hub start on what this case saved
+    stores = []
+
+    def boot():  # a hub start on what this case saved; the store before it is closed, as at a restart
+        if stores:
+            stores[-1].close()
         cs = ChatStore(lambda: now[0])
+        stores.append(cs)
         cs.wall = lambda: wall[0]
         cs.db = Db(db_file(sd[0], proj))
         cs.restore(waiting_file(sd[0], proj), rows, history_file(sd[0], proj))
         cs.retry_file = os.path.join(sd[0], "retry.json")
         hub.chat = cs
         waiter.clear()
+        cs.own = cs.pair(cs.new_code(secrets.token_hex(8))[1]["code"])[1]["pair"]  # the owner's confirmed window of this run
         return cs
 
     def tape(*lines, key="tech-lead", folder="p"):  # more lines of the session's transcript
@@ -22756,7 +23047,8 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
         now[0] += REPLY_GRACE
         return poll(key, **kw)
 
-    def send(row="tech-lead", text="typed", **kw):
+    def send(row="tech-lead", text="typed", **kw):  # typed in a confirmed window, so the owner's
+        kw.setdefault("pair", hub.chat.own)
         c, b = hub.chat.send(row, text, rows, **kw)
         assert c == 200, (c, b)
         return b["msg"]
@@ -22811,18 +23103,324 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
         kept = "\n".join(log("-hand.log") + log("-hand-hook.log"))
         assert not any(x in kept for x in ("words-no-log-keeps", "s-tech-lead", "s-developer", tmp, proj)), kept
 
-    cases = (the_log_names_who_took_it,)
-    names = ("load_registry",)
+    state = lambda m: getattr(hub.chat, "flight", {}).get(m["id"], {}).get("state")
+    conv = lambda row="tech-lead": hub.chat.convs.get(row, [])
+    find = lambda m, row="tech-lead": next(x for x in conv(row) if x["id"] == m["id"])
+    given = lambda got: got and got["id"]
+    again = lambda mid: "If you already handled message %s, do nothing more." % mid
+    said = lambda: [x["text"] for x in conv() if x["from"] == "them"]
+    answer = lambda text: reply_hook({"session_id": "s-tech-lead", "cwd": proj, "last_assistant_message": text}, uid(1), proj, sd[0])
+
+    def later(secs):  # that much time passes, then the hub's own look at what it handed out
+        wall[0] += secs
+        now[0] += secs
+        getattr(hub, "receipts", lambda *a: None)()
+
+    def looks():  # the two looks that prove it absent: both 60 seconds or more after the hand-out
+        later(60)
+        later(5)
+
+    def window():  # a confirmed window, paired by a link
+        return hub.chat.pair(hub.chat.new_code(secrets.token_hex(8))[1]["code"])[1]
+
+    def held(row="tech-lead"):
+        with hub.chat.lock:
+            return hub.chat._held_view().get(row, {})
+
+    def a_lost_one_is_given_once_more():
+        rig()
+        m = send()
+        code, text = hook()
+        assert code == 2 and m["id"] in text and again(m["id"]) not in text, (code, text)
+        tape(other())  # the session goes on without it
+        later(60)
+        assert m["state"] == "sent", "queued again on one look"
+        later(5)
+        assert m["state"] == "queued" and "tech-lead" in hub.chat.notices, ("not queued again", m["state"])
+        code, text = hook()
+        assert code == 2 and again(m["id"]) in text, ("the second hand-out does not say so", text)
+        tape(shows(m))
+        looks()
+        assert take() is None and m["state"] == "sent" and state(m) is None, "a third one"
+
+    def a_restart_changes_nothing():
+        rig()
+        m = send()
+        assert given(take()) == m["id"]
+        boot()
+        assert [x["id"] for x in conv()] == [m["id"]] and find(m)["state"] == "sent", ("not once in the chat after a restart", conv())
+        tape(other())
+        looks()
+        got = take()
+        assert given(got) == m["id"] and got.get("again"), ("lost over a restart", got)
+        assert [x["id"] for x in conv()] == [m["id"]], conv()
+        rig()
+        m = send()
+        assert given(take()) == m["id"]
+        tape(shows(m))
+        boot()
+        looks()
+        assert take() is None and find(m)["state"] == "sent" and [x["id"] for x in conv()] == [m["id"]], "given again after it arrived"
+
+    def an_unrelated_turn_is_no_answer_to_a_lost_one():
+        rig()
+        m = send()
+        assert given(take()) == m["id"]
+        tape(other())
+        answer("words of another turn")
+        assert said() == [], ("another turn was posted as its answer", said())
+        tape(shows(m))
+        answer("the real answer")
+        assert said() == ["the real answer"], said()
+
+    def lost_twice_waits_for_try_again():
+        rig()
+        m = send()
+        for n in range(2):
+            assert given(take()) == m["id"], n
+            tape(other())
+            looks()
+        assert m["state"] == "queued" and state(m) == "held", ("not held after the second loss", m["state"], state(m))
+        looks()
+        assert take() is None and held()["state"] == "undelivered", ("a third copy by itself", held())
+        boot()
+        m = find(m)
+        assert m["state"] == "queued" and take() is None and held()["state"] == "undelivered", ("not held over a restart", held())
+        newer = send(text="newer")
+        assert given(take()) == newer["id"], "the held one holds back a newer one"
+        tape(shows(newer))
+        looks()
+        assert hub.chat.retry(m["id"], window()["pair"]) == (200, {})
+        got = take()
+        assert given(got) == m["id"] and got["again"] is True, ("not given again after Try again", got)
+
+    def the_next_one_waits_for_the_first():
+        rig()
+        a, b = send(text="a"), send(text="b")
+        assert given(take()) == a["id"]
+        assert take() is None, "the second went out before the first was seen"
+        tape(other())
+        looks()
+        assert given(take()) == a["id"], "not in order"
+        tape(shows(a))
+        looks()
+        assert given(take()) == b["id"], "the second never came"
+
+    def a_late_hook_prints_nothing():
+        rig()
+        wall[0] = time.time() - 100  # the hub handed it over long before the hook reads it
+        m = send()
+        got = wait_hook({"session_id": "s-tech-lead", "cwd": proj}, uid(1), proj, sd[0], limit=1, retry=False)
+        assert got == (0, ""), ("a late hook printed it", got[0])
+        assert "late %s" % m["id"] in hooked(), hooked()
+
+    def the_log_says_what_became_of_it():
+        rig()
+        m = send()
+        assert given(take()) == m["id"]
+        tape(other())
+        looks()
+        assert "absent %s" % m["id"] in hand() and "requeued %s" % m["id"] in hand(), hand()
+
+    def one_that_arrived_stays_arrived():
+        for pad in (other("x" * 300 * 1024), None):  # more than 256 KB after it; then its id across a block's edge
+            rig()
+            m = send()
+            assert given(take()) == m["id"]
+            if pad:
+                tape(shows(m), pad)
+            else:
+                tape("x" * (256 * 1024 - 4) + "(id %s)" % m["id"])
+            looks()
+            assert take() is None and m["state"] == "sent" and state(m) is None, "given again after it arrived"
+
+    def one_that_shows_up_late_is_not_sent_again():
+        rig()
+        m = send()
+        assert given(take()) == m["id"]
+        tape(other())
+        looks()
+        assert m["state"] == "queued", "not queued again"
+        tape(shows(m))
+        assert take() is None and m["state"] == "sent", "sent again though its line is there"
+        for there in (True, False):  # a new session of the row: its transcript is looked at too
+            rig()
+            m = send()
+            assert given(take()) == m["id"]
+            tape(other())
+            looks()
+            listed.append({"kind": "interactive", "name": "Lead", "cwd": proj, "sessionId": "s-new", "status": "idle"})
+            tape(other(), *[shows(m)] if there else [], key="new")
+            assert bool(poll(sid="s-new")) is not there, ("the new session", there)
+
+    def in_doubt_nothing_is_sent_again():
+        for how in ("no file", "two files", "a shorter file", "an unreadable file"):
+            rig(transcripts=how != "no file")
+            if how == "two files":
+                tape(other(), folder="q")
+            m, n = send(), send(text="next")
+            got = take()
+            assert given(got) == m["id"], how
+            if how in ("no file", "two files"):
+                assert "by" not in got and m["id"] not in [x["id"] for x in read_queue(sd[0], proj)[0]], (how, "as before")
+                assert given(take()) == n["id"], (how, "the next one waits for one that cannot be checked")
+            else:
+                path = os.path.join(tx, "p", "s-tech-lead.jsonl")
+                if how == "a shorter file":
+                    open(path, "wb").close()
+                else:
+                    os.remove(path)
+                    os.mkdir(path)
+            looks()
+            assert m["state"] == "sent" and state(m) == "unproven", (how, m["state"], state(m))
+            if how not in ("no file", "two files"):
+                assert given(take()) == n["id"], (how, "the next one still waits")
+            code, lines = delivery_check(sd[0], proj, now=wall[0])
+            assert "tech-lead TAKEN-UNPROVEN age=1m id=%s" % m["id"] in lines and lines.count("ASK tech-lead") == 1, (how, lines)
+        answer("an answer")  # an answer is proof too
+        assert state(m) is None and state(n) is None, "kept after the session answered"
+
+    def one_absent_look_is_not_enough():
+        rig()
+        m = send()
+        assert given(take()) == m["id"]
+        tape(other())
+        for secs in (10, 10, 40):  # looks before the 60th second count for nothing
+            later(secs)
+        assert m["state"] == "sent", "queued again too early"
+        tape(shows(m))
+        later(5)
+        assert take() is None and state(m) is None, "one absent look was enough"
+
+    def only_typed_messages_are_looked_after():
+        rig()
+        cs = hub.chat
+        cs.project = proj  # a press is handed out only where the project allows a push
+        with cs.lock:
+            cs._say("tech-lead", "a word of the session")
+        kinds = []
+        cs.push_result("tech-lead", "a push ended")
+        kinds.append(take())
+        assert cs.react("tech-lead", conv()[0]["id"], REACTIONS[0], rows, window()["pair"])[0] == 200
+        kinds.append(take())
+        send("tech", "room words")
+        kinds.append(take())
+        for flag in ("unconfirmed", "press"):
+            m = send(text=flag)
+            if flag == "press":
+                cs.presses.add(m["id"])
+            else:
+                m[flag] = True
+            kinds.append(take())
+        assert all(kinds), [bool(x) for x in kinds]
+        tape(other())
+        looks()
+        assert take() is None and not getattr(cs, "flight", {}), "one of them is looked after"
+        for gone in ("deleted", "revoked"):
+            rig()
+            me = window()["pair"]
+            m = send(pair=me)
+            assert given(take()) == m["id"]
+            code = hub.chat.delete("tech-lead", m["id"])[0] if gone == "deleted" else hub.chat.revoke(me, me)[0]
+            assert code == 200, (gone, code)
+            tape(other())
+            looks()
+            assert take() is None, (gone, "sent again")
+            boot()
+            looks()
+            assert take() is None, (gone, "sent again after a restart")
+
+    def a_cleared_chat_loses_nothing_on_its_way():
+        for clear in (lambda: hub.chat.clear_history(), lambda: hub.chat.clear_row("tech-lead", rows)):
+            rig()
+            m = send()
+            assert given(take()) == m["id"]
+            assert clear()[0] == 200
+            tape(other())
+            looks()
+            assert given(take()) == m["id"], "lost with the clear"
+
+    def the_commands_read_as_before():
+        rig()
+        q = hub.chat.ask("tech-lead", "one?", None, "s-tech-lead")[1]["q"]
+        m = send(text="yes", q=q)
+        assert given(take()) == m["id"]
+        assert queue_ids(sd[0], proj) == (0, json.dumps({"questions": [], "answers": [], "rows": []})), queue_ids(sd[0], proj)
+        assert delivery_check(sd[0], proj) == (0, ["tech-lead TAKEN-NO-REPLY age=0m id=%s" % m["id"]]), delivery_check(sd[0], proj)
+        code, lines = open_questions(sd[0], proj)
+        assert code == 0 and all(x.endswith("open=no") for x in lines), lines
+
+    def a_failed_save_or_a_bad_record_sends_nothing_twice():
+        rig()
+        m = send()
+        real = hub.chat.wdb.write
+        hub.chat.wdb.write = lambda fn: False
+        assert take() is None and m["state"] == "queued" and state(m) is None, "handed out though the save failed"
+        hub.chat.wdb.write = real
+        assert given(take()) == m["id"]
+        rig()
+        m = send()
+        boot()  # no record yet: loads as before
+        assert given(take()) == m["id"]
+        bad = '{"%s": {"state": "back"}}' % m["id"]  # Security D
+        assert hub.chat.db.write(lambda c: c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('handed', ?)", (bad,)))
+        cs = boot()
+        send(text="after")
+        assert cs.restore_failed and not conv() == [] and m["id"] not in [x["id"] for _, x in cs._waiting()], "a bad record was read"
+        assert cs.db.read("SELECT v FROM meta WHERE k = 'handed'")[0][0] == bad, "a bad record was written over"
+
+    def devops_is_never_sent_again_by_itself():  # Security A
+        rig()
+        m = send("devops")
+        assert given(take("devops")) == m["id"]
+        tape(other(), key="devops")
+        looks()
+        assert m["state"] == "queued" and state(m) == "held" and take("devops") is None, ("given again by itself", state(m))
+        assert hub.chat.retry(m["id"], window()["pair"]) == (200, {})
+        got = take("devops")
+        assert given(got) == m["id"] and got["again"] is True, got
+
+    def a_removed_browser_gets_nothing_again():  # Security C: after a restart the window is gone, the browser is what is removed
+        for how, when in (("removed", "before"), ("removed", "after"), ("password", "before")):
+            rig()
+            devices = lambda: Devices(os.path.join(sd[0], "devices.json"), db=hub.chat.db)
+            hub.chat.devices = devices()
+            own = window()
+            m = send(pair=own["pair"])
+            assert given(take()) == m["id"]
+            boot()
+            hub.chat.devices = devices()
+            tape(other())
+            if when == "after":  # queued again first, then removed
+                looks()
+                assert find(m)["state"] == "queued", "not queued again"
+            if how == "removed":
+                assert hub.chat.revoke(None, window()["pair"], own["device"])[0] == 200
+            else:
+                hub.chat._reset(secrets.token_hex(8))
+            looks()
+            assert take() is None, (how, when, "given again after its browser was removed")
+            boot()
+            looks()
+            assert take() is None, (how, when, "and after one more restart")
+
+    cases = (the_log_names_who_took_it, a_lost_one_is_given_once_more, a_restart_changes_nothing, an_unrelated_turn_is_no_answer_to_a_lost_one,
+             lost_twice_waits_for_try_again, the_next_one_waits_for_the_first, a_late_hook_prints_nothing, the_log_says_what_became_of_it,
+             one_that_arrived_stays_arrived, one_that_shows_up_late_is_not_sent_again, in_doubt_nothing_is_sent_again,
+             one_absent_look_is_not_enough, only_typed_messages_are_looked_after, a_cleared_chat_loses_nothing_on_its_way,
+             the_commands_read_as_before, a_failed_save_or_a_bad_record_sends_nothing_twice, devops_is_never_sent_again_by_itself,
+             a_removed_browser_gets_nothing_again)
+    names = ("load_registry", "push_enabled", "still_ready")
     was, real = (hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path, hub.transcripts, hub.log_dir), [globals()[n] for n in names]
     try:
         for case in cases:
             if only in (None, case.__name__):
                 now[0], hub.hold, hub.tick = 7000.0, 0, 0.01
-                globals().update(zip(names, [lambda project: reg]))
+                globals().update(zip(names, [lambda project: reg, lambda *a, **k: True, lambda *a, **k: True]))
                 case()
-                hub.chat.close()
     finally:
-        hub.chat.close()
+        for cs in stores:
+            cs.close()
         hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path, hub.transcripts, hub.log_dir = was
         globals().update(zip(names, real))
 
