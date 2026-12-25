@@ -1689,6 +1689,9 @@ STAGE_MAP = tuple((re.compile(rx, re.I), col) for rx, col in (  # first match wi
     (r"\bdesign", "design"),
     (r"\b(?:found by|from audit)\b", "triage"),
     (r"\bqueued\b", "backlog")))
+# (card 843) an audit the current part says has passed, in the words the ready rule of STAGE_MAP does not read
+AUDITED = re.compile(r"\baudit passed\b|\bpassed (?:its |the )?(?:(?:QA|checks) and )?audit\b", re.I)
+UNAUDITED = re.compile(r"\b(?:not|never)(?: yet)? passed\b|\baudit (?:has )?(?:not|never)(?: yet)? passed\b", re.I)
 # the fixed tag `Hold: owner | session <name> | outside <what>` holds a card like the words (PS34)
 HELD = re.compile(r"\bheld until\b|\bwaiting\b|\bowner's call\b|\bHold:", re.I)
 # in a card that would be Ready to push any "held" or "on hold" holds it; the Held tag of the other columns keeps HELD's words (P277, row 638)
@@ -1733,6 +1736,11 @@ def stage_col(stage):
         text = NEG.sub(" ", MARK.sub(" ", stage))
         head = re.split(r" was: ", text, 1, re.I)[0]  # an audit pass named only in the history is not the card's state now (P277, row 638)
         col = next((c for rx, c in STAGE_MAP if rx.search(head if c == "ready" else text)), None)
+        if col == "audit" and not re.search(r"\bqa pass|\baudit fail", head, re.I):  # (card 843) Audit from the history alone
+            if AUDITED.search(UNAUDITED.sub(" ", head)):  # it waits for no audit; "qa" as a held audited card, never "ready" by these words
+                col = "qa"
+            elif not re.search(r"\baudit", head, re.I):  # the current part's own stage wins, else it stays
+                col = next((c for rx, c in STAGE_MAP if rx.search(head)), col)
         if col is None:
             return "backlog", tags + ["unsorted"]
         if col == "audit" and re.search(r"\baudit fail", text, re.I):
@@ -15238,6 +15246,17 @@ def kanban_selftest(hub, port, req, proj, tmp):
     for n, (cid, name) in enumerate(COLS):
         assert stage_col("built; " + moved(name)) == (cid, []), (cid, n)
     assert [c for c, _ in COLS] == ["backlog", "triage", "design", "plan", "build", "qa", "audit", "ready", "done"]
+    # (card 843) a QA pass or audit FAIL named only in the history moves no card to Audit when the current part names its stage
+    for stage, col in (("built. Was: QA PASS", "qa"), ("queued again. Was: QA passed; built", "backlog"), ("QA PASS. Was: built", "audit"),
+                       ("sent to the auditor. Was: QA PASS", "audit"), ("waiting for audit. Was: QA PASS; built", "audit"),
+                       ("checked. Was: QA PASS", "audit"),
+                       # an audit that has passed waits for no audit; it is never Ready to push by these words
+                       ("checks and audit passed. Hold: owner (type the push word). Was: QA PASS", "qa"),
+                       ("re-audit passed; goes in a release. Was: QA PASS", "qa"), ("passed its audit. Was: QA PASS", "qa"),
+                       ("passed QA and audit. Was: QA PASS", "qa"), ("audit not passed yet. Was: QA PASS", "audit"),
+                       ("not yet passed audit. Was: QA PASS", "audit"), ("passed its checks; audit next. Was: QA PASS", "audit")):
+        assert stage_col(stage)[0] == col, (stage, stage_col(stage))
+    assert stage_col("checks and audit passed. Hold: owner (type the push word). Was: QA PASS")[1] == ["held"]
     assert stage_col("AUDIT FAIL")[1] == ["fixes"]
     for stage, want in (("audit PASS", ("ready", [])), ("done local", ("ready", [])),
                         ("hub half audit PASS", ("qa", ["partial"])), ("S1 audit PASS", ("qa", ["partial"])),
