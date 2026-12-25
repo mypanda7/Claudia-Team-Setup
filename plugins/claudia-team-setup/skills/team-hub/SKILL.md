@@ -124,7 +124,7 @@ A session between turns gets the waiting message while its helpers still run (PS
 hand-out the hub reads the end (256 KB) of that session's own transcript: the last turn has ended, no new one has begun, and nothing has happened
 for 5 seconds (Security C1). Any doubt counts as busy, and so does a Stop hook that sent the session on (Security C4). In the middle of a turn the message waits, as before;
 rarely a helper's report starts a turn in the same instant, and the message then joins that turn. A Push press, the hub's push result, the wake and Community notices and a session Claudia started still wait for idle.
-The end of a turn is not posted as the answer while the message still waits in the session's queue, and until it is read no second message is handed out
+While that part shows the message still waiting in the session's queue, no turn's end is posted as its answer and no second message is handed out
 this way (Security C5). The hub keeps, logs and shows nothing of a transcript (Security C3). The format is Claude Code's own: after an update of Claude Code, check that a
 session with a helper running still gets a message within seconds.
 
