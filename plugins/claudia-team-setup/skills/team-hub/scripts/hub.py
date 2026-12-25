@@ -376,6 +376,7 @@ QUICK_TELL, QUICK_RETELL = 10, 30
 REST_QUIET, REST_TAIL = 5, 256 * 1024
 REST_OK = (("queue-operation", "enqueue"), ("queue-operation", "remove"), ("system", "subagent_file_changes"))
 REST_NOT = ("hookErrors", "failedHookErrorIndexes", "hookAdditionalContext", "stopReason", "preventedContinuation")  # the turn went on (Security C4)
+HAND_HOOK_MAX = 64 * 1024  # (row 840 P4) the hook's own log is renamed to .1 past this size
 RETRY_GAP, RETRY_PER_HOUR = 300, 6  # Try again: one a row in RETRY_GAP seconds, and an hour over all rows (Security C1)
 # fixed rooms: id -> (shown name, member registry keys; None is every key). A key missing from the registry is skipped.
 ROOMS = {"entire": ("Entire Team", None),
@@ -6864,6 +6865,30 @@ def session_call(st, method, path, headers, body, nonce):
     return (r.status, d) if isinstance(d, dict) else None
 
 
+def hook_log(state_dir, line):
+    """(row 840 P4) One line a hook appends to <state>-hand-hook.log, a file of its own as the hub rewrites its own: fixed words, ids and
+    8-character prefixes only. It creates no folder and any error is swallowed."""
+    try:
+        path = os.path.abspath(state_dir) + "-hand-hook.log"
+        try:
+            if os.path.getsize(path) > HAND_HOOK_MAX:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("%s %s\n" % (utc(), line))
+    except Exception:
+        pass
+
+
+def hook_event(data):
+    """(row 840 P4) The hook's event for its log: fixed words only, else `other`."""
+    name, source = data.get("hook_event_name"), data.get("source")
+    if name not in ("SessionStart", "Stop"):
+        return "other"
+    return name + (":" + source if source in ("startup", "resume", "clear", "compact") else "")
+
+
 def hook_session(data, host, project):
     """The hook's session id when this is a team session of the project, else None."""
     sid = data.get("session_id")
@@ -6888,8 +6913,8 @@ WAIT_FAILS = 7  # failures in a row that end a wait: six pauses of 10 s, about a
 
 
 def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=True, first=WAIT_FIRST,
-              ttl=WAITER_TTL + 5):
-    """(exit code, stderr text). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
+              ttl=WAITER_TTL + 5, took=None):
+    """(exit code, stderr text). took: a list given the (message id, waiter) of a message that goes out, for the log (row 840 P4). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
     seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
     Without `retry` no failure is retried; after a good answer with no message, wake notice or Community notice it still polls again, unless `limit` has passed or the run changed; every end without one is silent, exit 0: the Stop hook runs it each (P202, P272)
     turn while the session's own listener may still hold the hub (P202)."""
@@ -6924,8 +6949,12 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
             if run not in (None, got[1]["run"]) and not m and not rows and not group:
                 why = "run changed"
                 break
+            if run is None:  # (row 840 P4) the first proven answer
+                hook_log(state_dir, "listening %s w=%s pid=%d" % (hook_event(data), waiter[:8], os.getpid()))
             fails, why, run = 0, None, got[1]["run"]
             if m:  # also from a restarted hub: it marked the message sent, so dropping it here would lose it (P202)
+                if took is not None:
+                    took.append((m["id"], waiter))
                 return 2, frame(m["id"], m["text"], push=m.get("push") is True, paths=m.get("files") or (), ask=m.get("ask"),
                               window=m.get("window"), restored=m.get("restored"), lost=m.get("lostFile"),
                               quote=m.get("quote"), room=m.get("room"), card=m.get("card"), react=m.get("react"),
@@ -6939,6 +6968,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
         if got:
             name = str(got[1].get("error"))
             why = "HTTP %d %s" % (got[0], name if re.fullmatch("[a-z_]{1,30}", name) else "")
+            if got[0] == 409 and not retry:  # (row 840 P4) it ends without a word, so the log gets one
+                hook_log(state_dir, "refused %s w=%s" % (hook_event(data), waiter[:8]))
             if got[0] == 409 and name == "listening":  # this session's other waiter holds the row (P202)
                 if run is not None or not retry:
                     break  # it was listening and lost the row: it says it ended; --no-retry ends at once, silent (P202)
@@ -7831,6 +7862,7 @@ class Hub:
         self.roles, self.start_lock = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "sessions"), threading.Lock()
         self.transcripts = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"), "projects")
         self.log_dir, self.refused_at = None, {}  # (P267) serve gives the state folder; a refusal is logged once a minute per reason
+        self.hand_lock = threading.Lock()  # (row 840 P4) ensure_log rewrites the file: one writer at a time
 
     def refused(self, why):
         """(P267) One line in the bound log (<state>-bound.log, the last 200 lines) for a session the hub turned away: the reason category and counts, never an id, path,
@@ -7843,6 +7875,17 @@ class Hub:
             ensure_log(self.log_dir, "bound", "refused: " + why, name="-bound.log")
         except Exception:
             pass
+
+    def hand_log(self, line):
+        """(row 840 P4) One line in <state>-hand.log, the last 200 lines: who was handed which message. Message ids, row keys, 8-character
+        session and waiter prefixes and ages only."""
+        if not self.log_dir:
+            return
+        with self.hand_lock:
+            try:
+                ensure_log(self.log_dir, "hand", line, name="-hand.log")
+            except Exception:
+                pass
 
     def bound(self, sid, host):
         """(row, live session ids) when host is one row's registry id and sid one live session of this project, else
@@ -8507,7 +8550,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """(status, answer) of one wait, or None when the waiter hung up."""
         row, end = found[0], time.monotonic() + hub.hold
         if not hub.chat.listen(row, sid, waiter, found[1]):
-            own = hub.chat.waiters.get(row, {}).get("sid") == sid
+            held = hub.chat.waiters.get(row, {})
+            own = held.get("sid") == sid
+            if held:  # (row 840 P4) who holds the row, and for how long it has
+                hub.hand_log("refused %s w=%s by=%s age=%d" % (row, waiter[:8], held["waiter"][:8], hub.chat.clock() - held["since"]))
             return 409, {"error": "listening" if own else "superseded"}
         while True:
             if select.select([self.connection], [], [], 0)[0]:  # the waiter hung up: claim nothing for it
@@ -8524,6 +8570,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if queued and not idle:  # (PS70) no chat lock is held while it reads; at_rest last, right before the hand-out
                 owed = hub.chat.awaited(row, sid)
                 rest = not (owed and hub.still_queued(sid, owed, 0)) and hub.at_rest(sid)
+            since = hub.chat.waiters.get(row, {}).get("since")  # read first: a hand-out drops the waiter
             mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group, results, off, rest, owed)
             if not mine:
                 return 409, {"error": "superseded"}
@@ -8531,6 +8578,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return 200, {"run": hub.run, "message": None, "group": True}
             if m and "wake" in m:  # beside "message", never in it (W1): an older hook would frame it as the owner's
                 return 200, {"run": hub.run, "message": None, "wake": m["wake"]}
+            if m:  # (row 840 P4)
+                hub.hand_log("handed %s %s s=%s w=%s age=%d" % (m["id"], row, sid[:8], waiter[:8], hub.chat.clock() - since))
             if m or time.monotonic() >= end:
                 return 200, {"run": hub.run, "message": m}
             time.sleep(hub.tick)
@@ -14512,6 +14561,7 @@ def run_selftest():
             notice_selftest(hub, port, req, proj, tmp)
             quick_wake_selftest(hub, port, req, proj, tmp)
             rest_selftest(hub, port, req, proj, tmp)
+            handover_selftest(hub, port, req, proj, tmp)
             history_selftest(hub, port, req, proj, tmp)
             p4_selftest(hub, port, req, proj, tmp)
             try:
@@ -22647,6 +22697,136 @@ def rest_selftest(hub, port, req, proj, tmp, only=None):
         globals().update(zip(names, real))
 
 
+def handover_selftest(hub, port, req, proj, tmp, only=None):
+    """(row 840 P4) A typed message counts as delivered only once the session's own transcript shows it: who took it is logged, one that
+    never arrived is given once more, and one in doubt is never sent twice. Every case stands alone and saves in its own state folder;
+    only: the name of one case. The transcripts are made up here."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    reg = {k: {"id": uid(n), "title": t} for n, (k, t) in enumerate((("tech-lead", "Lead"), ("developer", "Builder"), ("devops", "Shipper")), 1)}
+    rows, now, wall, waiter, listed = set(reg), [7000.0], [0.0], {}, []
+    tx, sd, runs = os.path.join(tmp, "hand-projects"), [""], [0]
+
+    def boot():  # a hub start on what this case saved
+        cs = ChatStore(lambda: now[0])
+        cs.wall = lambda: wall[0]
+        cs.db = Db(db_file(sd[0], proj))
+        cs.restore(waiting_file(sd[0], proj), rows, history_file(sd[0], proj))
+        cs.retry_file = os.path.join(sd[0], "retry.json")
+        hub.chat = cs
+        waiter.clear()
+        return cs
+
+    def tape(*lines, key="tech-lead", folder="p"):  # more lines of the session's transcript
+        os.makedirs(os.path.join(tx, folder), exist_ok=True)
+        with open(os.path.join(tx, folder, "s-%s.jsonl" % key), "ab") as f:
+            f.write("".join(x + "\n" for x in lines).encode("utf-8"))
+
+    other = lambda text="something else": json.dumps({"type": "assistant", "message": {"content": text}})
+    shows = lambda m: json.dumps({"type": "user", "message": {"content": "Team Hub message typed by the owner (id %s)." % m["id"]}})
+
+    def rig(transcripts=True):
+        runs[0] += 1
+        sd[0] = os.path.join(tmp, "hand-state%d" % runs[0])
+        os.makedirs(sd[0])
+        shutil.rmtree(tx, ignore_errors=True)
+        write_state(state_file(sd[0], proj), {"project": norm(proj), "port": port, "key": hub.key})
+        wall[0] = time.time()
+        hub.transcripts, hub.started_path, hub.log_dir = tx, None, sd[0]
+        listed[:] = [{"kind": "interactive", "name": v["title"], "cwd": proj, "sessionId": "s-" + k, "status": "idle"} for k, v in reg.items()]
+        hub.fetch = lambda: listed
+        if transcripts:
+            for k in reg:
+                tape(other(), key=k)
+        return boot()
+
+    def poll(key="tech-lead", sid=None, w=None):  # one ask of a listener, as its hook sends it
+        sid, w, n = sid or "s-" + key, w or waiter.setdefault(key, secrets.token_hex(16)), secrets.token_hex(16)
+        hd = {"X-Hub-Session": sid, "X-Hub-Host": reg[key]["id"], "X-Hub-Waiter": w, "X-Hub-Nonce": n, "X-Hub-Wake": "1", "X-Hub-Frame": "2",
+              "X-Hub-Group": "1", "X-Hub-Proof": proof(hub.key, "w", port, "|".join((n, reg[key]["id"], sid, w)))}
+        c, d, _ = req("GET", "/api/chat/wait", hd)
+        if c != 200:
+            return c
+        d = json.loads(d)
+        return d.get("wake") or d.get("group") or d.get("message")
+
+    def take(key="tech-lead", **kw):  # asks again once an answer still owed holds it back no more
+        got = poll(key, **kw)
+        if got:
+            return got
+        now[0] += REPLY_GRACE
+        return poll(key, **kw)
+
+    def send(row="tech-lead", text="typed", **kw):
+        c, b = hub.chat.send(row, text, rows, **kw)
+        assert c == 200, (c, b)
+        return b["msg"]
+
+    def hook(key="tech-lead", event="Stop", source=None):  # the real `wait --no-retry` command, as the plugin's hook runs it
+        held = sys.argv, sys.stdin, sys.stderr, os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")
+        data = dict({"session_id": "s-" + key, "cwd": proj, "hook_event_name": event}, **({"source": source} if source else {}))
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        sys.argv = ["hub.py", "wait", "--project", proj, "--state-dir", sd[0], "--no-retry"]
+        sys.stdin = io.TextIOWrapper(io.BytesIO(json.dumps(data).encode("utf-8")), encoding="utf-8")
+        sys.stderr, os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = out, reg[key]["id"]
+        try:
+            main()
+        except SystemExit as e:
+            return e.code, out.buffer.getvalue().decode("utf-8")
+        finally:
+            sys.argv, sys.stdin, sys.stderr = held[:3]
+            os.environ.pop("CLAUDE_CODE_HOST_SESSION_ID")
+            if held[3] is not None:
+                os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = held[3]
+
+    def log(name):
+        path = os.path.abspath(sd[0]) + name
+        if not os.path.exists(path):
+            return []
+        with open(path, encoding="utf-8") as f:
+            return f.read().splitlines()
+
+    hand = lambda: [x.split(" ", 2)[2] for x in log("-hand.log")]  # the hub's lines, less time and kind
+    hooked = lambda: [x.split(" ", 1)[1] for x in log("-hand-hook.log")]  # the hook's lines, less time
+
+    def the_log_names_who_took_it():
+        rig()
+        first, second = secrets.token_hex(16), secrets.token_hex(16)
+        assert poll(w=first) is None
+        now[0] += 7
+        assert poll(w=second) == 409
+        m = send(text="words-no-log-keeps")
+        assert poll(w=first)["id"] == m["id"]
+        said = hand()
+        assert "refused tech-lead w=%s by=%s age=7" % (second[:8], first[:8]) in said, ("no line for the refused listener", said)
+        assert "handed %s tech-lead s=s-tech-l w=%s age=7" % (m["id"], first[:8]) in said, ("no line for the hand-out", said)
+        m2 = send("developer", "words-no-log-keeps")
+        code, text = hook("developer", "SessionStart", "clear")
+        assert code == 2 and m2["id"] in text, (code, text)
+        lines = hooked()
+        got = re.search(r"^printed %s w=([0-9a-f]{8})$" % m2["id"], "\n".join(lines), re.M)
+        assert got and "listening SessionStart:clear w=%s pid=%d" % (got[1], os.getpid()) in lines, ("the hook said nothing", lines)
+        assert poll("devops", w=first) is None
+        assert hook("devops", "a made up event") == (0, "")
+        assert re.fullmatch(r"refused other w=[0-9a-f]{8}", hooked()[-1]), hooked()
+        kept = "\n".join(log("-hand.log") + log("-hand-hook.log"))
+        assert not any(x in kept for x in ("words-no-log-keeps", "s-tech-lead", "s-developer", tmp, proj)), kept
+
+    cases = (the_log_names_who_took_it,)
+    names = ("load_registry",)
+    was, real = (hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path, hub.transcripts, hub.log_dir), [globals()[n] for n in names]
+    try:
+        for case in cases:
+            if only in (None, case.__name__):
+                now[0], hub.hold, hub.tick = 7000.0, 0, 0.01
+                globals().update(zip(names, [lambda project: reg]))
+                case()
+                hub.chat.close()
+    finally:
+        hub.chat.close()
+        hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path, hub.transcripts, hub.log_dir = was
+        globals().update(zip(names, real))
+
+
 def p4_selftest(hub, port, req, proj, tmp):
     """One reaction per session message (kept, restored, told to the session), and Delete of the
     owner's own message."""
@@ -23278,12 +23458,13 @@ def main():
     if a.cmd in ("wait", "reply"):
         code, said = WAIT_ENDED if a.cmd == "wait" and not a.no_retry else (0, "")
         host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or ""
+        took = []
         try:  # a failure never exits 2, so nothing wakes the session; only wait says it ended (P202)
             data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
             project = a.project or os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd")
             project = os.path.abspath(project) if project else None
             if a.cmd == "wait":
-                code, said = wait_hook(data, host, project, a.state_dir, retry=not a.no_retry)
+                code, said = wait_hook(data, host, project, a.state_dir, retry=not a.no_retry, took=took)
             else:
                 reply_hook(data, host, project, a.state_dir)
         except Exception:
@@ -23294,6 +23475,10 @@ def main():
             except Exception:
                 pass
         sys.stderr.buffer.write(said.encode("utf-8", "replace"))
+        for mid, waiter in took:  # (row 840 P4) logged once the text is out
+            sys.stderr.buffer.flush()
+            if HEX16.fullmatch(str(mid)):
+                hook_log(a.state_dir, "printed %s w=%s" % (mid, waiter[:8]))
         sys.exit(code)
     try:
         if a.cmd == "serve":
