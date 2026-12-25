@@ -6,6 +6,8 @@ PreToolUse on SendMessage / send_message / clear_session, PostToolUse on clear_s
   message has a line `CLEAR: skipped <reason>` (something is pending there, or `Remote Control on, owner away`, P195; a reason naming Remote Control passes only
   as that form, alone, qa-P195 B4; one with the word `remote` or `RC` in it is taken as naming it, qa-P195 B6). Otherwise it is
   denied once with the steps, and the sender clears or states the reason and resends.
+- `CLEAR: skipped,` (or `:` / `;`) passes only as one closed sentence such as `cards 1 and 2 are pending with you`;
+  every skip line in a message is judged, and an empty one names nothing (PS89).
 - The exact one-line `RESET: before new task|threshold from <name>` and `WAKE` always pass. A `RULE:`
   notice is gated like a task (owner: clear before every message that starts a turn).
 - A skip reason that names nothing pending ("notice only", "not known", "none", "not a task")
@@ -30,7 +32,7 @@ import time
 SEND_TOOLS = ("SendMessage", "mcp__ccd_session_mgmt__send_message")
 CLEAR_TOOL = "mcp__ccd_session_mgmt__clear_session"
 PREFIX = re.compile(r"^\s*\[(?:claudia-team-setup|startup-team):[^\]]*\]\s*")  # old name
-SKIPPED = re.compile(r"(?m)^\s*CLEAR: skipped[ \t]+\S")
+SKIPPED = re.compile(r"(?m)^\s*CLEAR: skipped[ \t]*[,:;]?[ \t]+\S")
 # Only the exact one-line forms pass, so no task rides in on them.
 RESET = re.compile(r"RESET: (before new task|threshold) from [^\n]{1,80}\s*$")
 WAKE = re.compile(r"WAKE\s*$")
@@ -39,6 +41,12 @@ RULE = re.compile(r"(?m)^\s*RULE:")  # any line of the message (PS73)
 VAGUE = re.compile(r"(?i)\b(notice|not known|unknown|n/a|none|nothing|not a (new )?task|no task|unsure)\b")
 CONCRETE = re.compile(r"(?i)\b(piece|P\d+|fail\w*|re-?test|fix round|question|approval|build\w*|running|open|out|waiting|review|deploy|push|audit)\b")
 SKIP_LINE = re.compile(r"(?im)^\s*CLEAR: skipped\b([^\n]*)$")
+# PS89: `skipped,` (or `:` / `;`) was refused whatever it named. Now one closed sentence passes after it, one that
+# names the pending item and has no free words, so no vague reason fits. Anything else is written after a plain space.
+PUNCT = re.compile(r"[ \t]*[,:;]")
+CLOSED = re.compile(r"(?i)[ \t]*[,:;][ \t]+(?:(?:cards?|rows?) \d{1,5}(?:(?:, | and )\d{1,5}){0,9}"
+                    r"|(?:your running|the) (?:piece|check)s?(?: you are working on)?)"
+                    r" (?:is|are) (?:still )?(?:pending|queued|in progress)(?: with you)?\.?[ \t\r]*")
 
 
 # Remote Control is a reason only with the owner away (P195): "Remote Control on" alone is the replaced habit (P181).
@@ -51,10 +59,17 @@ AWAY = re.compile(r"[ \t]*Remote Control on, owner away[ \t.\r]*")
 def vague_skip(text: str) -> bool:
     """True when a `CLEAR: skipped` reason names nothing pending (a notice, \"not known\", \"none\", or Remote
     Control in any wording but `Remote Control on, owner away` alone, P195, qa-P195 B4)."""
-    m = SKIP_LINE.search(text)
-    if m and REMOTE.search(m.group(1)):
-        return not AWAY.fullmatch(m.group(1))
-    return bool(m and VAGUE.search(m.group(1)) and not CONCRETE.search(m.group(1)))
+    for m in SKIP_LINE.finditer(text):  # every skip line, so an empty one hides none (PS89)
+        reason = m.group(1)
+        if REMOTE.search(reason):
+            if not AWAY.fullmatch(reason):
+                return True
+        elif PUNCT.match(reason):
+            if not CLOSED.fullmatch(reason):
+                return True
+        elif not reason.strip() or (VAGUE.search(reason) and not CONCRETE.search(reason)):
+            return True
+    return False
 # Reports go up to these; they clear themselves at close, or each other past the written Threshold (P198).
 MAIN = ("tech-lead", "project-manager", "optimization", "advisor", "sales-manager")
 # A sub session's reports to its parent pass (P153); `dev-<platform>` is a developer too (P154).
@@ -167,7 +182,8 @@ def decide(payload: dict):
         return (f"Clear gate: `CLEAR: skipped` must name what is pending in {name} (a piece out, a FAIL "
                 f"awaiting a re-test, an open question). A notice, or not knowing, is no reason, and Remote "
                 f"Control counts only as `Remote Control on, owner away`: check it "
-                f"with get_session; idle -> send `[claudia-team-setup:{name}] RESET: before new task from "
+                f"with get_session (after a comma or colon only a sentence like `cards 1 and 2 are pending with you` "
+                f"passes, so write another reason after a plain space); idle -> send `[claudia-team-setup:{name}] RESET: before new task from "
                 f"<your name>` (Remote Control on: it is switched off, cleared and on again, team-workflow "
                 f"Step 12), wait for its turn to end, then resend.")
     if state.get(sid) == "ready" or SKIPPED.search(text):
@@ -176,7 +192,8 @@ def decide(payload: dict):
         return None
     return (f"Clear gate: {name} was not cleared since your last task message to it. If nothing is "
             f"pending there, clear it first, Remote Control on or off (on: switch it off, clear, on again "
-            f"after its next turn; team-workflow Step 12): clear_session for a session you started, otherwise send "
+            f"after its next turn; team-workflow Step 12): clear_session for a session you started (read its `label` "
+            f"with get_session and pass it as `session`, or the call is refused, P209), otherwise send "
             f"`[claudia-team-setup:{name}] RESET: before new task from <your name>` and wait until its turn "
             f"has ended), then resend. If something is pending there, resend with a first line "
             f"`CLEAR: skipped <what is pending>`.")
@@ -184,6 +201,7 @@ def decide(payload: dict):
 
 def selftest() -> None:
     import shutil
+    import subprocess
     root = tempfile.mkdtemp()
     try:
         os.makedirs(os.path.join(root, ".handoff"))
@@ -219,6 +237,14 @@ def selftest() -> None:
             said = call("SendMessage", to="local_qa", message=bad)
             assert "on again" in said and "skipped Remote Control" not in said, "denial: off, clear, on again (P195)"
         assert call("SendMessage", to="", message="x") is None, "empty target passes"
+        # PS89: the program reads the hook's bytes as UTF-8: as cp1252, a dash glued a letter to the vague word
+        env = dict(os.environ, PYTHONIOENCODING="cp1252", TMP=root, TEMP=root, TMPDIR=root)
+        env.pop("CLAUDIA_TEAM_SETUP_CLEAR_GATE_OFF", None)
+        env.pop("STARTUP_TEAM_CLEAR_GATE_OFF", None)
+        raw = json.dumps({"tool_name": "SendMessage", "cwd": root, "session_id": sender, "tool_input":
+                          {"to": "local_qa", "message": "CLEAR: skipped none\u2014sending it"}}, ensure_ascii=False)
+        assert subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], input=raw.encode("utf-8"), env=env,
+                              capture_output=True, check=True).stdout, "PS89 a vague reason with a dash is refused"
         assert call("SendMessage", to="local_qa", message="RESET: now build Y\nmore") is not None, "smuggled RESET"
         assert call("SendMessage", to="local_qa", message="WAKEUP do Z") is not None, "smuggled WAKE"
         assert call("SendMessage", to="local_qa", message="[claudia-team-setup:qa]\nRULE: never re-ask") is not None, "RULE gated"
@@ -243,6 +269,28 @@ def selftest() -> None:
                     "R.C. on, piece P3 out", "remote ctrl on (P181)", "Remote  Control on, owner away"):
             assert vague_skip("CLEAR: skipped " + bad), ("any spelling of Remote Control is refused (qa-P195 B6)", bad)
         assert not vague_skip("CLEAR: skipped piece P3 out, source review open"), "rc inside a word is no Remote Control (qa-P195 B6)"
+        # PS89: after a comma, colon or semicolon only a closed sentence that names the pending item passes
+        for n, real in enumerate((", your running checks are pending with you", ": cards 1, 2 and 3 are pending with you",
+                                  "; the piece you are working on is still pending", ", row 5 is queued with you.",
+                                  ", the check you are working on is in progress with you")):
+            assert call("SendMessage", to="local_qa", message=f"CLEAR: skipped{real}\ntask {n}") is None, ("PS89 pending named", real)
+        for bad in (", nothing pending, the last build is done", ", not cleared this turn", ", I did not clear your session",
+                    ", I do not know whether you have a piece out", ", I can't see what is pending in your session",
+                    ", I don\u2019t know what is pending there", ", I don't know what is pending there",
+                    ", no idea what is pending", ", unclear if anything is open", ", I can\u2019t see if anything is running",
+                    ", never mind, sending this out", ", the honest answer is I do not know if anything is pending",
+                    ", card 9 is not pending", ", cards 1 and 2 are pending with you, or so I guess",
+                    ", a wrap-up only, no clear", ", no piece is out", ": notice only", ", reply only",
+                    ", you are waiting on this reply", ": the card 9 full check is pending",
+                    ", Remote Control on", ": Remote Control on, piece P3 out", ", Remote Control on, owner away"):
+            said = call("SendMessage", to="local_qa", message=f"CLEAR: skipped{bad}\ntask")
+            assert said and "must name what is pending" in said, ("PS89 names nothing pending", bad)
+        assert "a plain space" in said, "PS89 the refusal says how to write another reason"
+        for hidden in ("CLEAR: skipped\nCLEAR: skipped, nothing pending", "CLEAR: skipped\nCLEAR: skipped none",
+                       "CLEAR: skipped piece P3 out\nCLEAR: skipped, no idea"):
+            said = call("SendMessage", to="local_qa", message=hidden + "\ntask")
+            assert said and "must name what is pending" in said, ("PS89 every skip line is judged", hidden)
+        assert "as `session`" in call("SendMessage", to="local_qa", message="a new task"), "PS89 the clear needs its label (P209)"
         assert call(CLEAR_TOOL, session_id="local_abc") is None
         assert call("mcp__ccd_session_mgmt__send_message", session_id="local_abc", message="t") is not None, "Pre clear only"
         call(CLEAR_TOOL, event="PostToolUse", session_id="local_abc")
@@ -299,7 +347,8 @@ def main() -> None:
     if (os.environ.get("CLAUDIA_TEAM_SETUP_CLEAR_GATE_OFF") or os.environ.get("STARTUP_TEAM_CLEAR_GATE_OFF")) == "1":  # old name
         return
     try:
-        reason = decide(json.load(sys.stdin))
+        # bytes, then UTF-8: text stdin is the console's code page on Windows, which misreads the message (PS89)
+        reason = decide(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")))
     except Exception:
         return
     if reason:

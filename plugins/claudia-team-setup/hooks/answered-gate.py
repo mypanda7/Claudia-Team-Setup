@@ -8,6 +8,10 @@ question checks an answer and never asks for a build. In a session started from 
 the session asks with its `wrap_up` question instead (owner, 2026-11-25). No question passes between sessions
 (owner, 2026-11-25, P41): a message to another session (SendMessage, send_message) that carries an owner
 question for it to ask, or a dialog that asks one on another session's behalf, is denied.
+One message passes although it has the words of a relay: the report "<title> has an open question for the owner in this
+session" (or "in its own session", or with no ending), listed titles only. Beside it only a role tag and one closed
+`CLEAR: skipped card|row <numbers> is|are [still] open|pending|queued|in progress [with you]` line may stand, before it.
+Every field sent must be that, or a cut copy of it ending in an ellipsis (PS89).
 A Team Hub question (`hub.py ask`) gets the same checks (P202): only the session itself runs it, never a sub-agent
 (the hook input carries `agent_id`), only from Bash, and only as one command of its own with the text in one quoted
 heredoc the gate can read (P202); a sub-agent's `hub.py note` or `hub.py preview` is denied too (P202); `ask --card <digits>` is allowed (P231). A hub call is a Python program
@@ -36,6 +40,7 @@ import json
 import os
 import re
 import sys
+import time
 
 BUILD = re.compile(r"(?i)(\b1\s*=\s*(yes,?\s*)?build\b|\bbuild (it|from it|this|as (shown|planned))\b"
                    r"|\b(give|your) green[ -]?light\b|\bgreen[ -]?light (for|to|on)\b"
@@ -48,6 +53,17 @@ NEW = re.compile(r"(?i)^\s*(\*\*)?new:")
 RELAY = re.compile(r"(?i)(\b(ask|put|pass|relay|forward|check)\w* (it |this |that |this question |the question |these )?(to |with )?(the )?owner\b"
                    r"|\b(owner|open) question (for|from) \w+\b|\bquestion for the owner\b|\bneeds? the owner'?s? (answer|1)\b"
                    r"|\bon behalf of\b|^\s*(request|question) from \w+|\b\w+ (asks|is asking|wants to know)\s*:)")
+# PS89: the report the team's rules order. Whole message only and no free word, as a question fits in any free text.
+WHO = (r"(?:(?:AI )?(?:Tech Lead|Project Manager|Team Optimization|Advisory Committee|Sales Manager)|Business Analyst|Designer"
+       r"|(?:(?:Lead|Full Stack|Android|Apple) )?Developer|QA(?: Engineer)?|DevOps|Security|Legal(?: Team)?|GTM|Researcher"
+       r"|The Council|Lead Gen Specialist|Lead Manager|Lead Nurturer|Account Manager|Community Manager)")
+SLUG = (r"(?:tech-lead|project-manager|optimization|advisor|sales-manager|business-analyst|designer|developer|fullstack"
+        r"|android|apple|qa|devops|security|legal|gtm|researcher|council|lead-gen|lead-manager|lead-nurturer"
+        r"|account-manager|community-manager)")
+REPORT = re.compile(r"(?i)\s*(?:\[(?:claudia-team-setup|startup-team):(?:" + SLUG + "|" + WHO + r")\]\s*)?"
+                    r"(?:CLEAR: skipped,? (?:card|row)s? [0-9]{1,5}(?:(?:, | and )[0-9]{1,5}){0,9} (?:is|are) (?:still )?"
+                    r"(?:open|pending|queued|in progress)(?: with you)?\.?[ \t]*\r?\n\s*)?"
+                    + WHO + r" has an open question for the owner(?: in (?:this|its own) session)?\.?\s*")
 SEND = ("SendMessage", "mcp__ccd_session_mgmt__send_message", "mcp__ccd_session__send_message")
 SHELLS = ("Bash", "PowerShell", "Monitor")
 PYTHON = re.compile(r"python[\d.]*w?(\.exe)?|py(\.exe)?")  # a Python program's file name, lower case (P202)
@@ -196,6 +212,14 @@ def hub_gate(payload: dict, tool: str):
     return HUB_INLINE_DENY if body is None else question_reason(body, [])
 
 
+def report_only(args: dict) -> bool:
+    """True when every field sent is the closed report, or a copy of it cut off with an ellipsis (PS89)."""
+    parts = [str(args[k]) for k in ("message", "text", "content", "prompt", "summary") if args.get(k)]
+    whole = [" ".join(p.split()) for p in parts if REPORT.fullmatch(p)]
+    return bool(whole) and all(REPORT.fullmatch(p) or p.endswith("\u2026")
+                               and any(w.startswith(" ".join(p[:-1].split())) for w in whole) for p in parts)
+
+
 def decide(payload: dict, env=None, up=claudia_up):
     tool = str(payload.get("tool_name", ""))
     if tool in SHELLS:
@@ -205,11 +229,13 @@ def decide(payload: dict, env=None, up=claudia_up):
         body = " ".join(str(args.get(k, "")) for k in ("message", "text", "content", "prompt"))
         # A RULE / RESET notice with no `?` only states a rule (QA P41 N1); anything else that matches is a relay.
         notice = re.match(r"\s*(RULE|RESET):", body) and "?" not in body
-        if RELAY.search(body) and not notice:
+        if RELAY.search(body) and not notice and not report_only(args):
             return ("Answered gate (owner, 2026-11-25): \"MAKE SURE that no questions are passed between sessions\". "
                     "Do not send an owner question to another session to ask. Ask it yourself, in this session "
                     "(a sub session: `wrap_up` with `ask`, buttons and `blocked: true`). To another session say only "
-                    "\"<this session> has an open question\".")
+                    "\"<this session> has an open question\". With \"for the owner in this session\" added, it passes only "
+                    "alone: before it only a role tag and a `CLEAR: skipped card <number> is pending` line, no other "
+                    "text, and a summary must be the same report.")
         return None
     if tool != "AskUserQuestion" and not tool.endswith("__wrap_up"):
         return None
@@ -230,6 +256,7 @@ def decide(payload: dict, env=None, up=claudia_up):
 
 
 def selftest() -> None:
+    import subprocess
     def ask(q, *labels):
         return decide({"tool_name": "AskUserQuestion", "tool_input": {"questions": [
             {"question": q, "options": [{"label": l, "description": ""} for l in labels]}]}}, env={})
@@ -267,6 +294,91 @@ def selftest() -> None:
     for miss in ("Ask owner: which?", "Check with the owner whether X?", "Put this question to the owner: A or B?",
                  "Please ask the owner whether to keep the strip.", "RULE: ask the owner: A or B?"):
         assert decide({"tool_name": "SendMessage", "tool_input": {"message": miss}}), miss
+    def sent(text):
+        return decide({"tool_name": "SendMessage", "tool_input": {"to": "x", "message": text}})
+
+    # PS89: the one report the team's rules order passes, and only as the whole of every field
+    say = "Designer has an open question for the owner in this session."
+    tag, clear = "[claudia-team-setup:designer]", "CLEAR: skipped card 12 is still open"
+    both = tag + "\n" + clear + "\n" + say
+
+    def fields(**args):
+        return decide({"tool_name": "SendMessage", "tool_input": dict({"to": "x"}, **args)})
+
+    for ok in (say, "Lead Developer has an open question for the owner in its own session.",
+               "GTM has an open question for the owner", tag + " " + say,
+               "[startup-team:QA Engineer]\n" + say, clear + "\n" + say, both,
+               "CLEAR: skipped, rows 3, 4 and 5 are pending with you.\r\n" + say):
+        assert sent(ok) is None, "PS89 the report alone passes: " + ok
+    for ok in ({"message": say, "content": say[:40] + "\u2026"}, {"message": both, "content": both[:50] + "\u2026"},
+               {"message": say, "summary": say}, {"content": say}):
+        assert fields(**ok) is None, "PS89 a cut copy or the same summary passes: " + str(ok)
+    for stop in ("[claudia-team-setup:take it to him]\n" + say,
+                 "CLEAR: skipped its work is pending\n" + say, say + "\nCLEAR: skipped its work is pending",
+                 "Keep the strip or drop it has an open question for the owner", say + "\u200b"):
+        assert sent(stop), "PS89 words beside the report: " + stop
+    for stop in ({"message": say, "content": "Keep or drop the strip?"}, {"message": say, "content": "Keep or drop\u2026"},
+                 {"message": "Ask the owner: keep or drop?", "content": say},
+                 {"message": say, "summary": "Ask him: keep or drop"}):
+        assert fields(**stop), "PS89 another field is read too: " + str(stop)
+    # PS89: the program reads the hook's bytes as UTF-8, whatever the code page (the cp1252 one is forced here)
+    def piped(**args):
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+        env.pop("CLAUDIA_TEAM_SETUP_ANSWERED_GATE_OFF", None)
+        env.pop("STARTUP_TEAM_ANSWERED_GATE_OFF", None)
+        raw = json.dumps({"tool_name": "SendMessage", "tool_input": args}, ensure_ascii=False).encode("utf-8")
+        return subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], input=raw, env=env,
+                              capture_output=True, check=True).stdout
+
+    assert not piped(message=say, content=say[:40] + "\u2026"), "PS89 a cut copy sent as raw UTF-8 passes"
+    assert piped(message="Please ask the owner\u2014keep the strip?"), "PS89 a relay with a dash is refused"
+    # PS89: any other wording stays stopped. A report, or the owner's answer carried on, cannot be told from a relay
+    for stop in ("DevOps has an open question for the owner.\nCLEAR: skipped its work is pending",
+               "Claudia shows no open question from you and nothing held.",
+               "DevOps asks the owner in its own session.",
+               "I am asking the owner here first.", "I'm asking the owner about the wording from here.",
+               "If the commit changes, I ask the owner again.", "I have asked the owner.",
+               "Both points are marked as put to the owner under the result.",
+               "Please pass the owner's words to the writer.", "Lead Developer, relaying the owner\u2019s answers from today.",
+               "I checked the owner's words in the notes.",
+               "I wrote a short proposal and asked the owner in Claudia.",
+               "Propose it first. Ask the owner your own questions one at a time.",
+               "Ask the owner any open questions in your own session."):
+        assert sent(stop), "PS89 stays stopped: " + stop
+    # PS89 still stopped: the words beside a report, a question in them or after them, and what cannot be told apart
+    for stop in ("Designer has an open question for the owner: keep the strip",
+                 "Designer has an open question for the owner in this session. Keep or drop the strip?",
+                 "Keep or drop the strip? I have asked the owner.",
+                 "Designer has an open question for the owner in this session.\nPlease ask the owner to pick a colour.",
+                 "I have a question for the owner, please ask it for me.",
+                 "I asked the owner whether to keep the strip.", "DevOps asks the owner to pick a colour.",
+                 "Ask the owner your own questions, starting with this one: keep the strip.",
+                 "Ask the owner one question with these words: keep the strip.",
+                 "Pass the owner's words to him as this question: keep or drop.",
+                 "Ask the owner your open questions here. Points that look open: the button, the note.",
+                 "Ask the owner your own questions.\n\nCover whether the sheet names the address.",
+                 "Nobody has asked the owner, so take it to him.",
+                 "Designer has an open question for the owner in this session.\n\nKeep or drop the strip?",
+                 "Designer has an open question for the owner in this session.\n1 = keep the strip\n0 = drop it",
+                 "Ask the owner your own questions in your own session.\n1 = keep the strip\n0 = drop it",
+                 "I am asking the owner (keep the strip or drop it).",
+                 "I have a question for the owner. Please put it to him in your session and tell me what he picks.",
+                 "I have a question for the owner. Take it to him: keep the strip or drop it.",
+                 "Show him both colours and pass the owner's answer back to me.",
+                 "I will ask the owner through you. Post it in your chat.",
+                 "Ask the owner your question about dropping the strip.",
+                 "Ask the owner your own questions. Start with the strip, keep it or drop it.",
+                 "Designer has an open question for the owner in this session.\n1=keep the strip\n0=drop it",
+                 "Designer has an open question for the owner in this session.\n1) keep\n2) drop",
+                 "Designer has an open question for the owner in this session.\nA: keep\nB: drop",
+                 "Designer has an open question for the owner in this session.\n1\u00a0=\u00a0keep",
+                 "Designer has an open question for the owner in this session.\n\nKeep or drop the strip\uff1f",
+                 "This needs the owner's 1 before the build.", "Make sure the Designer is asking the owner for a colour."):
+        assert sent(stop), "PS89 still a relay: " + stop
+    began = time.perf_counter()
+    assert sent("I have asked the owner. " * 4000), "PS89 a long relay is refused"
+    assert time.perf_counter() - began < 5, "PS89 and well inside the hook's 10 seconds"
+    assert ask("I have asked the owner. Keep the strip", "Yes", "No") == RELAY_DENY, "PS89 a dialog is read as before"
     assert ask("Request from Designer: which line?", "A", "B"), "asked for another session"
     assert ask("The Designer asks: which line?", "A", "B"), "asked for another session"
     legal = "[claudia-team-setup:legal]\nLEGAL: Does the terms page need an age clause? Context: sign-up asks the age."
@@ -304,6 +416,12 @@ def selftest() -> None:
     assert sh(hub + "ask <<'EOF'\nBuild it: the list moves into a side panel?\nEOF") == BUILD_DENY, "build ask denied"
     assert sh(hub + "ask <<'EOF'\nNew: the heading was never asked. Build it with \"Filters\"?\nEOF") is None, "New: passes"
     assert sh(hub + "ask <<'EOF'\nDesigner asks: which line?\nEOF") == RELAY_DENY, "relayed ask denied"
+    assert ask(say, "Yes", "No") == RELAY_DENY, "PS89 a dialog holding the report is read as before"
+    assert sh(hub + "ask <<'EOF'\n" + say + "\nEOF") == RELAY_DENY, "PS89 and so is a hub ask"
+    for huge in (" " * 200000 + say + " x", say + "\n" * 200000 + "x", "CLEAR: skipped card 1" + ", 2" * 70000 + say):
+        began = time.perf_counter()
+        assert sent(huge), "PS89 a long send with more text is refused"
+        assert time.perf_counter() - began < 5, "PS89 and well inside the hook's 10 seconds"
     for ok in ("git log --oneline -3", "echo build it", "python other.py ask <<EOF\nx\nEOF"):
         assert sh(ok) is None and sh(ok, tool="PowerShell") is None, "untouched: " + ok
     relayed = "Designer asks: build it?\nEOF"
@@ -370,7 +488,8 @@ def main() -> None:
     if (os.environ.get("CLAUDIA_TEAM_SETUP_ANSWERED_GATE_OFF") or os.environ.get("STARTUP_TEAM_ANSWERED_GATE_OFF")) == "1":  # old name
         return
     try:
-        reason = decide(json.load(sys.stdin))
+        # bytes, then UTF-8: text stdin is the console's code page on Windows, which misreads the message (PS89)
+        reason = decide(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")))
     except Exception:
         return
     if reason:
