@@ -6352,13 +6352,13 @@ class ChatStore:
                 or row not in self._held_back(now, busy) and any(
                     r != row and self._row_waits(r, now) and self.told.get((r, row, mid), (0, 0))[1] < TELL_MAX for r in self.waiters))
 
-    def _held_view(self):
+    def _held_view(self, busy=()):
         # lock held. Per row, for the page, its newest typed message still held: {"id", "state"} and "restored" until Try again; an
         # unconfirmed one, only where no confirmed one is held, has "unconfirmed" and no state, as it wakes nobody (Security A4).
         # A state word only, nothing on who was told: a browser with no link reads this too (Security A2)
         now, out = self.clock(), {r: {"id": m["id"], "unconfirmed": True} for r, m in self._typed(True)}
         for r, m in self._typed():
-            coming = r in self.notices and self._waking(r, m["id"], now) or self._row_waits(r, now)
+            coming = r in self.notices and self._waking(r, m["id"], now, busy) or self._row_waits(r, now)
             late = now - self.retried.get(m["id"], self.meta[m["id"]][0]) > UNDELIVERED
             out[r] = {"id": m["id"], "state": "undelivered" if late or self._in(m, "held") else "waking" if coming else "waiting"}
             if m.get("restored") and m["id"] not in self.retried:
@@ -6665,7 +6665,7 @@ class ChatStore:
             unread = {row: self._unread(row, conv) for row, conv in self.convs.items()}
             convs = {k: [dict(m, other=True) if m.get("unconfirmed") or m.get("pair") not in (None, me) else m for m in v if "via" not in m and not m.get("result")]
                      for k, v in self.convs.items()}
-            doc = {"convs": convs, "pairings": self._pairings(me), "held": self._held_view(),
+            doc = {"convs": convs, "pairings": self._pairings(me), "held": self._held_view(busy),
                    "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state(busy),
                             "confirm": not self._confirmed(me)},
                    "unread": {k: n for k, n in unread.items() if n}}
@@ -8733,7 +8733,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/team":
             return self.js(200, hub.team())
         if path == "/api/chat":
-            code, doc = hub.chat.view(me, busy_rows(hub) if hub.chat.pushed else ())  # the agents list only for a press
+            code, doc = hub.chat.view(me, busy_rows(hub) if hub.chat.pushed or hub.chat.told else ())  # the agents list only for a press or a tell
             if code == 200 and "push" in doc:
                 doc["push"] = push_view(hub, me, doc["push"])
             return self.js(code, doc)
@@ -22677,6 +22677,10 @@ def notice_selftest(hub, port, req, proj, tmp):
     assert take("tech-lead", busy=doing) == {"wake": ["developer"]}, "a busy row's first wake was lost"
     now[0] += RETELL + 1
     assert take("designer", busy=doing) is None, "a second wake while the busy row has the first unread"
+    assert cs.listen("designer", "s", waiter, set())  # a listener with tells left, which a held-back row does not wait for
+    got = [cs.view(None, busy)[1]["held"]["developer"]["state"] for busy in ((), doing)]
+    assert got == ["waking", "waiting"], ("the held message says waking with every retell held back", got)
+    cs.drop("designer", waiter)
     now[0] += NOTICE_COOLDOWN + 1
     cs.send("developer", "second", rows)
     assert take("tech-lead", busy=doing) is None, "a newer message repeated the unread wake"
@@ -22732,6 +22736,9 @@ def notice_selftest(hub, port, req, proj, tmp):
         clock[0] += RETELL + 1
         d = poll("1")[1]
         assert "wake" not in d, ("a second wake over the route for a busy session", d)
+        assert hub.chat.listen("designer", "s-x", "f" * 32, set())
+        shown = json.loads(req("GET", "/api/chat", {"Sec-Fetch-Site": "same-origin"})[1])["held"]["developer"]["state"]
+        assert shown == "waiting", ("the page says %s for a held-back row" % shown)
         doing[0] = "idle"
         assert poll("1")[1].get("wake") == ["developer"], "no wake over the route once the row is free"
     finally:
