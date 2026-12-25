@@ -1308,6 +1308,10 @@ NOT_SAID = r"(?<!\bnot )(?<!\bnothing )(?<!\bno longer )(?<!\bnothing is )"
 WAITS_OWNER = re.compile(NOT_SAID + r"\bwait(?:ing|s)(?: only)? (?:for|on):? (?:the |your )?(?:owner|push\b)"
                          r"|" + NOT_SAID + r"(?<!\bnot the )\b(?:owner['\u2019]s|your) call\b|\bNeeds you:|"
                          + NOT_SAID + r"\bWaiting for:(?:(?! - |Assigned:).)*?\bowner\b", re.I)
+# a question still queued is no wait on the owner yet: its card carries the queued session hold (card 843)
+QUEUED_HOLD = re.compile(NOT_QUOTED + r"Hold:\s*session\s+[^.(;|]+?\s*\(question queued\)"
+                         r"(?=\s*(?:[.;|]|Needs you:|Assigned:|Waiting for:|$))", re.I)
+QUEUED_LINE = re.compile(r"\bNeeds you:\s*queued, not posted", re.I)
 
 
 def board_table_rows(hub, text: str):
@@ -1350,7 +1354,8 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
         who = f"board row {row.get('#') or '(no number) ' + row.get('piece', '')[:40]}"
         stage, nxt = newest(row.get("stage", "")), newest(row.get("next", ""))
         assigned = any(ASSIGNED.search(newest(c)) for c in cells)
-        waits = WAITS_OWNER.search(stage) or WAITS_OWNER.search(nxt) or re.match(r"\s*Owner:", nxt, re.I)
+        said = (QUEUED_LINE.sub("", t) if QUEUED_HOLD.search(stage) else t for t in (stage, nxt))
+        waits = any(WAITS_OWNER.search(t) for t in said) or re.match(r"\s*Owner:", nxt, re.I)
         if waits and not OWNER_HOLD.search(stage):
             stops.append(f"{who} says it waits on the owner but its Stage has no `Hold: owner` tag")
         if not assigned:
@@ -2321,6 +2326,11 @@ def board_hold_selftest() -> None:
             one(waits, stage, "work. Assigned: Builder")
             one(waits, "built", stage + ". Assigned: Builder")
         one(waits, "built", "Owner: decide. Assigned: Builder")
+        queued, line = "Hold: session Builder (question queued)", "Needs you: queued, not posted. Assigned: Builder"
+        for stage, nxt in ((queued, line), ("built. " + queued + ". Needs you: queued, not posted", "Assigned: Builder")):
+            assert said(stage, nxt) == ([], []), (stage, nxt, said(stage, nxt))  # card 843
+        one(waits, "Hold: session Builder (plan)", line)
+        one(waits, queued, "waits for the owner. Assigned: Builder")
         for text in ("nothing waits on the owner", "not waiting for the owner", "no longer waits for the owner",
                      "nothing is waiting on the owner", "not your call", "not the owner's call"):
             assert said("building", text + ". Assigned: Builder") == ([], []), (text, said("building", text + ". Assigned: Builder"))

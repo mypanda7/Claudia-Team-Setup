@@ -153,7 +153,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    a user can free them up from being held up, make sure that there is a message in claudia."): a held task that only the
    owner can free (an answer, a typed approval, a push word, a permission) has a NEEDS YOU post open in the owner's chat.
    The session that holds it posts it, one open post per session at a time; the others wait as a card note and the line
-   `Needs you: queued, not posted` on the row, and are posted in turn as each is answered. The line `Needs you: N-<id>`
+   `Needs you: queued, not posted` on the row (tagged `Hold: session <name> (question queued)` until its post is up, so it stays off the owner's "Needs you" list: card 843), and are posted in turn as each is answered. The line `Needs you: N-<id>`
    (with the id and the posting time) is written only after the post is up. A held row with no such post is posted the
    turn it is found. The post only asks the owner and approves nothing. A held row also carries the one fixed tag `Hold: owner | session <name> | outside <what>` in its Stage cell only (PS34; `super-project-manager` skill, "Hold tag").
    No waiting for nothing. The owner (2026-12-18, P271): "There should be no stuck ups, whenever a session or agent
@@ -620,7 +620,8 @@ session. The grouped view is a file beside the board (P270).
     backtick right beside it, or another tag such as `Hold:` right after it, names no one (PS76).
   - A row needs `Hold: owner` in Stage when its Stage or Next says `waiting` or `waits`, then `for` or `on`, then the owner,
     the owner's, or (with `the` or `your` before it) a push or push word, or says `Waiting for: ... Owner`, `owner's call`,
-    `your call` or `Needs you:`, or its Next starts with `Owner:`. A wait said right after `not`, `nothing`, `nothing is` or
+    `your call` or `Needs you:` (`Needs you: queued, not posted` beside `Hold: session <name> (question queued)` aside,
+    card 843), or its Next starts with `Owner:`. A wait said right after `not`, `nothing`, `nothing is` or
     `no longer` is not read, nor is `not your call` or `not the owner's call` (PS59).
   - A push hold is written `Hold: owner (push word for <commit>; type it in <session>)`. An owner hold whose bracket says
     `push` must name a commit (7 to 40 hex) that is in the project or the team repo clone, is not yet in `origin/main` and has
