@@ -49,8 +49,14 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    session asks the owner its own questions in its own session the same way, and an agent or
    sub-agent returns its questions to the session that ran it, which asks them. A main session never asks the owner a sub session's question: one that reaches it in a sub
    session's report or message (an UNCLEAR, an open question) goes back to that sub session with one
-   line, "you have an open question: ask it in your session" (never the question itself: no question passes between sessions), and the sub session asks it, one at a time.
-   No question travels out of the session that owns it. A session with an open owner question asks
+   line, "you have an open question: ask it in your session" (never the question itself: no owner question passes between sessions), and the sub session asks it, one at a time.
+   Sessions may ask each other (owner, 2026-12-25): "sessions should be able to ask questions to another session if
+   they need information from another session to complete their task". Check the records and the sessions that may
+   know before asking the owner (owner, 2026-12-25). Send such a question as one line, `INFO: <question>?`, which needs
+   no clear (card 789); the answer goes back with a first line `CLEAR: skipped your question is waiting on this` (card 789).
+   Quote an owner rule right after its `(owner, <date>):` mark (card 789). A session's answer is its report, never the
+   owner's approval (card 789), and an owner question or an approval still never passes through a session (card 789).
+   No owner question travels out of the session that owns it. A session with an open owner question asks
    it in its own session (a sub session, started from another session, with its `wrap_up` question
    and buttons, never AskUserQuestion: the app shows a nested session's dialog in its parent as
    "Request from <name>"; owner), one at a
@@ -208,7 +214,7 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    sitting (owner, 2026-12-24, PS53). How (PS53): the session that takes the requirement in (the Business Analyst where there
    is one) lists every open point first and asks them in its own session, each next one as soon as the last is
    answered; the Designer then raises only what the drawing itself brings up. Every session still asks only its own
-   questions, and no question passes between sessions (step 3, PS53).
+   questions, and no owner question passes between sessions (step 3, PS53).
    Where the requirement will need a plan (step 5), the architect's first pass (its questions) runs before the design
    starts too, and its questions are asked the way step 5 says; the design starts once they are answered; a detail the
    drawing or the plan itself raises may still come later (PS53).
@@ -471,6 +477,7 @@ These add to the numbered steps above.
        wait until its turn has ended (a background command of about a minute, then `get_session`
        shows it not running; a message that arrives before its turn ends cancels its clear), then
        send the task.
+  - One `INFO: ...?` line, a question for information, needs no check and no clear (card 789; step 3).
   - The clear gate (`hooks/clear-gate.py`) enforces this: a message to a session in the registry is
     refused unless, since your last task message to it, you cleared it or sent it `RESET:`, or the
     message has a line `CLEAR: skipped <what is pending>` naming real pending work, or `Remote Control on, owner away` (P195; a reason naming Remote Control passes only as
@@ -1492,7 +1499,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   session, one at a time. Never through another session, never a batch. Your questions are yours
   to ask: never hand them to another session to ask. A main session never asks the owner a sub session's question: one that reaches it in a sub
   session's report or message (an UNCLEAR, an open question) goes back to that sub session with one
-  line, "you have an open question: ask it in your session" (never the question itself: no question passes between sessions), and the sub session asks it, one at a time.
+  line, "you have an open question: ask it in your session" (never the question itself: no owner question passes between sessions), and the sub session asks it, one at a time.
 - Your question blocks (OPEN QUESTIONS, QUESTIONS, UNCLEAR) go only to the session that ran you,
   which asks them itself in its own session (question dialog, one at a time). No question, option
   or recommendation goes into a session's closing message, wrap-up recap or anything passed to a

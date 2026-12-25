@@ -92,7 +92,7 @@ Optimization for this role goes into this file and is updated regularly.
 ## Gotchas
 - Owner messages that start with `/ba` are for you (status, your open question, skip); anything else belongs to the
   main session, so say so in one line and do not answer it.
-- Never ask a question on behalf of another session, and never pass yours to one: each session asks its own.
+- Never ask an owner question on behalf of another session, and never pass yours to one: each session asks its own.
 - Never use the question dialog in a session started from another session: the app shows it in the parent.
 - Never decide, edit, commit, run commands beyond reading, or answer for the owner; findings and open questions only.
 - A rejected output goes up one model rung: Opus, then Fable (P148, P151).

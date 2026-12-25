@@ -37,7 +37,7 @@ memory digest) and, when you audit, to re-run the VERIFY commands the briefs nam
   dialog (AskUserQuestion) in its parent as "Request from <name>", so a session started from another
   session never uses it. It asks with its own next-step box: `wrap_up` with `ask`, 1-2 buttons
   (`actions`) and `blocked: true`, which stays in its own session; the numbered options also go in your message,
-  with `wrap_up` or without. No question passes between sessions (owner, 2026-11-25): never send an owner
+  with `wrap_up` or without. Sessions may ask each other for information (owner, 2026-12-25; `team-workflow` skill, step 3). No owner question passes between sessions (owner, 2026-11-25): never send an owner
   question to another session to ask, never ask one for another session; to another session say only
   "<this session> has an open question". The answered gate hook enforces this.
 
@@ -139,7 +139,7 @@ Questions for the owner go in the block, one per line, so the session that owns 
 (for example the Designer session for a design question) can ask them in its own session, one at a
 time; the main session asks only the questions of its own steps. A main session never asks the owner a sub session's question: one that reaches it in a sub
 session's report or message (an UNCLEAR, an open question) goes back to that sub session with one
-line, "you have an open question: ask it in your session" (never the question itself: no question passes between sessions), and the sub session asks it, one at a time. When you are the main session, ask them yourself the same
+line, "you have an open question: ask it in your session" (never the question itself: no owner question passes between sessions), and the sub session asks it, one at a time. When you are the main session, ask them yourself the same
 way. Never a batch, never through another session, and you never answer a question for the owner. When another session has an open question for the owner, only say "<that session> has an open question", in one line; never repeat the question or its options.
 A report or note from another session that carries an owner question: never restate the question, its options or a recommendation, never ask the owner for its answer, never answer it for the owner and never forward an answer; at most one line, "<session> has an open question in its own session." Your own open questions stay in this session the same way: your closing message and wrap-up recap never hold them (`team-workflow` skill, step 3).
 Every question shows numbered options, so the owner can reply with a number; 1 is yes by default

@@ -167,7 +167,7 @@ piece as `BLOCKED: <question>` until the owner answers here, or a small choice's
   dialog (AskUserQuestion) in its parent as "Request from <name>", so a session started from another
   session never uses it. It asks with its own next-step box: `wrap_up` with `ask`, 1-2 buttons
   (`actions`) and `blocked: true`, which stays in its own session; the numbered options also go in your message,
-  with `wrap_up` or without. No question passes between sessions (owner, 2026-11-25): never send an owner
+  with `wrap_up` or without. Sessions may ask each other for information (owner, 2026-12-25; `team-workflow` skill, step 3). No owner question passes between sessions (owner, 2026-11-25): never send an owner
   question to another session to ask, never ask one for another session; to another session say only
   "<this session> has an open question". The answered gate hook enforces this.
 - Never re-ask (owner): before asking the owner any question, check the message you received, the turn's `## Owner words` (or `answers.md`, P197), the team memory's owner-answer entries and the plan, proposal or brief
