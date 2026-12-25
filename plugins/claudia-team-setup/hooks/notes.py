@@ -522,7 +522,7 @@ def without_split_step(folder: str) -> list:
 
 
 # Lines that said the opposite of "Safe parallel work" or named a second sender to QA (PS74), or let heavy jobs run
-# side by side (PS83); they must not come back.
+# outside the shared queue (PS83); they must not come back.
 RETIRED = (
     ("skills/team-workflow/SKILL.md", "The one-builder-per-group order"),
     ("skills/start-epic/SKILL.md", "to open pull requests, card by card"),

@@ -1295,7 +1295,7 @@ Every split follows this section; the other files only point here (PS74).
   session on the machine, and this is permanent (owner, 2026-12-25, PS90): start each, in the background, as `python <this
   plugin's folder>/skills/team-workflow/scripts/heavy.py run <command>` (PS90). Jobs start first come, first served, and a job
   that ends or dies gives up its turn (PS90). Up to 2 run at once when there is room, otherwise one after another (owner,
-  2026-12-26, PS90): a job always starts when none runs, unless the team pause is on (owner, 2026-12-26, PS90). There is room
+  2026-12-26, PS90): a job always starts when none runs, unless the team pause is on (PS90, M0759). There is room
   for a second only on Windows, with a spill folder set, when the processor, free memory and drive readings can be read and
   pass (PS90, M0759). A job that seems stuck (the waiting line names its process) is
   reported to AI Project Manager (PS90). Whoever stops it stops its whole process tree (on Windows `taskkill -PID <pid> -T
