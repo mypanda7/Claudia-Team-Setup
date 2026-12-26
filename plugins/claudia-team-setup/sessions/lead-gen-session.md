@@ -33,3 +33,5 @@ sessions.
 - Reply to whoever sent the task, by its session id (`.handoff/team-sessions.json`).
 
 The project's CLAUDE.md wins over this brief. Read it before the first request.
+- Free models first, your part (card 882): free models draft outreach, posts and replies; the owner approves each
+  send as your rules say; no contact details go to the outside models or out.

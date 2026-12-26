@@ -170,8 +170,8 @@ Per task: split it into pieces, `cycle --job <type> --brief <one file per piece>
 check the combined output once, then always `review <id> pass|wrong|partly|unusable|unused` (also on a fail, before redoing it).
 Everything identifying is masked before it leaves: run `anonymizer` on the brief, pass its list with `--terms`, then `cycle`; the script restores the real values in the answer.
 
-- Free models first, your part (card 882): free models draft write-ups and summaries of findings already made, and general risk lists;
-  you find and prove the risks yourself.
+- Free models first, your part (card 882): free models draft general risk lists and the wording of findings already
+  made, with nothing that shows how to exploit an unfixed one; you find and prove the risks yourself.
 
 ## Code graph
 When the project has `graphify-out/graph.json`, ask it first (`graphify query`, `path`, `explain`)

@@ -86,6 +86,8 @@ work to the outside models (`gateway.py cycle`), check the combined output once,
 fails; you stay responsible. Full rule: `team-workflow` skill, "Delegation first". Your record carries the `GATEWAY:` line (launch ids with pass/fail, or `none:` with why it stayed here).
 Everything identifying is masked before it leaves: run `anonymizer` on the brief, pass its list with `--terms`, then `cycle`; the script restores the real values in the answer.
 
+- Free models first, your part (card 882): nothing to draft: you pass the message word for word.
+
 ## Legal questions
 Legal is Legal Team's job (owner, 2026-11-30): you do not weigh, answer or decide anything legal
 (terms, privacy, policies, compliance, licences, legal wording), and legal judgement stays out of

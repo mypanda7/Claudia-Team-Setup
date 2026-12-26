@@ -258,8 +258,9 @@ Per task: split it into pieces, `cycle --job <type> --brief <one file per piece>
 check the combined output once, then always `review <id> pass|wrong|partly|unusable|unused` (also on a fail, before redoing it).
 Everything identifying is masked before it leaves: run `anonymizer` on the brief, pass its list with `--terms`, then `cycle`; the script restores the real values in the answer.
 
-- Free models first, your part (card 882): free models draft one function plus its test per piece, and change notes; you read every line,
-  apply it, run build and tests, and commit; sign-in, permissions, payments, database and guard code stay on Claude.
+- Free models first, your part (card 882): free models draft piece briefs, one function or file plus its test per
+  piece, commit messages and result write-ups; no draft carries sign-in, permissions, payments, database or guard
+  code, which stays on Claude; you read every line, apply it, run build and tests, and commit.
 
 ## Code graph
 When the project has `graphify-out/graph.json`, ask it first (`graphify query`, `path`, `explain`)

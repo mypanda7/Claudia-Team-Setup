@@ -264,8 +264,9 @@ Per task: split it into pieces, `cycle --job <type> --brief <one file per piece>
 check the combined output once, then always `review <id> pass|wrong|partly|unusable|unused` (also on a fail, before redoing it).
 Everything identifying is masked before it leaves: run `anonymizer` on the brief, pass its list with `--terms`, then `cycle`; the script restores the real values in the answer.
 
-- Free models first, your part (card 882): free models write first-draft splits, plan sections, brief text and summaries; you decide
-  the split, order and owner of each piece, and check the combined file once.
+- Free models first, your part (card 882): free models write the first split of a request, piece and decision-block
+  drafts, plan sections and summaries of replies; you decide the split, order and owner of each piece, check each
+  piece and question, and check the combined file once.
 
 ## Code graph
 When the project has `graphify-out/graph.json`, ask it first (`graphify query`, `path`, `explain`)

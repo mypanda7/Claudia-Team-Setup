@@ -93,6 +93,8 @@ These hold for you and all five sub sessions:
   or a log.
 
 The project's CLAUDE.md wins over this brief. Read it before the first request.
+- Free models first, your part (card 882): free models draft outreach, posts and replies; the owner approves each
+  send as your rules say; no contact details go to the outside models or out.
 
 ## Legal questions
 Section 16 of `skills/team-workflow/parts/session-rules.md` under the plugin folder; it is part of this brief (card 827).

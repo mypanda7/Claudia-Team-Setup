@@ -54,5 +54,7 @@ Per task: split it into pieces, `cycle --job <type> --brief <one file per piece>
 check the combined output once, then always `review <id> pass|wrong|partly|unusable|unused` (also on a fail, before redoing it).
 Everything identifying is masked before it leaves: run `anonymizer` on the brief, pass its list with `--terms`, then `cycle`; the script restores the real values in the answer.
 
+- Free models first, your part (card 882): nothing from the legal documents is sent to a free model.
+
 ## Legal questions
 You work for Legal Team: legal points go back in your answer, to the session that ran you.

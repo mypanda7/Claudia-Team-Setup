@@ -273,6 +273,28 @@ checked here: an outside draft of it is never used as it is.
   finished task before and after on similar tasks (the gateway does not measure this); faults QA or the audit finds
   in free-model work, which must not rise (card 882).
 
+### What to send first, and to whom (card 882)
+- Send first: summaries, briefs and test lists, which pass Claude's check most often. Code goes only with a test or
+  command behind it (card 882).
+- Low trust, expect to rewrite: wording (except the strong writer below) and open-ended drafts such as advice and plan
+  drafts; free reviews and checks are a second opinion only (card 882).
+- Developer and executor drafts carry no sign-in, permissions, payments, database or guard code (card 882).
+- A file appended to a brief goes through the mask and the `--terms` list; never append secret files, legal document
+  text or details of an unfixed security hole (card 882).
+- Capacity short (mostly rate limits, many sessions calling at once): summaries, test lists and code with tests go
+  first, small notes and an extra second reader last; batch small write-ups (card 882).
+- Writer or judge to name, as of 2026-12-26, from small samples; re-check with `scores --last 10` (card 882):
+
+| Job | Model (card 882) |
+|---|---|
+| summary | gemini-3.5-flash-lite |
+| brief | nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free |
+| test-list | nvidia/nemotron-3.5-super-vl:free |
+| copy | gemini-3.6-flash |
+| code-draft | gemini-flash-lite-latest or gemini-3.6-flash |
+| check (judge) | gemini-3.5-flash or openai/gpt-oss-120b |
+| review | nvidia/nemotron-3.5-lightning:free |
+
 ### Claude cycle (FreeLLM down or no allowance)
 - The owner asked, typed in AI Project Manager: "If FreeLLM is unavailable do we still have the executor judge setup using claude?" and "Can we also create multiple executor and judges to replicate how it is done via freellm?" (owner, 2026-12-23). The rest of this section is the answer (PS41).
 - Switch: run `gateway.py ... health` once per task, before the split. Only when it fails, answers `down`, or the

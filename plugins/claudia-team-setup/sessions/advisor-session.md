@@ -89,6 +89,8 @@ registry's `researcher` entry), and for The Council (title `The Council`, name `
   or a log.
 
 The project's CLAUDE.md wins over this brief. Read it before the first request.
+- Free models first, your part (card 882): free models draft routing notes and status roll-ups; you decide who gets
+  what.
 
 ## Legal questions
 Section 16 of `skills/team-workflow/parts/session-rules.md` under the plugin folder; it is part of this brief (card 827).
