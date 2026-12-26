@@ -69,8 +69,8 @@
    before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
    builder's session asks each one (a question, an UNCLEAR, a NOT DONE) in its own session and marks it in the
    `## Result` section under `OPEN LIMITS:` as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190, P197). They are
-   marked `settled` there once put to the owner, while the full check runs, not after it; the hand-off refuses a PASS while
-   one is not marked `settled` (card 842). QA checks
+   marked `settled` (`put to the owner` or `asked the owner` count too) there once put to the owner, while the full check runs, not after it; the hand-off refuses a PASS while
+   one is not marked (card 842). QA checks
    every screen width and mode the brief names (owner, 2026-12-14, P190), all six size-and-theme views only when the layout
    changed ("Check, QA, audit", item 17, PS54). QA, audit and security run while the
    next piece is built (owner, 2026-12-14, P190). They are the finished piece's, and it is done only when QA and

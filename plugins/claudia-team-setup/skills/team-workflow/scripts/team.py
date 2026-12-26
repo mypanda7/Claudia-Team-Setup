@@ -2398,8 +2398,10 @@ VERIFY_BAD = re.compile(
     r"|\bFAIL(?:ED)?\b")
 
 # card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" names what the script is meant to return. Only
-# that exit is set aside; anything after the test name, a commit id or a selftest before the arrow keeps the line read.
-CASE_EXIT = re.compile(r"(?m)^(?=([ \t]+))(\1(?!.*(?:VERIFY|selftest.*->|\b[0-9a-f]{7,40}\b))(?:(?!->).)*\w), "
+# that exit is set aside; anything after the test name, a commit id or a selftest before the arrow keeps the line read,
+# and so does a case that ends by saying the check itself failed, broke, is owed or did not run (card 829).
+CASE_EXIT = re.compile(r"(?m)^(?=([ \t]+))(\1(?!.*(?:VERIFY|selftest.*->|\b[0-9a-f]{7,40}\b))(?!.*\b(?i:failed|fails?|failing|failures?|broke|broken|"
+                       r"errored|crashed|skipped|timed out|hung|owed|unrun|(?:not|never) (?:yet )?(?:been )?run|did(?: not|n['’]t) run)\W*, exit )(?:(?!->).)*\w), "
                        r"exit [1-9]\d*(?=[ \t]*->[ \t]*(?:\w+_\w+ selftest|\w+_selftest)[ \t]*$(?!\n\1[ \t]))")
 
 
@@ -2468,6 +2470,25 @@ FULL_RUN = re.compile(rf"(?<!no )(?<!without )(?:{FULL_SELFTEST.pattern[4:]}|\bf
 OWN_SELFTEST = re.compile(r"(?i)(?:\bits|\bown|(?:\bscript|\.py`?)['’]s) self-?test\b")
 
 
+# card 842: what a VERIFY sentence says ran is named before "->" (else before its "exit 0"), and no skip word stands
+# before the "exit 0" outside backticks. A list of negations kept leaking, so an unsure line is refused.
+SKIP_WORD = re.compile(r"(?i)(?<![\w-])(?:skip(?:s|ped|ping)?|not|no|without|left|later|alone|only|owed|instead|pending|"
+                       r"deferred|waived|to come)(?![\w-])|n['’]t\b")
+NAMED_FIRST = ' (what ran is named before "->", with no skip word such as "not", "only" or "later" there)'
+
+
+def run_heads(value: str):
+    """(sentence, run, the part of the run that names what ran), for each run that gives a result ("->" or exit 0) with
+    no skip word before its "exit 0", or before "->" where it says none. A value arrives on one line, so each bullet of a
+    sentence is its own run."""
+    for part in re.split(r"[.;]\s", value):
+        for run in re.split(r"(?:^|\s)[-*]\s", part):
+            head, passed = run.split("->")[0], VERIFY_PASS.search(run)
+            said = run[:passed.start()] if passed else head
+            if (passed or "->" in run) and not SKIP_WORD.search(re.sub(r"`[^`]*`", " ", said)):
+                yield part, run, head if "->" in said else said
+
+
 def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
     """PS83: a team-tool record (its newest commit changes a plugin file) that shows only focused checks is named: the
     full run comes before QA, and no brief waives it (violation 54)."""
@@ -2479,15 +2500,15 @@ def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
     if not any(x.startswith("plugins/") for x in names):
         return []
     return [f"no full-check line in {n} for {built[-1][:9]}: run every selftest that reads a changed file before QA, then "
-            f"write VERIFY: every selftest that reads a changed file, on <that commit or a later one> -> exit 0"]
+            f"write VERIFY: every selftest that reads a changed file, on <that commit or a later one> -> exit 0" + NAMED_FIRST]
 
 
 def full_run_on(text: str, repo: Path, sha: str) -> bool:
     """A VERIFY line shows a full check or full selftest run, exit 0, on `sha` or a later commit that holds it (PS94).
     One sentence says all three: "No full selftest" beside another check's exit 0 is no run."""
     for _, v in verify_values(text):
-        for part in re.split(r"\n|[.;]\s", v):
-            if not VERIFY_BAD.search(v) and FULL_RUN.search(part) and VERIFY_PASS.search(part) and "OWED" not in part and not OWN_SELFTEST.search(part) and any(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, x],
+        for part, run, head in run_heads(v):
+            if not VERIFY_BAD.search(v) and FULL_RUN.search(head) and VERIFY_PASS.search(run) and "OWED" not in part and not OWN_SELFTEST.search(part) and any(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, x],
                                   capture_output=True).returncode == 0 for x in re.findall(r"\b[0-9a-f]{7,40}\b", part)):
                 return True
     return False
@@ -2506,7 +2527,7 @@ def qa_start_problems(r: Path, n: str, text: str) -> list:
     out = []
     if not (repo and full_run_on(parts["Result"], repo, built[-1])):
         out.append(f"QA cannot start: no clean full check on the newest commit in {n}: run it, then write "
-                   "VERIFY: full check on <that commit or a later one> -> exit 0")
+                   "VERIFY: full check on <that commit or a later one> -> exit 0" + NAMED_FIRST)
     if not parts["Owner words"]:
         out.append(f"QA cannot start: ## Owner words is empty in {n}")
     screens = " ".join(" ".join(SCREENS.findall(parts["Brief"] + "\n" + parts["Result"])).split())
@@ -2529,7 +2550,7 @@ def owed_problems(r: Path, parts: dict, text: str) -> list:
     if full_run_on(text, repo, built[-1]):
         return []
     return [f"QA says PASS but a full selftest run is still owed on {built[-1][:9]}: run it, then add "
-            "VERIFY: full selftest ... on <that commit or a later one> -> exit 0"]
+            "VERIFY: full selftest ... on <that commit or a later one> -> exit 0" + NAMED_FIRST]
 
 
 # card 842: a builder's open point, under these labels, and the mark that it was put to the owner or settled
@@ -2584,9 +2605,10 @@ def brief_command_problems(n: str, brief: str, result: str) -> list:
     """card 866: each such command is in a VERIFY line of the result, or under NOT DONE / NOT RUN / NOT PROVEN.
     shortcut: the words are matched in any order, and prose without backticks is not read."""
     runs = [f"{label} {v}" for label, v in red_values(result, VERIFY_HEAD)]
-    shown = [set(command_words(x)) for x in runs + NOT_SHOWN.findall(result)]
+    heads = [head for x in runs for _, _, head in run_heads(x)]  # card 842
+    shown = [set(command_words(x)) for x in heads + NOT_SHOWN.findall(result)]
     # only these words run each selftest: "full hub selftest" is one script's
-    every = any(re.search(r"(?i)(?<!no )\bevery self-?test\b", x) for x in runs)
+    every = any(re.search(r"(?i)(?<!no )\bevery self-?test\b", x) for x in heads)
     out = []
     for _, value in red_values(brief, VERIFY_HEAD):
         for command in (part for quoted in re.findall(r"`([^`\n]+)`", value) for part in quoted.split(" && ")):
@@ -2596,7 +2618,7 @@ def brief_command_problems(n: str, brief: str, result: str) -> list:
                 continue
             if not any(set(words) <= have for have in shown):
                 out.append(f"the brief's VERIFY command `{command}` is not in {n}: write its VERIFY line, "
-                           f"or list it under NOT DONE, NOT RUN or NOT PROVEN")
+                           f"or list it under NOT DONE, NOT RUN or NOT PROVEN" + NAMED_FIRST)
     return out
 
 
@@ -2750,13 +2772,16 @@ def handoff_selftest() -> None:
                 (base + "FULL SELFTEST: OWED on the joined tip\n", passed, True),
                 (base + owed + f"VERIFY: push_selftest alone on {sha} -> exit 0\n", passed, True),
                 (base + owed + f"VERIFY: full check of the changed script (its selftest) on {sha} -> exit 0\n", passed, True),
+                (base + owed + f"VERIFY: not the full selftest, x only, on {sha} -> exit 0\n", passed, True),
+                (base + owed + f"VERIFY: full selftest skipped, x alone -> exit 0 on {sha}\n", passed, True),
                 (two + verify + after + red + "CLEAN-UP: none\n" + owed + ran(sha), passed, True)):  # run on an older commit
             code, said = handoff_of(result, qa)
             assert (code, "full selftest run is still owed" in said) == ((5, True) if due else (0, False)), (result, qa, code, said)
         # card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" says what the script returns, not a run
-        case = "  missing parts named, exit 1 -> qa_sheet selftest\n"
-        code, said = handoff_of(one + verify + case + red + "CLEAN-UP: none\n")
-        assert code == 0, (case, code, said)
+        for case in ("  missing parts named, exit 1 -> qa_sheet selftest\n", "  a failed run is refused, exit 1 -> qa_sheet selftest\n",
+                     "  a failed run is refused, exit 1 -> x_selftest\n"):
+            code, said = handoff_of(one + verify + case + red + "CLEAN-UP: none\n")
+            assert code == 0, (case, code, said)
         # card 866: a command in backticks on a brief's VERIFY line is shown as run, or listed as not run
         asks = "VERIFY: `python x/team.py records selftest` on a `git archive` copy, then `team.py git commit-team`.\n"
         for brief, extra, named in (
@@ -2770,6 +2795,11 @@ def handoff_selftest() -> None:
                 ("VERIFY: `npm run build && npm test`.\n", f"VERIFY: npm run build -> exit 0 on {sha}\n", True),
                 (asks, "NOT RUN:\n- team.py records selftest: the caller runs it\n", False),
                 (asks, "NOT PROVEN HERE: `team.py records selftest`\n", False),
+                (asks, f"VERIFY: on {sha}, no rerun:\n- lint -> exit 0\n- `team.py records selftest` -> exit 0\n", False),
+                (asks, f"VERIFY: team.py records selftest skipped, x alone -> exit 0 on {sha}\n", True),
+                (asks, f"VERIFY: x alone -> exit 0 on {sha}, not every selftest was run\n", True),
+                (asks, f"VERIFY: x alone -> exit 0 on {sha}. team.py records selftest comes next\n", True),
+                (asks, f"VERIFY: `team.py records selftest` -> exit 0 on {sha}, the rest left to the caller\n", False),
                 ("VERIFY: team.py records selftest and the `hub ok` line in `team.py`.\n", "", False)):
             code, said = handoff_of(base + extra, brief=brief)
             assert (code, "brief's VERIFY command" in said) == ((5, True) if named else (0, False)), (brief, extra, code, said)
@@ -2816,7 +2846,10 @@ def handoff_selftest() -> None:
                     "  2 failed, exit 1 -> qa_sheet selftest", "  lint, exit 1 -> not run", "  lint, exit 1 -> FAILED",
                     "  lint, exit 1 -> owed selftest", "  lint, exit 1 -> qa_sheet selftest failed",
                     "  lint, exit 1 -> qa_sheet selftest not run", "  lint, exit 1 -> qa_sheet selftest owed",
-                    "  lint, exit 1 -> qa_sheet selftest\n    which failed")),
+                    "  lint, exit 1 -> qa_sheet selftest\n    which failed",
+                    # card 829: the check itself failed, broke, is owed or did not run, said right before the comma
+                    "  lint failed, exit 1 -> qa_sheet selftest", "  full run owed, exit 1 -> qa_sheet selftest",
+                    "  the build broke, exit 1 -> x_selftest", "  lint (not run), exit 1 -> x_selftest")),
                 (two + verify + red, old),
                 (one + 'VERIFY: check -> exit 0: "3 passed"\n' + red, old),
                 (one + verify, "no RED WITHOUT FIX line"),
@@ -2830,6 +2863,19 @@ def handoff_selftest() -> None:
                 f'RED WITHOUT FIX: {tool}: "AssertionError"\nCLEAN-UP: none\n')
         for extra, named in (("", True), ("NOT PROVEN HERE: no full selftest was run (brief).\n", True),
                              (f"VERIFY: x alone -> exit 0 on {holds}. No full selftest (one joined run covers it).\n", True),
+                             (f"VERIFY: x selftest only, not the full check, on {holds} -> exit 0\n", True),
+                             (f"VERIFY: x selftest alone, not a full check, on {holds} -> exit 0\n", True),
+                             (f"VERIFY: not the full selftest, x only, on {holds} -> exit 0\n", True),
+                             # card 842: what ran is named before "->", with no skip word there
+                             (f"VERIFY: full selftest skipped, x alone -> exit 0 on {holds}\n", True),
+                             (f"VERIFY: x alone -> exit 0 on {holds}, the full selftest comes later\n", True),
+                             (f"VERIFY: x selftest, not the full selftest -> exit 0 on {holds}\n", True),
+                             (f"VERIFY: full check left to the caller: x alone -> exit 0 on {holds}\n", True),
+                             (f"VERIFY: full check on {holds} -> skipped, lint -> exit 0\n", True),
+                             (f"VERIFY: on {holds}:\n- full check -> skipped\n- lint -> exit 0\n", True),
+                             (f"VERIFY: on {holds}:\n- lint -> exit 0\n- full check -> exit 0\n", False),
+                             (f"VERIFY: full check on {holds} -> exit 0 (one case skipped by the OS, not a failure)\n", False),
+                             (f"VERIFY: full check of {holds} exit 0, all passed\n", False),
                              (f"VERIFY: every selftest that reads a changed file, on {holds} -> exit 0\n", False),
                              (f"VERIFY: every selftest that reads a changed file, on {holds} -> exit 0\n"
                               "  missing parts named, exit 1 -> qa_sheet selftest\n", False)):
@@ -2848,7 +2894,8 @@ def handoff_selftest() -> None:
                                cwd=r, capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             return p.returncode, p.stdout + p.stderr
 
-        for change in ({}, {"screens": "SCREENS: none: a script, no screen\n"}):
+        for change in ({}, {"screens": "SCREENS: none: a script, no screen\n"},
+                       {"check": f"VERIFY: heavy.py check --commit {later} npm test -> exit 0\n"}):
             code, said = gate(**change)
             assert code == 0, (change, code, said)
         code, said = gate(qa=False, words="", screens="", check="")
@@ -2859,6 +2906,9 @@ def handoff_selftest() -> None:
                 ({"check": "VERIFY: full check OWED, lint exit 0 on " + later + "\n"}, unchecked),
                 ({"check": f"VERIFY: full check on {later} -> crashed\n"}, unchecked),
                 ({"check": f"VERIFY: full check on {later} -> exit 1\n"}, unchecked),
+                ({"check": f"VERIFY: x selftest only, not the full check, on {later} -> exit 0\n"}, unchecked),
+                ({"check": f"VERIFY: x selftest alone, not a full check, on {later} -> exit 0\n"}, unchecked),
+                ({"check": f"VERIFY: not the full selftest, x only, on {later} -> exit 0\n"}, unchecked),
                 ({"proof": ""}, "no RED WITHOUT FIX line"),
                 ({"words": ""}, "## Owner words is empty"),
                 ({"screens": ""}, unlisted),

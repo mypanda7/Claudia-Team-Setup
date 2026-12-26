@@ -161,7 +161,7 @@ Whoever files a `QA: PASS` into the record (you, or the session that ran you) th
 from the project root before reporting it: if it says a full selftest run is still owed, take the PASS out and name what is owed (card 855).
 A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): give no `QA: PASS` while one
 is not marked under `## Result` as put to the owner; name it and hand the record back without a verdict (P190, P197).
-That mark is `settled`: `records handoff` refuses a PASS while one is not marked `settled` (card 842).
+That mark is `settled` (`put to the owner` or `asked the owner` count too): `records handoff` refuses a PASS while one is not marked (card 842).
 Write it under `## QA` of `<turn folder>/record-<piece>.md`, leaving every other section as it is (for a whole turn or an
 older folder with no record, `qa-<piece or "turn">.md` as before; P197), and return it. The verdict line names the commit
 judged, where the push script reads it (PS57):
