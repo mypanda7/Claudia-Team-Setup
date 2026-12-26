@@ -82,7 +82,8 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
 3. Split the task into pieces that each finish in ONE builder run (aim for about 25 tool calls;
    about 45 for one you mark LARGE): backend door and its tests, plumbing, one screen, heavy tests,
    notes. More than about six files, a backend door plus a screen, or more than one test loop is
-   two pieces. Each piece has its own VERIFY and commit subject.
+   two pieces. Each piece has its own VERIFY and commit subject. A card over about 4 pieces is split into
+   smaller cards (card 842).
 4. Name the simplest option that meets the owner's words, reusing what exists. Justify anything
    bigger in one line. Never get simpler by dropping something they asked for, a guard or a test.
 5. Route and model each piece (below), then write the decision block. It is your only output.
@@ -100,7 +101,7 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   questions pass runs before the design (`team-workflow` skill, step 4, PS53).
 - HERE: built by `executor` from a brief (in the Lead Developer sub session when the project has one).
 - QA: `qa`, after the build and before the audit, in every turn that changed behaviour. One
-  round per card, when its last piece is committed (`team-workflow` skill, "Check, QA, audit", item 20, card 842).
+  round per card, when its last piece is committed and the check is clean (`team-workflow` skill, "Check, QA, audit", item 20, card 842).
 - AUDIT: `auditor`, after QA, in every turn that changed something.
 - DEVOPS: anything that touches git beyond one local commit, or any server. `devops` proposes; the
   owner approves each server write. A piece's own commit stays with its executor; every other git

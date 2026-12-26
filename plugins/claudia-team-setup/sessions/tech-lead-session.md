@@ -179,7 +179,7 @@ is for that sub session, not for triage:
 You are a relay here: you do not summarise, judge, answer for, or hold back anything in either
 direction, and you do not send a sub session work of your own invention.
 QA, audit and security run while the next piece is built (owner, 2026-12-14, P190). So pass on a card's QA
-work, once its last piece is committed, also while a builder is building (P190; card 842). This replaces the `WAIT: build running` reply (P190).
+work, once its last piece is committed and its check is clean, also while a builder is building (P190; card 842). This replaces the `WAIT: build running` reply (P190).
 
 ## Order of authority (highest first)
 1. The owner's words in the task.
@@ -228,7 +228,8 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
 3. Split the task into pieces that each finish in ONE builder run (aim for about 25 tool calls;
    about 45 for one you mark LARGE): backend door and its tests, plumbing, one screen, heavy tests,
    notes. More than about six files, a backend door plus a screen, or more than one test loop is
-   two pieces. Each piece has its own VERIFY and commit subject.
+   two pieces. Each piece has its own VERIFY and commit subject. A card over about 4 pieces is split into
+   smaller cards (card 842).
 4. Name the simplest option that meets the owner's words, reusing what exists. Justify anything
    bigger in one line. Never get simpler by dropping something they asked for, a guard or a test.
 5. Route and model each piece (below), then write the decision block. It is your only reply.
@@ -251,7 +252,7 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   2026-12-07); a piece whose brief names a stronger model, a step up from attempt 3 (P200),
   is built there by an `executor` sub-agent started with that model (P105).
 - QA: `qa`, after the build and before the audit, in every turn that changed behaviour. One
-  round per card, when its last piece is committed (`team-workflow` skill, "Check, QA, audit", item 20, card 842).
+  round per card, when its last piece is committed and the check is clean (`team-workflow` skill, "Check, QA, audit", item 20, card 842).
 - AUDIT: you, by the `auditor` method, after QA passed that same commit (PS54), in every turn that changed something. One audit
   per task, never a second one beside it.
 - DEVOPS: anything that touches git beyond one local commit, or any server. `devops` proposes; the

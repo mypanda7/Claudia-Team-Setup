@@ -67,12 +67,14 @@
    unless the owner says full, or real users run it or it saves their data ("Check, QA, audit", item 11, PS53, PS54). A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
    builder's session asks each one (a question, an UNCLEAR, a NOT DONE) in its own session and marks it in the
-   `## Result` section as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190, P197). QA checks
+   `## Result` section as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190, P197). They are
+   marked `settled` there once put to the owner, while the full check runs, not after it; the hand-off refuses a PASS while
+   one is not marked `settled` (card 842). QA checks
    every screen width and mode the brief names (owner, 2026-12-14, P190), all six size-and-theme views only when the layout
    changed ("Check, QA, audit", item 17, PS54). QA, audit and security run while the
    next piece is built (owner, 2026-12-14, P190). They are the finished piece's, and it is done only when QA and
    the audit pass it (P190). `qa` (the QA Engineer sub session when the project has one), once per card, when its last
-   piece is committed ("Check, QA, audit", item 20, card 842), with the request, the answers, the design brief or plan and the results. It writes
+   piece is committed and the check is clean ("Check, QA, audit", item 20, card 842), with the request, the answers, the design brief or plan and the results. It writes
    the `## QA` section of the record (P197), and for every screen change `browser-pass.md` (owner); it commits none of them (PS22). The screenshots report line is
    dropped ("Check, QA, audit", item 18, PS54). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), the ones the brief's `TESTS:` line lists, plus the checks the brief names; the lean bar never applies to code real users run or that saves their data ("Check,
    QA, audit", item 11, PS54). Until live there is no abuse case or security probe beyond item 8 (the "Lean until live" section); the negative ones come from the likelihood-and-harm ranking ("Check, QA, audit", item 19). Its record says what it covered

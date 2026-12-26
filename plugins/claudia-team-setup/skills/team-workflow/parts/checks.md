@@ -13,6 +13,10 @@ disagrees with this list, the list wins (PS54).
    The project names it in its CLAUDE.md; with none, the builder runs compile and the full suite, and a rule-text
    repo with no suite runs its selftests (PS54), a heavy one only where a file it loads or reads changed ("Safe parallel work", PS83). The builder runs it and saves the output where QA, the audit and
    DevOps read it (PS54).
+   A check counts as passed only with its exit code, saved before any echo, being 0 and a final "all passed" line of
+   its own (a selftest's closing "ok" line is one); no such line, or a crash, is never a pass (card 842). The record logs
+   the ready, check start, check end, QA start and verdict times in a `TIMES:` line: the builder writes the first three
+   under `## Result`, QA adds the last two in one under `## QA` (card 842).
 2. The same full check before any push, zero failures; a known failing test is fixed (owner, 2026-12-24, PS54). The hotfix and
    release skills are narrowed by this (PS54). In a rule-text repo it is every selftest, heavy ones included, on the release
    commit (card 850).
@@ -85,10 +89,15 @@ disagrees with this list, the list wins (PS54).
     `TESTS:` and `SCREENS: <list>` or `SCREENS: none: <why>`, written by whoever briefs, never by the builder; where a plan or
     design brief is the brief, whoever sends it adds them. The briefer picks the negative ones by likelihood and harm. QA may
     swap a negative test that no longer fits the built change, saying why in one line (card 842). Items 8 and 11 still add tests (card 842).
-20. One QA round per card, not per piece: it starts when the card's last piece is committed and runs on a commit that holds them all; for the split
-    rules that round is one piece (card 842). Every piece still gets its own three
+20. One QA round per card, not per piece: it starts when the card's last piece is committed and the check command is
+    clean on a commit that holds them all, and runs on that commit; QA never waits for it in a sleep loop. For the split
+    rules that round is one piece (card 842). A card over about 4 pieces is split into smaller cards, each with its own
+    round (card 842). Every piece still gets its own three
     tests and its own `QA: PASS | FAIL <commit>` line in its own record, and a missing line blocks the card's PASS. Sign-in, privacy,
     consent, deletion, permission and database pieces are still tested alone (card 842).
+21. A one-page tester sheet: `python -B qa_sheet.py <record.md>`, in `skills/team-workflow/scripts`, makes it from the
+    record. It links the full rules and never replaces them. It is tried on five low-risk cards before it becomes the
+    normal brief (card 842).
 
 ## Lean until live
 The owner said (typed in AI Team Optimization, 2026-12-22): "There's a lot of overkill security measures for the build, consult fable, let's just implement what is really necessary." Then: "Unecessary security check is costing time and token, we'll have a review of the app security before we launch." Then: "We are running lean and we should operate lean, we can have all the security measure once we are live." (owner, 2026-12-22, PS21)

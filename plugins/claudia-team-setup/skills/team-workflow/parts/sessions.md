@@ -156,7 +156,7 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   three is `dev-<platform>`, by `sessions/platform-session.md` (P154). It starts them without being
   asked (owner, 2026-12-12, P155); where the app refuses a direct start, it proposes each as a card (P155).
 - **QA Engineer** (`qa`): step 8. QA, audit and security run while the next piece is built (owner,
-  2026-12-14, P190). QA takes a committed piece (P190). This replaces the wait until nothing is building (P190). The QA record lands in the turn folder.
+  2026-12-14, P190). QA takes a committed piece (P190), once its check is clean (card 842). This replaces the wait until nothing is building (P190). The QA record lands in the turn folder.
 - **DevOps** (`devops`): ANALYSE and PROPOSE requests. When the owner approves a proposal, send
   the 1 on in the owner's words, verbatim; nothing runs without that. DevOps works only on server tasks (hosting, deploys, server checks, server setup) and on git beyond
   one local commit (pushes, merges, tags); joining helpers' local branches stays with the session that builds (PS74). It is not part of a feature's development (triage,

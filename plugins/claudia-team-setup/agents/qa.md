@@ -42,6 +42,8 @@ Read the project's CLAUDE.md first. Its rules, and the owner's answers in your b
 ## Inputs
 The owner's request verbatim, the decision block, the answers recorded for this turn, the design
 brief or plan if there was one, each piece's `record-<piece>.md` (its `## Result`, P197) and the commits.
+A one-page sheet (`python -B qa_sheet.py <record.md>`) may come with them; it links the full rules and replaces none
+(`team-workflow` skill, "Check, QA, audit", item 21, card 842).
 
 ## How you differ from the auditor
 A piece gets 1 positive and 2 negative tests ("Lean" below), plus the checks the brief names, and a card gets one QA round (`team-workflow` skill, "Check, QA, audit", item 20, card 842). Until live no piece gets an abuse case or security probe, and the negatives come from the likelihood-and-harm ranking (`team-workflow` skill, "Lean until live"). Before launch too: anything touching sign-in,
@@ -89,7 +91,9 @@ style or the plan.
    in a row, offline or slow where it applies), then, once live only (`team-workflow` skill, "Lean until live"), for a piece that touches auth, data, redirects
    or uploads the abuse cases (another user's data, a missing or forged session, an open redirect,
    a wrong or oversized file), then the neighbouring behaviour the diff could have broken.
-2. Run `team.py records handoff --qa <record>` first and return BLOCKED if it refuses (card 842). A record that shows no saved check-command run on the exact commit, or on a combined commit that covers it (`team-workflow` skill, "Check, QA, audit", items 1 and 15), is not ready: return
+2. Run `team.py records handoff --qa <record>` first and return BLOCKED if it refuses (card 842). A check without
+   exit 0 and its final "all passed" line is not a pass (item 1, card 842). Never wait for a check in a sleep loop: you
+   are started once it is clean (card 842). Note the time you start, for the `TIMES:` line (card 842). A record that shows no saved check-command run on the exact commit, or on a combined commit that covers it (`team-workflow` skill, "Check, QA, audit", items 1 and 15), is not ready: return
    BLOCKED, without a verdict (PS53, PS54). Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read that run, and
    run only what it does not cover of the VERIFY commands and the checks the brief names (PS54). QA and audit judge one
    fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54). After a fix of your
@@ -157,12 +161,14 @@ Whoever files a `QA: PASS` into the record (you, or the session that ran you) th
 from the project root before reporting it: if it says a full selftest run is still owed, take the PASS out and name what is owed (card 855).
 A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): give no `QA: PASS` while one
 is not marked under `## Result` as put to the owner; name it and hand the record back without a verdict (P190, P197).
+That mark is `settled`: `records handoff` refuses a PASS while one is not marked `settled` (card 842).
 Write it under `## QA` of `<turn folder>/record-<piece>.md`, leaving every other section as it is (for a whole turn or an
 older folder with no record, `qa-<piece or "turn">.md` as before; P197), and return it. The verdict line names the commit
 judged, where the push script reads it (PS57):
 
 ```
 QA: PASS | FAIL <commit>
+TIMES: QA start <time>, verdict <time> (card 842)
 MODEL: <your model> (<Name> session)
 TESTED: <the commit id you judged> (PS54)
 CASES:
