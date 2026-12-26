@@ -72,6 +72,9 @@ no violation block. Exit 2 means it could not check: say "not proven" with its l
 `python <plugin folder>/skills/team-hub/scripts/hub.py stall-check --project <absolute project path>`. It only reads. Read its
 lines whatever the exit code; exit 3 means "not proven". When an idle session and a card that can move are both shown, open
 the card, then name the card, the idle session and the next step (card 900).
+Count only a session idle 30 minutes or more and right for the next step. `not idle cards=` can include the card a busy
+session is working on, and the watch sees no file clash or heavy-queue ticket: check the board and the log first, and call
+none of these a miss (card 900).
 
 **A. Helpers (sub-agents)**
 The rule: every session and agent splits its work into independent pieces and runs as many helpers at once as there are pieces.
