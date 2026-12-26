@@ -195,7 +195,7 @@ session by message, and no new one is started. So `tech-lead`, `designer`, `qa`,
 standing session when one exists, and `executor` runs go to the Lead Developer session when one
 exists; otherwise they open a role session like the others. `architect` and `auditor` runs go to the
 Tech Lead session when one exists, and otherwise open a role session.
-`skill-sub`, `activator` and `marshall` stay sub-agents: their answers are short and are needed at once.
+`skill-sub`, `activator` and `marshal` stay sub-agents: their answers are short and are needed at once.
 Fall back to sub-agents, for the whole task, when there is no such tool, when a start is refused,
 or when the owner says "here" or "no sessions". In that fallback the main session also asks the
 owner's questions itself, one at a time.

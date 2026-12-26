@@ -1,11 +1,11 @@
 """Scan gate: a shell command that walks a whole drive (C:, D:, any letter) is refused (card 839).
-The `marshall` sub-agent is also held to a list of read commands (card 850, `reads_only` below).
+The `marshal` sub-agent is also held to a list of read commands (card 850, `reads_only` below).
 
 PreToolUse on Bash and PowerShell. Fails open: unreadable input or a crash lets the command run.
 It reads the command's text only, so a scan inside another script, behind a variable or in a
 quoted `$(...)` slips past.
 
-Marshall: only its own calls (the input's `agent_id` with `agent_type` marshall) are judged. There, anything
+Marshal: only its own calls (the input's `agent_id` with `agent_type` marshal) are judged. There, anything
 not on the list is refused, also when the gate cannot read it. The hook only denies or says nothing.
 """
 import json
@@ -211,9 +211,10 @@ def walks(command: str, ps: bool) -> bool:
     return False
 
 
-# Card 850: marshall is read-only, so its shell takes only these.
-MARSHALL = ("marshall", "claudia-team-setup:marshall")
-MARSHALL_SAY = ("Marshall's shell is for reading only, and this command is not on its list. You may run: cd, ls, cat, head, "
+# Card 850: marshal is read-only, so its shell takes only these.
+MARSHAL = ("marshal", "claudia-team-setup:marshal")
+OLD_MARSHAL = ("marshall", "claudia-team-setup:marshall")  # card 858: the old type keeps the limit
+MARSHAL_SAY = ("Marshal's shell is for reading only, and this command is not on its list. You may run: cd, ls, cat, head, "
                 "tail, grep, wc, cut, tr, nl, stat, du, df, echo, pwd, date (+format, -u, -d, -r), basename, dirname, "
                 "realpath, cmp, comm, diff, jq, sha256sum; sort, uniq (no files), find and sed -n '1,20p' in their "
                 "read forms; git (-C, --no-pager) show, log, diff, status, ls-files, ls-tree, rev-parse, rev-list, "
@@ -389,23 +390,23 @@ def decide(payload: dict):
     tool = payload.get("tool_name")
     given = payload.get("tool_input")
     command = given.get("command") if isinstance(given, dict) else None
-    marshall = bool(payload.get("agent_id")) and payload.get("agent_type") in MARSHALL
+    marshal = bool(payload.get("agent_id")) and payload.get("agent_type") in MARSHAL + OLD_MARSHAL
     if tool not in ("Bash", "PowerShell"):
         return None
     if not isinstance(command, str):
-        return MARSHALL_SAY if marshall else None
+        return MARSHAL_SAY if marshal else None
     try:
         if walks(command, tool == "PowerShell"):
             return SAY
-        return MARSHALL_SAY if marshall and (tool != "Bash" or not reads_only(command)) else None
+        return MARSHAL_SAY if marshal and (tool != "Bash" or not reads_only(command)) else None
     except Exception:
-        if marshall:
-            return MARSHALL_SAY
+        if marshal:
+            return MARSHAL_SAY
         raise
 
 
-def marshall_selftest(hook) -> None:
-    """The read list of the marshall sub-agent (card 850, M1)."""
+def marshal_selftest(hook) -> None:
+    """The read list of the marshal sub-agent (card 850, M1)."""
     team = '"C:/x/claudia-team-setup/skills/team-workflow/scripts/'
     reads = [
         "git log --oneline -5", "git -C /d/x --no-pager show HEAD --stat | head -40", "git diff a..b -- . ':!graphify-out' | grep '^+' | cut -c1-500",
@@ -415,7 +416,7 @@ def marshall_selftest(hook) -> None:
         "sed -n '1,40p;60p' x.md", "sed -n '/^## Result/,/^## QA/p' x.md", "find /d/Work -maxdepth 1 -type d -mmin -60",
         "du -sh /d/Work/copies", "git grep -e TODO x", "grep -rn x . --include=*.md --include=*.json*", "df -h /d/", "date '+%F %T'", "date -r x +%H:%M", "sort -t'|' -k2 -rn x | uniq -c",
         "echo ----; stat -c %y x",
-        "python -I " + team + 'team.py" memory query marshall', "python " + team + 'team.py" records handoff .handoff/t/record-1.md',
+        "python -I " + team + 'team.py" memory query marshal', "python " + team + 'team.py" records handoff .handoff/t/record-1.md',
         "python " + team + 'team.py" git status --repo /d/x --no-fetch', "python " + team + 'heavy.py" run du -sh /d/Work',
         'python "C:/x/cache/claudia-team-setup/claudia-team-setup/1.2.3/skills/team-workflow/scripts/team.py" memory query x',
         'python "C:/x/claudia-team-setup/skills/super-project-manager/scripts/side_by_side.py" /c/logs',
@@ -446,27 +447,28 @@ def marshall_selftest(hook) -> None:
     def call(command, tool="Bash", **who):
         return decide({"tool_name": tool, "tool_input": {"command": command}, **who})
 
-    for kind in ("marshall", "claudia-team-setup:marshall"):
+    assert len(OLD_MARSHAL) == 2, OLD_MARSHAL
+    for kind in MARSHAL + OLD_MARSHAL:
         who = {"agent_id": "a1", "agent_type": kind}
         for command in reads:
-            assert call(command, **who) is None, ("marshall may read", command, call(command, **who))
+            assert call(command, **who) is None, ("marshal may read", command, call(command, **who))
         for command in writes:
-            assert call(command, **who), ("marshall refused", command)
-        assert call("ls", "PowerShell", **who), "marshall has no PowerShell"
+            assert call(command, **who), ("marshal refused", command)
+        assert call("ls", "PowerShell", **who), "marshal has no PowerShell"
         assert call("du -sh D:/", **who) == SAY, "the drive scan is still refused"
-        assert call(None, **who), "no readable command is refused for marshall"
-        assert decide({"tool_name": "Bash", "tool_input": "x", **who}), "unreadable input is refused for marshall"
-    for who in ({}, {"agent_type": "claudia-team-setup:marshall"}, {"agent_id": "a1"}, {"agent_id": "a1", "agent_type": "qa"},
-                {"agent_id": "a1", "agent_type": "other:marshall"}):
+        assert call(None, **who), "no readable command is refused for marshal"
+        assert decide({"tool_name": "Bash", "tool_input": "x", **who}), "unreadable input is refused for marshal"
+    for who in ({}, {"agent_type": "claudia-team-setup:marshal"}, {"agent_id": "a1"}, {"agent_id": "a1", "agent_type": "qa"},
+                {"agent_id": "a1", "agent_type": "other:marshal"}):
         for command in ("rm x", "git commit -m x", "python -c 'print(1)' > f"):
             assert call(command, **who) is None, ("others are untouched", who, command)
     # a renamed agent must not silently lose its limit: each name matched is still an agent of this plugin
     agents = Path(__file__).resolve().parent.parent / "agents"
     names = {m.group(1) for f in agents.glob("*.md")
              for m in [re.search(r"(?m)^name:\s*(\S+)\s*$", f.read_text(encoding="utf-8"))] if m}
-    for kind in MARSHALL:
+    for kind in MARSHAL:
         assert kind.split(":")[-1] in names, ("no agent file has this name", kind)
-    # every command marshall is told to run, in the form that passes
+    # every command marshal is told to run, in the form that passes
     repo, log = "/d/Work/repo", "/c/logs/agent-1.jsonl"
     for command in (
             "python " + team + 'team.py" memory query clean up', f"git -C {repo} show HEAD", f"git -C {repo} log --oneline -20",
@@ -480,23 +482,23 @@ def marshall_selftest(hook) -> None:
             'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" ready-check --project /d/Work/repo',
             'python "C:/x/claudia-team-setup/1.2.3/skills/team-hub/scripts/hub.py" ready-check',
     ):
-        assert call(command, agent_id="a1", agent_type="marshall") is None, ("instructed command refused", command)
+        assert call(command, agent_id="a1", agent_type="marshal") is None, ("instructed command refused", command)
     board = "python /d/Work/repo/.handoff/board-check.py /c/x/skills/team-hub/scripts/hub.py"
     for command in (board, board + " /d/Work/repo/.handoff/t/tasks.md",
                     'python "D:/repo/.handoff/board-check.py" "C:/x/skills/team-hub/scripts/hub.py"'):
-        assert call(command, agent_id="a1", agent_type="marshall") is None, ("board check refused", command)
+        assert call(command, agent_id="a1", agent_type="marshal") is None, ("board check refused", command)
     for command in (board.replace("board-check", "other"), board.replace("/.handoff/", "/x/"),
                     board.replace("team-hub/scripts/hub.py", "team-hub/scripts/other.py"),
                     board.replace("/d/Work/repo/", ""), board.replace("/c/x/", "/c/x/../"), board + " a b",
                     board + " --x", board + "; rm x", board + " > f", board.rsplit(" ", 1)[0]):
-        assert call(command, agent_id="a1", agent_type="marshall"), ("not the board check's shape", command)
+        assert call(command, agent_id="a1", agent_type="marshal"), ("not the board check's shape", command)
     for command in ("graphify query x", "python -m graphify query x", "python " + team + 'team.py" records check-commit r.md',
                     "python " + team + 'team.py" records find x',
                     'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" note 1',
                     'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" queue',
                     'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" ready-check --state-dir /d/x'):
-        assert call(command, agent_id="a1", agent_type="marshall"), ("writes or not instructed", command)
-    # an error inside the marshall branch refuses marshall's call and leaves everyone else as they were
+        assert call(command, agent_id="a1", agent_type="marshal"), ("writes or not instructed", command)
+    # an error inside the marshal branch refuses marshal's call and leaves everyone else as they were
     global reads_only
     real = reads_only
 
@@ -505,17 +507,17 @@ def marshall_selftest(hook) -> None:
 
     reads_only = broken
     try:
-        assert call("ls", agent_id="a1", agent_type="marshall") == MARSHALL_SAY, "an error refuses marshall"
-        for who in ({}, {"agent_id": "a1", "agent_type": "qa"}, {"agent_type": "marshall"}):
+        assert call("ls", agent_id="a1", agent_type="marshal") == MARSHAL_SAY, "an error refuses marshal"
+        for who in ({}, {"agent_id": "a1", "agent_type": "qa"}, {"agent_type": "marshal"}):
             assert call("rm x", **who) is None and call("du -sh D:/", **who) == SAY, ("others unaffected", who)
     finally:
         reads_only = real
     said = hook(json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm x"}, "agent_id": "a1",
-                            "agent_type": "claudia-team-setup:marshall"}).encode())
+                            "agent_type": "claudia-team-setup:marshal"}).encode())
     out = json.loads(said)["hookSpecificOutput"]
     assert out["permissionDecision"] == "deny" and "You may run" in out["permissionDecisionReason"], out
     assert hook(json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}, "agent_id": "a1",
-                            "agent_type": "marshall"}).encode()) == b"", "a read is silent, never an allow"
+                            "agent_type": "marshal"}).encode()) == b"", "a read is silent, never an allow"
 
 
 def selftest() -> None:
@@ -577,7 +579,7 @@ def selftest() -> None:
         assert json.loads(said)["hookSpecificOutput"]["permissionDecision"] == "deny", tool
     for bad in (b"not json", b"[]", b'{"tool_name": "Bash", "tool_input": "x"}', b""):
         assert hook(bad) == b"", ("unreadable input lets the command run", bad)
-    marshall_selftest(hook)
+    marshal_selftest(hook)
     print("scan-gate selftest ok")
 
 

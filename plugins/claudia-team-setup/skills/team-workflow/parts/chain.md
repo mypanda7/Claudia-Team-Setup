@@ -108,8 +108,8 @@
 12. **Close.** "Make this part of our workflow." (owner, 2026-12-25, PS80) Clean-up is a step of closing a piece: once it
     is live, or dropped, remove what was made for it by "Remove what you made" ("Rules every agent and sub-agent
     follows") and bring the record's `CLEAN-UP:` line up to date (PS80).
-    After the audit and before the task is called done, run `marshall` once for the task or the batch that closes
-    together; it calls out missed rules and never holds the task ("Marshall", below, PS65). Record outcomes (below), mark open items done, collect the tech lead's LEARN
+    After the audit and before the task is called done, run `marshal` once for the task or the batch that closes
+    together; it calls out missed rules and never holds the task ("Marshal", below, PS65). Record outcomes (below), mark open items done, collect the tech lead's LEARN
     proposals (learning loop, step 1), and when nothing is running and
     nothing approved is left unbuilt, tell the owner once, in one line. Run `team.py conversations
     build`, add one row to the summary's table and update its "Where things stand" ("Conversation

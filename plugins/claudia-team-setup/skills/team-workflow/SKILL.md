@@ -33,7 +33,7 @@ Read before you start: every agent and sub-agent, `parts/agent-rules.md`; the ma
 | `parts/clears-checkpoints.md` | Step 12, clears; Checkpoints; Conversation summary; Loadout; Threshold |
 | `parts/board.md` | Task board; Board sweep; Very lean; A clean-up loses no requirement; Every new card is reviewed; Needs you |
 | `parts/checks.md` | Check, QA, audit; Lean until live; Lean |
-| `parts/marshal.md` | Marshall; The reminder |
+| `parts/marshal.md` | Marshal; The reminder |
 | `parts/setup-and-memory.md` | Skill files: each session keeps its own; Operations skills; Project setup files; Shared memory; Learning loop; Code graph; Setup changes; Setup repair; What stays in the project; Setup in git |
 | `parts/sessions.md` | Sessions; Standing sessions; Role sessions: one per role run; Advisor; Business Analyst; Designer; DevOps; Lead Developer; Legal documents; Legal questions; Missing ones; QA Engineer; Research; Security; Tech Lead; Sub-session permissions |
 | `parts/hub-answers.md` | Team Hub answers; Answered in Claude; Closing a topic; Held questions; Next open item |

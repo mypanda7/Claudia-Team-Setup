@@ -37,36 +37,36 @@ def one_violations_log():
     assert not named, ("a rule file names a second violations log", named)
 
 
-def marshall_checks_clean_up():
-    """Marshall's text has the four clean-up checks, in order (PS82)."""
-    text = (pathlib.Path(HOOKS).parent / "agents" / "marshall.md").read_text(encoding="utf-8")
+def marshal_checks_clean_up():
+    """Marshal's text has the four clean-up checks, in order (PS82)."""
+    text = (pathlib.Path(HOOKS).parent / "agents" / "marshal.md").read_text(encoding="utf-8")
     part = " ".join(text.partition("\n## The clean-up")[2].partition("\n## ")[0].split())
     checks = ("1. The piece is live or dropped,", "2. The record does not say what was cleaned up",
               "3. Unsaved work was deleted, `--force` was used,", "4. The counts went up since the last sweep")
     at = [part.find(c) for c in checks]
-    assert -1 not in at and at == sorted(at), ("Marshall's text misses a clean-up check", at)
+    assert -1 not in at and at == sorted(at), ("Marshal's text misses a clean-up check", at)
 
 
-def marshall_checks_never_live():
-    """Marshall's list and step keep the lines below, the never-live run and the reminder among them (PS82, PS65, PS92)."""
+def marshal_checks_never_live():
+    """Marshal's list and step keep the lines below, the never-live run and the reminder among them (PS82, PS65, PS92)."""
     root = pathlib.Path(HOOKS).parent
 
     def part(rel, heading):
         text = (root / rel).read_text(encoding="utf-8")
         return " ".join(text.partition(heading)[2].partition("\n## ")[0].split())
 
-    watch = part("agents/marshall.md", "\n## What you watch")
-    runs = part("skills/team-workflow/parts/marshal.md", "\n## Marshall\n")
-    limits = part("agents/marshall.md", "\n## Limits")
+    watch = part("agents/marshal.md", "\n## What you watch")
+    runs = part("skills/team-workflow/parts/marshal.md", "\n## Marshal\n")
+    limits = part("agents/marshal.md", "\n## Limits")
     when = watch.partition("**When you run**")[2].partition("**A. Helpers")[0]
     helpers = watch.partition("**A. Helpers")[2].partition("**B. Unsafe speed**")[0]
     misses = watch.partition("**C. Misses**")[2].partition("**D. Gaps")[0]
     council = part("sessions/council-session.md", "\n## You monitor too")
-    found = part("sessions/council-session.md", "\n## Rule violations from Marshall")
+    found = part("sessions/council-session.md", "\n## Rule violations from Marshal")
     changes = part("sessions/optimization-session.md", "\n## Every change, in order")
     first = "the owner is asked first, 1 or 0, unless it only restates a recorded owner rule"
-    reports = part("agents/marshall.md", "\n## Reports to The Council")
-    findings = part("sessions/council-session.md", "\n## Rule violations from Marshall")
+    reports = part("agents/marshal.md", "\n## Reports to The Council")
+    findings = part("sessions/council-session.md", "\n## Rule violations from Marshal")
     wanted = ((watch, "5. Finished work that never went live."),
               (watch, "Before every release is shown for a push, and once a day"),
               (watch, "by content too"),
@@ -95,7 +95,7 @@ def marshall_checks_never_live():
               (helpers, "whatever the verdict: `REMIND: <session> |"),
               (reports, "sends the reminder of each `REMIND:` line"),
               (limits, "The reminder is the one exception"),
-              (runs, 'the one exception to every "never send" line about Marshall'),
+              (runs, 'the one exception to every "never send" line about Marshal'),
               (runs, "CLEAR: skipped <how many> pieces waiting"),
               (runs, "No new piece in its queue since that line: send nothing."),
               (runs, "It is no task and no owner question"),
@@ -105,13 +105,13 @@ def marshall_checks_never_live():
               (helpers, "or of a running agent or sub-agent"),
               (runs, "that session passes it on to the agent"))
     missing = [words for text, words in wanted if words not in text]
-    assert not missing, ("Marshall's text misses a line it must keep", missing)
+    assert not missing, ("Marshal's text misses a line it must keep", missing)
 
 
 def main():
     one_violations_log()
-    marshall_checks_clean_up()
-    marshall_checks_never_live()
+    marshal_checks_clean_up()
+    marshal_checks_never_live()
     for key in list(os.environ):
         if key.upper().startswith((NEW_ENV, OLD_ENV, "CLAUDE")):
             del os.environ[key]

@@ -47,7 +47,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   session reruns you one rung up (`team-workflow` skill, "Failure, retry, higher model", P151).
 - Delegation loop (in a project whose CLAUDE.md has a gateway section): split the task into pieces ->
   `cycle --job <job> --brief <one file per piece>` -> your one check of the combined output ->
-  `review pass|wrong|partly|unusable|unused` (P96). The anonymizer, the activator and `marshall` never delegate;
+  `review pass|wrong|partly|unusable|unused` (P96). The anonymizer, the activator and `marshal` never delegate;
   the messenger follows the gateway section in its own file.
 - Before a question goes out, search what is already answered ("Answered-check"); ask only what is not (P273).
 - Before you wait on something (a command, a file, another process), check that it is really coming; if it is not,
@@ -122,7 +122,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   - A downloaded installer that is already installed or unpacked and can be downloaded again is deleted, not moved or
     kept, whoever downloaded it, and the report names what went. Not an installer cache an app needs to repair or remove
     itself (such as Package Cache). In doubt: keep it (PS91).
-  - Every clean-up sweep, Marshall's included, starts its heavy commands (such as sizing or deleting many folders) with
+  - Every clean-up sweep, Marshal's included, starts its heavy commands (such as sizing or deleting many folders) with
     `heavy.py run` ("Machine load", M0754).
   - Old session temp folders (under `%TEMP%\claude`) are part of the clean-up check: count folders and GB against the last
     sweep (owner, 2026-12-26, M0754: "ask marshal to ensure that we include this in checking clean ups."). Deleting there
