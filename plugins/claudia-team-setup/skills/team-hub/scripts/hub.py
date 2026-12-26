@@ -2786,8 +2786,8 @@ PUSH_CALL, PUSH_TOTAL, PUSH_OUT = 180, 600, 8192  # seconds a call, seconds in a
 PUSH_SHA = re.compile(r"[0-9a-f]{40}")
 PUSH_HERE = os.path.dirname(os.path.realpath(__file__))  # a variable only so the selftest can point it elsewhere
 # (card 787) only https and the usual ssh forms, default ports: git reads a bare `host/owner/repo` as a local folder
-PUSH_URL = re.compile(r"(?:https://(?:[^/@:\s]+(?::[^/@\s]*)?@)?([a-z0-9.-]+)(?::443)?/|ssh://(?:[\w.-]+@)?([a-z0-9.-]+)(?::22)?/"
-                      r"|git@([a-z0-9.-]+):)([\w.-]+)/([\w.-]+?)(?:\.git)?/?", re.I)
+PUSH_URL = re.compile(r"(?:https://(?:[^/@:\s?#\\]+(?::[^/@\s?#\\]*)?@)?([a-z0-9.-]+)(?::443)?/|ssh://(?:[\w.-]+@)?([a-z0-9.-]+)(?::22)?/"
+                      r"|git@([a-z0-9.-]+):)([\w.-]+)/([\w.-]+?)(?:\.git)?/?", re.I | re.ASCII)  # ASCII: the Kelvin sign is no "k"
 PUSH_LINE = re.compile(r"Push [0-9a-f?]{1,32}, cards [^:]*: .*\.")  # the shape of push_words, the only line marked `hub`
 # team.py's own words, first match wins; fixed word out. PUSH_MARKS must still occur in team.py (the selftest reads it).
 PUSH_STOPS = ((r"STOP: not a fast-forward", "not_ff"), (r"STOP: blocked file\(s\)", "blocked"),
@@ -3138,6 +3138,11 @@ def push_run_selftest():
                 assert push_remote_norm(u) is None, "a local folder form read as the address: %s" % u
             for u in ("http://h.io/o/r", "git://h.io/o/r", "ssh://git@h.io:2222/o/r", "https://h.io:8443/o/r"):
                 assert push_remote_norm(u) is None, "another scheme or port read as the address: %s" % u
+            # (card 787) git ends the host at ?, # or \ before the @, so what follows is not the host it pushes to
+            assert push_remote_norm("https://u:p@h.io/o/r") == "h.io/o/r"
+            for u in ("https://other.host#@h.io/o/r", "https://other.host?@h.io/o/r", "https://other.host\\@h.io/o/r",
+                      "https://u:x#@h.io/o/r", "https://u:x?@h.io/o/r", "https://\u212a.io/o/r"):
+                assert push_remote_norm(u) is None, "another host read as the address: %s" % ascii(u)
             # a bad sha in the release: nothing runs
             del calls[:]
             assert push_release(proj, {"repos": [{"name": "project", "tip": "abc", "commits": ["abc"], "cards": []}]}, said.append, None, STORED) \
