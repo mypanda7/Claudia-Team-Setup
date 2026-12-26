@@ -14,7 +14,8 @@ A new key on every start, so a hub that has just started opens a window itself (
 Else reopen the page with `hub.py open` (P202).
 It starts a session only on a start request (the Start button, row 625), never for a waiting message (P272); a chat message reaches one only when that session's own `wait` hook asks for it.
 A built page is served only from <state-dir>/<first 16 hex of sha(project)>-ui/ (hub.html and assets/), and only when
-that folder is outside the project and nothing on the way to the file is a link. Otherwise the built-in index.html.
+that folder is outside the project and nothing on the way to the file is a link. Otherwise the page that ships with the
+plugin (../page-dist, the same tests), which reads its project from the <html data-project> the hub writes. Otherwise the built-in index.html.
 A browser with no link opens the page too, unconfirmed: it reads and chats without a pairing, its messages are marked and
 are not the owner's words, and every other door is refused to it (row 624). Only a link pairing, or a remembered browser a
 link or the owner's password (row 650) confirmed, is confirmed. The password is set or changed in the page, in a window a link
@@ -282,7 +283,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
          "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices", "/api/chat/violation", "/api/chat/retry",
-         "/api/board/push/confirm", "/api/action")
+         "/api/board/push/confirm", "/api/update", "/api/action")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -381,7 +382,7 @@ UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F
 SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
           "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set", "/api/notices",
-          "/api/chat/retry", "/api/board/push/confirm", "/api/action")
+          "/api/chat/retry", "/api/board/push/confirm", "/api/update", "/api/action")
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
 # answers and questions still fit beside them
 QUEUE_MAX = 100
@@ -2976,6 +2977,28 @@ def run_git(git, project, args, out=False, timeout=None):
     return p.returncode, o
 
 
+# Update Claudia: the two documented commands for this one plugin. Their output is dropped: only the exit code is read.
+UPDATE_TIMEOUT = 180  # seconds a command; the CLI's own git limit (120 s) gives up first and cleans up after itself
+
+
+def update_steps(exe):
+    return [exe, "plugin", "marketplace", "update", PLUGIN], [exe, "plugin", "update", PLUGIN + "@" + PLUGIN]
+
+
+def run_update(argv, cwd, env):
+    """The exit code, or None when it did not start or ran too long (then killed with its children). No shell, window or stdin."""
+    kw = {"creationflags": 0x08000000} if WIN else {"start_new_session": True}
+    try:
+        p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+        try:
+            return p.wait(UPDATE_TIMEOUT)
+        except BaseException:
+            kill_tree(p)
+            raise
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 # Row 679 push runner: the fixed argument lists, one child at a time, fixed words out. Git's own text is read here and never leaves.
 PUSH_CALL, PUSH_TOTAL, PUSH_OUT = 180, 600, 8192  # seconds a call, seconds in all, characters of output kept (the tail)
 PUSH_SHA = re.compile(r"[0-9a-f]{40}")
@@ -2988,9 +3011,10 @@ PUSH_LINE = re.compile(r"Push [0-9a-f?]{1,32}, cards [^:]*: .*\.")  # the shape 
 PUSH_STOPS = ((r"STOP: not a fast-forward", "not_ff"), (r"STOP: blocked file\(s\)", "blocked"),
               (r"STOP: \d+ private-word hit\(s\)", "private"), (r"STOP: the Claudia page sync stopped", "page_sync"),
               (r"STOP: \d+ Claudia page file\(s\) not audited", "page_audit"), (r"STOP: the Claudia page copy is stale", "page_stale"),
+              (r"STOP: the shipped Claudia page", "page_stale"),
               (r"STOP: words file not found", "words"), (r"git fetch\b.{0,80}? failed", "fetch"), (r"git push\b.{0,80}? failed", "push"))
 PUSH_MARKS = ("STOP: not a fast-forward", "STOP: blocked file(s)", "private-word hit(s)", "STOP: the Claudia page sync stopped",
-              "Claudia page file(s) not audited", "STOP: the Claudia page copy is stale", "STOP: words file not found", "failed: {(out.stderr")
+              "Claudia page file(s) not audited", "STOP: the Claudia page copy is stale", "STOP: the shipped Claudia page", "STOP: words file not found", "failed: {(out.stderr")
 
 
 def run_push(argv, cwd, left):
@@ -9023,6 +9047,84 @@ class Hub:
         self.transcripts = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"), "projects")
         self.log_dir, self.refused_at = None, {}  # (P267) serve gives the state folder; a refusal is logged once a minute per reason
         self.hand_lock = threading.Lock()  # (row 840 P4) ensure_log rewrites the file: one writer at a time
+        # Update Claudia: serve sets `shipped`, the built page of the running plugin version; the last two are the selftest's seams
+        self.shipped, self.updating, self.leaving, self.update_lock = None, None, False, threading.Lock()
+        self.run_update, self.next_hub = run_update, spawn_serve
+
+    def update(self):
+        """POST /api/update: (code, body). The work runs on its own thread; nothing from the request reaches a command."""
+        exe = start_claude(self.claude, self.project)
+        if not (exe and VERSION and self.log_dir and installed(os.path.join(os.path.expanduser("~"), ".claude"), self.project)[0]):
+            return 409, {"error": "unavailable"}
+        with self.update_lock:
+            if self.updating in ("running", "updated") or push_busy(self):  # (row 737) not while a push or an action runs
+                return 409, {"error": "busy"}
+            self.updating = "running"
+        threading.Thread(target=self._update, args=(exe,), daemon=True).start()
+        return 200, {"state": "running"}
+
+    def _update(self, exe):
+        state, word = "failed", ""
+        try:
+            env = dict(start_env(), GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+            for step, argv in zip(("refresh", "install"), update_steps(exe)):
+                code = self.run_update(argv, self.project, env)
+                if code != 0:  # an install after a failed refresh would say "already latest" from the old catalog
+                    word = "failed: %s %s" % (step, "no answer" if code is None else "exit %d" % code)
+                    break
+            version, path = installed(os.path.join(os.path.expanduser("~"), ".claude"), self.project)
+            # set before the state leaves "running", so a hub that goes for the new version always starts its successor
+            self.leaving = bool(version) and version != VERSION
+            if not word and version:
+                word = "failed: page"
+                page = os.path.join(path, "skills", "team-hub", "page-dist") if self.leaving else self.shipped
+                removed = (self.leaving or self._built(self.ui, "hub.html") is not None) and self.use_shipped(page)
+                state = "updated" if self.leaving else "page" if removed else "latest"
+                word = "updated %s to %s" % (VERSION, version) if self.leaving else "page switched" if removed else "latest"
+        except Exception as e:
+            word = word or "failed: " + type(e).__name__
+        finally:
+            try:  # before the state changes: a press that follows must not write the file at the same time
+                ensure_log(self.log_dir, "update", word or "failed")
+            except Exception:
+                pass
+            self.updating = state
+
+    def use_shipped(self, root):
+        """Switches to the built page of `root` (a page-dist folder): it must end in </html>, run a script and match its sha256.txt, then the local build's
+        hub.html goes, so ui_file takes the shipped one. True when one went; raises when the page is not whole or the file stays."""
+        page = self._built(root, "hub.html")
+        names = re.findall(rb"/assets/([A-Za-z0-9_.-]+)", page or b"")
+        # an empty or cut-off page, or one that only preloads, is a blank screen: a whole script tag and the closing </html>
+        runs = re.search(rb'<script\b[^<>]*\bsrc="/assets/[A-Za-z0-9_.-]+\.js"[^<>]*></script>', page or b"")
+        if not (runs and page.rstrip().endswith(b"</html>")) or any(not self._built(root, "assets", n.decode()) for n in names):
+            raise ValueError("page")
+        sums = [line.split("  ", 1) for line in (self._built(root, "sha256.txt") or b"").decode("ascii").splitlines()]
+        # build.mjs lists hub.html last, so a list that names it is whole
+        if "hub.html" not in [s[-1] for s in sums] or any(hashlib.sha256(self._built(root, *n.split("/")) or b"").hexdigest() != d for d, n in sums):
+            raise ValueError("page")
+        if self._built(self.ui, "hub.html") is None:
+            return False
+        for last in (False,) * 19 + (True,):
+            try:
+                os.remove(os.path.join(self.ui, "hub.html"))
+                return True
+            except OSError:  # Windows refuses while a request is reading it
+                if last:
+                    raise
+                time.sleep(0.1)
+
+    def hand_over(self):
+        """The last act of a serve after an update moved the installed version: starts that version's hub. The lock is gone by now."""
+        if not self.leaving:
+            return
+        path = installed(os.path.join(os.path.expanduser("~"), ".claude"), self.project)[1]
+        script = os.path.join(path, "skills", "team-hub", "scripts", "hub.py")
+        try:
+            if os.path.isabs(script) and os.path.isfile(script) and not inside(os.path.realpath(script), os.path.realpath(self.project)):
+                self.next_hub(script, self.project, self.log_dir, "update")
+        except OSError as e:
+            ensure_log(self.log_dir, "update", "failed: restart " + type(e).__name__)
 
     def refused(self, why):
         """(P267) One line in the bound log (<state>-bound.log, the last 200 lines) for a session the hub turned away: the reason category and counts, never an id, path,
@@ -9410,13 +9512,19 @@ class Hub:
         return self.index
 
     def ui_file(self, *parts):
-        """The bytes of one built file, read on every call, or None. Page code never comes from the project folder."""
-        if not self.ui:
+        """The bytes of one built file, read on every call, or None: from the local build, else from the page that ships with the
+        plugin. Page and assets come from the same folder, the first whose hub.html reads."""
+        root = next((r for r in (self.ui, self.shipped) if self._built(r, "hub.html") is not None), None)
+        return self._built(root, *parts)
+
+    def _built(self, ui, *parts):
+        """One file of the built folder `ui`, or None. Page code never comes from the project folder."""
+        if not ui:
             return None
         try:
             # realpath of the state folder only: a link at the UI folder, at assets/ or at the file breaks the equality
-            root = os.path.join(os.path.realpath(os.path.dirname(self.ui)), os.path.basename(self.ui))
-            path = os.path.join(self.ui, *parts)
+            root = os.path.join(os.path.realpath(os.path.dirname(ui)), os.path.basename(ui))
+            path = os.path.join(ui, *parts)
             if (inside(root, os.path.realpath(self.project)) or os.path.islink(path) or not os.path.isfile(path)
                     or norm(os.path.realpath(path)) != norm(os.path.join(root, *parts))):
                 return None
@@ -9581,6 +9689,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if is_page:
             built = hub.ui_file("hub.html")
             if built is not None:
+                # the shipped page is one build for every project: it reads its project here, the one the health proof names
+                built = built.replace(b"<html ", b'<html data-project="%s" ' % html.escape(canon(hub.project)).encode("utf-8"), 1)
                 return self.out(200, built, "text/html; charset=utf-8", csp=CSP_UI)
             page = hub.page()
             return self.out(200, page, "text/html; charset=utf-8", csp=hub.csp) if page is not None else self.out(500, b"page missing")
@@ -9594,6 +9704,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 actions = action_view(hub, me)
                 if actions:
                     doc["actions"] = actions
+            if code == 200 and hub.chat.confirmed(me):
+                doc["update"] = {"state": hub.updating, "version": VERSION}
             return self.js(code, doc)
         if path == "/api/chat/windows":
             return self.js(*hub.chat.windows(me))
@@ -9961,6 +10073,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.js(*push_press(hub, op, me))
             refused, text = push_text(hub.project, op)
             return self.js(*(refused or hub.chat.push(text, op["rows"], keys(), me)))
+        if path == "/api/update":
+            return self.js(*hub.update()) if op == {} else self.err(400, "bad_request")
         if path == "/api/board/push/confirm":
             return self.js(*push_confirm(hub, op, me))
         if path == "/api/action":  # (row 737) the one route that runs a named action
@@ -10217,10 +10331,10 @@ PUSH_KEEP, PUSH_ROW, PUSH_STATES = 600, "devops", ("pushed", "stopped", "part", 
 
 
 def push_busy(hub, now=None):
-    """True while an action's thread is alive, or the run record of a push or of a named action (row 737) says `running` and
+    """True while an action's thread is alive or an update runs, or the run record of a push or of a named action (row 737) says `running` and
     is younger than PUSH_KEEP seconds: the hub does not end itself then, and nothing else that runs starts."""
     w = ACTION_WORKER[0]  # a clean-up can outlast PUSH_KEEP, so its thread counts, not only its record's age
-    if w and w.is_alive():
+    if (w and w.is_alive()) or getattr(hub, "updating", None) == "running":
         return True
     for load in (push_run_load, action_run_load):
         try:
@@ -10452,8 +10566,10 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                     hub.stall_look()
             except Exception as e:
                 failed(e)
+            # an update under way ends first: leaving between its install and its end would start no successor
+            updating = getattr(hub, "updating", None) == "running"
             v = installed(home, project)[0]
-            if VERSION and v and v != VERSION and not push_busy(hub):
+            if VERSION and v and v != VERSION and not updating and not push_busy(hub):
                 out["why"] = "version changed"
                 break
             try:
@@ -10465,7 +10581,7 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                 idle_since = None
             else:
                 idle_since = idle_since or now
-                if now - idle_since >= 1800 and not push_busy(hub):
+                if now - idle_since >= 1800 and not updating and not push_busy(hub):
                     break
     except BaseException as e:
         out["exc"] = e
@@ -10476,7 +10592,8 @@ def housekeeping(hub, project, home, state_dir, stop, out):
 def serve_run(project, claude, state_dir):
     """Returns why it ended: a fixed word (P235). "lost the lock": another serve holds the lock, as a healthy hub already
     serving does; "port busy": this serve holds the lock and something else holds the port (P237)."""
-    how = os.environ.pop("TEAM_HUB_START", "")  # "auto": by `ensure`; "open": by `open`, which opens the window itself
+    # "auto": by `ensure`; "open": by `open`, which opens the window itself; "update": by the hub an update replaced
+    how = os.environ.pop("TEAM_HUB_START", "")
     project = os.path.abspath(project)
     st = load_state(state_dir, project)
     path = state_file(state_dir, project)
@@ -10486,6 +10603,7 @@ def serve_run(project, claude, state_dir):
     hub.marks = CardMarks(os.path.join(state_dir, sha(project)[:16] + "-marks.json"))
     hub.log_dir = state_dir  # (P267)
     hub.claude, hub.started_path = getattr(hub.fetch, "claude", None), started_file(state_dir, project)
+    hub.shipped = os.path.abspath(os.path.join(HERE, "..", "page-dist"))
     srv, lock, deadline = None, None, time.time() + 90
     while srv is None:
         lock = lock or start_lock(path[:-len(".json")] + ".lock")
@@ -10505,7 +10623,7 @@ def serve_run(project, claude, state_dir):
             time.sleep(5)  # an older hub leaves within 60 s
             continue
         # the one instance is already running or starting; an automatic start never moves to another port
-        if hl or not lock or how == "auto":
+        if hl or not lock or how in ("auto", "update"):
             if lock:
                 lock.close()
             return "port busy" if lock else "lost the lock"
@@ -10540,7 +10658,7 @@ def serve_run(project, claude, state_dir):
     hub.chat.pw_watch()  # (row 650) a change made while no hub ran takes hold before the first request
     # a scratch state folder never opens a window by itself, nor takes the web port (row 730)
     default = norm(os.path.abspath(state_dir)) == norm(DEFAULT_STATE_DIR)
-    if how != "open" and default:
+    if how not in ("open", "update") and default:  # after an update the owner's page is already open
         threading.Thread(target=start_window, args=(hub, st["port"]), daemon=True).start()
     home = os.path.join(os.path.expanduser("~"), ".claude")
     stop, out = threading.Event(), {"why": "stopped"}
@@ -10574,6 +10692,7 @@ def serve_run(project, claude, state_dir):
         srv.server_close()
         hub.chat.wipe()
         lock.close()
+    hub.hand_over()  # last: a successor started while the lock was held would give up
     return out["why"]
 
 
@@ -11042,6 +11161,18 @@ def stop_hung(st, state_dir, project):
     return gone, r
 
 
+def spawn_serve(script, project, state_dir, how):
+    """Starts `serve` of `script` on its own, detached, with the plain hub environment."""
+    cmd = [sys.executable, script, "serve", "--project", project, "--state-dir", state_dir]
+    exe = os.environ.get("CLAUDE_CODE_EXECPATH")
+    if exe:
+        cmd += ["--claude", exe]
+    kw = {"creationflags": 0x08000000 | 0x00000200} if WIN else {"start_new_session": True}
+    os.makedirs(state_dir, exist_ok=True)
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     cwd=state_dir, close_fds=True, env=hub_env(how), **kw)
+
+
 def ensure(project, state_dir, opening=False):
     if not has_team(project):
         return
@@ -11082,15 +11213,8 @@ def ensure(project, state_dir, opening=False):
                 return
         else:
             kind = None  # today's behaviour: a new serve waits for the old hub to leave
-    cmd = [sys.executable, os.path.abspath(__file__), "serve", "--project", project, "--state-dir", state_dir]
-    exe = os.environ.get("CLAUDE_CODE_EXECPATH")
-    if exe:
-        cmd += ["--claude", exe]
-    kw = {"creationflags": 0x08000000 | 0x00000200} if WIN else {"start_new_session": True}
     try:
-        os.makedirs(state_dir, exist_ok=True)
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         cwd=state_dir, close_fds=True, env=hub_env("open" if opening else "auto"), **kw)
+        spawn_serve(os.path.abspath(__file__), project, state_dir, "open" if opening else "auto")
     except OSError as e:
         ensure_log(state_dir, "failed", "%s: %s" % (why, type(e).__name__), once=True)  # P235: the same failure logs once
         raise
@@ -13026,7 +13150,7 @@ def action_selftest():
         setattr(cs, "check_" + "password", lambda text: ("ok", "g") if text == PIN_TEXT else ("wrong", None))  # built at run time, as above
         for pid, via, d in (("pd", "device", "a" * 16), ("pl", "link", None)):
             cs.pairs[pid] = {"revoked": False, "closed": False, "via": via, "device": d}
-        hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd})()
+        hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd, "updating": None})()
         ACTIONS.clear()
         ACTIONS["demo"] = {"facts": lambda p: {"n": state["n"]}, "run": lambda p, f, d: (runs.append(f), (True, "removed %d" % f["n"]))[1]}
         said = lambda: [m["text"] for m in cs.convs.get("devops", []) if m["from"] == "them"]
@@ -13077,6 +13201,9 @@ def action_selftest():
             push_run_save(db, run)
             assert press() == (409, {"error": "busy"}) and len(runs) == 5, "FAIL an action ran during a push"
             push_run_save(db, dict(run, state="done", told=True))
+            hub.updating = "running"
+            assert press()[0] == 409 and len(runs) == 5, "FAIL an action ran during an update"
+            hub.updating = None
             push_doc_put(db, "action", {"v": 1, "id": "cd34", "at": before, "name": "demo", "state": "running"})
             assert push_busy(hub, t) and press()[0] == 409 and len(runs) == 5, "FAIL a second run started"
             action_recover(hub)
@@ -13091,6 +13218,9 @@ def action_selftest():
                 gate.set()
                 ACTION_WORKER[0].join(10)
                 ACTION_WORKER[0] = None
+            hub.updating = "running"
+            assert push_busy(hub, t), "FAIL a push may start during an update"
+            hub.updating = None
             # the page's poll never waits for the facts: they are worked out on one thread of their own
             ACTION_FACTS.clear()
             held = threading.Event()
@@ -17056,6 +17186,7 @@ def run_selftest():
             secret_selftest(proj, tmp)
             row624_selftest(hub, port, req, proj, tmp)
             row625_selftest(hub, port, req, proj, tmp)
+            update_selftest(hub, port, req, proj, tmp)
             row840_selftest(tmp)
             row631_selftest(hub, port, req, proj, tmp)
             violation_selftest(hub, port, req, proj, tmp)
@@ -17152,7 +17283,233 @@ def ui_selftest(hub, port, req, proj, state_dir, tmp):
     assert builtin()
     for d in (os.path.join(ui, "assets"), os.path.join(state_dir, "linked-ui")):
         (os.rmdir if WIN else os.unlink)(d)  # remove the link itself before the temp folder is deleted
+    # the page that ships with the plugin: served when there is no local build, always whole from one folder
+    ship, hub.ui = os.path.join(tmp, "page-dist"), os.path.join(state_dir, "no-local-ui")
+    put(os.path.join(ship, "hub.html"), b'<html lang="en">shipped')
+    put(os.path.join(ship, "assets", "s.js"), b"shipped")
+    hub.shipped = ship
+    real_project = hub.project
+    hub.project = os.path.join(proj, 'a&b"c\'d')  # not made: the path alone goes into the page
+    try:
+        c, d, h = req("GET", "/")
+        assert c == 200 and d.startswith(b"<html data-project=") and d.endswith(b'lang="en">shipped') and h["content-security-policy"] == CSP_UI, d
+        value = d.split(b'data-project="', 1)[1].split(b'" lang=', 1)[0].decode()
+        assert html.unescape(value) == canon(hub.project) and '"' not in value and "'" not in value, value
+    finally:
+        hub.project = real_project
+    assert req("GET", "/assets/s.js")[1] == b"shipped"
+    hub.ui = os.path.join(state_dir, "local-ui")
+    put(os.path.join(hub.ui, "hub.html"), b"<html>local</html>")
+    assert req("GET", "/")[1] == b"<html>local</html>" and req("GET", "/assets/s.js")[0] == 404, "page and assets came from two folders"
     hub.ui = None
+    inside_project = os.path.join(proj, ".handoff", "page-dist")
+    put(os.path.join(inside_project, "hub.html"), b"<html>planted")
+    hub.shipped = inside_project
+    assert builtin(), "a shipped page inside the project was served"
+    hub.shipped = os.path.join(state_dir, "linked-shipped")
+    linked(ship, hub.shipped)
+    assert builtin(), "a linked shipped page was served"
+    (os.rmdir if WIN else os.unlink)(hub.shipped)
+    hub.shipped = None
+
+
+def update_selftest(hub, port, req, proj, tmp):
+    """Update Claudia: a confirmed window runs the two documented commands, then the screen is switched to the page that ships with the
+    plugin. A recorder stands for the CLI and for the successor hub; neither is ever started."""
+    def put(path, data=b"x"):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    base = os.path.join(os.path.realpath(tmp), "update")
+    old, new, ui, logs = (os.path.join(base, n) for n in ("old", "new", "ui", "state"))
+    shipped = lambda root: os.path.join(root, "skills", "team-hub", "page-dist")
+
+    def listed(root):
+        """The list build.mjs --ship writes: the assets, then hub.html."""
+        rows = ["assets/" + n for n in sorted(os.listdir(os.path.join(shipped(root), "assets")))] + ["hub.html"]
+        put(os.path.join(shipped(root), "sha256.txt"), "".join("%s  %s\n" % (
+            hashlib.sha256(pathlib.Path(shipped(root), n).read_bytes()).hexdigest(), n) for n in rows).encode("ascii"))
+
+    for root, mark in ((old, b"old"), (new, b"new")):
+        put(os.path.join(shipped(root), "hub.html"), b'<html lang="en"><script src="/assets/%s.js"></script></html>\n' % mark)
+        put(os.path.join(shipped(root), "assets", mark.decode() + ".js"), mark)
+        put(os.path.join(root, "skills", "team-hub", "scripts", "hub.py"))
+        listed(root)
+    os.makedirs(logs)
+    exe = os.path.join(base, "claude.exe")
+    put(exe)
+    calls, codes, started, now = [], [], [], [("1.0.0", old)]
+
+    def runner(argv, cwd, env):
+        calls.append((argv, cwd, env))
+        code = codes.pop(0) if codes else 0
+        if isinstance(code, BaseException):
+            raise code
+        if callable(code):
+            return code()
+        return code
+
+    names = ("installed", "VERSION")
+    keep = {n: globals()[n] for n in names}
+    held = hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped, hub.run_update, hub.next_hub
+    globals().update(installed=lambda home, project: now[0], VERSION="1.0.0")
+    hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped = ChatStore(), exe, logs, ui, shipped(old)
+    hub.run_update, hub.next_hub = runner, lambda *a: started.append(a)
+    hd = {"Test-Signer": hub.key, "Test-Confirmed": "1", "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin",
+          "Origin": "http://127.0.0.1:%d" % port}
+    press = lambda body=b"{}", headers=hd: req("POST", "/api/update", headers, body)
+    local = os.path.join(ui, "hub.html")
+
+    def state():
+        got = json.loads(req("GET", "/api/chat", hd)[1]).get("update")
+        return got and got["state"]
+
+    def done(want):
+        for _ in range(200):
+            if state() != "running":
+                break
+            time.sleep(0.02)
+        assert state() == want, "the update ended as %r, not %r" % (state(), want)
+
+    def run(want, *results, installed=("1.0.0", old), page=True):
+        hub.updating, hub.leaving = None, False
+        del calls[:], started[:]
+        codes[:] = results
+        if page:
+            put(local, b'<html lang="en">local')
+
+        def move():
+            now[0] = installed
+            return 0
+        now[0] = ("1.0.0", old)
+        if not results:
+            codes[:] = [0, move]
+        got = press()
+        assert got[0] == 200 and json.loads(got[1]) == {"state": "running"}, got[:2]
+        done(want)
+
+    try:
+        # nothing runs for anyone else, for any other body, or without a program that may be started
+        assert press(headers={k: v for k, v in hd.items() if k != "Test-Confirmed"})[0] == 403, "a press with no pairing"
+        hub.chat._confirmed = lambda me: False
+        got = press()
+        assert got[0] == 403 and b"confirm" in got[1], ("a press by an unconfirmed window", got[:2])
+        del hub.chat._confirmed
+        assert press(b'{"x":1}')[0] == 400 and press(headers=dict(hd, Origin="http://evil.test"))[0] == 403
+        hub.claude = None
+        assert press()[0] == 409 and json.loads(press()[1])["error"] == "unavailable"
+        inside_project = os.path.join(proj, "update-claude.exe")
+        put(inside_project)
+        hub.claude = inside_project
+        assert press()[0] == 409
+        os.remove(inside_project)
+        hub.claude, now[0] = exe, ("", "")
+        assert press()[0] == 409 and not calls, "a command ran for a refused press"
+        now[0] = ("1.0.0", old)
+        assert state() is None and json.loads(req("GET", "/api/chat", hd)[1])["update"]["version"] == "1.0.0"
+        hub.chat._confirmed = lambda me: False
+        assert "update" not in json.loads(req("GET", "/api/chat", dict(hd))[1]), "an unconfirmed window was told of the update"
+        del hub.chat._confirmed
+        # a new version: the two commands, the new page on screen, one successor
+        run("updated", installed=("1.0.1", new))
+        assert [c[0] for c in calls] == [[exe, "plugin", "marketplace", "update", PLUGIN], [exe, "plugin", "update", PLUGIN + "@" + PLUGIN]], calls
+        assert calls[0][1] == hub.project and calls[0][2]["GIT_TERMINAL_PROMPT"] == "0" and "CLAUDECODE" not in calls[0][2]
+        assert not os.path.exists(local) and press()[0] == 409 and json.loads(press()[1])["error"] == "busy"
+        hub.hand_over()
+        assert started == [(os.path.join(new, "skills", "team-hub", "scripts", "hub.py"), hub.project, logs, "update")], started
+        # already latest: the local page gives way to the shipped one, then nothing is left to do; no restart either time
+        run("page")
+        assert b"/assets/old.js" in req("GET", "/")[1] and req("GET", "/assets/old.js")[1] == b"old" and not os.path.exists(local)
+        run("latest", page=False)
+        hub.hand_over()
+        assert not started, "a hub was started with no new version"
+        # a refresh that fails stops there, and the page stays
+        run("failed", 1)
+        assert len(calls) == 1 and os.path.exists(local), "the install ran after a failed refresh, or the page was lost"
+        hub.hand_over()
+        assert not started
+        for results in ((0, 1), (0, None), (RuntimeError("secret-marker " + base),)):
+            run("failed", *results)
+            assert os.path.exists(local), results
+        # a new version whose page is missing or incomplete: the old page stays, and Claudia still moves to the new version
+        os.remove(os.path.join(shipped(new), "assets", "new.js"))
+        run("failed", installed=("1.0.1", new))
+        hub.hand_over()
+        assert os.path.exists(local) and len(started) == 1, "a half page replaced the old one, or no successor"
+        # (card 723) an empty page, one cut off anywhere, or one with a style sheet or a preload alone runs no whole page: the old one stays
+        put(os.path.join(shipped(new), "assets", "new.js"), b"new")
+        put(os.path.join(shipped(new), "assets", "new.css"), b"new")
+        for body in (b"", b'<html lang="en"><head>', b'<html><link rel="stylesheet" href="/assets/new.css">',
+                     b'<html><script type="module" src="/assets/new.js', b'<html><head><script src="/assets/new.js"></script></head>',
+                     b'<html><link rel="modulepreload" href="/assets/new.js"></html>'):
+            put(os.path.join(shipped(new), "hub.html"), body)
+            listed(new)
+            run("failed", installed=("1.0.1", new))
+            assert os.path.exists(local), "a page that names no script replaced the working one: %r" % body
+        # (card 723) a whole page whose files are not the built ones, or that has no whole list of them, stays off the screen too
+        page, js, sums, lazy = (os.path.join(shipped(new), *n) for n in (("hub.html",), ("assets", "new.js"), ("sha256.txt",), ("assets", "lazy.js")))
+        put(page, b'<html lang="en"><script src="/assets/new.js"></script></html>\n')
+        put(lazy, b"lazy")
+        listed(new)
+        with open(sums, "rb") as f:
+            rows = f.read()
+        for what, path, data in (("half a script", js, b"ne"), ("an empty script", js, b""), ("half a file only a script names", lazy, b"la"),
+                                 ("no list", sums, None), ("an empty list", sums, b""), ("half a list", sums, rows[:len(rows) // 2])):
+            with open(path, "rb") as f:
+                whole = f.read()
+            os.remove(path) if data is None else put(path, data)
+            run("failed", installed=("1.0.1", new))
+            assert os.path.exists(local), "a page with %s replaced the working one" % what
+            put(path, whole)
+        run("updated", installed=("1.0.1", new))  # the same page, whole
+        assert not os.path.exists(local)
+        with open(os.path.join(logs) + "-ensure.log", encoding="utf-8") as f:
+            log = f.read()
+        assert "failed: page" in log and "failed: refresh exit 1" in log and "updated 1.0.0 to 1.0.1" in log, log
+        assert "secret-marker" not in log and "update" + os.sep not in log, log
+        # one run at a time; the minute work does not leave in the middle of it
+        gate = threading.Event()
+
+        def wait():
+            gate.wait(10)
+            return 0
+        hub.updating, codes[:] = None, [wait, 0]
+        del calls[:]
+        assert press()[0] == 200 and press()[0] == 409 and state() == "running"
+        out, stop = {}, threading.Event()
+        every = HOUSEKEEP_EVERY, HOUSEKEEP_POLL
+        globals().update(HOUSEKEEP_EVERY=0.05, HOUSEKEEP_POLL=0.01)
+        quiet = type("H", (), {"chat": type("C", (), {"sweep": lambda self: None, "db": None, "group_tick": lambda self, due: None})(),
+                               "fetch": lambda self: None, "updating": "running"})()
+        keeper = threading.Thread(target=housekeeping, args=(quiet, hub.project, base, logs, stop, out), daemon=True)
+        now[0] = ("1.0.1", new)
+        try:
+            keeper.start()
+            time.sleep(0.4)
+            assert not stop.is_set(), "the hub left during an update: %s" % out
+            quiet.updating = "updated"
+            keeper.join(5)
+            assert out.get("why") == "version changed", out
+        finally:
+            stop.set()
+            gate.set()
+            keeper.join(5)
+            globals().update(HOUSEKEEP_EVERY=every[0], HOUSEKEEP_POLL=every[1])
+        # the real runner: the exit code, and a command over its time is stopped
+        env = start_env()
+        assert run_update([sys.executable, "-I", "-c", "raise SystemExit(3)"], base, env) == 3
+        limit, t0 = UPDATE_TIMEOUT, time.monotonic()
+        globals()["UPDATE_TIMEOUT"] = 1
+        try:
+            assert run_update([sys.executable, "-I", "-c", "import time; time.sleep(60)"], base, env) is None and time.monotonic() - t0 < 30
+        finally:
+            globals()["UPDATE_TIMEOUT"] = limit
+        assert run_update([os.path.join(base, "no-such.exe")], base, env) is None
+    finally:
+        globals().update(keep)
+        hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped, hub.run_update, hub.next_hub = held
+        hub.updating, hub.leaving = None, False
 
 
 def kanban_selftest(hub, port, req, proj, tmp):
