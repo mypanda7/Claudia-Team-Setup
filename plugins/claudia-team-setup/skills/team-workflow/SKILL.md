@@ -36,7 +36,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 3. **Questions.** Run the answered-check (below), then put each open question to the owner ONE AT A
    TIME, in this session (the question dialog where the session has one, else typed with numbered
    options, or `1 = yes, 0 = no` for a proposal), the recommended option first, and wait for each
-   answer (or a small choice's go-ahead, below, P190) before the next. Every question, in any session, shows numbered options, so the owner can reply with a
+   answer (or a small choice's go-ahead, below, P190) before the next; through `hub.py ask` the next may be sent at once and waits in the hub,
+   but one that depends on the open one is asked after its answer is read (card 772). Every question, in any session, shows numbered options, so the owner can reply with a
    number; 1 is yes by default (owner, 2026-12-09). The reply lists them (where the closing message is passed to
    another session, in the text before the `wrap_up` call, never in the closing message or recap), and dialog and button labels carry the same
    numbers. Setup questions (owner): the claudia-team-setup configuration is the default, the first option,
@@ -105,14 +106,17 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Move on while waiting: a session never sits waiting for the owner's answer: the task that needs it is parked (held) and the session
    moves on to the next one and goes back to the held one afterwards (owner, 2026-12-09, P123; 2026-12-11, P146; 2026-12-16,
    P219). A session has one open question at a time (P146, P213, P219), asked as the Team Hub rules say; the next goes
-   out as soon as the owner answers it, and later ones stay held, each noted once in the checkpoint with what it waits
+   out as soon as the owner answers it: later ones are sent too and wait in the hub (card 772), each noted once in the checkpoint with what it waits
    for (P219). No question uses the question dialog while another task can go on, whatever another line says; a
    background `sleep 900` times the 15 minutes of a small choice (P146, P190). Only the stopped task waits: nothing is
    guessed (a small choice's go-ahead aside, next, P190), and what needs the owner's 1 still waits for it (P123).
    Owner (2026-12-23, typed in the team chat page): "never ask a new question until the open question is answered in the
    session". One owner prompt is open at a time for every role: never run `hub.py withdraw` to swap an open prompt for
    another; a prompt with a mistake or a missing picture waits for its answer and is corrected in the next one; a reply
-   that is not a pick gets a plain answer or a preview. Check: `hub.py open-questions` shows open=no before any ask.
+   that is not a pick gets a plain answer or a preview. Plain rule text, not the owner's words (card 772): a second question
+   may be sent with `hub.py ask`, one question per ask; the hub keeps it and the owner is asked it only when the open one closes.
+   A question that depends on the answer to the open one is asked after that answer is read: a waiting one opens at once, so the
+   owner could answer it before the session withdraws it. `hub.py withdraw --id` on a waiting question is no swap.
    Owner (2026-12-23, typed in the Project Manager session): "I want you to make sure that all my messages are confirmed
    by each session, add this to the all the skills of the sessions." Every session confirms every owner message, typed
    or relayed by Claudia or the Project Manager: the first line of its reply says "Got it:" and what it will do, and a
@@ -161,16 +165,16 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Held tasks (owner, 2026-12-22, PS29; words as relayed by the Project Manager: "If there are tasks that are on hold and
    a user can free them up from being held up, make sure that there is a message in claudia."): a held task that only the
    owner can free (an answer, a typed approval, a push word, a permission) has a NEEDS YOU post open in the owner's chat.
-   The session that holds it posts it, one open post per session at a time; the others wait as a card note and the line
-   `Needs you: queued, not posted` on the row (tagged `Hold: session <name> (question queued)` until its post is up, so it stays off the owner's "Needs you" list: card 843), and are posted in turn as each is answered. The line `Needs you: N-<id>`
-   (with the id and the posting time) is written only after the post is up. A held row with no such post is posted the
+   The session that holds it posts it, one open post per session at a time; the others are sent too and wait in the hub (card 772), each with a card note and the line
+   `Needs you: queued, not posted` on the row (tagged `Hold: session <name> (question queued)` until its post opens, so it stays off the owner's "Needs you" list: card 843). The line `Needs you: N-<id>`
+   (with the id and the posting time) is written only after the post is open. A held row with no such post is posted the
    turn it is found. The post only asks the owner and approves nothing. A held row also carries the one fixed tag `Hold: owner | session <name> | outside <what>` in its Stage cell only (PS34; `super-project-manager` skill, "Hold tag").
    No waiting for nothing. The owner (2026-12-18, P271): "There should be no stuck ups, whenever a session or agent
    is waiting for something make sure hat they are really waiting for something and not being stuck waiting for
    nothing." Plain rule text, not their words: each wait names what it waits on, and at every idle check that thing is
    checked to be real: a Claudia answer, by the question's id (printed by `hub.py ask`) still being named by
    `hub.py queue` (one JSON line of ids and row names read from the hub's database, never a text: the id under
-   `questions`, or under `answers` while its answer is held and not yet taken; `team-hub` skill); gone with no answer received: ask it again, same words, same card ("Team Hub answers", "Held questions", PS60);
+   `questions`, under `next` while it waits behind an open one (card 772), or under `answers` while its answer is held and not yet taken; `team-hub` skill); gone with no answer received: ask it again, same words, same card ("Team Hub answers", "Held questions", PS60);
    another session,
    by `list_sessions` or `get_session` showing it working or holding that piece; a sub-agent or background command,
    still running. Not real: ask again, send again, chase it, or take the next row (P271).
@@ -1139,7 +1143,7 @@ that already has the context, not to a new one. Add one line per session to `ses
 turn folder: role, piece, session id, outcome.
 
 **Each session asks its own questions.** A role session asks the owner its own questions in its
-own session, as in step 3: one at a time, waiting for each answer (or a small choice's go-ahead, P190), never a batch and never through
+own session, as in step 3: one at a time, waiting for each answer (or a small choice's go-ahead, P190) unless the next one waits in the hub (card 772), never a batch in one question and never through
 another session; it puts each answer verbatim in its reply, and the main session records it. The
 1/0 proposals and every approval for the main session's steps are put to the owner here, as before. If the owner steers a role session directly, read
 its output file again before the next step.
@@ -1164,7 +1168,7 @@ These apply once Team Hub's session hooks are installed (P205).
 - Questions: while Team Hub is running with its chat page, every session puts each question to the owner with `hub.py ask`
   (see the `team-hub` skill: the text goes in a quoted heredoc, one question open at a time), not in its own window, the question dialog or
   the `wrap_up` box (owner, 2026-12-14 and again 2026-12-15, P214). Exit 1 (the hub is not running, has no chat page or did not take the text)
-  sends the question to its own session as before, except "too many questions" (below, P271); exit 3 means another of yours is still open, so hold this one until that one is answered (`hub.py withdraw` closes the session's own open question, such as a stale card) (P258); exit 4
+  sends the question to its own session as before, except "too many questions" (below, P271); with another of yours still open the hub keeps this one behind it (exit 0, "kept"): the owner can read it but not answer it, and it opens by itself when the one before it closes (card 772). `hub.py withdraw` closes the session's own open question, such as a stale card (P258), and `hub.py withdraw --id <question id>` takes back one by its id, open or waiting, so a session does that at once when an answer changes or settles a later question (card 772). Exit 3 means the hub cannot keep it: hold it and ask again at the next idle check (card 772); exit 4
   means a secret shape was found in the text: take it out of the text and ask again (P214). While the hub is up and
   proven, the answered gate denies a team session's box or dialog question unless it starts `Claudia cannot:`; a
   session marks one so only when a Claudia answer would not count (P205), when a click on a box button is what lets it
@@ -1181,12 +1185,10 @@ These apply once Team Hub's session hooks are installed (P205).
   claudia. One question at a time per session and multiple sessions can send at the same time. Whenever a session
   has an open question that session should check the chatbox if there is an open question in the chatbox, and send
   the oldest question to the chatbox." And (2026-12-18, P271): "moving forward all questions go to claudia". Plain
-  rule text, not their words: a session keeps each held question word for
-  word in its checkpoint, oldest first, and a question waiting in its own window or box while the hub is up is held
-  too and moves to Claudia, except one the owner asked in his own words to be asked there (PS12); a new question joins the end while an older one is held, and a sent one leaves the list
-  (P271), but is kept with its words, id and card until its answer is received ("Held questions" below, PS60). At each idle check, and when an answer arrives, it runs `hub.py ask` with the oldest
-  held question's text: exit 0, that question is in Claudia (sent now, or already there) or answered; exit 3, another
-  of its own is still open, so keep holding; exit 1 "too many questions", try again at the next check, never the
+  rule text, not their words: a session sends each question to the
+  hub as it arises, oldest first (one that depends on the open one only after that answer is read, step 3), and the hub keeps the ones behind the open one and opens them in that order (card 772). A question waiting in its own window or box while the hub is up is held
+  too and moves to Claudia, except one the owner asked in his own words to be asked there (PS12). The session notes each question's words, id and card until its answer is received ("Held questions" below, PS60). Only one the hub did
+  not take is held in the checkpoint: exit 3, or exit 1 "too many questions", is tried again at the next idle check, never in the
   window (P271). The questions that stay in their own session are the ones named above (P205, P214).
   The owner said: "All questions should now go through claudia, unless I specifically ask claude to ask me in claude." (owner, 2026-12-22, PS12)
   Plain rule text, not his words: a question is put in the session's own window (box or dialog) only when the owner
@@ -1196,8 +1198,8 @@ These apply once Team Hub's session hooks are installed (P205).
 - Held questions. A session that holds a question for the owner checks that it is posted in its own Claudia chat and
   posts it again if it is not, and picks up an answer if one is there (owner, 2026-12-24, PS60). The rest of this item
   is plain rule text, not their words (PS60). It checks at every idle check and on its first turn after a start, a clear
-  or a wake: the question's id in `hub.py queue` under `questions` or `answers`; in neither, and no answer received: ask
-  it again, same words, same card. One open question per session still holds: later held questions wait their turn. A
+  or a wake: the question's id in `hub.py queue` under `questions`, `next` (waiting behind the open one, card 772) or `answers`; in none, and no answer received: ask
+  it again, same words, same card. One open question per session still holds: the later ones wait their turn in the hub (card 772). A
   session with several checks that each one it has sent is in Claudia or answered. A question that counts only in the
   session (`Claudia cannot:`) is not posted. Team Hub not running: the exit 1 rule above. The same check runs
   `hub.py delivery-check` and reads the lines of its own row only: `HELD` = a message is waiting for it, so it ends its
