@@ -2475,6 +2475,18 @@ OWN_SELFTEST = re.compile(r"(?i)(?:\bits|\bown|(?:\bscript|\.py`?)['’]s) self-
 SKIP_WORD = re.compile(r"(?i)(?<![\w-])(?:skip(?:s|ped|ping)?|not|no|without|left|later|alone|only|owed|instead|pending|"
                        r"deferred|waived|to come)(?![\w-])|n['’]t\b")
 NAMED_FIRST = ' (what ran is named before "->", with no skip word such as "not", "only" or "later" there)'
+# card 842: words leaked again, so a full run also quotes the runner's own whole-run result after what ran. One script's
+# "selftest ok" stands only for the fixed wording of changed files.
+ALL_PASSED = re.compile(r"(?i)(?:FULL [0-9a-f]{7,40}: )?all passed(?: of [1-9]\d*| [0-9a-f]{7,40}(?:\.\.\.)?)?")
+SELFTEST_OK = re.compile(r"(?i)(?:[\w-]+(?:\.py)? )?selftest ok")
+CHANGED_SELFTESTS = "every selftest that reads a changed file"
+NEVER_RAN = re.compile(r"(?i)\bcrash(?:e[sd]|ing)?\b|\bnever (?:been )?r[au]n\b|n['\u2019]t (?:been )?r[au]n\b")
+# not the run's own words: backticks, quotes, a log's path
+QUOTED = re.compile(r"`[^`]*`|\"[^\"]*\"|\b[A-Za-z]:[\\/][^\s,;)]*|[^\s,;()]+\.(?:log|txt|md)\b")
+# true after a pass, though it holds a skip word
+PASS_REMARK = re.compile(r"(?i)\brun alone\b|\bcase skipped by the OS\b|\bnot a failure\b")
+QUOTE_RESULT = (NAMED_FIRST[:-1] + '; the quote is the runner\'s own whole-run result, with no skip or crash word after the '
+                '"exit 0" outside quotes)')
 
 
 def run_heads(value: str):
@@ -2500,14 +2512,23 @@ def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
     if not any(x.startswith("plugins/") for x in names):
         return []
     return [f"no full-check line in {n} for {built[-1][:9]}: run every selftest that reads a changed file before QA, then "
-            f"write VERIFY: every selftest that reads a changed file, on <that commit or a later one> -> exit 0" + NAMED_FIRST]
+            f"write VERIFY: {CHANGED_SELFTESTS}, on <that commit or a later one> -> exit 0, "
+            '"ALL PASSED of <n>" or "<name> selftest ok"' + QUOTE_RESULT]
 
 
 def full_run_on(text: str, repo: Path, sha: str) -> bool:
     """A VERIFY line shows a full check or full selftest run, exit 0, on `sha` or a later commit that holds it (PS94).
-    One sentence says all three: "No full selftest" beside another check's exit 0 is no run."""
+    One sentence says all three: "No full selftest" beside another check's exit 0 is no run. The run quotes its own
+    whole-run result, and nothing outside quotes says it crashed, never ran or was skipped (card 842)."""
     for _, v in verify_values(text):
         for part, run, head in run_heads(v):
+            quotes = re.findall(r'"([^"]*)"', run[len(head):])
+            proven = any(ALL_PASSED.fullmatch(q) or CHANGED_SELFTESTS in head and SELFTEST_OK.fullmatch(q) for q in quotes)
+            plain = QUOTED.sub(" ", run)
+            passed = VERIFY_PASS.search(plain)  # none when the "exit 0" is itself quoted: then all of it is read
+            tail = PASS_REMARK.sub(" ", plain[passed.end():] if passed else plain)
+            if not proven or NEVER_RAN.search(plain) or SKIP_WORD.search(tail):
+                continue
             if not VERIFY_BAD.search(v) and FULL_RUN.search(head) and VERIFY_PASS.search(run) and "OWED" not in part and not OWN_SELFTEST.search(part) and any(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, x],
                                   capture_output=True).returncode == 0 for x in re.findall(r"\b[0-9a-f]{7,40}\b", part)):
                 return True
@@ -2527,7 +2548,7 @@ def qa_start_problems(r: Path, n: str, text: str) -> list:
     out = []
     if not (repo and full_run_on(parts["Result"], repo, built[-1])):
         out.append(f"QA cannot start: no clean full check on the newest commit in {n}: run it, then write "
-                   "VERIFY: full check on <that commit or a later one> -> exit 0" + NAMED_FIRST)
+                   'VERIFY: full check on <that commit or a later one> -> exit 0, "ALL PASSED of <n>"' + QUOTE_RESULT)
     if not parts["Owner words"]:
         out.append(f"QA cannot start: ## Owner words is empty in {n}")
     screens = " ".join(" ".join(SCREENS.findall(parts["Brief"] + "\n" + parts["Result"])).split())
@@ -2550,7 +2571,7 @@ def owed_problems(r: Path, parts: dict, text: str) -> list:
     if full_run_on(text, repo, built[-1]):
         return []
     return [f"QA says PASS but a full selftest run is still owed on {built[-1][:9]}: run it, then add "
-            "VERIFY: full selftest ... on <that commit or a later one> -> exit 0" + NAMED_FIRST]
+            'VERIFY: full selftest ... on <that commit or a later one> -> exit 0, "ALL PASSED of <n>"' + QUOTE_RESULT]
 
 
 # card 842: a builder's open point, under these labels, and the mark that it was put to the owner or settled
@@ -2757,7 +2778,7 @@ def handoff_selftest() -> None:
             assert code == 0, (result, code, said)
         # card 855: a QA PASS is refused while the record still owes a full selftest run on its last commit
         passed, owed = f"QA: PASS {sha}\n", "NOT DONE: the full hub selftest on the newest commit: the caller's run covers it.\n"
-        ran = "VERIFY: full hub selftest on {} -> exit 0\n".format
+        ran = 'VERIFY: full hub selftest on {} -> exit 0, "ALL PASSED of 15"\n'.format
         base = ready + "CLEAN-UP: none\n"
         for result, qa, due in (
                 (base + owed, "", False),
@@ -2771,9 +2792,9 @@ def handoff_selftest() -> None:
                 (base + "NOT RUN:\n- full team.py, gateway.py and hub selftests\n", passed, True),
                 (base + "FULL SELFTEST: OWED on the joined tip\n", passed, True),
                 (base + owed + f"VERIFY: push_selftest alone on {sha} -> exit 0\n", passed, True),
-                (base + owed + f"VERIFY: full check of the changed script (its selftest) on {sha} -> exit 0\n", passed, True),
-                (base + owed + f"VERIFY: not the full selftest, x only, on {sha} -> exit 0\n", passed, True),
-                (base + owed + f"VERIFY: full selftest skipped, x alone -> exit 0 on {sha}\n", passed, True),
+                (base + owed + f'VERIFY: full check of the changed script (its selftest) on {sha} -> exit 0, "ALL PASSED of 15"\n', passed, True),
+                (base + owed + f'VERIFY: not the full selftest, x only, on {sha} -> exit 0, "ALL PASSED of 15"\n', passed, True),
+                (base + owed + f'VERIFY: full selftest skipped, x alone -> exit 0 on {sha}, "ALL PASSED of 15"\n', passed, True),
                 (two + verify + after + red + "CLEAN-UP: none\n" + owed + ran(sha), passed, True)):  # run on an older commit
             code, said = handoff_of(result, qa)
             assert (code, "full selftest run is still owed" in said) == ((5, True) if due else (0, False)), (result, qa, code, said)
@@ -2864,27 +2885,56 @@ def handoff_selftest() -> None:
         only = (f"COMMIT: {tool} a tool\nVERIFY: x selftest alone -> exit 0 on {tool}\n"
                 f'RED WITHOUT FIX: {tool}: "AssertionError"\nCLEAN-UP: none\n')
         for extra, named in (("", True), ("NOT PROVEN HERE: no full selftest was run (brief).\n", True),
-                             (f"VERIFY: x alone -> exit 0 on {holds}. No full selftest (one joined run covers it).\n", True),
-                             (f"VERIFY: x selftest only, not the full check, on {holds} -> exit 0\n", True),
-                             (f"VERIFY: x selftest alone, not a full check, on {holds} -> exit 0\n", True),
-                             (f"VERIFY: not the full selftest, x only, on {holds} -> exit 0\n", True),
+                             (f'VERIFY: x alone -> exit 0 on {holds}, "ALL PASSED of 15". No full selftest (one joined run covers it).\n', True),
+                             (f'VERIFY: x selftest only, not the full check, on {holds} -> exit 0, "ALL PASSED of 15"\n', True),
+                             (f'VERIFY: x selftest alone, not a full check, on {holds} -> exit 0, "ALL PASSED of 15"\n', True),
+                             (f'VERIFY: not the full selftest, x only, on {holds} -> exit 0, "ALL PASSED of 15"\n', True),
                              # card 842: what ran is named before "->", with no skip word there
-                             (f"VERIFY: full selftest skipped, x alone -> exit 0 on {holds}\n", True),
-                             (f"VERIFY: x alone -> exit 0 on {holds}, the full selftest comes later\n", True),
-                             (f"VERIFY: x selftest, not the full selftest -> exit 0 on {holds}\n", True),
-                             (f"VERIFY: full check left to the caller: x alone -> exit 0 on {holds}\n", True),
-                             (f"VERIFY: full check on {holds} -> skipped, lint -> exit 0\n", True),
-                             (f"VERIFY: on {holds}:\n- full check -> skipped\n- lint -> exit 0\n", True),
-                             (f"VERIFY: on {holds}:\n- lint -> exit 0\n- full check -> exit 0\n", False),
-                             (f"VERIFY: full check on {holds} -> exit 0 (one case skipped by the OS, not a failure)\n", False),
-                             (f"VERIFY: full check of {holds} exit 0, all passed\n", False),
-                             (f"VERIFY: every selftest that reads a changed file, on {holds} -> exit 0\n", False),
-                             (f"VERIFY: every selftest that reads a changed file, on {holds} -> exit 0\n"
-                              "  missing parts named, exit 1 -> qa_sheet selftest\n", False)):
+                             (f'VERIFY: full selftest skipped, x alone -> exit 0 on {holds}, "ALL PASSED of 15"\n', True),
+                             (f'VERIFY: x alone -> exit 0 on {holds}, the full selftest comes later, "ALL PASSED of 15"\n', True),
+                             (f'VERIFY: x selftest, not the full selftest -> exit 0 on {holds}, "ALL PASSED of 15"\n', True),
+                             (f'VERIFY: full check left to the caller: x alone -> exit 0 on {holds}, "ALL PASSED of 15"\n', True),
+                             (f'VERIFY: full check on {holds} -> skipped, lint -> exit 0, "ALL PASSED of 15"\n', True),
+                             (f'VERIFY: on {holds}:\n- full check -> skipped\n- lint -> exit 0, "ALL PASSED of 15"\n', True),
+                             (f'VERIFY: on {holds}:\n- lint -> exit 0\n- full check -> exit 0, "ALL PASSED of 15"\n', False),
+                             (f'VERIFY: full check on {holds} -> exit 0, "ALL PASSED of 15" (one case skipped by the OS, not a failure)\n', False),
+                             (f'VERIFY: full check of {holds} exit 0, "all passed"\n', False),
+                             (f'VERIFY: every selftest that reads a changed file, on {holds} -> exit 0, "records selftest ok"\n', False),
+                             (f'VERIFY: every selftest that reads a changed file, on {holds} -> exit 0, "ALL PASSED of 15"\n'
+                              "  missing parts named, exit 1 -> qa_sheet selftest\n", False),
+                             # card 842: the run quotes its own whole-run result, and nothing in it takes that back
+                             *((f"VERIFY: {line.replace('<c>', holds)}\n", False) for line in (
+                                 'full selftest of the tip on <c> -> exit 0 on all 15 steps, "ALL PASSED of 15" (D:/made up/x.log)',
+                                 'full check on <c> -> exit 0 (run alone), "FULL <c>: ALL PASSED of 15" (D:/x/not/skip.log)',
+                                 'full check -> exit 0, "all passed <c>", "3 skipped", "it never ran", `skip crash`',
+                                 'every selftest that reads a changed file (x.py) on <c> -> exit 0, "selftest ok"')),
+                             *((f"VERIFY: {line.replace('<c>', holds)}\n", True) for line in (
+                                 'full selftest postponed -> exit 0 on <c>',
+                                 'full selftest postponed -> exit 0 on <c>, "records selftest ok"',
+                                 'every selftest on <c> -> exit 0, "records selftest ok"',
+                                 'full check on <c> -> exit 0, all passed',
+                                 'full check on <c> -> exit 0, "not all passed"',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 0"',
+                                 'full check on <c> ("ALL PASSED of 15" last week) -> exit 0',
+                                 'full check on <c> -> exit 0, but half of it was skipped',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15", but half of it was skipped',
+                                 'full check on <c> -> exit 0 for lint only, "ALL PASSED of 15"',
+                                 'full check on <c> -> "exit 0", "ALL PASSED of 15", but half of it was skipped',
+                                 'every selftest that reads a changed file, on <c> -> exit 0, "x selftest ok", the rest not started',
+                                 'full check on <c> crashed -> exit 0, "ALL PASSED of 15"',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15", then crashed',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15" (it crashes at the end)',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15", one crash',
+                                 'full check on <c> never ran -> exit 0, "ALL PASSED of 15"',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15", but it never ran',
+                                 "full check on <c> wasn't run -> exit 0, \"ALL PASSED of 15\"",
+                                 "full check on <c> -> exit 0, \"ALL PASSED of 15\", it wasn't run",
+                                 'full check on <c> wasn\u2019t run -> exit 0, "ALL PASSED of 15"',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15", it wasn\u2019t run'))):
             code, said = handoff_of(only + extra)
             assert (code, "no full-check line" in said) == ((5, True) if named else (0, False)), (extra, code, said)
         # card 842: testing starts only with all of it on record; `sha` and `later` change no plugin file, and no ## QA yet
-        full = f"VERIFY: full check on {later} -> exit 0\n"
+        full = f'VERIFY: full check on {later} -> exit 0, "ALL PASSED of 15"\n'
         complete = dict(words="Make it red.", screens="SCREENS:\n- sign-in\n- home\n", check=full, proof=red)
 
         def gate(qa: bool = True, **change) -> tuple:
@@ -2897,7 +2947,7 @@ def handoff_selftest() -> None:
             return p.returncode, p.stdout + p.stderr
 
         for change in ({}, {"screens": "SCREENS: none: a script, no screen\n"},
-                       {"check": f"VERIFY: heavy.py check --commit {later} npm test -> exit 0\n"}):
+                       {"check": f'VERIFY: heavy.py check --commit {later} npm test -> exit 0, "ALL PASSED of 15"\n'}):
             code, said = gate(**change)
             assert code == 0, (change, code, said)
         code, said = gate(qa=False, words="", screens="", check="")
@@ -2905,12 +2955,12 @@ def handoff_selftest() -> None:
         unchecked, unlisted = "no clean full check", "no screen list"
         for change, want in (
                 ({"check": ""}, unchecked),
-                ({"check": "VERIFY: full check OWED, lint exit 0 on " + later + "\n"}, unchecked),
-                ({"check": f"VERIFY: full check on {later} -> crashed\n"}, unchecked),
-                ({"check": f"VERIFY: full check on {later} -> exit 1\n"}, unchecked),
-                ({"check": f"VERIFY: x selftest only, not the full check, on {later} -> exit 0\n"}, unchecked),
-                ({"check": f"VERIFY: x selftest alone, not a full check, on {later} -> exit 0\n"}, unchecked),
-                ({"check": f"VERIFY: not the full selftest, x only, on {later} -> exit 0\n"}, unchecked),
+                ({"check": f'VERIFY: full check OWED, lint exit 0 on {later}, "ALL PASSED of 15"\n'}, unchecked),
+                ({"check": f'VERIFY: full check on {later} -> crashed, "ALL PASSED of 15"\n'}, unchecked),
+                ({"check": f'VERIFY: full check on {later} -> exit 1, "ALL PASSED of 15"\n'}, unchecked),
+                ({"check": f'VERIFY: x selftest only, not the full check, on {later} -> exit 0, "ALL PASSED of 15"\n'}, unchecked),
+                ({"check": f'VERIFY: x selftest alone, not a full check, on {later} -> exit 0, "ALL PASSED of 15"\n'}, unchecked),
+                ({"check": f'VERIFY: not the full selftest, x only, on {later} -> exit 0, "ALL PASSED of 15"\n'}, unchecked),
                 ({"proof": ""}, "no RED WITHOUT FIX line"),
                 ({"words": ""}, "## Owner words is empty"),
                 ({"screens": ""}, unlisted),

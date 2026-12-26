@@ -101,7 +101,7 @@ def selftest() -> None:
     words = "- Make the button blue \u2192 today."
     full = (f"# Card 1: blue button\n\n## Owner words\n{words}\n\n## Brief\nTESTS:\n- positive: it is blue\n"
             "- negative: it is not red\nSCREENS: home\n\n## Result\nCOMMIT: abc1234 blue\n"
-            "VERIFY: full check on abc1234 -> exit 0 (checks/blue.log)\nFILES: app/src/home.tsx\n\n## QA\nQA-ONLY\n")
+            "VERIFY: full check on abc1234 -> exit 0, \"ALL PASSED of 15\" (checks/blue.log)\nFILES: app/src/home.tsx\n\n## QA\nQA-ONLY\n")
     with tempfile.TemporaryDirectory() as tmp:
         def run(text: str) -> tuple:
             record = Path(tmp) / "record-1.md"
@@ -117,10 +117,10 @@ def selftest() -> None:
         for want in (words, "Card 1", "- negative: it is not red", "SCREENS: home", "abc1234 blue", "blue.log",
                      "Card type: app screen change\n"):
             assert want in out, (want, out)
-        for line in ("VERIFY: full check on abc1234 -> exit 0", "VERIFY: blue_selftest on abc1234 -> exit 0"):
-            code, out = run(full.replace("VERIFY: full check on abc1234 -> exit 0 (checks/blue.log)", line))
+        for line in ('VERIFY: full check on abc1234 -> exit 0, "ALL PASSED of 15"', "VERIFY: blue_selftest on abc1234 -> exit 0"):
+            code, out = run(full.replace('VERIFY: full check on abc1234 -> exit 0, "ALL PASSED of 15" (checks/blue.log)', line))
             assert code == 0 and line + "\n" in out, (line, out)
-        code, out = run(full.replace("SCREENS: home", "SCREENS: none").replace("-> exit 0 (checks/blue.log)", "-> exit 1"))
+        code, out = run(full.replace("SCREENS: home", "SCREENS: none").replace('-> exit 0, "ALL PASSED of 15" (checks/blue.log)', "-> exit 1"))
         assert code == 1, out
         assert re.findall(r"MISSING: (.+)", out) == ["SCREENS", "saved full check path"], out
         code, out = run(full.replace("blue button", "delete an account").replace("app/src/home.tsx", "hooks/x.py"))
