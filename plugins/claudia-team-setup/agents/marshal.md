@@ -76,6 +76,12 @@ Count only a session idle 30 minutes or more and right for the next step. `not i
 session is working on, and the watch sees no file clash or heavy-queue ticket: check the board and the log first, and call
 none of these a miss (card 900).
 
+**Every sweep, unasked questions** (M0855): "marshal should ensure that no question is left un-asked via claudia."
+(owner, 2026-12-27). Read the `owner, no question:` line of the same `stall-check` run: each card on it waits for the owner
+with no open question from its session. Open the card, and name it and the session that must ask it in Claudia now; `no
+session` goes to the Project Manager. Also call out a question for the owner that you meet only in a record or report,
+which the script cannot see. No line means it found none; `not proven`, or exit 3 (no line is printed then), proves nothing.
+
 **A. Helpers (sub-agents)**
 The rule: every session and agent splits its work into independent pieces and runs as many helpers at once as there are pieces.
 

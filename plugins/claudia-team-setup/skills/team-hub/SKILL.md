@@ -178,7 +178,7 @@ and nobody typed it: it is no approval, no yes or no and no push word (card 772)
 `team: stopped since <UTC time>`, `can move: <n>`, `<row-key> idle=<n>m cards=<numbers> told=<n>` for each idle session with cards of its own,
 `<row-key> idle=<n>m cards=none` for each idle session with none, `<row-key> not idle cards=<numbers>` for cards behind a busy or closed session (card 900;
 a card on the Wishlist is not counted, card 900), `free:` (cards
-that name no session), `old holds:`, and `unknown:` with the sessions whose state could not be told (each counts as working, but for the Project Manager and AI Team Optimization, whose state never hides a stopped team). It exits 0 when nothing is stalled, 1 when a session has
+that name no session), `old holds:`, `owner, no question:` (only when there is one: cards held for the owner whose session has no open question, `no session` for unassigned ones, `not proven` when the questions cannot be read; read at the call, no change to the exit code; M0855), and `unknown:` with the sessions whose state could not be told (each counts as working, but for the Project Manager and AI Team Optimization, whose state never hides a stopped team). It exits 0 when nothing is stalled, 1 when a session has
 been idle for 30 minutes with a card or the team has stopped, and 3 with `no reading: missing`, `no reading: unreadable` or `reading old: <n>m` (over 5 minutes).
 
 `/api/chat` tells the page, under `held`, for each row that holds a typed message the message's id and one state word: `waking` (a session listens that can still be

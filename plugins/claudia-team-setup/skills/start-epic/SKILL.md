@@ -36,8 +36,8 @@ verdicts in `<turn folder>/verdicts.md`, and say that nothing is recorded on a b
   the owner's 1, through `devops` PROPOSE.
 - **Tests never run on production**, and a card is proven before its pull request, not by
   waiting on a pipeline.
-- **Questions go out in one batch per checkpoint**, by `team-workflow` step 3, never trickled
-  across the run and never after a push.
+- **Questions go out as they come up**, one at a time by `team-workflow` step 3, never held for a
+  checkpoint and never after a push.
 
 ## Preflight (once per run)
 1. **Read the epic in one read** and note its version or content hash. Never assemble it from
@@ -49,7 +49,7 @@ verdicts in `<turn folder>/verdicts.md`, and say that nothing is recorded on a b
    design when the design is approved, built ahead when the owner has said so, otherwise parked
    as "needs design review".
 4. **Checkpoint 0, before any code.** Print the epic version, the work order, the parked list
-   and the branch. Then one batch for the owner:
+   and the branch. Then ask the owner, one at a time:
    - **Readiness**: every gap the record shows (a card with no criteria, an epic item no card
      serves, a missing plan): fix now, or accept.
    - **Criteria drafts** for any card without them: one checkable statement each, from the
@@ -116,4 +116,4 @@ before any push, zero failures (`team-workflow` skill, "Check, QA, audit", item 
 - Building from a ruling not yet recorded, or from a hand-written prompt.
 - A branch cut from the wrong base, tests on production, two cards in progress that
   share files or need each other's result (PS74).
-- Questions trickled across the run instead of one batch.
+- Questions held back for a checkpoint or sent in a batch.

@@ -132,6 +132,11 @@
    `Needs you: queued, not posted` on the row (tagged `Hold: session <name> (question queued)` until its post opens, so it stays off the owner's "Needs you" list: card 843). The line `Needs you: N-<id>`
    (with the id and the posting time) is written only after the post is open. A held row with no such post is posted the
    turn it is found. The post only asks the owner and approves nothing. A held row also carries the one fixed tag `Hold: owner | session <name> | outside <what>` in its Stage cell only (PS34; `super-project-manager` skill, "Hold tag").
+   Ask it at once. The owner (2026-12-27, typed in The Council): "Things that I can answer, like this on should be asked
+   to me immediately, this should be a standing rule." Plain rule text, not their words: anything the owner can answer is
+   asked right away, in that turn, through the usual question route; it is never held, batched or only mentioned in a
+   report or record. With a question already open, the next one is noted and asked as soon as that one is answered. An
+   answered one is never asked again (M0854).
    Waiting on the owner. The owner (2026-12-26, card 870): "Make sure that there's a message in claudia for tasks that
    are waiting on me so that I can act on it immedately. This should also be a standing ruel" Plain rule text, not their
    words: the moment a task needs the owner, its session posts a message in Claudia with `hub.py ask` and the card,
