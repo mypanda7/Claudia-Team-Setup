@@ -1,12 +1,17 @@
 """Scan gate: a shell command that walks a whole drive (C:, D:, any letter) is refused (card 839).
+The `marshall` sub-agent is also held to a list of read commands (card 850, `reads_only` below).
 
 PreToolUse on Bash and PowerShell. Fails open: unreadable input or a crash lets the command run.
 It reads the command's text only, so a scan inside another script, behind a variable or in a
 quoted `$(...)` slips past.
+
+Marshall: only its own calls (the input's `agent_id` with `agent_type` marshall) are judged. There, anything
+not on the list is refused, also when the gate cannot read it. The hook only denies or says nothing.
 """
 import json
 import re
 import sys
+from pathlib import Path
 
 SAY = ("Scan gate: a whole-drive scan is refused. For free space use one quick call (`df -h /d/` or "
        "`Get-PSDrive D`); for sizes or a search, name the folder (D:\\Work).")
@@ -206,13 +211,301 @@ def walks(command: str, ps: bool) -> bool:
     return False
 
 
+# Card 850: marshall is read-only, so its shell takes only these.
+MARSHALL = ("marshall", "claudia-team-setup:marshall")
+MARSHALL_SAY = ("Marshall's shell is for reading only, and this command is not on its list. You may run: cd, ls, cat, head, "
+                "tail, grep, wc, cut, tr, nl, stat, du, df, echo, pwd, date (+format, -u, -d, -r), basename, dirname, "
+                "realpath, cmp, comm, diff, jq, sha256sum; sort, uniq (no files), find and sed -n '1,20p' in their "
+                "read forms; git (-C, --no-pager) show, log, diff, status, ls-files, ls-tree, rev-parse, rev-list, "
+                "merge-base, cat-file, blame, grep, shortlog, check-ignore, cherry, range-diff, for-each-ref, describe, "
+                "branch (listing), worktree list, stash list; python [-I] [-B] <absolute path>/team.py memory query | "
+                "records handoff | git status --no-fetch, side_by_side.py, hub.py open-questions, <project>/.handoff/board-check.py <hub.py> [board], heavy.py run "
+                "du|find|ls|wc|grep. Join them with ; && || | or new lines; 2>/dev/null is fine. Instead of a variable or "
+                "$(...), write the value or full path out; instead of a loop, one command per item; instead of if, && or "
+                "||; instead of inline Python, awk or graphify, use Grep, Read, Glob, grep -o or side_by_side.py.")
+WORD = re.compile(r"""
+    (?P<space>[ \t]+)
+  | (?P<end>&&|\|\||[;|\n])
+  | (?P<null>(?:[12]?>[ \t]*/dev/null|2>&1)(?=[ \t\n;|&]|\Z))
+  | (?P<single>'[^']*')
+  | (?P<double>"(?:\\[\s\S]|[^"\\$`])*")
+  | (?P<escape>\\[^\n])
+  | (?P<plain>[^ \t\n;|&<>()$`{}'"\\\x00-\x1f]+)
+""", re.X)
+PLAIN_READERS = ("cd", "ls", "cat", "head", "tail", "grep", "wc", "cut", "tr", "nl", "stat", "du", "df", "echo", "pwd",
+                 "basename", "dirname", "realpath", "cmp", "comm", "diff", "jq", "sha256sum")
+GIT_READS = ("show", "log", "diff", "status", "ls-files", "ls-tree", "rev-parse", "rev-list", "merge-base", "cat-file",
+             "blame", "grep", "shortlog", "check-ignore", "cherry", "range-diff", "for-each-ref", "describe")
+# long options that write a file or run a program; git also takes them cut short
+GIT_BAD = ("--output", "--ext-diff", "--textconv", "--filters", "--open-files-in-pager")
+FIND_OK = re.compile(r"-(name|iname|path|ipath|regex|type|maxdepth|mindepth|newer[aBcmt]{0,2}|mtime|mmin|size|user|empty|"
+                     r"printf|print0?|ls|not|[aoHLP]|prune|quit)|-\d+[ckMGb]?")
+ADDRESS = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/)"
+PRINT = ADDRESS + r"(?:,\+?(?:" + ADDRESS + r"))?p"
+SED = re.compile(PRINT + r"(?:;\s*" + PRINT + r")*")
+
+
+def commands(text: str):
+    """The simple commands as word lists, or None for anything that is not plain words and joins."""
+    found, words, word, at = [], [], None, 0
+    while at < len(text):
+        match = WORD.match(text, at)
+        if not match:
+            return None
+        at, kind, part = match.end(), match.lastgroup, match.group()
+        if kind in ("single", "double", "escape", "plain"):
+            if kind == "plain":
+                if word is None and part.startswith("#"):
+                    return None
+                # a glob in an option's name could turn into another option; after its `=` it cannot
+                glob = re.search(r"[*?\[]", part)
+                whole = (word or "") + part
+                if glob and whole.startswith("-") and "=" not in whole[:len(word or "") + glob.start()]:
+                    return None
+            elif kind == "single":
+                part = part[1:-1]
+            elif kind == "double":
+                part = re.sub(r'\\([$`"\\])', r"\1", part[1:-1].replace("\\\n", ""))
+            else:
+                part = part[1:]
+            word = (word or "") + part
+            continue
+        if word is not None:
+            words.append(word)
+            word = None
+        if kind == "end" and words:
+            found.append(words)
+            words = []
+    if word is not None:
+        words.append(word)
+    return found + ([words] if words else [])
+
+
+def git_reads(args: list) -> bool:
+    while args[:1] in (["-C"], ["--no-pager"]):
+        args = args[2 if args[0] == "-C" else 1:]
+    if not args:
+        return False
+    sub, rest = args[0], args[1:]
+    if sub in ("worktree", "stash"):
+        if rest[:1] != ["list"]:
+            return False
+    elif sub == "branch":
+        take = False  # the one value of --contains and its kin; any other bare word would make a branch
+        for a in rest:
+            if a in ("--contains", "--no-contains", "--merged", "--no-merged", "--points-at"):
+                take = True
+            elif take and not a.startswith("-"):
+                take = False
+            elif not re.fullmatch(r"-[arv]+|--(all|remotes|verbose|show-current|list)|--(format|sort)=.*", a):
+                return False
+        return True
+    elif sub not in GIT_READS:
+        return False
+    for a in rest:
+        name = a.split("=", 1)[0]
+        if len(name) > 2 and name not in ("--text", "--filter") and any(bad.startswith(name) for bad in GIT_BAD):
+            return False
+        if sub == "grep" and re.match(r"-[A-Za-z]*O", a):
+            return False
+    return True
+
+
+def absolute(path: str, ending: str) -> bool:
+    return bool(re.match(r"/|[A-Za-z]:/", path)) and ".." not in path.split("/") and path.endswith(ending)
+
+
+def script_reads(args: list) -> bool:
+    # the project's own board check, in this one shape: <.handoff/board-check.py> <hub.py> [board file]
+    paths = [a.replace("\\", "/") for a in args]
+    if len(args) in (2, 3) and absolute(paths[0], "/.handoff/board-check.py"):
+        return absolute(paths[1], "/skills/team-hub/scripts/hub.py") and not args[-1].startswith("-")
+    while args[:1] in (["-I"], ["-B"]):
+        args = args[1:]
+    if not args:
+        return False
+    path, rest = args[0].replace("\\", "/"), args[1:]
+    if not re.match(r"/|[A-Za-z]:/", path) or ".." in path.split("/"):
+        return False
+        # an installed copy has its version between the plugin's folder and `skills`
+    found = re.search(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/(.+)\Z", path)
+    script = found.group(1) if found else ""
+    if script == "team-workflow/scripts/team.py":
+        return (rest[:2] in (["memory", "query"], ["records", "handoff"]) or
+                (rest[:2] == ["git", "status"] and "--no-fetch" in rest))
+    if script == "super-project-manager/scripts/side_by_side.py":
+        return rest[:1] != ["selftest"]
+    if script == "team-hub/scripts/hub.py":
+        return rest[:1] == ["open-questions"]  # reads the queue only; the other commands write or send
+    if script == "team-workflow/scripts/heavy.py":
+        # only the sizing tools: Windows has its own sort.exe, which writes with /o
+        return rest[:1] == ["run"] and rest[1:2] != [] and rest[1] in ("du", "find", "ls", "wc", "grep") and reads(rest[1:])
+    return False
+
+
+def reads(words: list) -> bool:
+    name, args = words[0], words[1:]
+    if name in PLAIN_READERS:
+        return True
+    if name == "git":
+        return git_reads(args)
+    if name in ("python", "python3"):
+        return script_reads(args)
+    if name == "find":
+        return all(FIND_OK.fullmatch(a) for a in args if a.startswith("-"))
+    if name == "uniq":  # a second file name is written to
+        return all(len(a) > 1 and a.startswith("-") for a in args)
+    if name == "sed":
+        rest = [a for a in args if a not in ("-n", "-E")]
+        return "-n" in args and bool(rest) and bool(SED.fullmatch(rest[0])) and not any(a.startswith("-") for a in rest)
+    if name in ("sort", "date"):
+        value = False
+        for a in args:
+            if value:
+                value = False
+            elif name == "sort":
+                if a.startswith("-"):
+                    if not re.fullmatch(r"-(?=.)[bcCdfghimMnrRsuVz]*(?:[kt].*)?", a):
+                        return False
+                    value = re.fullmatch(r"-[bcCdfghimMnrRsuVz]*[kt]", a) is not None
+            elif a in ("-d", "-r"):
+                value = True
+            elif not (a.startswith("+") or a == "-u"):
+                return False
+        return True
+    return False
+
+
+def reads_only(command: str) -> bool:
+    found = commands(command)
+    return found is not None and all(reads(words) for words in found)
+
+
 def decide(payload: dict):
     """The deny reason for this call, or None to let it through."""
     tool = payload.get("tool_name")
-    command = (payload.get("tool_input") or {}).get("command")
-    if tool not in ("Bash", "PowerShell") or not isinstance(command, str):
+    given = payload.get("tool_input")
+    command = given.get("command") if isinstance(given, dict) else None
+    marshall = bool(payload.get("agent_id")) and payload.get("agent_type") in MARSHALL
+    if tool not in ("Bash", "PowerShell"):
         return None
-    return SAY if walks(command, tool == "PowerShell") else None
+    if not isinstance(command, str):
+        return MARSHALL_SAY if marshall else None
+    try:
+        if walks(command, tool == "PowerShell"):
+            return SAY
+        return MARSHALL_SAY if marshall and (tool != "Bash" or not reads_only(command)) else None
+    except Exception:
+        if marshall:
+            return MARSHALL_SAY
+        raise
+
+
+def marshall_selftest(hook) -> None:
+    """The read list of the marshall sub-agent (card 850, M1)."""
+    team = '"C:/x/claudia-team-setup/skills/team-workflow/scripts/'
+    reads = [
+        "git log --oneline -5", "git -C /d/x --no-pager show HEAD --stat | head -40", "git diff a..b -- . ':!graphify-out' | grep '^+' | cut -c1-500",
+        "cd /c/x && git status --porcelain; git worktree list", "git branch -a --contains 7542ada", "git branch --show-current",
+        "git ls-files .handoff 2>/dev/null | wc -l", "git log --text --filter=blob:none 2>&1", "cat a.md\ntail -30 b.md\n",
+        "ls -lt --time-style=+%d-%H:%M /c/x/*.jsonl | head -16", "grep -nE \"a|b\" x", "grep -c 'x$' council/*.md",
+        "sed -n '1,40p;60p' x.md", "sed -n '/^## Result/,/^## QA/p' x.md", "find /d/Work -maxdepth 1 -type d -mmin -60",
+        "du -sh /d/Work/copies", "grep -rn x . --include=*.md --include=*.json*", "df -h /d/", "date '+%F %T'", "date -r x +%H:%M", "sort -t'|' -k2 -rn x | uniq -c",
+        "echo ----; stat -c %y x",
+        "python -I " + team + 'team.py" memory query marshall', "python " + team + 'team.py" records handoff .handoff/t/record-1.md',
+        "python " + team + 'team.py" git status --repo /d/x --no-fetch', "python " + team + 'heavy.py" run du -sh /d/Work',
+        'python "C:/x/cache/claudia-team-setup/claudia-team-setup/1.2.3/skills/team-workflow/scripts/team.py" memory query x',
+        'python "C:/x/claudia-team-setup/skills/super-project-manager/scripts/side_by_side.py" /c/logs',
+    ]
+    writes = [
+        "rm -rf x", "ls; rm x", "ls && touch x", "ls || touch x", "ls | tee x", "cat a | xargs rm", "ls & rm x", "ls\nrm x",
+        "ls # it's\nrm x", "ls \\\nrm", "echo $(rm x)", 'echo "$(rm x)"', "echo `rm x`", 'echo "`rm x`"', "echo $HOME", "(rm x)",
+        "{ rm x; }", "echo x > f", "echo x >> f", "echo x >/dev/nullx", "cat a 2>err", "cat <<EOF\nx\nEOF", "diff <(ls) x",
+        "ls &> f", "sort {-o,f} x", "X=1 ls", "GIT_EXTERNAL_DIFF=x git diff", "env rm x", "/usr/bin/ls", "ls 'x",
+        "find . -delete", "find . -exec rm {} +", "find . -fprint f", "find . '-delete'", "git log --*=x", "git log --ou*=x", "find . -dele[t]e", "sed -i s/a/b/ f",
+        "sed -n 'w f' x", "sed -n '1p' x -i", "sed 's/a/b/e' x", "sed -n '1e rm x' f", "git -c alias.x=!rm x",
+        "git log --output=f", "git log --outp f", "git diff --ext-diff", "git cat-file --textconv HEAD:x", "git grep -Ovim x",
+        "git grep --open-files-in-pager=vim x", "git config user.name x", "git commit -m x", "git checkout .", "git branch new",
+        "git branch -D x", "git worktree remove x", "git stash", "git fetch", "git", "sort -o f x", "sort -ro f x", "sort --ou=f x",
+        "sort x --compress-program=rm", "uniq in out", "uniq -c in out", "date -s 2020-01-01", "date 010100002020",
+        "python -c 'print(1)'", "python - <<'EOF'\nEOF", "python x.py", "python -m pytest", "awk '{system(\"rm x\")}' f",
+        "rg --pre rm x", "tree -o f", "xargs rm", "for f in a; do rm $f; done",
+        "python " + team + 'team.py" memory add x', "python " + team + 'team.py" git status', "python " + team + 'team.py" records index',
+        "python " + team + 'heavy.py" run rm x', "python " + team + 'heavy.py" run sort /o f x', "python " + team + 'heavy.py" pause',
+        "python " + team + '../scripts/team.py" memory query x', "python scripts/team.py memory query x",
+        "python /x/claudia-team-setup/other/skills/team-workflow/scripts/team.py memory query x",
+    ]
+
+    def call(command, tool="Bash", **who):
+        return decide({"tool_name": tool, "tool_input": {"command": command}, **who})
+
+    for kind in ("marshall", "claudia-team-setup:marshall"):
+        who = {"agent_id": "a1", "agent_type": kind}
+        for command in reads:
+            assert call(command, **who) is None, ("marshall may read", command, call(command, **who))
+        for command in writes:
+            assert call(command, **who), ("marshall refused", command)
+        assert call("ls", "PowerShell", **who), "marshall has no PowerShell"
+        assert call("du -sh D:/", **who) == SAY, "the drive scan is still refused"
+        assert call(None, **who), "no readable command is refused for marshall"
+        assert decide({"tool_name": "Bash", "tool_input": "x", **who}), "unreadable input is refused for marshall"
+    for who in ({}, {"agent_type": "claudia-team-setup:marshall"}, {"agent_id": "a1"}, {"agent_id": "a1", "agent_type": "qa"},
+                {"agent_id": "a1", "agent_type": "other:marshall"}):
+        for command in ("rm x", "git commit -m x", "python -c 'print(1)' > f"):
+            assert call(command, **who) is None, ("others are untouched", who, command)
+    # a renamed agent must not silently lose its limit: each name matched is still an agent of this plugin
+    agents = Path(__file__).resolve().parent.parent / "agents"
+    names = {m.group(1) for f in agents.glob("*.md")
+             for m in [re.search(r"(?m)^name:\s*(\S+)\s*$", f.read_text(encoding="utf-8"))] if m}
+    for kind in MARSHALL:
+        assert kind.split(":")[-1] in names, ("no agent file has this name", kind)
+    # every command marshall is told to run, in the form that passes
+    repo, log = "/d/Work/repo", "/c/logs/agent-1.jsonl"
+    for command in (
+            "python " + team + 'team.py" memory query clean up', f"git -C {repo} show HEAD", f"git -C {repo} log --oneline -20",
+            f"git -C {repo} diff main...HEAD", f"git -C {repo} cherry main HEAD", "grep -rn PS82 .handoff", "ls -la .handoff",
+            'python "C:/x/claudia-team-setup/skills/super-project-manager/scripts/side_by_side.py" /c/logs',
+            f"grep -o '\"timestamp\":\"[^\"]*\"' {log} | head -5", f"grep -n '\"name\":\"Agent\"' {log} | cut -c1-300",
+            f"git -C {repo} worktree list", f"git -C {repo} status --porcelain --ignored",
+            "ls /d/db/data", "find /d/db/data -maxdepth 1 -type d", "df -h /d/", "ls /tmp/claude",
+            "python " + team + 'heavy.py" run du -sh /tmp/claude', "python " + team + 'heavy.py" run find /tmp/claude -maxdepth 1',
+            'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" open-questions --project /d/Work/repo',
+    ):
+        assert call(command, agent_id="a1", agent_type="marshall") is None, ("instructed command refused", command)
+    board = "python /d/Work/repo/.handoff/board-check.py /c/x/skills/team-hub/scripts/hub.py"
+    for command in (board, board + " /d/Work/repo/.handoff/t/tasks.md",
+                    'python "D:/repo/.handoff/board-check.py" "C:/x/skills/team-hub/scripts/hub.py"'):
+        assert call(command, agent_id="a1", agent_type="marshall") is None, ("board check refused", command)
+    for command in (board.replace("board-check", "other"), board.replace("/.handoff/", "/x/"),
+                    board.replace("team-hub/scripts/hub.py", "team-hub/scripts/other.py"),
+                    board.replace("/d/Work/repo/", ""), board.replace("/c/x/", "/c/x/../"), board + " a b",
+                    board + " --x", board + "; rm x", board + " > f", board.rsplit(" ", 1)[0]):
+        assert call(command, agent_id="a1", agent_type="marshall"), ("not the board check's shape", command)
+    for command in ("graphify query x", "python -m graphify query x", "python " + team + 'team.py" records check-commit r.md',
+                    "python " + team + 'team.py" records find x',
+                    'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" note 1',
+                    'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" queue'):
+        assert call(command, agent_id="a1", agent_type="marshall"), ("writes or not instructed", command)
+    # an error inside the marshall branch refuses marshall's call and leaves everyone else as they were
+    global reads_only
+    real = reads_only
+
+    def broken(command):
+        raise RuntimeError("broken list")
+
+    reads_only = broken
+    try:
+        assert call("ls", agent_id="a1", agent_type="marshall") == MARSHALL_SAY, "an error refuses marshall"
+        for who in ({}, {"agent_id": "a1", "agent_type": "qa"}, {"agent_type": "marshall"}):
+            assert call("rm x", **who) is None and call("du -sh D:/", **who) == SAY, ("others unaffected", who)
+    finally:
+        reads_only = real
+    said = hook(json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm x"}, "agent_id": "a1",
+                            "agent_type": "claudia-team-setup:marshall"}).encode())
+    out = json.loads(said)["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny" and "You may run" in out["permissionDecisionReason"], out
+    assert hook(json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}, "agent_id": "a1",
+                            "agent_type": "marshall"}).encode()) == b"", "a read is silent, never an allow"
 
 
 def selftest() -> None:
@@ -274,6 +567,7 @@ def selftest() -> None:
         assert json.loads(said)["hookSpecificOutput"]["permissionDecision"] == "deny", tool
     for bad in (b"not json", b"[]", b'{"tool_name": "Bash", "tool_input": "x"}', b""):
         assert hook(bad) == b"", ("unreadable input lets the command run", bad)
+    marshall_selftest(hook)
     print("scan-gate selftest ok")
 
 

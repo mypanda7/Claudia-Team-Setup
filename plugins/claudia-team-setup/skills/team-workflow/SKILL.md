@@ -742,6 +742,9 @@ When it runs (PS65):
 - It is no second audit and no gate: the auditor's verdict stays the only one, and no task, commit or push waits for
   Marshall.
 
+Marshall's shell runs only the read commands named in its Limits; a check refuses the rest. Its brief gives the database
+data folder, or the test database count where there is no folder to list (card 850).
+
 The Council monitors too: it looks for why the same miss keeps coming back (`sessions/council-session.md`, "You monitor too",
 PS78).
 
