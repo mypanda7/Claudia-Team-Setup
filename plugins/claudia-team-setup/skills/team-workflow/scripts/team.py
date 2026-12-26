@@ -2369,6 +2369,15 @@ VERIFY_BAD = re.compile(
     r"|->\s*fail|\bnot (?:yet )?run\b|\bqueued\b|\bstill running\b|\btimed out\b)"
     r"|\bFAIL(?:ED)?\b")
 
+# card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" names what the script is meant to return. Only
+# that exit is set aside; anything after the test name, a commit id or a selftest before the arrow keeps the line read.
+CASE_EXIT = re.compile(r"(?m)^(?=([ \t]+))(\1(?!.*(?:VERIFY|selftest.*->|\b[0-9a-f]{7,40}\b))(?:(?!->).)*\w), "
+                       r"exit [1-9]\d*(?=[ \t]*->[ \t]*(?:\w+_\w+ selftest|\w+_selftest)[ \t]*$(?!\n\1[ \t]))")
+
+
+def verify_values(text: str) -> list:
+    return red_values(CASE_EXIT.sub(r"\2", text), VERIFY_HEAD)
+
 
 # The CLEAN-UP line and the lines under it, to a blank line, heading or upper-case FIELD: (a wrapped "Left: ..." stays).
 CLEAN_UP = re.compile(r"(?m)^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?\**CLEAN-UP\b\**[^:\n]*:\**"
@@ -2408,7 +2417,7 @@ def handoff_problems(r: Path, n: str, text: str) -> list:
         built.append(full(m.group(1)) if m else "")
         if not built[-1]:
             out.append(f"COMMIT line does not start with a commit here in {n}: {v[:50]}")
-    values = [f"{label} {v}".strip() for label, v in red_values(text, VERIFY_HEAD)]
+    values = [f"{label} {v}".strip() for label, v in verify_values(text)]
     if not values:
         out.append(f"no VERIFY line in {n}: write each check and what it printed")
     for v in values:
@@ -2446,7 +2455,7 @@ def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
 def full_run_on(text: str, repo: Path, sha: str) -> bool:
     """A VERIFY line shows a full check or full selftest run, exit 0, on `sha` or a later commit that holds it (PS94).
     One sentence says all three: "No full selftest" beside another check's exit 0 is no run."""
-    for _, v in red_values(text, VERIFY_HEAD):
+    for _, v in verify_values(text):
         for part in re.split(r"\n|[.;]\s", v):
             if not VERIFY_BAD.search(v) and FULL_RUN.search(part) and VERIFY_PASS.search(part) and "OWED" not in part and any(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, x],
                                   capture_output=True).returncode == 0 for x in re.findall(r"\b[0-9a-f]{7,40}\b", part)):
@@ -2591,6 +2600,10 @@ def handoff_selftest() -> None:
                 (two + verify + after + red + "CLEAN-UP: none\n" + owed + ran(sha), passed, True)):  # run on an older commit
             code, said = handoff_of(result, qa)
             assert (code, "full selftest run is still owed" in said) == ((5, True) if due else (0, False)), (result, qa, code, said)
+        # card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" says what the script returns, not a run
+        case = "  missing parts named, exit 1 -> qa_sheet selftest\n"
+        code, said = handoff_of(one + verify + case + red + "CLEAN-UP: none\n")
+        assert code == 0, (case, code, said)
         failed, unsaid, old = "failed or unrun", "does not say exit 0", "names the last COMMIT"
         for result, want in (
                 ("", "nothing to check"),
@@ -2607,6 +2620,14 @@ def handoff_selftest() -> None:
                 (one + f'VERIFY: check -> exit 0 on {sha}: "FAIL team.py"\n' + red, failed),
                 (one + verify + f"VERIFY: lint -> exit 1 on {sha}\n" + red, failed),
                 (one + verify + f"VERIFY: selftest -> not run yet, queued; lint exit 0 on {sha}\n" + red, failed),
+                *((one + verify + line + "\n" + red, failed) for line in (
+                    "  lint -> exit 1", "  lint -> exit 1 -> qa_sheet selftest", "  lint exit 1 -> qa_sheet selftest",
+                    "  VERIFY: lint, exit 1 -> qa_sheet selftest", "- lint, exit 1 -> qa_sheet selftest",
+                    f"  lint on {sha}, exit 1 -> qa_sheet selftest", "  qa_sheet selftest, exit 1 -> qa_sheet selftest",
+                    "  2 failed, exit 1 -> qa_sheet selftest", "  lint, exit 1 -> not run", "  lint, exit 1 -> FAILED",
+                    "  lint, exit 1 -> owed selftest", "  lint, exit 1 -> qa_sheet selftest failed",
+                    "  lint, exit 1 -> qa_sheet selftest not run", "  lint, exit 1 -> qa_sheet selftest owed",
+                    "  lint, exit 1 -> qa_sheet selftest\n    which failed")),
                 (two + verify + red, old),
                 (one + 'VERIFY: check -> exit 0: "3 passed"\n' + red, old),
                 (one + verify, "no RED WITHOUT FIX line"),
@@ -2620,7 +2641,9 @@ def handoff_selftest() -> None:
                 f'RED WITHOUT FIX: {tool}: "AssertionError"\nCLEAN-UP: none\n')
         for extra, named in (("", True), ("NOT PROVEN HERE: no full selftest was run (brief).\n", True),
                              (f"VERIFY: x alone -> exit 0 on {holds}. No full selftest (one joined run covers it).\n", True),
-                             (f"VERIFY: every selftest that reads a changed file, on {holds} -> exit 0\n", False)):
+                             (f"VERIFY: every selftest that reads a changed file, on {holds} -> exit 0\n", False),
+                             (f"VERIFY: every selftest that reads a changed file, on {holds} -> exit 0\n"
+                              "  missing parts named, exit 1 -> qa_sheet selftest\n", False)):
             code, said = handoff_of(only + extra)
             assert (code, "no full-check line" in said) == ((5, True) if named else (0, False)), (extra, code, said)
 
