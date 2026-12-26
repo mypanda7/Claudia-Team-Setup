@@ -2738,7 +2738,7 @@ def run_git(git, project, args, out=False, timeout=None):
     env["GIT_TERMINAL_PROMPT"] = "0"
     kw = {"creationflags": 0x08000000} if WIN else {"start_new_session": True}
     left = timeout or GIT_TIMEOUT
-    if CLEAR_END[0] is not None:  # one overall deadline: each call gets what is left, none starts after it
+    if CLEAR_END[0] is not None and timeout is None:  # one overall deadline: each call gets what is left, none starts after it
         left = min(left, CLEAR_END[0] - time.monotonic())
         if left <= 0:
             return None, None
@@ -9790,8 +9790,11 @@ PUSH_KEEP, PUSH_ROW, PUSH_STATES = 600, "devops", ("pushed", "stopped", "part", 
 
 
 def push_busy(hub, now=None):
-    """True while the run record of a push or of a named action (row 737) says `running` and is younger than PUSH_KEEP seconds: the hub does
-    not end itself then, and nothing else that runs starts."""
+    """True while an action's thread is alive or an update runs, or the run record of a push or of a named action (row 737) says `running` and
+    is younger than PUSH_KEEP seconds: the hub does not end itself then, and nothing else that runs starts."""
+    w = ACTION_WORKER[0]  # a clean-up can outlast PUSH_KEEP, so its thread counts, not only its record's age
+    if (w and w.is_alive()) or getattr(hub, "updating", None) == "running":
+        return True
     for load in (push_run_load, action_run_load):
         try:
             run = load(hub.chat.db)
@@ -11338,6 +11341,7 @@ ACTION_LINE = "claudia runs:"  # the CLAUDE.md line, typed by the owner: the nam
 ACTION_WORKER = [None]  # the last worker thread (the selftest joins it)
 ACTION_OFTEN = 3  # more starts of one action than this in an hour: one extra line, never a refusal
 ACTION_FACTS, ACTION_FACTS_TTL = {}, 60  # name -> (until, facts), for the page's poll only; a press works them out again
+ACTION_LOOK = [None]  # the one thread that works them out for the poll: it takes seconds a work copy, a poll never waits
 
 
 def action_switch(project):
@@ -11357,6 +11361,14 @@ def action_switch(project):
 
 def action_digest(name, facts):
     return "action:" + hashlib.sha256(json.dumps([name, facts], sort_keys=True).encode()).hexdigest()
+
+
+def action_facts(name, project):
+    """The action's facts, None on any doubt, an error too."""
+    try:
+        return ACTIONS[name]["facts"](project)
+    except Exception:
+        return None
 
 
 def action_run_load(db):
@@ -11422,7 +11434,7 @@ def action_press(hub, op, me, now=None):
             refused = press_pin(cs, key, op["pin"], now)
             if refused:
                 return end(*refused)
-        facts = ACTIONS[name]["facts"](project)
+        facts = action_facts(name, project)
         digest = None if facts is None else action_digest(name, facts)
         if not digest or digest != op["digest"] or not view_token_take(op["view"], digest, now):
             return end(409, {"error": "changed"}, "changed")
@@ -11432,7 +11444,7 @@ def action_press(hub, op, me, now=None):
                 return end(403, {"error": "pin"}, "locked")
             if name not in action_switch(project):
                 return end(409, {"error": "off"}, "off")
-            if push_busy(hub, now) or getattr(hub, "updating", None) == "running":
+            if push_busy(hub, now):
                 return end(409, {"error": "busy"}, "busy")
             seen = push_doc(cs.db, "action.seen", [])  # [[time, name]] of the starts of the last day: shown in the lines, never a limit
             seen = [x for x in seen if now - x[0] < 86400] + [[now, name]]
@@ -11466,9 +11478,15 @@ def action_view(hub, me, now=None):
         row = {"name": name, "state": last.get("state") if last.get("name") == name else None}
         if unlock_left(key, now):  # never for a locked window: no facts, no token
             got = ACTION_FACTS.get((hub.project, name))
-            if not got or got[0] <= now:
-                got = ACTION_FACTS[(hub.project, name)] = (now + ACTION_FACTS_TTL, ACTIONS[name]["facts"](hub.project))
-            if got[1] is not None:
+            look = ACTION_LOOK[0]
+            if (not got or got[0] <= now) and not (look and look.is_alive()):
+                def work(n=name, project=hub.project, until=now + ACTION_FACTS_TTL):
+                    ACTION_FACTS[(project, n)] = (until, action_facts(n, project))
+                look = ACTION_LOOK[0] = threading.Thread(target=work, daemon=True)
+                look.start()
+                look.join(0.2)  # facts that are quick to work out go into this answer
+                got = ACTION_FACTS.get((hub.project, name))
+            if got and got[1] is not None:
                 digest = action_digest(name, got[1])
                 row.update(facts=got[1], digest=digest, view=view_token_issue(digest, now, key))
         out.append(row)
@@ -11595,7 +11613,7 @@ def clean_check(project, git, item, done, now):
     try:
         real = os.path.realpath(path)
         parts = os.path.relpath(real, os.path.realpath(CLEAN_ROOT[0] or os.path.join(tempfile.gettempdir(), "claude"))).split(os.sep)
-        if (_is_link(path) or len(parts) != 4 or parts[0] == ".." or parts[2] != "scratchpad"  # K2: <root>/<x>/<id>/scratchpad/<name>
+        if (_is_link(path) or len(parts) != 4 or parts[0] != "s" or parts[2] != "scratchpad"  # K2: <root>/s/<id>/scratchpad/<name>
                 or inside(os.path.realpath(HERE), real) or inside(os.path.realpath(project), real)):
             return no("not a work copy folder")
     except (OSError, ValueError):
@@ -12590,6 +12608,34 @@ def action_selftest():
             action_recover(hub)
             action_recover(hub)
             assert not push_busy(hub) and len([x for x in said() if "cut off" in x]) == 1 and len(runs) == 5, "FAIL the left-over run"
+            gate = threading.Event()
+            ACTION_WORKER[0] = threading.Thread(target=gate.wait, args=(30,), daemon=True)
+            ACTION_WORKER[0].start()
+            try:  # a clean-up can outlast PUSH_KEEP: its record is old, its thread is not done
+                assert push_busy(hub, t + PUSH_KEEP + 60), "FAIL a run older than the record's age counts as over"
+            finally:
+                gate.set()
+                ACTION_WORKER[0].join(10)
+                ACTION_WORKER[0] = None
+            hub.updating = "running"
+            assert push_busy(hub, t), "FAIL a push may start during an update"
+            hub.updating = None
+            # the page's poll never waits for the facts: they are worked out on one thread of their own
+            ACTION_FACTS.clear()
+            held = threading.Event()
+            ACTIONS["demo"]["facts"], real_facts = lambda p: (held.wait(30), {"n": state["n"]})[1], ACTIONS["demo"]["facts"]
+            began = time.monotonic()
+            first = action_view(hub, "pd", t)
+            waited = time.monotonic() - began
+            held.set()
+            ACTIONS["demo"]["facts"] = real_facts
+            if ACTION_LOOK[0]:
+                ACTION_LOOK[0].join(10)
+            assert waited < 5 and "facts" not in first[0] and "facts" in action_view(hub, "pd", t)[0], "FAIL the poll waited for the facts"
+            ACTION_FACTS.clear()
+            ACTIONS["demo"]["facts"] = lambda p: 1 / 0
+            assert press(pin=PIN_TEXT, digest="x", view="x") == (409, {"error": "changed"}) and len(runs) == 5, "FAIL facts that fail"
+            ACTIONS["demo"]["facts"] = real_facts
             # no start line, no run
             real_line = cs.push_line
             cs.push_line = lambda row, text, **m: False
@@ -12678,9 +12724,10 @@ def clean_selftest():
             unfinished = copy("open1")
             g(unfinished, "commit", "-q", "--allow-empty", "-m", "not merged")
             copy("outside", where=os.path.join(base, "elsewhere"))
+            copy("stray", where=os.path.join(base, "root", "z", "123", "scratchpad"))
             os.makedirs(os.path.join(pj, ".handoff"))
             item = lambda n, h=head: {"repo": "project", "name": n, "head": h, "card": "668"}
-            items = [item(n, g(unfinished, "rev-parse", "HEAD") if n == "open1" else head) for n in names] + [item("gone")]
+            items = [item(n, g(unfinished, "rev-parse", "HEAD") if n == "open1" else head) for n in names] + [item("gone"), item("stray")]
             listed = {"v": 1, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "items": items}
             put = lambda doc: pathlib.Path(pj, ".handoff", "cleanup-cleared.json").write_text(json.dumps(doc), encoding="utf-8")
             put(listed)
@@ -12695,16 +12742,21 @@ def clean_selftest():
             facts = clean_facts(pj, now)
             keeps = {i["name"]: i["keep"] for i in facts["items"]}
             assert keeps == {"done1": None, "dirty": "unsaved changes", "secret": "holds other files", "detached": "no branch", "locked": "locked",
-                             "moved": "changed since listed", "open1": "unfinished", "outside": "not a work copy folder", "gone": "not found"}, keeps
+                             "moved": "changed since listed", "open1": "unfinished", "outside": "not a work copy folder", "gone": "not found", "stray": "not a work copy folder"}, keeps
             assert os.path.exists(os.path.join(done, "node_modules")), "FAIL a look removed a link"
+            CLEAR_END[0] = time.monotonic() - 1
+            try:
+                assert run_git(git_exe(pj), pj, ["rev-parse", "HEAD"], True, timeout=60)[0] == 0, "FAIL a board Clear cut a long call short"
+            finally:
+                CLEAR_END[0] = None
             ok, said = clean_run(pj, facts, sd, now)
-            assert ok and said.startswith("removed 1, kept 8: dirty unsaved changes, "), said
+            assert ok and said.startswith("removed 1, kept 9: dirty unsaved changes, "), said
             assert not os.path.exists(done) and os.path.isfile(marker), "FAIL the copy stayed, or the link's target was emptied"
             assert g(pj, "rev-parse", "b-done1") == head, "FAIL the branch is gone"
             assert all(os.path.isdir(os.path.join(pad, n)) for n in names[1:-1]) and os.path.isdir(os.path.join(base, "elsewhere", "outside"))
             with open(os.path.abspath(sd) + "-%s-clean.log" % sha(pj)[:16], encoding="utf-8") as f:
                 log = f.read()
-            assert " project %s removed" % head[:7] in log and log.count(" kept") == 8, log
+            assert " project %s removed" % head[:7] in log and log.count(" kept") == 9, log
             assert clean_run(pj, dict(facts, list="0" * 64), sd, now) == (False, "the list changed")
             assert "--" + "force" not in inspect.getsource(clean_remove) and "rmtree" not in inspect.getsource(clean_remove)
         finally:
