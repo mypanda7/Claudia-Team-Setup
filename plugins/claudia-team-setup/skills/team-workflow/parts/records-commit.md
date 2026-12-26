@@ -50,7 +50,7 @@
   `name: value` lines, quoted strings, a URL's password, and a bare value (the file's only line, or a line with a
   digit and no space); anything else in them is not recognised. A database address, user or name is not read (owner, 2026-12-26, M0760): only an upper-case DB_ or DATABASE_ HOST, USER, USERNAME or NAME setting, with or without a prefix (APP_DB_HOST), alone on its line (a trailing comma or a spaced # comment is fine), with "=" or ": " and a plain value (no space, quote, backtick or @ ; , = #); every other line is read as before (M0760). The check cannot tell
   made-up from real: there, a typed value with no key format that is not one of the values read passes (P124).
-  A builder that a guard stops reports it, and never rewrites the line to get past (owner, 2026-12-09).
+  A guard or check that stops you: "Rules every agent and sub-agent follows" (P118).
   Every builder (a Developer session, an `executor`) commits only through the guarded commit command, never
   plain `git commit` (owner, 2026-12-09, P126). That is `team.py git commit-team` or, for a project's notes and
   records, `team.py git records-commit`, and never `git add` by hand; each brief names the exact command (P126).
