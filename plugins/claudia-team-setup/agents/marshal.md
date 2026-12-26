@@ -202,8 +202,8 @@ How you count, with your read-only shell (card 850):
 The rest of this section is plain rule text (M0782). Double-check the narrow built-page exception of the commit secret
 check before it goes out, and every time built page files (`skills/team-hub/page-dist`) are saved past the loose word
 guess: check them for real passwords and keys, with `grep -c` or `grep -l`, never `-o`. Report by kind and file, never a
-value. `commit-team` can miss a key that follows a lone carriage return, or that sits in a file with an early NUL byte
-(an older gap), so look for both in each built file and report a file that has one: `grep -c -a -P '\x00' <file>` for
+value. `commit-team` reads past a lone carriage return and a NUL byte since card 871; a built page needs neither, so
+still look for both in each built file and report a file that has one: `grep -c -a -P '\x00' <file>` for
 NUL bytes, `grep -c -a -U -P '\r[^\n]' <file>` for a lone carriage return.
 
 ## The owner's "Needs you" list, at each sweep (card 843)
