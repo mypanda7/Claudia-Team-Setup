@@ -1789,7 +1789,8 @@ PUSH_TAG = re.compile(r"(?<![`'\"\w])Hold:\s*owner\s*\(\s*(?:the )?push word[^()
 def stage_col(stage):
     """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides the column, but a card whose
     current part (before " Was: ") has one of the held, unfinished or dependency words, the wait for the owner's push word
-    alone aside, or its `Hold: owner` tag (PS59), is never Ready to push (P277, row 638; PS57)."""
+    alone aside, or its `Hold: owner` tag (PS59), is never Ready to push (P277, row 638; PS57). Done words are read only before
+    " Was: " (card 863)."""
     m = MARK.fullmatch(stage.split(";")[-1].strip())
     # the history after "Was:" is ignored, and the hub's own move marker is no word of the card after a wait (P277, row 638)
     now = PUSH_WAIT.sub(" ", PUSH_HOLD.sub(" ", re.split(r" was: ", stage.rpartition(";")[0] if m else stage, 1, re.I)[0]))
@@ -1798,8 +1799,8 @@ def stage_col(stage):
         col = next(c for c, n in COLS if n.casefold() == m.group(1).casefold())
     else:
         text = NEG.sub(" ", MARK.sub(" ", stage))
-        head = re.split(r" was: ", text, 1, re.I)[0]  # an audit pass named only in the history is not the card's state now (P277, row 638)
-        col = "good" if re.search(r"\bqueued on the wishlist\b", head, re.I) else next((c for rx, c in STAGE_MAP if rx.search(head if c == "ready" else text)), None)
+        head = re.split(r" was: ", text, 1, re.I)[0]  # done words and an audit pass in the history are not the card's state now (P277, row 638; card 863)
+        col = "good" if re.search(r"\bqueued on the wishlist\b", head, re.I) else next((c for rx, c in STAGE_MAP if rx.search(head if c in ("done", "ready") else text)), None)
         if col == "audit" and not re.search(r"\bqa pass|\baudit fail", head, re.I):  # (card 843) Audit from the history alone
             if AUDITED.search(UNAUDITED.sub(" ", head)):  # it waits for no audit; "qa" as a held audited card, never "ready" by these words
                 col = "qa"
@@ -12302,6 +12303,16 @@ def good_stage_selftest(tmp):
     assert not bad, "; ".join(bad)
 
 
+def was_done_selftest(tmp):
+    """(card 863) Done words after "Was:" are history: a reopened card is not in Live / Done, so Clear does not pick it."""
+    rows = (("1", "reopened. Was: live"), ("2", "sent to Developer. Was: QA PASS; pushed, live"), ("3", "queued again. Was: closed"),
+            ("4", "built a fix. Was: done in 0.9"), ("5", "live. Was: built"))
+    got = parse_kanban("| # | Piece | Stage |\n|---|---|---|\n" + "".join("| %s | a thing | %s |\n" % r for r in rows))[1]
+    drop_pushed(tmp, got)
+    cols = {r["n"]: r["col"] for r in got}
+    assert cols == {"1": "backlog", "2": "build", "3": "backlog", "4": "qa", "5": "done"}, "card 863: %r" % cols
+
+
 def marks_selftest(tmp):
     """The card time marks: first sight, started, hand-over, hold and release, Done, the file, the cap."""
     clock, path = ["2026-12-01T10:00Z"], os.path.join(tmp, "m-marks.json")
@@ -14882,6 +14893,7 @@ def run_selftest():
         ready_proof_selftest(tmp)
         marks_backfill_limits_selftest(tmp)
         good_stage_selftest(tmp)
+        was_done_selftest(tmp)
         priority_selftest(tmp)
         ensure_selftest(tmp)
         canon_selftest(tmp)
