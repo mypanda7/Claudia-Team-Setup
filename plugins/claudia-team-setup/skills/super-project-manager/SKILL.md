@@ -27,7 +27,9 @@ part it asks for with what is really out (where the project ships its work, such
 installed plugin; QA and audit passed; test where cheap) (card 870). All parts out and no "Open:" line: move it to
 Done and tell the owner in one line (card 870). Waiting only on the owner: name it to them (card 870). Never close
 on a report or a commit alone while a part is unmade (card 870). Each sweep also checks that every waiting card
-has a message (card 870).
+has a message (card 870). A card that no longer applies is closed as soon as possible, and you may ask the owner
+anytime to confirm a card can be closed (owner, 2026-12-27). That question goes like any other of yours, one at a
+time (card 870).
 
 1. Read the date, the conversation summary and the open task board (`tasks.md`) before you make a card. Note how far
    the project repo and the team repo are ahead of their remotes: that is the push-word backlog.
