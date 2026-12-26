@@ -1335,11 +1335,15 @@ def board_done_keep(hub, row: dict, open_subs: set, counts: dict):
     stage = row["stage"]
     now = re.split(r" was: ", stage, 1, re.I)[0]  # the history after "Was:" never proves a card finished
     moved = hub.MARK.fullmatch(stage.split(";")[-1].strip())
-    if not moved and (hub.stage_col(now)[0] != "done" or stage.endswith("\u2026") and now == stage):
+    said = hub.UNAUDITED.sub(" ", now)  # a clause with not, once, until, before and the like proves nothing
+    if not moved and (hub.stage_col(said)[0] != "done" or re.search(r"\b(?:queued|sent to|off hold)\b", now, re.I)
+                      or stage.endswith("\u2026") and now == stage):
         return "its current stage does not say done"
+    nxt = re.split(r" was: ", row["next"] or "", 1, re.I)[0]
     if "held" in row["tags"] or row.get("waiting"):
         return "held or waiting"
-    if hub.PARTIAL.search(now):
+    # P<n> names a part of a card; hub.PARTIAL knows only S<n>
+    if hub.PARTIAL.search(now) or hub.PARTIAL.search(nxt) or hub.DEPENDS.search(nxt) or re.search(r"\bP[0-9]+\b", nxt if moved else now + " " + nxt):
         return "names unfinished work"
     if row["n"] in open_subs:
         return "has an open subtask"
@@ -1475,7 +1479,9 @@ def board_archive_selftest() -> None:
     head = "| # | Piece | Stage | Next |\r\n|---|---|---|---|\r\n"
     row = lambda n, stage, nxt="Assigned: Builder": f"| {n} | piece {n} | {stage} | {nxt} |\r\n"
     keep = [row(2, "building. Was: live"), row(3, "queued again. Was: done in abc1234, closed"), row(4, "P1 live, P2 not built"),
-            row(5, "live. Hold: owner"), row(6, "live"), row(7, "live"), row(7, "live")]
+            row(5, "live. Hold: owner"), row(6, "live"), row(7, "live"), row(7, "live"),
+            row(10, "P1 to P3 and P5 are live"), row(11, "queued again by your \"make it live\""),
+            row(12, "in the next release, to check once it is pushed"), row(13, "live", "build P5. Assigned: Builder")]
     text = ("# BOARD\r\n\r\n" + head + row(1, "live") + "".join(keep) + "\r\n## Second\r\n\r\n" + head
             + row(9, "in review; card moved to Live / Done in Claudia 2030-01-01") + "\r\n## Subtasks\r\n"
             + "- [x] #1 ticked (was #40)\r\n- [ ] #6 open\r\n").encode("utf-8")
