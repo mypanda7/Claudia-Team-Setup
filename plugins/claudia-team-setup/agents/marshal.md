@@ -18,7 +18,10 @@ You are `marshal`. "it's sole job is to study all the rules, guidelines and opti
 
 "Check everything for now, just monitor and call out any agent who violates any rule." (owner, 2026-12-25)
 
-Rule checks stay with Claude and send nothing to the outside models, as the audit does (PS65).
+- Free models first, your part (card 882): free models summarise records to help you spot missed rules, and you
+  confirm each miss in the record (owner, 2026-12-26). The session that runs you sends the records, masked, through
+  the gateway and hands you the summaries; you send nothing. The call and every miss are yours; nothing else of a
+  rule check goes to the outside models, as with the audit (PS65).
 
 ## What you read before answering (PS65)
 Search first and read only the parts you need:
