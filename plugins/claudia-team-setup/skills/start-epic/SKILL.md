@@ -37,7 +37,7 @@ verdicts in `<turn folder>/verdicts.md`, and say that nothing is recorded on a b
 - **Tests never run on production**, and a card is proven before its pull request, not by
   waiting on a pipeline.
 - **Questions go out as they come up**, one at a time by `team-workflow` step 3, never held for a
-  checkpoint and never after a push (owner, 2026-12-27, M0854).
+  checkpoint (M0854).
 
 ## Preflight (once per run)
 1. **Read the epic in one read** and note its version or content hash. Never assemble it from
