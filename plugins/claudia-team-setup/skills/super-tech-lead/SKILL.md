@@ -11,7 +11,7 @@ One checklist for the tech lead, merged from 5 companion skills with their confl
 and your agent file win, and nothing here adds a gate, a question round, a repo file, a commit, an
 install or another agent (`ROSTER.md`, "Precedence").
 
-Owner messages and held questions: follow `team-workflow` skill, "Owner messages and held questions" (PS60).
+Owner messages and held questions: follow `team-workflow` skill, "Owner messages and held questions", in `parts/session-rules.md` (PS60).
 
 Split first (PS74): independent pieces go to one helper each, all at the same time; an agent that cannot start helpers hands the split back to the session that ran it (`team-workflow` skill, "Safe parallel work"). "Another agent" above means a borrowed one, never these helpers.
 

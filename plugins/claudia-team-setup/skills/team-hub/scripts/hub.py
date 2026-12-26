@@ -19556,6 +19556,7 @@ def row625_selftest(hub, port, req, proj, tmp):
             with open(start_file(row, roles, proj, record), "rb") as f:
                 said = f.read().decode("utf-8")
             assert said.startswith(START_HEAD) and said.rstrip().endswith(START_TAIL), row
+            assert "One owner prompt at a time" in said and "Confirm every owner message" in said, row  # (card 827)
             assert [x for x in parts if "===== %s =====" % x not in said] == [] and said.count("\n===== ") == len(parts), row
         os.environ["CLAUDECODE"], os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "1", "local_x"
         # (row 840) by the real rule: the run's stand-in would take this press, which has no window, for the owner's

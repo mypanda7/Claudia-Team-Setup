@@ -196,17 +196,3 @@ Owner, 2026-12-01; applies to every main session, sub session, agent and sub-age
 - Until the owner answers, only the conflicting part waits; other work goes on.
 - If you already chose a side without asking, put that choice to the owner as a question instead of
   only noting it in the record (DEVIATIONS, LIMITS).
-
-## Owner messages and held questions
-
-One owner prompt at a time (owner, 2026-12-23), and never run `hub.py withdraw` to swap an open prompt for another.
-A second question may be sent with `hub.py ask`, one question per ask: the hub keeps it waiting until the open one
-closes (card 772). One that depends on the open one's answer is asked after you have read that answer
-(team-workflow, step 3).
-
-Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
-window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
-before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
-long turn, send that line when your next tool round starts (team-workflow, step 3).
-
-Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").

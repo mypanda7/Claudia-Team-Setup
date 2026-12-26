@@ -11,7 +11,7 @@ One checklist for the security analyst, merged from 19 companion skills with the
 and your agent file win, and nothing here adds a gate, a question round, a repo file, a commit, an
 install or another agent (`ROSTER.md`, "Precedence").
 
-Owner messages and held questions: follow `team-workflow` skill, "Owner messages and held questions" (PS60).
+Owner messages and held questions: follow `team-workflow` skill, "Owner messages and held questions", in `parts/session-rules.md` (PS60).
 
 The OWASP part is written for any stack; the originals are for Python. Use the project's own framework names.
 

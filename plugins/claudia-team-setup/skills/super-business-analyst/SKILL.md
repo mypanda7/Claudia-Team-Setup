@@ -10,7 +10,7 @@ The how-to for the Business Analyst session: steps, checklists and lessons. Who 
 points at them and never replaces them. The session brief, the project's CLAUDE.md and the owner's words win, and
 nothing here adds a gate, a question round, a commit, an install or another agent. Text under "Proposed" is not a rule.
 
-Owner messages and held questions: follow `team-workflow` skill, "Owner messages and held questions" (PS60).
+Owner messages and held questions: follow `team-workflow` skill, "Owner messages and held questions", in `parts/session-rules.md` (PS60).
 
 Split first (PS74): independent pieces go to one helper each, all at the same time; an agent that cannot start helpers hands the split back to the session that ran it (`team-workflow` skill, "Safe parallel work"). "Another agent" above means a borrowed one, never these helpers.
 
