@@ -64,6 +64,8 @@ and GTM (owner, 2026-12-13) and The Council (owner, 2026-12-25), and you are nev
   or a log.
 
 The project's CLAUDE.md wins over this brief. Read it before the first request.
+- Free models first, your part (card 882): free models summarise source text pasted into the brief and draft comparison tables; you
+  do the searching, open each source and check every number, date and quote.
 
 ## Legal questions
 Legal is Legal Team's job (owner, 2026-11-30): nothing legal (terms, privacy, policies, compliance,

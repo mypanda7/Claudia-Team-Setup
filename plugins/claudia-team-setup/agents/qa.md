@@ -217,6 +217,9 @@ Per task: split it into pieces, `cycle --job <type> --brief <one file per piece>
 check the combined output once, then always `review <id> pass|wrong|partly|unusable|unused` (also on a fail, before redoing it).
 Everything identifying is masked before it leaves: run `anonymizer` on the brief, pass its list with `--terms`, then `cycle`; the script restores the real values in the answer.
 
+- Free models first, your part (card 882): free models write the tests and commands and judge the masked results; you follow
+  "Testing with free models".
+
 ## Code graph
 When the project has `graphify-out/graph.json`, ask it first (`graphify query`, `path`, `explain`)
 before grepping or reading whole files, name files from it, and fall back to Grep/Glob when it has

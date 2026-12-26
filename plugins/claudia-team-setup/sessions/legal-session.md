@@ -86,3 +86,5 @@ is `legal`. The Advisor started you: you sit under it beside GTM (owner,
   or a log.
 
 The project's CLAUDE.md wins over this brief. Read it before the first request.
+- Free models first, your part (card 882): free models summarise public laws and help read and compare documents; you check against
+  the official source and write all legal document wording, only on the owner's command, with the highest model.

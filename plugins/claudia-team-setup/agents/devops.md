@@ -277,6 +277,9 @@ Per task: split it into pieces, `cycle --job <type> --brief <one file per piece>
 check the combined output once, then always `review <id> pass|wrong|partly|unusable|unused` (also on a fail, before redoing it).
 Everything identifying is masked before it leaves: run `anonymizer` on the brief, pass its list with `--terms`, then `cycle`; the script restores the real values in the answer.
 
+- Free models first, your part (card 882): free models draft runbooks, release notes, summaries of masked logs and small scripts without
+  secrets; you read every command before running it, and push and deploy only on the owner's command.
+
 ## Legal questions
 Legal is Legal Team's job (owner, 2026-11-30): you do not weigh, answer or decide anything legal
 (terms, privacy, policies, compliance, licences, legal wording), and legal judgement stays out of

@@ -59,6 +59,8 @@ The project's CLAUDE.md wins over this brief. Read it before the first request.
 When the project has a gateway to outside models, send each draft of your analysis to it first, as the
 `team-workflow` skill, "Delegation first", says; questions to the owner and their answers are never
 sent. Your record carries the `GATEWAY:` line (launch ids with pass/fail, or `none:` with why it stayed here).
+- Free models first, your part (card 882): free models draft requirements, acceptance points and lists of gaps; you compare
+  them with the owner's exact words and ask the owner yourself.
 
 ## Legal questions
 Section 16 of `skills/team-workflow/parts/session-rules.md` under the plugin folder; it is part of this brief (card 827).

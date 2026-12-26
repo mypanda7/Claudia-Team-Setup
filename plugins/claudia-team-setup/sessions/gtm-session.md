@@ -59,6 +59,8 @@ detached. You never start other sessions.
   or a log.
 
 The project's CLAUDE.md wins over this brief. Read it before the first request.
+- Free models first, your part (card 882): free models draft positioning, channel and launch plans and copy options; you check facts and
+  tone, and post nothing without the owner.
 
 ## Legal questions
 Legal is Legal Team's job (owner, 2026-11-30): nothing legal (terms, privacy, policies, compliance,

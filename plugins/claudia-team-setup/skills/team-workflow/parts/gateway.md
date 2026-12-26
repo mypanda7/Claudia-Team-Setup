@@ -243,6 +243,36 @@ Sessions stay on Claude, and every result is reviewed here before it is used; on
 review is redone here. Code for auth, permissions, money or migrations is still written and
 checked here: an outside draft of it is never used as it is.
 
+### How to do free models first (card 882)
+- Claude writes only the short part of a brief: the task, the rules that apply, the answer format and what done
+  means; reuse one short template per job type (card 882).
+- The gateway cannot attach files: join the needed files into the brief with a shell command, never by retyping
+  them; list the identifying terms once for all pieces (`--terms`) (card 882).
+- One function, section or list per piece; independent pieces go in one `cycle` run in the background; read the
+  combined answer once, not each round (card 882).
+- It costs more than it saves when the instructions are longer than the answer, Claude reads files only to describe
+  them, or Claude rewrites the answer; then group tiny jobs of one kind in one run, or use `--text` (card 882).
+- 200 KB is the ceiling: later rounds and judge prompts add the previous answer, so leave room (card 882).
+- Six points (card 882):
+  1. Label each job with its type (`--job`); it and the model options cover the whole run, so one run per type (card 882).
+  2. Name a strong writer and judge for the type (`--model`, `--checker-model a,b`) from `scores`; judge calls are
+     scored under job `check` (card 882).
+  3. Keep pieces small, and give each the whole file or section and one example of a good answer (card 882).
+  4. For code and test lists, a run check judges too: the gateway runs nothing, so Claude reads and runs it and puts
+     the failing output in the next brief; a clean exit alone does not prove the answer right (card 882).
+  5. Put a checklist for the judges in the brief (they get the brief plus the answer); it is not enough alone, and
+     two approvals are not proof, so Claude's check stays (card 882).
+  6. Against rate limits, send in batches: several smaller `cycle` runs one after another; more providers only on
+     the owner's yes, with keys added by the owner (card 882).
+- A failed answer: split it smaller and send it once more; if it fails again, Claude does it and says so, as under
+  "Skipping it" above (card 882).
+- Verdict: `review <id> pass|wrong|partly|unusable|unused` for every doer id the run prints, earlier rounds included,
+  also on a fail; `unused` for one nobody judged or used (card 882).
+- Measures (card 882): pass rate per job and model (`scores --last 10`; a round a judge sent back counts as a fail
+  unless reviewed again); judge approvals Claude then failed (`scores --job check`, column `wrong`); results naming a gateway job against `none:`, and answers with no verdict; Claude tokens per
+  finished task before and after on similar tasks (the gateway does not measure this); faults QA or the audit finds
+  in free-model work, which must not rise (card 882).
+
 ### Claude cycle (FreeLLM down or no allowance)
 - The owner asked, typed in AI Project Manager: "If FreeLLM is unavailable do we still have the executor judge setup using claude?" and "Can we also create multiple executor and judges to replicate how it is done via freellm?" (owner, 2026-12-23). The rest of this section is the answer (PS41).
 - Switch: run `gateway.py ... health` once per task, before the split. Only when it fails, answers `down`, or the
