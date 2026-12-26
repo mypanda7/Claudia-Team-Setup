@@ -269,7 +269,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
          "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices", "/api/chat/violation", "/api/chat/retry",
-         "/api/board/push/confirm", "/api/update")
+         "/api/board/push/confirm", "/api/update", "/api/action")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -300,7 +300,12 @@ def _push_line_on(text, want=PUSH_LINE):
     break at \\n, \\r\\n and \\r only, never at U+2028, \\x0b, \\x85 and the like. A fence closes with its own character and
     at least its length; an unclosed fence or comment hides the rest; a line that touches an unclosed comment counts for
     nothing. shortcut: a fence inside a list item or a quote is not seen, and an inline `<!--` in a code span opens a comment: both err to off."""
-    on, fence, comment = False, None, False
+    return want in list(_md_lines(text))
+
+
+def _md_lines(text):
+    """The lines of this text that count as written (see _push_line_on), lower case, without a list dash."""
+    fence, comment = None, False
     for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         if comment:
             _, comment = _comment_scan(line, True)
@@ -319,8 +324,7 @@ def _push_line_on(text, want=PUSH_LINE):
             t, comment = _comment_scan(t, False)
             t = t.strip(" \t")
             if not comment:
-                on = on or (t[2:] if t.startswith("- ") else t).strip(" \t").lower() == want
-    return on
+                yield (t[2:] if t.startswith("- ") else t).strip(" \t").lower()
 
 
 def push_enabled(project, fresh=False, want=PUSH_LINE):
@@ -364,7 +368,7 @@ UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F
 SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
           "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set", "/api/notices",
-          "/api/chat/retry", "/api/board/push/confirm", "/api/update")
+          "/api/chat/retry", "/api/board/push/confirm", "/api/update", "/api/action")
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
 # answers and questions still fit beside them
 QUEUE_MAX = 100
@@ -8577,7 +8581,7 @@ class Hub:
         if not (exe and VERSION and self.log_dir and installed(os.path.join(os.path.expanduser("~"), ".claude"), self.project)[0]):
             return 409, {"error": "unavailable"}
         with self.update_lock:
-            if self.updating in ("running", "updated"):
+            if self.updating in ("running", "updated") or push_busy(self):  # (row 737) not while a push or an action runs
                 return 409, {"error": "busy"}
             self.updating = "running"
         threading.Thread(target=self._update, args=(exe,), daemon=True).start()
@@ -9145,7 +9149,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # (row 624) refused by default: only OPEN_POSTS and the two pairing routes are for an unconfirmed window
         if (method == "POST" and path not in OPEN_POSTS + ("/api/chat/pair", "/api/chat/pair-code")
                 and (me is None or not hub.chat.confirmed(me))):
-            if path in ("/api/board/push", "/api/board/push/confirm"):  # (row 679) a refused press leaves its line too
+            if path in ("/api/board/push", "/api/board/push/confirm", "/api/action"):  # (row 679) a refused press leaves its line too
                 push_note(hub, str(me), "locked", time.time())
             return self.err(403, "confirm")
         if path == "/api/chat/file" and method == "POST":
@@ -9171,6 +9175,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             code, doc = hub.chat.view(me, busy_rows(hub) if hub.chat.pushed or hub.chat.told else ())  # the agents list only for a press or a tell
             if code == 200 and "push" in doc:
                 doc["push"] = push_view(hub, me, doc["push"])
+            if code == 200 and hub.chat.confirmed(me):  # (row 737) only when a switch line names an action
+                actions = action_view(hub, me)
+                if actions:
+                    doc["actions"] = actions
             if code == 200 and hub.chat.confirmed(me):
                 doc["update"] = {"state": hub.updating, "version": VERSION}
             return self.js(code, doc)
@@ -9531,6 +9539,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.js(*hub.update()) if op == {} else self.err(400, "bad_request")
         if path == "/api/board/push/confirm":
             return self.js(*push_confirm(hub, op, me))
+        if path == "/api/action":  # (row 737) the one route that runs a named action
+            return self.js(*action_press(hub, op, me))
         if path == "/api/tasks":
             return self.js(*apply_op(hub.store, op, keys()))
         if path == "/api/chat/pair-code" and set(op) <= {"auto"} and op.get("auto", True) is True:  # {} or {"auto": true}, nothing else (P246)
@@ -9780,13 +9790,17 @@ PUSH_KEEP, PUSH_ROW, PUSH_STATES = 600, "devops", ("pushed", "stopped", "part", 
 
 
 def push_busy(hub, now=None):
-    """True while the run record says `running` and is younger than PUSH_KEEP seconds: the hub does not end itself then."""
-    try:
-        run = push_run_load(hub.chat.db)
-        age = (now or time.time()) - saved_epoch(run["at"])
-        return run.get("state") == "running" and 0 <= age < PUSH_KEEP
-    except Exception:  # no database, no record, an unreadable time: nothing to protect
-        return False
+    """True while the run record of a push or of a named action (row 737) says `running` and is younger than PUSH_KEEP seconds: the hub does
+    not end itself then, and nothing else that runs starts."""
+    for load in (push_run_load, action_run_load):
+        try:
+            run = load(hub.chat.db)
+            age = (now or time.time()) - saved_epoch(run["at"])
+            if run.get("state") == "running" and 0 <= age < PUSH_KEEP:
+                return True
+        except Exception:  # no database, no record, an unreadable time: nothing to protect
+            pass
+    return False
 
 
 def push_words(run):
@@ -10209,7 +10223,8 @@ def ensure_log(state_dir, kind, reason, once=False, name="-ensure.log"):
 
 
 # --- push from Claudia, store and logs (row 679 P4): fixed words, card numbers and short shas only; never a PIN, key, git text, address or path
-PUSH_WORDS = ("wrong", "locked", "changed", "off", "unlocked", "started", "pushed", "stopped", "capped", "store", "remote", "confirmed")
+PUSH_WORDS = ("wrong", "locked", "changed", "off", "unlocked", "started", "pushed", "stopped", "capped", "store", "remote", "confirmed",
+              "done", "failed", "busy")
 PUSH_CAP = None  # real pushes per UTC day, hub-wide (Security U5); none since the owner chose no limits (2026-12-23), a number turns the cap back on
 PUSH_DIGESTS_KEEP = 20
 PUSH_ATTEMPT_DAYS = 90
@@ -10277,14 +10292,14 @@ def push_digest_mark(db, digest, now):
         raise PushStoreError("store")
 
 
-def push_attempt(project, state_dir, device, word, now):
-    """One line `<UTC time> <8 hex of a hash of the device id> <word>` in `<state>/<project key>-push-attempts.log`; lines older
+def push_attempt(project, state_dir, device, word, now, action=None):
+    """One line `<UTC time> <8 hex of a hash of the device id> <word>[ <action name>]` in `<state>/<project key>-push-attempts.log`; lines older
     than 90 days go on every write. A word outside PUSH_WORDS is a ValueError and nothing is written."""
-    if word not in PUSH_WORDS:
+    if word not in PUSH_WORDS or (action is not None and action not in ACTIONS):
         raise ValueError("word")
     path = os.path.join(state_dir, sha(project)[:16] + "-push-attempts.log")
-    line = "%s %s %s\n" % (datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                           hashlib.sha256(str(device).encode("utf-8", "replace")).hexdigest()[:8], word)
+    line = "%s %s %s%s\n" % (datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                             hashlib.sha256(str(device).encode("utf-8", "replace")).hexdigest()[:8], word, " " + action if action else "")
     cut = datetime.fromtimestamp(now - PUSH_ATTEMPT_DAYS * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         try:
@@ -11046,11 +11061,11 @@ PUSH_WORKER = [None]  # the last worker thread (the selftest joins it)
 PUSH_ATTEMPT_LOCK = threading.Lock()  # push_attempt rewrites its file whole: the route and the worker take turns
 
 
-def push_note(hub, wid, word, now):
+def push_note(hub, wid, word, now, action=None):
     """One attempt-log line for a press, never raising and never in two places at once."""
     try:
         with PUSH_ATTEMPT_LOCK:
-            push_attempt(hub.project, hub.log_dir, wid, word, now)
+            push_attempt(hub.project, hub.log_dir, wid, word, now, action)
     except (ValueError, OSError, TypeError):
         pass
 PUSH_BODY = {"rows", "rev", "release", "pin"}
@@ -11178,6 +11193,22 @@ def push_worker(hub, project, rel, run, wid, stored):
         pass
 
 
+def press_pin(cs, key, pin, now):
+    """The PIN typed in a press, for every route that runs something (row 737, C6): None when it is right (the window is marked), else
+    (code, body, word)."""
+    said, _, _, wait = pin_check(cs, pin, key)  # (Security G1) `key` is a proven browser's, so "gate" only when it was put out while this try waited
+    if said == "gate":
+        return 429, {"error": "wait", "wait": wait}, "locked"
+    if said == "wait":
+        return 429, {"error": "wait", "wait": 1}, "locked"
+    if said == "none":
+        return 409, {"error": "no_password"}, "locked"
+    if said == "wrong":
+        return 403, {"error": "wrong"}, "wrong"
+    unlock_set(key, now)
+    return None
+
+
 def push_late(hub, rel, rows, rev, now):
     """The checks a press makes again under the push lock, so a second window cannot reuse a digest or pass the cap after a fast first run:
     None, or (code, body, word). Raises PushStoreError."""
@@ -11239,16 +11270,9 @@ def push_press(hub, op, me, now=None):
         if gone or not unlock_valid(key, now):  # (row 737 D4) a release that deletes takes the PIN in this very press
             if not pin:
                 return end(403, {"error": "pin"}, "locked")
-            said, _, _, wait = pin_check(cs, pin, key)  # (Security G1) `key` is a proven browser's, so "gate" only when it was put out while this try waited
-            if said == "gate":
-                return end(429, {"error": "wait", "wait": wait}, "locked")
-            if said == "wait":
-                return end(429, {"error": "wait", "wait": 1}, "locked")
-            if said == "none":
-                return end(409, {"error": "no_password"}, "locked")
-            if said == "wrong":
-                return end(403, {"error": "wrong"}, "wrong")
-            unlock_set(key, now)
+            refused = press_pin(cs, key, pin, now)
+            if refused:
+                return end(*refused)
             typed.append(1)
         if (not rel or changes is None or not hmac.compare_digest(rel["_digest"].encode(), rel_in["digest"].encode("utf-8", "replace"))
                 or not view_token_take(rel_in["view"], push_bound(rel["_digest"], changes), now)):
@@ -11306,9 +11330,167 @@ def push_press(hub, op, me, now=None):
     return 200, {"state": "pushing"}
 
 
+# --- (row 737 P1) named actions the hub runs itself. The list is this dict and nothing else (Security C4): name -> {"facts": fn(project) -> a dict
+# of what would happen, or None on any doubt; "run": fn(project, facts) -> (ok, a short line of counts)}. A new name is a code change.
+ACTIONS = {}
+ACTION_BODY = {"name", "digest", "view", "pin"}
+ACTION_LINE = "claudia runs:"  # the CLAUDE.md line, typed by the owner: the names it lists are on, unknown words are ignored
+ACTION_WORKER = [None]  # the last worker thread (the selftest joins it)
+ACTION_OFTEN = 3  # more starts of one action than this in an hour: one extra line, never a refusal
+ACTION_FACTS, ACTION_FACTS_TTL = {}, 60  # name -> (until, facts), for the page's poll only; a press works them out again
+
+
+def action_switch(project):
+    """The known actions a CLAUDE.md line of the project switches on, read fresh, sorted; none on any doubt."""
+    path = os.path.join(project, "CLAUDE.md")
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > PUSH_FILE_MAX:
+            return []
+        with open(path, "rb") as f:
+            text = f.read(PUSH_FILE_MAX + 1).decode("utf-8", "replace").lstrip("\ufeff")
+    except (OSError, ValueError):
+        return []
+    got = {w.strip(" .") for line in _md_lines(text) if line.startswith(ACTION_LINE) for w in line[len(ACTION_LINE):].split(",")}
+    return sorted(got & set(ACTIONS))
+
+
+def action_digest(name, facts):
+    return "action:" + hashlib.sha256(json.dumps([name, facts], sort_keys=True).encode()).hexdigest()
+
+
+def action_run_load(db):
+    run = push_doc(db, "action", None)
+    return run if isinstance(run, dict) else None
+
+
+def action_line(hub, text):
+    """The hub's own chat line about an action, only of the characters such a line may hold. False when it did not go."""
+    return bool(hub.chat.push_line(PUSH_ROW, " ".join(re.sub(r"[^A-Za-z0-9 ,.:#()-]+", " ", text).split())[:400]))
+
+
+def action_worker(hub, run, facts, wid, today, hour):
+    """The one thread of a press: the start line, the runner, then the record, the end line, DevOps and the attempt log. Never raises."""
+    name, ok, said = run["name"], False, "not run"
+    try:
+        short = hashlib.sha256(str(wid).encode("utf-8", "replace")).hexdigest()[:8]
+        # an action whose start line did not reach the chat does not run, as a delete does not (D8)
+        if action_line(hub, "Claudia action started from window %s: %s, action %d today" % (short, name, today)):
+            if hour == ACTION_OFTEN + 1:
+                action_line(hub, "Claudia has run %s %d times in the last hour" % (name, hour))
+            ok, said = ACTIONS[name]["run"](hub.project, facts)
+    except Exception:
+        ok, said = False, "stopped by an error"
+    try:
+        ACTION_FACTS.clear()
+        try:
+            push_doc_put(hub.chat.db, "action", dict(run, state="done" if ok else "failed"))
+        except PushStoreError:
+            pass  # the record stays `running`: the next start reports it
+        action_line(hub, "Claudia action %s: %s, action %d today" % (name, said, today))
+        hub.chat.push_result(PUSH_ROW, "Claudia action %s: %s." % (name, "done" if ok else "failed"))
+        push_note(hub, wid, "done" if ok else "failed", time.time(), name)
+    except Exception:
+        pass
+
+
+def action_press(hub, op, me, now=None):
+    """POST /api/action {name, digest, view, pin}: (code, body). The same gate as a push; what runs is what was shown (the digest is worked out
+    again); one run at a time across pushes, updates and actions; every press leaves one attempt line. No chat text, answer or note reaches it."""
+    now, asked = time.time() if now is None else now, time.monotonic()
+    cs, project = hub.chat, hub.project
+    ok, key, wid = cs.push_who(me)
+    name = op.get("name") if isinstance(op.get("name"), str) and op["name"] in ACTIONS else None
+
+    def end(code, body, word):
+        push_note(hub, wid, word, now, name)
+        return code, body
+    if not ok:
+        return end(403, {"error": "confirm"}, "locked")
+    if set(op) != ACTION_BODY or not all(isinstance(v, str) for v in op.values()) or len(op["pin"]) > 8 or not name:
+        return end(400, {"error": "bad_request"}, "changed")
+    if name not in action_switch(project):
+        return end(409, {"error": "off"}, "off")
+    if push_blocked_until(cs.db) > now:
+        return end(409, {"error": "blocked"}, "locked")
+    if not key:  # a window opened by a link
+        return end(403, {"error": "pin"}, "locked")
+    try:
+        if not unlock_valid(key, now):
+            if not op["pin"]:
+                return end(403, {"error": "pin"}, "locked")
+            refused = press_pin(cs, key, op["pin"], now)
+            if refused:
+                return end(*refused)
+        facts = ACTIONS[name]["facts"](project)
+        digest = None if facts is None else action_digest(name, facts)
+        if not digest or digest != op["digest"] or not view_token_take(op["view"], digest, now):
+            return end(409, {"error": "changed"}, "changed")
+        with cs.push_lock:
+            now += time.monotonic() - asked
+            if not cs.confirmed(me) or not unlock_valid(key, now):
+                return end(403, {"error": "pin"}, "locked")
+            if name not in action_switch(project):
+                return end(409, {"error": "off"}, "off")
+            if push_busy(hub, now) or getattr(hub, "updating", None) == "running":
+                return end(409, {"error": "busy"}, "busy")
+            seen = push_doc(cs.db, "action.seen", [])  # [[time, name]] of the starts of the last day: shown in the lines, never a limit
+            seen = [x for x in seen if now - x[0] < 86400] + [[now, name]]
+            run = {"v": 1, "id": secrets.token_hex(4), "at": utc(), "name": name, "state": "running"}
+            push_doc_put(cs.db, "action.seen", seen[-500:])
+            push_doc_put(cs.db, "action", run)
+            today = sum(n == name and push_day(t) == push_day(now) for t, n in seen)
+            hour = sum(n == name and now - t < 3600 for t, n in seen)
+            push_note(hub, wid, "started", now, name)
+            t = ACTION_WORKER[0] = threading.Thread(target=action_worker, args=(hub, run, facts, wid, today, hour), daemon=True)
+            t.start()
+    except PushStoreError:
+        return end(503, {"error": "store"}, "store")
+    return 200, {"state": "running"}
+
+
+def action_view(hub, me, now=None):
+    """The `actions` part of GET /api/chat: one {name, state} for each action switched on; a window with a valid unlock also gets the facts, their
+    digest and a single-use view token. [] while nothing is switched on."""
+    now = time.time() if now is None else now
+    names = action_switch(hub.project)
+    if not names:
+        return []
+    _, key, _ = hub.chat.push_who(me)
+    try:
+        last = action_run_load(hub.chat.db) or {}
+    except PushStoreError:
+        return []
+    out = []
+    for name in names:
+        row = {"name": name, "state": last.get("state") if last.get("name") == name else None}
+        if unlock_left(key, now):  # never for a locked window: no facts, no token
+            got = ACTION_FACTS.get((hub.project, name))
+            if not got or got[0] <= now:
+                got = ACTION_FACTS[(hub.project, name)] = (now + ACTION_FACTS_TTL, ACTIONS[name]["facts"](hub.project))
+            if got[1] is not None:
+                digest = action_digest(name, got[1])
+                row.update(facts=got[1], digest=digest, view=view_token_issue(digest, now, key))
+        out.append(row)
+    return out
+
+
+def action_recover(hub):
+    """At a hub start: an action left `running` by a hub that ended is reported once. Nothing is ever run again."""
+    try:
+        run, w = action_run_load(hub.chat.db), ACTION_WORKER[0]
+        if not run or run.get("state") != "running" or run.get("name") not in ACTIONS or (w and w.is_alive()):
+            return
+        push_doc_put(hub.chat.db, "action", dict(run, state="failed"))
+        action_line(hub, "Claudia action %s: cut off by a restart, not run again" % run["name"])
+    except Exception:
+        return
+
+
 def push_recover_loop(hub, project, stop, every=30):
     """(row 679) At a start: push_recover until it has nothing left to wait for, so a record younger than 600 s is reported once it is old
     enough, not at the next restart. Ends when the record is another run's (a press made in this process owns its own) or a worker is alive."""
+    action_recover(hub)
     try:
         first = (push_run_load(hub.chat.db) or {}).get("id")
         while not stop.is_set():
@@ -11440,7 +11622,9 @@ def pin_check_selftest():
             # 6 only pin_check checks a PIN: a third caller of the check fails this test
             text = inspect.getsource(sys.modules[__name__])
             assert text.count(".check_" + "password(") == 1 and ".check_" + "password(" in inspect.getsource(pin_check), "a PIN is checked outside pin_check"
-            assert "pin_check(" in inspect.getsource(push_press) and "pin_check(" in inspect.getsource(Handler.device_password)
+            # (row 737 C6) every route that runs something takes its PIN through press_pin, and that is pin_check
+            assert all("press_pin(" in inspect.getsource(f) for f in (push_press, action_press)) and "pin_check(" in inspect.getsource(press_pin)
+            assert "pin_check(" in inspect.getsource(Handler.device_password)
             assert "M1b gate and count, shared with Push; no gate for a proven remembered browser" in inspect.getsource(Handler.device_password) and "M1 is not " + "built" not in text
             assert "push_note(" in inspect.getsource(Handler.password_set), "a PIN change leaves no `changed` line"
             # 7 F2: a PIN change keeps its 24-hour block in the database; a restart (new memory, same file) still blocks the push route
@@ -12106,6 +12290,116 @@ def push_route_selftest():
             DETAIL_CACHE.clear()
 
 
+def action_selftest():
+    """(row 737 P1) The frame of the named actions with a stand-in action: throwaway folders, a made-up PIN, put back at the end."""
+    import inspect
+    assert "/api/action" in SIGNED and "/api/action" in POSTS, "FAIL there is no route for named actions"
+    assert "/api/action" not in SESSION_ROUTES and "/api/action" not in OPEN_POSTS, "FAIL a session can reach the actions"
+    keep = dict(ACTIONS)
+    saved = UNLOCK["marks"], UNLOCK["block"], dict(VIEW_TOKENS)
+    UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
+    runs, state = [], {"n": 1}
+    PIN_TEXT = "4321"  # made up
+    with tempfile.TemporaryDirectory() as base:
+        pj, sd = os.path.join(base, "acmeproj"), os.path.join(base, "state")
+        os.makedirs(pj)
+        os.makedirs(sd)
+        setmd = lambda text: pathlib.Path(pj, "CLAUDE.md").write_text(text, encoding="utf-8")
+        db = Db(db_file(sd, pj))
+        cs = ChatStore(time.monotonic, project=pj)
+        cs.db = db
+        cs.devices = type("D", (), {"fresh": lambda self, d: True, "known": lambda self, d: True})()
+        setattr(cs, "check_" + "password", lambda text: ("ok", "g") if text == PIN_TEXT else ("wrong", None))  # built at run time, as above
+        for pid, via, d in (("pd", "device", "a" * 16), ("pl", "link", None)):
+            cs.pairs[pid] = {"revoked": False, "closed": False, "via": via, "device": d}
+        hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd, "updating": None})()
+        ACTIONS.clear()
+        ACTIONS["demo"] = {"facts": lambda p: {"n": state["n"]}, "run": lambda p, f: (runs.append(f), (True, "removed %d" % f["n"]))[1]}
+        said = lambda: [m["text"] for m in cs.convs.get("devops", []) if m["from"] == "them"]
+        t = time.time()
+
+        def press(me="pd", pin="", digest=None, view=None, name="demo"):
+            row = (action_view(hub, me, t) or [{}])[0]
+            body = {"name": name, "digest": digest or row.get("digest") or "none", "view": view or row.get("view") or "none", "pin": pin}
+            got = action_press(hub, body, me, t)
+            if ACTION_WORKER[0]:
+                ACTION_WORKER[0].join(10)
+                ACTION_WORKER[0] = None
+            ACTION_FACTS.clear()
+            return got
+
+        try:
+            # off: no line, or a line that does not name it
+            assert press(pin=PIN_TEXT) == (409, {"error": "off"}) and not runs and action_view(hub, "pd", t) == [], "FAIL off with no line"
+            setmd("Claudia runs: nothing, at all\n")
+            assert press(pin=PIN_TEXT)[0] == 409 and not runs
+            setmd("- Claudia runs: demo, unknown.\n")
+            assert action_switch(pj) == ["demo"]
+            # the gate: no unlock and no PIN, a wrong PIN, a link window, a name that is not on the list, another body
+            assert action_view(hub, "pd", t) == [{"name": "demo", "state": None}], "FAIL a locked window got facts"
+            assert press() == (403, {"error": "pin"}) and press(pin="0000") == (403, {"error": "wrong"}) and not runs
+            assert press("pl", PIN_TEXT) == (403, {"error": "pin"}) and press(name="other", pin=PIN_TEXT)[0] == 400
+            assert action_press(hub, {"name": "demo"}, "pd", t)[0] == 400 and not runs
+            unlock_set("d:" + "a" * 16, t)
+            # shown equals run
+            row = action_view(hub, "pd", t)[0]
+            assert row["facts"] == {"n": 1} and row["digest"] == action_digest("demo", {"n": 1}), row
+            state["n"] = 2
+            assert press(digest=row["digest"], view=row["view"]) == (409, {"error": "changed"}) and not runs, "FAIL something else than shown ran"
+            assert press(view="nope")[0] == 409 and not runs
+            assert press() == (200, {"state": "running"}) and runs == [{"n": 2}], "FAIL a good press did not run once"
+            assert [x for x in said() if "action" in x][-2:] == [said()[-2], said()[-1]] and said()[-2].startswith("Claudia action started from window ")
+            assert said()[-1] == "Claudia action demo: removed 2, action 1 today", said()
+            assert action_run_load(db)["state"] == "done" and any(m.get("result") for m in cs.convs["devops"]), "FAIL no record or result"
+            with open(os.path.join(sd, sha(pj)[:16] + "-push-attempts.log"), encoding="utf-8") as f:
+                assert f.read().splitlines()[-1].endswith(" done demo"), "FAIL the attempt log does not name the action"
+            # a loop shows: more than three starts in an hour is one extra line, never a refusal
+            for _ in range(4):
+                assert press()[0] == 200
+            assert len([x for x in said() if x == "Claudia has run demo 4 times in the last hour"]) == 1 and len(runs) == 5, said()
+            # one at a time, both ways
+            run = {"v": 1, "id": "ab12", "at": utc(), "cards": [], "repos": {}, "state": "running", "told": False}
+            push_run_save(db, run)
+            assert press() == (409, {"error": "busy"}) and len(runs) == 5, "FAIL an action ran during a push"
+            push_run_save(db, dict(run, state="done", told=True))
+            hub.updating = "running"
+            assert press()[0] == 409 and len(runs) == 5, "FAIL an action ran during an update"
+            hub.updating = None
+            push_doc_put(db, "action", {"v": 1, "id": "cd34", "at": utc(), "name": "demo", "state": "running"})
+            assert push_busy(hub) and press()[0] == 409 and len(runs) == 5, "FAIL a second run started"
+            action_recover(hub)
+            action_recover(hub)
+            assert not push_busy(hub) and len([x for x in said() if "cut off" in x]) == 1 and len(runs) == 5, "FAIL the left-over run"
+            # no start line, no run
+            real_line = cs.push_line
+            cs.push_line = lambda row, text, **m: False
+            try:
+                assert press()[0] == 200 and len(runs) == 5 and action_run_load(db)["state"] == "failed", "FAIL ran with no start line"
+            finally:
+                cs.push_line = real_line
+            # a PIN change blocks; no database runs nothing
+            UNLOCK["block"] = t + 100
+            assert press(pin=PIN_TEXT) == (409, {"error": "blocked"}) and len(runs) == 5
+            UNLOCK["block"] = 0.0
+            row = action_view(hub, "pd", t)[0]
+            cs.db = None
+            got = press(digest=row["digest"], view=row["view"])
+            assert got == (503, {"error": "store"}) and len(runs) == 5, got
+            cs.db = db
+            # (C6) by the source: a runner is called from one place, and only the gated press starts that place
+            src = inspect.getsource(sys.modules[__name__])
+            assert src.count('["run"]' + "(") == 1 and '["run"]' + "(" in inspect.getsource(action_worker), "FAIL a second caller of a runner"
+            assert src.count("target=" + "action_worker") == 1 and "target=" + "action_worker" in inspect.getsource(action_press)
+        finally:
+            db.close()
+            ACTIONS.clear()
+            ACTIONS.update(keep)
+            ACTION_FACTS.clear()
+            UNLOCK["marks"], UNLOCK["block"] = saved[0], saved[1]
+            VIEW_TOKENS.clear()
+            VIEW_TOKENS.update(saved[2])
+
+
 def push_view_selftest():
     """(row 679 P9b, F4 and F6) The sheet's detail for an unlocked window only, cached 60 s, and one view token per window and digest. Fakes only."""
     names = ("push_enabled", "release_load", "run_git", "git_exe", "_release_dir", "public_repo_check")
@@ -12416,6 +12710,7 @@ def selftest():
         pin_file_selftest()
         push_route_selftest()
         push_view_selftest()
+        action_selftest()
         push_address_selftest()
         push_mark_selftest()
         assert not unasked, "a window would have opened"
