@@ -55,7 +55,7 @@ These add to the numbered steps above.
   for a new one (P141). Step 8 is piece QA: only the
   feature built in this task and anything the change itself breaks; nothing beyond it is tested or
   reported (owner), except that a real fault seen outside the task gets a board note ("Check, QA, audit", item 6,
-  PS54). Whoever briefs ranks what the change could affect by likelihood and harm (owner); the 1
+  PS54). What the change could affect is ranked by likelihood and harm (owner); whoever briefs does that ranking (card 842); the 1
   positive test covers what was asked and the 2 negative tests come from the top of that ranking ("Check, QA, audit", item 19, card 842). Full QA (the whole product, a regression run, a security sweep) is never
   folded into it: it is a separate task, triaged on its own, that starts with a written
   `test-plan.md` in its turn folder (scope, areas, cases, environments, what cannot be tested)

@@ -84,9 +84,10 @@ disagrees with this list, the list wins (PS54).
 19. Before building, the brief lists three tests per piece (1 positive, 2 negative) and the screens to check, as the record lines
     `TESTS:` and `SCREENS: <list>` or `SCREENS: none: <why>`, written by whoever briefs, never by the builder; where a plan or
     design brief is the brief, whoever sends it adds them. The briefer picks the negative ones by likelihood and harm. QA may
-    swap a negative test that no longer fits the built change, saying why in one line (card 842). Items 8 and 11 still add tests.
-20. One QA round per card, not per piece: it starts when the card's last piece is committed. Every piece still gets its own three
-    tests and its own `QA: PASS | FAIL` line in its own record, and a missing line blocks the card's PASS. Sign-in, privacy,
+    swap a negative test that no longer fits the built change, saying why in one line (card 842). Items 8 and 11 still add tests (card 842).
+20. One QA round per card, not per piece: it starts when the card's last piece is committed and runs on a commit that holds them all; for the split
+    rules that round is one piece (card 842). Every piece still gets its own three
+    tests and its own `QA: PASS | FAIL <commit>` line in its own record, and a missing line blocks the card's PASS. Sign-in, privacy,
     consent, deletion, permission and database pieces are still tested alone (card 842).
 
 ## Lean until live
@@ -97,7 +98,7 @@ Until the owner says the project is live:
 - One pre-launch app security review of the whole app, by the Security session, replaces them. It starts only when the owner asks for it or says the project is going live; its findings are queued as `SECURITY` rows. It is done before real people join, and anything serious is fixed before opening (card 842).
 - Stays on always: the private-word and secret scans of commits, push only on the owner's word, refusal of destructive actions, never entering or printing credentials, and a secret found in a diff stops the commit.
 Where an older rule below or in an agent or session file says to run a security check or an abuse case, it applies once the project is live.
-Once live, only a sensitive change (sign-in, privacy, consent, deletion, permissions or the database) gets a security check, in the background, holding neither verdict nor work; a check the owner asks for still runs (card 842). QA's abuse cases are not a security check.
+Once live, only a sensitive change (sign-in, privacy, consent, deletion, permissions or the database) gets a security check, in the background, holding neither verdict nor work; a check the owner asks for still runs (card 842). QA's abuse cases are not a security check (P71).
 "Check, QA, audit", items 5, 8 and 11, narrow this section and apply before launch too (PS54): privacy, consent, deletion
 and access faults always fail, sign-in, permission, consent and personal-data changes get a refused-access test, and
 the lean bar never applies to code real users run or that saves their data.

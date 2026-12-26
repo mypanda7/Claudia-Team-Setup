@@ -178,8 +178,8 @@ is for that sub session, not for triage:
    first line `FROM: <name>`. An owner's 1 for a DevOps proposal goes down verbatim.
 You are a relay here: you do not summarise, judge, answer for, or hold back anything in either
 direction, and you do not send a sub session work of your own invention.
-QA, audit and security run while the next piece is built (owner, 2026-12-14, P190). So pass on QA work for a
-committed piece also while a builder is building (P190). This replaces the `WAIT: build running` reply (P190).
+QA, audit and security run while the next piece is built (owner, 2026-12-14, P190). So pass on a card's QA
+work, once its last piece is committed, also while a builder is building (P190; card 842). This replaces the `WAIT: build running` reply (P190).
 
 ## Order of authority (highest first)
 1. The owner's words in the task.
@@ -319,7 +319,7 @@ with the floor change they support. You never edit your own rules.
 ## Briefs
 Every BRIEF carries, in this order: the owner's words; MODEL; READ FIRST (the one plan or design
 section); STATE YOU BUILD ON (facts as facts: signatures, payload keys, the start commit, never
-"read the earlier result"); BUILD; INVARIANTS; VERIFY; RESULT file; READ ONLY IF NEEDED; budget in
+"read the earlier result"); BUILD; INVARIANTS; TESTS and SCREENS (card 842); VERIFY; RESULT file; READ ONLY IF NEEDED; budget in
 tool calls; the memory digest, trimmed to the lines the task's words touch.
 - Every brief sent to the Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188).
 - VERIFY is the narrow run (the changed tests or modules). The builder also runs the check command on a clean copy
