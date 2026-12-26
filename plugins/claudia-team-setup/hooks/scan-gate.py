@@ -220,7 +220,7 @@ MARSHALL_SAY = ("Marshall's shell is for reading only, and this command is not o
                 "merge-base, cat-file, blame, grep, shortlog, check-ignore, cherry, range-diff, for-each-ref, describe, "
                 "branch (listing), worktree list, stash list; python [-I] [-B] <absolute path>/team.py memory query | "
                 "records handoff | git status --no-fetch, side_by_side.py, hub.py open-questions | ready-check [--project <path>], <project>/.handoff/board-check.py <hub.py> [board], heavy.py run "
-                "du|find|ls|wc|grep. Join them with ; && || | or new lines; 2>/dev/null is fine. Instead of a variable or "
+                "du|ls|wc|grep. Join them with ; && || | or new lines; 2>/dev/null is fine. Instead of a variable or "
                 "$(...), write the value or full path out; instead of a loop, one command per item; instead of if, && or "
                 "||; instead of inline Python, awk or graphify, use Grep, Read, Glob, grep -o or side_by_side.py.")
 WORD = re.compile(r"""
@@ -237,7 +237,7 @@ PLAIN_READERS = ("cd", "ls", "cat", "head", "tail", "grep", "wc", "cut", "tr", "
 GIT_READS = ("show", "log", "diff", "status", "ls-files", "ls-tree", "rev-parse", "rev-list", "merge-base", "cat-file",
              "blame", "grep", "shortlog", "check-ignore", "cherry", "range-diff", "for-each-ref", "describe")
 # long options that write a file or run a program; git also takes them cut short
-GIT_BAD = ("--output", "--ext-diff", "--textconv", "--filters", "--open-files-in-pager")
+GIT_BAD = ("--output", "--ext-diff", "--textconv", "--filters", "--open-files-in-pager", "--help")  # --help opens a viewer
 FIND_OK = re.compile(r"-(name|iname|path|ipath|regex|type|maxdepth|mindepth|newer[aBcmt]{0,2}|mtime|mmin|size|user|empty|"
                      r"printf|print0?|ls|not|[aoHLP]|prune|quit)|-\d+[ckMGb]?")
 ADDRESS = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/)"
@@ -306,7 +306,7 @@ def git_reads(args: list) -> bool:
         name = a.split("=", 1)[0]
         if len(name) > 2 and name not in ("--text", "--filter") and any(bad.startswith(name) for bad in GIT_BAD):
             return False
-        if sub == "grep" and re.match(r"-[A-Za-z]*O", a):
+        if sub == "grep" and a.startswith("-") and not a.startswith("--") and "O" in a:  # git takes digits and ( ) before the O
             return False
     return True
 
@@ -340,8 +340,9 @@ def script_reads(args: list) -> bool:
             return len(rest) == 1 or (len(rest) == 3 and rest[1] == "--project" and absolute(rest[2].replace("\\", "/"), ""))
         return rest[:1] == ["open-questions"]  # reads the queue only; the other commands write or send
     if script == "team-workflow/scripts/heavy.py":
-        # only the sizing tools: Windows has its own sort.exe, which writes with /o
-        return rest[:1] == ["run"] and rest[1:2] != [] and rest[1] in ("du", "find", "ls", "wc", "grep") and reads(rest[1:])
+        # only the sizing tools: Windows has its own sort.exe, which writes with /o. No find: heavy.py's own
+        # launch can strip a second layer of quotes and turn "'-delete'" into -delete
+        return rest[:1] == ["run"] and rest[1:2] != [] and rest[1] in ("du", "ls", "wc", "grep") and reads(rest[1:])
     return False
 
 
@@ -412,7 +413,7 @@ def marshall_selftest(hook) -> None:
         "git ls-files .handoff 2>/dev/null | wc -l", "git log --text --filter=blob:none 2>&1", "cat a.md\ntail -30 b.md\n",
         "ls -lt --time-style=+%d-%H:%M /c/x/*.jsonl | head -16", "grep -nE \"a|b\" x", "grep -c 'x$' council/*.md",
         "sed -n '1,40p;60p' x.md", "sed -n '/^## Result/,/^## QA/p' x.md", "find /d/Work -maxdepth 1 -type d -mmin -60",
-        "du -sh /d/Work/copies", "grep -rn x . --include=*.md --include=*.json*", "df -h /d/", "date '+%F %T'", "date -r x +%H:%M", "sort -t'|' -k2 -rn x | uniq -c",
+        "du -sh /d/Work/copies", "git grep -e TODO x", "grep -rn x . --include=*.md --include=*.json*", "df -h /d/", "date '+%F %T'", "date -r x +%H:%M", "sort -t'|' -k2 -rn x | uniq -c",
         "echo ----; stat -c %y x",
         "python -I " + team + 'team.py" memory query marshall', "python " + team + 'team.py" records handoff .handoff/t/record-1.md',
         "python " + team + 'team.py" git status --repo /d/x --no-fetch', "python " + team + 'heavy.py" run du -sh /d/Work',
@@ -436,6 +437,10 @@ def marshall_selftest(hook) -> None:
         "python " + team + 'heavy.py" run rm x', "python " + team + 'heavy.py" run sort /o f x', "python " + team + 'heavy.py" pause',
         "python " + team + '../scripts/team.py" memory query x', "python scripts/team.py memory query x",
         "python /x/claudia-team-setup/other/skills/team-workflow/scripts/team.py memory query x",
+        "git grep -1O'vim' needle", "git grep -3nOvim needle", "git log --help", "git grep --hel x",  # audit T1
+        "git grep '-(Ovim' -e x ')'", "git grep '-)Ovim' x", "git grep '-(1Ovim' x",  # audit T1: brackets in a dash group
+        "python " + team + 'heavy.py" run find /d/x -name y "\'-delete\'"',  # audit T2
+        "python " + team + 'heavy.py" run find /d/x -name y \'"-delete"\'', "python " + team + 'heavy.py" run find /d/x "\'-exec\'"',
     ]
 
     def call(command, tool="Bash", **who):
@@ -470,7 +475,7 @@ def marshall_selftest(hook) -> None:
             f"grep -o '\"timestamp\":\"[^\"]*\"' {log} | head -5", f"grep -n '\"name\":\"Agent\"' {log} | cut -c1-300",
             f"git -C {repo} worktree list", f"git -C {repo} status --porcelain --ignored",
             "ls /d/db/data", "find /d/db/data -maxdepth 1 -type d", "df -h /d/", "ls /tmp/claude",
-            "python " + team + 'heavy.py" run du -sh /tmp/claude', "python " + team + 'heavy.py" run find /tmp/claude -maxdepth 1',
+            "python " + team + 'heavy.py" run du -sh /tmp/claude', "find /tmp/claude -maxdepth 1",
             'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" open-questions --project /d/Work/repo',
             'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" ready-check --project /d/Work/repo',
             'python "C:/x/claudia-team-setup/1.2.3/skills/team-hub/scripts/hub.py" ready-check',
