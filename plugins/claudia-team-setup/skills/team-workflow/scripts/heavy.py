@@ -10,8 +10,9 @@
 
 A job is a numbered ticket file that its own process keeps locked. The lowest locked ticket has the turn (first come,
 first served), and the lock goes when the process ends, however it ends (PS90).
-Up to 2 jobs run at once when there is room, otherwise one after another (owner, 2026-12-26, PS90): see choose(). Room is
-Windows only; without the spill file and folder below, or with unreadable counters, it is one job at a time (PS90, M0759).
+As many jobs run at once as there is room for (owner, 2026-12-26, M0766), otherwise one after another: see choose().
+Room is Windows only; without the spill file and folder below, or with unreadable counters, it is one job at a time (PS90,
+M0759).
 On Windows with LOCALAPPDATA set, each job's TEMP and TMP are set to the normal temp folder or to the folder named on the
 one line of ~/.claude/claudia-team-setup/heavy-spill-dir; elsewhere they are left as they are (PS90, M0759).
 shortcut: a hung job holds the queue until it is reported and stopped, and a heavy.py killed on its own leaves its
@@ -56,8 +57,8 @@ FAR = 1 << 30  # Windows locks bytes against readers too: lock one far past the 
 NOISE = {HELD, NONCE, "_", "PWD", "OLDPWD", "SHLVL", "CLAUDE_PID", "CLAUDE_EFFORT",
          *("CLAUDE_CODE_" + name for name in ("SESSION_ID", "HOST_SESSION_ID", "CHILD_NOTES_DIR", "MESSAGING_SOCKET",
                                               "MESSAGING_TOKEN"))}
-SAMPLE = 30  # seconds of readings averaged before a second job (PS90, M0759)
-SETTLE = 60  # seconds the running job has had before they are taken (PS90, M0759)
+SAMPLE = 30  # seconds of readings averaged before a job beside others (PS90, M0759)
+SETTLE = 60  # seconds the newest running job has had before they are taken (PS90, M0759)
 FLOOR = 20 << 30  # free bytes the normal temp folder's drive must have (PS90, M0759)
 
 
@@ -372,10 +373,12 @@ def choose(before: list, temp, spill) -> str:
     low = temp is not None and shutil.disk_usage(temp).free < FLOOR
     if not before:  # nothing running: always start (PS90, M0759)
         return "D" if low and spill else "C"
-    if os.name != "nt" or len(before) != 1 or low or not temp or not spill:
+    if os.name != "nt" or low or not temp or not spill:
         return ""
-    mark = re.search(r"\nstarted (\d+) ([CD])", before[0])  # none: still waiting, or an older heavy.py's ticket (PS90, M0759)
-    if not mark or time.time() - int(mark[1]) < SETTLE:
+    # Only the first waiting job is judged, once every job ahead has started and the newest has had SETTLE, so no two start
+    # on one reading (M0766). No mark: still waiting, or an older heavy.py's ticket (PS90, M0759).
+    marks = [re.search(r"\nstarted (\d+) ([CD])", text) for text in before]
+    if not all(marks) or time.time() - max(int(mark[1]) for mark in marks) < SETTLE:
         return ""
     got = readings(temp.drive, spill.drive)
     if not got:
@@ -385,7 +388,7 @@ def choose(before: list, temp, spill) -> str:
         return ""
     if busy < 60 and waiting < 2:
         return "C"
-    return "D" if mark[2] != "D" and spill_busy < 50 and spill_waiting < 1 else ""
+    return "D" if all(mark[2] != "D" for mark in marks) and spill_busy < 50 and spill_waiting < 1 else ""
 
 
 def run(command: list, job=subprocess.call) -> int:
@@ -623,7 +626,7 @@ def check_selftest(home: Path, env: dict, me: str, job, go, until) -> None:
 
     commit()
     before = runs()
-    blocker = job("l", 1)  # a name of its own: the two-job test below uses i, j and k
+    blocker = job("l", 1)  # a name of its own: the test of jobs side by side uses i, j, k and m
     until(lambda: (home / "order").read_text().endswith("l "), "the blocker did not start")
     twins = [subprocess.Popen([sys.executable, me, "check", *command], cwd=repo, env=env, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL) for _ in range(2)]
@@ -708,7 +711,7 @@ def commit_selftest(home: Path, env: dict, me: str) -> None:
     assert "reused" in done.stderr, done
 
 
-# A heavy.py with faked readings and no wait or free-space floor, for the two-job selftest (PS90, M0759).
+# A heavy.py with faked readings and no wait or free-space floor, for the selftest of jobs side by side (PS90, M0759).
 FAKED = """import json, sys
 sys.path.insert(0, sys.argv.pop(1))
 import heavy
@@ -846,9 +849,17 @@ def rule_selftest() -> None:
             assert second(changed(4, 50, busy=True)) == "", "second drive busy limit"
             assert second(changed(5, 1, busy=True)) == "", "second drive waiting limit"
             assert second(changed(2, 60), before=(old + "D",)) == "", "two jobs on the second drive"
-            assert second(FINE, before=(old + "C", old + "C")) == "", "a third job"
-            assert second(FINE, before=("a ticket with no start mark",)) == "", "a job passed one that had not started"
-            assert second(FINE, before=(f"a ticket\nstarted {int(time.time())} C",)) == "", "readings before the settle time"
+            assert second(FINE, before=(old + "C", old + "C")) == "C", "no third job with every limit passed"
+            assert second(changed(2, 60), before=(old + "C", old + "C")) == "D", "a third job on the free second drive"
+            new = f"a ticket\nstarted {int(time.time())} C"
+            for pair in ((old + "C", old + "D"), (old + "D", old + "C")):
+                assert second(changed(2, 60), before=pair) == "", "two jobs on the second drive, one of several"
+                assert second(FINE, before=pair) == "C", "a job on the second drive blocked the first drive"
+            for unready in ("a ticket with no start mark", new):  # still waiting, or not yet settled
+                for before in ((unready,), (old + "C", unready), (unready, old + "C")):
+                    assert second(FINE, before=before) == "", f"a job was judged beside {unready!r} in {before!r}"
+            for at, value in ((0, 60), (1, 6143)):
+                assert second(changed(at, value), before=(old + "C", old + "C")) == "", "a third job over a limit"
             FLOOR = 1 << 62
             assert second(FINE) == "", "a second job under the free-space floor"
             assert choose([], temp, spill) == "D" and choose([], temp, None) == "C", "low space: the first job's drive"
@@ -1065,7 +1076,7 @@ def selftest() -> None:
                 test(home, me)
             assert not list(folder.glob("*.job")), "tickets left behind"
 
-            if os.name == "nt":  # two at once, each with its own TEMP (PS90, M0759)
+            if os.name == "nt":  # several at once, each with its own TEMP (PS90, M0759, M0766)
                 (home / "local" / "Temp").mkdir(parents=True)
                 (home / "spill").mkdir()
                 (folder.parent / "heavy-spill-dir").write_text(str(home / "spill") + "\n")
@@ -1074,20 +1085,23 @@ def selftest() -> None:
                 until(lambda: "i" in order(), "the first of two did not start")
                 two = job("j", 2, got=[59, 6144, 90, 1.9, 49, 0.9])
                 until(lambda: "j" in order(), "no second job beside the first")
+                assert heavy("pause").wait(30) == 0
                 three = job("k", 3, got=FINE)
                 time.sleep(2 * POLL)
-                assert "k" not in order(), f"a third job ran: {order()!r}"
-                assert heavy("pause").wait(30) == 0
-                go("i", "k")
-                assert one.wait(30) == 0
-                time.sleep(2 * POLL)
-                assert "k" not in order(), f"a second job started during the pause: {order()!r}"
+                assert "k" not in order(), f"a job started during the pause: {order()!r}"
                 assert heavy("resume").wait(30) == 0
-                assert three.wait(30) == 0 and "j." not in order(), "no second job after the first finished"
-                go("j")
-                assert two.wait(30) == 0
-                places = [(home / f"temp-{name}").read_text() for name in "ijk"]
-                wanted = [str(home / "local" / "Temp"), str(home / "spill"), str(home / "local" / "Temp")]
+                until(lambda: "k" in order(), "no third job beside two")
+                assert "i." not in order() and "j." not in order(), f"the third job waited: {order()!r}"
+                four = job("m", 4, got=[60, *FINE[1:]])  # no room: it waits until none runs
+                go("i", "k")
+                assert one.wait(30) == 0 and three.wait(30) == 0
+                time.sleep(2 * POLL)
+                assert "m" not in order(), f"a job started without room: {order()!r}"
+                go("j", "m")
+                assert two.wait(30) == 0 and four.wait(30) == 0
+                places = [(home / f"temp-{name}").read_text() for name in "ijkm"]
+                first_drive = str(home / "local" / "Temp")
+                wanted = [first_drive, str(home / "spill"), first_drive, first_drive]
                 assert places == wanted, f"wrong TEMP: {places}"
                 shared_selftest(home, env, me, started, until)
         finally:

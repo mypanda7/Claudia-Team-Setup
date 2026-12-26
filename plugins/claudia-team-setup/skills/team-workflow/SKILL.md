@@ -1332,10 +1332,11 @@ Every split follows this section; the other files only point here (PS74).
   plugin's folder>/skills/team-workflow/scripts/heavy.py run <command>` (PS90). A full check or selftest is started with
   `check` in place of `run`, so a saved pass is reused ("Check, QA, audit", item 15, card 845); installs and builds keep
   `run`, which always runs. Jobs start first come, first served, and a job
-  that ends or dies gives up its turn (PS90). Up to 2 run at once when there is room, otherwise one after another (owner,
-  2026-12-26, PS90): a job always starts when none runs, unless the team pause is on (PS90, M0759). There is room
-  for a second only on Windows, with a spill folder set, when the processor, free memory and drive readings can be read and
-  pass (PS90, M0759). A job that seems stuck (the waiting line names its process) is
+  that ends or dies gives up its turn (PS90). As many run at once as there is room for, otherwise one after another (owner,
+  2026-12-26, M0766): a job always starts when none runs, unless the team pause is on (PS90, M0759). There is room
+  for one more only on Windows, with a spill folder set, when the processor, free memory and drive readings can be read and
+  pass (PS90, M0759). Each one more is judged on its own readings, a minute after the newest job started, and at most one
+  job beside others goes to the spill drive (M0766). A job that seems stuck (the waiting line names its process) is
   reported to AI Project Manager (PS90). Whoever stops it stops its whole process tree (on Windows `taskkill -PID <pid> -T
   -F`): stopping that one process alone leaves the job running beside the next one (PS90). None starts while the owner has paused the team: the session the owner tells runs
   `heavy.py pause`, and `heavy.py resume` only on the owner's word (PS90). Reading, building, reviewing and single test files
