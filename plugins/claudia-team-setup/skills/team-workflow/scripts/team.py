@@ -2399,9 +2399,9 @@ VERIFY_BAD = re.compile(
 
 # card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" names what the script is meant to return. Only
 # that exit is set aside; anything after the test name, a commit id or a selftest before the arrow keeps the line read,
-# and so does a case that ends by saying the check itself failed, broke, is owed or did not run (card 829).
+# and so does a case that says failed, broke, owed, skipped, not run or the like anywhere before the exit (card 829).
 CASE_EXIT = re.compile(r"(?m)^(?=([ \t]+))(\1(?!.*(?:VERIFY|selftest.*->|\b[0-9a-f]{7,40}\b))(?!.*\b(?i:failed|fails?|failing|failures?|broke|broken|"
-                       r"errored|crashed|skipped|timed out|hung|owed|unrun|(?:not|never) (?:yet )?(?:been )?run|did(?: not|n['’]t) run)\W*, exit )(?:(?!->).)*\w), "
+                       r"errored|crashed|skipped|timed out|hung|owed|unrun|(?:not|never) (?:yet )?(?:been )?run|did(?: not|n['’]t) run)\b.*, exit )(?:(?!->).)*\w), "
                        r"exit [1-9]\d*(?=[ \t]*->[ \t]*(?:\w+_\w+ selftest|\w+_selftest)[ \t]*$(?!\n\1[ \t]))")
 
 
@@ -2778,8 +2778,7 @@ def handoff_selftest() -> None:
             code, said = handoff_of(result, qa)
             assert (code, "full selftest run is still owed" in said) == ((5, True) if due else (0, False)), (result, qa, code, said)
         # card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" says what the script returns, not a run
-        for case in ("  missing parts named, exit 1 -> qa_sheet selftest\n", "  a failed run is refused, exit 1 -> qa_sheet selftest\n",
-                     "  a failed run is refused, exit 1 -> x_selftest\n"):
+        for case in ("  missing parts named, exit 1 -> qa_sheet selftest\n", "  missing parts named, exit 1 -> x_selftest\n"):
             code, said = handoff_of(one + verify + case + red + "CLEAN-UP: none\n")
             assert code == 0, (case, code, said)
         # card 866: a command in backticks on a brief's VERIFY line is shown as run, or listed as not run
@@ -2847,9 +2846,12 @@ def handoff_selftest() -> None:
                     "  lint, exit 1 -> owed selftest", "  lint, exit 1 -> qa_sheet selftest failed",
                     "  lint, exit 1 -> qa_sheet selftest not run", "  lint, exit 1 -> qa_sheet selftest owed",
                     "  lint, exit 1 -> qa_sheet selftest\n    which failed",
-                    # card 829: the check itself failed, broke, is owed or did not run, said right before the comma
+                    # card 829: the check itself failed, broke, is owed or did not run, said before the comma
                     "  lint failed, exit 1 -> qa_sheet selftest", "  full run owed, exit 1 -> qa_sheet selftest",
-                    "  the build broke, exit 1 -> x_selftest", "  lint (not run), exit 1 -> x_selftest")),
+                    "  the build broke, exit 1 -> x_selftest", "  lint (not run), exit 1 -> x_selftest",
+                    # anywhere before the comma, even where the case only describes a failure
+                    "  lint failed on Windows, exit 1 -> qa_sheet selftest",
+                    "  a failed run is refused, exit 1 -> qa_sheet selftest", "  a failed run is refused, exit 1 -> x_selftest")),
                 (two + verify + red, old),
                 (one + 'VERIFY: check -> exit 0: "3 passed"\n' + red, old),
                 (one + verify, "no RED WITHOUT FIX line"),
