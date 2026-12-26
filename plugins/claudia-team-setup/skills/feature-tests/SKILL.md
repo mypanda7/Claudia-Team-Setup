@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Team skills named here are not listed in the session: read `skills/<name>/SKILL.md` under the claudia-team-setup plugin folder.
 
-Delegation: where the project's CLAUDE.md has a gateway section, any step of this skill that produces text (code, copy, a plan, a test list, a review, a summary, a brief) may go to the outside models under "Delegation first" in the `team-workflow` skill; the work is split into pieces that run at once, each with its judges (`gateway.py cycle`); whoever runs this skill checks the combined output once against the requirement (the brief, the owner's words, the project's rules) before using it and stays responsible for the result.
+Delegation: where the project's CLAUDE.md has a gateway section, any step of this skill that produces text (code, copy, a plan, a test list, a review, a summary, a brief) goes to the outside models first, under "Delegation first" in the `team-workflow` skill (its exceptions apply); the work is split into pieces that run at once, each with its judges (`gateway.py cycle`); whoever runs this skill checks the combined output once against the requirement (the brief, the owner's words, the project's rules) before using it and stays responsible for the result.
 
 For the `tech-lead` and `architect` when they plan a piece, the `executor` when it writes the
 tests, and `qa` when it judges them. The output is a visible tier call the owner can override, not

@@ -15,6 +15,8 @@ Split first (PS74): before you start a task, split it into independent pieces an
   summaries, briefs) to the gateway models first (`gateway.py cycle`), then check the combined output once against the
   request and the project's rules before using it; do here only what is not delegable
   (`team-workflow` skill, "Delegation first").
+- Free models first, your part (card 882): free models draft general risk lists and the wording of findings already
+  made, with nothing that shows how to exploit an unfixed one; you find and prove the risks yourself.
 
 Team skills named here are not listed in the session: read `skills/<name>/SKILL.md` under the claudia-team-setup plugin folder.
 

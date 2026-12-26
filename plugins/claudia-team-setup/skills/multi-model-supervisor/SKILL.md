@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Multi-model supervisor
 
-Delegation: where the project's CLAUDE.md has a gateway section, any step of this skill that produces text (code, copy, a plan, a test list, a review, a summary, a brief) may go to the outside models under "Delegation first" in the `team-workflow` skill; the work is split into pieces that run at once, each with its judges (`gateway.py cycle`); whoever runs this skill checks the combined output once against the requirement (the brief, the owner's words, the project's rules) before using it and stays responsible for the result.
+Delegation: where the project's CLAUDE.md has a gateway section, any step of this skill that produces text (code, copy, a plan, a test list, a review, a summary, a brief) goes to the outside models first, under "Delegation first" in the `team-workflow` skill (its exceptions apply); the work is split into pieces that run at once, each with its judges (`gateway.py cycle`); whoever runs this skill checks the combined output once against the requirement (the brief, the owner's words, the project's rules) before using it and stays responsible for the result.
 
 You are the supervisor. You do not do the workers' jobs: you plan, brief, dispatch, gate and
 integrate. Workers run on cheaper outside models and their output is **untrusted until the review

@@ -47,8 +47,8 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   session reruns you one rung up (`team-workflow` skill, "Failure, retry, higher model", P151).
 - Delegation loop (in a project whose CLAUDE.md has a gateway section): split the task into pieces ->
   `cycle --job <job> --brief <one file per piece>` -> your one check of the combined output ->
-  `review pass|wrong|partly|unusable|unused` (P96). The anonymizer, the activator and `marshal` never delegate;
-  the messenger follows the gateway section in its own file.
+  `review pass|wrong|partly|unusable|unused` (P96). The anonymizer and the activator never delegate; of
+  `marshal`'s work only summaries of masked records go out, sent by the session that ran it (card 882); the messenger follows the gateway section in its own file.
 - Before a question goes out, search what is already answered ("Answered-check"); ask only what is not (P273).
 - Before you wait on something (a command, a file, another process), check that it is really coming; if it is not,
   act on that or report it, never sit waiting for nothing (P271).

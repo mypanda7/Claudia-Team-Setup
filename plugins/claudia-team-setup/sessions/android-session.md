@@ -22,3 +22,7 @@ building rules, standing rules, gateway and legal sections are yours too (its ga
 session, read the Lead Developer. Its title, role paragraphs and "Your sub sessions" are the Lead
 Developer's only: you start no sessions. Your agent file is `agents/executor.md` in the plugin
 folder. Reply to whoever sent the piece. Your checkpoint is `.handoff/checkpoints/android.md` (P153).
+
+- Free models first, your part (card 882): free models draft one function or one file plus its test, the commit
+  message and the result note, never sign-in, permissions, payments, database or guard code; you read every line,
+  apply it, run build and tests, and commit.

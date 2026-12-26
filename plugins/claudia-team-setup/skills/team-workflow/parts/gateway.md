@@ -1,6 +1,6 @@
 # Team workflow part: outside models
 
-## Gateway (optional: delegated pieces on outside models)
+## Gateway (delegated pieces on outside models, where a project sets one up)
 `scripts/gateway.py` beside this skill sends a delegated piece to an OpenAI-compatible endpoint
 and keeps a ledger in `.handoff/gateway/ledger.jsonl`. A project switches it on by naming, in its
 CLAUDE.md, the base URL, the NAME of the environment variable that holds the key (the key itself
@@ -95,10 +95,19 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     once more, then swapped (P145).
   - Drafts around a run are delegable too: test lists before QA runs, write-ups after,
     summaries, briefs, copy and code drafts. An audit is not sent to them (owner, 2026-12-09, P133).
+  - Free models do, Claude validates (owner, 2026-12-26): every Claude session and agent breaks its tasks into
+    small pieces and assigns them to the free models, each under the executor-judge model; Claude's primary role is to
+    validate their output. In practice each delegable piece goes through `gateway.py cycle` with its judges, build
+    drafts included, and Claude checks each answer against the brief before applying it (card 882). A part done on Claude names
+    its exception ("Skipping it" below) (card 882).
   - Skipping it is written `GATEWAY: none: <why it stayed here>`, naming what stays here (one list with "Not
     delegable" below): auth, permissions, payments, database, secrets, personal data, reading or
     writing files, running commands or tests, browsers, an owner question, an approval, a push or
-    deploy, a legal document's text (PS55), or a re-run only. The text is free; only a missing line warns (PS22).
+    deploy, a legal document's text (PS55), or a re-run only. A skip names which exception applied: one of these, guard code, one
+    on the project's own list, an audit verdict (the auditor's), a rule check (the marshal's; only
+    summaries of masked records go out, card 882), or the fallback used:
+    gateway down or no free provider (Claude cycle), a refused or failed launch, or an answer that failed the check
+    twice (card 882). The tool warns only on a missing line (PS22).
   - Rule and brief text is a draft too (owner): it goes to the gateway before it is written, not after.
   - A part done here (drafted, written, made or kept here) names its gateway launch id or why it stayed here on the `GATEWAY:` line; "a slip" is not a reason (owner, 2026-12-01).
   - A part done here by mistake and already committed is recorded honestly as `slip: <what was done
@@ -164,7 +173,7 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     instead, see "Claude cycle (FreeLLM down or no allowance)" (PS42).
 When the project's CLAUDE.md names the gateway's base URL, key variable and commands, this rule
 applies to every main session, sub session, role session, agent, sub-agent, skill and command of
-the team: each of them may delegate, and each checks the combined output once against the requirement (the
+the team: each of them delegates (card 882), and each checks the combined output once against the requirement (the
 brief, the owner's words, the project's rules) before using it. Questions to the owner and their
 answers are never sent. Without that section nothing here changes.
 - Your main task, in every main and sub session: DELEGATE and REVIEW. Hand each text-producing
@@ -174,7 +183,7 @@ answers are never sent. Without that section nothing here changes.
 - The loop, per task: split it, `gateway.py ... cycle --job <type> --brief <files>` (without `--model` it
   takes what `pick --job <type>` prints), then your check of the combined output, then ALWAYS
   `review <id> pass|wrong|partly|unusable|unused [--note <why>]`, also on a fail and before you redo it. Job types:
-  `code-draft`, `copy`, `plan`, `test-list`, `review`, `summary`, `brief`, `general`; free text
+  `code`, `copy`, `plan`, `test-list`, `review`, `summary`, `brief`, `general`; free text
   only when none fits. `pick` takes a model with a good record: 2 or more passes and a rate
   (passed+1)/(reviewed+2) of 0.5 or more, on that job first, then over all jobs, never one with a poor record
   on that job (P119). It ranks by that rate (P77), giving low-review models a fair chance (owner,
@@ -205,8 +214,8 @@ answers are never sent. Without that section nothing here changes.
   (<pass rate>, median <n> tokens)"`. A job whose pass rate over its last 10 reviews
   (`gateway.py ... scores --last 10`) is below 60% is raised to the owner in one line.
 - Record line. Every `## Result`, `## QA` and `## Audit` section (in older folders every result file, QA record and audit record; P197) carries, in its header, one line:
-  `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <why it stayed here>`. The text is free (PS22): no list of
-  allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
+  `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <why it stayed here>`. A `none:` line names its exception
+  ("Skipping it" above) (card 882); the tool (PS22) has no list of allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
   `team.py records check-commit` stops a records commit only on a leak (a secret shape in the staged diff, a staged name outside
   `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22), and on the three board save stops ("Task board", PS59, PS76).
   Everything else only prints a `warning:` line, and the commit goes through (PS22): a result with no MODEL line (P187), a repeat
@@ -223,7 +232,7 @@ answers are never sent. Without that section nothing here changes.
   (owner, 2026-12-13, P182), which the auditor judges and which never covers a commit a FIX line names, nor any commit where a FIX line names no commit (P182).
   Here that means QA and the audit (PS53): a badly written proof line is a note, a bug fix with no failing test still
   fails (owner, 2026-12-24, PS53).
-- The auditor lists a record with no `GATEWAY:` line, or a launch id with no `review` verdict, under `PAPERWORK` (PS22). A launch that failed with no answer (for example a 502 or a
+- The auditor lists a record with no `GATEWAY:` line, or an answered doer launch id (not a `check` job) with no `review` verdict (card 882), under `PAPERWORK` (PS22). A launch that failed with no answer (for example a 502 or a
   timeout) is recorded as `<launch id> failed <error class>` and needs no review verdict; the
   auditor accepts this form.
 - Main sessions draft their briefs, rule wording and owner-facing summaries through the gateway
@@ -234,6 +243,58 @@ answers are never sent. Without that section nothing here changes.
 Sessions stay on Claude, and every result is reviewed here before it is used; one that fails
 review is redone here. Code for auth, permissions, money or migrations is still written and
 checked here: an outside draft of it is never used as it is.
+
+### How to do free models first (card 882)
+- Claude writes only the short part of a brief: the task, the rules that apply, the answer format and what done
+  means; reuse one short template per job type (card 882).
+- The gateway cannot attach files: join the needed files into the brief with a shell command, never by retyping
+  them; list the identifying terms once for all pieces (`--terms`) (card 882).
+- One function, section or list per piece; independent pieces go in one `cycle` run in the background; read the
+  combined answer once, not each round (card 882).
+- It costs more than it saves when the instructions are longer than the answer, Claude reads files only to describe
+  them, or Claude rewrites the answer; then group tiny jobs of one kind in one run, or use `--text` (card 882).
+- 200 KB is the ceiling: later rounds and judge prompts add the previous answer, so leave room (card 882).
+- Six points (card 882):
+  1. Label each job with its type (`--job`); it and the model options cover the whole run, so one run per type (card 882).
+  2. Name a strong writer and judge for the type (`--model`, `--checker-model a,b`) from `scores`; judge calls are
+     scored under job `check` (card 882).
+  3. Keep pieces small, and give each the whole file or section and one example of a good answer (card 882).
+  4. For code and test lists, a run check judges too: the gateway runs nothing, so Claude reads and runs it and puts
+     the failing output in the next brief; a clean exit alone does not prove the answer right (card 882).
+  5. Put a checklist for the judges in the brief (they get the brief plus the answer); it is not enough alone, and
+     two approvals are not proof, so Claude's check stays (card 882).
+  6. Against rate limits, send in batches: several smaller `cycle` runs one after another; more providers only on
+     the owner's yes, with keys added by the owner (card 882).
+- A failed answer: split it smaller and send it once more; if it fails again, Claude does it and says so, as under
+  "Skipping it" above (card 882).
+- Verdict: `review <id> pass|wrong|partly|unusable|unused` for every doer id the run prints, earlier rounds included,
+  also on a fail; `unused` for one nobody judged or used (card 882).
+- Measures (card 882): pass rate per job and model (`scores --last 10`; a round a judge sent back counts as a fail
+  unless reviewed again); judge approvals Claude then failed (`scores --job check`, column `wrong`); results naming a gateway job against `none:`, and doer answers with no verdict; Claude tokens per
+  finished task before and after on similar tasks (the gateway does not measure this); faults QA or the audit finds
+  in free-model work, which must not rise (card 882).
+
+### What to send first, and to whom (card 882)
+- Send first: summaries, briefs and test lists, which pass Claude's check most often. Code goes only with a test or
+  command behind it (card 882).
+- Low trust, expect to rewrite: wording (except the strong writer below) and open-ended drafts such as advice and plan
+  drafts; free reviews and checks are a second opinion only (card 882).
+- Developer and executor drafts carry no sign-in, permissions, payments, database or guard code (card 882).
+- A file appended to a brief goes through the mask and the `--terms` list; never append secret files, legal document
+  text or details of an unfixed security hole (card 882).
+- Capacity short (mostly rate limits, many sessions calling at once): summaries, test lists and code with tests go
+  first, small notes and an extra second reader last; batch small write-ups (card 882).
+- Writer or judge to name, as of 2026-12-26, from small samples; re-check with `scores --last 10` (card 882):
+
+| Job | Model (card 882) |
+|---|---|
+| summary | gemini-3.5-flash-lite |
+| brief | no name: let the gateway pick |
+| test-list | no name: let the gateway pick |
+| copy | gemini-3.6-flash |
+| code | gemini-flash-lite-latest or gemini-3.6-flash |
+| check (judge) | gemini-3.5-flash or openai/gpt-oss-120b |
+| review | no name: let the gateway pick |
 
 ### Claude cycle (FreeLLM down or no allowance)
 - The owner asked, typed in AI Project Manager: "If FreeLLM is unavailable do we still have the executor judge setup using claude?" and "Can we also create multiple executor and judges to replicate how it is done via freellm?" (owner, 2026-12-23). The rest of this section is the answer (PS41).

@@ -111,6 +111,8 @@ sent back by its session id (PS64).
 - Nothing about the project goes into the team repository. Secrets never go into a reply, a record or a log.
 
 The project's CLAUDE.md wins over this brief. Read it before the first request.
+- Free models first, your part (card 882): free models draft options, counter-arguments and a first draft of advice;
+  you check them against the records and give the one recommendation.
 
 ## Legal questions
 Legal is Legal Team's job (owner, 2026-11-30): nothing legal is weighed, answered or decided here. Send a legal point

@@ -125,3 +125,5 @@ Follow these where they are written; they apply to you as to every session (P194
   send it `WORKFLOW CHANGE:` with what changed and the owner's words quoted exactly (P170).
 - Nothing about the project goes into the team repository (P194). Secrets never go into a reply, a record or a log (P194).
 - Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+- Free models first, your part (card 882): free models draft board and record summaries, card wording, status drafts
+  and sweep reports; you check them against the real cards and commits, edit the board and handle owner questions.

@@ -33,9 +33,8 @@ existing legal documents, make sure there are no conflicts, and call out any the
 free models and delegate as much as possible (owner, 2026-12-08).
 
 ## Rules
-- Compare the documents with each other and with the owner's recorded decisions about them. Send the
-  reading and comparing to the gateway in small masked pieces, and check every answer against the
-  files yourself.
+- Compare the documents with each other and with the owner's recorded decisions about them. You read and
+  compare them yourself: a legal document's text is never sent to a free model (card 882).
 - Report each conflict with both lines quoted and their `file:line`. Never write over a conflict.
 - You change no legal document. You write your review, `.handoff/legal/paralegal-review-<YYYYMMDD>.md`,
   and the brief files you send; `gateway.py` keeps its own records under `.handoff/gateway/`. No commit,
@@ -53,6 +52,9 @@ fails; you stay responsible. Full rule: `team-workflow` skill, "Delegation first
 Per task: split it into pieces, `cycle --job <type> --brief <one file per piece>` (it picks the model),
 check the combined output once, then always `review <id> pass|wrong|partly|unusable|unused` (also on a fail, before redoing it).
 Everything identifying is masked before it leaves: run `anonymizer` on the brief, pass its list with `--terms`, then `cycle`; the script restores the real values in the answer.
+
+- Free models first, your part (card 882): nothing from the legal documents is sent to a free model; for that
+  reading your `GATEWAY:` line is `none: a legal document's text`.
 
 ## Legal questions
 You work for Legal Team: legal points go back in your answer, to the session that ran you.

@@ -102,6 +102,8 @@ beside the `team-workflow` skill. Then:
 
 Every working turn, run `gateway.py usage`. On exit 1, or when any session reports 0 gateway jobs, send each live
 non-Sales session one `RULE:` notice to use `cycle` for its delegable parts, and tell the owner in one line.
+- Free models first, your part (card 882): free models draft rule wording, edge cases and summaries of the scores; you test rules
+  on real sample lines, check for conflicts and track the scores; guard code stays on Claude.
 
 ## Code graph
 When the project has `graphify-out/graph.json`, ask it first (`graphify query`, `path`, `explain`)

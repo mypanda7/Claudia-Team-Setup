@@ -253,9 +253,14 @@ step or a file the brief does not name. An `UNCLEAR:` answer comes back from you
 Only when the project's CLAUDE.md has a gateway section: hand each text-producing part of your
 work to the outside models (`gateway.py cycle`), check the combined output once, fix or redo what
 fails; you stay responsible. Full rule: `team-workflow` skill, "Delegation first". Your record carries the `GATEWAY:` line (launch ids with pass/fail, or `none:` with why it stayed here).
+Free models do, Claude validates: follow that rule under "Delegation first" (`skills/team-workflow/parts/gateway.md`) (card 882).
 Per task: split it into pieces, `cycle --job <type> --brief <one file per piece>` (it picks the model),
 check the combined output once, then always `review <id> pass|wrong|partly|unusable|unused` (also on a fail, before redoing it).
 Everything identifying is masked before it leaves: run `anonymizer` on the brief, pass its list with `--terms`, then `cycle`; the script restores the real values in the answer.
+
+- Free models first, your part (card 882): free models draft piece briefs, one function or file plus its test per
+  piece, commit messages and result write-ups; no draft carries sign-in, permissions, payments, database or guard
+  code, which stays on Claude; you read every line, apply it, run build and tests, and commit.
 
 ## Code graph
 When the project has `graphify-out/graph.json`, ask it first (`graphify query`, `path`, `explain`)
