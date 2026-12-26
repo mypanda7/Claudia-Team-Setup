@@ -1931,6 +1931,7 @@ ATTEMPT_LINE = re.compile(r"(?m)^\W*MODEL\**\s*:(.*?)\b((?i:attempt)\b.*?)\s*$")
 ATTEMPT_FORM = "MODEL: <model> (<Name> session), attempt <n> after <model the failed attempt ran on>"
 # P200: QA's verdict lines, "QA: FAIL" or "RE-TEST <commit>: PASS"; attempts_due counts runs from them (P204)
 QA_ROUND = re.compile(r"(?m)^[ \t*#>-]*(?:QA|RE-TEST\b[^\n:]*):[ \t*]*(PASS|FAIL)\b")
+AUDIT_PASS = re.compile(r"(?m)^[ \t*#>-]*(?:AUDIT[ \t:*]*)?VERDICT\b[ \t:*]*PASS\b")
 
 
 def rank(s: str):
@@ -2474,6 +2475,31 @@ def owed_problems(r: Path, parts: dict, text: str) -> list:
             "VERIFY: full selftest ... on <that commit or a later one> -> exit 0"]
 
 
+# card 842: a builder's open point, under these labels, and the mark that it was put to the owner or settled
+OPEN_POINT = re.compile(NOT_DONE.pattern.replace(r"NOT (?:DONE|RUN)\b", r"(?:OPEN LIMITS|NEW LIMITS|ASK PENDING|PENDING)\b")
+                        .replace(r"(?:[-*][ \t]+)?", ""))  # a bullet under the label is part of the point
+PUT_TO_OWNER = re.compile(r"(?i)(?<!not )(?<!yet )(?<!to )(?<!be )(?<!never )(?<!neither )(?<!not marked )(?<!not marked as )"
+                          r"\b(?:settled|put to (?:the )?owner|asked (?:of )?the owner)\b")
+
+
+def unsettled_problems(n: str, parts: dict) -> list:
+    """card 842: the record holds a QA or audit PASS while an open point in ## Result is not marked. An answer is not
+    required. A bare label is judged bullet by bullet."""
+    if "PASS" not in QA_ROUND.findall(parts["QA"]) and not AUDIT_PASS.search(parts["Audit"]):
+        return []
+    for m in OPEN_POINT.finditer(parts["Result"]):
+        head, _, rest = m.group(1).partition("\n")
+        if PUT_TO_OWNER.search(m.group(0).split("\n")[0]):
+            continue
+        bullet = r"(?m)^(?=(?:[-*]|\d+[.)]) )"
+        items = re.split(bullet, rest) if rest and not head.strip() else re.split(r"\n(?=(?:[-*]|\d+[.)]) )", m.group(1))[:1]
+        for item in filter(str.strip, items):
+            if not (re.match(r"\W*(?:none|nothing)\b", item, re.I) or PUT_TO_OWNER.search(" ".join(item.split()))):
+                return [f"PASS on record while an open point is not marked in {n}: {' '.join(m.group(0).split())[:60]}; "
+                        "put it to the owner and mark it `settled` under ## Result"]
+    return []
+
+
 def rec_handoff(a) -> None:
     """Read from disk, so it sees an unstaged record and one in a git-ignored .handoff/ (PS88)."""
     r, probs = root(), []
@@ -2486,6 +2512,7 @@ def rec_handoff(a) -> None:
             parts = sections(text)
             owed = owed_problems(r, parts, text)
             probs += owed or full_check_problems(r, n, parts["Result"], text)
+            probs += unsettled_problems(n, parts)
             text = parts["Result"]
         probs += handoff_problems(r, n, text) if text.strip() else [f"nothing to check in {n}: no file or an empty ## Result"]
     for x in probs:
@@ -2659,6 +2686,27 @@ def handoff_selftest() -> None:
                 ({"screens": "SCREENSHOTS: `a.png`\n"}, unlisted)):
             code, said = gate(**change)
             assert code == 5 and want in said, (change, want, code, said)
+
+        # card 842: a PASS on record is refused while an open point of the builder is not marked settled or put to the owner
+        audit = "\n## Audit\nVERDICT: PASS\n"
+        for point, qa, due in (
+                ("OPEN LIMITS (P190):\n- ASK PENDING: one question, later.\n", passed, True),
+                ("NEW LIMITS: a long name is cut.\n", f"QA: FAIL\nRE-TEST {sha}: PASS\n", True),
+                ("PENDING: owner 1/0 on the copy, not yet put to the owner.\n", audit, True),
+                ("OPEN LIMITS:\n- one: SETTLED, \"1\".\n- two is open.\n", passed, True),
+                ("NEW LIMITS: a long name is cut.\n", f"QA: FAIL {sha}\n", False),
+                ("NEW LIMITS: a long name is cut.\n", "", False),
+                ("PENDING: none (nothing to ship).\n", passed, False),
+                ("NEW LIMITS: PUT TO THE OWNER in Claudia, answer not in yet.\n", passed, False),
+                ("OPEN LIMITS (P190): all SETTLED by the owner:\n- one.\n- two.\n", audit, False),
+                ("OPEN LIMITS:\n- one: SETTLED.\n- two: asked the owner.\n", passed, False),
+                ("OPEN LIMITS (P190):\n- SETTLED: \"1\".\n", passed, False),
+                ("OPEN LIMITS:\n- ASK PENDING: settled, \"1\".\n", passed, False),
+                ("OPEN LIMITS (settled):\n- one.\n", passed, False),
+                ("PENDING: to put to the owner and mark here.\n", passed, True),
+                ("PENDING: neither put to the owner.\n", passed, True)):
+            code, said = handoff_of(base + point, qa)
+            assert (code, "open point is not marked" in said) == ((5, True) if due else (0, False)), (point, qa, code, said)
 
 
 def board_hold_selftest() -> None:
