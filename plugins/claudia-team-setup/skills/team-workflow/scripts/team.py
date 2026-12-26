@@ -1806,6 +1806,15 @@ CLAIM = re.compile(r"(?m)^[ \t]*(?:[-*][ \t]+)?\**COMMIT:\**[ \t]*(?:(?:team|plu
 BASE = re.compile(r"\bon top of (?:[\w.-]+/[\w./-]+ )?([0-9a-f]{7,40})\b")
 
 
+def claims(text: str) -> list:
+    """The ids a record's ## Result and ## Result (...) sections claim (card 896). A fenced block is quoted text, and
+    any other # or ## heading ends the section, so what is unclear claims nothing."""
+    text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)", "", text)
+    parts = re.split(r"(?m)^([ \t]*#{1,2}(?!#).*)$", text)
+    return [s for head, body in zip(parts[1::2], parts[2::2])
+            if re.fullmatch(r"##[ \t]+Result(?:[ \t]+\(.*\))?[ \t\r]*", head) for s in CLAIM.findall(body)]
+
+
 def red_values(text: str, head=RED_HEAD) -> list:
     """(label, value) of each RED WITHOUT FIX line, the value with the lines under it. When the line is itself a
     list item, the next item no deeper than it ends the value; otherwise bullets under it are its details."""
@@ -1902,7 +1911,7 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
     proof is a RED_PROOF line naming the commit (P178), or a NONE_PROOF line naming it (P182) where none_ok allows it.
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
-    in the file whose commit is on no remote (P178). One is left out only when another record's COMMIT line claims it
+    in the file whose commit is on no remote (P178). One is left out only when a COMMIT line in another record's ## Result claims it
     and no FIX or COMMIT line here names it (card 896): that record owes its proof. An id after "on top of" is a base and is not asked, only when,
     where its ids are read from (the whole file for a commit on no remote, the FIX and COMMIT lines for a pushed one),
     every mention of it is one and it is an ancestor of another commit named there. That hides no more than leaving the id out does
@@ -1922,7 +1931,7 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     every = mentions(text)
     found = {s: commit_repo(r, s) for s in every[0]}
     theirs = {s[:7] for p in r.glob(".handoff/*/record-*.md") if p.resolve() != (r / n).resolve()
-              for s in CLAIM.findall(p.read_text(encoding="utf-8", errors="replace"))} - set(lined[0])
+              for s in claims(p.read_text(encoding="utf-8", errors="replace"))} - set(lined[0])
     out = []
     for sha, repo in found.items():
         if not repo or sha in proven or sha in theirs:
@@ -3620,7 +3629,8 @@ def rec_git_selftest() -> None:
         side = dangling("s.assertEqual(1, 2)\n", "HEAD")
         joined = dangling("s.assertEqual(3, 4)\n", "HEAD", side)  # differs from both parents, so it shows a diff
         other = t / "record-other.md"
-        other.write_text(f"COMMIT: {side} another piece\nCOMMIT: team {joined}\nDEVIATION: see {more}.\n", encoding="utf-8")
+        other.write_text(f"## QA\n\n## Result (QA fix)\nCOMMIT: {side} another piece\nCOMMIT: team {joined}\n"
+                         f"DEVIATION: see {more}.\n", encoding="utf-8")
         mine, own_later = f"COMMIT: team {tests}.\n{ok}\n", f"\n\n- B1: fixed in {more}\n"
         rows896 = [(mine + f"DEVIATION: {side} is another piece's.\n", side, False),
                    (mine + f"FIX: {side} answers B1.\n", side, True),  # on its own FIX line
@@ -3635,6 +3645,13 @@ def rec_git_selftest() -> None:
         bad = [i for i, (body, sha, asked) in enumerate(rows896)
                if any(f"commit {sha} adds tests" in x for x in red_line_problems(r, n, body)) != asked]
         assert not bad, ("card 896 rows", bad)
+        claims, excused = other.read_text(encoding="utf-8"), []
+        for where in ("## Brief\n", "## QA\n", "## Audit\n", "## Brief\n```\n## Result\n"):  # or a quoted one
+            other.write_text(f"## Result\n\n{where}COMMIT: {side} another piece\n", encoding="utf-8")
+            if not any(f"commit {side} adds tests" in x for x in red_line_problems(r, n, rows896[0][0])):
+                excused.append(where)
+        assert not excused, ("card 896: claimed outside ## Result", excused)
+        other.write_text(claims, encoding="utf-8")
         own_record = other.relative_to(r).as_posix()  # a record's own claim leaves nothing out
         assert any(f"commit {side} adds tests" in x for x in red_line_problems(r, own_record, rows896[0][0])), "card 896 self"
         other.unlink()
