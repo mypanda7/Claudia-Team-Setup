@@ -6562,7 +6562,7 @@ class ChatStore:
             for row, ids in self._standin_rows(now).items():
                 mid, g = ids[-1], self.grants.get(row)
                 if (g and now < g["until"] and any(i == g["mid"] for i in ids) or self._just_told(row, now) or not self._settled(mid, now)
-                        or mid not in self.again and (mid in marks or now - self.tried.get(mid, -1e9) < STANDIN_AGAIN)):
+                        or mid not in self.again and mid in marks or now - self.tried.get(mid, -1e9) < STANDIN_AGAIN):
                     continue
                 self.tried[mid] = now
                 return row, mid
@@ -6888,6 +6888,7 @@ class ChatStore:
             if not said:
                 return (500, {"error": "save_failed"}) if said is None else (429, {"error": "too_many"})
             self.retried[mid] = self.again[mid] = self.owner_at = self.clock()
+            self.tried.pop(mid, None)  # his press is looked at at once, then like any other (STANDIN_AGAIN)
             rec = self.flight.get(mid)
             if rec and rec["state"] == "held":
                 rec.update(state="back", n=0)  # (row 840 P4) the owner's fresh word: it goes out again, its last look first
@@ -25026,6 +25027,20 @@ def standin_selftest(tmp, only=None):
             pass
         assert not hub.chat.grants and held("developer")["state"] == "waiting", "a grant outlived its failed start"
 
+    def a_blocked_press_waits_a_minute_between_looks():
+        rig()
+        other, m = send("designer"), send("developer")
+        now[0] += STANDIN_QUIET + 1
+        assert hub.chat.retry(m["id"], window())[0] == 200
+        seen = []
+        for _ in range(3):  # three looks 5 s apart, nothing started by any: the 3-running limit, for one
+            seen.append(hub.chat.standin_due())
+            now[0] += STANDIN_POLL
+        assert sorted(x[0] for x in seen if x) == ["designer", "developer"], ("a blocked press was looked at every time", seen)
+        hub.chat.tried[m["id"]] = now[0]
+        os.remove(os.path.join(sd, "retries.json"))
+        assert hub.chat.retry(m["id"], window())[0] == 200 and hub.chat.standin_due()[1] == m["id"], "a fresh press waited"
+
     def never_starts_for():
         def none(what):
             assert not look() and not look(RETELL), what + " started a session"
@@ -25201,7 +25216,7 @@ def standin_selftest(tmp, only=None):
             globals()["write_state"] = real
 
     cases = (one_grant_one_message, two_messages_close_together, a_follow_up_stays_held_for_the_desktop_session,
-             a_broken_start_keeps_no_grant, never_starts_for, only_when_nobody_is_up, a_failed_start_is_not_repeated,
+             a_broken_start_keeps_no_grant, a_blocked_press_waits_a_minute_between_looks, never_starts_for, only_when_nobody_is_up, a_failed_start_is_not_repeated,
              try_again_reaches_past_a_live_session, checked_again_before_the_start, one_delivery_with_a_late_desktop_session,
              the_grant_is_memory_only_and_ends, the_caps)
     real = globals()["load_registry"]
