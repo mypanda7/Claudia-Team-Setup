@@ -2435,6 +2435,28 @@ def full_run_on(text: str, repo: Path, sha: str) -> bool:
     return False
 
 
+# card 842: the SCREENS line and the lines under it, read as CLEAN_UP's is
+SCREENS = re.compile(CLEAN_UP.pattern.replace("CLEAN-UP", "SCREENS"))
+
+
+def qa_start_problems(r: Path, n: str, text: str) -> list:
+    """card 842 step 3: testing starts only with a clean full check on the newest commit, the owner's words and the
+    screens to check on record. rec_handoff judges the proof lines. It reads the record and looks up no saved run."""
+    parts = sections(text)
+    built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", parts["Result"])
+    repo = commit_repo(r, built[-1]) if built else None
+    out = []
+    if not (repo and full_run_on(parts["Result"], repo, built[-1])):
+        out.append(f"QA cannot start: no clean full check on the newest commit in {n}: run it, then write "
+                   "VERIFY: full check on <that commit or a later one> -> exit 0")
+    if not parts["Owner words"]:
+        out.append(f"QA cannot start: ## Owner words is empty in {n}")
+    screens = " ".join(" ".join(SCREENS.findall(parts["Brief"] + "\n" + parts["Result"])).split())
+    if re.fullmatch(r"(?i)\W*(?:(?:none|nothing|not applicable|n/a)\W*)?", screens):
+        out.append(f"QA cannot start: no screen list in {n}: write SCREENS: <the screens to check> or SCREENS: none: <why>")
+    return out
+
+
 def owed_problems(r: Path, parts: dict, text: str) -> list:
     """card 855: QA's latest verdict is a PASS while ## Result still owes a full selftest run, and no VERIFY line of the
     record shows one, exit 0, on the newest commit or a later one that holds it (PS94)."""
@@ -2458,6 +2480,8 @@ def rec_handoff(a) -> None:
     for n in a.files:
         p = r / n
         text = p.read_text(encoding="utf-8-sig", errors="replace") if p.is_file() else ""
+        if a.qa:
+            probs += qa_start_problems(r, n, text)
         if p.name.startswith("record-") and text:
             parts = sections(text)
             owed = owed_problems(r, parts, text)
@@ -2604,6 +2628,37 @@ def handoff_selftest() -> None:
                              (f"VERIFY: every selftest that reads a changed file, on {holds} -> exit 0\n", False)):
             code, said = handoff_of(only + extra)
             assert (code, "no full-check line" in said) == ((5, True) if named else (0, False)), (extra, code, said)
+        # card 842: testing starts only with all of it on record; `sha` and `later` change no plugin file, and no ## QA yet
+        full = f"VERIFY: full check on {later} -> exit 0\n"
+        complete = dict(words="Make it red.", screens="SCREENS:\n- sign-in\n- home\n", check=full, proof=red)
+
+        def gate(qa: bool = True, **change) -> tuple:
+            x = dict(complete, **change)
+            (r / ".handoff" / "t1" / "record-P2.md").write_text(
+                f"## Owner words\n{x['words']}\n\n## Brief\n{x['screens']}\n## Result\n{one}{verify}{x['check']}"
+                f"{x['proof']}CLEAN-UP: none\n", encoding="utf-8")
+            p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P2.md"] + ["--qa"] * qa,
+                               cwd=r, capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
+            return p.returncode, p.stdout + p.stderr
+
+        for change in ({}, {"screens": "SCREENS: none: a script, no screen\n"}):
+            code, said = gate(**change)
+            assert code == 0, (change, code, said)
+        code, said = gate(qa=False, words="", screens="", check="")
+        assert code == 0, (code, said)
+        unchecked, unlisted = "no clean full check", "no screen list"
+        for change, want in (
+                ({"check": ""}, unchecked),
+                ({"check": "VERIFY: full check OWED, lint exit 0 on " + later + "\n"}, unchecked),
+                ({"check": f"VERIFY: full check on {later} -> crashed\n"}, unchecked),
+                ({"check": f"VERIFY: full check on {later} -> exit 1\n"}, unchecked),
+                ({"proof": ""}, "no RED WITHOUT FIX line"),
+                ({"words": ""}, "## Owner words is empty"),
+                ({"screens": ""}, unlisted),
+                ({"screens": "SCREENS: none\n"}, unlisted),
+                ({"screens": "SCREENSHOTS: `a.png`\n"}, unlisted)):
+            code, said = gate(**change)
+            assert code == 5 and want in said, (change, want, code, said)
 
 
 def board_hold_selftest() -> None:
@@ -5159,6 +5214,7 @@ def main() -> None:
     c.set_defaults(fn=rec_check_commit)
     h = rc.add_parser("handoff", help="name the proof lines a result still misses or gets wrong before it is handed on (form only)")
     h.add_argument("files", nargs="+")
+    h.add_argument("--qa", action="store_true", help="also require what testing needs before it starts: a full check, owner words, SCREENS")
     h.set_defaults(fn=rec_handoff)
     rc.add_parser("selftest").set_defaults(fn=rec_selftest)
 
