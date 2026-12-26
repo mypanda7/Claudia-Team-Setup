@@ -14,7 +14,8 @@ A new key on every start, so a hub that has just started opens a window itself (
 Else reopen the page with `hub.py open` (P202).
 It starts a session only on a start request (the Start button, row 625), never for a waiting message (P272); a chat message reaches one only when that session's own `wait` hook asks for it.
 A built page is served only from <state-dir>/<first 16 hex of sha(project)>-ui/ (hub.html and assets/), and only when
-that folder is outside the project and nothing on the way to the file is a link. Otherwise the built-in index.html.
+that folder is outside the project and nothing on the way to the file is a link. Otherwise the page that ships with the
+plugin (../page-dist, the same tests), which reads its project from the <html data-project> the hub writes. Otherwise the built-in index.html.
 A browser with no link opens the page too, unconfirmed: it reads and chats without a pairing, its messages are marked and
 are not the owner's words, and every other door is refused to it (row 624). Only a link pairing, or a remembered browser a
 link or the owner's password (row 650) confirmed, is confirmed. The password is set or changed in the page, in a window a link
@@ -281,7 +282,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
          "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices", "/api/chat/violation", "/api/chat/retry",
-         "/api/board/push/confirm")
+         "/api/board/push/confirm", "/api/update", "/api/action")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -312,7 +313,12 @@ def _push_line_on(text, want=PUSH_LINE):
     break at \\n, \\r\\n and \\r only, never at U+2028, \\x0b, \\x85 and the like. A fence closes with its own character and
     at least its length; an unclosed fence or comment hides the rest; a line that touches an unclosed comment counts for
     nothing. shortcut: a fence inside a list item or a quote is not seen, and an inline `<!--` in a code span opens a comment: both err to off."""
-    on, fence, comment = False, None, False
+    return want in list(_md_lines(text))
+
+
+def _md_lines(text):
+    """The lines of this text that count as written (see _push_line_on), lower case, without a list dash."""
+    fence, comment = None, False
     for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         if comment:
             _, comment = _comment_scan(line, True)
@@ -331,8 +337,7 @@ def _push_line_on(text, want=PUSH_LINE):
             t, comment = _comment_scan(t, False)
             t = t.strip(" \t")
             if not comment:
-                on = on or (t[2:] if t.startswith("- ") else t).strip(" \t").lower() == want
-    return on
+                yield (t[2:] if t.startswith("- ") else t).strip(" \t").lower()
 
 
 def push_enabled(project, fresh=False, want=PUSH_LINE):
@@ -376,7 +381,7 @@ UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F
 SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
           "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set", "/api/notices",
-          "/api/chat/retry", "/api/board/push/confirm")
+          "/api/chat/retry", "/api/board/push/confirm", "/api/update", "/api/action")
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
 # answers and questions still fit beside them
 QUEUE_MAX = 100
@@ -2899,19 +2904,52 @@ def git_exe(project):
     return g
 
 
+def git_fixed(git, ssh=""):
+    """(row 737 C7) The head of every git command of the hub: a repo's own config cannot run a program during it (fsmonitor, hooks, ssh),
+    and `git replace` cannot show it something else than what a push sends.
+    A command that goes to the network passes ssh="ssh": git's own default, where an empty one would be run as the command."""
+    return [git, "--literal-pathspecs", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "core.sshCommand=" + ssh,
+            "-c", "log.showSignature=false"]
+
+
+def git_filters_off(head, at, env, kw, left):
+    """(row 737 C7) The `-c` words that empty every filter the repo's own config names (the computer's own, git-lfs say, stay); None when
+    git cannot say or a name does not fit `-c`, so the call does not run."""
+    try:
+        r = subprocess.run(head + ["-C", at, "config", "--includes", "-z", "--show-scope", "--name-only", "--get-regexp", r"^filter\."],
+                           stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=left, **kw)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    parts = r.stdout.decode("utf-8", "replace").split("\0")
+    names = {k[7:].rsplit(".", 1)[0] for where, k in zip(parts[::2], parts[1::2]) if where in ("local", "worktree")}
+    if r.returncode not in (0, 1) or any("=" in n for n in names):  # 1: none set
+        return None
+    return [w for n in sorted(names) for v in ("clean=", "smudge=", "process=", "required=false") for w in ("-c", "filter.%s.%s" % (n, v))]
+
+
 def run_git(git, project, args, out=False, timeout=None):
     """(exit code, stdout or None); (None, None) when git did not run or ran too long. Fixed argv, no shell, no GIT_*
     variables, no prompt, no stdin; stderr is dropped and stdout is read only when out is set, never logged or returned."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
-    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_TERMINAL_PROMPT"], env["GIT_GRAFT_FILE"] = "0", os.devnull  # a graft file rewrites history for this computer only
     kw = {"creationflags": 0x08000000} if WIN else {"start_new_session": True}
     left = timeout or GIT_TIMEOUT
-    if CLEAR_END[0] is not None:  # one overall deadline: each call gets what is left, none starts after it
+    if CLEAR_END[0] is not None and timeout is None:  # one overall deadline: each call gets what is left, none starts after it
         left = min(left, CLEAR_END[0] - time.monotonic())
         if left <= 0:
             return None, None
+    head = git_fixed(git)
+    if args[0] == "commit":  # the board save keeps the project's own commit hooks: a hook there is what refuses a bad commit
+        i = head.index("core.hooksPath=" + os.devnull)
+        del head[i - 1:i + 1]  # the pair: "-c" and its value
+    elif {"status", "diff", "hash-object", "ls-files", "worktree"} & set(args):  # these read work files through the filters
+        # `worktree remove` looks inside the copy, whose own config counts there
+        off = git_filters_off(head, args[-1] if args[:2] == ["worktree", "remove"] else project, env, kw, left)
+        if off is None:
+            return None, None
+        head += off
     try:
-        p = subprocess.Popen([git, "--literal-pathspecs", "-C", project] + args, stdin=subprocess.DEVNULL,
+        p = subprocess.Popen(head + ["-C", project] + args, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE if out else subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **kw)
         try:
             o = p.communicate(timeout=left)[0]
@@ -2923,19 +2961,44 @@ def run_git(git, project, args, out=False, timeout=None):
     return p.returncode, o
 
 
+# Update Claudia: the two documented commands for this one plugin. Their output is dropped: only the exit code is read.
+UPDATE_TIMEOUT = 180  # seconds a command; the CLI's own git limit (120 s) gives up first and cleans up after itself
+
+
+def update_steps(exe):
+    return [exe, "plugin", "marketplace", "update", PLUGIN], [exe, "plugin", "update", PLUGIN + "@" + PLUGIN]
+
+
+def run_update(argv, cwd, env):
+    """The exit code, or None when it did not start or ran too long (then killed with its children). No shell, window or stdin."""
+    kw = {"creationflags": 0x08000000} if WIN else {"start_new_session": True}
+    try:
+        p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+        try:
+            return p.wait(UPDATE_TIMEOUT)
+        except BaseException:
+            kill_tree(p)
+            raise
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 # Row 679 push runner: the fixed argument lists, one child at a time, fixed words out. Git's own text is read here and never leaves.
 PUSH_CALL, PUSH_TOTAL, PUSH_OUT = 180, 600, 8192  # seconds a call, seconds in all, characters of output kept (the tail)
 PUSH_SHA = re.compile(r"[0-9a-f]{40}")
 PUSH_HERE = os.path.dirname(os.path.realpath(__file__))  # a variable only so the selftest can point it elsewhere
-PUSH_URL = re.compile(r"(?:[a-z][a-z0-9+.-]*://)?(?:[^/@:\s]+(?::[^/@\s]*)?@)?([a-z0-9.-]+)(?::\d+)?[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?/?",
-                      re.I)
+# (card 787) only https and the usual ssh forms, default ports: git reads a bare `host/owner/repo` as a local folder
+PUSH_URL = re.compile(r"(?:https://(?:[^/@:\s?#\\]+(?::[^/@\s?#\\]*)?@)?([a-z0-9.-]+)(?::443)?/|ssh://(?:[\w.-]+@)?([a-z0-9.-]+)(?::22)?/"
+                      r"|git@([a-z0-9.-]+):)([\w.-]+)/([\w.-]+?)(?:\.git)?/?", re.I | re.ASCII)  # ASCII: the Kelvin sign is no "k"
+PUSH_LINE = re.compile(r"Push [0-9a-f?]{1,32}, cards [^:]*: .*\.")  # the shape of push_words, the only line marked `hub`
 # team.py's own words, first match wins; fixed word out. PUSH_MARKS must still occur in team.py (the selftest reads it).
 PUSH_STOPS = ((r"STOP: not a fast-forward", "not_ff"), (r"STOP: blocked file\(s\)", "blocked"),
               (r"STOP: \d+ private-word hit\(s\)", "private"), (r"STOP: the Claudia page sync stopped", "page_sync"),
               (r"STOP: \d+ Claudia page file\(s\) not audited", "page_audit"), (r"STOP: the Claudia page copy is stale", "page_stale"),
+              (r"STOP: the shipped Claudia page", "page_stale"),
               (r"STOP: words file not found", "words"), (r"git fetch\b.{0,80}? failed", "fetch"), (r"git push\b.{0,80}? failed", "push"))
 PUSH_MARKS = ("STOP: not a fast-forward", "STOP: blocked file(s)", "private-word hit(s)", "STOP: the Claudia page sync stopped",
-              "Claudia page file(s) not audited", "STOP: the Claudia page copy is stale", "STOP: words file not found", "failed: {(out.stderr")
+              "Claudia page file(s) not audited", "STOP: the Claudia page copy is stale", "STOP: the shipped Claudia page", "STOP: words file not found", "failed: {(out.stderr")
 
 
 def run_push(argv, cwd, left):
@@ -3008,7 +3071,7 @@ def push_argv(project, repo, sha, dry):
 def push_remote_norm(url):
     """`host/owner/repo` (lower case, no login, no .git) of an origin address, or None."""
     m = PUSH_URL.fullmatch((url or "").strip())
-    return "/".join(m.groups()).lower() if m else None
+    return "/".join(filter(None, m.groups())).lower() if m else None
 
 
 def push_remote_read(project, repo):
@@ -3017,7 +3080,7 @@ def push_remote_read(project, repo):
     d, git = push_repo_dir(project, repo), git_exe(project)
     if not (d and git):
         return None
-    base = [git, "--literal-pathspecs", "-C", d]
+    base = git_fixed(git) + ["-C", d]
     if PUSH_RUNNER(base + ["config", "--get-regexp", r"^url\..*insteadof$"], project, 30)[0] != 1:  # 1 = none set; 0 or an error = refuse
         return None
     got = set()
@@ -3038,7 +3101,7 @@ def push_remote_tip(project, name, sha, left):
     git, d = git_exe(project), push_repo_dir(project, name)
     if not (git and d):
         return "unknown"
-    code, text = PUSH_RUNNER([git, "--literal-pathspecs", "-C", d, "ls-remote", "origin", "refs/heads/main"], project, left)
+    code, text = PUSH_RUNNER(git_fixed(git, "ssh") + ["-C", d, "ls-remote", "origin", "refs/heads/main"], project, left)
     w = (text or "").split()[:2]
     if code != 0 or len(w) < 2 or not PUSH_SHA.fullmatch(w[0]) or w[1] != "refs/heads/main":
         return "unknown"
@@ -3271,6 +3334,17 @@ def push_run_selftest():
                          ("ssh://git@github.com:22/acme/proj", "github.com/acme/proj"), ("https://u:p@h.io/o/r/", "h.io/o/r"),
                          ("/some/local/dir", None), ("https://h.io/o/r\nhttps://h.io/o/r", None), ("", None)):
                 assert push_remote_norm(u) == n, (u, push_remote_norm(u))
+            # (card 787, A2) only https and the usual ssh forms: what git reads as a local folder, another scheme or port never equals them
+            assert push_remote_norm("ssh://git@h.io/o/r.git") == "h.io/o/r"
+            for u in ("h.io/o/r", "git@h.io/o/r", "c:o/r", "file://h.io/o/r"):
+                assert push_remote_norm(u) is None, "a local folder form read as the address: %s" % u
+            for u in ("http://h.io/o/r", "git://h.io/o/r", "ssh://git@h.io:2222/o/r", "https://h.io:8443/o/r"):
+                assert push_remote_norm(u) is None, "another scheme or port read as the address: %s" % u
+            # (card 787) git ends the host at ?, # or \ before the @, so what follows is not the host it pushes to
+            assert push_remote_norm("https://u:p@h.io/o/r") == "h.io/o/r"
+            for u in ("https://other.host#@h.io/o/r", "https://other.host?@h.io/o/r", "https://other.host\\@h.io/o/r",
+                      "https://u:x#@h.io/o/r", "https://u:x?@h.io/o/r", "https://\u212a.io/o/r"):
+                assert push_remote_norm(u) is None, "another host read as the address: %s" % ascii(u)
             # a bad sha in the release: nothing runs
             del calls[:]
             assert push_release(proj, {"repos": [{"name": "project", "tip": "abc", "commits": ["abc"], "cards": []}]}, said.append, None, STORED) \
@@ -3491,7 +3565,8 @@ def release_load(project, now=None):
         if len(raw) > RELEASE_MAX:
             return None
         rel = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dups, parse_constant=lambda c: 1 / 0)
-        if (type(rel) is not dict or set(rel) != {"v", "at", "repos"} or type(rel["v"]) is not int or rel["v"] != 2
+        if (type(rel) is not dict or set(rel) - {"backup"} != {"v", "at", "repos"} or type(rel["v"]) is not int or rel["v"] != 2
+                or ("backup" in rel and (type(rel["backup"]) is not str or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", rel["backup"])))
                 or type(rel["at"]) is not str or not RELEASE_AT.fullmatch(rel["at"])
                 or type(rel["repos"]) is not list or not 1 <= len(rel["repos"]) <= len(PUSH_REPOS)):
             return None
@@ -3501,9 +3576,10 @@ def release_load(project, now=None):
             return None
         names = set()
         for r in rel["repos"]:
-            if type(r) is not dict or set(r) != {"name", "tip", "commits", "cards"} or type(r["name"]) is not str:
+            if type(r) is not dict or type(r.get("name")) is not str or r["name"] not in PUSH_REPOS or r["name"] in names:
                 return None
-            if r["name"] not in PUSH_REPOS or r["name"] in names:
+            # (row 737 H1b) only the project's entry may name commits that local main does not hold
+            if set(r) - ({"live_only"} if r["name"] == "project" else set()) != {"name", "tip", "commits", "cards"}:
                 return None
             names.add(r["name"])
             c, cards = r["commits"], r["cards"]
@@ -3511,6 +3587,9 @@ def release_load(project, now=None):
                     or not all(type(x) is str and SHA40.fullmatch(x) for x in c) or len(set(c)) != len(c)
                     or type(r["tip"]) is not str or r["tip"] != c[-1]
                     or not all(type(x) is str and NUM_RE.fullmatch(x) for x in cards) or len(set(cards)) != len(cards)):
+                return None
+            live = r.get("live_only", [])
+            if type(live) is not list or not all(type(x) is str and x in c for x in live) or len(set(live)) != len(live):
                 return None
         rel["_digest"] = hashlib.sha256(raw).hexdigest()
         return rel
@@ -3525,6 +3604,107 @@ def release_digest(release):
 def _release_dir(project, name):
     d = project if name == "project" else team_repo(project)
     return d if d and os.path.isdir(d) else None
+
+
+def release_live_only(git, d, r):
+    """(row 737 H1b) The release's commits that local main holds neither as they are nor under the same patch id (git cherry "-"), oldest
+    first; None when git cannot say. `cherry` leaves merges out, so the list starts from rev-list and only its "-" lines are taken off."""
+    a, out = run_git(git, d, ["rev-list", "--reverse", "refs/heads/main.." + r["tip"], "^refs/remotes/origin/main"], True)
+    b, same = run_git(git, d, ["cherry", "refs/heads/main", r["tip"], "refs/remotes/origin/main"], True)
+    if a != 0 or b != 0 or out is None or same is None:
+        return None
+    picked = {line[2:] for line in same.decode("ascii", "replace").splitlines() if line.startswith("- ")}
+    return [c for c in out.decode("ascii", "replace").split() if c not in picked]
+
+
+# (row 737 P4) database changes that travel in a push. A `migrations/` file runs on the live site by itself, so every one is read and shown.
+MIGRATION_PATH = re.compile(r"(^|/)migrations/", re.I)
+SQL_DELETES = re.compile(r"\b(DELETE|DROP|TRUNCATE|UPDATE)\b", re.I)
+SQL_STRING = re.compile(r"'(?:[^'\n]|'')*'")
+DELETE_NAME = re.compile(r"[0-9]+_delete_\w+\.sql", re.I)
+DELETE_MAX, DELETE_BYTES, SQL_SHOWN, SQL_FILES = 3, 2048, 8192, 20  # `_delete_` files a release, bytes each; characters shown, migrations a sheet
+
+
+def delete_says(raw):
+    """(D3) The words of a `_delete_` migration's first line, when every statement after it is one of the allowed shapes, else None:
+    DELETE FROM a table those words name, or an UPDATE or DELETE whose WHERE is simple terms joined by AND with `id = N` and `name = '...'`.
+    No other comment, quote or backslash is let through, so nothing is read one way here and another way by the database."""
+    try:
+        text = raw.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeError:
+        return None
+    first, _, rest = text.partition("\n")
+    said = re.fullmatch(r"-- DELETES: (\S.*)", first)
+    bare = SQL_STRING.sub("\x00", rest)  # a string's place; a comment's opener stays outside any string it holds
+    if (len(raw) > DELETE_BYTES or not said or "\\" in rest or "\x00" in rest or "\r" in text
+            or any(x in bare for x in ("'", '"', "`", "#", "--", "/*"))):
+        return None
+    words = said.group(1).strip()
+    statements = [s.strip() for s in bare.split(";") if s.strip()]
+    for s in statements:
+        whole = re.fullmatch(r"DELETE\s+FROM\s+(\w+)", s, re.I)
+        if whole and re.search(r"(?<!\w)%s(?!\w)" % whole.group(1), words, re.I):
+            continue
+        m = re.fullmatch(r"(?:DELETE\s+FROM\s+\w+|UPDATE\s+\w+\s+SET\s.+?)\s+WHERE\s+(.+)", s, re.I | re.S)
+        terms = [t.strip() for t in re.split(r"\s+AND\s+", m.group(1), flags=re.I)] if m else []
+        if (not all(re.fullmatch(r"\w+\s*(?:=|<>|!=|<=|>=|<|>)\s*(?:[0-9]+|\x00)|\w+\s+IS(?:\s+NOT)?\s+NULL", t, re.I) for t in terms)
+                or not any(re.fullmatch(r"id\s*=\s*[0-9]+", t, re.I) for t in terms)
+                or not any(re.fullmatch(r"name\s*=\s*\x00", t, re.I) for t in terms)):
+            return None
+    return words if statements else None
+
+
+def release_database(project, release):
+    """(D1, D2) Every migration the release changes, read from the tip: {repo, path, sql, cut, contains, deletes, says, refused}. `contains`: the
+    text has DELETE, DROP, TRUNCATE or UPDATE; `deletes`: that, or a `_delete_` file. None when git cannot list or read them (fails closed)."""
+    git, found = git_exe(project), []
+    for r in release["repos"]:
+        d = _release_dir(project, r["name"])
+        if not (git and d):
+            return None
+        code, out = run_git(git, d, ["diff", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", "-z",
+                                     "refs/remotes/origin/main", r["tip"]], True)  # no renames: a renumbered migration runs again
+        if code != 0 or out is None:
+            return None
+        parts = out.decode("utf-8", "replace").split("\0")
+        for status, path in zip(parts[::2], parts[1::2]):
+            if not MIGRATION_PATH.search(path):
+                continue
+            raw = b""
+            if status != "D":
+                code, size = run_git(git, d, ["cat-file", "-s", r["tip"] + ":" + path], True)
+                if code != 0 or not size or int(size) > PUSH_FILE_MAX:
+                    return None
+                code, raw = run_git(git, d, ["cat-file", "blob", r["tip"] + ":" + path], True)
+                if code != 0 or raw is None:
+                    return None
+            text = raw.decode("utf-8", "replace").replace("\r\n", "\n")
+            name = path.rsplit("/", 1)[-1]
+            named = status != "D" and "_delete_" in name.lower()
+            says = delete_says(raw) if named and DELETE_NAME.fullmatch(name) else None
+            contains = bool(SQL_DELETES.search(text))
+            shown = "".join(ch for ch in text if ch.isprintable() or ch in "\n\t")
+            found.append({"repo": r["name"], "path": _clean(path, 300), "sql": shown[:SQL_SHOWN], "cut": len(shown) > SQL_SHOWN,
+                          "contains": contains, "deletes": named or contains, "says": _clean(says or "", 200), "refused": named and not says,
+                          "removed": status == "D"})
+    return found
+
+
+def database_refused(release, changes):
+    """(D3, D6) None, or the word why a release with these database changes may not go."""
+    if changes is None:
+        return "delete"
+    if len(changes) > SQL_FILES:
+        return "too_many"
+    if (any(e["refused"] for e in changes) or sum("_delete_" in e["path"].rsplit("/", 1)[-1].lower() and not e["removed"] for e in changes) > DELETE_MAX
+            or (any(e["deletes"] for e in changes) and release.get("backup") != release.get("at", "")[:10])):  # DevOps's same-day backup
+        return "delete"
+    return None
+
+
+def push_bound(digest, changes):
+    """(D5) What a view token stands for: the release file and, when it changes the database, the SQL that was shown."""
+    return digest if not changes else hashlib.sha256(json.dumps([digest, changes], sort_keys=True).encode()).hexdigest()
 
 
 def release_check(project, release):
@@ -3543,7 +3723,11 @@ def release_check(project, release):
         tip = r["tip"]
         if run_git(git, d, ["merge-base", "--is-ancestor", "refs/remotes/origin/main", tip])[0] != 0:
             return False, "diverged"
-        if run_git(git, d, ["merge-base", "--is-ancestor", tip, "refs/heads/main"])[0] != 0:
+        if r["name"] == "project":  # (row 737 H1a) live and local main have split: the tip is exactly what DevOps's full ref names
+            code, out = run_git(git, d, ["rev-parse", "--verify", "-q", "refs/heads/release/cleared"], True)
+            if code != 0 or out is None or out.strip().decode("ascii", "replace") != tip:
+                return False, "changed"
+        elif run_git(git, d, ["merge-base", "--is-ancestor", tip, "refs/heads/main"])[0] != 0:
             return False, "changed"
         code, out = run_git(git, d, ["rev-list", "--reverse", "refs/remotes/origin/main.." + tip], True)
         if code != 0 or out is None:
@@ -3553,7 +3737,14 @@ def release_check(project, release):
             return False, "too_many"
         if got != r["commits"]:
             return False, "list"
-    return True, "ok"
+        if r["name"] == "project":
+            live = release_live_only(git, d, r)
+            if live is None:
+                return False, "changed"
+            if not set(live) <= set(r.get("live_only", ())):
+                return False, "list"
+    word = database_refused(release, release_database(project, release))
+    return (False, word) if word else (True, "ok")
 
 
 def _clean(s, n):
@@ -3564,6 +3755,8 @@ def _clean(s, n):
 def release_view(project, release):
     """What the hub itself reads from git for the owner to look at: counts, short shas, subjects, changed paths, risky paths; plus cards, digest, at."""
     git, repos = git_exe(project), []
+    over = any(len(r["commits"]) > RELEASE_MAX_COMMITS for r in release["repos"])
+    changes = None if over else release_database(project, release)
     for r in release["repos"]:
         d, subjects, paths = _release_dir(project, r["name"]), [], []
         big = len(r["commits"]) > RELEASE_MAX_COMMITS  # over the ceiling the poll runs no git at all and shows a fixed word
@@ -3574,10 +3767,20 @@ def release_view(project, release):
                 subjects.append({"sha": sha[:7], "subject": _clean(subj, 80)})
             code, out = run_git(git, d, ["diff", "--name-only", "-z", "refs/remotes/origin/main", r["tip"]], True)
             paths = [_clean(p, 300) for p in (out or b"").decode("utf-8", "replace").split("\0") if p] if code == 0 else []
-        repos.append({"name": r["name"], "count": len(r["commits"]), "commits": subjects, "paths": paths[:200],
-                      "more": max(0, len(paths) - 200), "risky": [p for p in paths if RELEASE_RISKY.search(p)][:200], "cards": list(r["cards"]),
-                      **({"word": "too_many"} if big else {})})
-    return {"at": release["at"], "digest": release_digest(release), "repos": repos}
+        entry = {"name": r["name"], "count": len(r["commits"]), "commits": subjects, "paths": paths[:200],
+                 "more": max(0, len(paths) - 200), "risky": [p for p in paths if RELEASE_RISKY.search(p)][:200], "cards": list(r["cards"]),
+                 **({"word": "too_many"} if big else {})}
+        if r["name"] == "project":  # (row 737 H1b) what the hub works out, never what the file says; None: git could not say
+            live = release_live_only(git, d, r) if git and d and not big else None
+            said = {x["sha"]: x["subject"] for x in subjects}
+            entry["live_only"] = None if live is None else [{"sha": c[:7], "subject": said.get(c[:7], "")} for c in live]
+        else:  # (row 737 H1) the release changes the program that runs this press
+            entry["changes_hub"] = any(p.endswith("skills/team-hub/scripts/hub.py") for p in paths)
+        mine = None if changes is None else [e for e in changes if e["repo"] == r["name"]]
+        entry["database"], entry["deletes"] = mine, sum(e["deletes"] for e in mine or ())
+        repos.append(entry)
+    return {"at": release["at"], "digest": release_digest(release), "repos": repos,
+            "backup": release.get("backup"), "refused": None if over else database_refused(release, changes)}  # backup: DevOps's claim
 
 
 def view_token_issue(digest, now, key=""):
@@ -3651,6 +3854,7 @@ def release_selftest():
         put(proj, good)
         rel = release_load(proj)
         assert rel and rel["_digest"] == hashlib.sha256(json.dumps(good).encode()).hexdigest() == release_digest(rel), "FAIL good release not loaded"
+        g(proj, "update-ref", "refs/heads/release/cleared", p2)
         assert release_check(proj, rel) == (True, "ok"), "FAIL good release did not check: %s" % (release_check(proj, rel),)
         v = release_view(proj, rel)
         assert v["digest"] == rel["_digest"] and v["at"] == at and v["repos"][0]["count"] == 2 and v["repos"][1]["cards"] == ["663"], "FAIL view"
@@ -3700,19 +3904,59 @@ def release_selftest():
         os.replace(real + ".real", real)
 
         # git
+        def cleared(commit_id):  # (row 737 H1a) the project's tip is what DevOps's ref names, not "on local main"
+            g(proj, "update-ref", "refs/heads/release/cleared", commit_id)
+
+        # (row 737 B1) a release re-picked on the live base: one commit keeps its patch id in local main, one is in no local main at all
+        g(proj, "checkout", "-q", "-b", "repick", p0)
+        pathlib.Path(proj, "f90.txt").write_text("x")  # that file alone: the untracked release file must not ride into the commit
+        g(proj, "add", "f90.txt"), g(proj, "commit", "-q", "-m", "change 90")
+        live_fix = g(proj, "rev-parse", "HEAD")
+        g(proj, "cherry-pick", p1)
+        picked = g(proj, "rev-parse", "HEAD")
+        g(proj, "checkout", "-q", "main")
+        cleared(picked)
+        repick = dict(entry("project", [live_fix, picked]), live_only=[live_fix])
+        got = release_check(proj, {"repos": [repick]})
+        assert got == (True, "ok"), "FAIL a re-picked release was refused: %s" % (got,)
+        put(proj, {"v": 2, "at": at, "repos": [repick]})
+        rl = release_load(proj)
+        assert rl and release_view(proj, rl)["repos"][0]["live_only"] == [{"sha": live_fix[:7], "subject": "change 90"}], "FAIL the commits not in local main"
+        for name, live in (("not named", []), ("another one named", [picked])):
+            got = release_check(proj, {"repos": [dict(repick, live_only=live)]})
+            assert got == (False, "list"), "FAIL a commit not in local main, %s: %s" % (name, got)
+        cleared(live_fix)
+        got = release_check(proj, {"repos": [repick]})
+        assert got == (False, "changed"), "FAIL a tip that release/cleared does not name: %s" % (got,)
+        for bad_live in (["a" * 40], [picked[:7]], [live_fix, live_fix], "x"):
+            bad("live_only " + repr(bad_live)[:20], {"v": 2, "at": at, "repos": [dict(repick, live_only=bad_live)]})
+        bad("live_only on the team repo", {"v": 2, "at": at, "repos": [dict(entry("team", [t1]), live_only=[])]})
+        put(proj, good)
+        cleared(p2)
+
         def chk(name, repos, expect):
+            if repos[0]["name"] == "project" and expect != "missing":  # git refuses a ref to a commit it lacks
+                cleared(repos[0]["tip"])
             got = release_check(proj, {"repos": repos})
             assert got == (False, expect), "FAIL %s: %s" % (name, got)
 
         pr, tr = entry("project", [p1, p2]), entry("team", [t1], ["663"])
         assert release_check(proj, {"repos": [pr, tr]}) == (True, "ok"), "FAIL good pair"
         chk("list short", [entry("project", [p2])], "list")
+        grafts = pathlib.Path(proj, ".git", "info", "grafts")  # git's older way to the same trick: it would hide p1 from the list
+        grafts.write_text("%s %s\n" % (p2, p0))
+        chk("a graft hides a commit", [entry("project", [p2])], "list")
+        grafts.unlink()
         chk("list long", [entry("project", [p0, p1, p2])], "list")
         chk("missing commit", [entry("project", [p1, "a" * 40])], "missing")
         g(proj, "checkout", "-q", "-b", "side", p2)
         side = commit(proj, 3)
         g(proj, "checkout", "-q", "main")
-        chk("tip not on main", [entry("project", [p1, p2, side])], "changed")
+        chk("a commit not on local main and not named", [entry("project", [p1, p2, side])], "list")
+        g(team, "checkout", "-q", "-b", "side")
+        team_side = commit(team, 5)
+        g(team, "checkout", "-q", "main")
+        chk("team tip not on main", [entry("team", [t1, team_side], ["663"])], "changed")
         g(proj, "checkout", "-q", "-b", "old", p0)
         old = commit(proj, 4)
         g(proj, "checkout", "-q", "main")
@@ -3727,6 +3971,7 @@ def release_selftest():
         many = g(proj, "rev-list", "--reverse", "refs/remotes/origin/main..main").split()
         assert len(many) == 43, "FAIL setup count"
         chk("41+ commits", [entry("project", many)], "too_many")
+        cleared(many[39])
         assert release_check(proj, {"repos": [entry("project", many[:40])]}) == (True, "ok"), "FAIL 40 commits are the limit and allowed"
 
         # the view: risky paths, clipping, the 200 limit
@@ -3738,6 +3983,76 @@ def release_selftest():
         v = release_view(proj, {"at": at, "_digest": "d", "repos": [entry("project", many[:39] + [tip])]})["repos"][0]
         assert sorted(v["risky"]) == [".github/workflows/x.yml", ".htaccess", "CLAUDE.md", "deploy-now.sh", "server/src/db/migrations/0001.sql", "sub/package.json"], "FAIL risky: %s" % v["risky"]
         assert len(v["commits"][-1]["subject"]) == 80 and v["count"] == 40 and v["more"] == 0 and "readme.md" in v["paths"], "FAIL view clip"
+
+    # (row 737 P4, D1 to D3) a release that changes the database: the hub reads the SQL from the tip and refuses what it cannot vouch for
+    with tempfile.TemporaryDirectory() as base:
+        proj, p0 = pair(base, "proj")
+
+        def migrations(*files, backup=at[:10]):
+            g(proj, "checkout", "-q", "-B", "case", p0)
+            for name, body in files:
+                path = os.path.join(proj, "db", "migrations", name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                pathlib.Path(path).write_bytes(body.encode())
+            g(proj, "add", "db"), g(proj, "commit", "-q", "-m", "migration")
+            tip = g(proj, "rev-parse", "HEAD")
+            g(proj, "checkout", "-q", "main")
+            rel = {"at": at, "_digest": "d", "repos": [dict(entry("project", [tip]), live_only=[tip])]}
+            return dict(rel, backup=backup) if backup else rel
+
+        def check(rel):  # DevOps's ref names the release that is about to be pressed
+            g(proj, "update-ref", "refs/heads/release/cleared", rel["repos"][0]["tip"])
+            return release_check(proj, rel)
+
+        one = lambda sql, name="001_delete_thing.sql": migrations((name, sql))
+        head = "-- DELETES: the thing Alpha\n"
+        where = "WHERE id = 7 AND name = 'Alpha'"
+        for why, rel in (("no DELETES line", one("DELETE FROM things %s;\n" % where)),
+                         ("an OR", one(head + "DELETE FROM things %s OR 1 = 1;\n" % where)),
+                         ("an id alone", one(head + "DELETE FROM things WHERE id = 7;\n")),
+                         ("a second statement", one(head + "DELETE FROM things %s; DROP TABLE things;\n" % where)),
+                         ("a comment inside", one(head + "DELETE FROM things /*! */ %s;\n" % where)),
+                         ("an unnamed table", one(head + "DELETE FROM others;\n")),
+                         ("over 2 KB", one(head + "DELETE FROM things %s;\n" % where + " " * 2048)),
+                         ("a name of another shape", one(head + "DELETE FROM things %s;\n" % where, "x_delete_thing.sql")),
+                         ("four of them", migrations(*[("00%d_delete_t.sql" % i, head + "DELETE FROM things %s;\n" % where) for i in range(4)])),
+                         ("no backup date", migrations(("001_delete_thing.sql", head + "DELETE FROM things %s;\n" % where), backup=None)),
+                         ("an old backup date", migrations(("001_delete_thing.sql", head + "DELETE FROM things %s;\n" % where), backup="2020-01-01"))):
+            got = check(rel)
+            assert got == (False, "delete"), "FAIL a delete with %s: %s" % (why, got)
+        room = head + ("UPDATE rooms\nSET closed_at = NOW(), last_at = NOW() - INTERVAL 31 DAY\n"
+                       "%s AND kind <> 'direct' AND gone_at IS NULL;\n" % where)
+        rel = migrations(("001_delete_room.sql", room), ("002_delete_rows.sql", "-- DELETES: all rows of old_tries\nDELETE FROM old_tries;\n"),
+                         ("003_tidy.sql", "delete from scraps;\n"), ("004_add.sql", "ALTER TABLE t ADD updated_at INT;\n"))
+        assert check(rel) == (True, "ok"), "FAIL a good delete was refused: %s" % (check(rel),)
+        v = release_view(proj, rel)
+        got = v["repos"][0]["database"]
+        assert [e["deletes"] for e in got] == [True, True, True, False] and v["repos"][0]["deletes"] == 3 and v["backup"] == at[:10], "FAIL view: %s" % got
+        assert got[0]["says"] == "the thing Alpha" and got[0]["sql"] == room and got[2]["contains"] and not got[3]["contains"], "FAIL the SQL shown"
+        assert push_bound("d", got) != "d" and push_bound("d", []) == "d" and push_bound("d", got) != push_bound("d", got[:1]), "FAIL the token binding"
+        # (QA B3) `git replace` changes what git reads, never what is pushed: the hub reads the real object
+        rel = migrations(("003_tidy.sql", "delete from scraps;\n"), backup=None)
+        harmless = os.path.join(base, "harmless.sql")
+        pathlib.Path(harmless).write_text("SELECT 1;\n")
+        blob = g(proj, "rev-parse", rel["repos"][0]["tip"] + ":db/migrations/003_tidy.sql")
+        g(proj, "replace", blob, g(proj, "hash-object", "-w", harmless))
+        assert check(rel) == (False, "delete"), "FAIL a delete hidden by git replace: %s" % (check(rel),)
+
+    # (row 737 C7) a repo config that names a program is overridden on every git call of the hub; a hook only runs for the board commit
+    with tempfile.TemporaryDirectory() as base:
+        g(base, "init", "-q", "-b", "main", base)
+        g(base, "config", "core.fsmonitor", "planted")
+        g(base, "config", "core.sshCommand", "planted")
+        g(base, "config", "core.hooksPath", "planted")
+        git = git_exe(base)
+        seen = lambda key: (run_git(git, base, ["config", "--get", key], True)[1] or b"").decode().strip()
+        assert seen("core.fsmonitor") == "false", "FAIL the repo's fsmonitor program is live: %r" % seen("core.fsmonitor")
+        assert seen("core.hooksPath") == os.devnull, "FAIL the repo's hooks are live: %r" % seen("core.hooksPath")
+        assert seen("core.sshCommand") == "", "FAIL the repo's ssh program is live: %r" % seen("core.sshCommand")
+        g(base, "config", "log.showSignature", "true")  # (QA B4) would run gpg.program for every signed commit the hub lists
+        assert seen("log.showSignature") == "false", "FAIL the repo's signature program is live: %r" % seen("log.showSignature")
+        g(base, "config", "filter.a=b.clean", "planted")  # a name `-c` cannot carry: nothing that reads work files runs
+        assert run_git(git, base, ["status"])[0] is None, "FAIL ran beside a filter it cannot switch off"
 
     # tokens, fake clock
     t = view_token_issue("dig", 1000)
@@ -4305,7 +4620,7 @@ def parse_next(text):
 
 def parse_history(raw):
     """{row: [entry]} of a history file, or None when it is not exactly what the hub writes. It holds only what was said:
-    no state, window, queue record or answer link, so nothing in it can be delivered or count as an approval."""
+    no state, window or queue record, so nothing in it can be delivered or count as an approval (`answers` is display only)."""
     def shape(d, keys, more=()):
         return isinstance(d, dict) and set(keys) <= set(d) <= set(keys) | set(more)
 
@@ -4326,7 +4641,7 @@ def parse_history(raw):
             if not (text(row, 64) and row and isinstance(conv, list)):
                 return None
             for e in conv:
-                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answer")) and tid(e["id"])
+                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answer", "answers", "hub")) and tid(e["id"])
                         and e["id"] not in ids and e["from"] in ("me", "them") and text(e["text"], MAXREPLY)
                         and isinstance(e["at"], str) and TIME_RE.fullmatch(e["at"]) and saved_epoch(e["at"]) is not None
                         and isinstance(e["files"], list) and len(e["files"]) <= ATTACH_PER_MSG
@@ -4337,8 +4652,10 @@ def parse_history(raw):
                         and ("ask" not in e or e["from"] == "them" and tid(e["ask"]))
                         and ("reaction" not in e or e["from"] == "them" and e["reaction"] in REACTIONS)
                         and ("unconfirmed" not in e or e["from"] == "me" and e["unconfirmed"] is True)
+                        and ("answers" not in e or e["from"] == "me" and tid(e["answers"]))
                         and ("closing" not in e or e["from"] == "them" and e["closing"] is True)  # (PS62)
                         and ("answer" not in e or e["from"] == "me" and e["answer"] is True)  # (card 772)
+                        and ("hub" not in e or e["from"] == "them" and e["hub"] is True and row == PUSH_ROW and PUSH_LINE.fullmatch(e["text"]))
                         and ("who" not in e or e["from"] == "them" and text(e["who"], 60))
                         and ("key" not in e or e["from"] == "them" and text(e["key"], 64))
                         and ("preview" not in e or e["from"] == "them" and shape(e["preview"], ("name", "url", "v"))
@@ -5205,6 +5522,8 @@ class ChatStore:
             if s["lost"] or len(good) < len(copies):
                 m["lostFile"] = True
             q = s["q"] and {"q": s["q"]["q"], "row": s["row"], "text": s["q"]["text"], "state": "answered"}
+            if q:
+                m["answers"] = q["q"]
             self.meta[m["id"]] = (now - age, None, [c[0] for _, c in good], q)
             if self._in(m, "out"):
                 m["state"] = "sent"  # (row 840 P4) handed over and not yet seen: still looked for
@@ -5345,7 +5664,7 @@ class ChatStore:
 
     def _kept_message(self, e):  # lock held. A finished message: its state is forced, whatever the file says
         m = {"id": e["id"], "from": e["from"], "text": e["text"], "at": e["at"], "state": "sent", "files": [], "kept": True}
-        for k in ("quote", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answer"):
+        for k in ("quote", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answer", "answers", "hub"):
             if k in e:
                 m[k] = e[k]
         if "ask" in e:
@@ -5374,8 +5693,8 @@ class ChatStore:
         return dict({"id": m["id"], "from": m["from"], "text": m["text"], "at": m["at"],
                      "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], self._paths(m["id"]))
                                if os.path.isfile(p)]},
-                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answer") if m.get(k)},
-                    **({"answer": True} if m.get("answers") else {}))  # (card 772) that it answered a question, never which
+                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answer", "answers", "hub") if m.get(k)},
+                    **({"answer": True} if m.get("answers") else {}))  # (card 772) that it answered a question
 
     def _hinsert(self, row, m):  # lock held. (P266) A new message's own row, at once. Never raises
         if "via" in m:
@@ -6571,12 +6890,12 @@ class ChatStore:
         self._trim(conv)
         self._keep(row, conv[-1])
 
-    def push_line(self, row, text):
+    def push_line(self, row, text, **marks):
         """(row 679) The hub's own line in a row's chat (a push started or ended): True, or False when the hub is closing."""
         with self.lock:
             if self.closed:
                 return False
-            self._say(row, text)
+            self._say(row, text, **marks)
             return True
 
     def pin_line(self, row, counter, wrong):
@@ -8623,6 +8942,84 @@ class Hub:
         self.transcripts = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"), "projects")
         self.log_dir, self.refused_at = None, {}  # (P267) serve gives the state folder; a refusal is logged once a minute per reason
         self.hand_lock = threading.Lock()  # (row 840 P4) ensure_log rewrites the file: one writer at a time
+        # Update Claudia: serve sets `shipped`, the built page of the running plugin version; the last two are the selftest's seams
+        self.shipped, self.updating, self.leaving, self.update_lock = None, None, False, threading.Lock()
+        self.run_update, self.next_hub = run_update, spawn_serve
+
+    def update(self):
+        """POST /api/update: (code, body). The work runs on its own thread; nothing from the request reaches a command."""
+        exe = start_claude(self.claude, self.project)
+        if not (exe and VERSION and self.log_dir and installed(os.path.join(os.path.expanduser("~"), ".claude"), self.project)[0]):
+            return 409, {"error": "unavailable"}
+        with self.update_lock:
+            if self.updating in ("running", "updated") or push_busy(self):  # (row 737) not while a push or an action runs
+                return 409, {"error": "busy"}
+            self.updating = "running"
+        threading.Thread(target=self._update, args=(exe,), daemon=True).start()
+        return 200, {"state": "running"}
+
+    def _update(self, exe):
+        state, word = "failed", ""
+        try:
+            env = dict(start_env(), GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+            for step, argv in zip(("refresh", "install"), update_steps(exe)):
+                code = self.run_update(argv, self.project, env)
+                if code != 0:  # an install after a failed refresh would say "already latest" from the old catalog
+                    word = "failed: %s %s" % (step, "no answer" if code is None else "exit %d" % code)
+                    break
+            version, path = installed(os.path.join(os.path.expanduser("~"), ".claude"), self.project)
+            # set before the state leaves "running", so a hub that goes for the new version always starts its successor
+            self.leaving = bool(version) and version != VERSION
+            if not word and version:
+                word = "failed: page"
+                page = os.path.join(path, "skills", "team-hub", "page-dist") if self.leaving else self.shipped
+                removed = (self.leaving or self._built(self.ui, "hub.html") is not None) and self.use_shipped(page)
+                state = "updated" if self.leaving else "page" if removed else "latest"
+                word = "updated %s to %s" % (VERSION, version) if self.leaving else "page switched" if removed else "latest"
+        except Exception as e:
+            word = word or "failed: " + type(e).__name__
+        finally:
+            try:  # before the state changes: a press that follows must not write the file at the same time
+                ensure_log(self.log_dir, "update", word or "failed")
+            except Exception:
+                pass
+            self.updating = state
+
+    def use_shipped(self, root):
+        """Switches to the built page of `root` (a page-dist folder): it must end in </html>, run a script and match its sha256.txt, then the local build's
+        hub.html goes, so ui_file takes the shipped one. True when one went; raises when the page is not whole or the file stays."""
+        page = self._built(root, "hub.html")
+        names = re.findall(rb"/assets/([A-Za-z0-9_.-]+)", page or b"")
+        # an empty or cut-off page, or one that only preloads, is a blank screen: a whole script tag and the closing </html>
+        runs = re.search(rb'<script\b[^<>]*\bsrc="/assets/[A-Za-z0-9_.-]+\.js"[^<>]*></script>', page or b"")
+        if not (runs and page.rstrip().endswith(b"</html>")) or any(not self._built(root, "assets", n.decode()) for n in names):
+            raise ValueError("page")
+        sums = [line.split("  ", 1) for line in (self._built(root, "sha256.txt") or b"").decode("ascii").splitlines()]
+        # build.mjs lists hub.html last, so a list that names it is whole
+        if "hub.html" not in [s[-1] for s in sums] or any(hashlib.sha256(self._built(root, *n.split("/")) or b"").hexdigest() != d for d, n in sums):
+            raise ValueError("page")
+        if self._built(self.ui, "hub.html") is None:
+            return False
+        for last in (False,) * 19 + (True,):
+            try:
+                os.remove(os.path.join(self.ui, "hub.html"))
+                return True
+            except OSError:  # Windows refuses while a request is reading it
+                if last:
+                    raise
+                time.sleep(0.1)
+
+    def hand_over(self):
+        """The last act of a serve after an update moved the installed version: starts that version's hub. The lock is gone by now."""
+        if not self.leaving:
+            return
+        path = installed(os.path.join(os.path.expanduser("~"), ".claude"), self.project)[1]
+        script = os.path.join(path, "skills", "team-hub", "scripts", "hub.py")
+        try:
+            if os.path.isabs(script) and os.path.isfile(script) and not inside(os.path.realpath(script), os.path.realpath(self.project)):
+                self.next_hub(script, self.project, self.log_dir, "update")
+        except OSError as e:
+            ensure_log(self.log_dir, "update", "failed: restart " + type(e).__name__)
 
     def refused(self, why):
         """(P267) One line in the bound log (<state>-bound.log, the last 200 lines) for a session the hub turned away: the reason category and counts, never an id, path,
@@ -8999,13 +9396,19 @@ class Hub:
         return self.index
 
     def ui_file(self, *parts):
-        """The bytes of one built file, read on every call, or None. Page code never comes from the project folder."""
-        if not self.ui:
+        """The bytes of one built file, read on every call, or None: from the local build, else from the page that ships with the
+        plugin. Page and assets come from the same folder, the first whose hub.html reads."""
+        root = next((r for r in (self.ui, self.shipped) if self._built(r, "hub.html") is not None), None)
+        return self._built(root, *parts)
+
+    def _built(self, ui, *parts):
+        """One file of the built folder `ui`, or None. Page code never comes from the project folder."""
+        if not ui:
             return None
         try:
             # realpath of the state folder only: a link at the UI folder, at assets/ or at the file breaks the equality
-            root = os.path.join(os.path.realpath(os.path.dirname(self.ui)), os.path.basename(self.ui))
-            path = os.path.join(self.ui, *parts)
+            root = os.path.join(os.path.realpath(os.path.dirname(ui)), os.path.basename(ui))
+            path = os.path.join(ui, *parts)
             if (inside(root, os.path.realpath(self.project)) or os.path.islink(path) or not os.path.isfile(path)
                     or norm(os.path.realpath(path)) != norm(os.path.join(root, *parts))):
                 return None
@@ -9155,7 +9558,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # (row 624) refused by default: only OPEN_POSTS and the two pairing routes are for an unconfirmed window
         if (method == "POST" and path not in OPEN_POSTS + ("/api/chat/pair", "/api/chat/pair-code")
                 and (me is None or not hub.chat.confirmed(me))):
-            if path in ("/api/board/push", "/api/board/push/confirm"):  # (row 679) a refused press leaves its line too
+            if path in ("/api/board/push", "/api/board/push/confirm", "/api/action"):  # (row 679) a refused press leaves its line too
                 push_note(hub, str(me), "locked", time.time())
             return self.err(403, "confirm")
         if path == "/api/chat/file" and method == "POST":
@@ -9170,6 +9573,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if is_page:
             built = hub.ui_file("hub.html")
             if built is not None:
+                # the shipped page is one build for every project: it reads its project here, the one the health proof names
+                built = built.replace(b"<html ", b'<html data-project="%s" ' % html.escape(canon(hub.project)).encode("utf-8"), 1)
                 return self.out(200, built, "text/html; charset=utf-8", csp=CSP_UI)
             page = hub.page()
             return self.out(200, page, "text/html; charset=utf-8", csp=hub.csp) if page is not None else self.out(500, b"page missing")
@@ -9179,6 +9584,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             code, doc = hub.chat.view(me, busy_rows(hub) if hub.chat.pushed or hub.chat.told else ())  # the agents list only for a press or a tell
             if code == 200 and "push" in doc:
                 doc["push"] = push_view(hub, me, doc["push"])
+            if code == 200 and hub.chat.confirmed(me):  # (row 737) only when a switch line names an action
+                actions = action_view(hub, me)
+                if actions:
+                    doc["actions"] = actions
+            if code == 200 and hub.chat.confirmed(me):
+                doc["update"] = {"state": hub.updating, "version": VERSION}
             return self.js(code, doc)
         if path == "/api/chat/windows":
             return self.js(*hub.chat.windows(me))
@@ -9539,8 +9950,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.js(*push_press(hub, op, me))
             refused, text = push_text(hub.project, op)
             return self.js(*(refused or hub.chat.push(text, op["rows"], keys(), me)))
+        if path == "/api/update":
+            return self.js(*hub.update()) if op == {} else self.err(400, "bad_request")
         if path == "/api/board/push/confirm":
             return self.js(*push_confirm(hub, op, me))
+        if path == "/api/action":  # (row 737) the one route that runs a named action
+            return self.js(*action_press(hub, op, me))
         if path == "/api/tasks":
             return self.js(*apply_op(hub.store, op, keys()))
         if path == "/api/chat/pair-code" and set(op) <= {"auto"} and op.get("auto", True) is True:  # {} or {"auto": true}, nothing else (P246)
@@ -9793,13 +10208,20 @@ PUSH_KEEP, PUSH_ROW, PUSH_STATES = 600, "devops", ("pushed", "stopped", "part", 
 
 
 def push_busy(hub, now=None):
-    """True while the run record says `running` and is younger than PUSH_KEEP seconds: the hub does not end itself then."""
-    try:
-        run = push_run_load(hub.chat.db)
-        age = (now or time.time()) - saved_epoch(run["at"])
-        return run.get("state") == "running" and 0 <= age < PUSH_KEEP
-    except Exception:  # no database, no record, an unreadable time: nothing to protect
-        return False
+    """True while an action's thread is alive or an update runs, or the run record of a push or of a named action (row 737) says `running` and
+    is younger than PUSH_KEEP seconds: the hub does not end itself then, and nothing else that runs starts."""
+    w = ACTION_WORKER[0]  # a clean-up can outlast PUSH_KEEP, so its thread counts, not only its record's age
+    if (w and w.is_alive()) or getattr(hub, "updating", None) == "running":
+        return True
+    for load in (push_run_load, action_run_load):
+        try:
+            run = load(hub.chat.db)
+            age = (now or time.time()) - saved_epoch(run["at"])
+            if run.get("state") == "running" and 0 <= age < PUSH_KEEP:
+                return True
+        except Exception:  # no database, no record, an unreadable time: nothing to protect
+            pass
+    return False
 
 
 def push_words(run):
@@ -9819,12 +10241,12 @@ def push_words(run):
 def push_notice_started(hub, project, release_view_text):
     """The hub's own line in the chat when a real push starts ("Push started from window <id>: cards ..., N commits"); the caller builds the
     text from plain values. Text of any other shape is replaced by a fixed line, so nothing it was fed can reach the chat."""
-    t = release_view_text if isinstance(release_view_text, str) and re.fullmatch(r"[A-Za-z0-9 ,.:#()-]{1,200}", release_view_text) else "Push started."
-    return hub.chat.push_line(PUSH_ROW, t)
+    t = release_view_text if isinstance(release_view_text, str) and re.fullmatch(r"[A-Za-z0-9 ,.:#()-]{1,400}", release_view_text) else "Push started."
+    return hub.chat.push_line(PUSH_ROW, t) and t == release_view_text  # False too when only the fixed line went
 
 
 def push_notice_ended(hub, project, run):
-    return hub.chat.push_line(PUSH_ROW, push_words(run))
+    return hub.chat.push_line(PUSH_ROW, push_words(run), hub=True)  # (card 787) the page takes a result only from a marked line
 
 
 def push_tell_devops(hub, project, run):
@@ -9845,7 +10267,7 @@ def push_remote_state(project, name, sha7):
     if not (git and cwd and isinstance(sha7, str) and re.fullmatch("[0-9a-f]{7}", sha7)):
         return "unknown"
     try:
-        code, text = PUSH_RUNNER([git, "ls-remote", "origin", "refs/heads/main"], cwd, 60)
+        code, text = PUSH_RUNNER(git_fixed(git, "ssh") + ["ls-remote", "origin", "refs/heads/main"], cwd, 60)
         m = re.match("([0-9a-f]{40})\\trefs/heads/main\\s*$", (text or "").strip().splitlines()[0]) if code == 0 and text and text.strip() else None
     except Exception:
         return "unknown"
@@ -9928,7 +10350,7 @@ def push_tell_selftest():
         store["run"], n0, calls[:] = run(at=t0), len(said()), []
         assert push_recover(hub, "proj", t0 + 100) == "waiting" and not calls and len(said()) == n0
         assert push_recover(hub, "proj", t0 + 700) == "told" and store["run"]["state"] == "done" and store["run"]["told"] is True
-        assert len(calls) == 2 and all(a[1] == "ls-remote" and "push" not in a for a in calls), calls
+        assert len(calls) == 2 and all("ls-remote" in a and "push" not in a for a in calls), calls
         assert store["run"]["repos"]["project"]["state"] == "pushed" and store["run"]["repos"]["team"]["state"] == "stopped", store["run"]
         assert len(said()) == n0 + 1 and said()[-1].startswith("Push ab12, cards 668"), said()
         sent = sum(1 for m in cs.convs["devops"] if m.get("result"))
@@ -10021,8 +10443,10 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                     hub.stall_look()
             except Exception as e:
                 failed(e)
+            # an update under way ends first: leaving between its install and its end would start no successor
+            updating = getattr(hub, "updating", None) == "running"
             v = installed(home, project)[0]
-            if VERSION and v and v != VERSION and not push_busy(hub):
+            if VERSION and v and v != VERSION and not updating and not push_busy(hub):
                 out["why"] = "version changed"
                 break
             try:
@@ -10034,7 +10458,7 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                 idle_since = None
             else:
                 idle_since = idle_since or now
-                if now - idle_since >= 1800 and not push_busy(hub):
+                if now - idle_since >= 1800 and not updating and not push_busy(hub):
                     break
     except BaseException as e:
         out["exc"] = e
@@ -10045,7 +10469,8 @@ def housekeeping(hub, project, home, state_dir, stop, out):
 def serve_run(project, claude, state_dir):
     """Returns why it ended: a fixed word (P235). "lost the lock": another serve holds the lock, as a healthy hub already
     serving does; "port busy": this serve holds the lock and something else holds the port (P237)."""
-    how = os.environ.pop("TEAM_HUB_START", "")  # "auto": by `ensure`; "open": by `open`, which opens the window itself
+    # "auto": by `ensure`; "open": by `open`, which opens the window itself; "update": by the hub an update replaced
+    how = os.environ.pop("TEAM_HUB_START", "")
     project = os.path.abspath(project)
     st = load_state(state_dir, project)
     path = state_file(state_dir, project)
@@ -10055,6 +10480,7 @@ def serve_run(project, claude, state_dir):
     hub.marks = CardMarks(os.path.join(state_dir, sha(project)[:16] + "-marks.json"))
     hub.log_dir = state_dir  # (P267)
     hub.claude, hub.started_path = getattr(hub.fetch, "claude", None), started_file(state_dir, project)
+    hub.shipped = os.path.abspath(os.path.join(HERE, "..", "page-dist"))
     srv, lock, deadline = None, None, time.time() + 90
     while srv is None:
         lock = lock or start_lock(path[:-len(".json")] + ".lock")
@@ -10074,7 +10500,7 @@ def serve_run(project, claude, state_dir):
             time.sleep(5)  # an older hub leaves within 60 s
             continue
         # the one instance is already running or starting; an automatic start never moves to another port
-        if hl or not lock or how == "auto":
+        if hl or not lock or how in ("auto", "update"):
             if lock:
                 lock.close()
             return "port busy" if lock else "lost the lock"
@@ -10109,7 +10535,7 @@ def serve_run(project, claude, state_dir):
     hub.chat.pw_watch()  # (row 650) a change made while no hub ran takes hold before the first request
     # a scratch state folder never opens a window by itself, nor takes the web port (row 730)
     default = norm(os.path.abspath(state_dir)) == norm(DEFAULT_STATE_DIR)
-    if how != "open" and default:
+    if how not in ("open", "update") and default:  # after an update the owner's page is already open
         threading.Thread(target=start_window, args=(hub, st["port"]), daemon=True).start()
     home = os.path.join(os.path.expanduser("~"), ".claude")
     stop, out = threading.Event(), {"why": "stopped"}
@@ -10143,6 +10569,7 @@ def serve_run(project, claude, state_dir):
         srv.server_close()
         hub.chat.wipe()
         lock.close()
+    hub.hand_over()  # last: a successor started while the lock was held would give up
     return out["why"]
 
 
@@ -10224,7 +10651,8 @@ def ensure_log(state_dir, kind, reason, once=False, name="-ensure.log"):
 
 
 # --- push from Claudia, store and logs (row 679 P4): fixed words, card numbers and short shas only; never a PIN, key, git text, address or path
-PUSH_WORDS = ("wrong", "locked", "changed", "off", "unlocked", "started", "pushed", "stopped", "capped", "store", "remote", "confirmed")
+PUSH_WORDS = ("wrong", "locked", "changed", "off", "unlocked", "started", "pushed", "stopped", "capped", "store", "remote", "confirmed",
+              "done", "failed", "busy")
 PUSH_CAP = None  # real pushes per UTC day, hub-wide (Security U5); none since the owner chose no limits (2026-12-23), a number turns the cap back on
 PUSH_DIGESTS_KEEP = 20
 PUSH_ATTEMPT_DAYS = 90
@@ -10292,14 +10720,14 @@ def push_digest_mark(db, digest, now):
         raise PushStoreError("store")
 
 
-def push_attempt(project, state_dir, device, word, now):
-    """One line `<UTC time> <8 hex of a hash of the device id> <word>` in `<state>/<project key>-push-attempts.log`; lines older
+def push_attempt(project, state_dir, device, word, now, action=None):
+    """One line `<UTC time> <8 hex of a hash of the device id> <word>[ <action name>]` in `<state>/<project key>-push-attempts.log`; lines older
     than 90 days go on every write. A word outside PUSH_WORDS is a ValueError and nothing is written."""
-    if word not in PUSH_WORDS:
+    if word not in PUSH_WORDS or (action is not None and action not in ACTIONS):
         raise ValueError("word")
     path = os.path.join(state_dir, sha(project)[:16] + "-push-attempts.log")
-    line = "%s %s %s\n" % (datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                           hashlib.sha256(str(device).encode("utf-8", "replace")).hexdigest()[:8], word)
+    line = "%s %s %s%s\n" % (datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                             hashlib.sha256(str(device).encode("utf-8", "replace")).hexdigest()[:8], word, " " + action if action else "")
     cut = datetime.fromtimestamp(now - PUSH_ATTEMPT_DAYS * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         try:
@@ -10315,7 +10743,7 @@ def push_attempt(project, state_dir, device, word, now):
         pass  # a log that cannot be written never stops a press
 
 
-PUSH_LOG_LINE = re.compile(r"[0-9a-z]{1,16} (?:project|team) [0-9a-f]{7} [a-z_]{1,12}")
+PUSH_LOG_LINE = re.compile(r"[0-9a-z]{1,16} (?:project|team) [0-9a-f]{7} [a-z_]{1,12}(?: deletes [0-9]{1,2})?")
 
 
 def push_log(state_dir, project, line):
@@ -10610,6 +11038,18 @@ def stop_hung(st, state_dir, project):
     return gone, r
 
 
+def spawn_serve(script, project, state_dir, how):
+    """Starts `serve` of `script` on its own, detached, with the plain hub environment."""
+    cmd = [sys.executable, script, "serve", "--project", project, "--state-dir", state_dir]
+    exe = os.environ.get("CLAUDE_CODE_EXECPATH")
+    if exe:
+        cmd += ["--claude", exe]
+    kw = {"creationflags": 0x08000000 | 0x00000200} if WIN else {"start_new_session": True}
+    os.makedirs(state_dir, exist_ok=True)
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     cwd=state_dir, close_fds=True, env=hub_env(how), **kw)
+
+
 def ensure(project, state_dir, opening=False):
     if not has_team(project):
         return
@@ -10650,15 +11090,8 @@ def ensure(project, state_dir, opening=False):
                 return
         else:
             kind = None  # today's behaviour: a new serve waits for the old hub to leave
-    cmd = [sys.executable, os.path.abspath(__file__), "serve", "--project", project, "--state-dir", state_dir]
-    exe = os.environ.get("CLAUDE_CODE_EXECPATH")
-    if exe:
-        cmd += ["--claude", exe]
-    kw = {"creationflags": 0x08000000 | 0x00000200} if WIN else {"start_new_session": True}
     try:
-        os.makedirs(state_dir, exist_ok=True)
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         cwd=state_dir, close_fds=True, env=hub_env("open" if opening else "auto"), **kw)
+        spawn_serve(os.path.abspath(__file__), project, state_dir, "open" if opening else "auto")
     except OSError as e:
         ensure_log(state_dir, "failed", "%s: %s" % (why, type(e).__name__), once=True)  # P235: the same failure logs once
         raise
@@ -11056,11 +11489,11 @@ PUSH_WORKER = [None]  # the last worker thread (the selftest joins it)
 PUSH_ATTEMPT_LOCK = threading.Lock()  # push_attempt rewrites its file whole: the route and the worker take turns
 
 
-def push_note(hub, wid, word, now):
+def push_note(hub, wid, word, now, action=None):
     """One attempt-log line for a press, never raising and never in two places at once."""
     try:
         with PUSH_ATTEMPT_LOCK:
-            push_attempt(hub.project, hub.log_dir, wid, word, now)
+            push_attempt(hub.project, hub.log_dir, wid, word, now, action)
     except (ValueError, OSError, TypeError):
         pass
 PUSH_BODY = {"rows", "rev", "release", "pin"}
@@ -11134,7 +11567,7 @@ def push_confirm(hub, op, me, now=None):
         return end(503, {"error": "store"}, "store")
     for n, r in rows.items():
         if r["now"] != r["was"]:
-            cs.push_line(PUSH_ROW, "Push address confirmed for %s." % n)
+            cs.push_line(PUSH_ROW, "Push address confirmed for %s: %s (was %s)." % (n, r["now"], r["was"] or "none"))  # no login: push_remote_norm
     return end(200, {}, "confirmed")
 
 
@@ -11143,12 +11576,19 @@ def push_worker(hub, project, rel, run, wid, stored):
     cs, res, cards = hub.chat, None, run["cards"]
     n = sum(len(r["commits"]) for r in rel["repos"])
     short = hashlib.sha256(str(wid).encode("utf-8", "replace")).hexdigest()[:8]
+    gone, told = rel.get("_gone") or [], []
 
     def say(_):  # called by push_release once every dry run passed: the real push starts now (U6)
-        push_notice_started(hub, project, "Push started from window %s: cards %s, %d commits" % (short, ", ".join(cards[:12]) + (" and more" if len(cards) > 12 else ""), n))
+        line = "Push started from window %s: cards %s, %d commits" % (short, ", ".join(cards[:12]) + (" and more" if len(cards) > 12 else ""), n)
+        if gone:  # (row 737 D8) only the characters the notice lets through
+            what = [" ".join(re.sub(r"[^A-Za-z0-9 ,.:#()-]+", " ", e.get("says") or e["path"].rsplit("/", 1)[-1]).split())[:50] for e in gone[:3]]
+            line += ". Deletes: %s%s" % (", ".join(what), " and %d more" % (len(gone) - 3) if len(gone) > 3 else "")
+        told.append(push_notice_started(hub, project, line))
 
     def again():  # the second look: both lines, the release file and the cards
         cur = release_load(project)
+        if gone and told != [True]:  # (row 737 D8) a delete whose start line did not reach the chat does not run
+            return False
         return bool(push_direct(project) and cur and cur["_digest"] == rel["_digest"] and still_ready(project, cards))
     try:
         res = push_release(project, rel, say, again, stored)
@@ -11171,12 +11611,30 @@ def push_worker(hub, project, rel, run, wid, stored):
         for name, r in run["repos"].items():
             w = str((got.get(name) or {}).get("word") or "error")
             try:
-                push_log(hub.log_dir, project, "%s %s %s %s" % (run["id"], name, r["sha"], w if re.fullmatch("[a-z_]{1,12}", w) else "error"))
+                k = sum(e.get("repo") == name for e in gone)
+                push_log(hub.log_dir, project, "%s %s %s %s%s" % (run["id"], name, r["sha"], w if re.fullmatch("[a-z_]{1,12}", w) else "error",
+                                                              " deletes %d" % k if k else ""))
             except (ValueError, OSError, TypeError):
                 pass
         push_note(hub, wid, "pushed" if all(r["state"] == "pushed" for r in run["repos"].values()) else "stopped", time.time())
     except Exception:
         pass
+
+
+def press_pin(cs, key, pin, now):
+    """The PIN typed in a press, for every route that runs something (row 737, C6): None when it is right (the window is marked), else
+    (code, body, word)."""
+    said, _, _, wait = pin_check(cs, pin, key)  # (Security G1) `key` is a proven browser's, so "gate" only when it was put out while this try waited
+    if said == "gate":
+        return 429, {"error": "wait", "wait": wait}, "locked"
+    if said == "wait":
+        return 429, {"error": "wait", "wait": 1}, "locked"
+    if said == "none":
+        return 409, {"error": "no_password"}, "locked"
+    if said == "wrong":
+        return 403, {"error": "wrong"}, "wrong"
+    unlock_set(key, now)
+    return None
 
 
 def push_late(hub, rel, rows, rev, now):
@@ -11234,22 +11692,18 @@ def push_press(hub, op, me, now=None):
     if not key:
         return end(403, {"error": "pin"}, "locked")
     try:
-        if not unlock_valid(key, now):
+        rel = release_load(project, now)
+        changes = release_database(project, rel) if rel else None
+        gone = [e for e in changes or () if e["deletes"]]
+        if gone or not unlock_valid(key, now):  # (row 737 D4) a release that deletes takes the PIN in this very press
             if not pin:
                 return end(403, {"error": "pin"}, "locked")
-            said, _, _, wait = pin_check(cs, pin, key)  # (Security G1) `key` is a proven browser's, so "gate" only when it was put out while this try waited
-            if said == "gate":
-                return end(429, {"error": "wait", "wait": wait}, "locked")
-            if said == "wait":
-                return end(429, {"error": "wait", "wait": 1}, "locked")
-            if said == "none":
-                return end(409, {"error": "no_password"}, "locked")
-            if said == "wrong":
-                return end(403, {"error": "wrong"}, "wrong")
-            unlock_set(key, now)
+            refused = press_pin(cs, key, pin, now)
+            if refused:
+                return end(*refused)
             typed.append(1)
-        rel = release_load(project, now)
-        if not rel or not hmac.compare_digest(rel["_digest"].encode(), rel_in["digest"].encode("utf-8", "replace")) or not view_token_take(rel_in["view"], rel["_digest"], now):
+        if (not rel or changes is None or not hmac.compare_digest(rel["_digest"].encode(), rel_in["digest"].encode("utf-8", "replace"))
+                or not view_token_take(rel_in["view"], push_bound(rel["_digest"], changes), now)):
             return end(409, {"error": "changed"}, "changed")
         cards = [c for r in rel["repos"] for c in r["cards"]]
         try:
@@ -11297,16 +11751,424 @@ def push_press(hub, op, me, now=None):
                     pass
                 raise
             push_note(hub, wid, "started", now)  # before the thread: its own `pushed` line must come after this one
-            t = PUSH_WORKER[0] = threading.Thread(target=push_worker, args=(hub, project, rel, run, wid, stored), daemon=True)
+            t = PUSH_WORKER[0] = threading.Thread(target=push_worker, args=(hub, project, dict(rel, _gone=gone), run, wid, stored), daemon=True)
             t.start()
     except PushStoreError:
         return end(503, {"error": "store"}, "store")
     return 200, {"state": "pushing"}
 
 
+# --- (row 737 P1) named actions the hub runs itself. The list is this dict and nothing else (Security C4): name -> {"facts": fn(project) -> a dict
+# of what would happen, or None on any doubt; "run": fn(project, facts, state folder) -> (ok, a short line of counts)}. A new name is a code change.
+ACTIONS = {}
+ACTION_BODY = {"name", "digest", "view", "pin"}
+ACTION_LINE = "claudia runs:"  # the CLAUDE.md line, typed by the owner: the names it lists are on, unknown words are ignored
+ACTION_WORKER = [None]  # the last worker thread (the selftest joins it)
+ACTION_OFTEN = 3  # more starts of one action than this in an hour: one extra line, never a refusal
+ACTION_FACTS, ACTION_FACTS_TTL = {}, 60  # name -> (until, facts), for the page's poll only; a press works them out again
+ACTION_LOOK = [None]  # the one thread that works them out for the poll: it takes seconds a work copy, a poll never waits
+
+
+def action_switch(project):
+    """The known actions a CLAUDE.md line of the project switches on, read fresh, sorted; none on any doubt."""
+    path = os.path.join(project, "CLAUDE.md")
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > PUSH_FILE_MAX:
+            return []
+        with open(path, "rb") as f:
+            text = f.read(PUSH_FILE_MAX + 1).decode("utf-8", "replace").lstrip("\ufeff")
+    except (OSError, ValueError):
+        return []
+    got = {w.strip(" .") for line in _md_lines(text) if line.startswith(ACTION_LINE) for w in line[len(ACTION_LINE):].split(",")}
+    return sorted(got & set(ACTIONS))
+
+
+def action_digest(name, facts):
+    return "action:" + hashlib.sha256(json.dumps([name, facts], sort_keys=True).encode()).hexdigest()
+
+
+def action_facts(name, project):
+    """The action's facts, None on any doubt, an error too."""
+    try:
+        return ACTIONS[name]["facts"](project)
+    except Exception:
+        return None
+
+
+def action_run_load(db):
+    run = push_doc(db, "action", None)
+    return run if isinstance(run, dict) else None
+
+
+def action_line(hub, text):
+    """The hub's own chat line about an action, only of the characters such a line may hold. False when it did not go."""
+    return bool(hub.chat.push_line(PUSH_ROW, " ".join(re.sub(r"[^A-Za-z0-9 ,.:#()-]+", " ", text).split())[:400]))
+
+
+def action_worker(hub, run, facts, wid, today, hour):
+    """The one thread of a press: the start line, the runner, then the record, the end line, DevOps and the attempt log. Never raises."""
+    name, ok, said = run["name"], False, "not run"
+    try:
+        short = hashlib.sha256(str(wid).encode("utf-8", "replace")).hexdigest()[:8]
+        # an action whose start line did not reach the chat does not run, as a delete does not (D8)
+        if action_line(hub, "Claudia action started from window %s: %s, action %d today" % (short, name, today)):
+            if hour == ACTION_OFTEN + 1:
+                action_line(hub, "Claudia has run %s %d times in the last hour" % (name, hour))
+            ok, said = ACTIONS[name]["run"](hub.project, facts, hub.log_dir)
+    except Exception:
+        ok, said = False, "stopped by an error"
+    try:
+        ACTION_FACTS.clear()
+        try:
+            push_doc_put(hub.chat.db, "action", dict(run, state="done" if ok else "failed"))
+        except PushStoreError:
+            pass  # the record stays `running`: the next start reports it
+        action_line(hub, "Claudia action %s: %s, action %d today" % (name, said, today))
+        hub.chat.push_result(PUSH_ROW, "Claudia action %s: %s." % (name, "done" if ok else "failed"))
+        push_note(hub, wid, "done" if ok else "failed", time.time(), name)
+    except Exception:
+        pass
+
+
+def action_press(hub, op, me, now=None):
+    """POST /api/action {name, digest, view, pin}: (code, body). The same gate as a push; what runs is what was shown (the digest is worked out
+    again); one run at a time across pushes, updates and actions; every press leaves one attempt line. No chat text, answer or note reaches it."""
+    now, asked = time.time() if now is None else now, time.monotonic()
+    cs, project = hub.chat, hub.project
+    ok, key, wid = cs.push_who(me)
+    name = op.get("name") if isinstance(op.get("name"), str) and op["name"] in ACTIONS else None
+
+    def end(code, body, word):
+        push_note(hub, wid, word, now, name)
+        return code, body
+    if not ok:
+        return end(403, {"error": "confirm"}, "locked")
+    if set(op) != ACTION_BODY or not all(isinstance(v, str) for v in op.values()) or len(op["pin"]) > 8 or not name:
+        return end(400, {"error": "bad_request"}, "changed")
+    if name not in action_switch(project):
+        return end(409, {"error": "off"}, "off")
+    if push_blocked_until(cs.db) > now:
+        return end(409, {"error": "blocked"}, "locked")
+    if not key:  # a window opened by a link
+        return end(403, {"error": "pin"}, "locked")
+    try:
+        if not unlock_valid(key, now):
+            if not op["pin"]:
+                return end(403, {"error": "pin"}, "locked")
+            refused = press_pin(cs, key, op["pin"], now)
+            if refused:
+                return end(*refused)
+        facts = action_facts(name, project)
+        digest = None if facts is None else action_digest(name, facts)
+        if not digest or digest != op["digest"] or not view_token_take(op["view"], digest, now):
+            return end(409, {"error": "changed"}, "changed")
+        with cs.push_lock:
+            now += time.monotonic() - asked
+            if not cs.confirmed(me) or not unlock_valid(key, now):
+                return end(403, {"error": "pin"}, "locked")
+            if name not in action_switch(project):
+                return end(409, {"error": "off"}, "off")
+            if push_busy(hub, now):
+                return end(409, {"error": "busy"}, "busy")
+            seen = push_doc(cs.db, "action.seen", [])  # [[time, name]] of the starts of the last day: shown in the lines, never a limit
+            seen = [x for x in seen if now - x[0] < 86400] + [[now, name]]
+            run = {"v": 1, "id": secrets.token_hex(4), "at": utc(), "name": name, "state": "running"}
+            push_doc_put(cs.db, "action.seen", seen[-500:])
+            push_doc_put(cs.db, "action", run)
+            today = sum(n == name and push_day(t) == push_day(now) for t, n in seen)
+            hour = sum(n == name and now - t < 3600 for t, n in seen)
+            push_note(hub, wid, "started", now, name)
+            t = ACTION_WORKER[0] = threading.Thread(target=action_worker, args=(hub, run, facts, wid, today, hour), daemon=True)
+            t.start()
+    except PushStoreError:
+        return end(503, {"error": "store"}, "store")
+    return 200, {"state": "running"}
+
+
+def action_view(hub, me, now=None):
+    """The `actions` part of GET /api/chat: one {name, state} for each action switched on; a window with a valid unlock also gets the facts, their
+    digest and a single-use view token. [] while nothing is switched on."""
+    now = time.time() if now is None else now
+    names = action_switch(hub.project)
+    if not names:
+        return []
+    _, key, _ = hub.chat.push_who(me)
+    try:
+        last = action_run_load(hub.chat.db) or {}
+    except PushStoreError:
+        return []
+    out = []
+    for name in names:
+        row = {"name": name, "state": last.get("state") if last.get("name") == name else None}
+        if unlock_left(key, now):  # never for a locked window: no facts, no token
+            got = ACTION_FACTS.get((hub.project, name))
+            look = ACTION_LOOK[0]
+            if (not got or got[0] <= now) and not (look and look.is_alive()):
+                def work(n=name, project=hub.project, until=now + ACTION_FACTS_TTL):
+                    ACTION_FACTS[(project, n)] = (until, action_facts(n, project))
+                look = ACTION_LOOK[0] = threading.Thread(target=work, daemon=True)
+                look.start()
+                look.join(0.2)  # facts that are quick to work out go into this answer
+                got = ACTION_FACTS.get((hub.project, name))
+            if got and got[1] is not None:
+                digest = action_digest(name, got[1])
+                row.update(facts=got[1], digest=digest, view=view_token_issue(digest, now, key))
+        out.append(row)
+    return out
+
+
+def action_recover(hub):
+    """At a hub start: an action left `running` by a hub that ended is reported once. Nothing is ever run again."""
+    try:
+        run, w = action_run_load(hub.chat.db), ACTION_WORKER[0]
+        if not run or run.get("state") != "running" or run.get("name") not in ACTIONS or (w and w.is_alive()):
+            return
+        push_doc_put(hub.chat.db, "action", dict(run, state="failed"))
+        action_line(hub, "Claudia action %s: cut off by a restart, not run again" % run["name"])
+    except Exception:
+        return
+
+
+# --- (row 737 P3) clean finished work copies (Security K1 to K8). Only git removes a copy, never with force; the branch always stays.
+CLEAN_FILE = ".handoff/cleanup-cleared.json"  # DevOps's list: names only, never a path
+CLEAN_MAX, CLEAN_ITEMS, CLEAN_IDLE, CLEAN_REMOVE_WAIT = 16 << 10, 20, 86400, 600
+CLEAN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+CLEAN_BUILD = {"node_modules", "dist", ".vite", ".cache", "__pycache__"}  # the only ignored folders a copy may hold
+CLEAN_ROOT = [None]  # None: the Claude folder of the temp folder; the selftest points it at a throwaway one
+
+
+def clean_load(project, now):
+    """(items, the file's sha256) of DevOps's list, or None on any doubt: a plain file of the exact shape, 1 to 20 items, at most a day old."""
+    try:
+        path = os.path.join(project, *CLEAN_FILE.split("/"))
+        if _is_link(os.path.join(project, ".handoff")) or _is_link(path) or not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        with open(path, "rb") as f:
+            raw = f.read(CLEAN_MAX + 1)
+        if len(raw) > CLEAN_MAX:
+            return None
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dups, parse_constant=lambda c: 1 / 0)
+        if (type(doc) is not dict or set(doc) != {"v", "at", "items"} or type(doc["v"]) is not int or doc["v"] != 1
+                or type(doc["at"]) is not str or not RELEASE_AT.fullmatch(doc["at"]) or type(doc["items"]) is not list
+                or not 1 <= len(doc["items"]) <= CLEAN_ITEMS):
+            return None
+        at = datetime.strptime(doc["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        if not now - 86400 <= at <= now + 300:
+            return None
+        for i in doc["items"]:
+            if (type(i) is not dict or set(i) != {"repo", "name", "head", "card"} or not all(type(v) is str for v in i.values())
+                    or i["repo"] not in PUSH_REPOS or not CLEAN_NAME.fullmatch(i["name"]) or not SHA40.fullmatch(i["head"])
+                    or not NUM_RE.fullmatch(i["card"])):
+                return None
+        if len({(i["repo"], i["name"]) for i in doc["items"]}) != len(doc["items"]):
+            return None
+        return doc["items"], hashlib.sha256(raw).hexdigest()
+    except (OSError, ValueError, UnicodeError, ZeroDivisionError, RecursionError, TypeError, KeyError):
+        return None
+
+
+def clean_copies(git, repo):
+    """`git worktree list` as dicts, the main folder first; [] when git cannot say."""
+    code, out = run_git(git, repo, ["worktree", "list", "--porcelain", "-z"], True)
+    copies = []
+    for line in (out or b"").decode("utf-8", "replace").split("\0") if code == 0 else []:
+        key, _, value = line.partition(" ")
+        if key == "worktree":
+            copies.append({"worktree": value})
+        elif key and copies:
+            copies[-1][key] = value
+    return copies
+
+
+def clean_scan(top):
+    """(links, env files) under `top` as relative paths with "/", never walking into a link; None on any doubt, a reparse point that is
+    neither a junction nor a symlink too (K3). An .env inside node_modules is a package's own file."""
+    links, envs, todo = [], [], [""]
+    try:
+        while todo:
+            at = todo.pop()
+            with os.scandir(os.path.join(top, at)) as entries:
+                for e in entries:
+                    rel = at + "/" + e.name if at else e.name
+                    if _is_link(e.path):
+                        st = os.lstat(e.path)
+                        if not stat.S_ISLNK(st.st_mode) and getattr(st, "st_reparse_tag", 0) not in (0xA0000003, 0xA000000C):
+                            return None
+                        links.append(rel)
+                    elif e.is_dir(follow_symlinks=False):
+                        todo.append(rel)
+                    elif e.name.lower().startswith(".env") and "node_modules" not in rel.split("/"):
+                        envs.append(rel)
+    except OSError:
+        return None
+    return links, envs
+
+
+def clean_unsaved(git, path, links):
+    """None, or why the copy's files are not all saved or build output. A link found by the scan, and what git sees through it, is not the
+    copy's own file. --no-optional-locks: looking must not rewrite the index, whose age counts as use."""
+    code, out = run_git(git, path, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignored"], True)
+    if code != 0 or out is None:
+        return "unreadable"
+    code, tags = run_git(git, path, ["ls-files", "-v", "-z"], True)
+    if code != 0 or tags is None:
+        return "unreadable"
+    if any(e and not e.startswith(b"H ") for e in tags.split(b"\0")):
+        return "unsaved changes"  # skip-worktree or assume-unchanged: status never looks at that file, so nobody knows it is saved
+    for entry in out.decode("utf-8", "replace").split("\0"):
+        if not entry:
+            continue
+        kind, name = entry[:2], entry[3:].rstrip("/")
+        if kind in ("??", "!!") and any(name == x or name.startswith(x + "/") for x in links):
+            continue
+        if kind != "!!":
+            return "unsaved changes"
+        if not CLEAN_BUILD.intersection(name.split("/")):
+            return "holds other files"
+    return None
+
+
+def clean_check(project, git, item, done, now):
+    """(None, the copy's real path, its links) when the listed item may go, else (a fixed word, None, []). Nothing is changed."""
+    no = lambda word: (word, None, [])
+    repo = _release_dir(project, item["repo"])
+    if not repo:
+        return no("not found")
+    copies = clean_copies(git, repo)
+    mine = [c for c in copies[1:] if os.path.basename(c["worktree"]) == item["name"]]  # [0] is the main folder: never
+    if len(mine) != 1:
+        return no("not found")
+    copy, path = mine[0], mine[0]["worktree"]
+    try:
+        real = os.path.realpath(path)
+        parts = os.path.relpath(real, os.path.realpath(CLEAN_ROOT[0] or os.path.join(tempfile.gettempdir(), "claude"))).split(os.sep)
+        if (_is_link(path) or len(parts) != 4 or parts[0] != "s" or parts[2] != "scratchpad"  # K2: <root>/s/<id>/scratchpad/<name>
+                or inside(os.path.realpath(HERE), real) or inside(os.path.realpath(project), real)):
+            return no("not a work copy folder")
+    except (OSError, ValueError):
+        return no("not found")
+    branch = copy.get("branch", "")
+    if "locked" in copy:
+        return no("locked")
+    if copy.get("HEAD") != item["head"]:
+        return no("changed since listed")
+    code, out = run_git(git, repo, ["rev-parse", "--verify", "-q", branch or "refs/heads/"], True)
+    if not branch.startswith("refs/heads/") or code != 0 or (out or b"").strip().decode("ascii", "replace") != item["head"]:
+        return no("no branch")  # K6: a detached head can be lost to git's own clean-up
+    if item["card"] not in done and run_git(git, repo, ["merge-base", "--is-ancestor", item["head"], "refs/heads/main"])[0] != 0:
+        return no("unfinished")
+    code, files = run_git(git, path, ["ls-files", "-s", "-z"], True)
+    code2, gitdir = run_git(git, path, ["rev-parse", "--absolute-git-dir"], True)
+    if code != 0 or code2 != 0 or files is None or not gitdir:
+        return no("unreadable")
+    tracked = [e.split("\t", 1) for e in files.decode("utf-8", "replace").split("\0") if "\t" in e]
+    if any(mode.startswith("120000") for mode, _ in tracked):
+        return no("holds a tracked link")
+    gitdir = gitdir.decode("utf-8", "replace").strip()
+    used = 0
+    for p in [os.path.join(path, n) for _, n in tracked] + [os.path.join(gitdir, *n) for n in (("index",), ("HEAD",), ("logs", "HEAD"))]:
+        try:
+            used = max(used, os.lstat(p).st_mtime)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return no("unreadable")
+    if now - used < CLEAN_IDLE:
+        return no("used today")
+    scan = clean_scan(path)
+    if scan is None:
+        return no("unreadable")
+    links, envs = scan
+    if set(envs) - {n for _, n in tracked}:
+        return no("holds other files")
+    word = clean_unsaved(git, path, links)
+    return no(word) if word else (None, path, links)
+
+
+def clean_done(project):
+    try:
+        doc = board_doc(project)
+        return {r["n"] for r in doc["rows"] if r["col"] == "done"} if doc["state"] == "ok" else set()
+    except Exception:
+        return set()
+
+
+def clean_facts(project, now=None):
+    """What a press would do: {list, items: [{repo, name, card, head, keep: a fixed word or None}]}, or None without a good list."""
+    now = time.time() if now is None else now
+    git, got = git_exe(project), clean_load(project, now)
+    if not (git and got):
+        return None
+    done = clean_done(project)
+    return {"list": got[1], "items": [{"repo": i["repo"], "name": i["name"], "card": i["card"], "head": i["head"][:7],
+                                       "keep": clean_check(project, git, i, done, now)[0]} for i in got[0]]}
+
+
+def clean_remove(project, git, item, done, now):
+    """"removed", or the fixed word why not. Every check again, then the links themselves, then a second look, then git without force."""
+    word, path, links = clean_check(project, git, item, done, now)
+    if word:
+        return word
+    try:
+        # (K4) git removes file by file and would leave a copy in use half gone. Windows refuses to rename a folder with an open file or a
+        # working folder inside, so that is asked first, before even a link goes. shortcut: macOS and Linux let it go, and remove it whole
+        os.rename(path, path + ".removing")
+        for last in (False,) * 19 + (True,):  # the way back is tried for 2 s: a copy left under the other name is a lost copy to git
+            try:
+                os.rename(path + ".removing", path)
+                break
+            except OSError:
+                if last:
+                    return "partly removed"
+                time.sleep(0.1)
+        for rel in links:  # K3: the link only, never what it points at
+            full = os.path.join(path, *rel.split("/"))
+            if not _is_link(full):
+                return "unreadable"
+            try:
+                os.unlink(full)
+            except OSError:
+                os.rmdir(full)
+    except OSError:
+        return "in use"
+    scan = clean_scan(path)
+    if scan is None or scan[0] or clean_unsaved(git, path, []):
+        return "unsaved changes"
+    code, _ = run_git(git, _release_dir(project, item["repo"]), ["worktree", "remove", path], timeout=CLEAN_REMOVE_WAIT)
+    if code == 0 and not os.path.lexists(path):
+        return "removed"
+    return "in use" if os.path.lexists(os.path.join(path, ".git")) else "partly removed"
+
+
+def clean_run(project, facts, log_dir, now=None):
+    """The runner of the `clean` action: (True, the counts and which were kept), one log line per item."""
+    now = time.time() if now is None else now
+    git, got = git_exe(project), clean_load(project, now)
+    if not (git and got) or got[1] != facts["list"]:
+        return False, "the list changed"
+    done, removed, kept = clean_done(project), 0, []
+    for item, shown in zip(got[0], facts["items"]):
+        word = shown["keep"] or clean_remove(project, git, item, done, now)  # what was shown as kept stays kept
+        if word == "removed":
+            removed += 1
+        else:
+            kept.append("%s %s" % (item["name"], word))
+        try:
+            ensure_log(log_dir, "clean", "%s %s %s" % (item["repo"], item["head"][:7], "removed" if word == "removed" else "kept"),
+                       name="-%s-clean.log" % sha(project)[:16])
+        except Exception:
+            pass
+    return True, "removed %d, kept %d%s" % (removed, len(kept), ": " + ", ".join(kept) if kept else "")
+
+
+ACTIONS["clean"] = {"facts": clean_facts, "run": clean_run}
+
+
 def push_recover_loop(hub, project, stop, every=30):
     """(row 679) At a start: push_recover until it has nothing left to wait for, so a record younger than 600 s is reported once it is old
     enough, not at the next restart. Ends when the record is another run's (a press made in this process owns its own) or a worker is alive."""
+    action_recover(hub)
     try:
         first = (push_run_load(hub.chat.db) or {}).get("id")
         while not stop.is_set():
@@ -11337,8 +12199,9 @@ def push_view(hub, me, pv, now=None):
     if rel:
         pv["release"] = {"digest": rel["_digest"], "cards": [c for r in rel["repos"] for c in r["cards"]], "repos": {r["name"]: r["tip"][:7] for r in rel["repos"]}}
         if left:  # never for a locked window: no detail, no token
-            pv["release"]["view"] = view_token_issue(rel["_digest"], now, key)
-            pv["release"]["view_detail"] = release_detail(hub.project, rel, now)
+            detail = pv["release"]["view_detail"] = release_detail(hub.project, rel, now)
+            changes = [e for r in detail.get("repos", ()) for e in r.get("database") or ()]
+            pv["release"]["view"] = view_token_issue(push_bound(rel["_digest"], changes), now, key)
     return pv
 
 
@@ -11437,7 +12300,9 @@ def pin_check_selftest():
             # 6 only pin_check checks a PIN: a third caller of the check fails this test
             text = inspect.getsource(sys.modules[__name__])
             assert text.count(".check_" + "password(") == 1 and ".check_" + "password(" in inspect.getsource(pin_check), "a PIN is checked outside pin_check"
-            assert "pin_check(" in inspect.getsource(push_press) and "pin_check(" in inspect.getsource(Handler.device_password)
+            # (row 737 C6) every route that runs something takes its PIN through press_pin, and that is pin_check
+            assert all("press_pin(" in inspect.getsource(f) for f in (push_press, action_press)) and "pin_check(" in inspect.getsource(press_pin)
+            assert "pin_check(" in inspect.getsource(Handler.device_password)
             assert "M1b gate and count, shared with Push; no gate for a proven remembered browser" in inspect.getsource(Handler.device_password) and "M1 is not " + "built" not in text
             assert "push_note(" in inspect.getsource(Handler.password_set), "a PIN change leaves no `changed` line"
             # 7 F2: a PIN change keeps its 24-hour block in the database; a restart (new memory, same file) still blocks the push route
@@ -11817,7 +12682,7 @@ def push_route_selftest():
     """(row 679 P8) The press route with fakes only: the runner raises unless a case sets its own, release and board are stand-ins, throwaway
     folders, a made-up PIN, put back at the end."""
     import inspect
-    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "git_exe", "team_repo", "release_view", "push_remote_read")
+    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "git_exe", "team_repo", "release_view", "push_remote_read", "release_database")
     keep = {n: globals().get(n, KeyError) for n in names}
     saved = UNLOCK["marks"], UNLOCK["block"], dict(VIEW_TOKENS)
     UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
@@ -11869,7 +12734,8 @@ def push_route_selftest():
             return {"state": "pushed", "repos": {r["name"]: {"sha": r["tip"][:7], "state": "pushed", "word": "ok"} for r in rel["repos"]}}
         globals().update(PUSH_RUNNER=boom, release_load=fake_release, release_check=lambda p, r: (state["check"], "ok"),
                          public_repo_check=lambda p, d, c: (state.setdefault("pub", []).append(c) or state["public"], "ok"),
-                         release_view=lambda p, r: {"fake": 1}, push_release=fake_push, board_doc=lambda p: board, git_exe=lambda p: "git", team_repo=lambda p: os.path.join(base, "team"),
+                         release_view=lambda p, r: {"repos": [{"database": list(state.get("db") or [])}]},
+                         release_database=lambda p, r: list(state.get("db") or []), push_release=fake_push, board_doc=lambda p: board, git_exe=lambda p: "git", team_repo=lambda p: os.path.join(base, "team"),
                          push_remote_read=lambda p, n: "host/owner/" + n)
         os.makedirs(os.path.join(base, "team"))
         push_doc_put(db, "remote", {n: "host/owner/" + n for n in PUSH_REPOS})  # confirmed; push_address_selftest covers the rest
@@ -12029,6 +12895,28 @@ def push_route_selftest():
                 assert press() == (403, {"error": "pin"}) and len(runs) == n_runs, "a PIN change during a press did not stop it"
             finally:
                 globals()["push_late"] = real_late
+            # 11c (row 737 D4, D8) a release that deletes takes the PIN in that very press, whatever the unlock says
+            newrel()
+            state["db"] = [{"repo": "project", "path": "db/migrations/001_delete_room.sql", "says": "the room #7 \"Alpha\"", "deletes": True}]
+            unlocked()
+            assert press() == (403, {"error": "pin"}) and len(runs) == n_runs, "a delete went on an earlier unlock"
+            unlocked()
+            assert press(pin="0000") == (403, {"error": "wrong"}) and len(runs) == n_runs, "a delete went on a wrong PIN"
+            assert press(pin=PIN_TEXT) == (200, {"state": "pushing"}) and len(runs) == n_runs + 1, "a delete with its PIN did not go"
+            assert any("Deletes: the room #7 Alpha" in m["text"] for m in cs.convs["devops"]), "the start line does not name the delete"
+            with open(os.path.abspath(sd) + "-%s-push.log" % sha(pj)[:16], encoding="utf-8") as f:
+                assert f.read().rstrip().endswith(" ok deletes 1"), "the push log does not count the delete"
+            newrel()
+            real_line, held = cs.push_line, []
+            cs.push_line = lambda row, text, **m: False if text.startswith("Push started") else real_line(row, text, **m)
+            globals()["push_release"] = lambda p, rel, say, again=None, stored=None: (say("x"), held.append(again()), {"state": "stopped", "repos": {}})[2]
+            try:
+                unlocked()
+                assert press(pin=PIN_TEXT)[0] == 200 and held == [False], "a delete ran with no start notice: %s" % held
+            finally:
+                cs.push_line, globals()["push_release"] = real_line, fake_push
+            state["db"] = []
+            n_runs = len(runs)
             # 12 a PIN change blocks for a day
             pin_changed(now[0])
             assert not unlock_valid("d:" + dev, now[0] + 1)
@@ -12055,7 +12943,7 @@ def push_route_selftest():
             globals()["PUSH_RUNNER"] = lambda argv, cwd, left: (calls.append(argv), (0, "a" * 40 + "\trefs/heads/main\n"))[1]
             assert push_recover(hub2, pj, time.time() + 700) == "told" and push_run_load(db)["state"] == "done"
             said = lambda: [m["text"] for m in cs2.convs.get("devops", []) if m["from"] == "them"]
-            assert len(said()) == 1 and all("push" not in a[1:3] or a[1] == "ls-remote" for a in calls), (said(), calls)
+            assert len(said()) == 1 and all("ls-remote" in a and "push" not in a for a in calls), (said(), calls)
             assert push_recover(hub2, pj, time.time() + 800) == "done" and len(said()) == 1, "reported twice"
             globals()["PUSH_RUNNER"] = boom
             # 14b the checks made again under the lock; the recovery loop
@@ -12083,7 +12971,7 @@ def push_route_selftest():
             th.start()
             th.join(15)
             assert not th.is_alive() and push_run_load(db)["state"] == "done" and push_run_load(db)["told"] is True, push_run_load(db)
-            assert len(calls2) == 1 and "push" not in calls2[0][1:3] or calls2[0][1] == "ls-remote", calls2
+            assert len(calls2) == 1 and "ls-remote" in calls2[0] and "push" not in calls2[0], calls2
             push_run_save(db, dict(old, id="ef56", at=at(10)))  # another run's record appears while the loop waits: it leaves it alone
             th = threading.Thread(target=push_recover_loop, args=(hub2, pj, ev, 0.2), daemon=True)
             th.start()
@@ -12115,6 +13003,287 @@ def push_route_selftest():
             VIEW_TOKENS.clear()
             VIEW_TOKENS.update(saved[2])
             DETAIL_CACHE.clear()
+
+
+def action_selftest():
+    """(row 737 P1) The frame of the named actions with a stand-in action: throwaway folders, a made-up PIN, put back at the end."""
+    import inspect
+    assert "/api/action" in SIGNED and "/api/action" in POSTS, "FAIL there is no route for named actions"
+    assert "/api/action" not in SESSION_ROUTES and "/api/action" not in OPEN_POSTS, "FAIL a session can reach the actions"
+    keep = dict(ACTIONS)
+    saved = UNLOCK["marks"], UNLOCK["block"], dict(VIEW_TOKENS)
+    UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
+    runs, state = [], {"n": 1}
+    PIN_TEXT = "4321"  # made up
+    with tempfile.TemporaryDirectory() as base:
+        pj, sd = os.path.join(base, "acmeproj"), os.path.join(base, "state")
+        os.makedirs(pj)
+        os.makedirs(sd)
+        setmd = lambda text: pathlib.Path(pj, "CLAUDE.md").write_text(text, encoding="utf-8")
+        db = Db(db_file(sd, pj))
+        cs = ChatStore(time.monotonic, project=pj)
+        cs.db = db
+        cs.devices = type("D", (), {"fresh": lambda self, d: True, "known": lambda self, d: True})()
+        setattr(cs, "check_" + "password", lambda text: ("ok", "g") if text == PIN_TEXT else ("wrong", None))  # built at run time, as above
+        for pid, via, d in (("pd", "device", "a" * 16), ("pl", "link", None)):
+            cs.pairs[pid] = {"revoked": False, "closed": False, "via": via, "device": d}
+        hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd, "updating": None})()
+        ACTIONS.clear()
+        ACTIONS["demo"] = {"facts": lambda p: {"n": state["n"]}, "run": lambda p, f, d: (runs.append(f), (True, "removed %d" % f["n"]))[1]}
+        said = lambda: [m["text"] for m in cs.convs.get("devops", []) if m["from"] == "them"]
+        t = time.time()
+
+        def press(me="pd", pin="", digest=None, view=None, name="demo"):
+            row = (action_view(hub, me, t) or [{}])[0]
+            body = {"name": name, "digest": digest or row.get("digest") or "none", "view": view or row.get("view") or "none", "pin": pin}
+            got = action_press(hub, body, me, t)
+            if ACTION_WORKER[0]:
+                ACTION_WORKER[0].join(10)
+                ACTION_WORKER[0] = None
+            ACTION_FACTS.clear()
+            return got
+
+        try:
+            # off: no line, or a line that does not name it
+            assert press(pin=PIN_TEXT) == (409, {"error": "off"}) and not runs and action_view(hub, "pd", t) == [], "FAIL off with no line"
+            setmd("Claudia runs: nothing, at all\n")
+            assert press(pin=PIN_TEXT)[0] == 409 and not runs
+            setmd("- Claudia runs: demo, unknown.\n")
+            assert action_switch(pj) == ["demo"]
+            # the gate: no unlock and no PIN, a wrong PIN, a link window, a name that is not on the list, another body
+            assert action_view(hub, "pd", t) == [{"name": "demo", "state": None}], "FAIL a locked window got facts"
+            assert press() == (403, {"error": "pin"}) and press(pin="0000") == (403, {"error": "wrong"}) and not runs
+            assert press("pl", PIN_TEXT) == (403, {"error": "pin"}) and press(name="other", pin=PIN_TEXT)[0] == 400
+            assert action_press(hub, {"name": "demo"}, "pd", t)[0] == 400 and not runs
+            unlock_set("d:" + "a" * 16, t)
+            # shown equals run
+            row = action_view(hub, "pd", t)[0]
+            assert row["facts"] == {"n": 1} and row["digest"] == action_digest("demo", {"n": 1}), row
+            state["n"] = 2
+            assert press(digest=row["digest"], view=row["view"]) == (409, {"error": "changed"}) and not runs, "FAIL something else than shown ran"
+            assert press(view="nope")[0] == 409 and not runs
+            assert press() == (200, {"state": "running"}) and runs == [{"n": 2}], "FAIL a good press did not run once"
+            assert [x for x in said() if "action" in x][-2:] == [said()[-2], said()[-1]] and said()[-2].startswith("Claudia action started from window ")
+            assert said()[-1] == "Claudia action demo: removed 2, action 1 today", said()
+            assert action_run_load(db)["state"] == "done" and any(m.get("result") for m in cs.convs["devops"]), "FAIL no record or result"
+            with open(os.path.join(sd, sha(pj)[:16] + "-push-attempts.log"), encoding="utf-8") as f:
+                assert f.read().splitlines()[-1].endswith(" done demo"), "FAIL the attempt log does not name the action"
+            # a loop shows: more than three starts in an hour is one extra line, never a refusal
+            for _ in range(4):
+                assert press()[0] == 200
+            assert len([x for x in said() if x == "Claudia has run demo 4 times in the last hour"]) == 1 and len(runs) == 5, said()
+            # one at a time, both ways
+            before = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t - 5))  # not after the clock the presses are given
+            run = {"v": 1, "id": "ab12", "at": before, "cards": [], "repos": {}, "state": "running", "told": False}
+            push_run_save(db, run)
+            assert press() == (409, {"error": "busy"}) and len(runs) == 5, "FAIL an action ran during a push"
+            push_run_save(db, dict(run, state="done", told=True))
+            hub.updating = "running"
+            assert press()[0] == 409 and len(runs) == 5, "FAIL an action ran during an update"
+            hub.updating = None
+            push_doc_put(db, "action", {"v": 1, "id": "cd34", "at": before, "name": "demo", "state": "running"})
+            assert push_busy(hub, t) and press()[0] == 409 and len(runs) == 5, "FAIL a second run started"
+            action_recover(hub)
+            action_recover(hub)
+            assert not push_busy(hub) and len([x for x in said() if "cut off" in x]) == 1 and len(runs) == 5, "FAIL the left-over run"
+            gate = threading.Event()
+            ACTION_WORKER[0] = threading.Thread(target=gate.wait, args=(30,), daemon=True)
+            ACTION_WORKER[0].start()
+            try:  # a clean-up can outlast PUSH_KEEP: its record is old, its thread is not done
+                assert push_busy(hub, t + PUSH_KEEP + 60), "FAIL a run older than the record's age counts as over"
+            finally:
+                gate.set()
+                ACTION_WORKER[0].join(10)
+                ACTION_WORKER[0] = None
+            hub.updating = "running"
+            assert push_busy(hub, t), "FAIL a push may start during an update"
+            hub.updating = None
+            # the page's poll never waits for the facts: they are worked out on one thread of their own
+            ACTION_FACTS.clear()
+            held = threading.Event()
+            ACTIONS["demo"]["facts"], real_facts = lambda p: (held.wait(30), {"n": state["n"]})[1], ACTIONS["demo"]["facts"]
+            began = time.monotonic()
+            first = action_view(hub, "pd", t)
+            waited = time.monotonic() - began
+            held.set()
+            ACTIONS["demo"]["facts"] = real_facts
+            if ACTION_LOOK[0]:
+                ACTION_LOOK[0].join(10)
+            assert waited < 5 and "facts" not in first[0] and "facts" in action_view(hub, "pd", t)[0], "FAIL the poll waited for the facts"
+            ACTION_FACTS.clear()
+            ACTIONS["demo"]["facts"] = lambda p: 1 / 0
+            assert press(pin=PIN_TEXT, digest="x", view="x") == (409, {"error": "changed"}) and len(runs) == 5, "FAIL facts that fail"
+            ACTIONS["demo"]["facts"] = real_facts
+            # no start line, no run
+            real_line = cs.push_line
+            cs.push_line = lambda row, text, **m: False
+            try:
+                assert press()[0] == 200 and len(runs) == 5 and action_run_load(db)["state"] == "failed", "FAIL ran with no start line"
+            finally:
+                cs.push_line = real_line
+            # a PIN change blocks; no database runs nothing
+            UNLOCK["block"] = t + 100
+            assert press(pin=PIN_TEXT) == (409, {"error": "blocked"}) and len(runs) == 5
+            UNLOCK["block"] = 0.0
+            row = action_view(hub, "pd", t)[0]
+            cs.db = None
+            got = press(digest=row["digest"], view=row["view"])
+            assert got == (503, {"error": "store"}) and len(runs) == 5, got
+            cs.db = db
+            # (C6) by the source: a runner is called from one place, and only the gated press starts that place
+            src = inspect.getsource(sys.modules[__name__])
+            assert src.count('["run"]' + "(") == 1 and '["run"]' + "(" in inspect.getsource(action_worker), "FAIL a second caller of a runner"
+            assert src.count("target=" + "action_worker") == 1 and "target=" + "action_worker" in inspect.getsource(action_press)
+        finally:
+            db.close()
+            ACTIONS.clear()
+            ACTIONS.update(keep)
+            ACTION_FACTS.clear()
+            UNLOCK["marks"], UNLOCK["block"] = saved[0], saved[1]
+            VIEW_TOKENS.clear()
+            VIEW_TOKENS.update(saved[2])
+
+
+def clean_selftest():
+    """(row 737 P3, K1 to K8) Throwaway repo and work copies only, with real links (a junction on Windows) to a folder holding a marker."""
+    import inspect
+    assert "clean" in ACTIONS, "FAIL there is no clean-up action"
+    env = dict({k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+
+    def g(cwd, *a):
+        r = subprocess.run(["git", "-C", cwd, "-c", "commit.gpgsign=false"] + list(a), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        assert r.returncode == 0, "FAIL git setup: " + " ".join(a)
+        return r.stdout.strip()
+
+    def link(target, at):
+        os.makedirs(os.path.dirname(at), exist_ok=True)
+        if WIN:
+            import _winapi
+            _winapi.CreateJunction(target, at)  # no right needed, so the case never skips
+        else:
+            os.symlink(target, at)
+
+    saved = CLEAN_ROOT[0]
+    with tempfile.TemporaryDirectory() as base:
+        base = os.path.realpath(base)
+        pj, sd, shared = (os.path.join(base, n) for n in ("acmeproj", "state", "shared"))
+        pad = os.path.join(base, "root", "s", "123", "scratchpad")
+        CLEAN_ROOT[0] = os.path.join(base, "root")
+        for d in (pj, sd, shared, pad):
+            os.makedirs(d)
+        marker = os.path.join(shared, "marker.txt")
+        pathlib.Path(marker).write_text("x")
+        g(pj, "init", "-q", "-b", "main")
+        pathlib.Path(pj, ".gitignore").write_text("node_modules\nnode_modules/\ndist/\n.env\n.handoff/\nCLAUDE.md\n")
+        pathlib.Path(pj, "f.txt").write_text("x")
+        g(pj, "add", "."), g(pj, "commit", "-q", "-m", "one")
+        head = g(pj, "rev-parse", "HEAD")
+
+        def copy(name, where=pad, branch=True):
+            path = os.path.join(where, name)
+            g(pj, "worktree", "add", "-q", *(["-b", "b-" + name] if branch else ["--detach"]), path, head)
+            return path
+
+        try:
+            now = time.time() + 2 * 86400  # two days on, so nothing just made counts as used
+            names = ("done1", "dirty", "secret", "detached", "locked", "moved", "open1", "outside")
+            done = copy("done1")
+            link(shared, os.path.join(done, "node_modules"))
+            link(shared, os.path.join(done, "sub", "node_modules"))
+            os.makedirs(os.path.join(done, "dist"))
+            pathlib.Path(done, "dist", "out.js").write_text("x")
+            pathlib.Path(copy("dirty"), "f.txt").write_text("changed")
+            pathlib.Path(copy("secret"), ".env").write_text("x")
+            copy("detached", branch=False)
+            g(pj, "worktree", "lock", copy("locked"))
+            moved = copy("moved")
+            g(moved, "commit", "-q", "--allow-empty", "-m", "later")
+            unfinished = copy("open1")
+            g(unfinished, "commit", "-q", "--allow-empty", "-m", "not merged")
+            copy("outside", where=os.path.join(base, "elsewhere"))
+            copy("stray", where=os.path.join(base, "root", "z", "123", "scratchpad"))
+            os.makedirs(os.path.join(pj, ".handoff"))
+            item = lambda n, h=head: {"repo": "project", "name": n, "head": h, "card": "668"}
+            items = [item(n, g(unfinished, "rev-parse", "HEAD") if n == "open1" else head) for n in names] + [item("gone"), item("stray")]
+            listed = {"v": 1, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "items": items}
+            put = lambda doc: pathlib.Path(pj, ".handoff", "cleanup-cleared.json").write_text(json.dumps(doc), encoding="utf-8")
+            put(listed)
+            # a list of another shape is no list: a path as a name, an extra key, no item, too old
+            for why, doc in (("a path", dict(listed, items=[item("../x")])), ("a key", dict(listed, x=1)), ("no item", dict(listed, items=[])),
+                             ("old", dict(listed, at="2020-01-01T00:00:00Z"))):
+                put(doc)
+                assert clean_facts(pj, now) is None, "FAIL read a list with " + why
+            put(listed)
+            early = clean_facts(pj, time.time() + 300 - 1)
+            assert early is None or early["items"][0]["keep"] == "used today", "FAIL a copy in use may go: %s" % early
+            facts = clean_facts(pj, now)
+            keeps = {i["name"]: i["keep"] for i in facts["items"]}
+            assert keeps == {"done1": None, "dirty": "unsaved changes", "secret": "holds other files", "detached": "no branch", "locked": "locked",
+                             "moved": "changed since listed", "open1": "unfinished", "outside": "not a work copy folder", "gone": "not found", "stray": "not a work copy folder"}, keeps
+            assert os.path.exists(os.path.join(done, "node_modules")), "FAIL a look removed a link"
+            CLEAR_END[0] = time.monotonic() - 1
+            try:
+                assert run_git(git_exe(pj), pj, ["rev-parse", "HEAD"], True, timeout=60)[0] == 0, "FAIL a board Clear cut a long call short"
+            finally:
+                CLEAR_END[0] = None
+            ok, said = clean_run(pj, facts, sd, now)
+            assert ok and said.startswith("removed 1, kept 9: dirty unsaved changes, "), said
+            assert not os.path.exists(done) and os.path.isfile(marker), "FAIL the copy stayed, or the link's target was emptied"
+            assert g(pj, "rev-parse", "b-done1") == head, "FAIL the branch is gone"
+            assert all(os.path.isdir(os.path.join(pad, n)) for n in names[1:-1]) and os.path.isdir(os.path.join(base, "elsewhere", "outside"))
+            with open(os.path.abspath(sd) + "-%s-clean.log" % sha(pj)[:16], encoding="utf-8") as f:
+                log = f.read()
+            assert " project %s removed" % head[:7] in log and log.count(" kept") == 9, log
+            assert clean_run(pj, dict(facts, list="0" * 64), sd, now) == (False, "the list changed")
+            assert "--" + "force" not in inspect.getsource(clean_remove) and "rmtree" not in inspect.getsource(clean_remove)
+            look = lambda n: clean_check(pj, git_exe(pj), item(n), set(), now)[0]
+            for flag in ("--skip-worktree", "--assume-unchanged"):  # (QA B1) git status does not look at these files
+                hid = copy(flag[2:])
+                pathlib.Path(hid, "f.txt").write_text("changed")
+                g(hid, "update-index", flag, "f.txt")
+                assert look(flag[2:]) == "unsaved changes", "FAIL an edit hidden by %s may go: %s" % (flag, look(flag[2:]))
+            if WIN:  # (QA B2) a copy in use is left whole; only Windows stops a removal half way
+                busy = copy("busy")
+                gone = lambda: clean_remove(pj, git_exe(pj), item("busy"), set(), now)
+                whole = lambda: os.path.exists(os.path.join(busy, ".git")) and os.path.exists(os.path.join(busy, "f.txt"))
+                with open(os.path.join(busy, "f.txt")):
+                    said = gone()
+                assert said == "in use" and whole(), "FAIL a copy with an open file: %s" % said
+                inside_it = subprocess.Popen([sys.executable, "-c", "print(1, flush=True); input()"], cwd=busy, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                try:
+                    inside_it.stdout.readline()
+                    said = gone()
+                    assert said == "in use" and whole(), "FAIL a copy a program works in: %s" % said
+                finally:
+                    inside_it.communicate(b"\n", timeout=30)
+                real_rename = os.rename
+
+                def held_once(src, dst):  # a scanner opens a file right after the move: the way back fails at first
+                    if src.endswith(".removing") and not held:
+                        held.append(1)
+                        raise PermissionError("held")
+                    return real_rename(src, dst)
+                held = []
+                os.rename = held_once
+                try:
+                    with open(os.path.join(busy, "f.txt")):
+                        pass
+                    said = gone()
+                finally:
+                    os.rename = real_rename
+                assert held and said == "removed", "FAIL the copy was stranded under another name: %s" % said
+            # (QA B4) a filter the repo's own config names never runs; without it a changed file cannot pass for a saved one
+            pathlib.Path(copy("filtered"), "f.txt").write_text("y")  # the same size as "x": git has to read it to compare
+            ran = os.path.join(base, "ran")
+            g(pj, "config", "filter.pl.clean", 'echo ran > "%s"; printf x' % ran.replace(os.sep, "/"))
+            os.makedirs(os.path.join(pj, ".git", "info"), exist_ok=True)
+            pathlib.Path(pj, ".git", "info", "attributes").write_text("*.txt filter=pl\n")
+            said = look("filtered")
+            assert not os.path.exists(ran), "FAIL the repo's filter program ran"
+            assert said == "unsaved changes", "FAIL a change a filter hides may go: %s" % said
+        finally:
+            CLEAN_ROOT[0] = saved
 
 
 def push_view_selftest():
@@ -12183,7 +13352,7 @@ def push_address_selftest():
     """(row 679, F3) The owner's confirm of the push addresses, on real git repos with remotes nothing ever contacts; the release, the board and
     the push itself are stand-ins."""
     import inspect
-    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "release_view")
+    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "release_view", "release_database")
     keep = {n: globals()[n] for n in names}
     saved = UNLOCK["marks"], UNLOCK["block"], dict(VIEW_TOKENS)
     UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
@@ -12224,10 +13393,11 @@ def push_address_selftest():
                 return {"state": "pushed", "repos": {r["name"]: {"sha": r["tip"][:7], "state": "pushed", "word": "ok"} for r in rel["repos"]}}
 
             def reads_only(argv, cwd, left):
-                assert argv[4] in ("config", "remote"), "not a local read: %r" % (argv[4],)
+                verb = argv[argv.index("-C") + 2]
+                assert verb in ("config", "remote"), "not a local read: %r" % (verb,)
                 return keep["PUSH_RUNNER"](argv, cwd, left)
             board = {"state": "ok", "rev": "r1", "rows": [{"n": "668", "col": "ready", "tags": []}]}
-            globals().update(PUSH_RUNNER=reads_only, release_load=lambda p, at=None: dict(state["rel"]), release_check=lambda p, r: (True, "ok"),
+            globals().update(PUSH_RUNNER=reads_only, release_load=lambda p, at=None: dict(state["rel"]), release_check=lambda p, r: (True, "ok"), release_database=lambda p, r: [],
                              public_repo_check=lambda p, d, c: (True, "ok"), release_view=lambda p, r: {}, push_release=fake_push, board_doc=lambda p: board)
 
             def press(typed_at=None):
@@ -12302,7 +13472,7 @@ def push_address_selftest():
             tok = press()[1]["view"]
             typed()
             assert confirm(tok) == (200, {}) and stored() == {"project": at("one"), "team": at("two")} and not runs
-            assert said() == ["Push address confirmed for project.", "Push address confirmed for team."], said()
+            assert said() == ["Push address confirmed for %s: %s (was none)." % (n, at(o)) for n, o in (("project", "one"), ("team", "two"))], said()
             assert unlock_valid("d:" + dev, now[0]) and confirm(tok)[1]["error"] == "changed", "the token worked twice"
             # (card 856) the window ends while the press waits its turn: nothing starts, nothing is spent
             cs.push_lock = Late()
@@ -12328,7 +13498,20 @@ def push_address_selftest():
             assert got[1]["error"] == "remote" and got[1]["repos"]["project"] == {"now": at("moved"), "was": at("one")} and len(runs) == 1, got
             assert confirm(got[1]["view"]) == (403, {"error": "pin"}), "a changed push address was confirmed on the unlock of the day"
             typed()
-            assert confirm(got[1]["view"]) == (200, {}) and said()[2:] == ["Push address confirmed for project."], said()
+            assert confirm(got[1]["view"]) == (200, {}) and said()[2:] == ["Push address confirmed for project: %s (was %s)." % (at("moved"), at("one"))], said()
+            # (card 787, A4) an address with a login in it is named without it, and only the changed repo gets a line
+            secret = secrets.token_hex(8)
+            g(pj, "remote", "set-url", "origin", url("login").replace("https://", "https://user:%s@" % secret))
+            newrel()
+            got = press()
+            typed()
+            assert confirm(got[1]["view"]) == (200, {}) and len(said()) == 4 and at("login") in said()[3], said()
+            assert secret not in " ".join(said()) + json.dumps(stored()), "a password reached the confirm line or the store"
+            g(pj, "remote", "set-url", "origin", url("moved"))
+            newrel()
+            got = press()
+            typed()
+            assert confirm(got[1]["view"]) == (200, {})
             # 7 no clean address (a second push address, fetch and push apart, a rewrite rule): no token, nothing to confirm
             g(pj, "remote", "set-url", "origin", url("one"))
             tok = press()[1]["view"]
@@ -12365,6 +13548,31 @@ def push_address_selftest():
             DETAIL_CACHE.clear()
 
 
+def push_mark_selftest():
+    """(card 787, A3) The hub marks its own push result lines `hub`: kept over a restart, never on what a session posted."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        _, _, start, _, _ = hdb_env(os.path.realpath(tmp), "mark")
+        cs = start()
+        hub = type("H", (), {"chat": cs})()
+        run = {"id": "ab12", "cards": ["668"], "repos": {"project": {"sha": "abc1234", "state": "pushed"}}}
+        forged = push_words(run)
+        assert push_notice_ended(hub, "proj", run) and push_notice_ended(hub, "proj", {}) and cs.report(forged) == (200, {})
+        marks = lambda msgs: [(m["text"] == forged, m.get("hub")) for m in msgs]
+        want = [(True, True), (False, True), (True, None)]
+        assert marks(cs.view(None)[1]["convs"]["devops"]) == want, "the result line is not marked: %s" % (marks(cs.convs["devops"]),)
+        for _ in range(2):  # a restart, then one more after the history was written whole again
+            cs.close()
+            cs = start()
+            assert marks(cs.history("devops", None, None)[1]["msgs"]) == want, ("the mark did not survive", marks(cs.convs.get("devops", [])))
+            with cs.lock:
+                cs._hsave(True)
+        cs.close()
+    ok = hdb_entry(1, text=forged, hub=True)
+    assert parse_history(hist_doc({PUSH_ROW: [ok]})) is not None, "the hub's own line was refused"
+    for row, more in ((PUSH_ROW, {"from": "me"}), (PUSH_ROW, {"hub": "yes"}), (PUSH_ROW, {"text": "done"}), ("developer", {})):
+        assert parse_history(hist_doc({row: [dict(ok, **more)]})) is None, "the mark was taken on another line: %s %s" % (row, more)
+
+
 def glob_logs(base):  # the attempt log is inside the state folder, the push log beside it
     return [os.path.join(d, f) for d in (base, os.path.join(base, "state")) for f in os.listdir(d) if f.endswith(".log")]
 
@@ -12399,7 +13607,10 @@ def selftest():
         pin_set_selftest()
         push_route_selftest()
         push_view_selftest()
+        action_selftest()
+        clean_selftest()
         push_address_selftest()
+        push_mark_selftest()
         assert not unasked, "a window would have opened"
     finally:
         ChatStore._confirmed = REAL_CONFIRMED
@@ -15040,7 +16251,30 @@ def hdb_clear_case(tmp):
     two.close()
 
 
-HDB_CASES = (hdb_import_case, hdb_half_case, hdb_killed_case, hdb_edited_case, hdb_checked_case, hdb_nodb_case,
+def hdb_answer_case(tmp):
+    """An answer keeps the id of its question over restarts, queued or taken, so the page keeps its tick."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "answer")
+    one = start()
+    w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+    q = one.ask("tech-lead", "Ship it?")[1]["q"]
+    assert one.send("tech-lead", "1", WDB_ROWS, w, q=q)[0] == 200
+    one.drop_question(one.ask("developer", "Later?")[1]["q"])
+    links = lambda cs, row="tech-lead": [m["answers"] for m in cs.history(row, None, w)[1]["msgs"] if "answers" in m]
+    one.close()
+    two = start()  # the answer is still queued
+    assert links(two) == [q], "a queued answer lost its question over a restart"
+    hdb_take(two, "tech-lead")  # from here only the history holds it
+    two.close()
+    three = start()
+    assert links(three) == [q], "a taken answer lost its question over a restart"
+    assert links(three, "developer") == [], "a dismissed question came back answered"
+    three.close()
+    mine = {"id": "a" * 16, "from": "me", "text": "1", "at": "2026-01-01T00:00:00Z", "files": [], "answers": q}
+    for bad in (dict(mine, **{"from": "them"}), dict(mine, answers="not an id"), dict(mine, answers=1)):
+        assert parse_history(json.dumps({"v": 1, "rows": {"tech-lead": [bad]}}).encode()) is None, bad
+
+
+HDB_CASES = (hdb_answer_case, hdb_import_case, hdb_half_case, hdb_killed_case, hdb_edited_case, hdb_checked_case, hdb_nodb_case,
              hdb_invalid_case, hdb_cap_case, hdb_failed_case, hdb_clear_case)
 
 
@@ -15814,6 +17048,7 @@ def run_selftest():
             secret_selftest(proj, tmp)
             row624_selftest(hub, port, req, proj, tmp)
             row625_selftest(hub, port, req, proj, tmp)
+            update_selftest(hub, port, req, proj, tmp)
             row840_selftest(tmp)
             row631_selftest(hub, port, req, proj, tmp)
             violation_selftest(hub, port, req, proj, tmp)
@@ -15909,7 +17144,233 @@ def ui_selftest(hub, port, req, proj, state_dir, tmp):
     assert builtin()
     for d in (os.path.join(ui, "assets"), os.path.join(state_dir, "linked-ui")):
         (os.rmdir if WIN else os.unlink)(d)  # remove the link itself before the temp folder is deleted
+    # the page that ships with the plugin: served when there is no local build, always whole from one folder
+    ship, hub.ui = os.path.join(tmp, "page-dist"), os.path.join(state_dir, "no-local-ui")
+    put(os.path.join(ship, "hub.html"), b'<html lang="en">shipped')
+    put(os.path.join(ship, "assets", "s.js"), b"shipped")
+    hub.shipped = ship
+    real_project = hub.project
+    hub.project = os.path.join(proj, 'a&b"c\'d')  # not made: the path alone goes into the page
+    try:
+        c, d, h = req("GET", "/")
+        assert c == 200 and d.startswith(b"<html data-project=") and d.endswith(b'lang="en">shipped') and h["content-security-policy"] == CSP_UI, d
+        value = d.split(b'data-project="', 1)[1].split(b'" lang=', 1)[0].decode()
+        assert html.unescape(value) == canon(hub.project) and '"' not in value and "'" not in value, value
+    finally:
+        hub.project = real_project
+    assert req("GET", "/assets/s.js")[1] == b"shipped"
+    hub.ui = os.path.join(state_dir, "local-ui")
+    put(os.path.join(hub.ui, "hub.html"), b"<html>local</html>")
+    assert req("GET", "/")[1] == b"<html>local</html>" and req("GET", "/assets/s.js")[0] == 404, "page and assets came from two folders"
     hub.ui = None
+    inside_project = os.path.join(proj, ".handoff", "page-dist")
+    put(os.path.join(inside_project, "hub.html"), b"<html>planted")
+    hub.shipped = inside_project
+    assert builtin(), "a shipped page inside the project was served"
+    hub.shipped = os.path.join(state_dir, "linked-shipped")
+    linked(ship, hub.shipped)
+    assert builtin(), "a linked shipped page was served"
+    (os.rmdir if WIN else os.unlink)(hub.shipped)
+    hub.shipped = None
+
+
+def update_selftest(hub, port, req, proj, tmp):
+    """Update Claudia: a confirmed window runs the two documented commands, then the screen is switched to the page that ships with the
+    plugin. A recorder stands for the CLI and for the successor hub; neither is ever started."""
+    def put(path, data=b"x"):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    base = os.path.join(os.path.realpath(tmp), "update")
+    old, new, ui, logs = (os.path.join(base, n) for n in ("old", "new", "ui", "state"))
+    shipped = lambda root: os.path.join(root, "skills", "team-hub", "page-dist")
+
+    def listed(root):
+        """The list build.mjs --ship writes: the assets, then hub.html."""
+        rows = ["assets/" + n for n in sorted(os.listdir(os.path.join(shipped(root), "assets")))] + ["hub.html"]
+        put(os.path.join(shipped(root), "sha256.txt"), "".join("%s  %s\n" % (
+            hashlib.sha256(pathlib.Path(shipped(root), n).read_bytes()).hexdigest(), n) for n in rows).encode("ascii"))
+
+    for root, mark in ((old, b"old"), (new, b"new")):
+        put(os.path.join(shipped(root), "hub.html"), b'<html lang="en"><script src="/assets/%s.js"></script></html>\n' % mark)
+        put(os.path.join(shipped(root), "assets", mark.decode() + ".js"), mark)
+        put(os.path.join(root, "skills", "team-hub", "scripts", "hub.py"))
+        listed(root)
+    os.makedirs(logs)
+    exe = os.path.join(base, "claude.exe")
+    put(exe)
+    calls, codes, started, now = [], [], [], [("1.0.0", old)]
+
+    def runner(argv, cwd, env):
+        calls.append((argv, cwd, env))
+        code = codes.pop(0) if codes else 0
+        if isinstance(code, BaseException):
+            raise code
+        if callable(code):
+            return code()
+        return code
+
+    names = ("installed", "VERSION")
+    keep = {n: globals()[n] for n in names}
+    held = hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped, hub.run_update, hub.next_hub
+    globals().update(installed=lambda home, project: now[0], VERSION="1.0.0")
+    hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped = ChatStore(), exe, logs, ui, shipped(old)
+    hub.run_update, hub.next_hub = runner, lambda *a: started.append(a)
+    hd = {"Test-Signer": hub.key, "Test-Confirmed": "1", "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin",
+          "Origin": "http://127.0.0.1:%d" % port}
+    press = lambda body=b"{}", headers=hd: req("POST", "/api/update", headers, body)
+    local = os.path.join(ui, "hub.html")
+
+    def state():
+        got = json.loads(req("GET", "/api/chat", hd)[1]).get("update")
+        return got and got["state"]
+
+    def done(want):
+        for _ in range(200):
+            if state() != "running":
+                break
+            time.sleep(0.02)
+        assert state() == want, "the update ended as %r, not %r" % (state(), want)
+
+    def run(want, *results, installed=("1.0.0", old), page=True):
+        hub.updating, hub.leaving = None, False
+        del calls[:], started[:]
+        codes[:] = results
+        if page:
+            put(local, b'<html lang="en">local')
+
+        def move():
+            now[0] = installed
+            return 0
+        now[0] = ("1.0.0", old)
+        if not results:
+            codes[:] = [0, move]
+        got = press()
+        assert got[0] == 200 and json.loads(got[1]) == {"state": "running"}, got[:2]
+        done(want)
+
+    try:
+        # nothing runs for anyone else, for any other body, or without a program that may be started
+        assert press(headers={k: v for k, v in hd.items() if k != "Test-Confirmed"})[0] == 403, "a press with no pairing"
+        hub.chat._confirmed = lambda me: False
+        got = press()
+        assert got[0] == 403 and b"confirm" in got[1], ("a press by an unconfirmed window", got[:2])
+        del hub.chat._confirmed
+        assert press(b'{"x":1}')[0] == 400 and press(headers=dict(hd, Origin="http://evil.test"))[0] == 403
+        hub.claude = None
+        assert press()[0] == 409 and json.loads(press()[1])["error"] == "unavailable"
+        inside_project = os.path.join(proj, "update-claude.exe")
+        put(inside_project)
+        hub.claude = inside_project
+        assert press()[0] == 409
+        os.remove(inside_project)
+        hub.claude, now[0] = exe, ("", "")
+        assert press()[0] == 409 and not calls, "a command ran for a refused press"
+        now[0] = ("1.0.0", old)
+        assert state() is None and json.loads(req("GET", "/api/chat", hd)[1])["update"]["version"] == "1.0.0"
+        hub.chat._confirmed = lambda me: False
+        assert "update" not in json.loads(req("GET", "/api/chat", dict(hd))[1]), "an unconfirmed window was told of the update"
+        del hub.chat._confirmed
+        # a new version: the two commands, the new page on screen, one successor
+        run("updated", installed=("1.0.1", new))
+        assert [c[0] for c in calls] == [[exe, "plugin", "marketplace", "update", PLUGIN], [exe, "plugin", "update", PLUGIN + "@" + PLUGIN]], calls
+        assert calls[0][1] == hub.project and calls[0][2]["GIT_TERMINAL_PROMPT"] == "0" and "CLAUDECODE" not in calls[0][2]
+        assert not os.path.exists(local) and press()[0] == 409 and json.loads(press()[1])["error"] == "busy"
+        hub.hand_over()
+        assert started == [(os.path.join(new, "skills", "team-hub", "scripts", "hub.py"), hub.project, logs, "update")], started
+        # already latest: the local page gives way to the shipped one, then nothing is left to do; no restart either time
+        run("page")
+        assert b"/assets/old.js" in req("GET", "/")[1] and req("GET", "/assets/old.js")[1] == b"old" and not os.path.exists(local)
+        run("latest", page=False)
+        hub.hand_over()
+        assert not started, "a hub was started with no new version"
+        # a refresh that fails stops there, and the page stays
+        run("failed", 1)
+        assert len(calls) == 1 and os.path.exists(local), "the install ran after a failed refresh, or the page was lost"
+        hub.hand_over()
+        assert not started
+        for results in ((0, 1), (0, None), (RuntimeError("secret-marker " + base),)):
+            run("failed", *results)
+            assert os.path.exists(local), results
+        # a new version whose page is missing or incomplete: the old page stays, and Claudia still moves to the new version
+        os.remove(os.path.join(shipped(new), "assets", "new.js"))
+        run("failed", installed=("1.0.1", new))
+        hub.hand_over()
+        assert os.path.exists(local) and len(started) == 1, "a half page replaced the old one, or no successor"
+        # (card 723) an empty page, one cut off anywhere, or one with a style sheet or a preload alone runs no whole page: the old one stays
+        put(os.path.join(shipped(new), "assets", "new.js"), b"new")
+        put(os.path.join(shipped(new), "assets", "new.css"), b"new")
+        for body in (b"", b'<html lang="en"><head>', b'<html><link rel="stylesheet" href="/assets/new.css">',
+                     b'<html><script type="module" src="/assets/new.js', b'<html><head><script src="/assets/new.js"></script></head>',
+                     b'<html><link rel="modulepreload" href="/assets/new.js"></html>'):
+            put(os.path.join(shipped(new), "hub.html"), body)
+            listed(new)
+            run("failed", installed=("1.0.1", new))
+            assert os.path.exists(local), "a page that names no script replaced the working one: %r" % body
+        # (card 723) a whole page whose files are not the built ones, or that has no whole list of them, stays off the screen too
+        page, js, sums, lazy = (os.path.join(shipped(new), *n) for n in (("hub.html",), ("assets", "new.js"), ("sha256.txt",), ("assets", "lazy.js")))
+        put(page, b'<html lang="en"><script src="/assets/new.js"></script></html>\n')
+        put(lazy, b"lazy")
+        listed(new)
+        with open(sums, "rb") as f:
+            rows = f.read()
+        for what, path, data in (("half a script", js, b"ne"), ("an empty script", js, b""), ("half a file only a script names", lazy, b"la"),
+                                 ("no list", sums, None), ("an empty list", sums, b""), ("half a list", sums, rows[:len(rows) // 2])):
+            with open(path, "rb") as f:
+                whole = f.read()
+            os.remove(path) if data is None else put(path, data)
+            run("failed", installed=("1.0.1", new))
+            assert os.path.exists(local), "a page with %s replaced the working one" % what
+            put(path, whole)
+        run("updated", installed=("1.0.1", new))  # the same page, whole
+        assert not os.path.exists(local)
+        with open(os.path.join(logs) + "-ensure.log", encoding="utf-8") as f:
+            log = f.read()
+        assert "failed: page" in log and "failed: refresh exit 1" in log and "updated 1.0.0 to 1.0.1" in log, log
+        assert "secret-marker" not in log and "update" + os.sep not in log, log
+        # one run at a time; the minute work does not leave in the middle of it
+        gate = threading.Event()
+
+        def wait():
+            gate.wait(10)
+            return 0
+        hub.updating, codes[:] = None, [wait, 0]
+        del calls[:]
+        assert press()[0] == 200 and press()[0] == 409 and state() == "running"
+        out, stop = {}, threading.Event()
+        every = HOUSEKEEP_EVERY, HOUSEKEEP_POLL
+        globals().update(HOUSEKEEP_EVERY=0.05, HOUSEKEEP_POLL=0.01)
+        quiet = type("H", (), {"chat": type("C", (), {"sweep": lambda self: None, "db": None, "group_tick": lambda self, due: None})(),
+                               "fetch": lambda self: None, "updating": "running"})()
+        keeper = threading.Thread(target=housekeeping, args=(quiet, hub.project, base, logs, stop, out), daemon=True)
+        now[0] = ("1.0.1", new)
+        try:
+            keeper.start()
+            time.sleep(0.4)
+            assert not stop.is_set(), "the hub left during an update: %s" % out
+            quiet.updating = "updated"
+            keeper.join(5)
+            assert out.get("why") == "version changed", out
+        finally:
+            stop.set()
+            gate.set()
+            keeper.join(5)
+            globals().update(HOUSEKEEP_EVERY=every[0], HOUSEKEEP_POLL=every[1])
+        # the real runner: the exit code, and a command over its time is stopped
+        env = start_env()
+        assert run_update([sys.executable, "-I", "-c", "raise SystemExit(3)"], base, env) == 3
+        limit, t0 = UPDATE_TIMEOUT, time.monotonic()
+        globals()["UPDATE_TIMEOUT"] = 1
+        try:
+            assert run_update([sys.executable, "-I", "-c", "import time; time.sleep(60)"], base, env) is None and time.monotonic() - t0 < 30
+        finally:
+            globals()["UPDATE_TIMEOUT"] = limit
+        assert run_update([os.path.join(base, "no-such.exe")], base, env) is None
+    finally:
+        globals().update(keep)
+        hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped, hub.run_update, hub.next_hub = held
+        hub.updating, hub.leaving = None, False
 
 
 def kanban_selftest(hub, port, req, proj, tmp):
@@ -25334,7 +26795,8 @@ def history_selftest(hub, port, req, proj, tmp):
     c = seen["convs"]
     assert [m["text"] for m in c["entire"]] == ["to all", "room answer"] and c["entire"][1]["who"] == "Lead (tech-lead)" and c["entire"][1]["key"] == "tech-lead", c["entire"]
     assert c["entire"][0]["quote"] == "old line" and c["tech-lead"][0]["quote"] == "earlier words"
-    assert all(m["state"] == "sent" and m["kept"] and "answers" not in m for conv in c.values() for m in conv), c
+    assert all(m["state"] == "sent" and m["kept"] for conv in c.values() for m in conv), c
+    assert [m["answers"] for conv in c.values() for m in conv if "answers" in m] == [qid] == [c["developer"][1].get("answers")], c  # only the real one, for its tick
     assert c["developer"][0]["ask"] == qid and c["developer"][0]["closed"] is True and not seen["unread"]
     assert two.media("tech-lead", pic["id"], 0)[0] == png
     assert take(two, "tech-lead") is None and take(two, "developer") is None and not two.meta
