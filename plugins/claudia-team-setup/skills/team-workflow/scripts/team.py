@@ -1375,7 +1375,8 @@ def board_done_keep(hub, row: dict, open_subs: set, counts: dict):
                       or stage.endswith("\u2026") and len(parts) == 1):
         return "its current stage does not say done"
     nxt = hub.stage_parts(row["next"] or "")[0]
-    if "held" in row["tags"] or row.get("waiting"):
+    if ("held" in row["tags"] or row.get("waiting") or hub.READY_HELD.search(now)
+            or re.search(r"\b(?:awaiting|store review|to follow|owed)\b", now, re.I)):  # whatever Next says (card 847)
         return "held or waiting"
     # P<n> names a part of a card; hub.PARTIAL knows only S<n>
     if hub.PARTIAL.search(now) or hub.DEPENDS.search(now) or not moved and re.search(r"\bP[0-9]+\b", now):
@@ -1525,6 +1526,11 @@ def board_archive_selftest() -> None:
                              ("live (was: built) " + "x " * 4000, "done", True)):  # (card 863) an old move, a new one, a cut cell
         got = hub.parse_kanban(head + row(1, stage, "None. Assigned: Builder"))[1][0]
         assert (got["col"], bool(board_done_keep(hub, got, set(), {"1": 1}))) == (col, kept), ("card 863", stage[:80], got["col"])
+    waits = ("live, on hold", "live on web; iOS held by the store", "live; awaiting owner", "web live; iOS in store review",
+             "live; Android to follow", "pushed; audit owed")  # (card 847) each stays although its Next says "None"
+    finished = ("live", "done in abc1234", "live. Was: live, on hold; awaiting owner; in store review; Android to follow; audit owed")
+    moves = [x for x in waits + finished if not board_done_keep(hub, hub.parse_kanban(head + row(1, x, "None"))[1][0], set(), {"1": 1})]
+    assert moves == list(finished), ("card 847", moves)
     keep = [row(2, "building. Was: live"), row(3, "queued again. Was: done in abc1234, closed"), row(4, "P1 live, P2 not built"),
             row(5, "live. Hold: owner"), row(6, "live"), row(7, "live"), row(7, "live"),
             row(10, "P1 to P3 and P5 are live"), row(11, "queued again by your \"make it live\""),

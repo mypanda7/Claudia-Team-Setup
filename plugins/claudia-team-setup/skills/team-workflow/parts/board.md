@@ -10,7 +10,7 @@ it came from, and stage QUEUED (owner: security findings are queued for developm
 **Archived cards** (card 847). `team.py board archive` moves finished cards, with their subtask lines, from the board to
 `tasks-archive.md` beside it: a dry run that lists what would move and what stays and why, then `--write`, after the
 board's records commit; commit both files after.
-A card moves only when its current stage says done and its Next says "None" or "Nothing left" (an empty Next or a name alone keeps it): write that to close one. A card to read or reopen may be there (reopen: move its row back and cut
+A card moves only when its current stage says done and its Next says "None" or "Nothing left" (an empty Next or a name alone keeps it): write that to close one. Words for a wait in the current stage keep it whatever Next says ("held", "on hold", "awaiting", "store review", "to follow", "owed"). A card to read or reopen may be there (reopen: move its row back and cut
 it from the archive; a card note needs the row on the board). A new card takes the number `team.py board next` prints,
 which counts the archived ones: never one above the highest row you can see.
 
