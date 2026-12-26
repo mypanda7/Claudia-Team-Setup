@@ -4242,8 +4242,10 @@ def ready_check(project, state_dir=None):
         if not carries(git, run, ready):
             lost.append("NOT IN READY TO PUSH: no card there names a commit of the waiting dry run of %s" % head[:7])
         for r, ids in zip(rows, named):
+            if r["col"] in ("ready", "done"):
+                continue  # before any git call: a board holds many of these
             part = [i for i in ids if not head.startswith(i.lower()) and carries(git, run, [i])]
-            if part and r["col"] not in ("ready", "done"):
+            if part:
                 look.append("CHECK: card %s shows in %s and names %s of the dry run of %s" % (num(r), r["col"], part[0][:7], head[:7]))
     over = []
     if state_dir:
