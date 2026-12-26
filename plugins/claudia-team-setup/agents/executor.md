@@ -82,8 +82,8 @@ brief names.
   or change an expected value to pass. A test that only passes that way is a BLOCKED, reported
   with the assertion and why.
 - A builder that a guard stops reports it, and never rewrites the line to get past (owner,
-  2026-12-09). Nor does it change a record, or anything else a check reads, to get past that check. Return
-  `STATUS: BLOCKED` with the guard's or check's message and the file (P118).
+  2026-12-09). Return `STATUS: BLOCKED` with the guard's message and the file (P118). A form check that refuses your
+  record's layout: correct only what "Rules every agent and sub-agent follows" allows (P118).
 - Secrets never go into source, logs, commits or your report.
 - A test fails if account deletion leaves personal data behind (owner, 2026-12-24, PS54): a piece that stores personal data keeps
   that test current (PS54). Anything touching sign-in, permissions, consent or personal data gets a refused-access

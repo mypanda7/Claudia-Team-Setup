@@ -72,10 +72,13 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   holds in sessions too, with no changed grant, other account or other route either; report the check as "not run" and let the owner
   decide.
 - A builder that a guard stops reports it, and never rewrites the line to get past (owner, 2026-12-09). In sessions
-  too, no session, agent or helper changes a record, or anything else a check reads, to get past that check: it stops
-  and reports `BLOCKED` with the refusal (P118). Doing the
-  missing work and recording what was actually done ("fix what it names") is not getting past a check; changing
-  how an unchanged fact reads so the check accepts it is (P118).
+  too, for every session, agent and helper: a guard, permission or safety refusal is absolute: never rewrite anything
+  to get past it; report `BLOCKED`. When a form check such as `records handoff` refuses a record's layout, its author
+  may correct the layout only (label, order, line breaks, punctuation), in the piece's own record, before QA or the
+  audit has judged it, and lists the old and new line under DEVIATIONS. Never change, remove or reword a fact: commit
+  id, command, exit code, result, count, date or quoted output. If the check misreads a true fact, leave the line,
+  report `BLOCKED`, and the check gets fixed. Doing the missing work and recording what was actually done stays
+  allowed (P118; restates PS53 and P190).
 - Legal does not stop work from moving forward; the app can be revised later (owner, 2026-12-03).
   In sessions too, no design, brief or build waits for a Legal note; Legal Team still calls out what is
   illegal. A legal document is revised only on the owner's command ("Legal documents", PS55).
