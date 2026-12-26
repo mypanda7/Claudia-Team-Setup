@@ -2484,16 +2484,26 @@ PUT_TO_OWNER = re.compile(r"(?i)(?<!not )(?<!yet )(?<!to )(?<!be )(?<!never )(?<
 
 def unsettled_problems(n: str, parts: dict) -> list:
     """card 842: the record holds a QA or audit PASS while an open point in ## Result is not marked. An answer is not
-    required. A bare label is judged bullet by bullet."""
+    required. A marked label line covers its block; else each bullet under it is judged, and the label's own text too
+    unless it ends with a colon."""
     if "PASS" not in QA_ROUND.findall(parts["QA"]) and not AUDIT_PASS.search(parts["Audit"]):
         return []
-    for m in OPEN_POINT.finditer(parts["Result"]):
-        head, _, rest = m.group(1).partition("\n")
-        if PUT_TO_OWNER.search(m.group(0).split("\n")[0]):
+    bullet = r"(?:[-*]|\d+[.)]) "
+    result = re.sub(rf"\n(?:[ \t]*\n)+(?=[ \t]*{bullet})", "\n", parts["Result"])  # a blank line ends no list
+    for m in OPEN_POINT.finditer(result):
+        label = m.group(0).split("\n")[0]
+        if PUT_TO_OWNER.search(label):
             continue
-        bullet = r"(?m)^(?=(?:[-*]|\d+[.)]) )"
-        items = re.split(bullet, rest) if rest and not head.strip() else re.split(r"\n(?=(?:[-*]|\d+[.)]) )", m.group(1))[:1]
-        for item in filter(str.strip, items):
+        head, _, rest = m.group(1).partition("\n")
+        items, first = [m.group(1)], re.search(rf"(?m)^([ \t]*){bullet}", rest)
+        if first:
+            lead, *items = re.split(rf"(?m)^(?={first[1]}{bullet})", rest)
+            head = f"{head}\n{lead}".strip()
+            if re.match(rf"[ \t]*{bullet}", label):  # the label is a list item: its sibling fields are no points
+                items = [x for x in items if OPEN_POINT.match(x) or not re.match(rf"\s*{bullet}\**[A-Z-]{{2,}}[^:\n]*:", x)]
+            if head and not head.endswith(":"):
+                items.insert(0, head)
+        for item in [x for x in items if x.strip()] or [""]:
             if not (re.match(r"\W*(?:none|nothing)\b", item, re.I) or PUT_TO_OWNER.search(" ".join(item.split()))):
                 return [f"PASS on record while an open point is not marked in {n}: {' '.join(m.group(0).split())[:60]}; "
                         "put it to the owner and mark it `settled` under ## Result"]
@@ -2704,7 +2714,12 @@ def handoff_selftest() -> None:
                 ("OPEN LIMITS:\n- ASK PENDING: settled, \"1\".\n", passed, False),
                 ("OPEN LIMITS (settled):\n- one.\n", passed, False),
                 ("PENDING: to put to the owner and mark here.\n", passed, True),
-                ("PENDING: neither put to the owner.\n", passed, True)):
+                ("PENDING: neither put to the owner.\n", passed, True),
+                ("OPEN LIMITS:\n\n- one is open.\n", passed, True),
+                ("NEW LIMITS: none from step 1.\n- two is open.\n", passed, True),
+                ("OPEN LIMITS: two points:\n- a: SETTLED\n- b: SETTLED\n", passed, False),
+                ("OPEN LIMITS:\n  - a: SETTLED\n\n  - b is open.\n", passed, True),
+                ("- PENDING: none.\n- DEVIATIONS: one.\n", passed, False)):
             code, said = handoff_of(base + point, qa)
             assert (code, "open point is not marked" in said) == ((5, True) if due else (0, False)), (point, qa, code, said)
 
