@@ -2153,6 +2153,12 @@ def tracked(r: Path, p: str) -> bool:
 # A full git commit id (40 lowercase hex) is not a secret when git proves it is a commit (owner, 2026-12-26, M0793): no
 # word on its line counts, and a tree, blob or tag id is no commit.
 GIT_SHA = re.compile(r"\b[0-9a-f]{40}\b")
+# The text right before an id that is a secret's value: a secret word and its separator (a type may stand between), then
+# nothing, an open quote or an open call; "bearer"; or the user part of a web address. Such an id is not excused (audit-871 T1).
+# shortcut: read on one line only; a value split in another way (joined strings, a call with a call before the id) is excused.
+ID_AS_VALUE = re.compile(
+    r"(?:(?:password|passwd|secret|token|api[_-]?key)[\"'`\\\])?!\s]*(?::[^=;,'\"]*=|[:=]+)>?\s*(?:[\"'`][^\"'`]*|[\w$.]+\([^)]*|\S*)"
+    r"|\bbearer\s+\S*|://[^\s/@]*:)$", re.I)
 PROVEN_ID = ("gitsha" * 7)[:40]  # stands in for a proven id: as long, so a shape around it is still seen, at the same place
 
 
@@ -2170,11 +2176,12 @@ def is_commit(sha: str, repo: str, project: str) -> bool:
 
 
 def hide_commits(line: str, repo, project=None) -> str:
-    """The line with each proven commit id as PROVEN_ID; with no repo given none is proven. Both the check
-    (shaped_secret) and the records placeholder (redact_fixtures) read the line this way, so they agree on an id."""
+    """The line with each proven commit id as PROVEN_ID, but not one that is a secret's value (ID_AS_VALUE);
+    with no repo given none is proven. Both the check (shaped_secret) and the records placeholder (redact_fixtures) read the line this way, so they agree on an id."""
     if repo is None:
         return line
-    return GIT_SHA.sub(lambda m: PROVEN_ID if is_commit(m[0], str(repo), str(project or "")) else m[0], line)
+    return GIT_SHA.sub(lambda m: PROVEN_ID if is_commit(m[0], str(repo), str(project or ""))
+                       and not ID_AS_VALUE.search(line[:m.start()]) else m[0], line)
 
 
 # P158 (owner, 2026-12-12): nor is one that is a middle part of a web link's path (a source permalink); a token
@@ -5906,6 +5913,40 @@ def guard_selftest(only=None) -> None:
             got = push()
             if not got.startswith("STOP: secret shape") or fake in got:
                 wrong.append("push, added then removed")
+            # audit-871 T1: a real id as a secret word's value stops where a made-up value may stand, and in the forms
+            # that read as code or as a typed value elsewhere; a bare one beside a made-up value still passes
+            tk, note = "tok" + "en", ".handoff/20260101-000000-a/result-P1.md"
+            value = {"plain": f"{tk} = {first}", "quoted": f"{kw}: '{first}',", "json": f'"{tk}": "{first}"',
+                     "typed": f"{tk}: string = '{first}'", "short type": f'{tk}: str = "{first}"', "text": f"{tk} = 'a b {first}'",
+                     "arrow": f"'{tk}' => '{first}'", "compared": f"{tk} !== '{first}'", "bearer": f"{'Bear' + 'er'} {first}",
+                     "both": f"{tk}: {'Bear' + 'er'} {first}", "address": f"db://u:{first}@h/d", "call": f"{tk} = f({first})",
+                     "second argument": f"{tk} = f(a, {first})", "chain": f"{tk} = abc.f({first}).g()", "hole": f"`x?{tk}=${{{first}}}`"}
+            bare = {"bare": f"x {first}", "before": f"x {first} {kw}: '{made}'", "after": f"{kw}: '{made}', x {first}"}
+            for path in ("a.test.ts", note, "a.ts"):
+                wrong += [f"{path}: {n}" for n, x in value.items() if not shaped_secret("+" + x, path, c, pr)]
+                wrong += [f"{path}: stopped {n}" for n, x in bare.items() if path != "a.ts" and shaped_secret("+" + x, path, c, pr)]
+            for path in ("a.test.ts", note):
+                subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+                (c / path).parent.mkdir(parents=True, exist_ok=True)
+                if not refused(path, value["plain"].encode()):
+                    wrong.append(f"commit-team, {path}")
+                subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+                commit({path: bare["before"] + "\n"})
+                if "ready: " not in push():
+                    wrong.append(f"push of a bare id, {path}")
+                commit({path: value["plain"] + "\n"})
+                if not push().startswith("STOP: secret shape"):
+                    wrong.append(f"push, {path}")
+            subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+            (c / note).parent.mkdir(parents=True, exist_ok=True)
+            (c / note).write_text(f"{bare['bare']}\n{value['plain']}\n", encoding="utf-8")
+            subprocess.run(g + ["add", "-f", "--", note], check=True, capture_output=True)
+            if not any("secret shape" in x for x in staged_problems(c)):
+                wrong.append("records save")
+            redact_fixtures(c / note, (), c)
+            if (c / note).read_text(encoding="utf-8") != f"{bare['bare']}\n{FIXTURE}\n":
+                wrong.append("records save, placeholder")
+            subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
             assert not wrong, ("871 commit ids", wrong)
 
         def page_build() -> None:  # item 2
