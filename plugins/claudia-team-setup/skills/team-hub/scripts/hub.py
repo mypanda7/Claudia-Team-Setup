@@ -89,14 +89,20 @@ Subcommands:
   ask [--card <n|none>] [--project P] [--state-dir D]
                                            run by a session: queue the question on stdin for the owner, about card n
                                            (none when left out: no card line)
-                                           (exit 0 queued, 1 not queued, 3 another question of yours is open: withdraw closes it) (P258)
+                                           (exit 0 queued, 1 not queued, 3 another question is open and this one cannot be kept) (P258)
+                                           with one of yours open it is kept behind it, not refused: the owner can read
+                                           it but not answer it, and it opens by itself when that one closes (card 772)
                                            (exit 5, on a project with a board: no card, an unknown one or one in Live / Done) (PS59)
                                            ask and note: exit 4, nothing sent, when the text holds an email or a (P202)
                                            secret shape the check knows; it is a safety net, other shapes pass (P202)
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
   withdraw [--project P] [--state-dir D]   run by a session: close its own open question, if any (stdin not read) (P258)
+                                           the next one it has waiting then opens (card 772)
                                            (exit 0 withdrawn or none open, 1 not done: the hub is not running; 1 also when its answer is
                                            not proven: it may have closed the question, so check Claudia) (P258) (PS62)
+  withdraw --id ID [--project P] [--state-dir D]
+                                           run by a session: close that question of its own, open or still waiting,
+                                           with no line (exit 0 withdrawn, 1 not done or not proven, as above) (card 772)
   withdraw --answered ID [--project P] [--state-dir D]
                                            run by a session: close that open question of its own and show the line on stdin
                                            in its chat, as answered in Claude; the secret shapes the check knows are hidden in the
@@ -2522,6 +2528,12 @@ def card_copy(project, kind, row, n, text):
         card_append(project, card_line(kind, row, n, text))
 
 
+def opened_lines(hub):
+    """(card 772) A question that waited behind another goes onto its card when it opens: before that the card of the open one stays marked."""
+    for row, n, text in hub.chat.opened_cards():
+        card_copy(hub.project, "=", row, n, text)
+
+
 def on_board(project, n):
     return bool(NUM_RE.fullmatch(n)) and any(r["n"] == n for r in board_doc(project)["rows"])
 
@@ -4079,6 +4091,19 @@ def parse_senders(text):
         return None
 
 
+def parse_next(text):
+    """(card 772) The questions waiting behind an open one, oldest first, or None when they are not exactly what the hub writes. `n`: the card, or None."""
+    try:
+        d = json.loads(text) if isinstance(text, str) else None
+        ok = isinstance(d, list) and len(d) <= ASK_MAX and all(
+            isinstance(q, dict) and set(q) == {"q", "row", "text", "at", "n"} and all(isinstance(q[k], str) for k in ("q", "row", "text", "at"))
+            and TID_RE.fullmatch(q["q"]) and saved_text(q["text"]) and TIME_RE.fullmatch(q["at"]) and saved_epoch(q["at"]) is not None
+            and (q["n"] is None or isinstance(q["n"], str)) for q in d)
+        return d if ok and len({q["q"] for q in d}) == len(d) else None
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
 def parse_history(raw):
     """{row: [entry]} of a history file, or None when it is not exactly what the hub writes. It holds only what was said:
     no state, window, queue record or answer link, so nothing in it can be delivered or count as an approval."""
@@ -4102,7 +4127,7 @@ def parse_history(raw):
             if not (text(row, 64) and row and isinstance(conv, list)):
                 return None
             for e in conv:
-                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing")) and tid(e["id"])
+                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answer")) and tid(e["id"])
                         and e["id"] not in ids and e["from"] in ("me", "them") and text(e["text"], MAXREPLY)
                         and isinstance(e["at"], str) and TIME_RE.fullmatch(e["at"]) and saved_epoch(e["at"]) is not None
                         and isinstance(e["files"], list) and len(e["files"]) <= ATTACH_PER_MSG
@@ -4114,6 +4139,7 @@ def parse_history(raw):
                         and ("reaction" not in e or e["from"] == "them" and e["reaction"] in REACTIONS)
                         and ("unconfirmed" not in e or e["from"] == "me" and e["unconfirmed"] is True)
                         and ("closing" not in e or e["from"] == "them" and e["closing"] is True)  # (PS62)
+                        and ("answer" not in e or e["from"] == "me" and e["answer"] is True)  # (card 772)
                         and ("who" not in e or e["from"] == "them" and text(e["who"], 60))
                         and ("key" not in e or e["from"] == "them" and text(e["key"], 64))
                         and ("preview" not in e or e["from"] == "them" and shape(e["preview"], ("name", "url", "v"))
@@ -4800,6 +4826,9 @@ class ChatStore:
         self.tries = collections.OrderedDict()  # (pairing, row, clientId) -> the message it made, oldest first
         # open and shown questions, oldest first (every one shows in its own chat, P249); owner_at: the owner's last signed action
         self.questions, self.asked, self.owner_at = collections.deque(), collections.deque(), None
+        # (card 772) questions waiting behind their row's open one, oldest first, never in `questions`, so nothing can answer one; saved with the
+        # queue in the meta row `next`, which an older hub leaves alone. opened: (row, card, text) of those that opened, for their card's line
+        self.behind, self.behind_kept, self.opened = collections.deque(), b"[]", []
         self.cards = {}  # question id -> the card it is about, until its answer is copied there
         self.previews, self.previewed = {}, collections.deque()  # (row, name) -> its one current message; publish times
         # delivery: message id -> (queued at, pairing, file paths, question it answers), row -> its one waiter,
@@ -4924,11 +4953,14 @@ class ChatStore:
         records = None if held is None else parse_handed(held[0][0]) if held else {}
         said = self.db.read("SELECT v FROM meta WHERE k = 'senders'")
         senders = None if said is None else parse_senders(said[0][0]) if said else {}
-        if records is None or senders is None:  # (row 840 P4, Security D) as an unreadable queue: nothing of it is loaded, given or written over
+        later = self.db.read("SELECT v FROM meta WHERE k = 'next'")
+        behind = None if later is None else parse_next(later[0][0]) if later else []
+        if records is None or senders is None or behind is None:  # (row 840 P4, Security D) as an unreadable queue: nothing of it is loaded, given or written over
             self.restore_failed = True
             return "stop", None
         self.flight, self.handed_kept = records, (held[0][0] if held else "{}").encode("utf-8")
         self.senders, self.senders_kept = senders, (said[0][0] if said else "{}").encode("utf-8")
+        self.behind, self.behind_kept = collections.deque(behind), (later[0][0] if later else "[]").encode("utf-8")
         self.wdb, self.keep, self.noexport = self.db, path, blocked
         return "db", got[0] if got else None
 
@@ -4985,6 +5017,7 @@ class ChatStore:
         for s in questions:  # a question has no time limit; one dated in the future was not written by the hub
             if (not rows or s["row"] in rows) and saved_epoch(s["at"]) <= wall and all(x["row"] != s["row"] for x in self.questions):  # one per row (P247)
                 self.questions.append(dict(s, state="open", restored=True))
+        self.behind = collections.deque(q for q in self.behind if not rows or q["row"] in rows)
         self._show()
 
     def _open_history(self, path):  # lock held. Display only: nothing here makes a queue record, question, owed reply or window
@@ -5112,7 +5145,7 @@ class ChatStore:
 
     def _kept_message(self, e):  # lock held. A finished message: its state is forced, whatever the file says
         m = {"id": e["id"], "from": e["from"], "text": e["text"], "at": e["at"], "state": "sent", "files": [], "kept": True}
-        for k in ("quote", "who", "key", "reaction", "preview", "unconfirmed", "closing"):
+        for k in ("quote", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answer"):
             if k in e:
                 m[k] = e[k]
         if "ask" in e:
@@ -5141,7 +5174,8 @@ class ChatStore:
         return dict({"id": m["id"], "from": m["from"], "text": m["text"], "at": m["at"],
                      "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], self._paths(m["id"]))
                                if os.path.isfile(p)]},
-                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing") if m.get(k)})
+                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answer") if m.get(k)},
+                    **({"answer": True} if m.get("answers") else {}))  # (card 772) that it answered a question, never which
 
     def _hinsert(self, row, m):  # lock held. (P266) A new message's own row, at once. Never raises
         if "via" in m:
@@ -5704,16 +5738,19 @@ class ChatStore:
             data = json.dumps(doc, ensure_ascii=False).encode("utf-8")
             records = json.dumps(self.flight, sort_keys=True).encode("utf-8")
             senders = json.dumps({m["id"]: self.senders[m["id"]] for m in messages if m["id"] in self.senders}, sort_keys=True).encode("utf-8")
-            if data != self.kept or records != self.handed_kept or senders != self.senders_kept:
+            behind = json.dumps(list(self.behind), ensure_ascii=False).encode("utf-8")
+            if data != self.kept or records != self.handed_kept or senders != self.senders_kept or behind != self.behind_kept:
                 def put(c):  # one transaction: the queue and what was handed out of it
                     doc_put(c, "waiting", data)
                     if records != self.handed_kept:
                         c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('handed', ?)", (records.decode("utf-8"),))
                     if senders != self.senders_kept:
                         c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('senders', ?)", (senders.decode("utf-8"),))
+                    if behind != self.behind_kept:
+                        c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('next', ?)", (behind.decode("utf-8"),))
                 if not self.wdb.write(put):
                     return False
-                self.kept, self.handed_kept, self.senders_kept = data, records, senders
+                self.kept, self.handed_kept, self.senders_kept, self.behind_kept = data, records, senders, behind
             self._export()
             return True
         if self.notices:  # keys only when there is something to say: the file stays as it was otherwise
@@ -5902,6 +5939,16 @@ class ChatStore:
             self.owner_at = self.clock()
 
     def _show(self):  # lock held: every open question goes into its own conversation, once (P247)
+        rows = {q["row"] for q in self.questions}
+        for q in [q for q in self.behind if q["row"] not in rows]:  # (card 772) every close ends here, so the next one of a free row opens here alone
+            if q["row"] in rows:
+                continue
+            rows.add(q["row"])
+            self.behind.remove(q)
+            self.questions.append({"q": q["q"], "row": q["row"], "text": q["text"], "state": "open", "at": utc(), "waited": True})
+            if q["n"]:
+                self.cards[q["q"]] = q["n"]
+                self.opened.append((q["row"], q["n"], q["text"]))
         for q in self.questions:
             if q["state"] != "open":
                 continue
@@ -5911,6 +5958,8 @@ class ChatStore:
                          "files": [], "ask": q["q"]})
             if q.get("restored"):
                 conv[-1]["restored"] = True
+            if q.get("restored") or q.get("waited"):
+                conv[-1]["closing"] = True  # (card 772) the hub put it there: no reply of the session's for `delivery-check`
             self._trim(conv)
             self._keep(q["row"], conv[-1])
 
@@ -5920,13 +5969,20 @@ class ChatStore:
             self._expire()
             return [(q["row"], q["text"]) for q in self.questions]
 
+    def opened_cards(self):
+        """(card 772) [(row, card, text)] of the waiting questions that opened since the last call: the caller writes their card lines."""
+        with self.lock:
+            got, self.opened = self.opened, []
+            return got
+
     def card_of(self, qid):
         """The card of a question, once: None when it has none or was asked before."""
         with self.lock:
             return self.cards.pop(qid, None)
 
     def ask(self, row, text, card=None, sid=None, no_card=False):
-        """no_card: the project has a board and the question names no open card, so a new one is not queued (PS59)."""
+        """no_card: the project has a board and the question names no open card, so a new one is not queued (PS59).
+        With one of the row's own open, a new one is kept behind it (`ahead` > 0) and opens when that one closes (card 772)."""
         t = clean_text(text, CHAT_MAXT)
         if t is None or any("\ud800" <= c <= "\udfff" for c in t):
             return 422, {"error": "bad_text"}
@@ -5939,11 +5995,12 @@ class ChatStore:
             # an id goes back only to whoever sends the very same text: anything else could take the answer as its own
             # (row 625) a started session learns nothing of a question another session asked
             own = lambda q: sid not in self.claudia or self.asked_by.get(q["q"]) == sid
-            for q in self.questions:
-                if q["row"] == row:
-                    if q["text"] != t or not own(q):
+            line = [q for q in (*self.questions, *self.behind) if q["row"] == row]  # the open one, then those behind it
+            for ahead, q in enumerate(line):
+                if q["text"] == t:
+                    if not own(q):
                         return 409, {"error": "already_open"}
-                    return 409, {"error": "already_open", "q": q["q"], "ahead": 0, "ownerIdleMin": idle, "answered": False}
+                    return 409, {"error": "already_open", "q": q["q"], "ahead": ahead, "ownerIdleMin": idle, "answered": False}
             for m in self.convs.get(row, []):  # answered, not yet handed over: the owner is not asked twice
                 q = m["state"] == "queued" and self.meta[m["id"]][3]
                 if q and q["text"] == t:
@@ -5952,11 +6009,19 @@ class ChatStore:
                     return 409, {"error": "already_open", "q": q["q"], "ahead": 0, "ownerIdleMin": idle, "answered": True}
             if no_card:  # after the re-ask answers above: a question already open or answered stays as it is (PS59)
                 return 422, {"error": "no_open_card"}
+            if line and (not all(map(own, line)) or self.keep and not self.wdb):  # (card 772) with the file as the store a restart would lose it
+                return 409, {"error": "already_open"}
             while self.asked and now - self.asked[0] >= 60:
                 self.asked.popleft()
-            if len(self.asked) >= ASK_PER_MIN or len(self.questions) >= ASK_MAX:
+            if len(self.asked) >= ASK_PER_MIN or len(self.questions) + (len(self.behind) if line else 0) >= ASK_MAX:
                 return 429, {"error": "too_many"}
             self.asked.append(now)
+            if line:
+                q = {"q": secrets.token_hex(8), "row": row, "text": t, "at": utc(), "n": card}
+                self.behind.append(q)
+                self.asked_by[q["q"]] = sid
+                self._save()
+                return 200, {"q": q["q"], "ahead": len(line), "ownerIdleMin": idle}
             q = {"q": secrets.token_hex(8), "row": row, "text": t, "state": "open", "at": utc()}
             self.questions.append(q)
             self.asked_by[q["q"]] = sid
@@ -6017,19 +6082,25 @@ class ChatStore:
             if m.get("ask") == q["q"]:
                 m["dropped"] = True
 
-    def withdraw(self, row, sid=None, answered=None, text=""):
+    def withdraw(self, row, sid=None, answered=None, text="", which=None):
         """A session closes its own open question, as the owner's page does, but the owner did nothing: owner_at stays (P258).
         With `answered`, only the question of that id, and `text` joins the chat as the session's own line: queued to no
-        session, no reply to the owner and no answer of the owner's (PS62)."""
+        session, no reply to the owner and no answer of the owner's (PS62). `which`: that question alone, with no line. Either id
+        also names one still waiting behind the open one; with no id only the open one closes (card 772)."""
         line = reply_text(text)
         with self.lock:
             if answered is not None and not line:
                 return 422, {"error": "bad_text"}
-            q = next((x for x in self.questions if x["row"] == row and answered in (None, x["q"])), None)
+            qid = which if answered is None else answered
+            q = next((x for x in (self.questions if qid is None else (*self.questions, *self.behind))
+                      if x["row"] == row and qid in (None, x["q"])), None)
             if q and sid in self.claudia and self.asked_by.get(q["q"]) != sid:
                 q = None  # (row 625) not this session's question
             if q:
-                self._set_aside(q)
+                if q in self.behind:
+                    self.behind.remove(q)
+                else:
+                    self._set_aside(q)
                 if answered is not None:
                     self._say(row, line, closing=True)
                 self._show()
@@ -6747,6 +6818,8 @@ class ChatStore:
             # (row 650) told to every window while none is set: its "Confirm it's you" box says so instead of asking for one
             if self.devices and self.devices.gen is None:
                 doc["noPassword"] = True
+            for q in self.behind:  # (card 772) to read only, never in `convs`: the page must not offer an answer
+                doc.setdefault("next", {}).setdefault(q["row"], []).append({k: q[k] for k in ("q", "text", "at")})
             if self.restore_failed:
                 doc["restoreFailed"] = True
             if self.hist_note:
@@ -7423,6 +7496,8 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
         return 1, "NOT queued: %s" % why
     if d.get("answered"):
         return 0, "question %s is answered; the answer reaches you when this turn ends" % d["q"]
+    if d["ahead"]:
+        return 0, "question %s kept, %d ahead: it opens by itself when that closes (hub.py withdraw --id %s takes it back)" % (d["q"], d["ahead"], d["q"])
     idle = d["ownerIdleMin"]
     seen = "owner not active since Team Hub started" if idle is None else "owner last active %d min ago" % idle
     return 0, "question %s queued, %d ahead; %s" % (d["q"], d["ahead"], seen)
@@ -7431,6 +7506,7 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
 def read_queue(state_dir, project):
     """(messages, questions) as `parse_waiting` gives them, from the database's `waiting` row read-only, else an old waiting file;
     a message handed to its session and still looked for there is left out, as it is on its way (row 840 P4).
+    From the database a third part follows, the questions waiting behind an open one (card 772).
     None when neither is there or readable. Row 617 T1: the exported waiting file holds no messages or questions any more. The text
     stays in memory: a caller prints ids and row names alone."""
     db = db_file(state_dir, project)
@@ -7440,18 +7516,20 @@ def read_queue(state_dir, project):
             try:
                 got = c.execute("SELECT body FROM docs WHERE name = 'waiting'").fetchone()
                 held = c.execute("SELECT v FROM meta WHERE k = 'handed'").fetchone()
+                later = c.execute("SELECT v FROM meta WHERE k = 'next'").fetchone()
             finally:
                 c.close()
         except sqlite3.Error:
             return None
         if got:
             queue, records = parse_waiting(bytes(got[0])), parse_handed(held[0]) if held else {}
-            if queue is None or records is None:
+            behind = parse_next(later[0]) if later else []
+            if queue is None or records is None or behind is None:
                 return None
             for m in queue[0]:
                 if records.get(m["id"], {}).get("state") == "held":
                     m["held"] = True  # it waits for Try again
-            return [m for m in queue[0] if records.get(m["id"], {}).get("state") != "out"], queue[1]
+            return [m for m in queue[0] if records.get(m["id"], {}).get("state") != "out"], queue[1], behind
     try:
         with open(waiting_file(state_dir, project), "rb") as f:
             return parse_waiting(f.read(WAIT_FILE_MAX + 1))
@@ -7463,11 +7541,13 @@ def queue_ids(state_dir, project):
     """(exit code, one JSON line), the `queue` command: ids and row names only, never text; a message on its way to its session counts as
     taken (row 840 P4). `questions`: the ids of the open
     questions; `answers`: the question ids of answers held for their session; `rows`: the rows holding a message in the database, or a
-    notice (the export); a press is named through its notice alone (a press is never saved). A question id in neither list is gone: taken or set aside (P271). Exit 2: the queue cannot be read."""
+    notice (the export); a press is named through its notice alone (a press is never saved). A question id in neither list is gone: taken or set aside (P271). `next`, only when there are any: the ids
+    waiting behind an open question (card 772). Exit 2: the queue cannot be read."""
     got = read_queue(state_dir, project)
     if got is None and (os.path.isfile(db_file(state_dir, project)) or os.path.exists(waiting_file(state_dir, project))):
         return 2, "queue not readable"
-    messages, questions = got or ([], [])
+    messages, questions, *behind = got or ([], [])
+    waits = {"next": sorted(q["q"] for q in behind[0])} if behind and behind[0] else {}
     rows = {m["row"] for m in messages if not m.get("held")}  # no wake hands a held one over
     try:
         with open(waiting_file(state_dir, project), "rb") as f:
@@ -7475,7 +7555,7 @@ def queue_ids(state_dir, project):
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     return 0, json.dumps({"questions": sorted(q["q"] for q in questions),
-                          "answers": sorted(m["q"]["q"] for m in messages if m["q"]), "rows": sorted(rows)})
+                          "answers": sorted(m["q"]["q"] for m in messages if m["q"]), "rows": sorted(rows), **waits})
 
 
 def open_questions(state_dir, project, now=None):
@@ -7573,7 +7653,8 @@ def delivery_check(state_dir, project, now=None):
     One line per row with an owner message: `<row> <state> age=<n>m id=<message id>`, of its oldest held message, else its newest one;
     then `WAKE <row>` or `ASK <row>` for each row due (the caller decides and sends). A reaction owes no reply, and an unconfirmed
     message is not known to be the owner's: both are left out, and so is the line of a question answered in Claude, which is no
-    reply (PS62), and a rule notice's (PS65). (row 840 P4) A message that was handed out and could not be proven to have arrived, more than a minute ago, also prints
+    reply (PS62), and a rule notice's (PS65). An answer to a question owes no reply once it is taken: it keeps its line and gives
+    no ASK; a question the hub opened by itself is no reply (card 772). (row 840 P4) A message that was handed out and could not be proven to have arrived, more than a minute ago, also prints
     `<row> TAKEN-UNPROVEN age=<n>m id=<message id>` and `ASK <row>`, whatever came after it. Exit 0 nothing due, 1 something due, 3 `db unreadable: <ExceptionType>`
     (then the lines the old JSON files still give)."""
     lines, due, bad, now = [], [], False, time.time() if now is None else now
@@ -7595,16 +7676,17 @@ def delivery_check(state_dir, project, now=None):
         if waits:
             m, state = min(waits, key=lambda m: m["at"]), "HELD"
         elif mine:
-            m = conv[mine[-1]]
+            after = conv[max((n for n, e in enumerate(conv) if e["from"] == "them"), default=-1) + 1:]
+            m = next((e for e in reversed(after) if "answer" not in e), conv[mine[-1]])  # (card 772) typed words an answer came after are still owed
             state = (m["state"].upper() if m.get("state") in ("expired", "undelivered")
-                     else "TAKEN-NO-REPLY" if m is conv[-1] else "TAKEN-ANSWERED")
+                     else "TAKEN-NO-REPLY" if after else "TAKEN-ANSWERED")
         else:
             continue
         age = max(0, now - saved_epoch(m["at"])) / 60
         lines.append("%s %s age=%dm id=%s" % (row, state, age, m["id"]))
         if state == "HELD" and wake and (now - saved_epoch(min(wake))) / 60 > HELD_DUE_MIN:
             due.append("WAKE " + row)
-        elif state == "TAKEN-NO-REPLY" and age > TAKEN_DUE_MIN:
+        elif state == "TAKEN-NO-REPLY" and age > TAKEN_DUE_MIN and "answer" not in m:
             due.append("ASK " + row)
     for mid, r in records.items():
         if r["state"] == "unproven" and now - r["at"] > HAND_LOST and wake_rows([r["row"]]):  # any other key could forge a line
@@ -7613,10 +7695,11 @@ def delivery_check(state_dir, project, now=None):
     return 3 if bad else 1 if due else 0, lines + list(dict.fromkeys(due))
 
 
-def withdraw_hub(sid, host, project, state_dir, answered=None, line=""):
+def withdraw_hub(sid, host, project, state_dir, answered=None, line="", which=None):
     """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent (P258). With
-    `answered` (a question id), `line` is shown in the chat, the secret shapes the check knows hidden before it is sent, as in a reply (PS62)."""
-    about = {}
+    `answered` (a question id), `line` is shown in the chat, the secret shapes the check knows hidden before it is sent, as in a reply (PS62).
+    `which` (a question id): that one alone, open or still waiting, with no line (card 772)."""
+    about = {} if which is None else {"id": which}
     if answered is not None:
         if not reply_text(line):
             return 1, "NOT withdrawn: nothing to show on stdin"
@@ -7636,6 +7719,8 @@ def withdraw_hub(sid, host, project, state_dir, answered=None, line=""):
         return 1, "NOT proven withdrawn: no proven answer from Team Hub; check Claudia, the question may be closed"
     if answered is not None and not d.get("q"):
         return 1, "NOT withdrawn: not an open question of this session; nothing posted"
+    if which is not None and not d.get("q"):
+        return 1, "NOT withdrawn: not an open or waiting question of this session"
     return 0, "question %s withdrawn" % d["q"] if d.get("q") else "no open question"
 
 
@@ -8959,7 +9044,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 op = None
             shapes = {"/api/chat/reply": ({"sid", "host"}, {"sid", "host", "text"}),
                       "/api/chat/ask": ({"sid", "host", "text"}, {"sid", "host", "text", "n"}),
-                      "/api/chat/withdraw": ({"sid", "host"}, {"sid", "host", "answered", "text"}),
+                      "/api/chat/withdraw": ({"sid", "host"}, {"sid", "host", "answered", "text"}, {"sid", "host", "id"}),
                       "/api/board/note": ({"sid", "host", "n", "text"},), "/api/window/claim": (set(),),
                       "/api/chat/preview": ({"sid", "host", "name", "url"},),
                       "/api/chat/report": ({"sid", "host", "text"},),
@@ -9018,7 +9103,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.err(503, "no_chat_page")
                 return self.js(*hub.chat.violation(found[0], op["text"]))
             if path == "/api/chat/withdraw":  # only the bound row's own question, never another's (P258)
-                return self.js(*hub.chat.withdraw(found[0], op["sid"], op.get("answered"), op.get("text", "")))
+                got = hub.chat.withdraw(found[0], op["sid"], op.get("answered"), op.get("text", ""), op.get("id"))
+                opened_lines(hub)
+                return self.js(*got)
             if path == "/api/chat/ask":
                 if hub.ui_file("hub.html") is None:  # the built-in page shows no questions: nobody could answer (P202)
                     return self.err(503, "no_chat_page")
@@ -9029,7 +9116,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.err(422, "unknown_card")
                 no_card = board and not any(n and r["n"] == n and r["col"] != "done" for r in doc["rows"])  # (PS59)
                 code, body = hub.chat.ask(found[0], op["text"], n, op["sid"], no_card)
-                if code == 200 and n:
+                if code == 200 and n and not body["ahead"]:  # one that waits gets its line when it opens (card 772)
                     card_copy(hub.project, "=", found[0], n, clean_text(op["text"], CHAT_MAXT))
                 return self.js(code, body)
             if path == "/api/board/note":  # who is the hub's own reading of the bound row, never sent
@@ -9195,6 +9282,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             n = msg.get("answers") and hub.chat.card_of(msg["answers"])
             if n and msg["text"]:  # an answer that is files only leaves no line
                 card_copy(hub.project, "+", op["row"], n, msg["text"])
+            opened_lines(hub)
             return self.js(code, body)
         if path == "/api/chat/read" and strings("row", "upTo"):
             mine = hub.chat.confirmed(me)
@@ -9203,7 +9291,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 hub.chat.touch()
             return self.js(code, body)
         if path == "/api/chat/drop" and strings("q"):
-            return self.js(*hub.chat.drop_question(op["q"]))
+            got = hub.chat.drop_question(op["q"])
+            opened_lines(hub)
+            return self.js(*got)
         if path == "/api/chat/history" and set(op) - {"before"} == {"row"} and isinstance(op["row"], str) \
                 and isinstance(op.get("before", ""), str):
             return self.js(*hub.chat.history(op["row"], op.get("before"), me))
@@ -13910,6 +14000,120 @@ def open_questions_selftest(tmp):
     assert open_questions(os.path.join(sd, "none"), pj, now) == (2, ["state folder not readable"])
 
 
+def next_question_selftest(tmp):
+    """(card 772) A session's next questions wait behind its open one: never answerable before they open, one opens per close, a restart keeps
+    them, and only the session takes one back. And `delivery-check`: an answer owes no reply, and an opened question is none."""
+    sd, _, start, table, _ = hdb_env(os.path.realpath(tmp), "next")
+    pj = os.path.join(os.path.dirname(sd), "proj")
+    os.makedirs(os.path.join(pj, ".handoff"))
+    pathlib.Path(pj, ".handoff", "team-sessions.json").write_text('{"developer": {"title": "Developer"}}', encoding="utf-8")
+    cs = start()
+    w = cs.pair(cs.new_code("n")[1]["code"])[1]["pair"]
+    is_open = lambda c: [x["text"] for x in c.questions if x["row"] == "developer"]
+    behind = lambda c: [x["text"] for x in c.view(None)[1].get("next", {}).get("developer", [])]
+    shown = lambda c: [m["text"] for m in c.convs.get("developer", []) if "ask" in m]
+    q = [cs.ask("developer", "zebra %d?" % n, "7", "s") for n in range(1, 6)]
+    assert [c for c, _ in q] == [200] * 5, ("a second question was not kept", q)
+    assert [d["ahead"] for _, d in q] == [0, 1, 2, 3, 4], q
+    q = [d["q"] for _, d in q]
+    assert is_open(cs) == shown(cs) == ["zebra 1?"] and behind(cs) == ["zebra %d?" % n for n in (2, 3, 4, 5)]
+    assert set(cs.view(None)[1]["next"]["developer"][0]) == {"q", "text", "at"}, cs.view(None)[1]["next"]
+    assert cs.open_asks() == [("developer", "zebra 1?")], "a waiting question marks the board"
+    assert open_questions(sd, pj)[1] == ["Developer: open=yes age=0m"]
+    assert json.loads(queue_ids(sd, pj)[1]) == {"questions": [q[0]], "answers": [], "rows": [], "next": sorted(q[1:])}, queue_ids(sd, pj)
+    assert "zebra" not in queue_ids(sd, pj)[1] and b"zebra" not in pathlib.Path(waiting_file(sd, pj)).read_bytes(), "a text left the database"
+    # neither the owner's words nor another session reaches a waiting one
+    assert "answers" not in cs.send("developer", "yes", WDB_ROWS, w, q=q[1])[1]["msg"] and cs.drop_question(q[1])[0] == 422
+    assert cs.withdraw("tech-lead", "t", which=q[1]) == (200, {"q": None}), "another row took it back"
+    cs.claudia["s-new"] = 0.0
+    assert cs.withdraw("developer", "s-new", which=q[1]) == (200, {"q": None}), "another session of the row took it back"
+    assert cs.ask("developer", "zebra 2?", sid="s-new") == (409, {"error": "already_open"}), "another session's waiting question was named"
+    assert cs.ask("developer", "mine?", sid="s-new") == (409, {"error": "already_open"}), "kept behind another session's question"
+    assert is_open(cs) == ["zebra 1?"] and len(behind(cs)) == 4, "a refused act moved something"
+    # a restart keeps the order and the card; the one behind stays behind
+    cs.db.close()  # no close: the process is gone
+    cs = start()
+    w = cs.pair(cs.new_code("n")[1]["code"])[1]["pair"]
+    assert is_open(cs) == ["zebra 1?"] and behind(cs) == ["zebra %d?" % n for n in (2, 3, 4, 5)] and shown(cs) == ["zebra 1?"], (is_open(cs), behind(cs))
+    # an answer, a dismissal and a withdraw each open the next one, and only that
+    assert cs.send("developer", "1", WDB_ROWS, w, q=q[0])[1]["msg"]["answers"] == q[0]
+    assert is_open(cs) == ["zebra 2?"] and behind(cs) == ["zebra 3?", "zebra 4?", "zebra 5?"] and shown(cs)[-1] == "zebra 2?"
+    assert cs.opened_cards() == [("developer", "7", "zebra 2?")] and cs.opened_cards() == [], "the card of a question is lost at a restart"
+    assert cs.ask("developer", "zebra 1?", "7", "s")[1]["answered"] is True, "an answered question was kept to be asked again"
+    assert "answers" not in cs.send("developer", "1", WDB_ROWS, w, q=q[0])[1]["msg"], "a second press answered the next question"
+    assert cs.drop_question(q[1])[0] == 200 and is_open(cs) == ["zebra 3?"]
+    assert cs.withdraw("developer", "s", which=q[3])[1]["q"] == q[3] and is_open(cs) == ["zebra 3?"] and behind(cs) == ["zebra 5?"]
+    assert cs.withdraw("developer", "s")[1]["q"] == q[2] and is_open(cs) == ["zebra 5?"] and behind(cs) == []
+    assert "next" not in cs.view(None)[1] and "next" not in json.loads(queue_ids(sd, pj)[1])
+    k = cs.ask("developer", "zebra 6?", "7", "s")[1]["q"]
+    assert cs.withdraw("developer", "s", k, "Answered in Claude: yes") == (200, {"q": k}) and is_open(cs) == ["zebra 5?"] and behind(cs) == []
+    # full: the cap counts what waits, and never stops another row's first question
+    now = [0.0]
+    full = ChatStore(lambda: now[0])
+    for n in range(ASK_MAX):
+        now[0] += 60
+        assert full.ask("developer", "q%d" % n)[0] == 200
+    now[0] += 60
+    assert full.ask("developer", "one more") == (429, {"error": "too_many"}) and full.ask("qa", "first")[0] == 200
+    # with the old file as the store nothing would survive a restart: refused as before
+    old = ChatStore()
+    old.restore(os.path.join(sd, "file-waiting.json"), {"developer"})
+    assert old.ask("developer", "a?")[0] == 200 and old.ask("developer", "b?") == (409, {"error": "already_open"})
+    cs.close()
+    # a record the hub would not write is not read, and never written over
+    c = sqlite3.connect(db_file(sd, pj), isolation_level=None)
+    bad = '{"q": 1}'
+    c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('next', ?)", (bad,))
+    c.close()
+    cs = start()
+    assert cs.restore_failed and not cs.questions and table("SELECT v FROM meta WHERE k = 'next'") == [bad]
+    assert queue_ids(sd, pj) == (2, "queue not readable")
+    cs.close()
+
+    # delivery-check: an answer that was taken owes no reply, a typed message before it still does, and the question that opened is no reply
+    sd, _, start, _, _ = hdb_env(os.path.realpath(tmp), "next-owed")
+    pj = os.path.join(os.path.dirname(sd), "proj")
+    cs = start()
+    w = cs.pair(cs.new_code("n")[1]["code"])[1]["pair"]
+
+    def take():
+        cs.awaiting.clear()
+        assert cs.listen("developer", "s", "a" * 32, set()) and cs.claim("developer", "a" * 32, True)[1]
+    one = cs.ask("developer", "One?", sid="s")[1]["q"]
+    ans = cs.send("developer", "1", WDB_ROWS, w, q=one)[1]["msg"]
+    late = saved_epoch(ans["at"]) + 1205
+    assert delivery_check(sd, pj, late) == (1, ["developer HELD age=20m id=" + ans["id"], "WAKE developer"]), "a held answer wakes nobody"
+    take()
+    assert delivery_check(sd, pj, late) == (0, ["developer TAKEN-NO-REPLY age=20m id=" + ans["id"]]), ("an answered question is flagged", delivery_check(sd, pj, late))
+    typed = cs.send("developer", "and this?", WDB_ROWS, w)[1]["msg"]
+    take()
+    late = saved_epoch(typed["at"]) + 1205
+    two, three = (cs.ask("developer", t, sid="s")[1]["q"] for t in ("Two?", "Three?"))
+    assert cs.withdraw("developer", "s")[1]["q"] == two
+    assert delivery_check(sd, pj, late)[1][0].startswith("developer TAKEN-ANSWERED"), "a question the session asked itself is its word"
+    cs.reply("developer", "s", "said")
+    typed = cs.send("developer", "again?", WDB_ROWS, w)[1]["msg"]
+    take()
+    four = cs.ask("developer", "Four?", sid="s")[1]
+    assert four["ahead"] == 1
+    cs.send("developer", "2", WDB_ROWS, w, q=three)
+    take()
+    want = (1, ["developer TAKEN-NO-REPLY age=20m id=" + typed["id"], "ASK developer"])
+    for how in ("running", "restarted", "written whole again"):
+        got = delivery_check(sd, pj, saved_epoch(typed["at"]) + 1205)
+        assert got == want, ("the opened question or the answer hides an unanswered message", how, got)
+        if how == "running":
+            cs.close()
+            cs = start()
+        elif how == "restarted":
+            with cs.lock:
+                cs._hsave(True)
+    cs.close()
+    assert parse_history(hist_doc({"qa": [hdb_entry(1, answer=True, **{"from": "me"})]})) is not None
+    for wrong in (hdb_entry(1, answer=True, **{"from": "them"}), hdb_entry(1, answer="x", **{"from": "me"})):
+        assert parse_history(hist_doc({"qa": [wrong]})) is None, wrong
+
+
 def delivery_check_selftest(tmp):
     """(row 724) `delivery-check` reads the hub's own database and the old files, writes nothing, prints no text, and names each row due."""
     mark, now = "SECRETMARKER", 1800000000
@@ -14825,6 +15029,7 @@ def run_selftest():
         public_check_selftest()
         open_questions_selftest(tmp)
         delivery_check_selftest(tmp)
+        next_question_selftest(tmp)
         done_selftest(tmp)
         marks_selftest(tmp)
         marks_done_selftest()
@@ -20841,7 +21046,15 @@ def question_selftest(hub, port, req, proj, tmp):
     assert [(m["from"], m["ask"]) for m in conv()] == [("them", a["q"])]
     assert [(m["from"], m["ask"]) for m in conv("developer")] == [("them", b["q"])], "two rows ask: both show at once"
     assert ask(first_text) == (409, {"error": "already_open", "q": a["q"], "ahead": 0, "ownerIdleMin": None, "answered": False})
-    assert ask("another one") == (409, {"error": "already_open"}), "another question's id was handed out"
+    # (card 772) a second one is kept, not refused: it waits outside the open questions and is in no chat, so nothing can answer or dismiss it
+    c, k = ask("another one")
+    assert c == 200 and k["ahead"] == 1 and k["q"] != a["q"], ("a second question was not kept", c, k)
+    assert k["q"] not in [x["q"] for x in hub.chat.questions] and k["q"] not in [m.get("ask") for m in conv()], "a waiting question is open"
+    assert [(r, [(x["q"], x["text"]) for x in v]) for r, v in signed("GET", "/api/chat")[1]["next"].items()] == [("tech-lead", [(k["q"], "another one")])]
+    assert ask("another one") == (409, {"error": "already_open", "q": k["q"], "ahead": 1, "ownerIdleMin": None, "answered": False}), "kept twice"
+    assert "answers" not in say("1", q=k["q"])[1]["msg"], "a waiting question was answered"
+    assert signed("POST", "/api/chat/drop", {"q": k["q"]}) == (422, {"error": "unknown_question"}), "a waiting question was dismissed"
+    assert signed("GET", "/api/chat")[1]["next"]["tech-lead"][0]["q"] == k["q"], "an answer or a dismissal took the waiting question"
 
     # only the q the page showed, on its row, makes an answer
     assert say("typed before I saw it")[0] == 200 and "answers" not in conv()[-1]
@@ -20934,7 +21147,9 @@ def question_selftest(hub, port, req, proj, tmp):
     assert [x["q"] for x in hub.chat.questions] == [d1, d2], "an id named from another row closed a question"
     c, j = say("blue", "developer", q=d2)
     assert c == 200 and j["msg"].get("answers") == d2 and [x["q"] for x in hub.chat.questions] == [d1], "answer by id closed more than one"
-    assert ask("another one") == (409, {"error": "already_open"}), "a session with one open asked a second"
+    k = ask("another one")[1]
+    assert k["ahead"] == 1 and [x["q"] for x in hub.chat.questions] == [d1], "a session with one open has a second open"
+    assert hub.chat.withdraw("tech-lead", "s-lead", which=k["q"]) == (200, {"q": k["q"]}) and "next" not in hub.chat.view(None)[1]
     d3 = ask("Third one?", "s-dev", dev)[1]["q"]
     assert signed("POST", "/api/chat/drop", {"q": "0" * 16}) == (422, {"error": "unknown_question"})
     assert signed("POST", "/api/chat/drop", {"q": d2}) == (422, {"error": "unknown_question"}), "an answered question was dismissed"
@@ -21004,15 +21219,21 @@ def question_selftest(hub, port, req, proj, tmp):
     q = hub.chat.questions[0]["q"]
     assert (code, out) == (0, "question %s queued, 0 ahead; owner not active since Team Hub started" % q), (code, out)
     assert conv()[-1]["text"] == "Café?\n1 = yes" and run("Café?\n1 = yes") == (code, out)
-    assert run("other") == (3, "NOT queued: another question from you is open (hub.py withdraw closes it)")
+    code, out = run("other")
+    k = out.split()[1]
+    assert (code, out) == (0, "question %s kept, 1 ahead: it opens by itself when that closes (hub.py withdraw --id %s takes it back)" % (k, k)), (code, out)
+    assert [x["q"] for x in hub.chat.questions] == [q] and run("other") == (code, out), "the kept question is open, or was kept twice"
 
-    def run_w(state=sd, sid="s-lead"):
+    def run_w(*args, state=sd, sid="s-lead"):
         env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead, CLAUDE_CODE_SESSION_ID=sid)
-        r = subprocess.run([sys.executable, os.path.abspath(__file__), "withdraw", "--project", proj, "--state-dir", state],
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "withdraw", "--project", proj, "--state-dir", state, *args],
                            env=env, timeout=30, capture_output=True)
         return r.returncode, r.stdout.decode("utf-8").replace("\r\n", "\n").strip()
 
     assert run_w(sid="s-gone")[0] == 1 and hub.chat.questions, "an unknown session withdrew"
+    assert run_w("--id", "0" * 16) == (1, "NOT withdrawn: not an open or waiting question of this session")
+    assert withdraw(id=k) == (200, {"q": None}), "another row's session took a waiting question back"
+    assert run_w("--id", k) == (0, "question %s withdrawn" % k) and [x["q"] for x in hub.chat.questions] == [q], "withdraw --id closed the open one"
     assert run_w() == (0, "question %s withdrawn" % q) and not hub.chat.questions, "withdraw did not close the question"
     assert run_w() == (0, "no open question") and run("other")[0] == 0, "no new question after the withdraw"
     assert run("x", sid="s-gone")[0] == 1
@@ -22094,6 +22315,22 @@ def note_selftest(hub, port, req, proj, tmp):
         assert [(u["me"], u["who"], u["text"]) for u in trail()] == [
             (False, "You", "Ship it?\n1 = yes"), (True, "You", "yes, [hidden]")], trail()
         assert read().count(b"\n") == 2 and doc()["rev"] == rev, read()
+        # (card 772) a kept question reaches its card when it opens, not before: until then the card of the open one stays marked
+        c, one = ask("First?", "1")
+        assert c == 200 and ask("Kept with no card?") == (422, {"error": "no_open_card"}), "kept with no card on a project with a board"
+        c, two = ask("Second?", "9b")
+        assert c == 200 and two["ahead"] == 1 and not trail("9b"), ("a waiting question was not kept, or is on its card already", c, two)
+        say(text="go", q=one["q"])
+        assert [(u["me"], u["text"]) for u in trail("9b")] == [(False, "Second?")] and [x["q"] for x in hub.chat.questions] == [two["q"]]
+        say(text="fine", q=two["q"])
+        assert [(u["me"], u["text"]) for u in trail("9b")] == [(False, "Second?"), (True, "fine")], trail("9b")
+        c, one = ask("Third?", "1")
+        c, two = ask("Fourth?", "9b")
+        body, nonce = json.dumps({"sid": "s-lead", "host": lead}).encode("ascii"), secrets.token_hex(16)
+        assert req("POST", "/api/chat/withdraw", {"Content-Type": "application/json", "X-Hub-Nonce": nonce, "X-Hub-Proof": proof(
+            hub.key, "x", port, "POST|/api/chat/withdraw|%s|%s" % (nonce, hashlib.sha256(body).hexdigest()))}, body)[0] == 200
+        assert trail("9b")[-1]["text"] == "Fourth?", "a question opened by a withdraw is not on its card"
+        assert hub.chat.withdraw("tech-lead", "s-lead")[1]["q"] == two["q"]
 
         def cli(card):
             env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead, CLAUDE_CODE_SESSION_ID="s-lead")
@@ -24619,7 +24856,10 @@ def main():
     p.add_argument("--project")
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
     p = sub.add_parser("withdraw")
+    p = p.add_mutually_exclusive_group()
     p.add_argument("--answered", metavar="ID")  # (PS62) that question alone, with the line on stdin shown in the chat
+    p.add_argument("--id", metavar="ID")  # (card 772) that question alone, open or still waiting; stdin not read
+    p = sub.choices["withdraw"]
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p = sub.add_parser("preview")
@@ -24703,7 +24943,7 @@ def main():
                 code, said = violation_hub(sys.stdin.buffer.read().decode("utf-8-sig"), sid, host, project, a.state_dir)
             elif a.cmd == "withdraw":
                 line = "" if a.answered is None else sys.stdin.buffer.read().decode("utf-8-sig")  # plain: stdin not read (P258)
-                code, said = withdraw_hub(sid, host, project, a.state_dir, a.answered, line)
+                code, said = withdraw_hub(sid, host, project, a.state_dir, a.answered, line, a.id)
             elif a.cmd == "lead":
                 code, said = lead_hub(a.action, a.args, lambda: sys.stdin.buffer.read().decode("utf-8-sig"), sid, host, project,
                                       a.state_dir)

@@ -42,7 +42,7 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
       or `open=no`, never the question; it reads the queue `ask` keeps and falls back to the history file only when that
       queue is missing or unreadable).
     - A session that is `needs_input` with `open=no` in Claudia gets one line to move its own question to Claudia now, with
-      `hub.py ask` (one open per session; exit 3 means one is still open: hold the question and carry on with other work;
+      `hub.py ask` (one open per session; the hub keeps the next ones behind it (card 772), exit 3 means it could not: hold the question and carry on with other work;
       a session asks the moment a question arises). The nudge may be wasted when the prompt was a permission prompt. The
       exception is a question the rules keep in the session (the list in P205) or one the owner asked for in the session,
       which starts `Claudia cannot:`.
