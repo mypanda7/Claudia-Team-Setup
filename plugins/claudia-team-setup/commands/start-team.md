@@ -329,12 +329,14 @@ Chat clears (PS67; skipped on an on-demand start, and when the project's CLAUDE.
     then which companions were installed (enabled) and which kept (with their state), and that they
     are on by default, and which merged plugins were removed; I turn one off with `claude plugin disable <name>@<marketplace> --scope local`.
 
-Then, with no PIN set yet, open Claudia with `hub.py open` (`team-hub` skill), here after installation and whenever it is not open
-(owner, 2026-12-14). Once the owner has set a PIN, no session runs `hub.py open` to open or relaunch Claudia: the owner opens
+Then run `hub.py pin-set --project <project folder>` (`team-hub` skill; card 645). Only the answer `pin=no` means no PIN: anything
+else, an error included, counts as set and opens nothing. With `pin=no`, open Claudia with `hub.py open --project <project folder>`,
+here after installation and whenever it is not open (owner, 2026-12-14). Plain `open` is for this install step only; later the
+Project Manager checks, at each report and every idle check, as the `team-hub` skill says under "Keeping Claudia up" (card 645). Once the owner has set a PIN, no session runs `hub.py open` to open or relaunch Claudia: the owner opens
 http://claudia.localhost/ himself and gives only the PIN (owner, 2026-12-22, PS8). The scheduled task keeps the hub running only where it is
 installed (Windows, after `ensure-task install`), and there a session gives the address when asked (PS8). Where it is not installed and Claudia is down, a
 session tells the owner in one line that Claudia is down and that the owner starts it or installs the task, and opens no window and runs no `hub.py open`
-(PS8). How a session tells that a PIN is set is not decided yet.
+(PS8).
 
 | Session | Title | Name | Model | Brief | Agent file |
 |---|---|---|---|---|---|
