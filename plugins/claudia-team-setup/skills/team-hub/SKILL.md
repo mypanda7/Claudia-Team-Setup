@@ -245,7 +245,17 @@ in For Review as always.
 When `hub.py open` prints "Claudia does not restart itself after a crash yet. To fix that, ask the owner, then run:
 hub.py ensure-task install", no logon task keeps the hub running (P235). The session then asks the owner ONE question
 through Team Hub, with numbered options and 1 = yes, before it runs `ensure-task install` (P235). `install` needs the
-owner's yes each time, and `open` never installs or asks by itself (P235). A session's own reopen uses `hub.py open --auto`: it never confirms a remembered browser; a link the owner opens himself does, and so does the owner's password (row 650) (P254). A hand-made task that already exists is left
+owner's yes each time, and `open` never installs or asks by itself (P235). A session's own reopen uses `hub.py open --auto`: it never confirms a remembered browser; a link the owner opens himself does, and so does the owner's password (row 650) (P254).
+
+Claudia opens by itself after installation and whenever it is not open (owner, 2026-12-14), only while no PIN is set (owner,
+2026-12-22, PS8). `hub.py pin-set --project <project folder>` only reads: it prints `pin=yes` or `pin=no`, never the PIN or its hash;
+a password file that cannot be read, or a folder with no team, is `pin=yes` (card 645). Anything but `pin=no` opens nothing. With
+`pin=no`: right after installation, `hub.py open`; the Project Manager then checks at each report and every idle check (P185), with
+`hub.py address` (without `--restart`): exit 4 (no hub running) means `hub.py open --auto`, any other exit `hub.py open --if-closed`.
+Pass `--project <project folder>` to each. Plain `open` is for installation, and for the recovery steps above that the owner asks for
+(card 645).
+
+A hand-made task that already exists is left
 alone, and `--replace` is used only on the owner's word (P235). `ensure-task status` only reads: it prints `missing`,
 `ok`, `different: <reason>` or `unknown`, and `open` prints its line at most once a day when the marker file can be written (P235, P237).
 `hub.py address [--restart]` checks that http://claudia.localhost/ works for this project's hub and says what holds port 80 when it does not; only `--restart` stops anything, and only this project's own hub (P261). While the hub does not hold port 80 it tries again every 30 seconds (row 730).

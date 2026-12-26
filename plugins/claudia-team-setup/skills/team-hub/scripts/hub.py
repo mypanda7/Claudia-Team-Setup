@@ -64,6 +64,8 @@ Subcommands:
   address  [--project P] [--state-dir D] [--restart]   (P261)
                                            check http://claudia.localhost/ for this project's hub: one line per check, then a verdict
                                            (exit 0 works, 1 does not, 4 no hub running); --restart first restarts this project's own hub
+  pin-set  [--project P] [--state-dir D]   (card 645) read-only: prints `pin=yes` or `pin=no`, whether a PIN is set; `pin=no` only when
+                                           there is a team here and no password file; one that cannot be read counts as set
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
                                            session hook: wait for a message; exit 2 with it, with a wake notice (P272) or with the Community notice, on stderr. Any other end in a (P202)
@@ -8035,6 +8037,15 @@ def read_password(path):
         return "skip"
 
 
+def pin_set(state_dir, project):
+    """(card 645) Read-only: False only for a team project with no password file; one that cannot be read counts as set, and nothing
+    of it is returned. The file beside the state file a client would use (P267) counts too."""
+    if str(project).replace("/", "\\").startswith("\\\\"):  # a \\?\ or share spelling would look up another state file name
+        return True
+    paths = (password_file(state_dir, project), client_state(state_dir, project)[:-len(".json")] + "-password.json")
+    return not has_team(project) or any(read_password(p) != "off" for p in paths)
+
+
 UNLOCK_SECONDS = 86400  # (row 679, owner 2026-12-25: a right PIN once a day) a typed PIN opens a window for pushes this long, counted from the typing, never sliding
 UNLOCK_BLOCK = 86400  # (row 679, U3) after any PIN change no mark counts for a day
 UNLOCK = {"marks": {}, "block": 0.0}  # memory only: lost at a restart (U1)
@@ -11377,6 +11388,43 @@ def pin_audit_selftest():
         UNLOCK["marks"], UNLOCK["block"] = saved
 
 
+def pin_set_selftest():
+    """(card 645) `pin-set`: `pin=no` only for a team with no password file; it writes nothing and shows nothing of the file."""
+    with tempfile.TemporaryDirectory() as base:
+        proj, sd = os.path.join(base, "proj"), os.path.join(base, "state")
+        os.makedirs(os.path.join(proj, ".handoff"))
+        with open(os.path.join(proj, ".handoff", "team-sessions.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+
+        def answer(project=proj):
+            out = subprocess.run([sys.executable, os.path.abspath(__file__), "pin-set", "--project", project, "--state-dir", sd],
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+            assert out.returncode == 0 and not out.stderr, (out.returncode, out.stderr)
+            return out.stdout
+
+        assert answer() == "pin=no\n" and not os.path.exists(sd), "no state folder yet"
+        assert answer(base) == "pin=yes\n", "a folder with no team read as no PIN"
+        assert answer("\\\\?\\" + proj) == "pin=yes\n", "a second spelling of the folder read as no PIN"
+        os.mkdir(sd)
+        assert answer() == "pin=no\n" and not os.listdir(sd), "no password file, and nothing written"
+        pfile = password_file(sd, proj)
+        secret = {"sa" + "lt": secrets.token_hex(16), "ha" + "sh": secrets.token_hex(32), "iter": 1000, "gen": secrets.token_hex(8), "set": utc()}
+        write_state(pfile, secret)
+        assert answer() == "pin=yes\n" and os.listdir(sd) == [os.path.basename(pfile)], "a set PIN"
+        with open(pfile, "w", encoding="utf-8") as f:
+            f.write("{")
+        assert answer() == "pin=yes\n", "a file that cannot be read counts as set"
+        os.remove(pfile)
+        os.mkdir(pfile)
+        assert answer() == "pin=yes\n", "a folder in the file's place counts as set"
+        os.rmdir(pfile)
+        other = os.path.join(sd, "0" * 16 + ".json")  # (P267) the one other state file of this folder, its password beside it
+        write_state(other, {"project": proj, "port": 1, "key": secrets.token_urlsafe(32)})
+        assert answer() == "pin=no\n", "another state file with no password"
+        write_state(other[:-len(".json")] + "-password.json", secret)
+        assert answer() == "pin=yes\n", "the password beside the state file a client would use"
+
+
 def pin_file_selftest():
     """(row 679, Security G2) A PIN file changed or deleted outside set_password (seen by pw_watch) starts the 24-hour block and tells the
     owner once; the first password does not; no database still sets the memory block; a later end is never shortened. Fakes only."""
@@ -12015,6 +12063,7 @@ def selftest():
         pin_queue_selftest()
         pin_audit_selftest()
         pin_file_selftest()
+        pin_set_selftest()
         push_route_selftest()
         push_view_selftest()
         push_address_selftest()
@@ -24691,6 +24740,9 @@ def main():
     p = sub.add_parser("delivery-check")  # (row 724) read-only: held and taken owner messages, ids and row names, never text
     p.add_argument("--project")
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
+    p = sub.add_parser("pin-set")  # (card 645) read-only: whether a PIN is set, never the PIN or its hash
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)  # the folder `open` uses, as this answer gates it
     p = sub.add_parser("withdraw")
     p.add_argument("--answered", metavar="ID")  # (PS62) that question alone, with the line on stdin shown in the chat
     p.add_argument("--project")
@@ -24753,6 +24805,12 @@ def main():
         code, line = queue_ids(a.state_dir, project)
         print(line)
         sys.exit(code)
+    if a.cmd == "pin-set":
+        project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+        while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
+            project = os.path.dirname(project)
+        print("pin=yes" if pin_set(a.state_dir, project) else "pin=no")
+        sys.exit(0)
     if a.cmd in ("open-questions", "delivery-check", "ready-check"):
         project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
         while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
