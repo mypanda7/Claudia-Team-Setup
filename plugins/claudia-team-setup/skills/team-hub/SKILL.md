@@ -158,7 +158,8 @@ for 5 seconds (Security C1). Any doubt counts as busy, and so does a Stop hook t
 rarely a helper's report starts a turn in the same instant, and the message then joins that turn. A Push press, the hub's push result, the wake and Community notices and a session Claudia started still wait for idle.
 A session Claudia started also reads the messages you typed before it began, or that a hub restart held over, oldest first, but only after a Start
 from a confirmed window; each says it approves no push, deploy, deletion, payment, password or key, or outside message. DevOps, Push presses,
-unconfirmed messages, room copies and reactions from before the start are never handed over, and the page's held state says `skipped` (row 840).
+unconfirmed messages, room copies and reactions from before the start are never handed over, and the page's held state says `skipped` (row 840),
+with `standin` beside it when that session is a background stand-in (card 792, audit T1).
 While that part shows the message still waiting in the session's queue, no turn's end is posted as its answer and no second message is handed out
 this way (Security C5). The hub keeps, logs and shows nothing of a transcript (Security C3). The format is Claude Code's own: after an update of Claude Code, check that a
 session with a helper running still gets a message within seconds.

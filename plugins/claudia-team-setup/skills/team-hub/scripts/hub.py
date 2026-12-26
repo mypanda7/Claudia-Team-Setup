@@ -6538,7 +6538,7 @@ class ChatStore:
         return out
 
     def _settled(self, mid, now):
-        # lock held. (card 792; open, for Security) A row is looked at once its newest message is QUICK_TELL old: one typed just before the start would have no grant
+        # lock held. (card 792) A row is looked at once its newest message is QUICK_TELL old: one typed just before the start would have no grant
         # and be refused as older than the start
         return now - self.meta[mid][0] >= QUICK_TELL
 
@@ -6879,6 +6879,8 @@ class ChatStore:
             sid = self.started.get(r)
             if sid and not granted and not self._desk(r) and self._skips(m, sid):
                 out[r]["skipped"] = True  # (row 840, Security S2) its started session will not read it
+                if sid in self.standins:
+                    out[r]["standin"] = True  # (card 792, audit T1) that session is a stand-in: it waits for the desktop session
             if full and out[r]["state"] == "waiting":
                 out[r]["limit"] = True  # (card 792; owner, 2026-12-26) a word alone: no id, no name, no count
         return out
@@ -20467,7 +20469,7 @@ def row840_selftest(tmp):
     for mark in (None, since - 9):
         chat.start_mark("developer", mark)
         chat.bind_started("developer", sid, since)
-        assert take() is None and held().get("skipped") is True, mark
+        assert take() is None and held().get("skipped") is True and "standin" not in held(), mark
     chat.start_mark("developer", since)
     chat.bind_started("developer", sid, since)
     assert not held().get("skipped")
@@ -25028,6 +25030,7 @@ def standin_selftest(tmp, only=None):
         assert got and got["id"] == new["id"] and got.get("early"), got
         assert take() is None and old["state"] == "queued", "it was given more than the granted message"
         assert held("developer")["id"] == old["id"] and held("developer").get("skipped")
+        assert held("developer").get("standin") is True, ("a message held during a stand-in is not marked apart", held("developer"))
         assert look(3600) == 0, "a message held beside the granted one started another"
 
     def two_messages_close_together():
@@ -25058,8 +25061,10 @@ def standin_selftest(tmp, only=None):
         boot()  # the hub starts again: the stand-in is still up, its grant is gone
         hub.chat.convs["developer"], hub.chat.meta = keep
         assert take() is None and all(m["state"] == "queued" for m in rest), "a hub restart gave the stand-in a follow-up"
+        assert held("developer").get("standin") is True, "a hub restart lost the mark"
         agents.append(desk("developer"))
         got = hub.chat.claim("developer", listen("developer"), True, marks=True)[1]
+        assert "standin" not in (held("developer") or {}), "marked while the desktop session listens"
         assert got and got["id"] == later["id"], "the desktop session did not get the follow-up"
 
     def a_broken_start_keeps_no_grant():
