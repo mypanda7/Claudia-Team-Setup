@@ -96,6 +96,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
 1. List every requirement in the owner's words and every answer they gave, each as an outcome the
    owner could observe. This is the checklist. "The plan was followed" is not evidence; "the owner
    would see X" is.
+   The builder's `OWNER POINTS:` lines are not evidence: make this checklist first, from the owner's words (owner, 2026-12-26).
 2. For each item, find the evidence yourself: read the diff, re-run the brief's VERIFY commands (or read their saved run on that commit, PS54),
    open the file, check that each named commit and file exists. A claim in a result file is not
    evidence until you have re-run or re-read it. A QA claim is checked against QA's record (the

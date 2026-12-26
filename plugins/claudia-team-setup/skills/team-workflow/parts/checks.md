@@ -13,6 +13,9 @@ disagrees with this list, the list wins (PS54).
    The project names it in its CLAUDE.md; with none, the builder runs compile and the full suite, and a rule-text
    repo with no suite runs its selftests (PS54), a heavy one only where a file it loads or reads changed ("Safe parallel work", PS83). The builder runs it and saves the output where QA, the audit and
    DevOps read it (PS54).
+   Before QA the builder also writes, under `## Result`, one `OWNER POINTS:` line per point of the owner's words and per
+   DONE WHEN: where it is done (file:line) and what the owner sees. The auditor still makes its own checklist first; those
+   lines are not evidence (owner, 2026-12-26, card 866).
 2. The same full check before any push, zero failures; a known failing test is fixed (owner, 2026-12-24, PS54). The hotfix and
    release skills are narrowed by this (PS54). In a rule-text repo it is every selftest, heavy ones included, on the release
    commit (card 850).
