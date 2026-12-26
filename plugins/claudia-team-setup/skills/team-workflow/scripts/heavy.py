@@ -41,6 +41,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -899,12 +900,14 @@ def ticket_selftest(home: Path, me: str) -> None:
             child = subprocess.Popen([sys.executable, me, "run", sys.executable, "-c", "pass"], cwd=env["HOME"],
                                      env={**env, "CLAUDIA_HEAVY_TICKET": str(ticket), **variables},
                                      stderr=subprocess.PIPE, text=True)
+            limit = threading.Timer(30, child.kill)  # a silent hang ends the read below instead of hanging the selftest
+            limit.start()
             try:
-                ran = "waiting" not in child.stderr.readline()  # a job inside a job says nothing
-                if ran:
-                    child.wait(30)
-                return ran
+                line = child.stderr.readline()  # a job inside a job says nothing
+                assert line or child.wait(30) == 0, "a job said nothing and did not end well in time"
+                return "waiting" not in line
             finally:
+                limit.cancel()
                 child.kill()
                 child.wait(30)
                 child.stderr.close()
