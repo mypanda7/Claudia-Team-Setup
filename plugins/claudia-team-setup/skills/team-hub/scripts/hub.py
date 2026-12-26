@@ -7948,15 +7948,15 @@ def wait_hook(data, host, project, state_dir, pause=10, took=None, **kw):
     try:
         return listen_hook(data, host, project, state_dir, pause=pause, took=took, **kw)
     finally:
-        if late and took:  # the owner's next message is not held up, and with it an older answer is owed no more
+        if late and took and not took[-1][2]:  # a typed message or a card answer is not held up: from its hand-out an older answer is owed no more
             drop_file(reply_file(state_dir, project, data["session_id"]))
-        elif late:
-            late.join()
+        elif late:  # a reaction changes nothing owed: the late post is waited for, but not so long that its print is too late (HAND_BY)
+            late.join(LATE_REPLY + pause if took else None)
 
 
 def listen_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=True, first=WAIT_FIRST,
                 ttl=WAITER_TTL + 5, took=None):
-    """(exit code, stderr text). took: a list given the (message id, waiter) of a message that goes out, for the log (row 840 P4). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
+    """(exit code, stderr text). took: a list given the (message id, waiter, is a reaction) of a message that goes out, for the log (row 840 P4). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
     seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
     Without `retry` no failure is retried; after a good answer with no message, wake notice, Community notice or idle notice it still polls again, unless `limit` has passed or the run changed; every end without one is silent, exit 0: the Stop hook runs it each (P202, P272)
     turn while the session's own listener may still hold the hub (P202)."""
@@ -8001,7 +8001,7 @@ def listen_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=
                         hook_log(state_dir, "late %s" % m["id"])
                     continue
                 if took is not None:
-                    took.append((m["id"], waiter))
+                    took.append((m["id"], waiter, m.get("react") is True))
                 return 2, frame(m["id"], m["text"], push=m.get("push") is True, paths=m.get("files") or (), ask=m.get("ask"),
                               window=m.get("window"), restored=m.get("restored"), lost=m.get("lostFile"),
                               quote=m.get("quote"), room=m.get("room"), card=m.get("card"), react=m.get("react"),
@@ -21222,6 +21222,25 @@ def late_reply_selftest(hub, port, req, proj, tmp):
         chat.awaiting.clear()
         chat.flight.clear()  # its line never comes in these made-up transcripts
 
+        # a reaction taken by this same wait changes nothing owed: the late post still goes, and the reaction still wakes (card 840)
+        grace, globals()["LATE_REPLY"] = REPLY_GRACE, 0.3
+        for at in (1, 2):
+            owe()
+            count, text = len(said()), "beside a reaction %d" % at
+            killed(text, at)
+            chat.waiters.clear()
+            mid = [m["id"] for m in chat.convs["tech-lead"] if m["from"] == "them"][-1]
+            assert chat.react("tech-lead", mid, REACTIONS[at - 1], {"tech-lead"})[0] == 200
+            globals()["REPLY_GRACE"] = 0  # the test clock stands still: the reaction is not held behind the owed answer
+            try:
+                code, woke = wait()
+            finally:
+                globals()["REPLY_GRACE"] = grace
+            assert code == 2 and REACTIONS[at - 1] in woke, ("the reaction did not wake the session", code, woke)
+            assert said()[count:] == [text], ("a reaction took the owed answer with it", at, said()[count:])
+            assert not left() and "tech-lead" not in chat.awaiting and wait() == (0, "") and len(said()) == count + 1, "posted twice"
+            chat.flight.clear()
+
         # the turn owed nothing: the hook's own run leaves no file. An old file of a session that is gone goes with the next Stop
         reply_hook(stop("a note"), lead, proj, sd)
         assert not left(), "a turn that owed nothing left its text behind"
@@ -23724,7 +23743,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
     hub.chat.revoke(mine, None)
     assert not hub.chat.reply("tech-lead", "s-lead", "for a revoked window")
 
-    # the turn after a question answer posts nothing; the owner's next own message is answered again
+    # the turn after a bare option number posts nothing; the owner's next own message is answered again
     hub.chat = ChatStore(lambda: now[0])
     hand("first")
     q = hub.chat.ask("tech-lead", "Go?")[1]["q"]
@@ -27185,7 +27204,7 @@ def main():
             except Exception:
                 pass
         sys.stderr.buffer.write(said.encode("utf-8", "replace"))
-        for mid, waiter in took:  # (row 840 P4) logged once the text is out
+        for mid, waiter, _ in took:  # (row 840 P4) logged once the text is out
             sys.stderr.buffer.flush()
             if HEX16.fullmatch(str(mid)):
                 hook_log(a.state_dir, "printed %s w=%s" % (mid, waiter[:8]))
