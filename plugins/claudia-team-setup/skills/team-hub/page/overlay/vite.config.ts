@@ -29,6 +29,7 @@ export default defineConfig(() => {
     root: at('./app'),
     base: '/',
     publicDir: false as const,
+    envDir: false,
     define: { __ACT_AS__: 'false', __ADS__: 'false', __HUB__: 'true', __HUB_PROJECT__: JSON.stringify(HUB_PROJECT) },
     plugins: [hubApi, react()],
     resolve: { alias: [{ find: /^@app\/shared$/, replacement: at('./shared/src/index.ts') }] },

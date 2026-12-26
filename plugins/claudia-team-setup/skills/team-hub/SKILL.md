@@ -194,7 +194,8 @@ carried into Claudia (owner, 2026-12-14).
 
 The full page ships already built in `page-dist/`, so no build is needed; `node page/overlay/build.mjs --project <folder>`
 still builds a local page for a project, which is served instead while it is there. `node page/overlay/build.mjs --ship`
-rebuilds `page-dist/` after `page/` changes (it needs Node and npm, and refuses uncommitted `page/` files), and `push-team`
+rebuilds `page-dist/` after `page/` changes (it needs Node and npm, and refuses uncommitted `page/` files; it builds from the
+committed files alone, reads no env file and gives the build only the few system variables it needs, card 871), and `push-team`
 refuses a `page-dist/` not built from the `page/` it pushes.
 
 In a confirmed window, "Update Claudia" runs `claude plugin marketplace update` and `claude plugin update` for this plugin
