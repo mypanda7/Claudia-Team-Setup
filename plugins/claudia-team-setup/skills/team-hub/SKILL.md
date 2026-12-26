@@ -232,7 +232,7 @@ board or nothing is deleted. A list with an unknown id deletes nothing. Before a
 hub writes each group with its link key and notes to `<database file>.deleted-<time>-<random>.json` in its state folder;
 if that file cannot be written, nothing is deleted. The copies hold the deleted text until someone removes them; the
 window's own delete keeps none. A session cannot submit answers, and its move into waiting from another stage closes
-any earlier answers, so `group answers` never brings back what the owner took out of waiting.
+any earlier answers, so `group answers` never brings back what the owner took out of waiting (card 895).
 
 Two links are one group when they differ only by http or https, `www.` or `m.`, a Facebook or LinkedIn subdomain,
 `fb.com` (written without `www.` or `m.`: `www.fb.com` and `m.fb.com` count as another site), a trailing `/`, the port 80 or 443, or anything after `#`. For a `/groups/<name>` link only the name counts: its
