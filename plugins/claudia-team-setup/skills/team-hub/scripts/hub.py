@@ -24322,7 +24322,8 @@ def history_selftest(hub, port, req, proj, tmp):
     c = seen["convs"]
     assert [m["text"] for m in c["entire"]] == ["to all", "room answer"] and c["entire"][1]["who"] == "Lead (tech-lead)" and c["entire"][1]["key"] == "tech-lead", c["entire"]
     assert c["entire"][0]["quote"] == "old line" and c["tech-lead"][0]["quote"] == "earlier words"
-    assert all(m["state"] == "sent" and m["kept"] and "answers" not in m for conv in c.values() for m in conv), c
+    assert all(m["state"] == "sent" and m["kept"] for conv in c.values() for m in conv), c
+    assert [m["answers"] for conv in c.values() for m in conv if "answers" in m] == [qid] == [c["developer"][1].get("answers")], c  # only the real one, for its tick
     assert c["developer"][0]["ask"] == qid and c["developer"][0]["closed"] is True and not seen["unread"]
     assert two.media("tech-lead", pic["id"], 0)[0] == png
     assert take(two, "tech-lead") is None and take(two, "developer") is None and not two.meta
