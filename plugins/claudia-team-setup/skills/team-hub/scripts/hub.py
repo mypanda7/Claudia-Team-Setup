@@ -2748,8 +2748,10 @@ def run_git(git, project, args, out=False, timeout=None):
 PUSH_CALL, PUSH_TOTAL, PUSH_OUT = 180, 600, 8192  # seconds a call, seconds in all, characters of output kept (the tail)
 PUSH_SHA = re.compile(r"[0-9a-f]{40}")
 PUSH_HERE = os.path.dirname(os.path.realpath(__file__))  # a variable only so the selftest can point it elsewhere
-PUSH_URL = re.compile(r"(?:[a-z][a-z0-9+.-]*://)?(?:[^/@:\s]+(?::[^/@\s]*)?@)?([a-z0-9.-]+)(?::\d+)?[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?/?",
-                      re.I)
+# (card 787) only https and the usual ssh forms, default ports: git reads a bare `host/owner/repo` as a local folder
+PUSH_URL = re.compile(r"(?:https://(?:[^/@:\s]+(?::[^/@\s]*)?@)?([a-z0-9.-]+)(?::443)?/|ssh://(?:[\w.-]+@)?([a-z0-9.-]+)(?::22)?/"
+                      r"|git@([a-z0-9.-]+):)([\w.-]+)/([\w.-]+?)(?:\.git)?/?", re.I)
+PUSH_LINE = re.compile(r"Push [0-9a-f?]{1,32}, cards [^:]*: .*\.")  # the shape of push_words, the only line marked `hub`
 # team.py's own words, first match wins; fixed word out. PUSH_MARKS must still occur in team.py (the selftest reads it).
 PUSH_STOPS = ((r"STOP: not a fast-forward", "not_ff"), (r"STOP: blocked file\(s\)", "blocked"),
               (r"STOP: \d+ private-word hit\(s\)", "private"), (r"STOP: the Claudia page sync stopped", "page_sync"),
@@ -2829,7 +2831,7 @@ def push_argv(project, repo, sha, dry):
 def push_remote_norm(url):
     """`host/owner/repo` (lower case, no login, no .git) of an origin address, or None."""
     m = PUSH_URL.fullmatch((url or "").strip())
-    return "/".join(m.groups()).lower() if m else None
+    return "/".join(filter(None, m.groups())).lower() if m else None
 
 
 def push_remote_read(project, repo):
@@ -3092,6 +3094,12 @@ def push_run_selftest():
                          ("ssh://git@github.com:22/acme/proj", "github.com/acme/proj"), ("https://u:p@h.io/o/r/", "h.io/o/r"),
                          ("/some/local/dir", None), ("https://h.io/o/r\nhttps://h.io/o/r", None), ("", None)):
                 assert push_remote_norm(u) == n, (u, push_remote_norm(u))
+            # (card 787, A2) only https and the usual ssh forms: what git reads as a local folder, another scheme or port never equals them
+            assert push_remote_norm("ssh://git@h.io/o/r.git") == "h.io/o/r"
+            for u in ("h.io/o/r", "git@h.io/o/r", "c:o/r", "file://h.io/o/r"):
+                assert push_remote_norm(u) is None, "a local folder form read as the address: %s" % u
+            for u in ("http://h.io/o/r", "git://h.io/o/r", "ssh://git@h.io:2222/o/r", "https://h.io:8443/o/r"):
+                assert push_remote_norm(u) is None, "another scheme or port read as the address: %s" % u
             # a bad sha in the release: nothing runs
             del calls[:]
             assert push_release(proj, {"repos": [{"name": "project", "tip": "abc", "commits": ["abc"], "cards": []}]}, said.append, None, STORED) \
@@ -4102,7 +4110,7 @@ def parse_history(raw):
             if not (text(row, 64) and row and isinstance(conv, list)):
                 return None
             for e in conv:
-                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answers")) and tid(e["id"])
+                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answers", "hub")) and tid(e["id"])
                         and e["id"] not in ids and e["from"] in ("me", "them") and text(e["text"], MAXREPLY)
                         and isinstance(e["at"], str) and TIME_RE.fullmatch(e["at"]) and saved_epoch(e["at"]) is not None
                         and isinstance(e["files"], list) and len(e["files"]) <= ATTACH_PER_MSG
@@ -4115,6 +4123,7 @@ def parse_history(raw):
                         and ("unconfirmed" not in e or e["from"] == "me" and e["unconfirmed"] is True)
                         and ("answers" not in e or e["from"] == "me" and tid(e["answers"]))
                         and ("closing" not in e or e["from"] == "them" and e["closing"] is True)  # (PS62)
+                        and ("hub" not in e or e["from"] == "them" and e["hub"] is True and row == PUSH_ROW and PUSH_LINE.fullmatch(e["text"]))
                         and ("who" not in e or e["from"] == "them" and text(e["who"], 60))
                         and ("key" not in e or e["from"] == "them" and text(e["key"], 64))
                         and ("preview" not in e or e["from"] == "them" and shape(e["preview"], ("name", "url", "v"))
@@ -5115,7 +5124,7 @@ class ChatStore:
 
     def _kept_message(self, e):  # lock held. A finished message: its state is forced, whatever the file says
         m = {"id": e["id"], "from": e["from"], "text": e["text"], "at": e["at"], "state": "sent", "files": [], "kept": True}
-        for k in ("quote", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answers"):
+        for k in ("quote", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answers", "hub"):
             if k in e:
                 m[k] = e[k]
         if "ask" in e:
@@ -5144,7 +5153,7 @@ class ChatStore:
         return dict({"id": m["id"], "from": m["from"], "text": m["text"], "at": m["at"],
                      "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], self._paths(m["id"]))
                                if os.path.isfile(p)]},
-                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answers") if m.get(k)})
+                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answers", "hub") if m.get(k)})
 
     def _hinsert(self, row, m):  # lock held. (P266) A new message's own row, at once. Never raises
         if "via" in m:
@@ -6292,12 +6301,12 @@ class ChatStore:
         self._trim(conv)
         self._keep(row, conv[-1])
 
-    def push_line(self, row, text):
+    def push_line(self, row, text, **marks):
         """(row 679) The hub's own line in a row's chat (a push started or ended): True, or False when the hub is closing."""
         with self.lock:
             if self.closed:
                 return False
-            self._say(row, text)
+            self._say(row, text, **marks)
             return True
 
     def pin_line(self, row, counter, wrong):
@@ -9458,7 +9467,7 @@ def push_notice_started(hub, project, release_view_text):
 
 
 def push_notice_ended(hub, project, run):
-    return hub.chat.push_line(PUSH_ROW, push_words(run))
+    return hub.chat.push_line(PUSH_ROW, push_words(run), hub=True)  # (card 787) the page takes a result only from a marked line
 
 
 def push_tell_devops(hub, project, run):
@@ -10761,7 +10770,7 @@ def push_confirm(hub, op, me, now=None):
         return end(503, {"error": "store"}, "store")
     for n, r in rows.items():
         if r["now"] != r["was"]:
-            cs.push_line(PUSH_ROW, "Push address confirmed for %s." % n)
+            cs.push_line(PUSH_ROW, "Push address confirmed for %s: %s (was %s)." % (n, r["now"], r["was"] or "none"))  # no login: push_remote_norm
     return end(200, {}, "confirmed")
 
 
@@ -11892,7 +11901,7 @@ def push_address_selftest():
             tok = press()[1]["view"]
             typed()
             assert confirm(tok) == (200, {}) and stored() == {"project": at("one"), "team": at("two")} and not runs
-            assert said() == ["Push address confirmed for project.", "Push address confirmed for team."], said()
+            assert said() == ["Push address confirmed for %s: %s (was none)." % (n, at(o)) for n, o in (("project", "one"), ("team", "two"))], said()
             assert unlock_valid("d:" + dev, now[0]) and confirm(tok)[1]["error"] == "changed", "the token worked twice"
             # (card 856) the window ends while the press waits its turn: nothing starts, nothing is spent
             cs.push_lock = Late()
@@ -11908,7 +11917,20 @@ def push_address_selftest():
             assert got[1]["error"] == "remote" and got[1]["repos"]["project"] == {"now": at("moved"), "was": at("one")} and len(runs) == 1, got
             assert confirm(got[1]["view"]) == (403, {"error": "pin"}), "a changed push address was confirmed on the unlock of the day"
             typed()
-            assert confirm(got[1]["view"]) == (200, {}) and said()[2:] == ["Push address confirmed for project."], said()
+            assert confirm(got[1]["view"]) == (200, {}) and said()[2:] == ["Push address confirmed for project: %s (was %s)." % (at("moved"), at("one"))], said()
+            # (card 787, A4) an address with a login in it is named without it, and only the changed repo gets a line
+            secret = secrets.token_hex(8)
+            g(pj, "remote", "set-url", "origin", url("login").replace("https://", "https://user:%s@" % secret))
+            newrel()
+            got = press()
+            typed()
+            assert confirm(got[1]["view"]) == (200, {}) and len(said()) == 4 and at("login") in said()[3], said()
+            assert secret not in " ".join(said()) + json.dumps(stored()), "a password reached the confirm line or the store"
+            g(pj, "remote", "set-url", "origin", url("moved"))
+            newrel()
+            got = press()
+            typed()
+            assert confirm(got[1]["view"]) == (200, {})
             # 7 no clean address (a second push address, fetch and push apart, a rewrite rule): no token, nothing to confirm
             g(pj, "remote", "set-url", "origin", url("one"))
             tok = press()[1]["view"]
@@ -11945,6 +11967,31 @@ def push_address_selftest():
             DETAIL_CACHE.clear()
 
 
+def push_mark_selftest():
+    """(card 787, A3) The hub marks its own push result lines `hub`: kept over a restart, never on what a session posted."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        _, _, start, _, _ = hdb_env(os.path.realpath(tmp), "mark")
+        cs = start()
+        hub = type("H", (), {"chat": cs})()
+        run = {"id": "ab12", "cards": ["668"], "repos": {"project": {"sha": "abc1234", "state": "pushed"}}}
+        forged = push_words(run)
+        assert push_notice_ended(hub, "proj", run) and push_notice_ended(hub, "proj", {}) and cs.report(forged) == (200, {})
+        marks = lambda msgs: [(m["text"] == forged, m.get("hub")) for m in msgs]
+        want = [(True, True), (False, True), (True, None)]
+        assert marks(cs.view(None)[1]["convs"]["devops"]) == want, "the result line is not marked: %s" % (marks(cs.convs["devops"]),)
+        for _ in range(2):  # a restart, then one more after the history was written whole again
+            cs.close()
+            cs = start()
+            assert marks(cs.history("devops", None, None)[1]["msgs"]) == want, ("the mark did not survive", marks(cs.convs.get("devops", [])))
+            with cs.lock:
+                cs._hsave(True)
+        cs.close()
+    ok = hdb_entry(1, text=forged, hub=True)
+    assert parse_history(hist_doc({PUSH_ROW: [ok]})) is not None, "the hub's own line was refused"
+    for row, more in ((PUSH_ROW, {"from": "me"}), (PUSH_ROW, {"hub": "yes"}), (PUSH_ROW, {"text": "done"}), ("developer", {})):
+        assert parse_history(hist_doc({row: [dict(ok, **more)]})) is None, "the mark was taken on another line: %s %s" % (row, more)
+
+
 def glob_logs(base):  # the attempt log is inside the state folder, the push log beside it
     return [os.path.join(d, f) for d in (base, os.path.join(base, "state")) for f in os.listdir(d) if f.endswith(".log")]
 
@@ -11979,6 +12026,7 @@ def selftest():
         push_route_selftest()
         push_view_selftest()
         push_address_selftest()
+        push_mark_selftest()
         assert not unasked, "a window would have opened"
     finally:
         ChatStore._confirmed = REAL_CONFIRMED
