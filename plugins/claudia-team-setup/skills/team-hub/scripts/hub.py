@@ -8658,13 +8658,17 @@ class Hub:
             self.updating = state
 
     def use_shipped(self, root):
-        """Switches to the built page of `root` (a page-dist folder): it must end in </html>, run a script and read whole, then the local build's hub.html goes, so
-        ui_file takes the shipped one. True when one went; raises when the page is not whole or the file stays."""
+        """Switches to the built page of `root` (a page-dist folder): it must end in </html>, run a script and match its sha256.txt, then the local build's
+        hub.html goes, so ui_file takes the shipped one. True when one went; raises when the page is not whole or the file stays."""
         page = self._built(root, "hub.html")
         names = re.findall(rb"/assets/([A-Za-z0-9_.-]+)", page or b"")
         # an empty or cut-off page, or one that only preloads, is a blank screen: a whole script tag and the closing </html>
         runs = re.search(rb'<script\b[^<>]*\bsrc="/assets/[A-Za-z0-9_.-]+\.js"[^<>]*></script>', page or b"")
-        if not (runs and page.rstrip().endswith(b"</html>")) or any(self._built(root, "assets", n.decode()) is None for n in names):
+        if not (runs and page.rstrip().endswith(b"</html>")) or any(not self._built(root, "assets", n.decode()) for n in names):
+            raise ValueError("page")
+        sums = [line.split("  ", 1) for line in (self._built(root, "sha256.txt") or b"").decode("ascii").splitlines()]
+        # build.mjs lists hub.html last, so a list that names it is whole
+        if "hub.html" not in [s[-1] for s in sums] or any(hashlib.sha256(self._built(root, *n.split("/")) or b"").hexdigest() != d for d, n in sums):
             raise ValueError("page")
         if self._built(self.ui, "hub.html") is None:
             return False
@@ -16566,10 +16570,18 @@ def update_selftest(hub, port, req, proj, tmp):
     base = os.path.join(os.path.realpath(tmp), "update")
     old, new, ui, logs = (os.path.join(base, n) for n in ("old", "new", "ui", "state"))
     shipped = lambda root: os.path.join(root, "skills", "team-hub", "page-dist")
+
+    def listed(root):
+        """The list build.mjs --ship writes: the assets, then hub.html."""
+        rows = ["assets/" + n for n in sorted(os.listdir(os.path.join(shipped(root), "assets")))] + ["hub.html"]
+        put(os.path.join(shipped(root), "sha256.txt"), "".join("%s  %s\n" % (
+            hashlib.sha256(pathlib.Path(shipped(root), n).read_bytes()).hexdigest(), n) for n in rows).encode("ascii"))
+
     for root, mark in ((old, b"old"), (new, b"new")):
         put(os.path.join(shipped(root), "hub.html"), b'<html lang="en"><script src="/assets/%s.js"></script></html>\n' % mark)
         put(os.path.join(shipped(root), "assets", mark.decode() + ".js"), mark)
         put(os.path.join(root, "skills", "team-hub", "scripts", "hub.py"))
+        listed(root)
     os.makedirs(logs)
     exe = os.path.join(base, "claude.exe")
     put(exe)
@@ -16678,8 +16690,26 @@ def update_selftest(hub, port, req, proj, tmp):
                      b'<html><script type="module" src="/assets/new.js', b'<html><head><script src="/assets/new.js"></script></head>',
                      b'<html><link rel="modulepreload" href="/assets/new.js"></html>'):
             put(os.path.join(shipped(new), "hub.html"), body)
+            listed(new)
             run("failed", installed=("1.0.1", new))
             assert os.path.exists(local), "a page that names no script replaced the working one: %r" % body
+        # (card 723) a whole page whose files are not the built ones, or that has no whole list of them, stays off the screen too
+        page, js, sums, lazy = (os.path.join(shipped(new), *n) for n in (("hub.html",), ("assets", "new.js"), ("sha256.txt",), ("assets", "lazy.js")))
+        put(page, b'<html lang="en"><script src="/assets/new.js"></script></html>\n')
+        put(lazy, b"lazy")
+        listed(new)
+        with open(sums, "rb") as f:
+            rows = f.read()
+        for what, path, data in (("half a script", js, b"ne"), ("an empty script", js, b""), ("half a file only a script names", lazy, b"la"),
+                                 ("no list", sums, None), ("an empty list", sums, b""), ("half a list", sums, rows[:len(rows) // 2])):
+            with open(path, "rb") as f:
+                whole = f.read()
+            os.remove(path) if data is None else put(path, data)
+            run("failed", installed=("1.0.1", new))
+            assert os.path.exists(local), "a page with %s replaced the working one" % what
+            put(path, whole)
+        run("updated", installed=("1.0.1", new))  # the same page, whole
+        assert not os.path.exists(local)
         with open(os.path.join(logs) + "-ensure.log", encoding="utf-8") as f:
             log = f.read()
         assert "failed: page" in log and "failed: refresh exit 1" in log and "updated 1.0.0 to 1.0.1" in log, log

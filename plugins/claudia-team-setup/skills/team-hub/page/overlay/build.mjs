@@ -5,7 +5,7 @@ import { execFileSync, execSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
@@ -103,7 +103,7 @@ try {
   throw error;
 }
 
-// Replaces ../page-dist with the checked build, its stamp and the licence files of what is bundled into it.
+// Replaces ../page-dist with the checked build, its stamp, its file list and the licence files of what is bundled into it.
 function publish() {
   const home = homedir();
   const marks = [home, home.replaceAll('\\', '/'), home.replaceAll('\\', '\\\\'), userInfo().username].filter((m) => m.length > 2);
@@ -121,6 +121,9 @@ function publish() {
     for (const f of found) cpSync(join(work, path, f), join(to, f));
   }
   writeFileSync(join(out, 'source.txt'), `${git('rev-parse', 'HEAD:./')}\n`);
+  // hub.py checks this list before it switches to the page; hub.html comes last, so a cut list shows
+  const sums = [...readdirSync(join(out, 'assets')).sort().map((f) => `assets/${f}`), 'hub.html'];
+  writeFileSync(join(out, 'sha256.txt'), sums.map((f) => `${createHash('sha256').update(readFileSync(join(out, f))).digest('hex')}  ${f}\n`).join(''));
   writeFileSync(join(out, '.gitattributes'), '* -text\n');
   const dist = join(page, '..', 'page-dist');
   rmSync(dist, { recursive: true, force: true });

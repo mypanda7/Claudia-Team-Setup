@@ -3565,7 +3565,7 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
         raise SystemExit(f"STOP: the Claudia page copy is stale for {len(stale)} file(s) (first: {stale[0]}); "
                          "run the page sync (sync.mjs) and commit it; nothing pushed")
     has = lambda path: run_git(top, "ls-tree", "--name-only", sha, "--", path, check=False).strip()
-    if has(f"{PAGE}/overlay/build.mjs") and not (has(f"{PAGE}-dist/hub.html") and
+    if has(f"{PAGE}/overlay/build.mjs") and not (has(f"{PAGE}-dist/hub.html") and has(f"{PAGE}-dist/sha256.txt") and
             run_git(top, "show", f"{sha}:{PAGE}-dist/source.txt", check=False).strip() == run_git(top, "rev-parse", f"{sha}:{PAGE}").strip()):
         raise SystemExit("STOP: the shipped Claudia page is not built from this page; run build.mjs --ship and commit page-dist; "
                          "nothing pushed")
@@ -3650,6 +3650,9 @@ def page_gate_selftest() -> None:
         commit()
         assert "shipped Claudia page is not built" in stop(), "a stamp with no page was let out"
         (built / "hub.html").write_text("<html>", encoding="utf-8")
+        commit()
+        assert "shipped Claudia page is not built" in stop(), "a page with no file list, which every hub refuses, was let out"
+        (built / "sha256.txt").write_text("x", encoding="utf-8")
         commit()
         assert stop() == "", "a page built from this source was held"
         (r / PAGE / "overlay" / "build.mjs").write_text("b2", encoding="utf-8")
