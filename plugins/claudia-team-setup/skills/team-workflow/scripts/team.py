@@ -1800,6 +1800,8 @@ RED_END = re.compile(r"\s*$|#|(?:\s*(?:[-*]|\d+[.)])\s+)?[A-Z]{2,}\b[^:\n]{0,40}
 RED_ITEM = re.compile(r"(?:[-*]|\d+[.)])\s")
 # A line that starts with fix or commit(s), any case, bulleted or bold too; it runs on the way a RED line does (P178).
 ID_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**((?i:fix|commits?)\b)(.*)")
+# The FIX field itself, upper case: prose such as "Fix the check" is not one (card 896).
+FIX_LINE = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**FIX\b([^:\n]*):\**(.*)")
 # "on top of <commit>" or "on top of origin/main <commit>" names the commit the work started from (P178).
 BASE = re.compile(r"\bon top of (?:[\w.-]+/[\w./-]+ )?([0-9a-f]{7,40})\b")
 
@@ -1900,7 +1902,9 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
     proof is a RED_PROOF line naming the commit (P178), or a NONE_PROOF line naming it (P182) where none_ok allows it.
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
-    in the file whose commit is on no remote (P178). An id after "on top of" is a base and is not asked, only when,
+    in the file whose commit is on no remote (P178) and is the piece's own (card 896): an ancestor of a commit on a
+    FIX or COMMIT line. Another piece's commit or a later combined one is not asked; where no commit on those lines
+    resolves in the id's repo, a FIX line names no commit, or git cannot answer, it is. An id after "on top of" is a base and is not asked, only when,
     where its ids are read from (the whole file for a commit on no remote, the FIX and COMMIT lines for a pushed one),
     every mention of it is one and it is an ancestor of another commit named there. That hides no more than leaving the id out does
     (P178)."""
@@ -1918,16 +1922,26 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     lined = mentions(" ".join(v for _, v in red_values(text, ID_HEAD)))
     every = mentions(text)
     found = {s: commit_repo(r, s) for s in every[0]}
+    anchors = [s for s in found if found[s] and lined[0].count(s) > lined[1].count(s)]  # a base is no anchor
+    unnamed = any(not re.match(NO_RED, v, re.I) and not any(
+        commit_repo(r, s) for s in re.findall(r"\b[0-9a-f]{7,40}\b", f"{k} {v}".lower()))
+        for k, v in red_values(text, FIX_LINE))  # its fix may be any id written here
+    def own(sha: str) -> bool:  # card 896; only git's plain "no" (exit 1) makes an id another piece's
+        theirs = [o for o in anchors if found[o] == found[sha]]
+        return unnamed or sha in lined[0] or not theirs or any(subprocess.run(
+            ["git", "-C", str(found[sha]), "merge-base", "--is-ancestor", sha, o], capture_output=True).returncode != 1
+            for o in theirs)
+
     out = []
     for sha, repo in found.items():
-        if not repo or sha in proven:
+        if not repo or sha in proven or not own(sha):
             continue
         pushed = run_git(repo, "branch", "-r", "--contains", sha, check=False).strip()
         if pushed and sha not in lined[0]:
             continue  # prose about an older commit (P178)
         ids, bases = lined if pushed else every
         if ids.count(sha) == bases.count(sha) and any(
-                o not in bases and found[o] == repo and subprocess.run(
+                o not in bases and found[o] == repo and own(o) and subprocess.run(
                     ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, o], capture_output=True).returncode == 0
                 for o in ids):
             continue
@@ -3595,12 +3609,36 @@ def rec_git_selftest() -> None:
             assert bool(got) == refused, (body, got)
         got = red_line_problems(r, n, f"COMMIT: team {tests}.\n{ok}Ran on Windows.\n")
         assert any("Ran on Windows" in x and "blank line" in x for x in got), got
-        # QA B16, B17 (P178): a commit not on a remote yet counts wherever it is written; a pushed one on FIX and COMMIT lines.
+        # QA B16, B17 (P178), card 896: an own commit not on a remote yet counts wherever it is written; a pushed one on FIX and COMMIT lines.
         loose = (f"COMMIT:\n\n- {more} add the check\n{ok}", f"COMMIT: team {tests}.\nFIX: answers QA.\n\n  - B1: fixed in {more}\n{ok}",
                  f'Commit {more} "Row 1: x".\n{ok}', f"COMMIT: team {tests}.\nFix for {more}: the check.\n{ok}",
-                 f"COMMIT: team {tests}.\n{ok}\nDEVIATION: see {more}.\n")
+                 f"COMMIT: team {more}.\n{okm}\nDEVIATION: see {tests}.\n")
         for body in loose:
             assert any("no proof for the" in x for x in red_line_problems(r, n, body)), body
+        # card 896: only the piece's own commits are asked; a side branch and a later combined commit are another's
+        env = {**os.environ, "GIT_INDEX_FILE": str(r / ".git" / "side-index")}
+        def plumb(*args, text=None):
+            return subprocess.run(git + list(args), input=text, env=env, capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        def dangling(body, *parents):
+            plumb("read-tree", "HEAD")
+            blob = plumb("hash-object", "-w", "--stdin", text=body)
+            plumb("update-index", "--add", "--cacheinfo", f"100644,{blob},x/side_test.py")
+            tree = plumb("write-tree")
+            return plumb("commit-tree", tree, *[a for x in parents for a in ("-p", x)], "-m", "side")[:7]
+        side = dangling("s.assertEqual(1, 2)\n", "HEAD")
+        joined = dangling("s.assertEqual(3, 4)\n", "HEAD", side)  # differs from both parents, so it shows a diff
+        rows896 = ((f"COMMIT: team {tests}.\n{ok}\nDEVIATION: {side} is another piece's.\n", False),
+                   (f"COMMIT: team {tests}.\n{ok}\nVERIFY: full check on {joined} -> exit 0\n", False),
+                   (f"COMMIT: team {tests}.\n{ok}\nDEVIATION: see {more}.\n", False),  # a later one, in prose only
+                   (f"COMMIT: team {tests}.\nFIX: {side} answers B1.\n{ok}", True),  # on a FIX line: its own
+                   (f"COMMIT: not applicable: none yet\n{na}DEVIATION: {side}.\n", True))  # nothing resolves: as before
+        # a combined commit that is not asked excuses no base either
+        body = f"COMMIT: team {more} (on top of {side}).\n{okm}\nVERIFY: full check on {joined} -> exit 0\n"
+        assert any(f"commit {side} adds tests" in x for x in red_line_problems(r, n, body)), "card 896 base"
+        bad = [i for i, (body, refused) in enumerate(rows896)
+               if bool([x for x in red_line_problems(r, n, body) if "no proof for the" in x]) != refused]
+        assert not bad, ("card 896 rows", bad)
         subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
         # QA B17 (P178): a pushed commit between "Commit" or "Fix" and the colon, and a base under a commit only in prose.
         na_line = "RED WITHOUT FIX: not applicable: rule text only\n"
