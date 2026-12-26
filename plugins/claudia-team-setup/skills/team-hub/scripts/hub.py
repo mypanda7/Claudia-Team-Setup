@@ -8658,11 +8658,13 @@ class Hub:
             self.updating = state
 
     def use_shipped(self, root):
-        """Switches to the built page of `root` (a page-dist folder): it must name a script and read whole, then the local build's hub.html goes, so
+        """Switches to the built page of `root` (a page-dist folder): it must end in </html>, run a script and read whole, then the local build's hub.html goes, so
         ui_file takes the shipped one. True when one went; raises when the page is not whole or the file stays."""
         page = self._built(root, "hub.html")
-        names = re.findall(rb"/assets/([A-Za-z0-9_.-]+)", page or b"")  # an empty or cut-off page names no script: a blank screen
-        if not any(n.endswith(b".js") for n in names) or any(self._built(root, "assets", n.decode()) is None for n in names):
+        names = re.findall(rb"/assets/([A-Za-z0-9_.-]+)", page or b"")
+        # an empty or cut-off page, or one that only preloads, is a blank screen: a whole script tag and the closing </html>
+        runs = re.search(rb'<script\b[^<>]*\bsrc="/assets/[A-Za-z0-9_.-]+\.js"[^<>]*></script>', page or b"")
+        if not (runs and page.rstrip().endswith(b"</html>")) or any(self._built(root, "assets", n.decode()) is None for n in names):
             raise ValueError("page")
         if self._built(self.ui, "hub.html") is None:
             return False
@@ -16543,7 +16545,7 @@ def update_selftest(hub, port, req, proj, tmp):
     old, new, ui, logs = (os.path.join(base, n) for n in ("old", "new", "ui", "state"))
     shipped = lambda root: os.path.join(root, "skills", "team-hub", "page-dist")
     for root, mark in ((old, b"old"), (new, b"new")):
-        put(os.path.join(shipped(root), "hub.html"), b'<html lang="en"><script src="/assets/%s.js"></script>' % mark)
+        put(os.path.join(shipped(root), "hub.html"), b'<html lang="en"><script src="/assets/%s.js"></script></html>\n' % mark)
         put(os.path.join(shipped(root), "assets", mark.decode() + ".js"), mark)
         put(os.path.join(root, "skills", "team-hub", "scripts", "hub.py"))
     os.makedirs(logs)
@@ -16647,10 +16649,12 @@ def update_selftest(hub, port, req, proj, tmp):
         run("failed", installed=("1.0.1", new))
         hub.hand_over()
         assert os.path.exists(local) and len(started) == 1, "a half page replaced the old one, or no successor"
-        # (card 723) an empty page, one cut off before its script tag, or one with a style sheet alone names no script: the old page stays
+        # (card 723) an empty page, one cut off anywhere, or one with a style sheet or a preload alone runs no whole page: the old one stays
         put(os.path.join(shipped(new), "assets", "new.js"), b"new")
         put(os.path.join(shipped(new), "assets", "new.css"), b"new")
-        for body in (b"", b'<html lang="en"><head>', b'<html><link rel="stylesheet" href="/assets/new.css">'):
+        for body in (b"", b'<html lang="en"><head>', b'<html><link rel="stylesheet" href="/assets/new.css">',
+                     b'<html><script type="module" src="/assets/new.js', b'<html><head><script src="/assets/new.js"></script></head>',
+                     b'<html><link rel="modulepreload" href="/assets/new.js"></html>'):
             put(os.path.join(shipped(new), "hub.html"), body)
             run("failed", installed=("1.0.1", new))
             assert os.path.exists(local), "a page that names no script replaced the working one: %r" % body
