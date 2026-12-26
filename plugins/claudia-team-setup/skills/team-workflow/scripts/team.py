@@ -1950,6 +1950,7 @@ ATTEMPT_LINE = re.compile(r"(?m)^\W*MODEL\**\s*:(.*?)\b((?i:attempt)\b.*?)\s*$")
 ATTEMPT_FORM = "MODEL: <model> (<Name> session), attempt <n> after <model the failed attempt ran on>"
 # P200: QA's verdict lines, "QA: FAIL" or "RE-TEST <commit>: PASS"; attempts_due counts runs from them (P204)
 QA_ROUND = re.compile(r"(?m)^[ \t*#>-]*(?:QA|RE-TEST\b[^\n:]*):[ \t*]*(PASS|FAIL)\b")
+AUDIT_PASS = re.compile(r"(?m)^[ \t*#>-]*(?:AUDIT[ \t:*]*)?VERDICT\b[ \t:*]*PASS\b")
 
 
 def rank(s: str):
@@ -2463,6 +2464,28 @@ def full_run_on(text: str, repo: Path, sha: str) -> bool:
     return False
 
 
+# card 842: the SCREENS line and the lines under it, read as CLEAN_UP's is
+SCREENS = re.compile(CLEAN_UP.pattern.replace("CLEAN-UP", "SCREENS"))
+
+
+def qa_start_problems(r: Path, n: str, text: str) -> list:
+    """card 842 step 3: testing starts only with a clean full check on the newest commit, the owner's words and the
+    screens to check on record. rec_handoff judges the proof lines. It reads the record and looks up no saved run."""
+    parts = sections(text)
+    built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", parts["Result"])
+    repo = commit_repo(r, built[-1]) if built else None
+    out = []
+    if not (repo and full_run_on(parts["Result"], repo, built[-1])):
+        out.append(f"QA cannot start: no clean full check on the newest commit in {n}: run it, then write "
+                   "VERIFY: full check on <that commit or a later one> -> exit 0")
+    if not parts["Owner words"]:
+        out.append(f"QA cannot start: ## Owner words is empty in {n}")
+    screens = " ".join(" ".join(SCREENS.findall(parts["Brief"] + "\n" + parts["Result"])).split())
+    if re.fullmatch(r"(?i)\W*(?:(?:none|nothing|not applicable|n/a)\W*)?", screens):
+        out.append(f"QA cannot start: no screen list in {n}: write SCREENS: <the screens to check> or SCREENS: none: <why>")
+    return out
+
+
 def owed_problems(r: Path, parts: dict, text: str) -> list:
     """card 855: QA's latest verdict is a PASS while ## Result still owes a full selftest run, and no VERIFY line of the
     record shows one, exit 0, on the newest commit or a later one that holds it (PS94)."""
@@ -2480,16 +2503,54 @@ def owed_problems(r: Path, parts: dict, text: str) -> list:
             "VERIFY: full selftest ... on <that commit or a later one> -> exit 0"]
 
 
+# card 842: a builder's open point, under these labels, and the mark that it was put to the owner or settled
+OPEN_POINT = re.compile(NOT_DONE.pattern.replace(r"NOT (?:DONE|RUN)\b", r"(?:OPEN LIMITS|NEW LIMITS|ASK PENDING|PENDING)\b")
+                        .replace(r"(?:[-*][ \t]+)?", ""))  # a bullet under the label is part of the point
+PUT_TO_OWNER = re.compile(r"(?i)(?<!not )(?<!yet )(?<!to )(?<!be )(?<!never )(?<!neither )(?<!not marked )(?<!not marked as )"
+                          r"\b(?:settled|put to (?:the )?owner|asked (?:of )?the owner)\b")
+
+
+def unsettled_problems(n: str, parts: dict) -> list:
+    """card 842: the record holds a QA or audit PASS while an open point in ## Result is not marked. An answer is not
+    required. A marked label line covers its block; else each bullet under it is judged, and the label's own text too
+    unless it ends with a colon."""
+    if "PASS" not in QA_ROUND.findall(parts["QA"]) and not AUDIT_PASS.search(parts["Audit"]):
+        return []
+    bullet = r"(?:[-*]|\d+[.)]) "
+    result = re.sub(rf"\n(?:[ \t]*\n)+(?=[ \t]*{bullet})", "\n", parts["Result"])  # a blank line ends no list
+    for m in OPEN_POINT.finditer(result):
+        label = m.group(0).split("\n")[0]
+        if PUT_TO_OWNER.search(label):
+            continue
+        head, _, rest = m.group(1).partition("\n")
+        items, first = [m.group(1)], re.search(rf"(?m)^([ \t]*){bullet}", rest)
+        if first:
+            lead, *items = re.split(rf"(?m)^(?={first[1]}{bullet})", rest)
+            head = f"{head}\n{lead}".strip()
+            if re.match(rf"[ \t]*{bullet}", label):  # the label is a list item: its sibling fields are no points
+                items = [x for x in items if OPEN_POINT.match(x) or not re.match(rf"\s*{bullet}\**[A-Z-]{{2,}}[^:\n]*:", x)]
+            if head and not head.endswith(":"):
+                items.insert(0, head)
+        for item in [x for x in items if x.strip()] or [""]:
+            if not (re.match(r"\W*(?:none|nothing)\b", item, re.I) or PUT_TO_OWNER.search(" ".join(item.split()))):
+                return [f"PASS on record while an open point is not marked in {n}: {' '.join(m.group(0).split())[:60]}; "
+                        "put it to the owner and mark it `settled` under ## Result"]
+    return []
+
+
 def rec_handoff(a) -> None:
     """Read from disk, so it sees an unstaged record and one in a git-ignored .handoff/ (PS88)."""
     r, probs = root(), []
     for n in a.files:
         p = r / n
         text = p.read_text(encoding="utf-8-sig", errors="replace") if p.is_file() else ""
+        if a.qa:
+            probs += qa_start_problems(r, n, text)
         if p.name.startswith("record-") and text:
             parts = sections(text)
             owed = owed_problems(r, parts, text)
             probs += owed or full_check_problems(r, n, parts["Result"], text)
+            probs += unsettled_problems(n, parts)
             text = parts["Result"]
         probs += handoff_problems(r, n, text) if text.strip() else [f"nothing to check in {n}: no file or an empty ## Result"]
     for x in probs:
@@ -2646,6 +2707,63 @@ def handoff_selftest() -> None:
                               "  missing parts named, exit 1 -> qa_sheet selftest\n", False)):
             code, said = handoff_of(only + extra)
             assert (code, "no full-check line" in said) == ((5, True) if named else (0, False)), (extra, code, said)
+        # card 842: testing starts only with all of it on record; `sha` and `later` change no plugin file, and no ## QA yet
+        full = f"VERIFY: full check on {later} -> exit 0\n"
+        complete = dict(words="Make it red.", screens="SCREENS:\n- sign-in\n- home\n", check=full, proof=red)
+
+        def gate(qa: bool = True, **change) -> tuple:
+            x = dict(complete, **change)
+            (r / ".handoff" / "t1" / "record-P2.md").write_text(
+                f"## Owner words\n{x['words']}\n\n## Brief\n{x['screens']}\n## Result\n{one}{verify}{x['check']}"
+                f"{x['proof']}CLEAN-UP: none\n", encoding="utf-8")
+            p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P2.md"] + ["--qa"] * qa,
+                               cwd=r, capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
+            return p.returncode, p.stdout + p.stderr
+
+        for change in ({}, {"screens": "SCREENS: none: a script, no screen\n"}):
+            code, said = gate(**change)
+            assert code == 0, (change, code, said)
+        code, said = gate(qa=False, words="", screens="", check="")
+        assert code == 0, (code, said)
+        unchecked, unlisted = "no clean full check", "no screen list"
+        for change, want in (
+                ({"check": ""}, unchecked),
+                ({"check": "VERIFY: full check OWED, lint exit 0 on " + later + "\n"}, unchecked),
+                ({"check": f"VERIFY: full check on {later} -> crashed\n"}, unchecked),
+                ({"check": f"VERIFY: full check on {later} -> exit 1\n"}, unchecked),
+                ({"proof": ""}, "no RED WITHOUT FIX line"),
+                ({"words": ""}, "## Owner words is empty"),
+                ({"screens": ""}, unlisted),
+                ({"screens": "SCREENS: none\n"}, unlisted),
+                ({"screens": "SCREENSHOTS: `a.png`\n"}, unlisted)):
+            code, said = gate(**change)
+            assert code == 5 and want in said, (change, want, code, said)
+
+        # card 842: a PASS on record is refused while an open point of the builder is not marked settled or put to the owner
+        audit = "\n## Audit\nVERDICT: PASS\n"
+        for point, qa, due in (
+                ("OPEN LIMITS (P190):\n- ASK PENDING: one question, later.\n", passed, True),
+                ("NEW LIMITS: a long name is cut.\n", f"QA: FAIL\nRE-TEST {sha}: PASS\n", True),
+                ("PENDING: owner 1/0 on the copy, not yet put to the owner.\n", audit, True),
+                ("OPEN LIMITS:\n- one: SETTLED, \"1\".\n- two is open.\n", passed, True),
+                ("NEW LIMITS: a long name is cut.\n", f"QA: FAIL {sha}\n", False),
+                ("NEW LIMITS: a long name is cut.\n", "", False),
+                ("PENDING: none (nothing to ship).\n", passed, False),
+                ("NEW LIMITS: PUT TO THE OWNER in Claudia, answer not in yet.\n", passed, False),
+                ("OPEN LIMITS (P190): all SETTLED by the owner:\n- one.\n- two.\n", audit, False),
+                ("OPEN LIMITS:\n- one: SETTLED.\n- two: asked the owner.\n", passed, False),
+                ("OPEN LIMITS (P190):\n- SETTLED: \"1\".\n", passed, False),
+                ("OPEN LIMITS:\n- ASK PENDING: settled, \"1\".\n", passed, False),
+                ("OPEN LIMITS (settled):\n- one.\n", passed, False),
+                ("PENDING: to put to the owner and mark here.\n", passed, True),
+                ("PENDING: neither put to the owner.\n", passed, True),
+                ("OPEN LIMITS:\n\n- one is open.\n", passed, True),
+                ("NEW LIMITS: none from step 1.\n- two is open.\n", passed, True),
+                ("OPEN LIMITS: two points:\n- a: SETTLED\n- b: SETTLED\n", passed, False),
+                ("OPEN LIMITS:\n  - a: SETTLED\n\n  - b is open.\n", passed, True),
+                ("- PENDING: none.\n- DEVIATIONS: one.\n", passed, False)):
+            code, said = handoff_of(base + point, qa)
+            assert (code, "open point is not marked" in said) == ((5, True) if due else (0, False)), (point, qa, code, said)
 
 
 def board_hold_selftest() -> None:
@@ -5246,6 +5364,7 @@ def main() -> None:
     c.set_defaults(fn=rec_check_commit)
     h = rc.add_parser("handoff", help="name the proof lines a result still misses or gets wrong before it is handed on (form only)")
     h.add_argument("files", nargs="+")
+    h.add_argument("--qa", action="store_true", help="also require what testing needs before it starts: a full check, owner words, SCREENS")
     h.set_defaults(fn=rec_handoff)
     rc.add_parser("selftest").set_defaults(fn=rec_selftest)
 
