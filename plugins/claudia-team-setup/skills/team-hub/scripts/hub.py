@@ -246,6 +246,7 @@ SENT_IDS = 500  # sends remembered by the page's clientId, so a retry is not a s
 NOTE_MAXT, NOTE_PER_MIN, NOTE_SHOWN = 300, 30, 100  # a card update; shortcut: older ones stay in the file only
 # WAITER_TTL outlives one 25 s poll; REPLY_GRACE is the reply hook's own 10 s limit
 WAIT_HOLD, WAIT_MAX, WAITER_TTL, REPLY_GRACE, MAXWAIT = 25, 86400, 35, 10, 32
+LATE_REPLY = REPLY_GRACE + 2  # (card 840) seconds after a turn's end at which its wait hook posts the answer a killed reply hook left behind
 WAIT_FIRST = 3600  # a waiter that never reached the hub stops retrying after an hour (P202)
 GATEWAY_PY = os.path.join(HERE, "..", "..", "team-workflow", "scripts", "gateway.py")  # its SECRET_SHAPES and EMAIL (P202)
 # a sign-in or hub address: a key-like parameter in the query or the fragment (the hub's own is /#k=...&p=...) (P202)
@@ -6820,11 +6821,12 @@ class ChatStore:
                     got, q = {"id": m["id"], "text": m["text"], "files": self.meta[m["id"]][2]}, self.meta[m["id"]][3]
                     if m.get("react"):  # told, not asked: no answer is owed for it
                         pass
-                    elif not q:
-                        self.awaiting[row] = (cur["sid"], m["id"], now)
-                    else:  # the turn after a question answer posts nothing, not even for an older message still owed
+                    elif q and re.fullmatch(r"\d{1,2}", m["text"]):
+                        # the turn after a bare option number posts nothing, not even for an older message still owed; words are answered (card 840)
                         self.awaiting.pop(row, None)
-                        # one line, whatever line breaks it holds
+                    else:
+                        self.awaiting[row] = (cur["sid"], m["id"], now)
+                    if q and not m.get("react"):  # one line, whatever line breaks it holds
                         got["ask"] = {"q": q["q"], "text": " ".join(q["text"].split())[:QUOTED]}
                     if was:
                         got["again"] = True  # (row 840 P4, Security B) frame() says so
@@ -6976,15 +6978,20 @@ class ChatStore:
             self._expire()
             return self._owed(row, sid)
 
-    def reply(self, row, sid, text, title=None):
+    def reply(self, row, sid, text, title=None, of=None, at=None):
         """Store the answer of the session that was handed a message and has not answered it; nothing else gets in. The hook asks first, and
         while the message still waits in the session's queue it is told no: that turn was a helper's (Hub.still_queued, PS70).
         The answer to a room message goes into the room under title, and is queued to no session. True, or the number of
-        the card whose comment box the message came from (the handler copies the answer onto it)."""
+        the card whose comment box the message came from (the handler copies the answer onto it).
+        (card 840) of: the message it answers, refused when another is owed by now. at: when the reply hook started (wall time), up to REPLY_GRACE
+        after its turn ended, so a message handed out later than that long before it may be newer than the turn: refused too."""
         t = reply_text(text)
         with self.lock:
             self._expire()
-            if not t or self.awaiting.get(row, ("",))[0] != sid:
+            owed = self.awaiting.get(row, ("",))
+            if not t or owed[0] != sid or of is not None and owed[1] != of:
+                return False
+            if at is not None and self.clock() - owed[2] < self.wall() - at + REPLY_GRACE:
                 return False
             if row == "devops" and self.pushed and self.awaiting[row][1] == self.pushed["id"]:
                 self.pushed = None
@@ -7880,9 +7887,76 @@ WAIT_ALREADY = (1, "Team Hub listener already running for this session: do not s
 WAIT_FAILS = 7  # failures in a row that end a wait: six pauses of 10 s, about a minute (P202)
 
 
-def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=True, first=WAIT_FIRST,
-              ttl=WAITER_TTL + 5, took=None):
-    """(exit code, stderr text). took: a list given the (message id, waiter) of a message that goes out, for the log (row 840 P4). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
+def reply_file(state_dir, project, sid):
+    """(card 840) Where a turn's checked answer waits until the hub has said yes or no to it: {"at", "text", and "of" once the hub named it}."""
+    return os.path.join(state_dir, sha(project)[:16] + "-reply-" + sid + ".json")
+
+
+def drop_file(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def reply_call(st, op):
+    body, n = json.dumps(op).encode("ascii"), secrets.token_hex(16)
+    return session_call(st, "POST", "/api/chat/reply", {
+        "Content-Type": "application/json",
+        "X-Hub-Proof": proof(st["key"], "y", st["port"], n + "|" + hashlib.sha256(body).hexdigest())}, body, n)
+
+
+def late_reply(data, host, project, state_dir, pause):
+    """(card 840) Posts the answer this Stop's reply hook saved and was killed before the hub said yes or no to. The hub takes it only while the
+    message it answers is still owed one, so a second try is no second line. The file goes whatever came of it, and so do old ones of sessions gone."""
+    host = hook_host(data.get("session_id"), host, project, state_dir)
+    sid = hook_session(data, host, project)
+    if not sid or not _read_state(client_state(state_dir, project)):
+        return
+    time.sleep(LATE_REPLY)
+    for p in pathlib.Path(state_dir).glob(sha(project)[:16] + "-reply-*"):
+        try:
+            if time.time() - p.stat().st_mtime > OWED_HOLD:
+                p.unlink()
+        except OSError:
+            pass
+    path = reply_file(state_dir, project, sid)
+    for _ in range(WAIT_FAILS):
+        try:
+            with open(path, encoding="utf-8") as f:
+                kept = json.load(f)
+            st = _read_state(client_state(state_dir, project))
+            shown = reply_text(kept["text"], lambda t: hide_secrets(t, project))
+            name = "of" if "of" in kept else "at"
+            got = reply_call(st, {"sid": sid, "host": host, "text": REPLY_NOTE if shown is None else shown, name: kept[name]})
+        except FileNotFoundError:
+            return
+        except Exception:
+            got = None
+        if got and got[0] < 500:
+            break
+        time.sleep(pause)
+    drop_file(path)
+
+
+def wait_hook(data, host, project, state_dir, pause=10, took=None, **kw):
+    """listen_hook(), and at a Stop also late_reply() beside it: most Stop waits are refused at once, so it cannot hang on the listening (card 840)."""
+    took, late = [] if took is None else took, None
+    if data.get("hook_event_name") == "Stop":
+        late = threading.Thread(target=late_reply, args=(data, host, project, state_dir, pause), daemon=True)
+        late.start()
+    try:
+        return listen_hook(data, host, project, state_dir, pause=pause, took=took, **kw)
+    finally:
+        if late and took and not took[-1][2]:  # a typed message or a card answer is not held up: from its hand-out an older answer is owed no more
+            drop_file(reply_file(state_dir, project, data["session_id"]))
+        elif late:  # a reaction changes nothing owed: the late post is waited for, but with a limit, so the reaction is always printed
+            late.join(LATE_REPLY + 10 if took else None)
+
+
+def listen_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=True, first=WAIT_FIRST,
+                ttl=WAITER_TTL + 5, took=None):
+    """(exit code, stderr text). took: a list given the (message id, waiter, is a reaction) of a message that goes out, for the log (row 840 P4). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
     seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
     Without `retry` no failure is retried; after a good answer with no message, wake notice, Community notice or idle notice it still polls again, unless `limit` has passed or the run changed; every end without one is silent, exit 0: the Stop hook runs it each (P202, P272)
     turn while the session's own listener may still hold the hub (P202)."""
@@ -7927,7 +8001,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                         hook_log(state_dir, "late %s" % m["id"])
                     continue
                 if took is not None:
-                    took.append((m["id"], waiter))
+                    took.append((m["id"], waiter, m.get("react") is True))
                 return 2, frame(m["id"], m["text"], push=m.get("push") is True, paths=m.get("files") or (), ask=m.get("ask"),
                               window=m.get("window"), restored=m.get("restored"), lost=m.get("lostFile"),
                               quote=m.get("quote"), room=m.get("room"), card=m.get("card"), react=m.get("react"),
@@ -7972,7 +8046,9 @@ REPLY_NONE = (1, "Nothing was posted: reply sends only the answer this session o
 
 def reply_hook(data, host, project, state_dir):
     """Send the turn's last message, but only after the proven hub said this session owes an answer and has read the message (PS70).
-    (exit code, stderr text) for a run by hand; the Stop hook says neither."""
+    (exit code, stderr text) for a run by hand; the Stop hook says neither. As the Stop hook it saves the checked answer first: when it is
+    killed before the hub's yes or no, late_reply() posts it (card 840)."""
+    kept = {"at": "%.3f" % time.time()}
     host = hook_host(data.get("session_id"), host, project, state_dir)
     sid, text = hook_session(data, host, project), data.get("last_assistant_message")
     # (PS73) a held turn's closing `ALONE:` line is no answer: it is not sent, and what is owed stays owed
@@ -7981,24 +8057,38 @@ def reply_hook(data, host, project, state_dir):
     if not st or secret_shapes() is None:  # no shapes: nothing is sent (P202)
         return REPLY_NONE
 
-    def call(op):
-        body, n = json.dumps(op).encode("ascii"), secrets.token_hex(16)
-        return session_call(st, "POST", "/api/chat/reply", {
-            "Content-Type": "application/json",
-            "X-Hub-Proof": proof(st["key"], "y", st["port"], n + "|" + hashlib.sha256(body).hexdigest())}, body, n)
+    path = reply_file(state_dir, project, sid) if data.get("hook_event_name") == "Stop" else None
 
-    op = {"sid": sid, "host": host}
-    got = call(op)
-    if not (got and got[0] == 200 and got[1].get("awaited")):
-        return REPLY_NONE
+    def save():
+        try:
+            if path:
+                write_state(path, kept)
+        except OSError:  # the answer still goes out below
+            pass
+
     shown = reply_text(text, lambda t: hide_secrets(t, project))
-    try:
-        got = call(dict(op, text=REPLY_NOTE if shown is None else shown))  # a check not done in time: the fixed note, nothing of the answer (P206)
-    except Exception:  # sent, and the response lost (PS65)
-        got = None
-    if got and got[0] == 200:
-        return 0, ""
-    return REPLY_NONE if got and got[0] < 500 else (1, NOT_PROVEN + "\n")
+    kept["text"] = REPLY_NOTE if shown is None else shown  # a check not done in time: the fixed note, nothing of the answer (P206)
+    save()
+    op = {"sid": sid, "host": host}
+    got = reply_call(st, op)
+    if got and got[0] == 200 and got[1].get("awaited"):
+        op["text"] = kept["text"]
+        if HEX16.fullmatch(str(got[1].get("of"))):  # a hub from before card 840 names none and takes none
+            op["of"] = kept["of"] = got[1]["of"]
+            save()
+        try:
+            got = reply_call(st, op)
+        except Exception:  # sent, and the response lost (PS65)
+            got = None
+        if got and got[0] == 200:
+            if path:
+                drop_file(path)
+            return 0, ""
+        if not got or got[0] >= 500:
+            return 1, NOT_PROVEN + "\n"
+    if path and got and got[0] < 500:
+        drop_file(path)
+    return REPLY_NONE
 
 
 def ask_hub(text, sid, host, project, state_dir, card="none"):
@@ -9297,6 +9387,17 @@ class Hub:
         except Exception:
             return False
 
+    def read_since(self, sid, mid, when):
+        """(card 840) True when the session's transcript shows the message was first read after `when`: a turn that ended by then is no answer to it.
+        False when that cannot be told, as in still_queued()."""
+        mark = b"(id %s)" % mid.encode("ascii")
+        try:
+            read = [datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp() for kind, d, raw in self._tail(sid)
+                    if mark in raw and (kind[0] in ("user", "attachment") or kind == ("queue-operation", "remove"))]
+            return bool(read) and min(read) > when
+        except Exception:  # nothing of a transcript may reach a log or a trace (Security C3)
+            return False
+
     def page(self):
         if self.index is None:
             try:
@@ -9630,7 +9731,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 op = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, ValueError):
                 op = None
-            shapes = {"/api/chat/reply": ({"sid", "host"}, {"sid", "host", "text"}),
+            shapes = {"/api/chat/reply": ({"sid", "host"}, {"sid", "host", "text"}, {"sid", "host", "text", "of"}, {"sid", "host", "text", "at"}),
                       "/api/chat/ask": ({"sid", "host", "text"}, {"sid", "host", "text", "n"}),
                       "/api/chat/withdraw": ({"sid", "host"}, {"sid", "host", "answered", "text"}, {"sid", "host", "id"}),
                       "/api/board/note": ({"sid", "host", "n", "text"},), "/api/window/claim": (set(),),
@@ -9641,6 +9742,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                       "/api/chat/groups": ({"sid", "host", "text"},),
                       "/api/chat/violation": ({"sid", "host", "text"},)}[path]
             if not (isinstance(op, dict) and set(op) in shapes and all(isinstance(x, str) for x in op.values())):
+                return self.err(400, "bad_request")
+            if not HEX16.fullmatch(op.get("of", "0" * 16)) or not re.fullmatch(r"[0-9]{1,12}\.[0-9]{3}", op.get("at", "0.000")):
                 return self.err(400, "bad_request")
             if path == "/api/window/claim":  # one proven boolean, no times; no session id: the caller opens it here
                 return self.js(200, {"open": hub.chat.claim_open()})
@@ -9710,12 +9813,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/api/board/note":  # who is the hub's own reading of the bound row, never sent
                 who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or found[0]
                 return self.js(*board_note(hub.project, who, op["n"], op["text"], hub.notes))
-            if "text" not in op:
+            of, at = op.get("of"), float(op["at"]) if "at" in op else None
+            if "text" not in op or at is not None:
                 mid = hub.chat.awaited(found[0], op["sid"])
-                return self.js(200, {"run": hub.run, "awaited": bool(mid) and not hub.still_queued(op["sid"], mid)
-                                     and not hub.never_came(op["sid"], mid)})
+                owed = bool(mid) and not hub.still_queued(op["sid"], mid) and not hub.never_came(op["sid"], mid)
+                if at is None:
+                    return self.js(200, dict({"run": hub.run, "awaited": owed}, **({"of": mid} if owed else {})))
+                if not owed or hub.read_since(op["sid"], mid, at - REPLY_GRACE):
+                    return self.err(409, "not_awaited")
+                of = mid  # (card 840) the one just checked, should another be handed out meanwhile
             title = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title")
-            done = hub.chat.reply(found[0], op["sid"], op["text"], title)
+            done = hub.chat.reply(found[0], op["sid"], op["text"], title, of, at)
             if not done:
                 return self.err(409, "not_awaited")
             if done is not True:  # the answer to a comment-box reply is shown on that card
@@ -16951,6 +17059,7 @@ def run_selftest():
             row631_selftest(hub, port, req, proj, tmp)
             violation_selftest(hub, port, req, proj, tmp)
             reply_hand_selftest(hub, port, req, proj, tmp)
+            late_reply_selftest(hub, port, req, proj, tmp)
             waiting_selftest(hub, port, req, proj, tmp)
             notice_selftest(hub, port, req, proj, tmp)
             quick_wake_selftest(hub, port, req, proj, tmp)
@@ -21009,6 +21118,166 @@ def reply_hand_selftest(hub, port, req, proj, tmp):
         hub.ui = held
 
 
+def late_reply_selftest(hub, port, req, proj, tmp):
+    """(card 840) A reply hook killed before the hub took its answer: the wait hook of the same Stop posts it, once, and never onto a newer message."""
+    held, tapes, late, call = hub.ui, hub.transcripts, LATE_REPLY, session_call
+    lead, _, _ = ps65_env(hub, port, proj, tmp, "late-reply")
+    sd, tx, now = os.path.join(tmp, "late-reply"), os.path.join(tmp, "late-tapes"), [97000.0]
+    chat = hub.chat = ChatStore(lambda: now[0])
+    os.makedirs(os.path.join(tx, "p"))
+    hub.transcripts = tx
+    said = lambda: [m["text"] for m in chat.convs.get("tech-lead", []) if m["from"] == "them"]
+    left = lambda: [n for n in os.listdir(sd) if "-reply-" in n]
+    stop = lambda text="": {"session_id": "s-lead", "cwd": proj, "hook_event_name": "Stop", "last_assistant_message": text}
+    wait = lambda: wait_hook(stop(), lead, proj, sd, pause=0.02, limit=0.2, retry=False)
+
+    def owe(ago=60):  # an owner message handed out `ago` seconds before the turn ends
+        chat.waiters.clear()
+        chat.send("tech-lead", "go", {"tech-lead"})
+        assert chat.listen("tech-lead", "s-lead", "a" * 32, set())
+        now[0] += REPLY_GRACE  # past the hold an owed answer puts on the next message
+        assert chat.claim("tech-lead", "a" * 32, True)[1]["text"] == "go"
+        now[0] += ago
+        return chat.awaiting["tech-lead"][1]
+
+    def killed(text, at):  # the Stop's reply hook, killed at its first (1) or second (2) call to the hub
+        calls = []
+
+        def cut(*a):
+            calls.append(a)
+            if len(calls) == at:
+                raise SystemExit("killed")
+            return call(*a)
+        globals()["session_call"] = cut
+        try:
+            reply_hook(stop(text), lead, proj, sd)
+        except SystemExit:
+            pass
+        finally:
+            globals()["session_call"] = call
+        assert len(calls) == at, calls
+
+    globals()["LATE_REPLY"] = 0.3
+    try:
+        for at in (1, 2):
+            text = "late answer %d" % at
+            owe()
+            count = len(said())
+            killed(text + " ann.lee" + "@" + "example.test", at)
+            # the session's own listener holds the row, so this Stop's wait is refused at once (409); it posts all the same
+            chat.waiters.clear()
+            assert chat.listen("tech-lead", "s-lead", "b" * 32, {"s-lead"})
+            on_disk_now = [pathlib.Path(sd, n).read_text("utf-8") for n in left()]
+            assert wait() == (0, "") and said()[count:] == [text + " [hidden]"], ("a killed reply hook lost its answer", at, said()[count:])
+            assert len(on_disk_now) == 1 and "ann.lee" not in on_disk_now[0], "the saved answer was not checked for secrets"
+            assert not left() and "tech-lead" not in chat.awaiting, "the saved answer was not deleted"
+            assert wait() == (0, "") and len(said()) == count + 1, "posted twice"
+            chat.waiters.clear()
+
+        # the hub took it and only the hook's end was cut: the late post adds no second line
+        owe()
+        real, count = chat.reply, len(said())
+
+        def taken(*a):
+            real(*a)
+            raise ConnectionResetError
+        chat.reply = taken
+        try:
+            reply_hook(stop("taken once"), lead, proj, sd)
+        finally:
+            chat.reply = real
+        assert len(left()) == 1 and wait() == (0, "") and said()[count:] == ["taken once"] and not left(), ("posted twice", said()[count:])
+
+        # never onto a newer message: with the id known, and with none and the newer one handed out as the turn ended
+        for at in (2, 1):
+            owe()
+            count = len(said())
+            killed("for the older one", at)
+            newer = owe(3)
+            chat.waiters.clear()
+            assert left() and wait() == (0, "") and len(said()) == count, ("an answer went onto a newer message", at)
+            assert chat.awaiting["tech-lead"][1] == newer and not left(), "the newer message is owed no answer any more"
+            assert chat.reply("tech-lead", "s-lead", "for the newer one")
+        owe(3)
+        killed("a turn that ended as the message came", 1)
+        count = len(said())
+        assert left() and wait() == (0, "") and len(said()) == count and "tech-lead" in chat.awaiting, "a turn too close to the hand-out was taken"
+
+        # a helper's turn that ended before the message was read is no answer to it (PS70); one that read it first is
+        for ago, want in ((0, 0), (50, 1)):
+            mid, count = owe(), len(said())
+            with open(os.path.join(tx, "p", "s-lead.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "user", "timestamp": datetime.fromtimestamp(time.time() - ago, timezone.utc).isoformat(),
+                                    "message": {"content": "(id %s)" % mid}}) + "\n")
+            killed("whose turn", 1)
+            assert left() and wait() == (0, "") and len(said()) == count + want and not left(), ("the read time was not looked at", ago)
+
+        # a message taken by this same wait: its print is not held up, and the file goes
+        chat.awaiting.clear()
+        chat.waiters.clear()
+        killed("nobody waits for this", 1)
+        chat.send("tech-lead", "next", {"tech-lead"})
+        globals()["LATE_REPLY"], began = 30, time.monotonic()
+        assert left() and wait()[0] == 2 and time.monotonic() - began < 10 and not left(), "a taken message waited for the late post"
+        chat.awaiting.clear()
+        chat.flight.clear()  # its line never comes in these made-up transcripts
+
+        # a reaction taken by this same wait changes nothing owed: the late post still goes, and the reaction still wakes (card 840)
+        grace, globals()["LATE_REPLY"] = REPLY_GRACE, 0.3
+        for at in (1, 2):
+            owe()
+            count, text = len(said()), "beside a reaction %d" % at
+            killed(text, at)
+            chat.waiters.clear()
+            mid = [m["id"] for m in chat.convs["tech-lead"] if m["from"] == "them"][-1]
+            assert chat.react("tech-lead", mid, REACTIONS[at - 1], {"tech-lead"})[0] == 200
+            globals()["REPLY_GRACE"] = 0  # the test clock stands still: the reaction is not held behind the owed answer
+            try:
+                code, woke = wait()
+            finally:
+                globals()["REPLY_GRACE"] = grace
+            assert code == 2 and REACTIONS[at - 1] in woke, ("the reaction did not wake the session", code, woke)
+            assert said()[count:] == [text], ("a reaction took the owed answer with it", at, said()[count:])
+            assert not left() and "tech-lead" not in chat.awaiting and wait() == (0, "") and len(said()) == count + 1, "posted twice"
+            chat.flight.clear()
+
+        # the turn owed nothing: the hook's own run leaves no file. An old file of a session that is gone goes with the next Stop
+        reply_hook(stop("a note"), lead, proj, sd)
+        assert not left(), "a turn that owed nothing left its text behind"
+        old = os.path.join(sd, sha(proj)[:16] + "-reply-s-gone.json")
+        write_state(old, {"at": "1.000", "text": "x"})
+        os.utime(old, (1, 1))
+        globals()["LATE_REPLY"] = 0.1
+        assert wait() == (0, "") and not left(), "an old saved answer stayed"
+
+        # the route: a wrong id or time is refused before anything is read
+        for more in ({"of": "x"}, {"at": "nan"}, {"at": "-1"}, {"at": "1", "of": "0" * 16}):
+            body, n = json.dumps(dict({"sid": "s-lead", "host": lead, "text": "x"}, **more)).encode("ascii"), secrets.token_hex(16)
+            hd = {"Content-Type": "application/json", "X-Hub-Nonce": n,
+                  "X-Hub-Proof": proof(hub.key, "y", port, n + "|" + hashlib.sha256(body).hexdigest())}
+            assert req("POST", "/api/chat/reply", hd, body)[0] == 400, more
+
+        # the real Stop command, with its own delay
+        globals()["LATE_REPLY"] = late
+        owe()
+        killed("by the command", 2)
+        chat.waiters.clear()
+        env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead, CLAUDE_PROJECT_DIR=proj)
+        with subprocess.Popen([sys.executable, os.path.abspath(__file__), "wait", "--no-retry", "--state-dir", sd], env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as p:
+            try:
+                p.stdin.write(json.dumps(stop()).encode("utf-8"))
+                p.stdin.close()
+                end = time.monotonic() + 60
+                while said()[-1:] != ["by the command"] and time.monotonic() < end:
+                    time.sleep(0.2)
+            finally:
+                p.kill()
+        assert said()[-1:] == ["by the command"], "the Stop command posted nothing"
+    finally:
+        globals()["LATE_REPLY"], globals()["session_call"], hub.ui, hub.transcripts = late, call, held, tapes
+
+
 def sales_selftest(tmp):
     """(row 648) The Sales Team room, right after Tech Team, and the sales rows under their manager."""
     five = ["lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager"]
@@ -23474,7 +23743,7 @@ def delivery_selftest(hub, port, req, proj, tmp):
     hub.chat.revoke(mine, None)
     assert not hub.chat.reply("tech-lead", "s-lead", "for a revoked window")
 
-    # the turn after a question answer posts nothing; the owner's next own message is answered again
+    # the turn after a bare option number posts nothing; the owner's next own message is answered again
     hub.chat = ChatStore(lambda: now[0])
     hand("first")
     q = hub.chat.ask("tech-lead", "Go?")[1]["q"]
@@ -23482,6 +23751,12 @@ def delivery_selftest(hub, port, req, proj, tmp):
     assert not hub.chat.reply("tech-lead", "s-lead", "done") and "done" not in [m["text"] for m in conv()]
     hand("and why?")
     assert hub.chat.reply("tech-lead", "s-lead", "because"), "a follow-up got no answer"
+    # (card 840) an answer with words in it is answered; only a bare option number is not
+    for words in ("1 but not today", "why not both?"):
+        hand(words, q=hub.chat.ask("tech-lead", "Go on with %s?" % words)[1]["q"])
+        assert hub.chat.reply("tech-lead", "s-lead", "about " + words), "a worded question answer got no reply"
+    hand("12", q=hub.chat.ask("tech-lead", "Which?")[1]["q"])
+    assert not hub.chat.reply("tech-lead", "s-lead", "done"), "a bare option number got a reply"
 
     # one open long-poll per waiter id
     w = "c" * 32
@@ -26929,7 +27204,7 @@ def main():
             except Exception:
                 pass
         sys.stderr.buffer.write(said.encode("utf-8", "replace"))
-        for mid, waiter in took:  # (row 840 P4) logged once the text is out
+        for mid, waiter, _ in took:  # (row 840 P4) logged once the text is out
             sys.stderr.buffer.flush()
             if HEX16.fullmatch(str(mid)):
                 hook_log(a.state_dir, "printed %s w=%s" % (mid, waiter[:8]))
