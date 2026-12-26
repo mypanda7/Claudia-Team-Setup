@@ -1138,6 +1138,17 @@ def owner_hint(r: Path, path: str) -> str:
     return f" (named in checkpoint: {', '.join(names[:3])})" if names else ""
 
 
+def recommit_problems(r: Path, names: list) -> list:
+    """PS22: a record in this commit that already has an earlier commit warns (violations 32-53: records saved early)."""
+    out = []
+    for n in filter(RECORD_NAME.match, names):
+        old = run_git(r, "log", "-1", "--format=%h", "--", n, check=False).strip()
+        if old:
+            out.append(f"{n} already has an earlier commit ({old}): one records commit per task, at close, "
+                       "none before the audit (PS22)")
+    return out
+
+
 def staged_problems(r: Path) -> list:
     """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes,
     a FIX with no passing RE-TEST, and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76).
@@ -1158,7 +1169,7 @@ def staged_problems(r: Path) -> list:
     stops, soft = record_problems(r, names)
     soft += layout_problems(r, names) + red_problems(r, names) + left_out_problems(r) + audit_brief_problems(r, names)
     soft += browser_check_problems(r, names) + board_open_problems(r, diff) + checkpoint_next_problems(diff)
-    soft += unnamed_commit_problems(r)
+    soft += unnamed_commit_problems(r) + recommit_problems(r, names)
     for n in filter(BOARD_FILE.match, names):
         old, new = (run_git(r, "show", f"{at}:{n}", check=False) for at in ("HEAD", ""))
         held, unchecked = board_hold_problems(r, old, new)
@@ -2680,6 +2691,19 @@ def board_hold_selftest() -> None:
         (t / "tasks.md").write_text(head + row("building"), encoding="utf-8")
         g(r, "add", "-f", "CLAUDE.md", ".handoff/t1/tasks.md")
         g(r, "commit", "-qm", "start")
+
+        # PS22: a record's second commit warns and still commits; its first, and a saved-again board, do not
+        rec = t / "record-W.md"
+        for body, name, warned in (("a", "record-W.md", False), ("b", "record-W.md", True), ("c", "tasks.md", False)):
+            f = t / name
+            f.write_text(RECORD_SKELETON + body + "\n" if f == rec else head + row("built", "work. Assigned: Builder"), encoding="utf-8")
+            g(r, "add", "-f", f".handoff/t1/{name}")
+            p = subprocess.run([sys.executable, __file__, "git", "records-commit", f".handoff/t1/{name}", "-m", "Team records"],
+                               cwd=r, capture_output=True, text=True)
+            assert p.returncode == 0 and "committed " in p.stdout, (name, p.stdout, p.stderr)
+            assert ("already has an earlier commit" in p.stdout) == warned, (name, p.stdout)
+        (t / "tasks.md").write_text(head + row("building"), encoding="utf-8")
+        g(r, "commit", "-qm", "board back", "-o", ".handoff/t1/tasks.md")
 
         def records(stage: str, nxt: str = "work. Assigned: Builder", files: tuple = ("tasks.md",)) -> tuple:
             was = g(r, "rev-parse", "HEAD")
