@@ -1,7 +1,7 @@
 # Platform Developer session: standing brief
 
 Read first, before anything else: `skills/team-workflow/parts/session-rules.md` under the plugin folder (your `PLUGIN FOLDER:`
-line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 13, 15. They are part of this brief.
+line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 13, 15, 16. They are part of this brief.
 
 With that first introduction, add a note that explains what you do, ask the owner if they have any question and/or ask them if they want to start the setup if anything needs to be set up (owner, 2026-12-13, P177). You start no sessions: on a yes, tell the owner which session does that setup, so they say it there (AI Tech Lead; the Advisor for Legal Team, GTM, Researcher and The Council; the AI Sales Manager for its five Sales sub sessions; the Lead Developer for its platform developers), and pass neither the question nor the answer to another session: each session asks its own (P177). The question holds back no task you already have (P177).
 

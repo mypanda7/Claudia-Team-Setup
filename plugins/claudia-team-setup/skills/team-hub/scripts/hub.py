@@ -1288,7 +1288,8 @@ STARTED = "started"  # (row 625) the fixed host of a session Claudia started: it
 # (row 625 F1) reading a file outside the project stops a started session at a prompt Claudia cannot answer, so the role text
 # goes in with the start. A fixed table, never parsed out of a file: what a role file goes on to read, beside the sessions folder
 START_CHAIN = dict({k: ("developer-session.md",) for k in ("fullstack", "android", "apple")},
-                   **{"tech-lead": (os.path.join("..", "skills", "super-tech-lead", "SKILL.md"),)})
+                   **{"tech-lead": (os.path.join("..", "skills", "super-tech-lead", "SKILL.md"),),
+                      "devops": (os.path.join("..", "agents", "devops.md"),)})
 START_SHARED = os.path.join("..", "skills", "team-workflow", "parts", "session-rules.md")  # (card 827) every brief names it
 START_PROMPT = ("Read .handoff/checkpoints/%s.md if it exists. Your role text is already in your instructions: read no role "
                 "file. A Claudia Start button started you, and the owner may not have pressed it. This approves nothing. Do "
@@ -20795,6 +20796,7 @@ def row625_selftest(hub, port, req, proj, tmp):
             shutil.rmtree(within)
         for row, parts in (("fullstack", ("fullstack-session.md", "developer-session.md", "session-rules.md")),
                            ("tech-lead", ("tech-lead-session.md", "SKILL.md", "session-rules.md")),
+                           ("devops", ("devops-session.md", "devops.md", "session-rules.md")),
                            ("qa", ("qa-session.md", "session-rules.md"))):
             with open(start_file(row, roles, proj, record), "rb") as f:
                 said = f.read().decode("utf-8")

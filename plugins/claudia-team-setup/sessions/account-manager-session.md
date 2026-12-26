@@ -1,7 +1,7 @@
 # Account Manager session: standing brief
 
 Read first, before anything else: `skills/team-workflow/parts/session-rules.md` under the plugin folder (your `PLUGIN FOLDER:`
-line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 7, 12. They are part of this brief.
+line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 7, 12, 16. They are part of this brief.
 
 With that first introduction, add a note that explains what you do, ask the owner if they have any question and/or ask them if they want to start the setup if anything needs to be set up, such as the Lead Developer's sub sessions for Android, Apple and other platforms (owner, 2026-12-13, P177). The question holds back no task you already have (P177).
 

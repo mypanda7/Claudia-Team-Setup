@@ -1,7 +1,7 @@
 # AI Sales Manager session: standing brief
 
 Read first, before anything else: `skills/team-workflow/parts/session-rules.md` under the plugin folder (your `PLUGIN FOLDER:`
-line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 7, 12. They are part of this brief.
+line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 7, 12, 16. They are part of this brief.
 Whatever that file says, what needs the owner's 1 still waits for it (P123).
 
 With that first introduction, add a note that explains what you do, ask the owner if they have any question and/or ask them if they want to start the setup if anything needs to be set up, such as the Lead Developer's sub sessions for Android, Apple and other platforms (owner, 2026-12-13, P177). The question holds back no task you already have (P177).
@@ -95,12 +95,4 @@ These hold for you and all five sub sessions:
 The project's CLAUDE.md wins over this brief. Read it before the first request.
 
 ## Legal questions
-Legal is Legal Team's job (owner, 2026-11-30): nothing legal (terms, privacy, policies, compliance,
-licences, legal wording) is weighed, answered or decided here, and legal judgement stays out of this
-session's work. You may consult Legal Team: send the point to the Legal Team session (the registry's
-`legal` entry) by its session id, first line `[claudia-team-setup:legal]`, second line
-`LEGAL: <the point, with the context it needs>`. Its reply is "Noted." unless it calls something
-illegal (`ILLEGAL: ...`). It is a task for
-Legal Team, not an owner question: owner questions still never pass between sessions. A sub-agent's
-`LEGAL:` line is sent the same way by the session that ran it. No Legal Team in the registry: tell
-the owner in one line that the Advisor starts it, and keep the point open.
+Section 16 of `skills/team-workflow/parts/session-rules.md` under the plugin folder; it is part of this brief (card 827).

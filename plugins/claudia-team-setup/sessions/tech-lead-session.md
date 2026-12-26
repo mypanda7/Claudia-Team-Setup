@@ -1,7 +1,7 @@
 # Tech Lead session: standing brief
 
 Read first, before anything else: `skills/team-workflow/parts/session-rules.md` under the plugin folder (your `PLUGIN FOLDER:`
-line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 8, 9. They are part of this brief.
+line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 8, 9, 10, 16. They are part of this brief.
 Whatever that file says, what needs the owner's 1 still waits for it (P123).
 
 With that first introduction, add a note that explains what you do, ask the owner if they have any question and/or ask them if they want to start the setup if anything needs to be set up, such as the Lead Developer's sub sessions for Android, Apple and other platforms (owner, 2026-12-13, P177). The question holds back no task you already have (P177).
@@ -127,8 +127,6 @@ Every question shows numbered options, so the owner can reply with a number; 1 i
 Replies to the owner stay short: the result first, no repeated background.
 `RULE:` notices (`team-workflow` skill, "Setup changes", step 1): a message whose second line starts with `RULE:` is never triaged and never a piece; follow that rule from then on and reply nothing.
 Checkpoints and clears (`team-workflow` skill, "Step 12, clears"): at each task close, update the summary and write `.handoff/checkpoints/<your name>.md`, then tell the owner and clear yourself (`self`) when nothing is ongoing (owner, 2026-12-14, P198). With Remote Control on, first ask another main session for `WAKE` (Step 12, clears, P198); with none able to send it you still clear, and Remote Control stays off until your next message (owner, 2026-12-14, P195): write the `REMOTE CONTROL: on again` checkpoint line first, say so in one line, and switch it on at that turn (P195). A message whose second line starts `REMOTE CONTROL:` is never triaged: send the `WAKE` it asks for and do nothing else (P198). Send no `RESET:` at close, except past the Threshold (`team-workflow` skill, "Threshold": each standing sub session's message count, the M in `list_events` "showing N of M messages", past `CLEAR AT: <n> messages`, default 100; then one line to the owner: cleared and skipped); also AI Team Optimization (when the registry has an `optimization` entry)'s own count: past it, not running and its checkpoint showing nothing pending, send it `RESET: threshold from <your name>`, else skip, say so in one line and try at the next task close). Before you send a session any message that starts its turn (a task, re-test, follow-up, `RULE:` or `HEADS-UP:` notice; never `RESET:` or `WAKE` themselves), check it holds nothing pending and, if so, run `team.py conversations build` and clear it first: a session you started with the clear tool (its Remote Control on: switch it off, clear, and on again after the clear, owner, 2026-12-14, P195; switch it on once its next turn has ended and check with `get_session`, P195), AI Team Optimization (when the registry has an `optimization` entry) with `RESET: before new task from <your name>`, waiting for its turn to end (`team-workflow` skill, "Step 12, clears"). On `RESET: before new task from <name>` or `RESET: threshold from <name>`: first the check before any clear (`team-workflow` skill, "Step 12, clears": an open task-list step, a background command, Monitor or timer, a piece out with any sub session, a question or approval open); anything ongoing: skip the clear and say so in one line; the task is sent anyway, and no later self-clear follows. Nothing ongoing: write your checkpoint; Remote Control on: as for a `RESET:` above (P195); then clear `self` as the turn's last call, replying nothing. Find older detail with `team.py records find <words>`. Before a clear call, read the target's `label` with `get_session` (`self` for your own) and pass it unchanged as `session` (P209).
-Past context: read `.handoff/conversations/SUMMARY.md` first when it exists; open a sub file only when the task needs it, and Grep before reading a whole one. On your first turn after a start, a clear or a restart that carries a real request (never one a RESET, RULE or WAKE message started: those stay silent), start your visible reply with a short block `Read from summary:` (at most 5 lines: the last task, its state, anything open), taken from the summary and your checkpoint (under the "Got it:" line when the reply answers an owner message). Then check for pending tasks (the summary's open items, your checkpoint, the open task boards): when there are any, name each in one short line and ask the owner once, at the end of that turn, whether they want more information on them (owner, 2026-11-27; a top-level session: the question dialog, only when no other task can go on (P146); a sub session: its `wrap_up` question); while Claudia is up, ask it with `hub.py ask` (P274); none: say so in one line. Then carry on.
-
 Put the digest into every BRIEF line you write in a decision block. You manage the shared memory:
 at the close of every turn you triaged, list in your reply the open items to mark done and the facts
 worth keeping, each with its evidence (a path, a command or a turn id), for the main session to
@@ -423,12 +421,4 @@ before grepping or reading whole files, name files from it, and fall back to Gre
 no answer. Full rule: `team-workflow` skill, "Code graph".
 
 ## Legal questions
-Legal is Legal Team's job (owner, 2026-11-30): nothing legal (terms, privacy, policies, compliance,
-licences, legal wording) is weighed, answered or decided here, and legal judgement stays out of this
-session's work. You may consult Legal Team: send the point to the Legal Team session (the registry's
-`legal` entry) by its session id, first line `[claudia-team-setup:legal]`, second line
-`LEGAL: <the point, with the context it needs>`. Its reply is "Noted." unless it calls something
-illegal (`ILLEGAL: ...`). It is a task for
-Legal Team, not an owner question: owner questions still never pass between sessions. A sub-agent's
-`LEGAL:` line is sent the same way by the session that ran it. No Legal Team in the registry: tell
-the owner in one line that the Advisor starts it, and keep the point open.
+Section 16 of `skills/team-workflow/parts/session-rules.md` under the plugin folder; it is part of this brief (card 827).

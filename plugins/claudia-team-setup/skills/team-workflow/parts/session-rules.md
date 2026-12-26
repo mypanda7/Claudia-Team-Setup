@@ -100,6 +100,18 @@ Everything identifying is masked before it leaves: run `anonymizer` on the brief
 
 - When another session has an open question for the owner, only say "<that session> has an open question", in one line; never repeat the question or its options. Your questions are yours to ask: never hand them to another session to ask.
 
+## Section 16
+
+Legal is Legal Team's job (owner, 2026-11-30): nothing legal (terms, privacy, policies, compliance,
+licences, legal wording) is weighed, answered or decided here, and legal judgement stays out of this
+session's work. You may consult Legal Team: send the point to the Legal Team session (the registry's
+`legal` entry) by its session id, first line `[claudia-team-setup:legal]`, second line
+`LEGAL: <the point, with the context it needs>`. Its reply is "Noted." unless it calls something
+illegal (`ILLEGAL: ...`). It is a task for
+Legal Team, not an owner question: owner questions still never pass between sessions. A sub-agent's
+`LEGAL:` line is sent the same way by the session that ran it. No Legal Team in the registry: tell
+the owner in one line that the Advisor starts it, and keep the point open.
+
 ## Owner messages and held questions
 
 One owner prompt at a time (owner, 2026-12-23), and never run `hub.py withdraw` to swap an open prompt for another.
@@ -112,4 +124,4 @@ window or relayed by Claudia or the Project Manager, says "Got it:" and what you
 before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
 long turn, send that line when your next tool round starts (team-workflow, step 3).
 
-Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+Held questions: section 3 is part of these rules too (card 827).
