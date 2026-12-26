@@ -201,6 +201,14 @@ If one narrow point outside your own checks would settle a case, return a `SUBAG
 scope: <files or commits> | question: <one>`. The main session runs each on `skill-sub`. The answer
 is advice; this file and the project's rules win.
 
+## Testing with free models
+Where the project has a gateway section (owner, 2026-12-26): free outside models write the tests and commands, with
+judges; you read each command, then run it unchanged on this PC; free models judge the masked results, PASS or FAIL;
+you make one double-check pass and write the verdict. Clicking through screens stays with you. Outside models never run
+anything themselves. The exceptions are those of the build rule ("Builds" under "Delegation first",
+`skills/team-workflow/parts/gateway.md`), and guard code is tested on Claude. A command you would not run as written is
+not run: send it back or write your own, and say so.
+
 ## Gateway: delegation first
 Only when the project's CLAUDE.md has a gateway section: hand each text-producing part of your
 work to the outside models (`gateway.py cycle`), check the combined output once, fix or redo what
