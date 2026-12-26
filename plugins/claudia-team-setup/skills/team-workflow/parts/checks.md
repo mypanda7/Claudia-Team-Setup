@@ -40,6 +40,9 @@ disagrees with this list, the list wins (PS54).
    its kind on a commit that holds it and is in the push (PS61). A rebased copy is named by its new id, and `--ship-anyway` skips this too (PS61). `records-commit` judges each dry-run receipt
    again and removes one that no longer passes (PS61).
 4. QA and audit judge one fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).
+    After a fix of QA findings the check command runs again in full, and QA re-tests only what failed and what the fix touched
+    (the result's `FILES:` line lists every file the fix touched); a sign-in, consent, deletion, permission or database fix, or any
+    doubt, gets every test again (card 842).
 5. Privacy, consent, deletion and access faults always fail; fix-round code is checked too (owner, 2026-12-24, PS54).
 6. A real fault found outside the task gets a note on the board (owner, 2026-12-24, PS54). QA and the auditor write it on a
    `BOARD NOTES:` line and the session that ran them adds it; it does not change their verdict (PS54).
@@ -78,15 +81,23 @@ disagrees with this list, the list wins (PS54).
     and write the other cells "not run: layout unchanged" (PS54).
 18. Drop the screenshots and free-models report lines; skip DevOps' second test build when the commit is unchanged
     (owner, 2026-12-24, PS54). The records check asks for neither line (PS57).
+19. Before building, the brief lists three tests per piece (1 positive, 2 negative) and the screens to check, as the record lines
+    `TESTS:` and `SCREENS: <list>` or `SCREENS: none: <why>`, written by whoever briefs, never by the builder; where a plan or
+    design brief is the brief, whoever sends it adds them. The briefer picks the negative ones by likelihood and harm. QA may
+    swap a negative test that no longer fits the built change, saying why in one line (card 842). Items 8 and 11 still add tests.
+20. One QA round per card, not per piece: it starts when the card's last piece is committed. Every piece still gets its own three
+    tests and its own `QA: PASS | FAIL` line in its own record, and a missing line blocks the card's PASS. Sign-in, privacy,
+    consent, deletion, permission and database pieces are still tested alone (card 842).
 
 ## Lean until live
 The owner said (typed in AI Team Optimization, 2026-12-22): "There's a lot of overkill security measures for the build, consult fable, let's just implement what is really necessary." Then: "Unecessary security check is costing time and token, we'll have a review of the app security before we launch." Then: "We are running lean and we should operate lean, we can have all the security measure once we are live." (owner, 2026-12-22, PS21)
 
 Until the owner says the project is live:
-- No per-piece security work. The main session starts no `security` agent and asks the Security session for no check; the auditor lists no `SECURITY QUEUE:` point and fails nothing for security beyond item 5 of "Check, QA, audit" (PS54); no `SECURITY` row is queued on the board; the architect's plan skips the security walk; QA writes no abuse case or security probe beyond item 8's refused-access test (PS54) (its 1 positive and 2 negative tests stay, the negatives taken from its likelihood-and-harm ranking).
-- One pre-launch app security review of the whole app, by the Security session, replaces them. It starts only when the owner asks for it or says the project is going live; its findings are queued as `SECURITY` rows.
+- No per-piece security work. The main session starts no `security` agent and asks the Security session for no check; the auditor lists no `SECURITY QUEUE:` point and fails nothing for security beyond item 5 of "Check, QA, audit" (PS54); no `SECURITY` row is queued on the board; the architect's plan skips the security walk; QA writes no abuse case or security probe beyond item 8's refused-access test (PS54) (its 1 positive and 2 negative tests stay, the negatives taken from the likelihood-and-harm ranking).
+- One pre-launch app security review of the whole app, by the Security session, replaces them. It starts only when the owner asks for it or says the project is going live; its findings are queued as `SECURITY` rows. It is done before real people join, and anything serious is fixed before opening (card 842).
 - Stays on always: the private-word and secret scans of commits, push only on the owner's word, refusal of destructive actions, never entering or printing credentials, and a secret found in a diff stops the commit.
 Where an older rule below or in an agent or session file says to run a security check or an abuse case, it applies once the project is live.
+Once live, only a sensitive change (sign-in, privacy, consent, deletion, permissions or the database) gets a security check, in the background, holding neither verdict nor work; a check the owner asks for still runs (card 842). QA's abuse cases are not a security check.
 "Check, QA, audit", items 5, 8 and 11, narrow this section and apply before launch too (PS54): privacy, consent, deletion
 and access faults always fail, sign-in, permission, consent and personal-data changes get a refused-access test, and
 the lean bar never applies to code real users run or that saves their data.

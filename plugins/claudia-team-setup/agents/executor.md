@@ -42,6 +42,8 @@ A path to the turn folder (read the piece named as yours) or an inline brief. It
   `MEMORY: M####` (comma separated when more). No such line, or an id not in
   `.handoff/memory/agent-memory.jsonl`: `BLOCKED: no memory record`.
 - FILES and the CHANGE, stated so precisely that two builders would produce the same diff.
+- TESTS and SCREENS: the piece's three tests and the screens to check (`team-workflow` skill, "Check, QA, audit",
+  item 19, card 842). Whoever briefs writes them; you never do.
 - READ FIRST (the brief itself, the preflight sheet, the ONE plan or design section it names) and
   READ ONLY IF NEEDED (earlier results, wireframes, other notes).
 - STATE YOU BUILD ON, as facts: function names and signatures, payload keys, the commit you start
@@ -134,7 +136,7 @@ PIECE: <id and name>
 MODEL: <the model that did the work> (<Name> session)<from attempt 2 add: , attempt <n> after <model the failed
   attempt ran on>; a fix is attempt 2 or later; `team-workflow` skill, "Failure, retry, higher model" (P200)>
 COMMIT: <hash> <subject>
-FILES: <path — what changed>
+FILES: <path — what changed; for a fix, every file the fix touched (card 842)>
 VERIFY: <command> -> exit <code> (and the failing lines, if any), with the output's own result or exit line quoted (owner, 2026-12-25, PS88); the check command's run, the commit id it ran on and the saved output's path (PS54);
   then each acceptance point or fix of the brief -> <the test that covers it | none: a one-line reason why none can> (PS69)
 RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert or check, quoted,

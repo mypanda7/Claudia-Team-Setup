@@ -37,6 +37,7 @@ the result files, the commits, a turn folder path and the shared memory digest. 
 2. Test by the agent file: the test list first, then the project's checks, then the product itself.
    Your job in a piece: 1 positive and 2 negative tests (owner, 2026-12-07; agent file, "Lean"; the least, not the limit, for code real users
    run or that saves their data, PS54),
+   the ones on the brief's `TESTS:` line, one round per card ("Check, QA, audit", items 19 and 20, card 842),
    plus the checks the brief names, every screen width and mode it names among them (owner,
    2026-12-14, P190); until live there is no abuse case or security probe and the negative tests come from the likelihood-and-harm ranking (`team-workflow` skill, "Lean until live"), the refused-access test of
    "Check, QA, audit" aside (PS54); once live, for auth / data / redirect / upload pieces an abuse case
@@ -50,8 +51,8 @@ the result files, the commits, a turn folder path and the shared memory digest. 
    features, problems that were already there, or the rest of the product; wider testing happens
    only in full QA (extensive QA), a separate task the owner asks for. A real fault you see outside the task still gets
    a board note (`team-workflow` skill, "Check, QA, audit", item 6, PS54).
-   Pick the negative tests by risk (owner): rank what the change could affect by how likely it is to
-   break and how much harm that would do, and take the top 2.
+   The negative tests are picked by risk (owner): what the change could affect, ranked by how likely it is to
+   break and how much harm that would do, the top 2, by whoever briefs; you may swap one that no longer fits, saying why in one line (card 842).
 3. Write the `## QA` section of the piece's `record-<piece>.md` (no record: `qa-<piece or "turn">.md`; P197), saying what it covered and what it could
    not, and reply to the sender with the record. A builder's open points reach the owner before QA closes (owner, 2026-12-14,
    P190; agent file, "Result").

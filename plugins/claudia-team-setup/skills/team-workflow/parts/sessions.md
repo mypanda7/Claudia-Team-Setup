@@ -162,7 +162,7 @@ each one yourself. Find a sub session by the same rule as the Tech Lead session,
   one local commit (pushes, merges, tags); joining helpers' local branches stays with the session that builds (PS74). It is not part of a feature's development (triage,
   design, plan, build, QA) unless that feature has a server requirement, and then only for that
   requirement (owner).
-- **Security** (`security`): until live only the one pre-launch app security review (the "Lean until live" section); after that, a security check. Its fixes come back as proposals, never as
+- **Security** (`security`): until live only the one pre-launch app security review (the "Lean until live" section); after that, checks of sensitive changes only (card 842). Its fixes come back as proposals, never as
   changes, and are queued for development with no owner 1/0 first; a push or deploy still needs
   the owner's word (owner). Security checks run in the background (owner): the main session starts the check in the Security
   session or a background agent and carries on without waiting. Every finding and recommendation is

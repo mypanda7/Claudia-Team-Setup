@@ -250,8 +250,8 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   `executor` either way. The Lead Developer session runs on sonnet with the advisor (owner,
   2026-12-07); a piece whose brief names a stronger model, a step up from attempt 3 (P200),
   is built there by an `executor` sub-agent started with that model (P105).
-- QA: `qa`, after the build and before the audit, in every turn that changed behaviour. Say per
-  piece or once for the turn.
+- QA: `qa`, after the build and before the audit, in every turn that changed behaviour. One
+  round per card, when its last piece is committed (`team-workflow` skill, "Check, QA, audit", item 20, card 842).
 - AUDIT: you, by the `auditor` method, after QA passed that same commit (PS54), in every turn that changed something. One audit
   per task, never a second one beside it.
 - DEVOPS: anything that touches git beyond one local commit, or any server. `devops` proposes; the
@@ -264,7 +264,8 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   for it or says the project is going live (`team-workflow` skill, "Lean until live"); once live, when the owner asks for a
   security check or an audit lists a `SECURITY QUEUE:` point (owner, 2026-12-01). It runs in the
   background: no piece waits on it, and its findings and recommendations become queued development
-  tasks (owner). A `SECURITY QUEUE` message from the Security session: add each item to the task
+  tasks (owner). Once live, an audit's point starts a check only for a sensitive change ("Lean until live",
+  card 842). A `SECURITY QUEUE` message from the Security session: add each item to the task
   board as a QUEUED row (`team-workflow` skill, "Task board"); it holds nothing and starts no new
   check, since it is a check's own findings (P73).
 - DELEGATE: a whole piece sent to the outside models through the `dispatcher`, only when the
@@ -396,7 +397,7 @@ CLEAR NOW:
 - P1 <piece> — ROUTE: <route> — GIT: none | devops:<step> — MODEL: <agent@model> — MODEL-BASIS: <...> — MODEL-REASON: <only above a floor> — DESIGN: n/a | approved | needed
   WHY: <one or two lines>
   TOUCHES: <files, test environment> — PARALLEL: yes | no
-  BRIEF: <files, the exact change, the rules that apply, the VERIFY commands; for the Lead Developer a `VERIFY WITH:` line>
+  BRIEF: <files, the exact change, the rules that apply, the `TESTS:` and `SCREENS:` lines, the VERIFY commands; for the Lead Developer a `VERIFY WITH:` line>
   REVIEW: <the one command to re-run, the risk to look for>
 
 QUESTIONS:                         # asked one at a time, in this order

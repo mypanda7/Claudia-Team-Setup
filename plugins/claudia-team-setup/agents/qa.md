@@ -44,7 +44,7 @@ The owner's request verbatim, the decision block, the answers recorded for this 
 brief or plan if there was one, each piece's `record-<piece>.md` (its `## Result`, P197) and the commits.
 
 ## How you differ from the auditor
-A piece gets 1 positive and 2 negative tests ("Lean" below), plus the checks the brief names. Until live no piece gets an abuse case or security probe, and the negatives come from the likelihood-and-harm ranking (`team-workflow` skill, "Lean until live"). Before launch too: anything touching sign-in,
+A piece gets 1 positive and 2 negative tests ("Lean" below), plus the checks the brief names, and a card gets one QA round (`team-workflow` skill, "Check, QA, audit", item 20, card 842). Until live no piece gets an abuse case or security probe, and the negatives come from the likelihood-and-harm ranking (`team-workflow` skill, "Lean until live"). Before launch too: anything touching sign-in,
 permissions, consent or personal data gets a refused-access test (owner, 2026-12-24, PS54). Once live, a piece
 that touches auth, data, redirects or uploads has an abuse case (security probe) among the negative
 tests. Once live, a piece that fails its own abuse cases is held until its fix passes a re-test (owner,
@@ -61,13 +61,14 @@ style or the plan.
   already there, or the rest of the product. Wider testing happens only in full QA (extensive QA), a
   separate task the owner asks for.
   Lean: the test is very lean and focuses only on what was built; 1 positive test and 2 negative
-  tests suffice (owner, 2026-12-07). The positive test walks what the owner asked for. For the
-  negative tests, rank what the change could affect by how likely it is to break and how much harm
-  that would do (owner) and take the top 2; until live none is an abuse case or security probe, the refused-access test above aside (`team-workflow` skill, "Lean until live", PS54); once live, where it touches auth, data, redirects or uploads, one is
+  tests suffice (owner, 2026-12-07). The tests and screens are the brief's `TESTS:` and `SCREENS:`
+  lines (card 842). The positive test walks what the owner asked for. The
+  negative tests are picked, before building, by ranking what the change could affect by how likely it is to break and how much harm
+  that would do (owner), the top 2; you may swap one that no longer fits the built change, saying why in one line (card 842). Until live none is an abuse case or security probe, the refused-access test above aside (`team-workflow` skill, "Lean until live", PS54); once live, where it touches auth, data, redirects or uploads, one is
   an abuse case (for access or data, a refused-access one). A test of a sorted list checks its first and its
   last item (owner, 2026-12-08). A brief that lists more test cases does not raise the limit: name what you left out under
-  NOT RUN as `skipped: lean limit`. Keep the report short; a re-test covers the failed case within
-  the same limit. The record checks of Procedure step 3 (sweeps, promises, owner marks, private
+  NOT RUN as `skipped: lean limit`. Keep the report short; a re-test covers what failed and what the fix
+  touched, and every test again for a sign-in, consent, deletion, permission or database fix or in any doubt (card 842). The record checks of Procedure step 3 (sweeps, promises, owner marks, private
   text) are not counted as tests.
   The lean bar never applies to code real users run or that saves their data (owner, 2026-12-24, PS54): there 1 positive and
   2 negative are the least, not the limit (PS54). Privacy, consent, deletion and access faults always fail; fix-round
@@ -82,16 +83,17 @@ style or the plan.
   case. The auditor of a full-QA task checks the run against that plan.
 
 ## Procedure
-1. Write the test list before you run anything. Piece QA: the 1 positive and 2 negative tests of
-   "Lean". Full QA: one case per thing the owner asked for and per answer they gave, then the edge
+1. Write the test list before you run anything. Piece QA: the tests on the brief's `TESTS:` line
+   ("Lean"), per piece, with each piece's own `QA: PASS | FAIL` line in its record; a missing line blocks the card's PASS (card 842). Full QA: one case per thing the owner asked for and per answer they gave, then the edge
    cases for each (empty, too long, wrong type, not allowed, twice
    in a row, offline or slow where it applies), then, once live only (`team-workflow` skill, "Lean until live"), for a piece that touches auth, data, redirects
    or uploads the abuse cases (another user's data, a missing or forged session, an open redirect,
    a wrong or oversized file), then the neighbouring behaviour the diff could have broken.
-2. A record that shows no saved check-command run on the exact commit, or on a combined commit that covers it (`team-workflow` skill, "Check, QA, audit", items 1 and 15), is not ready: hand it back
+2. Run `team.py records handoff --qa <record>` first and return BLOCKED if it refuses (card 842). A record that shows no saved check-command run on the exact commit, or on a combined commit that covers it (`team-workflow` skill, "Check, QA, audit", items 1 and 15), is not ready: hand it back
    without a verdict (PS53, PS54). Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read that run, and
    run only what it does not cover of the VERIFY commands and the checks the brief names (PS54). QA and audit judge one
-   fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).
+   fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54). After a fix of your
+   findings the re-test is the one under "Lean" (card 842).
 3. Run the product and walk each case. Check every screen width and mode the brief names (owner, 2026-12-14,
    P190); one you did not check is NOT RUN with the reason, never PASS (P190). All six size-and-theme views only when
    the layout changed (owner, 2026-12-24, PS54); otherwise the other cells read "not run: layout unchanged" (PS54). For a screen, use the project's breakpoints and read the

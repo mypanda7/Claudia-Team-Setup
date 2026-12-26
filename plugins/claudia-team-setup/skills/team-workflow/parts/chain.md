@@ -33,7 +33,8 @@
 5. **Plan.** Any API, data model, auth or job piece: `architect` (the Tech Lead session when the
    project has one, see Sessions). Its questions go to the owner, for a new
    requirement before the design starts (step 4, PS53); its plan is the executor's brief.
-6. **Build.** One piece per `executor` run, independent pieces at the same time ("Safe parallel work", PS74), with the model the decision block names. Every brief sent to the
+6. **Build.** One piece per `executor` run, independent pieces at the same time ("Safe parallel work", PS74), with the model the decision block names. Every brief carries the `TESTS:` and
+   `SCREENS:` lines ("Check, QA, audit", item 19, card 842). Every brief sent to the
    Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188). One local
    commit per piece. A BLOCKED piece waits for its answer, or for a small choice's go-ahead (step 3, P190); it is never built on an assumption.
    Once a piece is committed, restart the project's local app at once so the owner sees the change,
@@ -61,6 +62,7 @@
    project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with no screenshots report line
    ("Check, QA, audit", item 18, PS54).
 8. **QA.** A hand-off with no saved check-command run on its commit is not ready for QA (step 6, PS53, PS54).
+   QA runs `team.py records handoff --qa <record>` first and returns BLOCKED if it refuses (card 842).
    A temporary tool is held to the lean bar (this step's 1 positive and 2 negative tests, no extra hardening)
    unless the owner says full, or real users run it or it saves their data ("Check, QA, audit", item 11, PS53, PS54). A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
@@ -69,12 +71,12 @@
    every screen width and mode the brief names (owner, 2026-12-14, P190), all six size-and-theme views only when the layout
    changed ("Check, QA, audit", item 17, PS54). QA, audit and security run while the
    next piece is built (owner, 2026-12-14, P190). They are the finished piece's, and it is done only when QA and
-   the audit pass it (P190). `qa` (the QA Engineer sub session when the project has one), once a piece is committed (or once
-   for the turn when the decision block says so) (P190), with the request, the answers, the design brief or plan and the results. It writes
+   the audit pass it (P190). `qa` (the QA Engineer sub session when the project has one), once per card, when its last
+   piece is committed ("Check, QA, audit", item 20, card 842), with the request, the answers, the design brief or plan and the results. It writes
    the `## QA` section of the record (P197), and for every screen change `browser-pass.md` (owner); it commits none of them (PS22). The screenshots report line is
-   dropped ("Check, QA, audit", item 18, PS54). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), plus the checks the brief names; the lean bar never applies to code real users run or that saves their data ("Check,
-   QA, audit", item 11, PS54). Until live there is no abuse case or security probe beyond item 8 (the "Lean until live" section); the negative ones come from QA's likelihood-and-harm ranking. Its record says what it covered
-   and what it could not. BUGS go back to the tech lead as fix tasks; a fix is not reported done
+   dropped ("Check, QA, audit", item 18, PS54). QA tests very lean, only what was built: 1 positive and 2 negative tests per piece (owner, 2026-12-07), the ones the brief's `TESTS:` line lists, plus the checks the brief names; the lean bar never applies to code real users run or that saves their data ("Check,
+   QA, audit", item 11, PS54). Until live there is no abuse case or security probe beyond item 8 (the "Lean until live" section); the negative ones come from the likelihood-and-harm ranking ("Check, QA, audit", item 19). Its record says what it covered
+   and what it could not. BUGS go back to the tech lead as fix tasks; what the re-test covers is "Check, QA, audit", item 4 (card 842); a fix is not reported done
    until the `## QA` section (P197) has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`), or, for a fix commit whose re-test really failed (`RE-TEST <id>: FAIL`) and which a later fix commit of the same record replaced, a `SUPERSEDED <id>: <why>` line with that later commit's own `RE-TEST <later id>: PASS`; an UNCLEAR is asked of the owner by the QA session
    itself (or by the session that ran the `qa` agent).
 9. **Deviation sweep.** Every DEVIATION that touches an owner answer goes to the owner before the audit.

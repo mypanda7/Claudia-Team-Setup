@@ -46,7 +46,7 @@ These add to the numbered steps above.
   owner's 1 on the plan. The executor's brief names the plan's path.
 - **Step 6, build.** Pieces marked `PARALLEL: yes` start at the same time, those that write source too, one worktree each
   ("Safe parallel work", PS74); the block's order holds only where one piece needs another. The brief carries OWNER,
-  FILES and CHANGE, READ FIRST, READ ONLY IF NEEDED, STATE YOU BUILD ON, RULES, VERIFY and COMMIT (for the Lead Developer also `VERIFY WITH:`),
+  FILES and CHANGE, the `TESTS:` and `SCREENS:` lines ("Check, QA, audit", item 19, card 842), READ FIRST, READ ONLY IF NEEDED, STATE YOU BUILD ON, RULES, VERIFY and COMMIT (for the Lead Developer also `VERIFY WITH:`),
   plus the path of the project's preflight sheet when it has one. Decide a piece's tests with the
   `feature-tests` skill. To prove a branch before its pull request, use `dev-feature-test`.
   A video piece goes to the `video` agent.
@@ -55,8 +55,8 @@ These add to the numbered steps above.
   for a new one (P141). Step 8 is piece QA: only the
   feature built in this task and anything the change itself breaks; nothing beyond it is tested or
   reported (owner), except that a real fault seen outside the task gets a board note ("Check, QA, audit", item 6,
-  PS54). QA ranks what the change could affect by likelihood and harm (owner); its 1
-  positive test covers what was asked and its 2 negative tests come from the top of that ranking. Full QA (the whole product, a regression run, a security sweep) is never
+  PS54). Whoever briefs ranks what the change could affect by likelihood and harm (owner); the 1
+  positive test covers what was asked and the 2 negative tests come from the top of that ranking ("Check, QA, audit", item 19, card 842). Full QA (the whole product, a regression run, a security sweep) is never
   folded into it: it is a separate task, triaged on its own, that starts with a written
   `test-plan.md` in its turn folder (scope, areas, cases, environments, what cannot be tested)
   before any test runs, reusing `e2e-qa`, `testing-rules` and `app-audit` where they fit. Its
@@ -67,7 +67,7 @@ These add to the numbered steps above.
   and run it again. Until live the audit lists no `SECURITY QUEUE:` line and no security check starts (the "Lean until live" section); once live, add each `SECURITY QUEUE:` line to the task board ("Task board") as a queued
   development task and start a background security check on it without asking the owner (owner,
   2026-12-01), in the Security session or a background agent (P73); neither holds the verdict or
-  the work (owner).
+  the work (owner). The check starts only for a sensitive change ("Lean until live", card 842).
 - **Step 11, ship.** Use the skill that fits: `ship` (one finished branch), `wrap` (end of
   session), `hotfix`, `release-train`, `deploy` (manual deploy or automatic-deploy control).
   `test-gate` runs before any merge; `release-notes`, `announcement` and `ship-log` after. Each
