@@ -2150,9 +2150,33 @@ def tracked(r: Path, p: str) -> bool:
     return not subprocess.run(["git", "-C", str(r), "ls-files", "--error-unmatch", p], capture_output=True).returncode
 
 
-# A full git commit id (40 lowercase hex) on a line that talks about git is not a secret.
+# A full git commit id (40 lowercase hex) is not a secret when git proves it is a commit (owner, 2026-12-26, M0793): no
+# word on its line counts, and a tree, blob or tag id is no commit.
 GIT_SHA = re.compile(r"\b[0-9a-f]{40}\b")
-GIT_WORD = re.compile(r"\b(git|commit|sha|ls-remote|push|merge|rev-parse|HEAD|origin)\b", re.I)
+PROVEN_ID = ("gitsha" * 7)[:40]  # stands in for a proven id: as long, so a shape around it is still seen, at the same place
+
+
+@functools.lru_cache(maxsize=None)
+def is_commit(sha: str, repo: str, project: str) -> bool:
+    """Git's own answer, from the repo that is checked, the project, or the team clone their CLAUDE.md names. The id goes
+    in on stdin and is never looked up as a name; a replace ref cannot stand in for it and nothing is fetched to find it.
+    Any error or other answer is no."""
+    for where in dict.fromkeys(str(x) for base in (repo, project) if base for x in repos(Path(base))):
+        out = subprocess.run(["git", "--no-replace-objects", "--no-lazy-fetch", "-C", where, "cat-file", "--batch-check"],
+                             input=sha + "\n", capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if out.returncode == 0 and out.stdout.split()[:2] == [sha, "commit"]:
+            return True
+    return False
+
+
+def hide_commits(line: str, repo, project=None) -> str:
+    """The line with each proven commit id as PROVEN_ID; with no repo given none is proven. Both the check
+    (shaped_secret) and the records placeholder (redact_fixtures) read the line this way, so they agree on an id."""
+    if repo is None:
+        return line
+    return GIT_SHA.sub(lambda m: PROVEN_ID if is_commit(m[0], str(repo), str(project or "")) else m[0], line)
+
+
 # P158 (owner, 2026-12-12): nor is one that is a middle part of a web link's path (a source permalink); a token
 # after "?", "#" or "=" is still stopped. The builder's limits, not the owner's: the link ending just before the id
 # is plain (no port, "user@" or "%"), and no "?", "#" or "=" stands anywhere before it in its unbroken word, so one
@@ -2380,7 +2404,7 @@ def added_pieces(repo, *args, at: str = ""):
 
 
 def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: list = None, at: str = "") -> bool:
-    """A secret shape in one added line, as both commit guards read it: a full git id on a git line is not one,
+    """A secret shape in one added line, as both commit guards read it: a full id git proves to be a commit is not one (hide_commits),
     nor is a line that only reads a password from the environment (owner, 2026-12-09), nor a value written as
     code (P120, limits above CODE_VALUE). Where a made-up value may stand, such a line is one only if it holds
     a real key format or a value from the repo's secret settings files (owner, 2026-12-09, P124). Those places
@@ -2404,8 +2428,7 @@ def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: lis
         packed = re.fullmatch(r"assets/[^/]+\.js", name)
     raw = line
     line = URL_SHA.sub(r"\1gitsha", line)
-    if GIT_WORD.search(line):
-        line = GIT_SHA.sub("gitsha", line)
+    line = hide_commits(line, repo, project)
     source = SOURCE_FILE.search(path)
     py = path.endswith(".py")
     code = (LITERAL_IN_PY if py else LITERAL_IN_CODE if source else LITERAL_IN_FILE).sub(r"\1 ", ENV_READ.sub(r"\1", line))
@@ -2414,7 +2437,7 @@ def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: lis
     if path.endswith((".ts", ".tsx")):
         code = TYPE_ONLY.sub(" ", code)
     code = CODE_VALUE.sub(" ", code)
-    if packed:  # raw: one packed line holds enough words to pass for a git line or a commit link
+    if packed:  # raw: a commit id is not excused in the packed code
         values = settings_values(str(repo))
         if project is not None:
             values |= settings_values(str(project), project_values)
@@ -3210,14 +3233,17 @@ def rec_git_selftest() -> None:
         assert "outside .handoff/: out.txt" in probs, probs
         assert "secret shape in .handoff/b.md" in probs, probs
         assert not any("zqvalsecret" in x for x in probs)
-        sha = "330e1a47f7908561464c89a7ca89f29670d2ba92"
+        sha = hashlib.sha1(b"zq-made-up").hexdigest()
+        real = run_git(r, "rev-parse", "HEAD").strip()
+        (r / ".handoff" / "e.md").write_text(f"note {real}\n", encoding="utf-8")
         (r / ".handoff" / "f.md").write_text(f"- `git push`: ls-remote: {sha}\n", encoding="utf-8")
         (r / ".handoff" / "g.md").write_text(f"note {sha}\n", encoding="utf-8")
         (r / ".handoff" / "h.md").write_text(f"commit token = {sha}\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         probs = commit_problems(r)
-        assert "secret shape in .handoff/f.md" not in probs, probs
-        assert "secret shape in .handoff/g.md" in probs, "a bare 40-hex with no git word still counts"
+        assert "secret shape in .handoff/e.md" not in probs, "a commit of this repo passes with no git word (card 871)"
+        assert "secret shape in .handoff/f.md" in probs, "an id nothing proves stops on a git line too (card 871)"
+        assert "secret shape in .handoff/g.md" in probs, "a bare 40-hex that is no commit still counts"
         assert "secret shape in .handoff/h.md" in probs, "token = <value> still counts on a git line"
         (r / ".handoff" / "checkpoints").mkdir(exist_ok=True)  # PS34: the stop says whose file it is, when that is knowable
         (r / ".handoff" / "checkpoints" / "dev.md").write_text("working in t9\n", encoding="utf-8")
@@ -3233,7 +3259,7 @@ def rec_git_selftest() -> None:
         assert "secret shape in .handoff/j.md" in probs, ("P116: a typed fallback still counts", probs)
         # Owner, 2026-11-27: FILES vs commit, MEMORY committed, FIX re-tested, owner quotes on record.
         subprocess.run(git + ["reset", "-q"], check=True)
-        for f in ("b.md", "f.md", "g.md", "h.md"):
+        for f in ("b.md", "e.md", "f.md", "g.md", "h.md"):
             (r / ".handoff" / f).unlink()
         (r / "x").mkdir()
         (r / "x" / "a.py").write_text("a\n", encoding="utf-8")
@@ -3827,9 +3853,9 @@ def is_picture(raw: bytes) -> bool:
     return raw.startswith(PICTURES) or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")
 
 
-def redact_fixtures(path: Path, values=()) -> int:
+def redact_fixtures(path: Path, values=(), repo=None) -> int:
     """Replace secret shapes in one record file with a placeholder; returns the count (values never printed).
-    A full git commit id on a line that talks about git stays, as in commit_problems. On a line with a shape, any
+    A full id that git proves to be a commit of `repo` or its team clone stays, as in commit_problems. On a line with a shape, any
     of `values` (the settings values) and any key format on it are replaced too."""
     count = 0
     raw = path.read_bytes()
@@ -3838,13 +3864,12 @@ def redact_fixtures(path: Path, values=()) -> int:
     text = raw.decode("utf-8", errors="surrogateescape")
     def clean(line):
         nonlocal count
-        git_line = bool(GIT_WORD.search(line))
-        if not SHAPES.search(GIT_SHA.sub("gitsha", line) if git_line else line):
+        seen = hide_commits(line, repo)
+        if not SHAPES.search(seen):
             return line
         # Spans taken from the whole line, then joined: a shape can end inside a settings value (one with a space),
         # and a value can hold the word that made the line a shape.
-        spans = [m.span() for rx in (SHAPES, KEY_FORMAT) for m in rx.finditer(line)
-                 if not (git_line and GIT_SHA.fullmatch(m.group(0)))]
+        spans = [m.span() for rx in (SHAPES, KEY_FORMAT) for m in rx.finditer(seen)]
         spans += [m.span() for v in values for m in re.finditer(re.escape(v), line)]
         out, at = "", 0
         for a, b in sorted(spans):
@@ -3910,7 +3935,7 @@ def git_records_commit(a) -> None:
         for n in filter(None, run_git(r, "diff", "--cached", "--name-only").splitlines()):
             f = r / n
             if n.startswith(".handoff/") and f.is_file():
-                c = redact_fixtures(f, settings_values(str(r)))
+                c = redact_fixtures(f, settings_values(str(r)), r)
                 if c:
                     print(f"redacted {c} secret shape(s) in {n}")
                     run_git(r, "add", "--", n)
@@ -5202,12 +5227,12 @@ def git_selftest() -> None:
         f = Path(tmp) / "x.md"
         sha = "a" * 40
         f.write_text("token = abc123abc123abc123abc123\ncommit " + sha + "\nplain\n", encoding="utf-8")
-        assert redact_fixtures(f) == 1, "one fixture redacted"
+        assert redact_fixtures(f) == 2, "the value and an id nothing proves (card 871)"
         t = f.read_text(encoding="utf-8")
-        assert FIXTURE in t and "abc123abc123" not in t and sha in t, "value gone, git sha kept"
+        assert "abc123abc123" not in t and sha not in t and "commit " + FIXTURE in t, "both gone, the git word kept"
         assert redact_fixtures(f) == 0, "second run changes nothing"
         f.write_text(sha + "\n", encoding="utf-8")
-        assert redact_fixtures(f) == 1, "bare sha (no git word) redacted, as the check flags it"
+        assert redact_fixtures(f) == 1, "a bare id redacted, as the check flags it"
         shape = ("tok" + "en = " + "abc123" * 4).encode()  # built here: the commit guard refuses it spelled out
         png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\x89 " + shape + b"\n"
         f.write_bytes(png)
@@ -5829,10 +5854,64 @@ def guard_selftest(only=None) -> None:
                 run_git(c, "config", "--unset", setting)
                 assert not missed, ("871 missed with git always in color", setting, missed)
 
+        def commit_ids() -> None:  # a full id passes only when git proves it is a commit
+            subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+            subprocess.run(g + ["push", "-q", "-f", "origin", "main"], check=True, capture_output=True)
+            fake = hashlib.sha1(b"zq-made-up").hexdigest()
+            named = hashlib.sha1(b"zq-made-up-2").hexdigest()  # a branch, a tag and a replace ref carry this name
+            for ref in ("heads", "tags", "replace"):
+                run_git(c, "update-ref", f"refs/{ref}/{named}", first)
+            run_git(c, "-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "-m", "t", "zq-tag")
+            tag, tree = (run_git(c, "rev-parse", x).strip() for x in ("refs/tags/zq-tag", "HEAD^{tree}"))
+            blob = run_git(c, "rev-parse", "HEAD:a.txt").strip()
+            # a commit only the remote holds: a partial clone must not fetch it to prove it
+            far = run_git(o, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", "-m", "far", tree).strip()
+            run_git(o, "update-ref", "refs/heads/far", far)
+            for k, v in (("extensions.partialClone", "origin"), ("remote.origin.promisor", "true"), ("core.repositoryFormatVersion", "1")):
+                run_git(c, "config", k, v)
+            pr, team = Path(tmp) / "ids-project", Path(tmp) / "ids-team"
+            ids = {}
+            for where, body in ((team, "team\n"), (pr, f"- TEAM REPO CLONE: {team.as_posix()}\n")):
+                subprocess.run(["git", "init", "-q", str(where)], check=True)
+                (where / "CLAUDE.md").write_text(body, encoding="utf-8")
+                run_git(where, "add", "CLAUDE.md")
+                run_git(where, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", where.name)
+                ids[where] = run_git(where, "rev-parse", "HEAD").strip()
+            stop = {"made up": f"git push: ls-remote {fake}", "ref name": f"push {named}", "sk": f"commit sk-{fake}",
+                    "halves": f"commit {fake}-{fake}", "tree": f"commit {tree}", "blob": f"commit {blob}", "tag": f"commit {tag}",
+                    "upper": f"commit {first.upper()}", "longer": f"commit {first}a", "word": f"commit {'tok' + 'en'} = {first}",
+                    "key beside": f"commit {first} {key}", "sk real": f"commit sk-{first}", "bearer": f"commit {'Bear' + 'er'} {first}",
+                    "second id": f"commit {first} {fake}", "remote only": f"commit {far}"}
+            wrong = [n for n, x in stop.items() if not shaped_secret("+" + x, "a.md", c, pr)]
+            wrong += [f"no proof: {n}" for n, where in (("no repo", None), ("not a repo", Path(tmp)), ("no folder", Path(tmp) / "none"))
+                      if not shaped_secret(f"+commit {first}", "a.md", where)]
+            wrong += [f"stopped: {n}" for n, one in (("own", first), ("project", ids[pr]), ("team clone", ids[team]))
+                      if shaped_secret(f"+x {one}", "a.md", c, pr)]
+            f = Path(tmp) / "ids.md"
+            f.write_text(f"x {ids[pr]}\nx {ids[team]}\npush {fake}\n{'tok' + 'en'} = {ids[pr]}\n", encoding="utf-8")
+            try:
+                redact_fixtures(f, (), pr)
+            except TypeError:
+                wrong.append("redact takes no repo")
+            if f.read_text(encoding="utf-8") != f"x {ids[pr]}\nx {ids[team]}\npush {FIXTURE}\n{FIXTURE}\n":
+                wrong.append("redact")
+            if not refused("ids.txt", f"push {fake}\n".encode()):
+                wrong.append("commit-team")
+            subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+            commit({"ids.txt": f"x {first}\n"})
+            if "ready: " not in push():
+                wrong.append("push of a real id")
+            commit({"ids.txt": f"push {fake}\n"})
+            commit({"ids.txt": "gone\n"})
+            got = push()
+            if not got.startswith("STOP: secret shape") or fake in got:
+                wrong.append("push, added then removed")
+            assert not wrong, ("871 commit ids", wrong)
+
         def page_build() -> None:  # item 2
             page_build_selftest(Path(tmp) / "b")
 
-        for case in (formats, line_ends, encoded, outgoing, colored, page_build):
+        for case in (formats, line_ends, encoded, outgoing, colored, commit_ids, page_build):
             if only in (None, case.__name__):
                 case()
 

@@ -31,9 +31,13 @@
   a plain host without a port or `user@`, plain characters in the path up to the id, at least one more part after
   the id, and no `?`, `#` or `=` earlier in the same unbroken word, so `href="` or `url=` written against a link
   stops it too. The host and path limits are checked on the link that ends just before the id, not on one around
-  it, and only one id per unbroken word passes. An id on a line that talks about git (such as one with the word
-  `commit`) passes as before, wherever it stands (P158). Neither commit id rule holds in the built page's packed
-  script (below): an id of 40 or more hex characters there stops, on a git line and inside a link too (card 723). A value written as code is no secret shape (P120):
+  it, and only one id per unbroken word passes. Anywhere else a full id (exactly 40 lowercase hex)
+  passes only when git proves it is a commit of the repo being checked, of the project, or of the `TEAM REPO CLONE:` its
+  CLAUDE.md names (owner, 2026-12-26, M0793). No word on the line counts, and an id of a tree, blob or tag, or of a commit
+  this machine does not hold, stops (card 871). Only the id is excused: a commit id written as the value of a password or token still stops (card 871). A records
+  commit keeps a proven id and puts its placeholder on any other one; `commit-team` and the pushes only stop (card 871).
+  Write short ids (7 to 12 characters) in records: they are no secret shape (card 871). Neither commit id rule holds in the built
+  page's packed script (below): an id of 40 or more hex characters there stops, inside a link too (card 723). A value written as code is no secret shape (P120):
   one `${...}` of a name or one call that closes a template string (more `&x=` parameters may come first), or a
   dotted call chain closed on its line. Key shapes inside it are still caught. Nothing else typed is told apart
   there: not a value spelled like a name or method in the code, not up to 5 characters in an `&x=` parameter,
