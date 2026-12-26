@@ -6874,6 +6874,8 @@ class ChatStore:
             coming = granted or r in self.notices and self._waking(r, m["id"], now, busy) or self._row_waits(r, now)
             late = now - self.retried.get(m["id"], self.meta[m["id"]][0]) > UNDELIVERED
             out[r] = {"id": m["id"], "state": "undelivered" if late or self._in(m, "held") else "waking" if coming else "waiting"}
+            if self._in(m, "held"):
+                out[r]["lost"] = True  # (card 792) it did not arrive: Try again alone hands it out, unlike one that only waited long
             if m.get("restored") and m["id"] not in self.retried:
                 out[r]["restored"] = True
             sid = self.started.get(r)
@@ -25812,6 +25814,7 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
         assert m["state"] == "sent", "queued again on one look"
         later(5)
         assert m["state"] == "queued" and "tech-lead" in hub.chat.notices, ("not queued again", m["state"])
+        assert "lost" not in held(), ("one that goes out again by itself is marked lost", held())
         code, text = hook()
         assert code == 2 and again(m["id"]) in text, ("the second hand-out does not say so", text)
         tape(shows(m))
@@ -26051,10 +26054,12 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
         tape(other(), key="devops")
         looks()
         assert m["state"] == "queued" and state(m) == "held" and take("devops") is None, ("given again by itself", state(m))
+        assert held("devops") == {"id": m["id"], "state": "undelivered", "lost": True}, ("a lost message is not marked apart", held("devops"))
         code, lines = delivery_check(sd[0], proj, now=wall[0] + HELD_DUE_MIN * 60 + 60)  # no wake hands it over, so none is asked for
         assert lines[0].startswith("devops HELD ") and "WAKE devops" not in lines, ("a wake for a message held for Try again", lines)
         assert json.loads(queue_ids(sd[0], proj)[1])["rows"] == [], ("its row is named to be woken", queue_ids(sd[0], proj))
         assert hub.chat.retry(m["id"], window()["pair"]) == (200, {})
+        assert "lost" not in held("devops"), ("still marked lost after Try again", held("devops"))
         now[0] += RETELL
         said = take()
         assert said == ["devops"], ("Try again wakes nobody", said)
