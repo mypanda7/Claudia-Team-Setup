@@ -73,7 +73,9 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
   decide.
 - A builder that a guard stops reports it, and never rewrites the line to get past (owner, 2026-12-09). In sessions
   too, no session, agent or helper changes a record, or anything else a check reads, to get past that check: it stops
-  and reports `BLOCKED` with the refusal (P118).
+  and reports `BLOCKED` with the refusal (P118). Doing the
+  missing work and recording what was actually done ("fix what it names") is not getting past a check; changing
+  how an unchanged fact reads so the check accepts it is (P118).
 - Legal does not stop work from moving forward; the app can be revised later (owner, 2026-12-03).
   In sessions too, no design, brief or build waits for a Legal note; Legal Team still calls out what is
   illegal. A legal document is revised only on the owner's command ("Legal documents", PS55).
