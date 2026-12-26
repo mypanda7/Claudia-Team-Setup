@@ -2473,10 +2473,11 @@ SKIP_WORD = re.compile(r"(?i)(?<![\w-])(?:skip(?:s|ped|ping)?|not|no|without|lef
                        r"deferred|waived|to come)(?![\w-])|n['’]t\b")
 NAMED_FIRST = ' (what ran is named before "->", with no skip word such as "not", "only" or "later" there)'
 # card 842: words leaked again, so a full-run line is read by its structure: the whole VERIFY line is this and nothing else.
+# card 829: <redacted-fixture> is what the records save writes over the quote's commit id
 FULL_RUN_LINE = re.compile(
     r"(?:full check|full selftest(?: of the (?:release [0-9]+ )?tip)?|(every selftest that reads a changed file),?)"
     r" on ([0-9a-f]{7,40}) -> exit 0, "
-    r'"(?:(?:FULL ([0-9a-f]{7,40}): )?ALL PASSED of [1-9][0-9]*|all passed ([0-9a-f]{7,40})|(?(1)selftest ok|(?!)))"'
+    r'"(?:(?:FULL (?:([0-9a-f]{7,40})|<redacted-fixture>): )?ALL PASSED of [1-9][0-9]*|all passed ([0-9a-f]{7,40})|(?(1)selftest ok|(?!)))"'
     r"(?: \((?:[A-Za-z]:)?[\w.~*-]*(?:[\\/][\w.~*-]+)+\.(?:log|txt)\))?")
 FULL_RUN_FORM = ('VERIFY: full check on <that commit or a later one> -> exit 0, "ALL PASSED of <n>" (<log path>). It is the '
                  'whole line, with nothing else on it or wrapped under it. It may also start "full selftest of the tip", '
@@ -2901,6 +2902,12 @@ def handoff_selftest() -> None:
                 f'full check on {later} -> exit 0, "ALL PASSED of 15" (stands for <c>)',
                 'full check on 1234abc -> exit 0, "all passed 1234abc"',
                 'full check on <c> -> exit 0, "selftest ok"',
+                # card 829: only the placeholder the records save writes, in that one spot
+                'full check on <c> -> exit 0, "FULL <redacted>: ALL PASSED of 15"',
+                'full check on <c> -> exit 0, "FULL <redacted-fixture> not: ALL PASSED of 15"',
+                'full check on <c> -> exit 0, "FULL <redacted-fixture>: ALL PASSED of 15, ran half"',
+                'full check on <c> -> exit 0, "all passed <redacted-fixture>"',
+                f'full check on {later} -> exit 0, "FULL <redacted-fixture>: ALL PASSED of 15"',
                 'every selftest that reads a changed file, on <c> -> exit 0, "dropped selftest ok"'):
             line = line.replace("<c>", holds)
             assert not full_run_on(f"VERIFY: {line}\n", r, tool), line
@@ -2933,6 +2940,7 @@ def handoff_selftest() -> None:
                                  'full selftest of the release 6 tip on <c> -> exit 0, "ALL PASSED of 18" (D:/x/full-run.log)',
                                  'full check on <c> -> exit 0, "FULL <c>: ALL PASSED of 15" (checks/a.log)',
                                  f'full check on <c> -> exit 0, "FULL {whole}: ALL PASSED of 18"',
+                                 'full check on <c> -> exit 0, "FULL <redacted-fixture>: ALL PASSED of 15" (checks/a.log)',
                                  f'full check on {whole} -> exit 0, "all passed <c>"',
                                  'full check on <c> -> exit 0, "ALL PASSED of 15"\nNOTE: lint was skipped',
                                  'every selftest that reads a changed file on <c> -> exit 0, "ALL PASSED of 15"',
