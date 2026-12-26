@@ -227,7 +227,7 @@ answers are never sent. Without that section nothing here changes.
   in a file that is not `.md` (P149), or any line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file (P183). The proof is one line per such commit of exactly
   `RED WITHOUT FIX: <commit>: "<what the failed run printed>"`, the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing
   quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`. The commits are every id on
-  every FIX and COMMIT line and every id written anywhere else in the result whose commit is on no remote and is an ancestor of a commit on those lines, or a FIX line names no commit (card 896), except a base named only as `on top of <commit>` (P178). A change with no
+  every FIX and COMMIT line and every id written anywhere else in the result whose commit is on no remote (unless another record's `COMMIT:` line claims it and no FIX or COMMIT line here names it, card 896), except a base named only as `on top of <commit>` (P178). A change with no
   test writes `not applicable: <why>` (P152), never for a commit that adds tests (P178); a test of something that already worked may write `RED WITHOUT FIX: <commit>: none: <why>`
   (owner, 2026-12-13, P182), which the auditor judges and which never covers a commit a FIX line names, nor any commit where a FIX line names no commit (P182).
   Here that means QA and the audit (PS53): a badly written proof line is a note, a bug fix with no failing test still
