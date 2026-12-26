@@ -11591,6 +11591,11 @@ def clean_unsaved(git, path, links):
     code, out = run_git(git, path, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignored"], True)
     if code != 0 or out is None:
         return "unreadable"
+    code, tags = run_git(git, path, ["ls-files", "-v", "-z"], True)
+    if code != 0 or tags is None:
+        return "unreadable"
+    if any(e and not e.startswith(b"H ") for e in tags.split(b"\0")):
+        return "unsaved changes"  # skip-worktree or assume-unchanged: status never looks at that file, so nobody knows it is saved
     for entry in out.decode("utf-8", "replace").split("\0"):
         if not entry:
             continue
@@ -12764,6 +12769,12 @@ def clean_selftest():
             assert " project %s removed" % head[:7] in log and log.count(" kept") == 9, log
             assert clean_run(pj, dict(facts, list="0" * 64), sd, now) == (False, "the list changed")
             assert "--" + "force" not in inspect.getsource(clean_remove) and "rmtree" not in inspect.getsource(clean_remove)
+            look = lambda n: clean_check(pj, git_exe(pj), item(n), set(), now)[0]
+            for flag in ("--skip-worktree", "--assume-unchanged"):  # (QA B1) git status does not look at these files
+                hid = copy(flag[2:])
+                pathlib.Path(hid, "f.txt").write_text("changed")
+                g(hid, "update-index", flag, "f.txt")
+                assert look(flag[2:]) == "unsaved changes", "FAIL an edit hidden by %s may go: %s" % (flag, look(flag[2:]))
         finally:
             CLEAN_ROOT[0] = saved
 
