@@ -2480,13 +2480,14 @@ NAMED_FIRST = ' (what ran is named before "->", with no skip word such as "not",
 ALL_PASSED = re.compile(r"(?i)(?:FULL [0-9a-f]{7,40}: )?all passed(?: of [1-9]\d*| [0-9a-f]{7,40}(?:\.\.\.)?)?")
 SELFTEST_OK = re.compile(r"(?i)(?:[\w-]+(?:\.py)? )?selftest ok")
 CHANGED_SELFTESTS = "every selftest that reads a changed file"
-NEVER_RAN = re.compile(r"(?i)\bcrash(?:e[sd]|ing)?\b|\bpostpon(?:e[sd]?|ing)\b|\bnever (?:been )?r[au]n\b|n['\u2019]t (?:been )?r[au]n\b")
-# not the run's own words: backticks, quotes, a log's path
+TAKEN_BACK = re.compile(rf"(?i)\bcrash(?:e[sd]|ing)?\b|\bpostpon(?:e[sd]?|ing)\b|\bnever\b|{SKIP_WORD.pattern[4:]}")
+# not the line's own words: backticks, quotes, a log's path
 QUOTED = re.compile(r"`[^`]*`|\"[^\"]*\"|\b[A-Za-z]:[\\/][^\s,;)]*|[^\s,;()]+\.(?:log|txt|md)\b")
 # true after a pass, though it holds a skip word
 PASS_REMARK = re.compile(r"(?i)\brun alone\b|\bcase skipped by the OS\b|\bnot a failure\b")
-QUOTE_RESULT = (NAMED_FIRST[:-1] + '; the quote is the runner\'s own whole-run result, with no skip or crash word after the '
-                '"exit 0" outside quotes)')
+QUOTE_RESULT = (NAMED_FIRST[:-1] + '; the quote is the runner\'s own whole-run result, and no skip, '
+                'postponed, crash or "never" word stands anywhere on the VERIFY line outside quotes: other remarks go on '
+                'a NOTE: line)')
 
 
 def run_heads(value: str):
@@ -2519,15 +2520,15 @@ def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
 def full_run_on(text: str, repo: Path, sha: str) -> bool:
     """A VERIFY line shows a full check or full selftest run, exit 0, on `sha` or a later commit that holds it (PS94).
     One sentence says all three: "No full selftest" beside another check's exit 0 is no run. The run quotes its own
-    whole-run result, and nothing outside quotes says it crashed, was postponed, never ran or was skipped (card 842)."""
-    for _, v in verify_values(text):
+    whole-run result, and nothing on the whole VERIFY line, outside quotes, says that something crashed, was postponed,
+    never ran or was skipped (card 842)."""
+    for label, v in verify_values(text):
+        if TAKEN_BACK.search(PASS_REMARK.sub(" ", QUOTED.sub(" ", f"{label} {v}"))):
+            continue
         for part, run, head in run_heads(v):
             quotes = re.findall(r'"([^"]*)"', run[len(head):])
             proven = any(ALL_PASSED.fullmatch(q) or CHANGED_SELFTESTS in head and SELFTEST_OK.fullmatch(q) for q in quotes)
-            plain = QUOTED.sub(" ", run)
-            passed = VERIFY_PASS.search(plain)  # none when the "exit 0" is itself quoted: then all of it is read
-            tail = PASS_REMARK.sub(" ", plain[passed.end():] if passed else plain)
-            if not proven or NEVER_RAN.search(plain) or SKIP_WORD.search(tail):
+            if not proven:
                 continue
             if not VERIFY_BAD.search(v) and FULL_RUN.search(head) and VERIFY_PASS.search(run) and "OWED" not in part and not OWN_SELFTEST.search(part) and any(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, x],
                                   capture_output=True).returncode == 0 for x in re.findall(r"\b[0-9a-f]{7,40}\b", part)):
@@ -2907,6 +2908,8 @@ def handoff_selftest() -> None:
                                  'full selftest of the tip on <c> -> exit 0 on all 15 steps, "ALL PASSED of 15" (D:/made up/x.log)',
                                  'full check on <c> -> exit 0 (run alone), "FULL <c>: ALL PASSED of 15" (D:/x/not/skip.log)',
                                  'full check -> exit 0, "all passed <c>", "3 skipped", "it never ran", "postponed", `skip crash`',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15"; saved "skipped; it never ran", `- crashed`',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15"\nNOTE: lint was skipped',
                                  'every selftest that reads a changed file (x.py) on <c> -> exit 0, "selftest ok"')),
                              *((f"VERIFY: {line.replace('<c>', holds)}\n", True) for line in (
                                  'full selftest postponed -> exit 0 on <c>',
@@ -2914,6 +2917,18 @@ def handoff_selftest() -> None:
                                  'full selftest postponed -> exit 0 on <c>, "ALL PASSED of 15"',
                                  'every selftest that reads a changed file postponed -> exit 0 on <c>, "records selftest ok"',
                                  'full check on <c> -> exit 0, "ALL PASSED of 15", the hub part postponed',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15"; full test postponed',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15". Full test postponed.',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15". The full run was skipped.',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15" - full test postponed',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15"; then it crashed',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15". It never ran.',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15"\n  and half of it was skipped',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15"\n- the hub part postponed',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15", it never actually ran',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15", it was never actually run',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15", it never started',
+                                 'lint skipped; full check on <c> -> exit 0, "ALL PASSED of 15"',
                                  'every selftest on <c> -> exit 0, "records selftest ok"',
                                  'full check on <c> -> exit 0, all passed',
                                  'full check on <c> -> exit 0, "not all passed"',
