@@ -4081,7 +4081,7 @@ def parse_senders(text):
 
 def parse_history(raw):
     """{row: [entry]} of a history file, or None when it is not exactly what the hub writes. It holds only what was said:
-    no state, window, queue record or answer link, so nothing in it can be delivered or count as an approval."""
+    no state, window or queue record, so nothing in it can be delivered or count as an approval (`answers` is display only)."""
     def shape(d, keys, more=()):
         return isinstance(d, dict) and set(keys) <= set(d) <= set(keys) | set(more)
 
@@ -4102,7 +4102,7 @@ def parse_history(raw):
             if not (text(row, 64) and row and isinstance(conv, list)):
                 return None
             for e in conv:
-                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing")) and tid(e["id"])
+                if not (shape(e, ("id", "from", "text", "at", "files"), ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answers")) and tid(e["id"])
                         and e["id"] not in ids and e["from"] in ("me", "them") and text(e["text"], MAXREPLY)
                         and isinstance(e["at"], str) and TIME_RE.fullmatch(e["at"]) and saved_epoch(e["at"]) is not None
                         and isinstance(e["files"], list) and len(e["files"]) <= ATTACH_PER_MSG
@@ -4113,6 +4113,7 @@ def parse_history(raw):
                         and ("ask" not in e or e["from"] == "them" and tid(e["ask"]))
                         and ("reaction" not in e or e["from"] == "them" and e["reaction"] in REACTIONS)
                         and ("unconfirmed" not in e or e["from"] == "me" and e["unconfirmed"] is True)
+                        and ("answers" not in e or e["from"] == "me" and tid(e["answers"]))
                         and ("closing" not in e or e["from"] == "them" and e["closing"] is True)  # (PS62)
                         and ("who" not in e or e["from"] == "them" and text(e["who"], 60))
                         and ("key" not in e or e["from"] == "them" and text(e["key"], 64))
@@ -4973,6 +4974,8 @@ class ChatStore:
             if s["lost"] or len(good) < len(copies):
                 m["lostFile"] = True
             q = s["q"] and {"q": s["q"]["q"], "row": s["row"], "text": s["q"]["text"], "state": "answered"}
+            if q:
+                m["answers"] = q["q"]
             self.meta[m["id"]] = (now - age, None, [c[0] for _, c in good], q)
             if self._in(m, "out"):
                 m["state"] = "sent"  # (row 840 P4) handed over and not yet seen: still looked for
@@ -5112,7 +5115,7 @@ class ChatStore:
 
     def _kept_message(self, e):  # lock held. A finished message: its state is forced, whatever the file says
         m = {"id": e["id"], "from": e["from"], "text": e["text"], "at": e["at"], "state": "sent", "files": [], "kept": True}
-        for k in ("quote", "who", "key", "reaction", "preview", "unconfirmed", "closing"):
+        for k in ("quote", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answers"):
             if k in e:
                 m[k] = e[k]
         if "ask" in e:
@@ -5141,7 +5144,7 @@ class ChatStore:
         return dict({"id": m["id"], "from": m["from"], "text": m["text"], "at": m["at"],
                      "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], self._paths(m["id"]))
                                if os.path.isfile(p)]},
-                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing") if m.get(k)})
+                    **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answers") if m.get(k)})
 
     def _hinsert(self, row, m):  # lock held. (P266) A new message's own row, at once. Never raises
         if "via" in m:
@@ -14422,7 +14425,30 @@ def hdb_clear_case(tmp):
     two.close()
 
 
-HDB_CASES = (hdb_import_case, hdb_half_case, hdb_killed_case, hdb_edited_case, hdb_checked_case, hdb_nodb_case,
+def hdb_answer_case(tmp):
+    """An answer keeps the id of its question over restarts, queued or taken, so the page keeps its tick."""
+    sd, hpath, start, table, copies = hdb_env(tmp, "answer")
+    one = start()
+    w = one.pair(one.new_code("n")[1]["code"])[1]["pair"]
+    q = one.ask("tech-lead", "Ship it?")[1]["q"]
+    assert one.send("tech-lead", "1", WDB_ROWS, w, q=q)[0] == 200
+    one.drop_question(one.ask("developer", "Later?")[1]["q"])
+    links = lambda cs, row="tech-lead": [m["answers"] for m in cs.history(row, None, w)[1]["msgs"] if "answers" in m]
+    one.close()
+    two = start()  # the answer is still queued
+    assert links(two) == [q], "a queued answer lost its question over a restart"
+    hdb_take(two, "tech-lead")  # from here only the history holds it
+    two.close()
+    three = start()
+    assert links(three) == [q], "a taken answer lost its question over a restart"
+    assert links(three, "developer") == [], "a dismissed question came back answered"
+    three.close()
+    mine = {"id": "a" * 16, "from": "me", "text": "1", "at": "2026-01-01T00:00:00Z", "files": [], "answers": q}
+    for bad in (dict(mine, **{"from": "them"}), dict(mine, answers="not an id"), dict(mine, answers=1)):
+        assert parse_history(json.dumps({"v": 1, "rows": {"tech-lead": [bad]}}).encode()) is None, bad
+
+
+HDB_CASES = (hdb_answer_case, hdb_import_case, hdb_half_case, hdb_killed_case, hdb_edited_case, hdb_checked_case, hdb_nodb_case,
              hdb_invalid_case, hdb_cap_case, hdb_failed_case, hdb_clear_case)
 
 
