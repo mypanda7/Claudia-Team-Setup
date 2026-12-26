@@ -1,6 +1,6 @@
 # Team workflow part: the records commit and git scripts
 
-- **Step 12, records commit.** One records commit per task, at close (owner, 2026-12-22, PS22): the main session commits the task's records once, after the checkpoint, the summary and
+- **Step 12, records commit.** The main session may save (commit) a task's records after each QA or audit result (owner, 2026-12-26, PS22). A save with no new result is still early (owner, 2026-12-26, PS22), and the close save stays (owner, 2026-12-26, PS22): it follows the checkpoint, the summary and
   `team.py conversations build`. QA and the executors only write their files and make no records commit of their own; the audit reads the working files.
   Only where the project tracks `.handoff/` in git (`git ls-files -- .handoff` lists files): stage `.handoff/` alone (`git add -- .handoff`, never `-f`: the
   gateway maps stay git-ignored), run `team.py records check-commit`, and on `staged records ok` make ONE local commit `Team records: <task>`.

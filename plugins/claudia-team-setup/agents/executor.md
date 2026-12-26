@@ -116,7 +116,7 @@ brief names.
    (it does all of the following in one call: only this piece's files, never `-A`, never unrelated
    uncommitted files you found in the tree, the subject from the brief, the current branch, the attribution
    trailer your session shows, and the previous commit's author). Never plain
-   `git commit` (owner, 2026-12-09, P126), and never `git add` by hand: a project's notes and records are committed by the main session only, once per task, at close
+   `git commit` (owner, 2026-12-09, P126), and never `git add` by hand: a project's notes and records are committed by the main session only, after a QA or audit result or at close,
    with `team.py git records-commit` (P126, PS22); you only write your record's `## Result`. A guard stop is reported BLOCKED, never got past (see Rules). Never write git config.
    If the project marks an audit or another run as in flight (the brief says how), wait for it
    before committing, unless you build in a worktree of your own (PS74). No commit while a check is red or a point is open.
