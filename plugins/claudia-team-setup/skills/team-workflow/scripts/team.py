@@ -1329,6 +1329,9 @@ def board_table_rows(hub, text: str):
         elif head:
             yield head, cells
 
+# the only Next cells that say nothing is left: empty, "none" or "nothing left (to do)", with or without the names (card 847)
+BOARD_NOTHING_LEFT = re.compile(r"(?i)\s*(?:(?:none|nothing(?: is)?(?: left)?(?: to do)?|-|\u2013|\u2014)\.?)?\s*(?:Assigned:[^.;:]*\.?)?\s*")
+
 
 def board_done_keep(hub, row: dict, open_subs: set, counts: dict):
     """Why a row the board shows in Live / Done stays on it (card 847), or None when it may be archived. A false keep is fine."""
@@ -1343,8 +1346,10 @@ def board_done_keep(hub, row: dict, open_subs: set, counts: dict):
     if "held" in row["tags"] or row.get("waiting"):
         return "held or waiting"
     # P<n> names a part of a card; hub.PARTIAL knows only S<n>
-    if hub.PARTIAL.search(now) or hub.PARTIAL.search(nxt) or hub.DEPENDS.search(nxt) or re.search(r"\bP[0-9]+\b", nxt if moved else now + " " + nxt):
+    if hub.PARTIAL.search(now) or hub.DEPENDS.search(now) or not moved and re.search(r"\bP[0-9]+\b", now):
         return "names unfinished work"
+    if not BOARD_NOTHING_LEFT.fullmatch(nxt):
+        return "its Next does not say nothing is left"
     if row["n"] in open_subs:
         return "has an open subtask"
     if counts[row["n"]] > 1:
@@ -1481,9 +1486,11 @@ def board_archive_selftest() -> None:
     keep = [row(2, "building. Was: live"), row(3, "queued again. Was: done in abc1234, closed"), row(4, "P1 live, P2 not built"),
             row(5, "live. Hold: owner"), row(6, "live"), row(7, "live"), row(7, "live"),
             row(10, "P1 to P3 and P5 are live"), row(11, "queued again by your \"make it live\""),
-            row(12, "in the next release, to check once it is pushed"), row(13, "live", "build P5. Assigned: Builder")]
+            row(12, "in the next release, to check once it is pushed"), row(13, "live", "build P5. Assigned: Builder"),
+            row(14, "pushed, blocked on the store"), row(15, "live", "still to do: the Android build. Assigned: Builder"),
+            row(16, "live", "DevOps: checks it on the site. Assigned: Builder")]
     text = ("# BOARD\r\n\r\n" + head + row(1, "live") + "".join(keep) + "\r\n## Second\r\n\r\n" + head
-            + row(9, "in review; card moved to Live / Done in Claudia 2030-01-01") + "\r\n## Subtasks\r\n"
+            + row(9, "in review; card moved to Live / Done in Claudia 2030-01-01", "Nothing left. Assigned: Builder") + "\r\n## Subtasks\r\n"
             + "- [x] #1 ticked (was #40)\r\n- [ ] #6 open\r\n").encode("utf-8")
     with tempfile.TemporaryDirectory() as d:
         root = Path(d).resolve()
