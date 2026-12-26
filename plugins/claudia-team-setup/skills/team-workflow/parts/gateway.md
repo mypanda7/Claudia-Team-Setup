@@ -232,7 +232,7 @@ answers are never sent. Without that section nothing here changes.
   (owner, 2026-12-13, P182), which the auditor judges and which never covers a commit a FIX line names, nor any commit where a FIX line names no commit (P182).
   Here that means QA and the audit (PS53): a badly written proof line is a note, a bug fix with no failing test still
   fails (owner, 2026-12-24, PS53).
-- The auditor lists a record with no `GATEWAY:` line, or a launch id with no `review` verdict, under `PAPERWORK` (PS22). A launch that failed with no answer (for example a 502 or a
+- The auditor lists a record with no `GATEWAY:` line, or an answered doer launch id (not a `check` job) with no `review` verdict (card 882), under `PAPERWORK` (PS22). A launch that failed with no answer (for example a 502 or a
   timeout) is recorded as `<launch id> failed <error class>` and needs no review verdict; the
   auditor accepts this form.
 - Main sessions draft their briefs, rule wording and owner-facing summaries through the gateway
