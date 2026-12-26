@@ -2234,12 +2234,15 @@ TYPE_ONLY = re.compile(r"(?i:password|passwd|secret|token|api[_-]?key)\s*:\s*(?=
                        r"CryptoKey)(?:\s*\|\s*(?:null|undefined))?\s*(?:[;,})]|$))")
 # A file hash line of the page's sync manifest is no secret shape, in that one file only (PS63).
 MANIFEST_HASH = re.compile(r'\+?\s*"(?:(?:source|clean)": "[0-9a-f]{64}|sourceCommit": "[0-9a-f]{40})",?\s*')
-# Card 723 (owner, 2026-12-26): the built page (PAGE + "-dist"). The fingerprint that opens a line of its sha256.txt is
-# no secret when it is that of the staged file the line names, nor is the lone id in source.txt when it is the staged
-# page's tree. In its packed script (assets/*.js) a loose word=value match for password, passwd, secret or token passes
-# only when its short hash is in the staged PAGE + "-reviewed.txt" (32 hex a line, "#" comments). api key guesses, the
-# other SECRET shapes, KEY_FORMAT and the settings values still stop the script: the repo's, and those of the project
-# the commit is made for. With no repo given, or no project known, no loose match passes.
+# Card 723, the built page (PAGE + "-dist"), as the owner approved it (owner, 2026-12-26): the file fingerprint lines
+# of its two list files (sha256.txt, source.txt) pass, each only when it matches its real file; its packed page code is
+# not stopped just for the words password, secret or token, where only reviewed matches get through and any new one
+# stops; real key formats and the passwords in the secret settings files still stop.
+# The builder's limits, not the owner's (card 723): the fingerprint that opens a sha256.txt line must be that of the
+# staged file the line names, the lone id in source.txt the staged page's tree. The packed code is assets/*.js. passwd
+# goes with those three words. A reviewed match is a short hash in the staged PAGE + "-reviewed.txt" (32 hex a line,
+# "#" comments). api key guesses and the other SECRET shapes still stop it. The settings values are the repo's and
+# those of the project the commit is made for. With no repo given, or no project known, no loose match passes.
 BUILT_HASH = re.compile(r"(\+?)([0-9a-f]{64})  (\S+)\s*")
 BUILT_ID = re.compile(r"\+?([0-9a-f]{40})\s*")
 # every start of a loose match, so one that runs past a reviewed match is seen too
