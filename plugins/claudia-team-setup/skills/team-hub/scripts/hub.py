@@ -190,7 +190,7 @@ REFUSE = {403: "forbidden", 404: "not found", 405: "method not allowed"}
 ALIAS = {"developer": "developer", "advisor": "advisor"}
 CHILDREN = {"tech-lead": ["business-analyst", "designer", "developer", "qa", "devops", "security"],
             "developer": ["fullstack", "android", "apple"], "advisor": ["legal", "gtm", "researcher", "council"],
-            "sales-manager": ["lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager"]}
+            "sales-manager": ["lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager", "ads-manager"]}
 TOP = ["tech-lead", "sales-manager", "advisor", "optimization", "project-manager"]
 CHAT_MAXT, CHAT_MAXBODY, CHAT_KEEP, CHAT_PER_MIN = 4000, 65536, 200, 30
 ROOM_PER_MIN, ROOM_PER_HOUR = 4, 40  # room sends a minute and an hour, each once whatever the member count
@@ -419,7 +419,7 @@ ROOMS = {"entire": ("Entire Team", None),
          "tech": ("Tech Team", ("tech-lead", "business-analyst", "designer", "developer", "fullstack", "android", "apple",
                                 "qa", "devops", "security")),
          "sales": ("Sales Team", ("sales-manager", "lead-gen", "lead-manager", "lead-nurturer", "account-manager",
-                                  "community-manager")),
+                                  "community-manager", "ads-manager")),
          "advisors": ("Advisors", ("advisor", "legal", "gtm", "researcher", "council"))}
 
 
@@ -21555,16 +21555,16 @@ def late_reply_selftest(hub, port, req, proj, tmp):
 
 def sales_selftest(tmp):
     """(row 648) The Sales Team room, right after Tech Team, and the sales rows under their manager."""
-    five = ["lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager"]
+    subs = ["lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager", "ads-manager"]
     assert list(ROOMS) == ["entire", "tech", "sales", "advisors"], "no Sales Team room after Tech Team: %s" % list(ROOMS)
-    assert ROOMS["sales"] == ("Sales Team", ("sales-manager",) + tuple(five)), ROOMS["sales"]
-    reg = {k: {"title": k} for k in ["advisor", "council", "researcher", "tech-lead", "qa", "sales-manager"] + five[::-1]}
+    assert ROOMS["sales"] == ("Sales Team", ("sales-manager",) + tuple(subs)), ROOMS["sales"]
+    reg = {k: {"title": k} for k in ["advisor", "council", "researcher", "tech-lead", "qa", "sales-manager"] + subs[::-1]}
     got = [(r["key"], r["depth"]) for r in team_rows(reg, None, tmp)]
-    assert got == ([("tech-lead", 0), ("qa", 1), ("sales-manager", 0)] + [(k, 1) for k in five]
+    assert got == ([("tech-lead", 0), ("qa", 1), ("sales-manager", 0)] + [(k, 1) for k in subs]
                    + [("advisor", 0), ("researcher", 1), ("council", 1)]), got
     assert room_members("advisors", reg) == ["advisor", "council", "researcher"], room_members("advisors", reg)
     chat = ChatStore()
-    assert chat.send("sales", "hi", set(reg))[0] == 200 and sorted(r for r, _ in chat._waiting()) == sorted(["sales-manager"] + five), \
+    assert chat.send("sales", "hi", set(reg))[0] == 200 and sorted(r for r, _ in chat._waiting()) == sorted(["sales-manager"] + subs), \
         "the room did not reach its members alone"
     assert ChatStore().send("sales", "hi", {"qa", "advisor"})[0] != 200, "a send with no sales session was taken"
 

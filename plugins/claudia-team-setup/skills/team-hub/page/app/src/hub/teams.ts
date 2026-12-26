@@ -1,4 +1,4 @@
-const SALES = ['AI Sales Manager', 'Lead Gen Specialist', 'Lead Manager', 'Lead Nurturer', 'Account Manager', 'Community Manager'];
+const SALES = ['AI Sales Manager', 'Lead Gen Specialist', 'Lead Manager', 'Lead Nurturer', 'Account Manager', 'Community Manager', 'Ads Manager'];
 const ADVISORY = ['AI Advisory Committee', 'Legal Team', 'GTM', 'Researcher', 'The Council'];
 type Chat = { other: { handle?: string | null } };
 

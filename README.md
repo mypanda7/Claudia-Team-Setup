@@ -66,7 +66,7 @@ the session that installed the plugin, with no restart:
 1. First greet the owner and introduce yourself as their claudia-team-setup with a short note on what you do and that they can ask you anything (P177), then say "claudia-team-setup
    installed successfully." (owner, 2026-12-13, P167)
 2. Ask the owner only this, and wait for the answer:
-   "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the AI Advisory Committee session (with its Legal Team, GTM, Researcher and The Council), the AI Sales Manager session (with its five Sales sub sessions), the AI Project Manager session and install the companion plugins?"
+   "Create the AI Tech Lead session (and all six sub sessions under it when the setup finishes), the AI Advisory Committee session (with its Legal Team, GTM, Researcher and The Council), the AI Sales Manager session (with its six Sales sub sessions), the AI Project Manager session and install the companion plugins?"
    - First choice: if the session has, or can load, a tool that asks a question with clickable
      options (in Claude Code: AskUserQuestion), ask it there with exactly two options: "Set up
      now (Recommended)" (= 1: creates the sessions and installs the companion plugins, turned on) and "Not now" (= 0: asks
@@ -81,7 +81,7 @@ the session that installed the plugin, with no restart:
    owner opens it and replies there once, and the AI Tech Lead then finishes the setup and
    installs the companion plugins (turned on) and starts all six sub sessions under itself (the Lead Developer starts its own developers by itself (where the app refuses a direct start, as cards you click); where the project's `Developer platforms:` line is missing, open it and it first asks which platforms you'll build for); only
    the AI Tech Lead ever starts one of those six. The same run also starts the "AI Advisory Committee", a top-level
-   session whose sub sessions, Legal Team, GTM, Researcher and The Council, it starts under itself. It also starts the top-level "AI Sales Manager", which starts its five Sales sub sessions under itself (P282), and the top-level "AI Project Manager" (P232). If `start_session` is not loaded, first run ToolSearch query
+   session whose sub sessions, Legal Team, GTM, Researcher and The Council, it starts under itself. It also starts the top-level "AI Sales Manager", which starts its six Sales sub sessions under itself (P282), and the top-level "AI Project Manager" (P232). If `start_session` is not loaded, first run ToolSearch query
    `select:mcp__ccd_session__start_session`, alone in its message. Only if that finds no match, say
    in one line that this session offers no session-start tool (the terminal CLI, or a desktop app
    that is older or has session tools off; suggest updating the app) and that the team keeps using
@@ -220,12 +220,13 @@ AI Advisory Committee          advice; leads its four sub sessions
     ├── Researcher       research for the whole team
     └── The Council      two models debate to one recommendation
 
-AI Sales Manager               runs sales; leads its five sub sessions
+AI Sales Manager               runs sales; leads its six sub sessions
     ├── Lead Gen Specialist         finds potential leads and monitors messages
     ├── Lead Manager     closes vetted leads
     ├── Lead Nurturer    follows up with leads that are quiet or not ready
     ├── Account Manager  takes onboarded customers
-    └── Community Manager social posts, monitoring and replies
+    ├── Community Manager social posts, monitoring and replies
+    └── Ads Manager      creates and manages ads, drafts only
 
 AI Team Optimization           improves the team itself (only with TEAM REPO CLONE)
 AI Project Manager             turns the owner's instructions into tasks (started at setup, P232)
@@ -251,7 +252,7 @@ open question", in one line. A project whose CLAUDE.md says
 | GTM (the Advisory Committee's sub session) | Works on the Go To Market strategy and keeps its notes in `.handoff/gtm/`. Nothing is posted or sent outside without the owner's approval. | Go To Market work. |
 | Researcher (the Advisory Committee's sub session) | Does research for the team and keeps findings with their sources in `.handoff/research/`. Any session may send it a task. Research only. | Facts, options and comparisons. |
 | The Council (the Advisory Committee's sub session) | Two members on the two most capable models each answer a question, then talk it out to one recommendation both agree on. Advice only. | The owner's hard question, or a block or risk that holds a feature back, from any session. |
-| AI Sales Manager (top-level session) | Started at setup. Runs sales and leads five sub sessions, Lead Gen Specialist, Lead Manager, Lead Nurturer, Account Manager and Community Manager, which it starts under itself. Drafts only: nothing is sent or posted without the owner's OK, and lead data stays in Claudia's database. | Sales work. |
+| AI Sales Manager (top-level session) | Started at setup. Runs sales and leads six sub sessions, Lead Gen Specialist, Lead Manager, Lead Nurturer, Account Manager, Community Manager and Ads Manager, which it starts under itself. Drafts only: nothing is sent or posted without the owner's OK, and lead data stays in Claudia's database. | Sales work. |
 | Business Analyst | Analyses requirements, acceptance points and business rules; asks the owner its own questions one at a time and sends each answer back verbatim. Never answers or decides, never asks for another session. | Requirements analysis. |
 | Designer | Proposes, briefs and reviews UI by the `designer` agent's method. Never builds. | Every design step. |
 | Lead Developer | Hands each build piece to the developer of its platform and checks it. Starts and leads the developers below. | Every build piece. |
