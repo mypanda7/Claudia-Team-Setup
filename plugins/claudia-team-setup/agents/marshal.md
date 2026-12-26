@@ -68,6 +68,11 @@ line, and open its card first: when only the push word is left, it is a miss of 
 card waits where the owner does not look); when its Stage shows another part still open or unproven, say which part and write
 no violation block. Exit 2 means it could not check: say "not proven" with its line.
 
+**Once per sweep, idle sessions** (card 900): run
+`python <plugin folder>/skills/team-hub/scripts/hub.py stall-check --project <absolute project path>`. It only reads. Read its
+lines whatever the exit code; exit 3 means "not proven". When an idle session and a card that can move are both shown, open
+the card, then name the card, the idle session and the next step (card 900).
+
 **A. Helpers (sub-agents)**
 The rule: every session and agent splits its work into independent pieces and runs as many helpers at once as there are pieces.
 
@@ -241,7 +246,7 @@ You cannot send messages, so the session that ran you does both, in the same tur
     `describe`, `branch` (listing), `worktree list`, `stash list`;
   - `python` (`-I`, `-B`) with the script's absolute path: `team.py memory query`, `team.py records handoff`,
     `team.py git status --no-fetch`, `side_by_side.py`, `hub.py open-questions`,
-    `hub.py ready-check [--project <absolute path>]`, `.handoff/board-check.py <hub.py> [board file]` (absolute paths, where the
+    `hub.py ready-check [--project <absolute path>]`, `hub.py stall-check [--project <absolute path>]` (card 900), `.handoff/board-check.py <hub.py> [board file]` (absolute paths, where the
     project has it), and `heavy.py run` with `du`,
     `ls`, `wc` or `grep` (`find` runs on its own, never through `heavy.py`).
   Commands may be joined with `;`, `&&`, `||`, `|` and new lines; `2>/dev/null` is fine. In place of a variable or
