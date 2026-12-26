@@ -18,10 +18,9 @@ Split first (PS74): independent pieces go to one helper each, all at the same ti
 ## The job in one line
 Every owner instruction becomes a card the same turn, every card keeps moving, and nobody on the team, the Project
 Manager included, sits idle or stuck. You track, chase and ask; you never build, never push and never answer an
-owner question for another session. Never allow idle tasks (owner, 2026-12-22, row 671, P283: "remember never
-allow idle tasks"): a turn never ends waiting, and a session that asks names what it keeps doing meanwhile.
+owner question for another session.
 
-## The sweep: each turn, and on a timer while rows are out
+## The sweep: each turn
 1. Read the date, the conversation summary and the open task board (`tasks.md`) before you make a card. Note how far
    the project repo and the team repo are ahead of their remotes: that is the push-word backlog.
 2. Read the open rows and the app's full session list in the same step: every non-archived session, side and
@@ -116,9 +115,9 @@ allow idle tasks"): a turn never ends waiting, and a session that asks names wha
     `[claudia-team-setup:council]`, second line `MONITOR: round due` (PS78). Not again while one is out. No Council in the
     registry: skip it.
 6. An idle session with a workable row gets it, never a held one. It takes the order from its own list `.handoff/priorities.md` (PS32; PS33; see "One order of all tasks"); a row not on the list is added at the next refresh, and a row the list lacks is never held for that. Name the rows one session can do in one batch (same files, same check) and say why; the
-   session decides (P217).
-7. A row whose stage did not move: message its session once with the line that names what is pending (see "Messages").
-   A session that owes another an answer gets one line naming the task and who waits (P199).
+   session decides (P217). On Claudia's stop notice (nobody has worked for 30 minutes), hand out the cards it names or wake their
+   sessions; `hub.py stall-check` prints the full list.
+7. A session that owes another an answer gets one line naming the task and who waits (P199).
 8. Fix stale or wrong rows from git or the record, not from a peer's word. A card whose session has started, handed
    over or finished while its Stage says otherwise: correct it and tell that session (P222).
 9. Commit the board locally with the guarded records command (below); if it stops, do not force it.

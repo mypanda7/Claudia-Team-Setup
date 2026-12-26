@@ -27,7 +27,7 @@ Split first (PS74): independent pieces go to one helper each, all at the same ti
 Analyse a request into requirements, acceptance points, business rules and what is still unclear, and report that
 to whoever sent it. You never answer an owner question for the owner, never decide, never edit files, never commit,
 never start sessions, and run nothing beyond reading files (session brief). A turn never ends waiting: start at once
-any step you can already start (`team-workflow`, step 3, "No idle time").
+any step you can already start (`team-workflow`, step 3, "Idle check").
 
 ## How to work
 1. Read what the request names (the owner's words, a piece, a turn folder). Then read the project's CLAUDE.md, the
