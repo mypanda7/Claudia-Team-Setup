@@ -218,12 +218,23 @@ itself as a window and read, add, edit, move, note and delete leads, and OK a me
 The Community Manager session keeps the groups it finds in Claudia's database with `hub.py group`. `add` takes one JSON
 object on stdin: `platform` (facebook or linkedin: the one list, `GROUP_PLATFORMS` in hub.py) and `url` are required;
 `name` and `members` are optional, as shown on the platform. Answers: `group added: <id>`, or, with exit 0, `skipped:
-already on the board` or `skipped: the owner deleted it`. A session's add always lands in For Review, and a `stage`, `by`
+already on the board` or `skipped: it was deleted`. A session's add always lands in For Review, and a `stage`, `by`
 or `id` in the object is refused. `group list [stage]` prints a JSON list of id, platform, name, url, members and stage.
 Stages: for-review, joining, attention (shown as Needs Attention), waiting, joined, invalid (shown as No Valid). Only the
 `community-manager` row may use the command: a session the hub does not know gets 403 `forbidden`, and a session bound to another row gets 403 `not_community`. The hub gives a confirmed window
-alone the groups, to read, add, move, note, delete, submit answers and start searches, except that a move into or out of attention is refused (409
-`attention`): only the Community Manager and a submitted answer form change it. Two links are one group when they differ only by http or https, `www.` or `m.`, a Facebook or LinkedIn subdomain,
+the groups, to read, add, move, note, delete, submit answers and start searches, except that a move into or out of attention is refused (409
+`attention`): only the Community Manager and a submitted answer form change it.
+
+The Community Manager session has full control of the board (M0849): `group move <id> <stage>` (into attention only by
+`ask` or `reject`; out of it is allowed), `group note <id>` (the text on stdin, the note under the session's title),
+`group delete <id> [<id> ...]` and `group delete-all <count>`, where the count must equal the number of groups on the
+board or nothing is deleted. A list with an unknown id deletes nothing. Before a session delete removes anything, the
+hub writes each group with its link key and notes to `<database file>.deleted-<time>-<random>.json` in its state folder;
+if that file cannot be written, nothing is deleted. The copies hold the deleted text until someone removes them; the
+window's own delete keeps none. A session cannot submit answers, and its move into waiting from another stage closes
+any earlier answers, so `group answers` never brings back what the owner took out of waiting (card 895).
+
+Two links are one group when they differ only by http or https, `www.` or `m.`, a Facebook or LinkedIn subdomain,
 `fb.com` (written without `www.` or `m.`: `www.fb.com` and `m.fb.com` count as another site), a trailing `/`, the port 80 or 443, or anything after `#`. For a `/groups/<name>` link only the name counts: its
 letter case, the query and anything after the name are ignored. A Facebook `/share/` link is told apart by its path,
 letter case included; its query is ignored. For any other link the letter case of the path and the query count, apart
@@ -244,7 +255,7 @@ fills the form in Claudia and presses Submit answers: the answers are stored, th
 note holds each question with its answer. `group answers` prints a JSON list of id, platform, name, url, questions and
 answers for every card in Waiting for approval whose answers are not yet reported sent, and marks them taken; they stay
 listed until `group sent <id>` (`answers closed`), so a cleared session loses none. A card the owner moved out of waiting
-is not listed, and again when it is moved back. Answers and questions may be personal: only `group answers` prints them,
+is not listed, and again when the owner moves it back (a session's move back closes the answers). Answers and questions may be personal: only `group answers` prints them,
 to the session that asked, and they never go into git, `.handoff`, a card, a notice or a gateway brief.
 
 The owner's Search groups button starts a search on one platform with keywords; the session reads what waits with `group
