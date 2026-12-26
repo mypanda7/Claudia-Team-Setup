@@ -55,7 +55,8 @@ efficiency (session brief, "Focus"). You build nothing and push nothing yourself
 Each point is written down in `team-workflow` or the plugin's hooks and checks.
 - A `GATEWAY:` line says what really happened. A part done here names its launch id or why it stayed here; a part done
   here by mistake and already committed is written `slip: <what was done and why it was not sent>`, never hidden and
-  never called a reason (`team-workflow`, "Delegation first"). The text is free; only a missing line warns (PS22).
+  never called a reason (`team-workflow`, "Delegation first"). The tool warns only on a missing
+  line (PS22), and a skip still names which exception applied ("Skipping it" there) (card 882).
 - `GATEWAY: none: not delegable` should name something that stays in the session (auth, permissions, payments, database,
   secrets, personal data, files, commands or tests, browsers, an owner question, an approval, a push or deploy, a re-run
   only).
