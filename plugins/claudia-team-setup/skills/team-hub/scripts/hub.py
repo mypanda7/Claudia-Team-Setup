@@ -16657,6 +16657,44 @@ def send_once(c, body=None):
     send(b"".join(out))
 
 
+def loader_selftest(tmp):
+    """(card 884) hub-chat.sh starts `wait` through hub_wait.py, which imports hub.py and leaves its bytecode cached. A stand-in hub.py in a
+    throwaway plugin folder, so no real hub and no __pycache__ in the plugin."""
+    import importlib.util
+    git = shutil.which("git")  # Windows: Git's bash, never System32's (WSL)
+    bash = shutil.which("bash")
+    if WIN and git:  # git.exe sits one or two folders below Git's root (cmd, or mingw64/bin)
+        up = os.path.dirname(os.path.dirname(git))
+        bash = os.path.join(up if os.path.isfile(os.path.join(up, "bin", "bash.exe")) else os.path.dirname(up), "bin", "bash.exe")
+    root = os.path.join(tmp, "load er")
+    scripts = os.path.join(root, "skills", "team-hub", "scripts")
+    os.makedirs(scripts)
+    os.makedirs(os.path.join(root, "hooks"))
+    wrap = os.path.join(root, "hooks", "hub-chat.sh")
+    shutil.copy(os.path.join(HERE, "..", "..", "..", "hooks", "hub-chat.sh"), wrap)
+    loader = os.path.join(scripts, "hub_wait.py")
+    shutil.copy(os.path.join(HERE, "hub_wait.py"), loader)
+    stand = os.path.join(scripts, "hub.py")
+    with open(stand, "w", encoding="utf-8") as f:
+        f.write("import sys\ndef main():\n    sys.stderr.write('|'.join([__name__, sys.argv[1], sys.stdin.read()]))\n"
+                "    sys.exit(2)\nif __name__ == '__main__':\n    main()\n")
+
+    def run(args):
+        r = subprocess.run(args, input=b"in", capture_output=True, timeout=60)
+        return r.returncode, r.stdout, r.stderr
+
+    started = run([bash, wrap.replace(os.sep, "/"), "wait"])
+    assert started == (2, b"", b"hub|wait|in"), "wait did not start through the loader: %s" % (started,)
+    cache = importlib.util.cache_from_source(stand)
+    assert os.path.isfile(cache), "the loader left no cached bytecode"
+    with open(cache, "rb+") as f:  # a damaged cache under a good header: the old start, once
+        f.truncate(20)
+    got = run([sys.executable, "-I", "-B", loader, stand, "wait"])
+    assert got == (2, b"", b"__main__|wait|in"), "a damaged cache lost the listener: %s" % (got,)
+    got = run([sys.executable, "-I", "-B", loader, stand, "ask"])
+    assert got == (1, b"", b""), "the loader ran more than wait: %s" % (got,)
+
+
 def run_selftest():
     ach ="access-" + "control"
     with tempfile.TemporaryDirectory() as tmp:
@@ -16694,6 +16732,7 @@ def run_selftest():
         small_db_selftest(tmp)
         task_selftest(tmp)
         sales_selftest(tmp)
+        loader_selftest(tmp)
         proj = os.path.join(tmp, "proj")
         other = os.path.join(tmp, "other")
         state_dir = os.path.join(tmp, "state")

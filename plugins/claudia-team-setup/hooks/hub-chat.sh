@@ -3,11 +3,14 @@
 # Runs the plugin's own hub.py, found from this script's folder, never a copy the project supplies (P202).
 # The hook never blocks: no hub.py or no Python 3 (an older `python` counts as none) -> exit 0 (P202).
 # `wait` passes hub.py's exit code on: 2 wakes the session (P202).
+# (card 884) `wait` starts through hub_wait.py, which imports hub.py (less memory, cached bytecode); without that file, the direct start.
 root="$(cd "$(dirname "$0")/.." && pwd)"
 hub="$root/skills/team-hub/scripts/hub.py"
+load="$root/skills/team-hub/scripts/hub_wait.py"
 [ -f "$hub" ] || exit 0
 for py in python python3 py; do
   if command -v "$py" >/dev/null 2>&1 && [ "$("$py" -c 'import sys; print(sys.version_info[0])' </dev/null 2>/dev/null)" = 3 ]; then
+    if [ "${1:-}" = wait ] && [ -f "$load" ]; then exec "$py" -I "$load" "$hub" "$@"; fi  # no -B: the cache is wanted
     exec "$py" -I -B "$hub" "$@"
   fi
 done
