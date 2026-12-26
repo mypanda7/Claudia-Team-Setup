@@ -104,7 +104,7 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     delegable" below): auth, permissions, payments, database, secrets, personal data, reading or
     writing files, running commands or tests, browsers, an owner question, an approval, a push or
     deploy, a legal document's text (PS55), or a re-run only. A skip names which exception applied: one of these, guard code, one
-    on the project's own list, an audit verdict (the auditor's), a rule check (the marshal's), or the fallback used:
+    on the project's own list, an audit verdict (the auditor's), or the fallback used:
     gateway down or no free provider (Claude cycle), a refused or failed launch, or an answer that failed the check
     twice (suggested by The Council). The tool warns only on a missing line (PS22).
   - Rule and brief text is a draft too (owner): it goes to the gateway before it is written, not after.
