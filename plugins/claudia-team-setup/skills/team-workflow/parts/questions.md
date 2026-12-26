@@ -136,7 +136,7 @@
    to me immediately, this should be a standing rule." Plain rule text, not their words: anything the owner can answer is
    asked right away, in that turn, through the usual question route; it is never held, batched or only mentioned in a
    report or record. With a question already open, the next one is noted and asked as soon as that one is answered. An
-   answered one is never asked again (M0854).
+   answered one is never asked again (M0854). The one exception: the push ask still goes out at most once a day (P190).
    Waiting on the owner. The owner (2026-12-26, card 870): "Make sure that there's a message in claudia for tasks that
    are waiting on me so that I can act on it immedately. This should also be a standing ruel" Plain rule text, not their
    words: the moment a task needs the owner, its session posts a message in Claudia with `hub.py ask` and the card,
