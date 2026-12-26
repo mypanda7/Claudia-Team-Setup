@@ -4,6 +4,7 @@ import { REACTIONS } from '@app/shared';
 import { BackIcon, CloseIcon, DownloadIcon, EyeOffIcon, FileIcon, MoreIcon, SmileIcon } from '../../components/icons';
 import { formatBytes } from '../../lib/formatBytes';
 import { still } from '../../lib/still';
+import { useSession } from '../../lib/sessionContext';
 import { copy, fill } from '../../copy';
 import { nextOpen, shownUrl } from './bubbles';
 import { useBlocked } from './Decide';
@@ -21,6 +22,7 @@ type Props = {
   setOpen: (open: ViewerOpen | null) => void;
   teen: boolean;
   isMine: (m: MessageInfo) => boolean;
+  gone?: (m: MessageInfo) => boolean;
   hold: boolean;
   reader: boolean;
   onMore?: (m: MessageInfo) => void;
@@ -59,6 +61,9 @@ function Slides({ items, ids, id, ...props }: Props & { items: MessageInfo[]; id
   const view = (x: MessageInfo): Viewing => ({ teen: props.teen, mine: props.isMine(x), hold: props.hold });
   const download = useDownload(m, view(m), props.reader);
   const photo = usePhotoSave();
+  const left = Boolean(props.gone?.(m));
+  const onReact = left ? undefined : props.onReact;
+  const looking = useSession().acting?.mode === 'view';
   const close = () => props.setOpen(null);
   const slide = (i: number) => track.current?.children[i] as HTMLElement | undefined;
   const go = (i: number) => slide(i)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: still() ? 'instant' : 'smooth' });
@@ -103,7 +108,7 @@ function Slides({ items, ids, id, ...props }: Props & { items: MessageInfo[]; id
   return (
     <ViewerShell className="pc-viewer pc-carousel" label={altOf(m)} onClose={close} onKeyDown={keys}>
       <div className="pc-car-top" onClick={empty}>
-        {props.onMore && m.id > 0 && (
+        {props.onMore && m.id > 0 && !(left && looking && !m.body && !download) && (
           <button type="button" className="pc-car-btn" aria-label={fill(copy.chat.menu.more, { handle: handleOf(m) })} onClick={() => props.onMore!(m)}>
             <MoreIcon size={20} />
           </button>
@@ -128,24 +133,24 @@ function Slides({ items, ids, id, ...props }: Props & { items: MessageInfo[]; id
       <div className="pc-car-bottom" onClick={empty}>
         <div className="pc-car-reactions">
           {m.reactions.map((r) =>
-            props.onReact ? (
-              <button key={r.emoji} type="button" className={`pc-reaction${r.mine ? ' mine' : ''}${blocked ? ' pc-blocked' : ''}`} aria-pressed={r.mine} aria-disabled={blocked ? true : undefined} aria-label={`${r.emoji} ${r.count}`} onClick={blocked ?? (() => props.onReact!(m, r.emoji))}>
+            onReact ? (
+              <button key={r.emoji} type="button" className={`pc-reaction${r.mine ? ' mine' : ''}${blocked ? ' pc-blocked' : ''}`} aria-pressed={r.mine} aria-disabled={blocked ? true : undefined} aria-label={`${r.emoji} ${r.count}`} onClick={blocked ?? (() => onReact(m, r.emoji))}>
                 {r.emoji} {r.count}
               </button>
             ) : (
-              <span key={r.emoji} className="pc-reaction">{r.emoji} {r.count}</span>
+              <span key={r.emoji} className={`pc-reaction${r.mine ? ' mine' : ''}`}>{r.emoji} {r.count}</span>
             ),
           )}
-          {props.onReact && m.id > 0 && (
+          {onReact && m.id > 0 && (
             <button type="button" className={`pc-car-btn${blocked ? ' pc-blocked' : ''}`} aria-label={copy.chat.menu.react} aria-expanded={picking} aria-disabled={blocked ? true : undefined} onClick={blocked ?? (() => setPicking(!picking))}>
               <SmileIcon size={20} />
             </button>
           )}
         </div>
-        {picking && props.onReact && (
+        {picking && onReact && (
           <div className="pc-react-row" role="group" aria-label={copy.chat.menu.react}>
             {REACTIONS.map((e) => (
-              <button key={e} type="button" className="pc-react-pick" aria-label={`${copy.chat.menu.react} ${e}`} onClick={() => (props.onReact!(m, e), setPicking(false))}>{e}</button>
+              <button key={e} type="button" className="pc-react-pick" aria-label={`${copy.chat.menu.react} ${e}`} onClick={() => (onReact(m, e), setPicking(false))}>{e}</button>
             ))}
           </div>
         )}

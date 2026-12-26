@@ -20,6 +20,7 @@ export function pushPath(d: unknown): string {
   const { g, dm, to, c } = (d ?? {}) as Record<string, unknown>;
   const id = Number(g);
   if (to === 'ais') return '/me/ais';
+  if (to === 'support') return '/support';
   if (to === 'invite' && typeof c === 'string' && /^[A-Za-z0-9_-]{1,22}$/.test(String(c))) return `/invite/${c}`;
   return Number.isInteger(id) && id > 0 ? `/${dm === '1' || dm === 1 || dm === true ? 'dm' : 'g'}/${id}` : '/';
 }

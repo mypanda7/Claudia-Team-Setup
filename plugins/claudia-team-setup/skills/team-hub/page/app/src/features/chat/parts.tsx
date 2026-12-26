@@ -1,21 +1,26 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { JoinRequestInfo, MessageInfo, RoomEditInfo, UserStatus, VoteInfo } from '@app/shared';
+import type { ChildRequestCard as RequestInfo, JoinRequestInfo, MessageInfo, RoomEditInfo, UserStatus, VoteInfo } from '@app/shared';
 import { AVATAR_NAMES, TARGET_REPLY_MAX } from '@app/shared';
 import { Avatar, RoomMark, toast } from '../../components/ui';
 import { MenuIcon, MoreIcon } from '../../components/icons';
 import { api, ApiError } from '../../lib/api';
 import { formatBytes } from '../../lib/formatBytes';
 import { copy, fill, removalReason } from '../../copy';
-import { canReply, gridItems, isPulled, shownUrl, type ItemLook } from './bubbles';
+import { fitReaders } from './readers';
+import { canDownload, canReply, gridItems, isPulled, shownUrl, type ItemLook } from './bubbles';
 import { phoneWeb, useSwipeReply } from './swipeReply';
 import { useItemLook } from './reveal';
 import { Tiles, type TileProps } from './Tiles';
 import { LinkCard, linked, type TagAt } from './LinkCard';
-import { hubLinked } from '../../hub/links';
+import { HubBody } from '../../hub/links';
 import type { Upload } from './uploads';
 import { VideoPlayer } from './VideoPlayer';
 import { AskQuestionSheet } from './AskQuestionSheet';
-import { DecideButtons, useBlocked, useDeciding } from './Decide';
+import { useBlocked } from './Decide';
+import { useSession } from '../../lib/sessionContext';
+import { shortDate } from '../../lib/shortDate';
+import { quoteLook } from './edits';
+import { EditsSheet } from './sheets';
 
 export const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
@@ -30,11 +35,34 @@ function fillBumps(s: string, v: Record<string, number>, bump: Record<string, nu
 const onMedia = (t: EventTarget) => (t as Element).closest('.pc-media, .pc-video, .pc-media-hidden');
 
 function Quote({ of, onJumpTo }: { of: NonNullable<MessageInfo['replyTo']>; onJumpTo: (id: number) => void }) {
+  const look = quoteLook(of);
+  if (look === 'hidden') return <div className="pc-quote"><span>{copy.chat.messageYouDeleted}</span></div>;
+  const handle = of.handle ?? copy.chat.deletedMember;
   return (
-    <button className="pc-quote" onClick={() => onJumpTo(of.id)}>
-      <strong>{of.handle ?? copy.chat.deletedMember}</strong>
-      <span>{of.deleted ? (of.removedByStaff ? copy.chat.removedByStaff : copy.chat.messageDeleted) : (of.body ?? '')}</span>
+    <button className="pc-quote" onClick={() => onJumpTo(of.id)} aria-label={look === 'before' ? fill(copy.chat.replyingToBefore, { handle, text: of.body ?? '' }) : undefined}>
+      <strong>{handle}</strong>
+      {look === 'staff' ? <span>{copy.chat.removedByStaff}</span> : look === 'gone' ? <span className="pc-quote-gone">{copy.chat.messageGone}</span> : <span>{of.body ?? ''}</span>}
+      {look === 'before' && <span className="pc-quote-before">{copy.chat.beforeEdit}</span>}
     </button>
+  );
+}
+
+function Meta({ at, edited, open, className }: { at: ReactNode; edited?: { id: number } | null; open: boolean; className: string }) {
+  return (
+    <p className={className}>
+      {at}
+      {edited && <> · {open ? <EditedButton id={edited.id} /> : <span className="pc-edited-text">{copy.chat.edited}</span>}</>}
+    </p>
+  );
+}
+
+function EditedButton({ id }: { id: number }) {
+  const [sheet, setSheet] = useState(false);
+  return (
+    <>
+      <button type="button" className="pc-edited" onClick={() => setSheet(true)}>{copy.chat.edited}</button>
+      <EditsSheet messageId={sheet ? id : null} onClose={() => setSheet(false)} />
+    </>
   );
 }
 
@@ -55,12 +83,13 @@ function RunAvatar({ m, status, onProfile, avatarHover }: { m: MessageInfo } & A
   );
 }
 
-export function SendBubble({ ms, mine, first, last, showTime, onJumpTo, part, tiles, children, ...avatar }: {
+export function SendBubble({ ms, mine, first, last, showTime, readOnly, onJumpTo, part, tiles, children, ...avatar }: {
   ms: MessageInfo[];
   mine: boolean;
   first: boolean;
   last: boolean;
   showTime: boolean;
+  readOnly?: boolean;
   onJumpTo: (id: number) => void;
   part: (i: number, quoted: number | undefined) => React.ReactNode;
   tiles: Omit<TileProps, 'items' | 'mine'>;
@@ -70,6 +99,7 @@ export function SendBubble({ ms, mine, first, last, showTime, onJumpTo, part, ti
   const grid = gridItems(ms);
   const tail = ms.at(-1)!;
   const quote = ms.find((m) => !m.deleted && m.replyTo)?.replyTo;
+  const editedPart = ms.find((m) => m.editedAt && !m.deleted) ?? null;
   const gridSwipes = Boolean(tiles.onReply) && phoneWeb() && grid.some((m) => canReply(m, false));
   const only = ms.length === 1 && !children ? head : null;
   const look = ms.every((m) => m.deleted || isPulled(m)) && !children ? 'deleted' : only && only.body && !only.media && !only.mediaHidden && !only.preview && !only.replyTo ? 'text' : '';
@@ -88,7 +118,7 @@ export function SendBubble({ ms, mine, first, last, showTime, onJumpTo, part, ti
               <Fragment key={m.id}>{!grid.includes(m) ? part(i, quote?.id) : m === grid[0] && <Tiles items={grid} mine={mine} {...tiles} />}</Fragment>
             ))}
             {children}
-            <p className={`pc-meta ${showTime ? '' : 'visually-hidden'}`}>{time(tail.createdAt)}</p>
+            <Meta className={`pc-meta ${showTime || editedPart ? '' : 'visually-hidden'}`} at={time(tail.createdAt)} edited={editedPart} open={!readOnly && editedPart?.userId != null} />
           </div>
         </div>
       </div>
@@ -158,7 +188,7 @@ export function MessageBubble(props: {
   onMenu: (anchor: HTMLElement) => void;
   onReply?: () => void;
   onRetry?: () => void;
-  onReact: (emoji: string) => void;
+  onReact?: (emoji: string) => void;
   onOpenMedia: (messageId: number, alt: string) => void;
   onAccept: (userId: number, handle: string) => void;
   onReport: (m: MessageInfo, child: boolean) => void;
@@ -176,6 +206,7 @@ export function MessageBubble(props: {
 }) {
   const { m, mine } = props;
   const blocked = useBlocked();
+  const looking = useSession().acting?.mode === 'view';
   const [showMuted, setShowMuted] = useState(false);
   const wasLive = useRef(!m.deleted);
   const handle = m.handle ?? copy.chat.deletedMember;
@@ -211,7 +242,8 @@ export function MessageBubble(props: {
   const alt = m.media?.alt || fill(video ? copy.chat.videoFrom : copy.chat.photoFrom, { handle });
   const ok = Boolean(m.media) && look === 'ok';
   const mediaUrl = m.media ? shownUrl(m.media.url, Boolean(props.holdPhotos)) : '';
-  const hasMenu = !props.readOnly && !isPulled(m) && (!m.deleted || (!mine && m.reportable));
+  const empty = !props.onReact && looking && !m.body && !canDownload(m, look, false);
+  const hasMenu = !props.readOnly && !isPulled(m) && !empty && (!m.deleted || (!mine && m.reportable && !looking));
   const phone = phoneWeb();
   const edge = phone && !m.media && !m.mediaHidden;
   const swipes = phone && Boolean(props.onReply) && canReply(m, Boolean(props.pending), props.readOnly);
@@ -294,7 +326,7 @@ export function MessageBubble(props: {
               <img src={mediaUrl} alt={alt} loading="lazy" />
             </button>
           )}
-          {m.body && <p className="pc-text">{__HUB__ ? hubLinked(m.body) : linked(m.body, props.tags)}</p>}
+          {m.body && (__HUB__ ? <HubBody n={m.id} text={m.body} /> : <p className="pc-text">{linked(m.body, props.tags)}</p>)}
           {!__HUB__ && m.preview && <LinkCard preview={m.preview} check={props.teenViewer && !mine} />}
         </>
       )}
@@ -307,11 +339,16 @@ export function MessageBubble(props: {
       )}
       {!m.deleted && !isPulled(m) && m.reactions.length > 0 && (
         <div className="pc-reactions">
-          {m.reactions.map((r) => (
-            <button key={r.emoji} className={`pc-reaction ${r.mine ? 'mine' : ''} ${props.pops?.[r.emoji] ? `pc-pop${props.pops[r.emoji]}` : ''}${blocked ? ' pc-blocked' : ''}`} aria-pressed={r.mine} aria-disabled={blocked ? true : undefined} onClick={blocked ?? (() => props.onReact(r.emoji))} aria-label={`${r.emoji} ${r.count}`}>
-              {r.emoji} {r.count}
-            </button>
-          ))}
+          {m.reactions.map((r) => {
+            const chip = `pc-reaction ${r.mine ? 'mine' : ''} ${props.pops?.[r.emoji] ? `pc-pop${props.pops[r.emoji]}` : ''}`;
+            return props.onReact ? (
+              <button key={r.emoji} className={`${chip}${blocked ? ' pc-blocked' : ''}`} aria-pressed={r.mine} aria-disabled={blocked ? true : undefined} onClick={blocked ?? (() => props.onReact!(r.emoji))} aria-label={`${r.emoji} ${r.count}`}>
+                {r.emoji} {r.count}
+              </button>
+            ) : (
+              <span key={r.emoji} className={chip}>{r.emoji} {r.count}</span>
+            );
+          })}
         </div>
       )}
     </>
@@ -323,7 +360,7 @@ export function MessageBubble(props: {
 );
   if (props.part) {
     return (
-      <div className={`${props.fresh ? 'pc-part pc-new' : 'pc-part'}${props.tagsMe ? ' pc-tags-me' : ''}`} id={`m${m.id}`} tabIndex={m.deleted ? -1 : undefined} {...touch} {...press}>
+      <div className={`${props.fresh ? 'pc-part pc-new' : 'pc-part'}${props.tagsMe ? ' pc-tags-me' : ''}`} id={`m${m.id}`} tabIndex={-1} {...touch} {...press}>
         {swipes && <span className="pc-swipe-icon" aria-hidden="true"><MenuIcon name="reply" /></span>}
         {content}
         {under}
@@ -335,7 +372,7 @@ export function MessageBubble(props: {
     <div
       className={`pc-row ${mine ? 'mine' : ''} ${props.first ? 'first' : ''} ${props.last ? 'last' : ''}`}
       id={`m${m.id}`}
-      tabIndex={m.deleted ? -1 : undefined}
+      tabIndex={-1}
       {...touch}
     >
       {!mine && <div className="pc-av" />}
@@ -351,9 +388,12 @@ export function MessageBubble(props: {
             {swipes && <span className="pc-swipe-icon" aria-hidden="true"><MenuIcon name="reply" /></span>}
             {content}
             { }
-            <p className={`pc-meta ${props.showTime || props.pending ? '' : 'visually-hidden'}`}>
-              {props.pending === 'sending' ? copy.chat.sending : time(m.createdAt)}
-            </p>
+            <Meta
+              className={`pc-meta ${props.showTime || props.pending || m.editedAt ? '' : 'visually-hidden'}`}
+              at={props.pending === 'sending' ? copy.chat.sending : time(m.createdAt)}
+              edited={m.editedAt && !m.deleted && !props.pending ? m : null}
+              open={!props.readOnly && m.userId != null}
+            />
           </div>
           {edge && more}
         </div>
@@ -437,7 +477,6 @@ export function VoteCard({ vote, isTarget, onChanged, onReply, drop, tally }: { 
   const [sentFor, setSentFor] = useState<number | null>(null);
   const replySent = vote.targetReplied || sentFor === vote.id;
   const blocked = useBlocked();
-  const deciding = useDeciding();
   const cast = async (choice: 'remove' | 'keep') => {
     setBusy(true);
     await api.post(`/api/votes/${vote.id}/ballot`, { choice }).catch(() => undefined);
@@ -481,8 +520,7 @@ export function VoteCard({ vote, isTarget, onChanged, onReply, drop, tally }: { 
         </>
       ) : (
         <>
-          {deciding && <DecideButtons url={`/api/votes/${vote.id}/decide`} onChanged={onChanged} />}
-          {!deciding && vote.canVote !== false && <div className="row">
+          {vote.canVote !== false && <div className="row">
             {(['remove', 'keep'] as const).map((c) => (
               <button key={c} className={`btn ${vote.myChoice === c ? '' : 'ghost'} pc-vote-btn${blocked ? ' pc-blocked' : ''}`} aria-pressed={vote.myChoice === c} aria-disabled={blocked ? true : undefined} disabled={busy} onClick={blocked ?? (() => void cast(c))}>
                 {c === 'remove' ? copy.vote.remove : copy.vote.keep}
@@ -490,7 +528,7 @@ export function VoteCard({ vote, isTarget, onChanged, onReply, drop, tally }: { 
               </button>
             ))}
           </div>}
-          {!deciding && vote.canVote === false && <p className="note">{copy.vote.teensOnly}</p>}
+          {vote.canVote === false && <p className="note">{copy.vote.teensOnly}</p>}
           {vote.myChoice && <p className="note">{fill(copy.vote.voted, { choice: vote.myChoice })}</p>}
         </>
       )}
@@ -524,7 +562,6 @@ export function EditCount({ edit, tally }: { edit: RoomEditInfo; tally?: Record<
 export function EditVoteCard({ edit, picture, onChanged, drop, tally }: { edit: RoomEditInfo; picture?: ReactNode; onChanged: () => void; drop?: boolean; tally?: Record<string, number> }) {
   const [busy, setBusy] = useState(false);
   const blocked = useBlocked();
-  const deciding = useDeciding();
   const cast = async (choice: 'yes' | 'no') => {
     setBusy(true);
     await api.post(`/api/room-edits/${edit.id}/ballot`, { choice }).catch(() => undefined);
@@ -557,8 +594,7 @@ export function EditVoteCard({ edit, picture, onChanged, drop, tally }: { edit: 
       </dl>
       {picture}
       <EditCount edit={edit} tally={tally} />
-      {deciding && <DecideButtons url={`/api/edits/${edit.id}/decide`} onChanged={onChanged} />}
-      {edit.canVote && !deciding && (
+      {edit.canVote && (
         <div className="row">
           {(['yes', 'no'] as const).map((choice) => (
             <button key={choice} type="button" className={`btn ${edit.myChoice === choice ? '' : 'ghost'} pc-vote-btn${blocked ? ' pc-blocked' : ''}`} aria-pressed={edit.myChoice === choice} aria-disabled={blocked ? true : undefined} disabled={busy} onClick={blocked ?? (() => void cast(choice))}>
@@ -607,7 +643,6 @@ export function RejoinCard({ r, onChanged, drop, tally, myHandle, onReport }: { 
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const blocked = useBlocked();
-  const deciding = useDeciding();
   const ai = r.kind === 'ai_invite';
   const title = fill(r.kind === 'rejoin' ? copy.rejoin.asks : r.kind === 'ask_to_join' ? copy.rejoin.asksJoin : ai ? copy.rejoin.asksAi : copy.rejoin.asksInvite, { handle: r.handle, owner: r.proposer ?? '' });
   const toggle = async (side: 'yes' | 'no' = 'yes') => {
@@ -646,7 +681,7 @@ export function RejoinCard({ r, onChanged, drop, tally, myHandle, onReport }: { 
         <p>{fillBumps(copy.rejoin.saidBoth, { x: r.yes, y: r.no }, tally)}</p>
         <p className="note">{fill(copy.rejoin.neededEither, { z: r.needed })}</p>
         { }
-        {r.mine ? null : deciding ? <DecideButtons url={`/api/requests/${r.id}/decide`} onChanged={onChanged} /> : (
+        {r.mine ? null : (
           <>
             <button type="button" className={`btn ${r.iSaidNo ? 'ghost' : ''}${blocked ? ' pc-blocked' : ''}`} aria-pressed={r.iSaidYes} aria-disabled={blocked ? true : undefined} disabled={busy} onClick={blocked ?? (() => void toggle('yes'))}>
               {r.kind === 'rejoin' ? copy.rejoin.letBack : copy.rejoin.letIn}
@@ -669,7 +704,7 @@ export function RejoinCard({ r, onChanged, drop, tally, myHandle, onReport }: { 
       <p>{fillBumps(copy.rejoin.said, { x: r.yes }, tally)}</p>
       <p className="note">{fill(copy.rejoin.needed, { z: r.needed })}</p>
       {ai && <p className="note">{copy.rejoin.aiNote}</p>}
-      {deciding ? <DecideButtons url={`/api/requests/${r.id}/decide`} onChanged={onChanged} yesOnly /> : (
+      {(
         <button className={`btn ${r.iSaidYes ? 'ghost' : ''}${blocked ? ' pc-blocked' : ''}`} aria-pressed={r.iSaidYes} aria-disabled={blocked ? true : undefined} disabled={busy} onClick={blocked ?? (() => void toggle())}>
           {r.iSaidYes ? copy.rejoin.saidYes : copy.rejoin.letItIn}
         </button>
@@ -685,7 +720,7 @@ function PendingContent({ u, onRetry }: { u: Upload; onRetry: PendingProps['onRe
   return (
     <>
       {u.text != null || u.name ? <p className="pc-text">{u.text ?? u.name}</p> : <div className="pc-media">{u.video ? <video src={`${u.preview}#t=0.1`} preload="metadata" muted playsInline /> : <img src={u.preview} alt="" />}</div>}
-      {u.text != null ? (
+      {u.text != null || u.error === 'reply' ? (
         u.error ? <button className="pc-failed" onClick={() => onRetry(u.key)}>{copy.chat.notSent}</button> : <p className="note" role="status">{copy.chat.sending}</p>
       ) : error ? (
         <p className="msg err" role="status">{error}</p>
@@ -728,3 +763,104 @@ export function PendingUpload({ us, onCancel, onRetry }: { us: Upload[] } & Pend
   );
 }
 
+export type Reader = { id: number; handle: string; avatar: string | null; avatarUrl?: string | null; status: UserStatus | null };
+export function ReadRow({ people, typing, width, indent }: { people: Reader[]; typing: ReadonlySet<number>; width: number; indent?: boolean }) {
+  const { shown, rest } = fitReaders(width, people.map((p) => p.id), typing);
+  const by = new Map(people.map((p) => [p.id, p]));
+  const names = people.slice(0, 3).map((p) => p.handle).join(', ');
+  const label = people.length > 3 ? fill(copy.chat.readByMore, { names, n: people.length - 3 }) : fill(copy.chat.readBy, { names });
+  return (
+    <div className={indent ? 'pc-read-row other' : 'pc-read-row'} role="img" aria-label={label}>
+      {shown.map((id) => {
+        const p = by.get(id)!;
+        const t = typing.has(id);
+        return (
+          <span key={id} className="pc-read-pic" data-typing={t ? '' : undefined} aria-hidden="true">
+            <Avatar emoji={p.avatar} imageUrl={p.avatarUrl} size={24} status={t ? null : p.status} />
+          </span>
+        );
+      })}
+      {rest > 0 && <span className="pc-read-more" aria-hidden="true">+{rest}</span>}
+    </div>
+  );
+}
+
+
+const ago = (iso: string) => {
+  const s = Math.round((Date.parse(iso) - Date.now()) / 1000);
+  const [n, unit] = Math.abs(s) < 60 ? [0, 'second' as const] : Math.abs(s) < 3600 ? [Math.round(s / 60), 'minute' as const] : Math.abs(s) < 86400 ? [Math.round(s / 3600), 'hour' as const] : [Math.round(s / 86400), 'day' as const];
+  return new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(n, unit);
+};
+
+export function ChildRequestCard({ card, onChanged, drop }: { card: RequestInfo; onChanged: () => void; drop?: boolean }) {
+  const t = copy.childRequest;
+  const { acting } = useSession();
+  const handover = useCardHandover();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [full, setFull] = useState(false);
+  const entry = card.kind === 'entry';
+  const parent = card.link != null;
+  const answer = async (approve: boolean) => {
+    setBusy(true);
+    setFailed(false);
+    setFull(false);
+    try {
+      await api.post(`/api/family/${card.link}/join-again`, { roomId: card.roomId, approve });
+      onChanged();
+    } catch (e) {
+      setFull(e instanceof ApiError && e.code === 'group_full');
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const soon = acting?.mode === 'act' ? null : card.from ? fill(copy.family.ageAskSoon, { date: shortDate(card.from) }) : card.undated ? fill(copy.family.ageAskUndated, { name: card.child }) : null;
+  const open = card.state === 'asked' && card.mine == null;
+  const line = parent
+    ? card.state === 'yes' ? (card.mine === 'yes' || !card.by ? (entry ? t.youSaidYes : t.approved) : fill(t.answeredBy, { name: card.by }))
+      : card.state === 'no' ? t.youSaidNo
+      : open ? null : card.canStill?.length ? fill(t.youSaidNoOthers, { names: card.canStill.join(', ') }) : t.youSaidNo
+    : card.state === 'yes' ? (entry ? (card.room_vote === 'in' ? t.voteIn : card.room_vote === 'no' ? t.voteNo : card.room_vote === 'cancelled' ? t.voteCancelled : card.room_vote === 'ended' ? t.voteEnded : t.parentYes) : t.backIn) : card.state === 'no' ? ((card.parents ?? 1) > 1 ? t.childNoAll : t.childNo) : null;
+  return (
+    <section ref={handover} className={drop ? 'pc-vote pc-drop' : 'pc-vote'} aria-labelledby={`req-${card.id}`} tabIndex={-1}>
+      <p className="pc-vote-label">{parent ? fill(t.labelParent, { name: card.child }) : t.labelChild}</p>
+      <h2 id={`req-${card.id}`}>{parent ? fill(entry ? t.titleEntry : t.titleAgain, { name: card.child, room: card.room }) : fill(entry ? t.childTitleEntry : t.childTitleAgain, { room: card.room })}</h2>
+      {open && parent && <p className="note">{fill(entry ? t.noteEntry : t.noteAgain, { name: card.child })}</p>}
+      {card.state === 'asked' && <p className="note">{fill(t.asked, { time: ago(card.askedAt) })}</p>}
+      {open && parent && !entry && <p className="msg err">{fill(t.warningAgain, { name: card.child })}</p>}
+      {open && parent && soon && <p className="note">{soon}</p>}
+      {open && parent && acting?.mode !== 'view' && (
+        <div className="row wrap-row">
+          <button type="button" className="btn pc-vote-btn" disabled={busy || Boolean(soon)} onClick={() => void answer(true)}>{t.approve}</button>
+          <button type="button" className="btn ghost pc-vote-btn" disabled={busy} onClick={() => void answer(false)}>{t.notNow}</button>
+        </div>
+      )}
+      {failed && <p className="msg err" role="status">{full ? copy.list.full : copy.errors.generic}</p>}
+      {!parent && card.state === 'asked' && <p role="status"><strong>{entry ? t.waitingEntry : t.waiting}</strong> {entry ? t.waitingEntryNote : t.waitingAgain}</p>}
+      {line && <p role="status">{line}</p>}
+      {parent && entry && card.state === 'yes' && (card.mine === 'yes' || !card.by) && (card.room_vote == null || card.room_vote === 'waiting') && <p className="note">{t.youSaidYesNote}</p>}
+      {!parent && entry && card.state === 'yes' && (card.room_vote == null || card.room_vote === 'waiting') && <p className="note">{t.voting}</p>}
+    </section>
+  );
+}
+
+export function RequestBar({ index, total, onMove }: { index: number; total: number; onMove: (to: number) => void }) {
+  const t = copy.childRequest;
+  const prev = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  const went = useRef<'prev' | 'next' | null>(null);
+  useEffect(() => {
+    if (went.current === 'prev' && !prev.current) next.current?.focus();
+    if (went.current === 'next' && !next.current) prev.current?.focus();
+    went.current = null;
+  }, [index, total]);
+  return (
+    <nav className="pc-reqbar" aria-label={t.barLabel}>
+      <span className="pc-reqbar-n" aria-hidden="true">{total}</span>
+      <span className="pc-reqbar-t" role="status">{index + 1} {fill(t.bar, { total: String(total) })}</span>
+      {index > 0 && <button ref={prev} type="button" className="text-btn" onClick={() => (void (went.current = 'prev'), onMove(index - 1))}>{t.previous}</button>}
+      {index < total - 1 && <button ref={next} type="button" className="text-btn" onClick={() => (void (went.current = 'next'), onMove(index + 1))}>{t.next}</button>}
+    </nav>
+  );
+}

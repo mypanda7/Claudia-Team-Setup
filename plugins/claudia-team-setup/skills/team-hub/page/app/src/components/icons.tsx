@@ -111,6 +111,7 @@ const MENU_ICONS = {
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19" /></>,
   moon: <path d="M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z" />,
   sound: <path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 010 6M19 6.5a8 8 0 010 11" />,
+  support: <><path d="M4 14v-2a8 8 0 0116 0v2M20 17v.5a3 3 0 01-3 3h-3" /><rect x="3" y="13" width="4" height="6" rx="1.8" /><rect x="17" y="13" width="4" height="6" rx="1.8" /></>,
 };
 export const MenuIcon = ({ name }: { name: keyof typeof MENU_ICONS }) => (
   <span className="pc-attach-ic" aria-hidden="true"><svg {...base(20)} strokeWidth={1.8}>{MENU_ICONS[name]}</svg></span>

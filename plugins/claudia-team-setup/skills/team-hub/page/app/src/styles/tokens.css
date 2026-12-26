@@ -8,6 +8,7 @@
   --vote-bg: #fff4dc; --vote-line: #9a6700;
   --vote-edge: color-mix(in srgb, var(--vote-line) 35%, transparent); --lift: 0 1px 3px rgb(33 28 37 / .07);
   --status-offline: #000000; --status-offline-edge: transparent;
+  --star: #c98a00; --star-off: color-mix(in srgb, var(--fg) 16%, transparent);
 }
 :root:where([data-theme="light"]) { color-scheme: light; }
 :root:where([data-theme="dark"]) { color-scheme: dark; }
@@ -18,7 +19,7 @@
     --tint: #263d1b; --error: #ff8a80;
     --glass-etch: color-mix(in srgb, var(--bg) 55%, transparent); --glass-etch-hi: color-mix(in srgb, var(--fg) 14%, transparent);
     --vote-bg: #2b2412; --vote-line: #e0b04a; --vote-edge: color-mix(in srgb, var(--vote-line) 40%, transparent); --lift: 0 1px 3px rgb(0 0 0 / .3);
-    --status-offline-edge: #f2f2f2;
+    --status-offline-edge: #f2f2f2; --star: #f2c14e;
   }
 }
 :root:where([data-theme="dark"]) {
@@ -27,7 +28,7 @@
     --tint: #263d1b; --error: #ff8a80;
     --glass-etch: color-mix(in srgb, var(--bg) 55%, transparent); --glass-etch-hi: color-mix(in srgb, var(--fg) 14%, transparent);
     --vote-bg: #2b2412; --vote-line: #e0b04a; --vote-edge: color-mix(in srgb, var(--vote-line) 40%, transparent); --lift: 0 1px 3px rgb(0 0 0 / .3);
-    --status-offline-edge: #f2f2f2;
+    --status-offline-edge: #f2f2f2; --star: #f2c14e;
 }
 :root {
   --glass: rgb(255 255 255 / .72); --glass-bar: rgb(248 255 240 / .72); --glass-bar-solid: rgb(248 255 240); --sheet: rgb(248 255 240 / .95);

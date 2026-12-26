@@ -147,6 +147,10 @@ img.pc-avatar { object-fit: cover; }
 .pc-others-pic button { position: absolute; right: -8px; bottom: -6px; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 999px; cursor: pointer; color: var(--fg); background: color-mix(in srgb, var(--accent) 22%, var(--card)); box-shadow: inset 0 0 0 1px var(--edge); }
 .pc-others-pic button::after { content: ""; position: absolute; inset: -7px; }
 .pc-others-pic button:active { opacity: .85; }
+.pc-stars-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 0 20px; border: 0; border-radius: 999px; background: none; font: inherit; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--accent-text); cursor: pointer; }
+.pc-stars-btn:active { background: var(--chip); }
+.pc-stars-ro { display: inline-flex; align-items: center; justify-content: center; gap: 4px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--accent-text); }
+.pc-star { width: 1.2em; height: 1.2em; flex: none; fill: var(--star); }
 .pc-shout { margin: 0; max-width: 100%; text-align: center; color: var(--fg); font-size: .85rem; line-height: 1.5; overflow-wrap: anywhere; overflow: hidden; }
 .pc-cloud { position: relative; width: fit-content; max-width: calc(100% - 20px); margin: 4px auto 22px; padding: 9px 16px; border-radius: 22px; background: var(--cloud-bg); box-shadow: var(--cloud-ring); transform: rotate(-2deg); animation: pc-cloud-in .4s cubic-bezier(.3, 1.6, .5, 1); }
 @keyframes pc-cloud-in { from { transform: scale(.6) rotate(-2deg); } }
@@ -183,7 +187,13 @@ img.pc-avatar { object-fit: cover; }
 .pc-passed { display: grid; gap: 12px; text-align: center; overflow-wrap: anywhere; }
 
 .pc-acting { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; background: var(--vote-bg); color: var(--vote-line); border-bottom: 1px solid var(--vote-edge); }
+.pc-acting.view { background: var(--tint); color: var(--accent-text); border-bottom-color: var(--line); }
+.pc-acting.view .btn { color: var(--accent-text); border-color: var(--line); }
 .pc-acting-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-acting-mode, .pc-acting-tail { flex: none; white-space: nowrap; }
+@media (max-width: 480px) { .pc-acting-tail { display: none; } }
+.pc-radio-grid { display: grid; gap: 8px; }
+@media (min-width: 768px) { .pc-radio-grid { grid-template-columns: 1fr 1fr; } }
 .pc-acting-clock { flex: none; font-variant-numeric: tabular-nums; }
 .pc-acting .btn { flex: none; min-height: 44px; color: var(--vote-line); border-color: var(--vote-edge); }
 body:has(.pc-acting) .pc-app-header { top: 44px; }

@@ -6,32 +6,38 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { still } from '../../lib/still';
 import { burst, glow } from '../../lib/motion';
-import { ROOM_CONSENT_VERSION, TAG_ALL, type MemberInfo, type MessageInfo } from '@app/shared';
+import { ROOM_ADDRESS, ROOM_CONSENT_VERSION, type ChildRequestCard as ChildRequestCardInfo, type GroupDetail, type MemberInfo, type MessageInfo, TAG_ALL } from '@app/shared';
 import { useSession } from '../../lib/sessionContext';
-import { api, ApiError } from '../../lib/api';
+import { api, ApiError, APP_BASE } from '../../lib/api';
 import { onKeyboard } from '../../lib/keyboard';
 import { copy, fill } from '../../copy';
 import { roomActions, type RoomAction } from '../../lib/roomActions';
 import { Avatar, RoomMark, Sheet, toast } from '../../components/ui';
 import { MenuIcon, GearIcon, MembersIcon, SendIcon, UploadIcon, IncognitoIcon } from '../../components/icons';
-import { AppHeader, ChatExpand, keepShut, panelShut } from '../entry/Shell';
+import { AppHeader, ChatExpand, keepShut, panelShut, refreshDirect, useDirect } from '../entry/Shell';
 import { AskSheet } from '../entry/AskSheet';
 import { Waiting } from './Waiting';
 import { waitText } from './waitText';
 import { useChat, type Draft, type Item } from './useChat';
+import { neighbour } from './hides';
 import { draftOf, keepDraft } from '../../hub/drafts';
-import { roomId } from '../../lib/roomId';
+import { rememberAddress, roomId } from '../../lib/roomId';
 
 type MessageItem = Extract<Item, { kind: 'message' }>;
 import { bumps, riseKeys, riseState } from './rise';
-import { isMine, statusFor } from './status';
+import { isMine, roomStars, statusFor } from './status';
+import { tagAt, tagRows } from './tagAt';
+import { TagList } from './TagList';
+import { gone } from './gone';
 import { AnonProfileSheet } from './AnonProfileSheet';
 import { SpeakingAnon } from './anonMessage';
 import { mineChanged, useOpenRoom } from '../entry/roomActivity';
 import { RoomForm } from '../entry/RoomForm';
 import { groupSends, groupUploads, uploadSlots } from './bubbles';
 import type { TagAt } from './LinkCard';
-import { EditVoteCard, editTitle, MessageBubble, PendingPart, PendingUpload, RejoinCard, SendBubble, SystemLine, useAnnouncer, useCountdown, VoteCard, VoteStrip } from './parts';
+import { placeReaders, peopleOf, rowWidth, INDENT } from './readers';
+import { ChildRequestCard, EditVoteCard, editTitle, MessageBubble, ReadRow, type Reader, PendingPart, PendingUpload, RejoinCard, RequestBar, SendBubble, SystemLine, useAnnouncer, useCountdown, VoteCard, VoteStrip } from './parts';
+import { placeRecords, queueAt } from './requestQueue';
 import { AttachMenu } from './AttachMenu';
 import { useFileDrop } from './fileDrop';
 import { HeldFiles } from './HeldFiles';
@@ -56,9 +62,37 @@ function reload() {
 
 export function ChatScreen({ groupId: fixedId }: { groupId?: number } = {}) {
   const { id } = useParams();
+  const [, found] = useState(0);
   const groupId = roomId(fixedId ?? id);
-  if (groupId === null) return <NoRoom />;
-  return <Room groupId={groupId} fixedId={fixedId} />;
+  if (groupId === null) return fixedId === undefined && id && ROOM_ADDRESS.test(id) ? <ByAddress key={id} address={id} onFound={() => found((n) => n + 1)} /> : <NoRoom />;
+  return <Room key={groupId} groupId={groupId} fixedId={fixedId} />;
+}
+
+function ByAddress({ address, onFound }: { address: string; onFound: () => void }) {
+  const { me, ensure, loading } = useSession();
+  const navigate = useNavigate();
+  const [state, setState] = useState<'wait' | 'gone' | 'found'>('wait');
+  useEffect(() => {
+    if (loading) return;
+    if (!me) {
+      void ensure({ title: copy.signIn.heading, next: `/g/${address}`, guestFirst: true }).then((m) => !m && navigate('/', { replace: true }));
+      return;
+    }
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const look = () =>
+      api.get<GroupDetail>(`/api/groups/${address}`).then(
+        (d) => live && (rememberAddress(address, d.id), setState('found'), onFound()),
+        (e: unknown) => {
+          if (!live) return;
+          if (e instanceof ApiError && e.status === 404) setState('gone');
+          else timer = setTimeout(look, 3000);
+        },
+      );
+    void look();
+    return () => { live = false; clearTimeout(timer); };
+  }, [loading, me?.id, address]);
+  return state === 'gone' ? <NoRoom /> : <AppHeader />;
 }
 
 const NoRoom = () => <Centered title={copy.list.notFound} action={<Link className="btn" to="/">{copy.inactive.find}</Link>} />;
@@ -67,6 +101,16 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
   const { me, ensure, loading } = useSession();
   const navigate = useNavigate();
   const chat = useChat(groupId, me?.id);
+  const loc = useLocation();
+
+  const link = chat.detail?.id === groupId ? chat.detail.address : undefined;
+  useEffect(() => {
+    if (fixedId !== undefined || !link) return;
+    const part = location.pathname.startsWith(`${APP_BASE}/g/`) ? location.pathname.slice(`${APP_BASE}/g/`.length) : '';
+    if (!part || part === link || roomId(part) !== groupId) return;
+    rememberAddress(link, groupId);
+    history.replaceState(history.state, '', `${APP_BASE}/g/${link}${location.search}${location.hash}`);
+  }, [link, loc.key, groupId, fixedId]);
 
   useEffect(() => {
     if (me) api.put('/api/me/last-group', { groupId }).catch(() => undefined);
@@ -80,7 +124,7 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
   }, [loading, me, ensure, groupId, navigate]);
 
   const { canJoin, reload: reloadDetail } = chat;
-  const nameOnly = Boolean(chat.detail && 'request' in chat.detail);
+  const nameOnly = Boolean(chat.detail && ('request' in chat.detail || 'joinAgain' in chat.detail));
   useEffect(() => {
     if (nameOnly && (canJoin || chat.myState === 'member')) void reloadDetail();
   }, [canJoin, chat.myState, nameOnly, reloadDetail]);
@@ -90,6 +134,15 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
     if (chat.myState === 'member') wasMember.current = groupId;
     else if (chat.myState === 'not_member' && wasMember.current === groupId && !fixedId) navigate('/', { replace: true });
   }, [chat.myState, groupId, fixedId, navigate]);
+
+  const waitedFor = useRef<number | null>(null);
+  useEffect(() => {
+    if (chat.joinAgain === 'waiting') waitedFor.current = groupId;
+    else if (chat.myState === 'member' && waitedFor.current === groupId) {
+      waitedFor.current = null;
+      toast(copy.joinAgain.back);
+    }
+  }, [chat.joinAgain, chat.myState, groupId]);
 
   if (!me) return <AppHeader />;
   if (chat.notFound) return <NoRoom />;
@@ -105,9 +158,13 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
         }
       />
     );
+  if (chat.myState === 'not_member' && chat.joinAgain) {
+    if (!chat.detail) return <AppHeader />;
+    return <JoinAgainRoom key={groupId} groupId={groupId} name={chat.detail.name} state={chat.joinAgain} onChange={chat.sync} />;
+  }
   if (chat.canJoin && (chat.myState === 'removed' || chat.myState === 'not_member')) {
     const d = chat.detail;
-    if (!d || 'request' in d) return <AppHeader />;
+    if (!d || 'request' in d || 'joinAgain' in d) return <AppHeader />;
     return (
       <RoomReader
         key={groupId}
@@ -129,7 +186,7 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
       />
     );
   }
-  if (chat.myState === 'removed') return <RemovedScreen groupId={groupId} name={chat.detail?.name ?? ''} removal={chat.myRemoval} myRequest={chat.myRequest} retryAt={chat.retryAt} onChange={chat.sync} />;
+  if (chat.myState === 'removed') return <RemovedScreen groupId={groupId} name={chat.detail?.name ?? ''} removal={chat.myRemoval} myRequest={chat.myRequest} retryAt={chat.retryAt} parentNeeded={chat.parentNeeded} onChange={chat.sync} />;
   const asked = chat.myRequest;
   if (chat.myState === 'not_member' && asked?.state === 'pending' && chat.detail?.joinMode === 'confidential') {
     return <ConfidentialWait key={groupId} groupId={groupId} name={chat.detail.name} request={asked} onChange={chat.sync} />;
@@ -138,7 +195,7 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
     if (!chat.detail) return <AppHeader />;
     return <PendingRoom key={groupId} groupId={groupId} room={chat.detail} request={asked} onChange={chat.sync} />;
   }
-  if (chat.myState === 'not_member') return <NotMember groupId={groupId} name={chat.detail?.name ?? ''} myRequest={chat.myRequest} retryAt={chat.retryAt} onChange={chat.sync} />;
+  if (chat.myState === 'not_member') return <NotMember groupId={groupId} name={chat.detail?.name ?? ''} myRequest={chat.myRequest} retryAt={chat.retryAt} parentNeeded={chat.parentNeeded} onChange={chat.sync} />;
   if (chat.myState === 'member' && nameOnly) return <AppHeader />;
   return <Conversation groupId={groupId} chat={chat} />;
 }
@@ -162,7 +219,7 @@ export function Centered({ title, body, action }: { title: string; body?: React.
   );
 }
 
-function RemovedScreen({ groupId, name, removal, myRequest, retryAt, onChange }: { groupId: number; name: string; removal: ReturnType<typeof useChat>['myRemoval']; myRequest: ReturnType<typeof useChat>['myRequest']; retryAt: string | null; onChange: () => Promise<void> }) {
+function RemovedScreen({ groupId, name, removal, myRequest, retryAt, parentNeeded, onChange }: { groupId: number; name: string; removal: ReturnType<typeof useChat>['myRemoval']; myRequest: ReturnType<typeof useChat>['myRequest']; retryAt: string | null; parentNeeded: boolean; onChange: () => Promise<void> }) {
   const [cancelled, setCancelled] = useState(false);
   const pending = myRequest?.state === 'pending' && !cancelled;
   const { me } = useSession();
@@ -184,8 +241,10 @@ function RemovedScreen({ groupId, name, removal, myRequest, retryAt, onChange }:
       body={
         <>
           <p>{removal?.direct ? copy.removed.staffDirect : removal?.staff ? copy.removed.staff : [copy.removed.body, removal?.replied && copy.removed.replied, copy.removed.rejoin].filter(Boolean).join(' ')}</p>
-          {pending && <p className="msg ok" role="status">{copy.list.requestSent}</p>}
+          {pending && <p className="msg ok" role="status">{myRequest?.parent === 'waiting' ? copy.entry.asked : copy.list.requestSent}</p>}
           {pending && myRequest && <Waiting groupId={groupId} request={myRequest} onChange={onChange} />}
+          {!pending && parentNeeded && <p className="msg" role="status">{copy.entry.parentNeeded}</p>}
+          {!pending && myRequest?.parent === 'no' && <p className="msg" role="status">{copy.entry.parentNo}</p>}
           {!pending && <WaitLine declined={myRequest?.state === 'declined'} retryAt={retryAt} />}
           {cancelled && <p className="msg ok" role="status">{copy.removed.cancelled}</p>}
         </>
@@ -193,9 +252,12 @@ function RemovedScreen({ groupId, name, removal, myRequest, retryAt, onChange }:
       action={
         <div className="stack" style={{ width: '100%', maxWidth: 360 }}>
           {pending ? (
-            <button className="btn ghost" onClick={() => void cancel()}>{copy.removed.cancel}</button>
+            <>
+              {myRequest?.parent === 'waiting' && <button className="btn" disabled>{copy.entry.waiting}</button>}
+              <button className="btn ghost" onClick={() => void cancel()}>{copy.removed.cancel}</button>
+            </>
           ) : (
-            <button className="btn" disabled={Boolean(retryAt)} onClick={() => setAsking(true)}>{againLabel}</button>
+            <button className="btn" disabled={Boolean(retryAt) || parentNeeded} onClick={() => setAsking(true)}>{againLabel}</button>
           )}
           <Link className="btn ghost" to="/">{copy.removed.find}</Link>
           {asking && <AskSheet groupId={groupId} title={againLabel} noText={Boolean(me?.isGuest && me.ageBand === 'teen')} onClose={() => setAsking(false)} onSent={() => void asked()} onIn={() => void asked()} />}
@@ -211,7 +273,7 @@ function WaitLine({ declined, retryAt }: { declined: boolean; retryAt: string | 
   return <p role="status">{fill(line, { time: retryAt ? waitText(retryAt) : '' })}</p>;
 }
 
-function NotMember({ groupId, name, myRequest, retryAt, onChange }: { groupId: number; name: string; myRequest: ReturnType<typeof useChat>['myRequest']; retryAt: string | null; onChange: () => Promise<void> }) {
+function NotMember({ groupId, name, myRequest, retryAt, parentNeeded, onChange }: { groupId: number; name: string; myRequest: ReturnType<typeof useChat>['myRequest']; retryAt: string | null; parentNeeded: boolean; onChange: () => Promise<void> }) {
   const { me } = useSession();
   const [asking, setAsking] = useState(false);
   const pending = myRequest?.state === 'pending';
@@ -226,25 +288,65 @@ function NotMember({ groupId, name, myRequest, retryAt, onChange }: { groupId: n
       body={
         pending && myRequest ? (
           <>
-            <p className="msg ok" role="status">{copy.list.requestSent}</p>
+            <p className="msg ok" role="status">{myRequest.parent === 'waiting' ? copy.entry.asked : copy.list.requestSent}</p>
             <Waiting groupId={groupId} request={myRequest} onChange={onChange} />
           </>
         ) : (
-          <WaitLine declined={myRequest?.state === 'declined'} retryAt={retryAt} />
+          <>
+            {parentNeeded && <p className="msg" role="status">{copy.entry.parentNeeded}</p>}
+            {myRequest?.parent === 'no' && <p className="msg" role="status">{copy.entry.parentNo}</p>}
+            <WaitLine declined={myRequest?.state === 'declined'} retryAt={retryAt} />
+          </>
         )
       }
       action={
         <div className="stack" style={{ width: '100%', maxWidth: 360 }}>
           {pending ? (
-            <button className="btn ghost" onClick={() => void api.del(`/api/groups/${groupId}/request`).then(onChange)}>{copy.list.cancelRequest}</button>
+            <>
+              {myRequest?.parent === 'waiting' && <button className="btn" disabled>{copy.entry.waiting}</button>}
+              <button className="btn ghost" onClick={() => void api.del(`/api/groups/${groupId}/request`).then(onChange)}>{copy.list.cancelRequest}</button>
+            </>
           ) : (
-            <button className="btn" disabled={Boolean(retryAt)} onClick={() => setAsking(true)}>{teen ? copy.list.askForInvite : copy.list.askToJoin}</button>
+            <button className="btn" disabled={Boolean(retryAt) || parentNeeded} onClick={() => setAsking(true)}>{teen ? copy.list.askForInvite : copy.list.askToJoin}</button>
           )}
           <Link className="btn ghost" to="/">{copy.inactive.find}</Link>
           {asking && <AskSheet groupId={groupId} title={teen ? copy.list.askForInvite : fill(copy.ask.title, { room: name })} noText={Boolean(teen && me?.isGuest)} onClose={() => setAsking(false)} onSent={() => void asked()} onIn={() => void asked()} />}
         </div>
       }
     />
+  );
+}
+
+function JoinAgainRoom({ groupId, name, state, onChange }: { groupId: number; name: string; state: NonNullable<ReturnType<typeof useChat>['joinAgain']>; onChange: () => Promise<void> }) {
+  const { acting } = useSession();
+  const [busy, setBusy] = useState(false);
+  const ask = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/api/groups/${groupId}/join-again`, { consent: ROOM_CONSENT_VERSION });
+      mineChanged();
+      await onChange();
+    } catch {
+      toast(copy.errors.generic);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const words = copy.joinAgain;
+  const waiting = state === 'waiting';
+  return (
+    <NameOnly name={name}>
+      <section className="card pc-invite-card">
+        <div className="pc-invite-body">
+          <p>{words.page}</p>
+          {waiting && <p className="msg ok" role="status">{words.sent}</p>}
+          {state === 'no' && <p className="msg" role="status">{words.notNow}</p>}
+          {state === 'no_parent' && <p className="msg">{words.noParent}</p>}
+        </div>
+        <button className="btn block" disabled={busy || acting?.mode === 'view' || waiting || state === 'no_parent'} onClick={() => void ask()}>{waiting ? words.waiting : words.enter}</button>
+        <Link className="btn ghost block" to="/">{copy.waiting.backHome}</Link>
+      </section>
+    </NameOnly>
   );
 }
 
@@ -259,9 +361,10 @@ function ConfidentialWait({ groupId, name, request, onChange }: { groupId: numbe
     <NameOnly name={name}>
       <section className="card pc-invite-card">
         <div className="pc-invite-body">
-          <p className="msg ok" role="status">{copy.confidential.sent}</p>
+          <p className="msg ok" role="status">{request.parent === 'waiting' ? copy.entry.asked : copy.confidential.sent}</p>
           <Waiting groupId={groupId} request={request} onChange={onChange} />
         </div>
+        {request.parent === 'waiting' && <button className="btn block" disabled>{copy.entry.waiting}</button>}
         <button className="btn ghost block" onClick={() => void cancel()}>{copy.list.cancelRequest}</button>
         <Link className="btn ghost block" to="/">{copy.waiting.backHome}</Link>
       </section>
@@ -301,9 +404,10 @@ function PendingRoom({ groupId, room, request, onChange }: { groupId: number; ro
         </div>
         <section className="card pc-invite-card pc-pending-card">
           <div className="pc-invite-body">
-            <p className="msg ok" role="status">{copy.list.requestSent}</p>
+            <p className="msg ok" role="status">{request.parent === 'waiting' ? copy.entry.asked : copy.list.requestSent}</p>
             <Waiting groupId={groupId} request={request} onChange={onChange} />
           </div>
+          {request.parent === 'waiting' && <button className="btn block" disabled>{copy.entry.waiting}</button>}
           <button className="btn ghost block" onClick={() => void cancel()}>{copy.list.cancelRequest}</button>
         </section>
       </main>
@@ -329,8 +433,10 @@ export interface DirectBits {
   declined?: boolean;
   noAttach?: string;
   mutedIds: number[];
+  other?: { id: number | null; handle: string | null; avatar: string | null; avatarUrl: string | null };
   starterId?: number | null;
   shoutOut?: string | null;
+  stars?: number;
   anon?: true;
   name: string;
   reload: () => Promise<void>;
@@ -349,7 +455,14 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const [text, setText0] = useState(__HUB__ ? draftOf(groupId) : '');
   const setText = (t: string) => (setText0(t), __HUB__ && keepDraft(groupId, t));
   const [replyTo, setReplyTo] = useState<MessageInfo | null>(null);
+  const [caret, setCaret] = useState(-1);
+  const [tagSel, setTagSel] = useState(0);
+  const [tagShut, setTagShut] = useState<number | null>(null);
+  const readCaret = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : -1);
   const [menu, setMenu] = useState<MessageInfo | null>(null);
+  const [editMsg, setEditMsg] = useState<{ m: MessageInfo; saved: string; busy: boolean; failed: boolean } | null>(null);
+  const editId = useRef<number | null>(null);
+  editId.current = editMsg?.m.id ?? null;
   const menuAnchor = useRef<HTMLElement | null>(null);
   const [deleting, setDeleting] = useState<MessageInfo | null>(null);
   const focusRow = useRef<number | null>(null);
@@ -395,14 +508,14 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const [pasted, setPasted] = useState<{ chat: number; files: File[] }>({ chat: groupId, files: [] });
   const held = pasted.chat === groupId && !direct?.noAttach ? pasted.files : [];
   const hold = (files: File[]) => {
-    if (direct?.foot || !files.length) return;
+    if (direct?.foot || !files.length || editId.current != null) return;
     if (direct?.noAttach) return void toast(direct.noAttach);
     const all = [...held, ...files];
     if (all.length > MAX_PICK) toast(copy.chat.fileMax);
     setPasted({ chat: groupId, files: all.slice(0, MAX_PICK) });
     if (!('ontouchstart' in window)) composer.current?.focus();
   };
-  const dragging = useFileDrop(hold, !direct?.foot && !direct?.noAttach);
+  const dragging = useFileDrop(hold, !direct?.foot && !direct?.noAttach && !editMsg);
   const [viewer, setViewer] = useState<ViewerOpen | null>(null);
   const reveal = useRevealState(groupId);
   const [profile, setProfile] = useState<ProfileWho | null>(null);
@@ -412,6 +525,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const [bannerHidden, setBannerHidden] = useState(false);
   const [membersKey, setMembersKey] = useState(0);
   const [members, setMembers] = useState<MemberInfo[]>([]);
+  const [here, setHere] = useState<ReadonlySet<number> | null>(null);
   const hover = useMemberHover(groupId);
   useEffect(() => {
     if (!__HUB__) return;
@@ -424,10 +538,24 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
     setShownId(groupId);
     setText0(__HUB__ ? draftOf(groupId) : '');
     setReplyTo(null);
+    setEditMsg(null);
     setMembers([]);
+    setHere(null);
     setMutes(new Set());
   }
-  const stick = useRef(true);
+  const at = __HUB__ || direct ? null : tagAt(text, caret);
+  const tags = at && at.start !== tagShut && !emojiOpen ? tagRows(members, at.q, (id) => isMine(me, id)) : [];
+  const sel = tagSel < tags.length ? tagSel : 0;
+  const pickTag = (name: string) => {
+    const el = composer.current;
+    const next = `${text.slice(0, at!.start)}@${name} ${text.slice(caret)}`;
+    if (next.length > 4000) return;
+    const end = at!.start + name.length + 2;
+    setText(next);
+    setCaret(end);
+    requestAnimationFrame(() => el?.setSelectionRange(end, end));
+  };
+  const stick = chat.atEnd;
   const lastTop = useRef(0);
   const anchor = useRef<{ node: Element; off: number } | null>(null);
   const firstKey = useRef<string | number | null>(null);
@@ -501,17 +629,28 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const directMuted = direct?.mutedIds.join();
   const isStarter = (id: number) => (direct ? id === direct.starterId : members.find((x) => x.id === id)?.seeded);
   const shoutOf = (id: number) => (direct ? (isMine(me, id) ? null : direct.shoutOut ?? null) : members.find((x) => x.id === id)?.shoutOut ?? null);
+  const starsOf = (id: number) => (blocked.has(id) ? undefined : direct ? (id === direct.other?.id ? direct.stars : undefined) : roomStars(chat.statuses, isMine(me, id), members.find((x) => x.id === id)));
   const hovered = members.find((x) => x.id === hover.shown?.m.id) ?? hover.shown?.m;
   useEffect(() => {
     if (direct) return setMutes(new Set(direct.mutedIds));
     let stale = false;
     api
       .get<MemberInfo[]>(`/api/groups/${groupId}/members`)
-      .then((ms) => !stale && (setMembers(ms), setMutes(new Set(ms.filter((m) => m.muted).map((m) => m.id)))), () => undefined);
+      .then((ms) => !stale && (setMembers(ms), setHere(new Set(ms.map((m) => m.id))), setMutes(new Set(ms.filter((m) => m.muted).map((m) => m.id)))), () => void (!stale && setHere(null)));
     return () => {
       stale = true;
     };
   }, [groupId, membersKey, chat.roomRev, directMuted]);
+  useEffect(() => {
+    const again = () => setMembersKey((k) => k + 1);
+    addEventListener('pc-gone-tap', again);
+    return () => removeEventListener('pc-gone-tap', again);
+  }, []);
+  const isGone = (userId: number | null, ai?: unknown) => gone({ userId, ai }, isMine(me, userId), __HUB__ || direct ? null : here);
+  const goneKey = useDirect().filter((d) => d.other.status === null).map((d) => d.other.id).join();
+  useEffect(() => {
+    if (goneKey) setMembersKey((k) => k + 1);
+  }, [goneKey]);
 
   const keepAnchor = (el: HTMLElement) => {
     const top = el.getBoundingClientRect().top;
@@ -596,6 +735,25 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
     focusRow.current = null;
   }, [deleting]);
 
+  const hide = async (m: MessageInfo) => {
+    try {
+      await api.put(`/api/messages/${m.id}/hidden`, { on: true });
+    } catch {
+      return toast(copy.errors.generic);
+    }
+    const next = neighbour(chat.items, m.id);
+    chat.hide((s) => new Set(s).add(m.id));
+    if (replyTo?.id === m.id) setReplyTo(null);
+    if (next != null) requestAnimationFrame(() => document.getElementById(`m${next}`)?.focus());
+    toast(copy.chat.hidden, {
+      label: copy.chat.undo,
+      run: (byKey) => void api.put(`/api/messages/${m.id}/hidden`, { on: false }).then(
+        () => (chat.hide((s) => new Set([...s].filter((x) => x !== m.id))), void Promise.resolve(chat.reloadHistory()).then(() => { let tries = 0; const back = () => { const row = document.getElementById(`m${m.id}`); if (row) { const at = document.activeElement; if (at === document.body || (byKey && at?.closest('.pc-toast'))) row.focus(); } else if (++tries < 30) requestAnimationFrame(back); }; requestAnimationFrame(back); })),
+        () => toast(copy.errors.generic),
+      ),
+    }, false, 6000);
+  };
+
   const afterDelete = async (id: number) => {
     await chat.sync();
     focusRow.current = id;
@@ -639,7 +797,41 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
     setAtBottom(true);
     stick.current = true;
   };
+  const startEdit = (m: MessageInfo) => {
+    setEditMsg((e) => ({ m, saved: e ? e.saved : text, busy: false, failed: false }));
+    setText(m.body ?? '');
+    requestAnimationFrame(() => composer.current?.focus());
+  };
+  const stopEdit = () => {
+    if (editMsg) setText(editMsg.saved);
+    setEditMsg(null);
+    requestAnimationFrame(() => composer.current?.focus());
+  };
+  const saveEdit = async () => {
+    const body = text.trim();
+    if (!editMsg || editMsg.busy || !body || body === editMsg.m.body) return;
+    const id = editMsg.m.id;
+    setEditMsg({ ...editMsg, busy: true, failed: false });
+    try {
+      await api.patch(`/api/messages/${id}`, { body });
+    } catch (e) {
+      if (editId.current !== id) return;
+      if (e instanceof ApiError && e.status === 404) return void (stopEdit(), toast(copy.chat.messageGone));
+      return setEditMsg((x) => x && { ...x, busy: false, failed: true });
+    }
+    await chat.sync();
+    if (editId.current === id) stopEdit();
+  };
+  useEffect(() => {
+    if (!editMsg) return;
+    const now = chat.items.find((x) => x.kind === 'message' && x.m.id === editMsg.m.id);
+    if (now && now.kind === 'message' && !now.m.deleted) return;
+    stopEdit();
+    toast(copy.chat.messageGone);
+  }, [chat.items, editMsg?.m.id]);
+  const editsCaption = editMsg != null && chat.items.some((x) => x.kind === 'message' && x.m.media && (x.m.id === editMsg.m.id || (editMsg.m.send != null && x.m.send === editMsg.m.send)));
   const submit = async () => {
+    if (editMsg) return void saveEdit();
     const body = text.trim();
     if (!body && !held.length) return;
     const r = replyTo;
@@ -654,7 +846,9 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   };
 
   const react = async (m: MessageInfo, emoji: string) => {
-    await api.post(`/api/messages/${m.id}/reactions`, { emoji }).catch(() => undefined);
+    await api.post(`/api/messages/${m.id}/reactions`, { emoji }).catch((e: unknown) => {
+      if (e instanceof ApiError && e.code === 'message_not_found') setMembersKey((k) => k + 1);
+    });
     await chat.sync();
     requestAnimationFrame(() => burst(document.querySelector(`#m${m.id} .pc-reaction.mine[aria-label^="${emoji} "]`)));
   };
@@ -683,7 +877,14 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
       return toast(copy.errors.generic);
     }
     if (on) toast(fill(copy.direct.blocked, { name: who.handle }));
+    if (on && direct) {
+      setProfile(null);
+      refreshDirect();
+      if (location.pathname.endsWith(`/dm/${groupId}`)) navigate('/', { replace: true });
+      return;
+    }
     await loadBlocked();
+    setMembersKey((k) => k + 1);
     await chat.reloadHistory();
   };
   const accept = async (userId: number, undo = false) => {
@@ -768,6 +969,26 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   useTitle(direct ? undefined : d?.name);
   const mutedOther = (m: MessageInfo) => m.userId != null && mutes.has(m.userId) && !isMine(me, m.userId);
   const groups = groupSends(rendered, (r) => (r.item.kind === 'message' ? r.item.m : null), (m) => m.id === unreadFrom || mutedOther(m));
+  const asks = chat.childRequests.filter((c) => c.link != null && c.state === 'asked' && c.mine == null);
+  const childOpen = chat.childRequests.filter((c) => c.link == null && c.state === 'asked');
+  const [, askTick] = useState(0);
+  const askNow = useRef<{ id: number | null; at: number }>({ id: null, at: 0 });
+  const askAt = queueAt(asks.map((c) => c.id), askNow.current.id, askNow.current.at);
+  const shownAsk = asks[askAt];
+  useEffect(() => { askNow.current = { id: shownAsk?.id ?? null, at: Math.max(askAt, 0) }; });
+  useEffect(() => { askNow.current = { id: null, at: 0 }; }, [groupId]);
+  const moveAsk = (to: number) => ((askNow.current = { id: asks[to]!.id, at: to }), askTick((n) => n + 1));
+  const recordCard = (c: ChildRequestCardInfo) => <ChildRequestCard key={`ask${c.id}`} card={c} onChanged={() => void chat.sync()} />;
+  const records = (() => {
+    const done = chat.childRequests.filter((c) => !asks.includes(c) && !childOpen.includes(c) && c.answeredAt);
+    let last = 0;
+    const times = groups.map((rows) => (last = rows[0]!.item.kind === 'message' ? Date.parse(rows[0]!.item.m.createdAt) : last));
+    const at = placeRecords(times, done.map((c) => Date.parse(c.answeredAt!)));
+    const after = new Map<number, ChildRequestCardInfo[]>();
+    const before: ChildRequestCardInfo[] = [];
+    done.forEach((c, i) => (at[i]! >= 0 ? after.set(at[i]!, [...(after.get(at[i]!) ?? []), c]) : !chat.hasOlder && before.push(c)));
+    return { after, before };
+  })();
   const uploading = groupUploads(pending);
   const tailMark = (groups.at(-1)?.at(-1)?.item as MessageItem | undefined)?.m?.send;
   const joining = tailMark && uploading[0]?.[0]!.send === tailMark ? uploading[0] : [];
@@ -775,6 +996,28 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const groupTimes = groups.map((rows) => (rows[0]!.item.kind === 'message' ? Date.parse(rows[0]!.item.m.createdAt) : NaN));
   const slots = uploadSlots(groupTimes, waiting.map((us) => us[0]!.at));
   const pendingUpload = (us: (typeof waiting)[number]) => <PendingUpload key={us[0]!.key} us={us} onCancel={dropUpload} onRetry={retryText} />;
+  const [rowW, setRowW] = useState(300);
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const inner = el.querySelector<HTMLElement>('.pc-list-inner');
+    const size = () => {
+      const pad = inner ? parseFloat(getComputedStyle(inner).paddingLeft) + parseFloat(getComputedStyle(inner).paddingRight) : 32;
+      setRowW(rowWidth((inner ?? el).clientWidth - pad, innerWidth));
+    };
+    size();
+    const ro = new ResizeObserver(size);
+    ro.observe(el);
+    if (inner) ro.observe(inner);
+    return () => ro.disconnect();
+  }, [chat.synced]);
+  const people = peopleOf(chat.items.flatMap((i) => (i.kind === 'message' ? [i.m] : [])), members, direct?.other);
+  const readersAt = placeReaders(groups.flatMap((rows) => rows.flatMap((r) => (r.item.kind === 'message' ? [{ id: r.item.m.id, send: r.item.m.send }] : []))), new Map([...chat.reads].filter(([id]) => people.has(id))), mutes);
+  const readRow = (rows: typeof rendered) => {
+    const ids = rows.flatMap((r) => (r.item.kind === 'message' ? (readersAt.get(r.item.m.id) ?? []) : []));
+    const other = rows[0]!.item.kind === 'message' && !isMine(me, rows[0]!.item.m.userId);
+    return ids.length ? <ReadRow people={ids.map((id): Reader => ({ ...people.get(id)!, status: statusFor(chat.statuses, self?.id, id, null) }))} typing={chat.typers} width={rowW - (other ? INDENT : 0)} indent={other} /> : null;
+  };
   const jumpTo = (mid: number) => {
     const row = document.getElementById(`m${mid}`);
     row?.scrollIntoView({ block: 'center' });
@@ -810,6 +1053,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const bubble = ({ item, first, last, showTime }: (typeof rendered)[number], shared?: { part: true; quoted?: number; fresh: boolean }) => {
     const it = item as MessageItem;
     const m = it.m;
+    const left = isGone(m.userId, m.ai);
     const tags: TagAt[] = (m.tags ?? []).flatMap((t) => {
       if (t.id === TAG_ALL) return [{ pos: t.pos, len: t.len }];
       const who = members.find((x) => x.id === t.id);
@@ -830,12 +1074,12 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
         pending={it.pending}
         switched={it.switched}
         onMenu={(anchor) => ((menuAnchor.current = anchor), setMenu(m))}
-        onReply={() => replyWith(m)}
+        onReply={left ? undefined : () => replyWith(m)}
         onRetry={() => {
           const who = it.draft?.as === 'anon' ? me?.anon : it.draft?.as === 'real' ? me : self;
           if (who && it.draft) void chat.send(it.draft, who, it.clientId);
         }}
-        onReact={(e) => void react(m, e)}
+        onReact={left ? undefined : (e) => void react(m, e)}
         onOpenMedia={(messageId) => setViewer({ ids: [messageId], id: messageId })}
         onAccept={(uid) => void accept(uid)}
         onReport={(msg, child) => setReport({ messageId: msg.id, groupId, child })}
@@ -899,7 +1143,8 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
               </div>
             )}
             {chat.items.length === 0 && !direct?.declined && (!__HUB__ || direct?.empty) && <><span className="pc-panda" aria-hidden="true">🐼</span><p className="pc-system">{__HUB__ ? direct?.empty : direct ? copy.direct.empty : copy.chat.empty}</p></>}
-            {groups.map((rows, g) => {
+            {records.before.map(recordCard)}
+            {groups.flatMap((rows, g) => [(() => {
               const { item, first } = rows[0]!;
               if (item.kind === 'system') return <SystemLine key={item.id} flash={risen.has(item.id) && !item.quiet} text={fill(copy.system[item.key] ?? '', item.vars)} />;
               const m = item.m;
@@ -919,15 +1164,16 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
                       onJumpTo={jumpTo}
                       {...author(m)}
                       part={(i, quoted) => bubble(rows[i]!, { part: true, quoted, fresh: i > 0 && newRow(rows[i]!.item) })}
-                      tiles={{ teen: me?.ageBand === 'teen', hold: false, onMenu: (x, anchor) => ((menuAnchor.current = anchor), setMenu(x)), onReply: replyWith, onOpen: (ids, id) => setViewer({ ids, id }) }}
+                      tiles={{ teen: me?.ageBand === 'teen', hold: false, onMenu: (x, anchor) => ((menuAnchor.current = anchor), setMenu(x)), onReply: isGone(m.userId, m.ai) ? undefined : replyWith, onOpen: (ids, id) => setViewer({ ids, id }) }}
                     >
                       {g === groups.length - 1 && joining.map((u) => <PendingPart key={u.key} u={u} onCancel={dropUpload} onRetry={retryText} />)}
                     </SendBubble>
                   ) : bubble(rows[0]!)}
+                  {readRow(rows)}
                 </div>
                 </Fragment>
               );
-            })}
+            })(), ...(records.after.get(g) ?? []).map(recordCard)])}
             {waiting.filter((_, i) => slots[i] < 0).map(pendingUpload)}
             {chat.requests.map((r) => <RejoinCard key={r.id} r={r} drop={risen.has(`req:${r.id}`)} tally={bumps(rise.current, `req:${r.id}`, { x: r.yes, y: r.no }, chat.quiet.current.has(`req:${r.id}`))} onChanged={() => void chat.sync()} myHandle={me?.handle} onReport={(part, id) => setReport({ join: { part, id } })} />)}
             {chat.cancelledRequests.map((h, i) => <SystemLine key={`c${i}`} flash={risen.has(`cancel:${i}`)} text={fill(copy.rejoin.cancelledBy, { handle: h })} />)}
@@ -967,6 +1213,9 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
               />
             )}
             </div>}
+            {shownAsk && <ChildRequestCard key={shownAsk.id} card={shownAsk} drop={risen.has(`ask:${shownAsk.id}`)} onChanged={() => void chat.sync()} />}
+            {asks.length > 1 && <RequestBar index={askAt} total={asks.length} onMove={moveAsk} />}
+            {childOpen.map((c) => <ChildRequestCard key={c.id} card={c} drop={risen.has(`ask:${c.id}`)} onChanged={() => void chat.sync()} />)}
             {!direct && me && chat.myState === 'member' && <PushAsk id={me.id} />}
           </div>
           {__ADS__ && <AdStrip key={groupId} inList />}
@@ -978,7 +1227,13 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
         {!direct?.foot && direct?.note}
         {acting?.viewOnly ? <p className="note pc-composer" role="status">{copy.admin.act.viewOnlyNote}</p> : direct?.foot ?? <form className="pc-composer" onSubmit={(e) => (e.preventDefault(), void submit())}>
           {!__HUB__ && chat.typing && <div className="pc-typing" aria-hidden="true"><span /><span /><span /></div>}
-          {replyTo && (
+          {editMsg && (
+            <div className="pc-replying pc-editing">
+              <span><strong>{editsCaption ? copy.chat.editingCaption : copy.chat.editingMessage}</strong><small>{editMsg.m.body}</small></span>
+              <button type="button" className="icon-btn" aria-label={copy.chat.stopEditing} onClick={stopEdit}><span aria-hidden="true">✕</span></button>
+            </div>
+          )}
+          {replyTo && !editMsg && (
             <div className="pc-replying">
               <span>{fill(copy.chat.replyingTo, { handle: replyTo.handle ?? copy.chat.deletedMember })}</span>
               <button type="button" className="text-btn" onClick={(e) => cancelReply(e.currentTarget.parentElement!)}>{copy.chat.cancelReply}</button>
@@ -997,11 +1252,12 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
               }}
             />
           )}
+          {tags.length > 0 && <TagList id="pc-at-list" rows={tags} sel={sel} onPick={pickTag} />}
           <div className="pc-composer-row">
-            <AttachMenu blocked={direct?.noAttach} onPhotos={() => pickers.current?.photos()} onFiles={() => pickers.current?.attach()} onEmoji={(byKey) => setEmojiOpen(byKey ? 'key' : 'pointer')} onGif={() => setGifOpen(true)} />
+            {!editMsg && <AttachMenu blocked={direct?.noAttach} onPhotos={() => pickers.current?.photos()} onFiles={() => pickers.current?.attach()} onEmoji={(byKey) => setEmojiOpen(byKey ? 'key' : 'pointer')} onGif={() => setGifOpen(true)} />}
             <label htmlFor="composer" className="visually-hidden">{copy.chat.placeholder}</label>
             <div className="pc-composer-scroll">
-              {held.length > 0 && <HeldFiles files={held} onRemove={(f) => setPasted({ chat: groupId, files: held.filter((x) => x !== f) })} />}
+              {held.length > 0 && !editMsg && <HeldFiles files={held} onRemove={(f) => setPasted({ chat: groupId, files: held.filter((x) => x !== f) })} />}
               <textarea
                 id="composer"
                 ref={composer}
@@ -1009,9 +1265,20 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
                 placeholder={copy.chat.placeholder}
                 value={text}
                 maxLength={4000}
-                onChange={(e) => (setText(e.target.value), e.target.value.trim() && chat.noteTyping())}
+                aria-autocomplete={__HUB__ || direct ? undefined : 'list'}
+                aria-controls={tags.length ? 'pc-at-list' : undefined}
+                aria-activedescendant={tags.length ? `pc-at-list-${sel}` : undefined}
+                onSelect={(e) => readCaret(e.currentTarget)}
+                onBlur={() => setCaret(-1)}
+                onChange={(e) => (setText(e.target.value), readCaret(e.target), setTagSel(0), setTagShut(at && at.start === tagShut && tagAt(e.target.value, e.target.selectionStart)?.start === tagShut ? tagShut : null), e.target.value.trim() && !editMsg && chat.noteTyping())}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (tags.length) {
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') return void (e.preventDefault(), setTagSel((sel + (e.key === 'ArrowDown' ? 1 : tags.length - 1)) % tags.length));
+                    if (e.key === 'Enter' && !e.shiftKey) return void (e.preventDefault(), pickTag(tags[sel]!.name));
+                    if (e.key === 'Escape') return void (e.preventDefault(), e.stopPropagation(), setTagShut(at!.start));
+                  }
+                  if (e.key === 'Escape' && editMsg) return void (e.preventDefault(), stopEdit());
                   if (e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) {
                     e.preventDefault();
                     void submit();
@@ -1019,8 +1286,9 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
                 }}
               />
             </div>
-            <button className="btn pc-send" aria-label={asAnon ? copy.anon.send : copy.chat.send} disabled={!text.trim() && !held.length}><SendIcon size={20} /><span className="pc-send-anon" hidden={!asAnon}><IncognitoIcon size={20} /></span></button>
+            <button className={`btn pc-send${editMsg ? ' pc-send-save' : ''}`} aria-label={editMsg ? copy.chat.save : asAnon ? copy.anon.send : copy.chat.send} disabled={editMsg ? editMsg.busy || !text.trim() || text.trim() === editMsg.m.body : !text.trim() && !held.length}>{editMsg ? <span aria-hidden="true">{copy.chat.save}</span> : <SendIcon size={20} />}<span className="pc-send-anon" hidden={!asAnon || Boolean(editMsg)}><IncognitoIcon size={20} /></span></button>
           </div>
+          {editMsg?.failed && <p className="msg err" role="alert">{copy.chat.editFailed}</p>}
         </form>}
         {__ADS__ && <AdStrip key={groupId} />}
       </main>
@@ -1037,7 +1305,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
       )}
       {direct?.sheets}
 
-      <MemberHoverCard hover={hover} side="right" live={chat.statuses} meId={self?.id} member={hovered && { ...hovered, seeded: isStarter(hovered.id), shoutOut: shoutOf(hovered.id) }}>
+      <MemberHoverCard groupId={groupId} hover={hover} side="right" live={chat.statuses} meId={self?.id} member={hovered && { ...hovered, seeded: isStarter(hovered.id), shoutOut: shoutOf(hovered.id), stars: starsOf(hovered.id) }}>
         {(m) =>
           me && (
             <MemberActions
@@ -1058,6 +1326,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
         m={menu}
         anchor={menuAnchor.current}
         mine={isMine(me, menu?.userId)}
+        gone={menu != null && isGone(menu.userId, menu.ai)}
         onClose={() => setMenu(null)}
         onReply={replyWith}
         onReact={(m, e) => void react(m, e)}
@@ -1065,11 +1334,13 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
         onReport={(m) => setReport({ messageId: m.id, groupId })}
         onVote={direct ? undefined : (u, h) => setVoteTarget({ userId: u, handle: h })}
         onDelete={(m) => ((focusRow.current = null), setDeleting(m))}
+        onHide={acting?.mode === 'view' ? undefined : (m) => void hide(m)}
+        onEdit={acting?.mode === 'view' || direct?.foot ? undefined : startEdit}
       />
       <DeleteSheet target={deleting} onClose={() => setDeleting(null)} onDeleted={afterDelete} />
       <AnonProfileSheet open={creatingAnon} saveLabel={copy.anon.save} onClose={() => setCreatingAnon(false)} onSaved={() => (setCreatingAnon(false), void setAnon(true))} />
       <ReportSheet target={report} onClose={() => setReport(null)} />
-      {me && <MemberPop who={profile && { ...profile, seeded: isStarter(profile.id), shoutOut: shoutOf(profile.id) }} meId={self!.id} status={profile && statusFor(chat.statuses, me.id, profile.id, profile.ai)} muted={Boolean(profile && mutes.has(profile.id))} blocked={Boolean(profile && blocked.has(profile.id))} onClose={() => setProfile(null)} onReport={(u) => (setProfile(null), setMembersOpen(false), setReport({ userId: u, groupId }))} onMute={(w) => (mutes.has(w.id) ? api.del(`/api/mutes/${w.id}`).then(() => setMutes(new Set([...mutes].filter((x) => x !== w.id)))) : mute(w.id, w.handle))} onBlock={setBlock} />}
+      {me && <MemberPop gone={profile != null && isGone(profile.id, profile.ai)} groupId={groupId} who={profile && { ...profile, seeded: isStarter(profile.id), shoutOut: shoutOf(profile.id), stars: starsOf(profile.id) }} meId={self!.id} status={profile && statusFor(chat.statuses, me.id, profile.id, profile.ai)} muted={Boolean(profile && mutes.has(profile.id))} blocked={Boolean(profile && blocked.has(profile.id))} onClose={() => setProfile(null)} onReport={(u) => (setProfile(null), setMembersOpen(false), setReport({ userId: u, groupId }))} onMute={(w) => (mutes.has(w.id) ? api.del(`/api/mutes/${w.id}`).then(() => setMutes(new Set([...mutes].filter((x) => x !== w.id)))) : mute(w.id, w.handle))} onBlock={setBlock} />}
       <StartVoteSheet target={voteTarget} groupId={groupId} onClose={() => setVoteTarget(null)} onStarted={() => void chat.sync()} />
       <Sheet open={rules} onClose={() => setRules(false)} title={copy.chat.rules}>
         <p style={{ whiteSpace: 'pre-wrap' }}>{d?.rules || copy.chat.noRules}</p>
@@ -1088,8 +1359,8 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
         <div className="pc-menu">
           { }
           {chat.myState === 'member' && <BackgroundItems key={groupId} groupId={groupId} has={Boolean(chat.background)} close={() => gearMenu.current?.hidePopover()} onSent={() => void chat.sync()} />}
-          {roomActions.filter(([a]) => (a !== 'invite' && a !== 'edit') || (chat.myState === 'member' && d)).map(([a, label]) => <button key={a} onClick={() => roomAction(a)}><MenuIcon name={a} />{label}</button>)}
-          {!direct && !acting && chat.myState === 'member' && d && <button onClick={() => void toggleMute()}><MenuIcon name={d.muted ? 'unmute' : 'mute'} />{d.muted ? copy.chat.unmute : copy.chat.menu.muteShort}</button>}
+          {roomActions.filter(([a]) => ((a !== 'invite' && a !== 'edit') || (chat.myState === 'member' && d)) && !(acting?.mode === 'view' && (a === 'edit' || a === 'leave'))).map(([a, label]) => <button key={a} onClick={() => roomAction(a)}><MenuIcon name={a} />{label}</button>)}
+          {!direct && acting?.mode !== 'view' && chat.myState === 'member' && d && <button onClick={() => void toggleMute()}><MenuIcon name={d.muted ? 'unmute' : 'mute'} />{d.muted ? copy.chat.unmute : copy.chat.menu.muteShort}</button>}
           {chat.background && <button onClick={() => (gearMenu.current?.hidePopover(), setReport({ groupId, background: true }))}><MenuIcon name="report" />{copy.background.report}</button>}
         </div>
       </div>}
@@ -1138,6 +1409,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
         messages={chat.items.flatMap((x) => (x.kind === 'message' ? [x.m] : []))}
         teen={me?.ageBand === 'teen'}
         isMine={(m) => isMine(me, m.userId)}
+        gone={(m) => isGone(m.userId, m.ai)}
         hold={false}
         reader={false}
         onMore={(m) => {

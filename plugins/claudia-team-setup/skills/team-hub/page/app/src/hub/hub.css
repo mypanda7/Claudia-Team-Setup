@@ -293,3 +293,11 @@ html[data-hub-off] .pc-composer .pc-send { opacity: .5; cursor: default; }
   .pc-kbar .pc-search { flex: 1 1 200px; }
   .pc-kbar .pc-choose { flex: 0 0 240px; }
 }
+div.pc-text > * { margin: 6px 0; }
+div.pc-text > :first-child { margin-top: 0; }
+div.pc-text > :last-child { margin-bottom: 0; }
+.pc-hub-list { list-style: none; padding: 0; }
+.pc-hub-list li { position: relative; padding-left: 18px; margin: 4px 0; }
+.pc-hub-list li::before { content: ""; position: absolute; left: 3px; top: .55em; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.pc-hub-chip { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; margin: 4px 4px 0 0; color: var(--muted); font-size: .875rem; }
+.pc-hub-chip.on { color: var(--fg); border-color: var(--accent); }

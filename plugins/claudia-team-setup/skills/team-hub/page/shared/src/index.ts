@@ -18,6 +18,7 @@ export const AVATAR_NAMES: Record<string, string> = {
 };
 
 export const HANDLE_RE = /^[A-Za-z0-9_]{3,20}$/;
+export const ROOM_ADDRESS = /^[a-z0-9]{1,6}-[2-9bcdfghjkmnpqrstvwxz]{4,6}$/i;
 export const APPLE_NAME_MIN_AGE: number | null = 16;
 export const GROUP_NAME_MIN = 3;
 export const GROUP_NAME_MAX = 40;
@@ -67,6 +68,7 @@ export interface Me {
   email: string | null;
   familyAsks?: number;
   aiMembers: boolean;
+  stars?: StarsState;
   age?: { lockedUntil: string | null; ask: 'waiting' | 'declined' | null };
   facebookEmail: string | null;
   hasPassword: boolean;
@@ -98,13 +100,15 @@ export interface RoomActivity {
 }
 
 export const TERMS_VERSION = 'v7-2026-12';
-export const ROOM_CONSENT_VERSION = 'r2-2026-12';
+export const ROOM_CONSENT_VERSION = 'r3-2026-12';
 export const REGION_TERMS_VERSIONS: string[] = [];
 
 export interface Interest {
   slug: string;
   label: string;
 }
+
+export type JoinAgain = 'ready' | 'waiting' | 'no' | 'no_parent';
 
 export interface GroupSummary {
   anon?: true;
@@ -124,10 +128,12 @@ export interface GroupSummary {
   muted?: true;
   letIn?: boolean;
   retryAt?: string;
+  joinAgain?: JoinAgain;
   pictureUrl: string | null;
 }
 
 export interface GroupDetail extends GroupSummary {
+  address?: string;
   profiles?: { real: { handle: string; avatarUrl: string | null }; anon: { handle: string; avatarUrl: string | null }; speaking: 'real' | 'anon' };
   rules: string;
   otherProfile?: { needsYes: boolean };
@@ -153,6 +159,7 @@ export interface MemberInfo {
   accepted: boolean;
   ai: { owner: string | null } | null;
   seeded?: boolean;
+  stars?: number;
 }
 
 export type DirectState = 'none' | 'waiting' | 'incoming' | 'open' | 'blocked_by_me' | 'blocked_me' | 'gone' | 'declined';
@@ -166,8 +173,11 @@ export interface DirectSummary {
   note?: string;
   emailInvite?: true;
   family?: number;
+  familyAsk?: number;
+  askOnly?: true;
+  asks?: number;
   id: number;
-  other: { id: number | null; handle: string | null; avatar: string | null; avatarUrl: string | null; status: UserStatus | null; seeded?: boolean; shoutOut: string | null; shortIntro: string | null };
+  other: { id: number | null; handle: string | null; avatar: string | null; avatarUrl: string | null; status: UserStatus | null; seeded?: boolean; stars?: number; shoutOut: string | null; shortIntro: string | null };
   state: DirectState;
   unread: boolean;
   count?: number;
@@ -186,6 +196,9 @@ export interface BlockedPerson {
 export interface FamilyRow {
   id: number;
   state: 'linked' | 'waiting' | 'incoming';
+  declined?: true;
+  againAt?: string;
+  never?: true;
   handle: string | null;
   avatar: string | null;
   avatarUrl: string | null;
@@ -235,12 +248,14 @@ export interface ActingInfo {
   handle: string;
   secondsLeft: number;
   viewOnly: boolean;
+  mode: 'view' | 'act';
 }
 
 export const TAG_ALL = 0;
 
 export interface MessageInfo {
   tags?: { id: number; pos: number; len: number }[];
+  clientId?: string;
   byStaff?: true;
   id: number;
   userId: number | null;
@@ -248,7 +263,9 @@ export interface MessageInfo {
   avatar: string | null;
   avatarUrl: string | null;
   body: string | null;
-  replyTo: { id: number; handle: string | null; body: string | null; deleted: boolean; removedByStaff: boolean } | null;
+  replyTo: { id: number; handle: string | null; body: string | null; deleted: boolean; removedByStaff: boolean; hidden?: true; before?: true } | null;
+  editedAt?: string;
+  earlier?: { text: string; at: string }[];
   media: { url: string; alt: string; kind: 'upload' | 'gif' | 'video' | 'file'; source?: 'giphy' | 'tenor'; nudity: boolean; fullUrl?: string; posterUrl?: string  ; name?: string; bytes?: number   } | null;
   mediaHidden: boolean;
   preview?: LinkPreview;
@@ -337,6 +354,25 @@ export interface ChatEvent {
   from?: 'me' | 'muted' | 'other';
 }
 
+export interface ChildRequestCard {
+  id: number;
+  kind: 'join_again' | 'entry';
+  roomId: number;
+  room: string;
+  state: 'asked' | 'yes' | 'no';
+  child: string;
+  askedAt: string;
+  answeredAt?: string;
+  link?: number;
+  from?: string;
+  undated?: true;
+  by?: string;
+  mine?: 'yes' | 'no';
+  canStill?: string[];
+  parents?: number;
+  room_vote?: 'waiting' | 'in' | 'no' | 'cancelled' | 'ended';
+}
+
 export interface SyncResponse {
   events: ChatEvent[];
   messages: MessageInfo[];
@@ -349,7 +385,7 @@ export interface SyncResponse {
   deletion?: { endsAt: string } | null;
   deletedByVote?: boolean;
   requests: JoinRequestInfo[];
-  statuses: { id: number; status: UserStatus }[];
+  statuses: { id: number; status: UserStatus; read?: number; typing?: true }[];
   myState: 'member' | 'removed' | 'not_member' | 'deleted';
   typing?: true;
   anon?: true;
@@ -357,7 +393,10 @@ export interface SyncResponse {
   canJoin?: boolean;
   joinAs?: 'real' | 'anon' | 'either';
   retryAt?: string;
-  myRequest: { kind: 'rejoin' | 'ask_to_join' | 'ask_for_invite' | 'ai_invite'; state: 'pending' | 'accepted' | 'cancelled' | 'declined'; message?: string | null; questions?: { id: number; question: string; answer: string | null }[] } | null;
+  joinAgain?: JoinAgain;
+  childRequests?: ChildRequestCard[];
+  parentNeeded?: true;
+  myRequest: { kind: 'rejoin' | 'ask_to_join' | 'ask_for_invite' | 'ai_invite';   parent?: 'waiting' | 'no'; state: 'pending' | 'accepted' | 'cancelled' | 'declined'; message?: string | null; questions?: { id: number; question: string; answer: string | null }[] } | null;
 }
 
 export function withLine<T>(items: T[], line: T, at: string, sentAt: (item: T) => string | undefined): T[] {
@@ -399,3 +438,54 @@ export interface AdsState {
 }
 export const ADS_CONSENT_COUNTRIES: readonly string[] = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH'.split(' ');
 export const ADS_OPTOUT_DAYS = 365;
+
+export const STAR_ONCE = [
+  'sign_up', 'first_message', 'first_room', 'first_invite', 'friend_joined', 'room_invite', 'enter_room', 'say_hi',
+  'picture', 'shout_out', 'short_intro', 'username', 'mode', 'background', 'reply', 'react', 'send_picture', 'send_gif',
+  'send_file', 'edit', 'mention', 'direct_chat', 'request_accepted', 'request_accept', 'mute', 'contact', 'family',
+  'join_link', 'ask_enter', 'vote', 'email', 'second_sign_in', 'incognito', 'notifications',
+] as const;
+export const STAR_LEVELS = { days: [3, 7, 14, 30, 60, 100], streak: [3, 7, 14, 30], hours: [1, 3, 6, 12] } as const;
+export type StarGroup = keyof typeof STAR_LEVELS;
+export type StarOnce = (typeof STAR_ONCE)[number];
+export type StarKey = StarOnce | { [G in StarGroup]: `${G}_${(typeof STAR_LEVELS)[G][number]}` }[StarGroup];
+export interface StarsState {
+  total: number;
+  done: string[];
+  unseen: { key: string; at: string }[];
+}
+export interface StarList {
+  total: number;
+  earned: { key: string }[];
+}
+export interface MyStars extends StarList {
+  earned: { key: string; at: string }[];
+  progress: { days: number; streak: number; activeMinutes: number };
+}
+
+export interface SupportLine {
+  seq: number;
+  team: boolean;
+  text: string;
+  createdAt: string;
+  byStaff?: true;
+}
+export interface SupportAdminLine extends SupportLine {
+  answeredBy?: string | null;
+}
+export interface SupportMine {
+  unread: number;
+  lastAt: string;
+}
+export interface SupportRow {
+  id: number;
+  name: string;
+  guest: boolean;
+  avatar: string;
+  avatarUrl: string | null;
+  preview: string;
+  unanswered: boolean;
+  count?: number;
+  lastAt: string;
+}
+

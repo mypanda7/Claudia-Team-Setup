@@ -7,11 +7,12 @@ import { useSession } from '../../lib/sessionContext';
 import { api, ApiError } from '../../lib/api';
 import { copy, fill } from '../../copy';
 import { declineLine, directName, nameless } from '../chat/inviteText';
+import { cancelledOnScreen } from './gone';
 import { WhyNotSheet } from './EmailInviteCard';
 import { DOORS, reasonBody } from './emailInvite';
 import { Avatar, Sheet, toast } from '../../components/ui';
 import { MenuIcon, GearIcon } from '../../components/icons';
-import { AppHeader, ChatExpand, HubHead, markRequestOpened, refreshDirect } from '../entry/Shell';
+import { AppHeader, ChatExpand, HubHead, markRequestOpened, refreshDirect, useDirect } from '../entry/Shell';
 import { RoomReader } from '../chat/InviteRoom';
 import { Centered, Conversation, placeUnderGear } from '../chat/ChatScreen';
 import { useChat } from '../chat/useChat';
@@ -40,13 +41,16 @@ function DirectPerson({ chatId }: { chatId: number }) {
   const load = useCallback(async () => {
     try {
       if (chatId < 0) {
-        const r = (await api.get<FamilyView>('/api/family')).parents.find((p) => p.id === -chatId && p.state === 'incoming');
-        if (!r) return setNotFound(true);
+        const fam = await api.get<FamilyView>('/api/family');
+        const r = fam.parents.find((p) => p.id === -chatId && p.state === 'incoming');
+        if (!r) {
+          return setNotFound(true);
+        }
         const other = { id: null, handle: r.handle, avatar: r.avatar, avatarUrl: null, status: null, shoutOut: null, shortIntro: null };
         return setView({ id: chatId, family: r.id, other, state: 'incoming', unread: true, lastAt: '', muted: false, accepted: false, opened: false });
       }
       const v = await api.get<DirectView>(`/api/direct/${chatId}`);
-      if (v.state === 'none' && shown.current && !whyOpen.current) return home();
+      if (cancelledOnScreen(v.state, shown.current, whyOpen.current)) return home();
       setView(v);
       shown.current = v.state !== 'none';
     } catch (e) {
@@ -75,6 +79,13 @@ function DirectPerson({ chatId }: { chatId: number }) {
     return () => removeEventListener('pc-direct', f);
   }, [load]);
 
+  const listed = useDirect().find((d) => d.id === chatId)?.familyAsk;
+  const wasListed = useRef(false);
+  useEffect(() => {
+    if (me && (listed != null || wasListed.current)) void load();
+    wasListed.current = listed != null;
+  }, [listed]);
+
   const pending = view?.state === 'waiting' || view?.state === 'incoming';
   useEffect(() => {
     if (!pending) return;
@@ -88,7 +99,7 @@ function DirectPerson({ chatId }: { chatId: number }) {
   return <><DirectChat view={view} chatId={chatId} reload={load} askWhy={setWhy} />{sheet}</>;
 }
 
-function OpenChat({ chatId, reload, head, otherId, sheets, ...bits }: { chatId: number; reload: () => Promise<void>; head: (status: UserStatus | null) => React.ReactNode; otherId: number | null; foot: React.ReactNode | null; note?: React.ReactNode; noAttach?: string; sheets: (chat: ReturnType<typeof useChat>) => React.ReactNode; empty?: React.ReactNode; declined?: boolean; mutedIds: number[]; starterId: number | null; shoutOut: string | null; name: string; anon?: true }) {
+function OpenChat({ chatId, reload, head, otherId, sheets, ...bits }: { chatId: number; reload: () => Promise<void>; head: (status: UserStatus | null) => React.ReactNode; otherId: number | null; foot: React.ReactNode | null; note?: React.ReactNode; noAttach?: string; sheets: (chat: ReturnType<typeof useChat>) => React.ReactNode; empty?: React.ReactNode; declined?: boolean; mutedIds: number[]; other?: { id: number | null; handle: string | null; avatar: string | null; avatarUrl: string | null }; starterId: number | null; shoutOut: string | null; stars?: number; name: string; anon?: true }) {
   const { me } = useSession();
   const chat = useChat(chatId, me?.id, reload);
   const status = (otherId != null && chat.statuses.get(otherId)) || null;
@@ -103,7 +114,7 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
   const gearMenu = useRef<HTMLDivElement>(null);
   const gearMenuId = useId();
   const pick = (run: () => void) => () => (gearMenu.current?.hidePopover(), run());
-  const [blocking, setBlocking] = useState(false);
+  const [blocking, setBlocking] = useState<false | 'chat' | 'family'>(false);
   const [deleting, setDeleting] = useState(false);
   const [report, setReport] = useState<ReportTarget | null>(null);
   const [busy, setBusy] = useState(false);
@@ -180,12 +191,17 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
   };
 
   const family = view?.family;
+  const pinned = view?.familyAsk;
+  useEffect(() => {
+    if (pinned != null) markRequestOpened(-pinned);
+  }, [pinned]);
   const answerFamily = async (what: 'accept' | 'decline' | 'block') => {
     setBusy(true);
     try {
-      const r = await api.post<{ chatId?: number }>(`/api/family/${family}/${what}`);
+      const r = await api.post<{ chatId?: number }>(`/api/family/${family ?? pinned}/${what}`);
       refreshDirect();
       void refresh().catch(() => undefined);
+      if (pinned != null) return void (await reload(), setBusy(false));
       navigate(what === 'accept' && r.chatId ? `/dm/${r.chatId}` : '/', { replace: true });
     } catch {
       toast(copy.errors.generic);
@@ -223,35 +239,39 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
           <>
             {view && hubProfile?.(chatId, { avatar: view.other.avatar, name })}
           </>
-        ) : view && !family && <button className="icon-btn" aria-label={copy.chat.more} aria-expanded={more} popoverTarget={gearMenuId} onClick={(e) => placeUnderGear(e.currentTarget, gearMenu.current!)}><GearIcon /></button>}
+        ) : view && !family && acting?.mode !== 'view' && <button className="icon-btn" aria-label={copy.chat.more} aria-expanded={more} popoverTarget={gearMenuId} onClick={(e) => placeUnderGear(e.currentTarget, gearMenu.current!)}><GearIcon /></button>}
       </header>
       {hubStrips?.(chatId)}
     </>
   );
+  const familyCard = (id: number, text: string, warning: string) => (
+    <section className="card stack">
+      <p>{text}</p>
+      <p className="msg err">{warning}</p>
+      {acting?.mode !== 'view' && (
+        <div className="row wrap-row">
+          <button className="btn small" disabled={busy} onClick={() => void answerFamily('accept')}>{copy.family.accept}</button>
+          <button className="btn ghost small" disabled={busy} onClick={() => void answerFamily('decline')}>{copy.family.decline}</button>
+          <button className="btn ghost small" disabled={busy} onClick={() => setBlocking('family')}>{copy.direct.block}</button>
+          <button className="btn ghost small" disabled={busy} onClick={() => setReport({ familyInviteId: id })}>{copy.family.report}</button>
+        </div>
+      )}
+      {acting?.mode !== 'view' && <p className="note">{copy.family.declineHeadsUp}</p>}
+    </section>
+  );
   const stateBlock = (
     <div ref={stateRef} tabIndex={-1} className="stack pc-dm-state">
       {state === 'incoming' && family ? (
-        <section className="card stack">
-          <p>{line}</p>
-          <p className="msg err">{copy.family.warning}</p>
-          {!acting && (
-            <div className="row wrap-row">
-              <button className="btn small" disabled={busy} onClick={() => void answerFamily('accept')}>{copy.family.accept}</button>
-              <button className="btn ghost small" disabled={busy} onClick={() => void answerFamily('decline')}>{copy.family.decline}</button>
-              <button className="btn ghost small" disabled={busy} onClick={() => setBlocking(true)}>{copy.direct.block}</button>
-              <button className="btn ghost small" disabled={busy} onClick={() => setReport({ familyInviteId: family })}>{copy.family.report}</button>
-            </div>
-          )}
-        </section>
+        familyCard(family, line, copy.family.warning)
       ) : state === 'incoming' ? (
         <section className="card stack">
           <p>{line}</p>
           {view?.emailInvite && <p>{copy.direct.emailInvite}</p>}
-          <div className="row wrap-row">
+          {acting?.mode !== 'view' && <div className="row wrap-row">
             <button className="btn small" disabled={busy} onClick={() => void accept()}>{copy.direct.accept}</button>
             <button className="btn ghost small" disabled={busy} onClick={() => void leave('decline')}>{copy.direct.decline}</button>
-            <button className="btn ghost small" disabled={busy} onClick={() => setBlocking(true)}>{copy.direct.block}</button>
-          </div>
+            <button className="btn ghost small" disabled={busy} onClick={() => setBlocking('chat')}>{copy.direct.block}</button>
+          </div>}
         </section>
       ) : (
         line && <p className={state === 'waiting' && view?.email ? 'pc-wait-email' : undefined}>{state === 'waiting' && view?.email ? waitParts(name) : line}</p>
@@ -260,7 +280,7 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
         <>
           <p><bdi>{declineLine(view?.reason, view?.note)}</bdi></p>
           { }
-          <button className="btn ghost small" onClick={() => setReport(otherId != null ? { userId: otherId, groupId: chatId } : { groupId: chatId })}>{copy.chat.menu.report}</button>
+          {acting?.mode !== 'view' && <button className="btn ghost small" onClick={() => setReport(otherId != null ? { userId: otherId, groupId: chatId } : { groupId: chatId })}>{copy.chat.menu.report}</button>}
         </>
       )}
       {state === 'declined' && <p>{copy.direct.closed}</p>}
@@ -285,19 +305,19 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
               {state === 'blocked_by_me' ? (
                 <button onClick={pick(() => void unblock())}><MenuIcon name="unblock" />{copy.direct.unblock}</button>
               ) : (
-                <button onClick={pick(() => setBlocking(true))}><MenuIcon name="block" />{copy.direct.block}</button>
+                <button onClick={pick(() => setBlocking('chat'))}><MenuIcon name="block" />{copy.direct.block}</button>
               )}
               <button onClick={pick(() => setReport({ userId: otherId, groupId: chatId }))}><MenuIcon name="report" />{copy.chat.menu.report}</button>
               <button aria-label={view?.muted ? undefined : fill(copy.chat.menu.mute, { handle: name })} onClick={pick(() => void mute())}><MenuIcon name={view?.muted ? 'unmute' : 'mute'} />{view?.muted ? copy.chat.unmute : copy.chat.menu.muteShort}</button>
             </>
           )}
           {chat?.background && <button onClick={pick(() => setReport({ groupId: chatId, background: true }))}><MenuIcon name="report" />{copy.background.report}</button>}
-          {!acting && <button className="pc-danger" onClick={pick(() => setDeleting(true))}><MenuIcon name="trash" />{copy.chat.menu.delete}</button>}
+          {acting?.mode !== 'view' && <button className="pc-danger" onClick={pick(() => setDeleting(true))}><MenuIcon name="trash" />{copy.chat.menu.delete}</button>}
         </div>
       </div>
-      <Sheet open={blocking} onClose={() => setBlocking(false)} title={fill(copy.direct.blockTitle, { name })}>
-        <p>{family ? copy.family.chatBlockBody : copy.direct.blockBody}</p>
-        <button className="btn block" disabled={busy} onClick={() => (setBlocking(false), void (family ? answerFamily('block') : leave('block')))}>{copy.direct.block}</button>
+      <Sheet open={blocking !== false} onClose={() => setBlocking(false)} title={fill(copy.direct.blockTitle, { name })}>
+        <p>{blocking === 'family' ? copy.family.chatBlockBody : copy.direct.blockBody}</p>
+        <button className="btn block" disabled={busy} onClick={() => (setBlocking(false), void (blocking === 'family' ? answerFamily('block') : leave('block')))}>{copy.direct.block}</button>
         <button className="btn ghost block" onClick={() => setBlocking(false)}>{copy.direct.cancel}</button>
       </Sheet>
       <Sheet open={deleting} onClose={busy ? () => undefined : () => setDeleting(false)} closeDisabled={busy} title={copy.direct.deleteTitle}>
@@ -334,13 +354,16 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
         noAttach={state === 'waiting' ? fill(copy.direct.requestNoAttach, { name }) : __HUB__ && (view as { room?: boolean }).room ? 'Files cannot go to a room.' : undefined}
         empty={hubEmpty}
         declined={state === 'declined'}
-        note={__HUB__ ? hubLine : state === 'waiting' ? <div className="pc-composer pc-dm-note">{stateBlock}</div> : undefined}
+        note={__HUB__ ? hubLine : state === 'waiting' ? <div className="pc-composer pc-dm-note">{stateBlock}</div>
+          : state === 'open' && pinned != null ? <div className="pc-composer pc-dm-note">{familyCard(pinned, fill(copy.family.incoming, { username: name }), copy.family.warningHere)}</div> : undefined}
         sheets={sheets}
         name={name}
         mutedIds={view.muted && otherId != null ? [otherId] : []}
+        other={view.other}
         starterId={view.other.seeded ? otherId : null}
         anon={view.anon}
         shoutOut={view.other.shoutOut}
+        stars={view.other.stars}
       />
     );
   return (

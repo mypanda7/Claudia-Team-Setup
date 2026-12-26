@@ -90,7 +90,7 @@ export function Sheet(props: {
     }
     const onKey = (e: KeyboardEvent) => {
       if (el?.parentElement?.hasAttribute('inert') || document.querySelector('dialog:modal')) return;
-      if (e.key === 'Escape') close.current();
+      if (e.key === 'Escape') (e.preventDefault(), close.current());
       if (e.key !== 'Tab' || !el) return;
       const items = [...el.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input, textarea, select, [tabindex]')].filter(
         (x) => x.tabIndex >= 0 && !(x instanceof HTMLInputElement && x.type === 'radio' && !x.checked && el.querySelector(`input[name="${x.name}"]:checked`)),
@@ -384,7 +384,7 @@ export function RetryButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-let toastListener: ((t: { text: string; action?: { label: string; run: () => void }; middle?: boolean }) => void) | null = null;
+let toastListener: ((t: { text: string; action?: { label: string; run: (byKey?: boolean) => void }; middle?: boolean; ms?: number }) => void) | null = null;
 export function PasswordField({ id, label, value, onChange, isNew, error, hint, pin }: { id: string; label: string; value: string; onChange: (v: string) => void; isNew: boolean; error: string | null; hint?: string; pin?: number }) {
   const [show, setShow] = useState(false);
   return (
@@ -399,12 +399,19 @@ export function PasswordField({ id, label, value, onChange, isNew, error, hint, 
   );
 }
 
-export function toast(text: string, action?: { label: string; run: () => void }, middle?: boolean) {
-  toastListener?.({ text, action, middle });
+let quietUntil = 0;
+export function refusalToast(text: string) {
+  toast(text);
+  quietUntil = Date.now() + 500;
+}
+
+export function toast(text: string, action?: { label: string; run: (byKey?: boolean) => void }, middle?: boolean, ms?: number) {
+  if (!action && Date.now() < quietUntil) return;
+  toastListener?.({ text, action, middle, ms });
 }
 
 export function ToastHost() {
-  const [t, setT] = useState<{ id: number; text: string; action?: { label: string; run: () => void }; middle?: boolean } | null>(null);
+  const [t, setT] = useState<{ id: number; text: string; action?: { label: string; run: (byKey?: boolean) => void }; middle?: boolean; ms?: number } | null>(null);
   const [leaving, setLeaving] = useState(false);
   const count = useRef(0);
   const [host, setHost] = useState<Element | null>(null);
@@ -417,7 +424,7 @@ export function ToastHost() {
   }, []);
   useEffect(() => {
     if (!t) return;
-    const h = setTimeout(leaving ? () => setT(null) : leave, leaving ? 160 : 4000);
+    const h = setTimeout(leaving ? () => setT(null) : leave, leaving ? 160 : t.ms ?? 4000);
     return () => clearTimeout(h);
   }, [t, leaving]);
   const region = (
@@ -429,10 +436,11 @@ export function ToastHost() {
             <button
               type="button"
               className="text-btn"
-              onClick={() => {
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
                 if (leaving) return;
                 leave();
-                t.action?.run();
+                t.action?.run(e.detail === 0);
               }}
             >
               {t.action.label}
