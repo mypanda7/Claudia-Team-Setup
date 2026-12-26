@@ -1820,15 +1820,31 @@ def stage_parts(text):
     return re.split(r" was: ", WAS_BRACKET.sub(" ", text), 1, re.I)
 
 
+def stage_move(stage):
+    """(card 863) (current part, history, the move mark that decides the column or None) of a Stage cell; both parts lose the marks at their end.
+    The mark in the current part decides. One at the end of the history, where the hub wrote it before, still does, except for Live / Done."""
+    at = re.search(r" was: ", WAS_BRACKET.sub(lambda b: " " * len(b[0]), stage), re.I)  # same length, so the cut fits the raw text
+    cut = at.start() + 1 if at else len(stage)
+    parts, marks = [], []
+    for text in (stage[:cut], stage[cut:]):
+        text, last = text.rstrip(), None
+        while m := MARK.fullmatch(text.split(";")[-1].strip()):
+            text, last = text.rpartition(";")[0].rstrip(), last or m
+        parts.append(text)
+        marks.append(last)
+    old = marks[1] if marks[1] and marks[1][1].casefold() != COLS[-1][1].casefold() else None
+    return parts[0], parts[1], marks[0] or old
+
+
 def stage_col(stage):
-    """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides the column, but a card whose
+    """(column id, tags) of a whole Stage cell; a move marker (stage_move) decides the column, but a card whose
     current part (before " Was: ") has one of the held, unfinished or dependency words, the wait for the owner's push word
     alone aside, or its `Hold: owner` tag (PS59), is never Ready to push (P277, row 638; PS57). Done words are read only before
     " Was: " and outside a "(was: ...)" bracket (card 863)."""
     stage = WAS_BRACKET.sub(" ", stage)
-    m = MARK.fullmatch(stage.split(";")[-1].strip())
+    now, _, m = stage_move(stage)
     # the history after "Was:" is ignored, and the hub's own move marker is no word of the card after a wait (P277, row 638)
-    now = PUSH_WAIT.sub(" ", PUSH_HOLD.sub(" ", stage_parts(stage.rpartition(";")[0] if m else stage)[0]))
+    now = PUSH_WAIT.sub(" ", PUSH_HOLD.sub(" ", now))
     tags = ["held"] if HELD.search(now) else []
     if m:
         col = next(c for c, n in COLS if n.casefold() == m.group(1).casefold())
@@ -2430,7 +2446,7 @@ def card_mover(row, titles):
     and one of them that is no session (the owner, a party outside) holds it; else the first `Assigned:` name that is a session, never the later ones."""
     if row.get("col") in ("done", "ready") or not row.get("n"):
         return "skip", None
-    who = hold_who(re.split(r" was: ", row.get("stage") or "", 1, re.I)[0]) or re.sub(r"\([^()]*\)", "", (row.get("waiting") or {}).get("who") or "")
+    who = hold_who(row.get("stage")) or re.sub(r"\([^()]*\)", "", (row.get("waiting") or {}).get("who") or "")
     waits = [titles.get(x.strip().casefold()) for x in who.split(",") if x.strip()]
     if waits:
         return ("own", waits[0]) if all(waits) else ("held", None)
@@ -2812,7 +2828,8 @@ def board_note(project, who, n, text, recent, clock=time.monotonic):
 
 
 def move_stage(text, line, mark):
-    """text with mark at the end of the Stage cell on that line (an old final marker replaced); no other character moves."""
+    """text with mark at the end of the current part of the Stage cell on that line, before " Was: " (card 863); the old marks at the end
+    of either part go, and no other character moves."""
     lines = text.split("\n")
     for above in reversed(lines[:line]):
         low = [c.casefold() for c in _cells(above)] if above.lstrip().startswith("|") else []
@@ -2825,11 +2842,8 @@ def move_stage(text, line, mark):
     b = pipes[k + 1] if k + 1 < len(pipes) else len(row) - row.endswith("\r")
     old = row[a:b].rstrip()
     lead = old[:len(old) - len(old.lstrip())]
-    parts = old.strip().split(";")
-    if MARK.fullmatch(parts[-1].strip()):
-        parts.pop()
-    kept = ";".join(parts).rstrip()
-    lines[line] = row[:a] + lead + (kept + "; " if kept else "") + mark + " " + row[b:]
+    now, past, _ = stage_move(old.strip())
+    lines[line] = row[:a] + lead + (now + "; " if now else "") + mark + " " + (past + " " if past else "") + row[b:]
     return "\n".join(lines)
 
 
@@ -4168,7 +4182,7 @@ def ready_check(project):
         tip = tip.strip().decode("ascii")
         waiting.update(s for s in receipts(git, repo, tip) if s != tip)  # a receipt of origin/main has nothing to push
     # read the ids first: a card drop_pushed moves out of Ready loses its push hold, and a commit named only there with it
-    named = [PUSHED_ID.findall(re.split(r" was: ", r["stage"], 1, re.I)[0]) for r in rows]
+    named = [PUSHED_ID.findall(stage_parts(r["stage"])[0]) for r in rows]
     drop_pushed(project, rows)  # the columns as the page shows them
     bad = ["NOT IN READY TO PUSH: card %s shows in %s though a dry run of %s is waiting for the push word"
            % (r["n"] if r["n"] and NUM_RE.fullmatch(r["n"]) else "?", r["col"], sha[:7])
@@ -13933,6 +13947,20 @@ def good_stage_selftest(tmp):
 
 def was_done_selftest(tmp):
     """(card 863) Done words after "Was:" are history: a reopened card is not in Live / Done, so Clear does not pick it."""
+    mark = lambda name: "card moved to %s in Claudia 2026-12-14" % name
+    done, table = mark("Live / Done"), lambda s: "| # | Piece | Stage |\n|---|---|---|\n| 1 | a | %s |" % s
+    old = "reopened. Was: built; " + done  # an old Done move in the history of a reopened card
+    assert stage_col(old)[0] == "qa", "card 863, old Done move: %r" % (stage_col(old),)
+    assert stage_col("built. Was: queued; " + mark("Triage"))[0] == "triage", "an old move to another column still counts"
+    assert stage_col("DONE (closed, pushed). Was: READY; %s; %s" % (mark("Triage"), done))[0] == "done"
+    once = move_stage(table(old), 2, done)
+    assert once == table("reopened.; %s Was: built" % done) and parse_kanban(once)[1][0]["col"] == "done", once
+    assert move_stage(once, 2, mark("QA")) == table("reopened.; %s Was: built" % mark("QA")), "a second move replaces the first"
+    twice = move_stage(table("built. Was: x; %s; %s" % (mark("Triage"), done)), 2, mark("QA"))
+    assert twice == table("built.; %s Was: x" % mark("QA")), "every old mark at the end goes: %r" % twice
+    for cid, name in COLS:
+        got = move_stage(table("built (was: a b). Was: x; y"), 2, mark(name))
+        assert got == table("built (was: a b).; %s Was: x; y" % mark(name)) and stage_col(parse_kanban(got)[1][0]["stage"])[0] == cid, got
     rows = (("1", "reopened. Was: live"), ("2", "sent to Developer. Was: QA PASS; pushed, live"), ("3", "queued again. Was: closed"),
             ("4", "built a fix. Was: done in 0.9"), ("5", "live. Was: built"))
     got = parse_kanban("| # | Piece | Stage |\n|---|---|---|\n" + "".join("| %s | a thing | %s |\n" % r for r in rows))[1]
@@ -17821,6 +17849,7 @@ def ready_check_selftest(tmp):
     got = check("audit PASS %s; %s" % (other, hold))  # leaving Ready strips the hold, and the only mention of the commit with it
     assert got == flagged, got
     assert check("built %s Was: dry run ready %s" % (other, s)) == clean, "history is not read"
+    assert check("built %s (was: dry run ready %s)" % (other, s)) == clean, "card 863: history in a bracket is not read"
     ready_receipt(pj, sha, "0" * 40)
     assert base != "0" * 40 and check("built " + s) == (0, ["ready-check: 0 dry run(s) waiting, 0 card(s) wrongly placed"]), check("built " + s)
 
