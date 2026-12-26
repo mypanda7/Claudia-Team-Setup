@@ -166,8 +166,6 @@ cards it lists (owner, 2026-12-14) and for nothing else; its frame says the hub 
 card you leave out (P205). The session itself posts a card note with the message id and the commits before the push,
 never a sub-agent (a sub-agent never runs a Team Hub note command; the answered gate hook no longer watches shell calls, PS22): run as one, push only
 once the session that ran you has posted it (P205).
-
-When the commit changes `skills/team-hub/page/`, first run `node <clone>/plugins/claudia-team-setup/skills/team-hub/page/overlay/build.mjs --ship` and commit `page-dist/`: once for each push, never in the sync hook; `push-team` refuses a page not built from the page it pushes (card 723).
 Push safety, every push: run it as a script (`team.py git push-team` for the team repo, `team.py git
 push-project <sha> --words <file>` for the project; by hand only where no script fits, with a one-line
 reason: `git push origin <sha>:refs/heads/<branch>`); the exact commit id, never the moving tip; fast-forward only, never a force-push; never pull or reset over another session's
