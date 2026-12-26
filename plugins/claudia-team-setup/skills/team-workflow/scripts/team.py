@@ -1359,8 +1359,9 @@ def board_table_rows(hub, text: str):
         elif head:
             yield head, cells
 
-# the only Next cells that say nothing is left: empty, "none" or "nothing left (to do)", with or without the names (card 847)
-BOARD_NOTHING_LEFT = re.compile(r"(?i)\s*(?:(?:none|nothing(?: is)?(?: left)?(?: to do)?|-|\u2013|\u2014)\.?)?\s*(?:Assigned:[^.;:]*\.?)?\s*")
+# the only Next cells that say nothing is left: "none" or "nothing left (to do)", with or without the names; an empty
+# cell or a name alone says nothing, whatever the Stage waits on (card 847)
+BOARD_NOTHING_LEFT = re.compile(r"(?i)\s*(?:none|nothing(?: is)? left(?: to do)?)\.?\s*(?:Assigned:[^.;:]*\.?)?\s*")
 
 
 def board_done_keep(hub, row: dict, open_subs: set, counts: dict):
@@ -1524,8 +1525,10 @@ def board_archive_selftest() -> None:
             row(12, "in the next release, to check once it is pushed"), row(13, "live", "build P5. Assigned: Builder"),
             row(14, "pushed, blocked on the store"), row(15, "live", "still to do: the Android build. Assigned: Builder"),
             row(16, "live", "DevOps: checks it on the site. Assigned: Builder"),
-            "| 17 | piece 17 | live |\r\n"]  # a short row: its Next would read as empty
-    text = ("# BOARD\r\n\r\n" + head + row(1, "live") + "".join(keep) + "\r\n## Second\r\n\r\n" + head
+            "| 17 | piece 17 | live |\r\n",  # a short row: its Next would read as empty
+            row(18, "live, on hold"), row(19, "live on web; iOS held by the store"), row(20, "live; awaiting owner"),
+            row(21, "web live; iOS in store review"), row(22, "live; Android to follow"), row(23, "pushed; audit owed")]
+    text = ("# BOARD\r\n\r\n" + head + row(1, "live", "None. Assigned: Builder") + "".join(keep) + "\r\n## Second\r\n\r\n" + head
             + row(9, "in review; card moved to Live / Done in Claudia 2030-01-01", "Nothing left. Assigned: Builder") + "\r\n## Subtasks\r\n"
             + "- [x] #1 ticked (was #40)\r\n- [ ] #6 open\r\n").encode("utf-8")
     with tempfile.TemporaryDirectory() as d:
