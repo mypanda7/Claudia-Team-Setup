@@ -1334,7 +1334,7 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
     and so does a push hold that is not on top of the live version (owner, 2026-12-24, PS59). A row with no name
     in `Assigned:` stops too, and a hold tag does not stand in for the name (PS76). Only the text before ` Was: ` is read."""
     hub = hub_module()
-    newest = lambda t: re.split(r" was: ", t, 1, re.I)[0]
+    newest = lambda t: hub.stage_parts(t)[0]
 
     def unmoved(head, cells):  # the row without Claudia's own move marker, so a move alone is no change (PS59)
         cells = list(cells)
@@ -2352,6 +2352,7 @@ def board_hold_selftest() -> None:
             unowned(stage)
         for stage, nxt in (("live and pushed", "work"),
                            ("building. Was: waits for the owner", "Assigned: Builder"),
+                           ("building (was: waits for the owner)", "Assigned: Builder"),
                            ("Hold: owner (type your yes in Builder)", "Owner: type it. Assigned: Builder")):
             assert said(stage, nxt) == ([], []), (stage, nxt, said(stage, nxt))
         for stage in ("waiting for the owner", "it waits only for your push word", "waits for the owner's answer",

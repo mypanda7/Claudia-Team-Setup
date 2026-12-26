@@ -1790,6 +1790,12 @@ PUSH_TAG = re.compile(r"(?<![`'\"\w])Hold:\s*owner\s*\(\s*(?:the )?push word[^()
 WAS_BRACKET = re.compile(r"\(was:(?:[^()]|\([^()]*\))*\)", re.I)
 
 
+def stage_parts(text):
+    """(card 863) [the current words of a Stage (or Next) cell] or [current, history]: a "(was: ...)" bracket is dropped and
+    " Was: " starts the history. Every reader of those words cuts here."""
+    return re.split(r" was: ", WAS_BRACKET.sub(" ", text), 1, re.I)
+
+
 def stage_col(stage):
     """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides the column, but a card whose
     current part (before " Was: ") has one of the held, unfinished or dependency words, the wait for the owner's push word
@@ -1798,13 +1804,13 @@ def stage_col(stage):
     stage = WAS_BRACKET.sub(" ", stage)
     m = MARK.fullmatch(stage.split(";")[-1].strip())
     # the history after "Was:" is ignored, and the hub's own move marker is no word of the card after a wait (P277, row 638)
-    now = PUSH_WAIT.sub(" ", PUSH_HOLD.sub(" ", re.split(r" was: ", stage.rpartition(";")[0] if m else stage, 1, re.I)[0]))
+    now = PUSH_WAIT.sub(" ", PUSH_HOLD.sub(" ", stage_parts(stage.rpartition(";")[0] if m else stage)[0]))
     tags = ["held"] if HELD.search(now) else []
     if m:
         col = next(c for c, n in COLS if n.casefold() == m.group(1).casefold())
     else:
         text = NEG.sub(" ", MARK.sub(" ", stage))
-        head = re.split(r" was: ", text, 1, re.I)[0]  # done words and an audit pass in the history are not the card's state now (P277, row 638; card 863)
+        head = stage_parts(text)[0]  # done words and an audit pass in the history are not the card's state now (P277, row 638; card 863)
         col = "good" if re.search(r"(?<!\bnot )(?<!\bno longer )\bqueued on the wishlist\b", head, re.I) else next((c for rx, c in STAGE_MAP if rx.search(head if c in ("done", "ready") else text)), None)
         if col == "audit" and not re.search(r"\bqa pass|\baudit fail", head, re.I):  # (card 843) Audit from the history alone
             if AUDITED.search(UNAUDITED.sub(" ", head)):  # it waits for no audit; "qa" as a held audited card, never "ready" by these words
@@ -1864,7 +1870,7 @@ def parse_kanban(text):
         if col == "ready" and (re.search(r"\bwaiting\b", nxt, re.I) or DEPENDS.search(nxt)):
             col = "qa"
         shown = show(stage, 6000)
-        if col == "ready" and shown.endswith("\u2026") and not re.search(r" was: ", shown, re.I):  # cut: it may hide an id (PS61)
+        if col == "ready" and shown.endswith("\u2026") and len(stage_parts(shown)) == 1:  # cut: it may hide an id (PS61)
             col, tags = "qa", tags + ["partial"]
         out.append({**waiting, "line": i, "n": n if n and re.fullmatch(r"[0-9]{1,6}[a-z]?", n) else None,
                     "piece": show(piece, 2000), "stage": shown, "next": show(cell("next"), 2000),
@@ -2156,7 +2162,7 @@ def hold_who(text):
     "Assigned:" or "Was:". `owner` (with or without a bracket) means the owner, `session X` names X, `outside Y` names Y; a bracket
     after a name is dropped, a bracket alone after `session` names no one and after `outside` is the party; `none` names no one.
     Free words after Hold: name no one."""
-    m = HOLD_TAG.search(text or "")
+    m = HOLD_TAG.search(stage_parts(text or "")[0])
     body = re.split(r"\b(?:Assigned|Was):", m[1])[0] if m else ""
     body = re.sub(r"\([^()]*\)", lambda b: b[0].replace("|", "\x00").replace(";", "\x01").replace(".", "\x02"), body)
     names = []
@@ -3587,7 +3593,7 @@ def drop_pushed(project, rows):
     for r in rows:
         if r["col"] != "ready":
             continue
-        parts = re.split(r" was: ", r["stage"], 1, re.I)
+        parts = stage_parts(r["stage"])
         ids = PUSHED_ID.findall(parts[0])
         cut = len(parts) == 1 and r["stage"].endswith("\u2026")  # a cut cell may hide an unpushed id (P277)
         if ids and tips is None:  # no git call until a Ready row needs one (P277)
@@ -12320,6 +12326,17 @@ def was_done_selftest(tmp):
     drop_pushed(tmp, got)
     cols = {r["n"]: r["col"] for r in got}
     assert cols == {"1": "backlog", "2": "build", "3": "backlog", "4": "qa", "5": "done"}, "card 863: %r" % cols
+    pj = os.path.join(tmp, "was-pushed")  # a pushed id in a "(was: ...)" bracket is history too
+    os.makedirs(pj)
+    ready_git(pj, "init", "-q")
+    ready_git(pj, "commit", "-q", "--allow-empty", "-m", "c")
+    ready_git(pj, "update-ref", "refs/remotes/origin/main", "HEAD")
+    sha = ready_git(pj, "rev-parse", "HEAD")[:9]
+    got = parse_kanban("| # | Piece | Stage |\n|---|---|---|\n| 1 | a | audit PASS (was: pushed %s) |\n| 2 | b | audit PASS %s (was: built) |\n" % (sha, sha))[1]
+    drop_pushed(pj, got)
+    cols = [r["col"] for r in got]
+    assert cols == ["qa", "done"], "card 863, pushed id in history: %r" % cols
+    assert hold_who("built (was: Hold: owner)") == "", "card 863: a hold in history names no one"
 
 
 def marks_selftest(tmp):
