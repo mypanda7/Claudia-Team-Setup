@@ -2560,16 +2560,25 @@ class Stall:
 
 
 def owner_unasked(state_dir, project):
-    """(M0855) `stall-check`'s last line, or none: cards held for the owner (the `Hold: owner` tag or "Waiting for") whose session has no open
-    question and no answer held for it. A session with one open is not listed: its next question waits for that answer. Card numbers and row keys only."""
-    names = collections.Counter(r["name"].strip().casefold() for r in team_rows(load_registry(project), None, project))
-    titles = {r["name"].strip().casefold(): r["key"] for r in team_rows(load_registry(project), None, project)
-              if names[r["name"].strip().casefold()] == 1}
+    """(M0855) `stall-check`'s last line, or none: cards held for the owner (the `Hold: owner` tag or "Waiting for"), or tagged
+    `Hold: session X (question queued)`, whose session has no open question and no answer held for it. An unreadable board,
+    session list or queue is "not proven". A session with one open is not listed: its next question waits for that answer. Card numbers and row keys only."""
+    reg, doc = load_registry(project), board_doc(project)
+    if reg is None or doc["state"] != "ok":
+        return ["owner, no question: not proven"]
+    team = team_rows(reg, None, project)
+    names = collections.Counter(r["name"].strip().casefold() for r in team)
+    titles = {r["name"].strip().casefold(): r["key"] for r in team if names[r["name"].strip().casefold()] == 1}
     miss = {}
-    for r in board_doc(project)["rows"]:
+    for r in doc["rows"]:
         who = hold_who(r.get("stage")) or re.sub(r"\([^()]*\)", "", (r.get("waiting") or {}).get("who") or "")
-        if card_mover(r, titles)[0] != "skip" and "owner" in (x.strip().casefold() for x in who.split(",")):
-            key = next((titles[x.casefold()] for x in r.get("assigned") or () if x.casefold() in titles), None)
+        if card_mover(r, titles)[0] == "skip":
+            continue
+        tag = HOLD_TAG.search(stage_parts(r.get("stage") or "")[0])
+        keys = [titles.get(x.strip().casefold()) for x in re.findall(r"\bsession\s+([^|;()]+?)\s*\(question queued\)", tag[1] if tag else "", re.I)]
+        if "owner" in (x.strip().casefold() for x in who.split(",")):
+            keys.append(next((titles[x.casefold()] for x in r.get("assigned") or () if x.casefold() in titles), None))
+        for key in dict.fromkeys(keys):
             miss.setdefault(key, []).append(r["n"])
     if not miss:
         return []
@@ -22682,6 +22691,18 @@ def stall_selftest(hub, port, req, proj, tmp):
     with open(waiting_file(qd, pj), "w", encoding="utf-8") as f:
         json.dump({"v": 1, "messages": [], "questions": [{"q": secrets.token_hex(8), "row": "designer", "text": "x", "at": "2026-01-01T00:00:00Z"}]}, f)
     assert unasked() == ["owner, no question: qa cards=6; no session cards=8"], unasked()
+    # (M0855, QA B2) an owner question not yet posted waits on the owner too, unless that session has one open
+    with open(os.path.join(turn, "tasks.md"), "a", encoding="utf-8") as f:
+        f.write("".join("| %s | Card | queued. Hold: session %s | |\n" % c for c in (
+            ("10", "Ann (question queued)"), ("11", "Bob (question queued)"), ("12", "Bob (x)"))))
+    assert unasked() == ["owner, no question: qa cards=6,11; no session cards=8"], unasked()
+    # (M0855, QA B1) a board or a session list that cannot be read proves nothing
+    for name in (os.path.join(turn, "tasks.md"), os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"),
+                 os.path.join(pj, ".handoff", "team-sessions.json")):
+        was = pathlib.Path(name).read_bytes()
+        pathlib.Path(name).write_bytes(b"\xff\xfe")
+        assert unasked() == ["owner, no question: not proven"], (name, unasked())
+        pathlib.Path(name).write_bytes(was)
 
     # the clocks, one look a minute
     path = os.path.join(base, "x-stall.json")
