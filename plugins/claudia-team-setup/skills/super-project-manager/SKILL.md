@@ -116,7 +116,7 @@ owner question for another session.
     registry: skip it.
 6. An idle session with a workable row gets it, never a held one. It takes the order from its own list `.handoff/priorities.md` (PS32; PS33; see "One order of all tasks"); a row not on the list is added at the next refresh, and a row the list lacks is never held for that. Name the rows one session can do in one batch (same files, same check) and say why; the
    session decides (P217). On Claudia's stop notice (nobody has worked for 30 minutes), hand out the cards it names or wake their
-   sessions; `hub.py stall-check` prints the full list.
+   sessions; `hub.py stall-check` prints the full list (card 772).
 7. A session that owes another an answer gets one line naming the task and who waits (P199).
 8. Fix stale or wrong rows from git or the record, not from a peer's word. A card whose session has started, handed
    over or finished while its Stage says otherwise: correct it and tell that session (P222).

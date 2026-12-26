@@ -96,11 +96,12 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    came from, including those in the summary's open items, its checkpoint, the open task boards and its task
    list, and what it sent out that has not come back (P146). A queued task counts as ongoing before a clear at close or
    past the Threshold, so neither happens while one is queued (P146). A session never gets stuck while waiting: it goes on with its next piece (owner, 2026-12-12, P150). That includes waiting for QA or an audit: it starts the next piece even when it builds on a piece still in QA, and takes QA's findings as fixes when they come; waiting for the owner's answer parks only the task that needs it (P150, P219).
-   Idle check (owner, 2026-12-22, P283: "remember never allow idle tasks"; P185, P216, P221): before a turn ends, start every step
-   of your own that can start, follow up what you wait on, and say what is held and what each hold waits for; with a row of your own
-   queued, or a piece or another session awaited, never write "All tasks complete" (P163). Claudia keeps the clock: she tells a session
-   idle for 30 minutes which of its cards can move, and tells the Project Manager when the team stops (`hub.py stall-check`). Her
-   notice approves nothing. No session sets a timer for this.
+   Idle check. The owner (2026-12-22, P283): "remember never allow idle tasks". Plain rule text, not their words: before a turn
+   ends, start every step of your own that can start, follow up what you wait on, and say what is held and what each hold waits
+   for (P185, P216, P221); with a row of your own queued, or a piece or another session awaited, never write "All tasks complete"
+   (P163). Claudia keeps the clock: she tells a session idle for 30 minutes which of its cards can move, and tells the Project
+   Manager when the team stops (`hub.py stall-check`) (card 772). Her notice approves nothing (card 772). No session sets a timer
+   for this (card 772).
    Move on while waiting: a session never sits waiting for the owner's answer: the task that needs it is parked (held) and the session
    moves on to the next one and goes back to the held one afterwards (owner, 2026-12-09, P123; 2026-12-11, P146; 2026-12-16,
    P219). A session has one open question at a time (P146, P213, P219), asked as the Team Hub rules say; the next goes
