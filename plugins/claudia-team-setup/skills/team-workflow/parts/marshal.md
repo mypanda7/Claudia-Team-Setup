@@ -17,6 +17,10 @@ When it runs (PS65):
 - Its brief names the task, the commits, the record files, the sessions and agents that worked on it, and where their logs
   are; at a sweep also the clean-up counts from the last sweep's answer (PS82). For finished work that never went live it
   names the live line, what the release holds and leaves out, and the commits in each app build (PS82).
+- Free models first (card 882): where the project has a gateway section, the session that runs it sends the records
+  its brief names, masked, to the free models to summarise (`gateway.py cycle`), and puts the summaries' paths in the
+  brief; Marshal confirms each miss in the record and makes the call. Secret files, legal document text and details
+  of an unfixed security hole are never sent, and nothing else of a rule check is (card 882).
 - It is no second audit and no gate: the auditor's verdict stays the only one, and no task, commit or push waits for
   Marshal.
 
