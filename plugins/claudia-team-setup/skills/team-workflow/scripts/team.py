@@ -4323,6 +4323,10 @@ def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool, p
                                encoding="utf-8")
         checked = "own word list not applied" if own else "0 private-word hits"
         print(f"ready: {sha[:7]} ({n} commit(s)) fast-forward of {onto}, {checked} (dry run, nothing pushed)")
+        if branch == "main" and anyway is None:  # card 887
+            print(f"next: the card's Stage names its commit ids, so it shows in Ready to push (with `Push to Prod runs: in "
+                  f"Claudia`, write release/cleared and release-cleared.json too); run `hub.py ready-check`; only then post "
+                  f"the push ask for {sha[:7]}")
         return sha
     run_git(repo, "push", "-q", "origin", f"{sha}:refs/heads/{branch}")
     remote = run_git(repo, "ls-remote", "origin", f"refs/heads/{branch}").split()[:1]
@@ -4966,6 +4970,8 @@ def ready_selftest(only=None) -> None:
         got = w.push()
         assert "ready: " in got, ("PS61: red-test and failed-round commits under a passing tip are allowed", got)
         assert w.receipts() == [tip], ("PS61: a passing dry run writes a receipt", w.receipts())
+        said = w.push()
+        assert "next: " in said and "ready-check" in said and tip[:7] in said.split("next: ")[1], ("card 887: what to do next", said)
         assert w.receipt(tip) == {"sha": tip, "branch": "main", "base": w.base}, ("PS61: what the receipt says", w.receipt(tip))
 
     def unnamed(w):

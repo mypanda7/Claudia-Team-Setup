@@ -63,7 +63,7 @@ The one exception to sending is the reminder to a session or agent with a queue 
 - Before every release is shown for a push, and once a day, for finished work that never went live (C, point 5; PS82).
 
 **Every run, whatever your brief limits you to** (card 857): run
-`python <plugin folder>/skills/team-hub/scripts/hub.py ready-check --project <absolute project path>`. It only reads. Report every `NOT IN READY TO PUSH:`
+`python <plugin folder>/skills/team-hub/scripts/hub.py ready-check --project <absolute project path>`. It only reads. Report every `OVERRIDE:` line (a push asked with no card in Ready to push, and why), and open the card of each `CHECK:` line (no violation by itself). A `NOT IN READY TO PUSH:` line with no card number means no Ready card carries that dry run: a miss of the Project Manager. Report every `NOT IN READY TO PUSH:`
 line, and open its card first: when only the push word is left, it is a miss of the Project Manager, who owns the board (that
 card waits where the owner does not look); when its Stage shows another part still open or unproven, say which part and write
 no violation block. Exit 2 means it could not check: say "not proven" with its line.
