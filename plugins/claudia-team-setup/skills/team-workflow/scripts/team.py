@@ -782,13 +782,17 @@ def unnamed_commit_problems(r: Path) -> list:
     named = set(re.findall(r"\b[0-9a-f]{7,40}\b", run_git(r, "grep", "--cached", "-h", "-I", "-E", "[0-9a-f]{7}", "--",
                                                            ":(glob).handoff/**/result-*.md", check=False)))
     section = {}  # P197: in a one-file record only ## Result names a commit
+    later = {}  # and a later "## Result (...)" block
     for row in run_git(r, "grep", "--cached", "-z", "-I", "-E", "^##[[:space:]]|[0-9a-f]{7}", "--",
                        ":(glob).handoff/**/record-*.md", check=False).splitlines():
         path, _, line = row.partition("\0")
-        head = SECTION_START.match(line)
+        head = SECTION_HEAD.match(line)
+        block = LATER_HEAD.match(line)
+        if line.startswith(("## ", "##\t")):
+            later[path] = bool(block and block[1] == "Result")
         if head:
             section[path] = head.group(1)
-        elif section.get(path) == "Result":
+        elif section.get(path) == "Result" or later.get(path):
             named.update(re.findall(r"\b[0-9a-f]{7,40}\b", line))
     out = []
     for repo in repos(r):
@@ -869,6 +873,8 @@ def onefile_selftest() -> None:
         stops(write(good + entry2, qa=f"RE-TEST {sha}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
         stops(write(fix + entry2, qa=f"RE-TEST {fixb}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
         stops(write(good + "FIX: B1.\n", qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+        for head in ("## QA fix", "## Audit fix T1"):  # a builder's own heading under ## Result stays part of it
+            stops(write(f"{good}\n{head}\n\nFIX: B1.\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
         # PS19: a FAIL superseded by a later fix commit that passed counts as re-tested; nothing less does
         sup = f"QA: FAIL\nRE-TEST {sha}: FAIL\nSUPERSEDED {sha}: fixed by {fixb}\n"
         gone = f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS"
@@ -1249,8 +1255,9 @@ SECTION_AUDIT = r"(?:#+[ \t]*AUDIT\b|AUDIT:?[ \t]*$|VERDICT:[ \t]*(?:PASS|FAIL)\
 # P197: one record file per change; each section stands in for the separate file it replaces
 SECTIONS = ("Owner words", "Brief", "Result", "QA", "Audit")
 SECTION_HEAD = re.compile(rf"(?m)^##[ \t]+({'|'.join(SECTIONS)})[ \t\r]*$")
-# where a section starts when it is read: a later round's heading, such as "## Result (follow-up)", opens its section too
-SECTION_START = re.compile(rf"(?m)^(?=##[ \t]+({'|'.join(SECTIONS)})\b)")
+# a later round's block, such as "## Result (follow-up)" or "## QA (re-test)", also counts for that section
+LATER_HEAD = re.compile(r"##[ \t]+(Result|QA)\b")
+BLOCK_START = re.compile(r"(?m)^(?=##[ \t])")
 RECORD_SKELETON = "".join(f"## {name}\n\n" for name in SECTIONS)
 RECORD_NAME = re.compile(r"(\.handoff/.+/)record-([^/]+)\.md$")
 VERDICT_LINE = re.compile(r"(?m)^[ \t*#]*(?:AUDIT[ \t:*]*)?VERDICT\b")  # where an audit's report starts (P197)
@@ -1259,13 +1266,20 @@ QA_VERDICT = re.compile(rf"(?m)^[ \t*]*(?:{SECTION_QA}|RE-TEST\b[^\n]*?:[ \t]*(?
 
 
 def sections(text: str) -> dict:
-    """The sections of a one-file record, stripped; "" for one that is empty or missing (P197). Every block of a section
-    is read, in file order; a suffixed heading stays as the first line of its block."""
-    parts = SECTION_START.split(text)
+    """The sections of a one-file record, stripped; "" for one that is empty or missing (P197). Every "## " block stays
+    in the section whose bare heading it stands under; a later Result or QA block is read in its own section as well."""
     out = dict.fromkeys(SECTIONS, "")
-    for name, body in zip(parts[1::2], parts[2::2]):  # a blank line between blocks, so no field value runs on
-        out[name] = (out[name] + "\n\n" + SECTION_HEAD.sub("", body, count=1).strip()).strip()
-    return out
+    host = None
+    for block in BLOCK_START.split(text):
+        exact = SECTION_HEAD.match(block)
+        if exact:
+            host, block = exact[1], "\n" + block[exact.end():]
+        later = LATER_HEAD.match(block)
+        if host:
+            out[host] += block
+        if later and later[1] != host:  # a blank line first, so no field value runs on
+            out[later[1]] += "\n\n" + block
+    return {name: body.strip() for name, body in out.items()}
 
 
 def built_text(r: Path, n: str) -> str:
