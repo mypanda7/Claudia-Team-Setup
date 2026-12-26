@@ -65,7 +65,7 @@ work never holds back design, brief or build (`team-workflow`, "Legal questions"
   quoted exactly (P170). Nothing about the project goes into the team repository.
 
 ## Lessons
-- `.handoff/legal/notes.md` lines that name a commit go in the task's one records commit at close; the check only warns about them (PS22).
+- `.handoff/legal/notes.md` lines that name a commit go in the main session's records commit; the check only warns about them (PS22).
 - A wrong answer goes up one model: Opus first, then Fable; for another session's output, send that session the
   output and the owner's words (P148).
 - Never end a turn waiting: start the next queued piece, and when you ask the owner say what you keep doing meanwhile

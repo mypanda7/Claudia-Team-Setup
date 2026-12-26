@@ -83,7 +83,7 @@
    until the `## QA` section (P197) has `RE-TEST <fix commit>: PASS` (owner, checked by `team.py git records-commit`), or, for a fix commit whose re-test really failed (`RE-TEST <id>: FAIL`) and which a later fix commit of the same record replaced, a `SUPERSEDED <id>: <why>` line with that later commit's own `RE-TEST <later id>: PASS`; an UNCLEAR is asked of the owner by the QA session
    itself (or by the session that ran the `qa` agent).
 9. **Deviation sweep.** Every DEVIATION that touches an owner answer goes to the owner before the audit.
-10. **Audit.** Records are not committed before the audit (PS22): the audit request names the record files, not a commit, and the auditor reads the working files; the one records commit is made at close (Step 12). Then `auditor` (the Tech Lead session when the project
+10. **Audit.** The audit request names the record files, not a commit, and the auditor reads the working files (PS22; when records are saved: Step 12). Then `auditor` (the Tech Lead session when the project
    has one, see Sessions), with the request, the decision block, the answers, the briefs, the results and the QA records.
    Have the auditor give one complete fix list per piece, with no new categories in later rounds unless something is
    broken (owner, 2026-12-24, PS53). How (PS53, PS54): the audit starts only after QA passed that same commit, on the final tip; a later round checks

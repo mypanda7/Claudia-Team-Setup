@@ -41,7 +41,7 @@ Split first (PS74): independent pieces go to one helper each, all at the same ti
 - Give the exact input, the width and theme, and the console or response line that shows it.
 
 ## Your records
-- Write `browser-pass.md` and your `## QA` section (P197) and commit nothing: the main session makes the task's one records commit at close, and the audit reads the working files (`team-workflow` skill, "Step 12, records commit", PS22).
+- Write `browser-pass.md` and your `## QA` section (P197) and commit nothing: the main session saves the records, and the audit reads the working files (`team-workflow` skill, "Step 12, records commit", PS22).
 - A browser-pass entry carries no screenshots report line (`team-workflow` skill, "Check, QA, audit", item 18, PS54).
 
 ## Conflicts settled

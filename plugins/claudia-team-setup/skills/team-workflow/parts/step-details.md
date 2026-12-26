@@ -24,7 +24,7 @@ These add to the numbered steps above.
   change: the records check finds it by its name (P197).
 - **Small-change lane.** A change under about 30 lines, with no sign-in, payment or database work, gets one
   commit and one combined record (owner, 2026-12-14, P190). It is still tested and audited (P190). The one commit
-  is the code commit; records are committed once per task, at close (P126, P190, PS22). The record is the one every change writes,
+  is the code commit; records are committed by the main session, after a QA or audit result or at close (P126, P190, PS22). The record is the one every change writes,
   `record-<piece>.md`, above (P197).
   Design approval, questions and the owner's 1 apply as for any change (P190).
 - **Batching.** Setup changes go together, small pixel tweaks go together, and there is one push a day (owner,
