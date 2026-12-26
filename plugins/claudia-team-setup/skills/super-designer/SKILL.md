@@ -24,7 +24,7 @@ Split first (PS74): independent pieces go to one helper each, all at the same ti
 
 ## Show me here
 - Every question that asks for the owner's feedback on a design offers a "Show me here" option; when the owner picks
-  it, show the design in the Team Hub preview pane (owner, 2026-12-23). The same question stays open with the preview showing; no new question goes out until the owner answers it (owner, 2026-12-23, PS48); one sent meanwhile waits in the hub and reaches the owner only then (card 772).
+  it, show the design in the Team Hub preview pane (owner, 2026-12-23). The same question stays open with the preview showing; no new question goes out until the owner answers it (owner, 2026-12-23, PS48); hold the next one in your checkpoint or record and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27).
 - Show it with `hub.py preview --name <title> <url>`; a plain static page with no scripts shows best. The button in the
   Team Hub itself is its own board row; this line is the rule for the designer (PS40).
 

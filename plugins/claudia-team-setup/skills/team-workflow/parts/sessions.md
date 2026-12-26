@@ -228,7 +228,7 @@ that already has the context, not to a new one. Add one line per session to `ses
 turn folder: role, piece, session id, outcome.
 
 **Each session asks its own questions.** A role session asks the owner its own questions in its
-own session, as in step 3: one at a time, waiting for each answer (or a small choice's go-ahead, P190) unless the next one waits in the hub (card 772), never a batch in one question and never through
+own session, as in step 3: one at a time, waiting for each answer (or a small choice's go-ahead, P190), the next one held until then (owner, 2026-12-23, again 2026-12-27), never a batch in one question and never through
 another session; it puts each answer verbatim in its reply, and the main session records it. The
 1/0 proposals and every approval for the main session's steps are put to the owner here, as before. If the owner steers a role session directly, read
 its output file again before the next step.

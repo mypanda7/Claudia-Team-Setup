@@ -112,7 +112,7 @@ HUB_INLINE_DENY = ("Answered gate: Put the question inline, as a command of its 
 # from the question (P274).
 STAYS = re.compile(r"(?i)^\s*(\*\*)?claudia cannot:(\*\*)?\s*")
 BOX_DENY = ("Answered gate (P274): Claudia is up, so this question goes there, not in the box or dialog: ask it with "
-            "hub.py ask and a quoted heredoc (P274). A second one is kept behind your open one (card 772). On exit 3 or 'too many "
+            "hub.py ask and a quoted heredoc (P274). A second one is refused: hold it and ask it after the answer is read (card 772). On exit 3 or 'too many "
             "questions' hold it in your checkpoint and carry on (P274). Start the question with `Claudia cannot:` only when a Claudia answer would not count (a "
             "permission, settings, CLAUDE.md, trust, install, plugin, hook or protection question, P205), a click on a box "
             "button is what lets the session start sessions, the owner asked in his own words for it to be asked in the "
