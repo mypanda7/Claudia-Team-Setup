@@ -2396,6 +2396,32 @@ def handoff_problems(r: Path, n: str, text: str) -> list:
 NOT_DONE = re.compile(r"(?m)^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?\**NOT (?:DONE|RUN)\b[^:\n]*:\**"
                       r"(.*(?:\n(?![ \t]*$|#|[ \t]*(?:[-*][ \t]+)?\**[A-Z]{2,}\b[^:\n]{0,40}:).*)*)")
 FULL_SELFTEST = re.compile(r"(?i)\b(?:full|every)\b(?:(?!\. )[^;\n]){0,60}?\bself-?tests?\b")
+FULL_RUN = re.compile(rf"(?<!no )(?<!without )(?:{FULL_SELFTEST.pattern[4:]}|\bfull check\b|heavy\.py check\b)", re.I)
+
+
+def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
+    """PS83: a team-tool record (its newest commit changes a plugin file) that shows only focused checks is named: the
+    full run comes before QA, and no brief waives it (violation 54)."""
+    built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", result)
+    repo = commit_repo(r, built[-1]) if built else None
+    if not repo or full_run_on(text, repo, built[-1]):
+        return []
+    names = run_git(repo, "diff", "--name-only", built[-1] + "^1", built[-1], check=False).splitlines()
+    if not any(x.startswith("plugins/") for x in names):
+        return []
+    return [f"no full-check line in {n} for {built[-1][:9]}: run every selftest that reads a changed file before QA, then "
+            f"write VERIFY: every selftest that reads a changed file, on <that commit or a later one> -> exit 0"]
+
+
+def full_run_on(text: str, repo: Path, sha: str) -> bool:
+    """A VERIFY line shows a full check or full selftest run, exit 0, on `sha` or a later commit that holds it (PS94).
+    One sentence says all three: "No full selftest" beside another check's exit 0 is no run."""
+    for _, v in red_values(text, VERIFY_HEAD):
+        for part in re.split(r"\n|[.;]\s", v):
+            if not VERIFY_BAD.search(v) and FULL_RUN.search(part) and VERIFY_PASS.search(part) and "OWED" not in part and any(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, x],
+                                  capture_output=True).returncode == 0 for x in re.findall(r"\b[0-9a-f]{7,40}\b", part)):
+                return True
+    return False
 
 
 def owed_problems(r: Path, parts: dict, text: str) -> list:
@@ -2409,11 +2435,8 @@ def owed_problems(r: Path, parts: dict, text: str) -> list:
     repo = commit_repo(r, built[-1]) if built else None
     if not (owes and verdicts and verdicts[-1] == "PASS" and repo):
         return []
-    for _, v in red_values(text, VERIFY_HEAD):
-        if FULL_SELFTEST.search(v) and VERIFY_PASS.search(v) and not VERIFY_BAD.search(v) and "OWED" not in v:
-            if any(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", built[-1], x],
-                                  capture_output=True).returncode == 0 for x in re.findall(r"\b[0-9a-f]{7,40}\b", v)):
-                return []
+    if full_run_on(text, repo, built[-1]):
+        return []
     return [f"QA says PASS but a full selftest run is still owed on {built[-1][:9]}: run it, then add "
             "VERIFY: full selftest ... on <that commit or a later one> -> exit 0"]
 
@@ -2426,7 +2449,8 @@ def rec_handoff(a) -> None:
         text = p.read_text(encoding="utf-8-sig", errors="replace") if p.is_file() else ""
         if p.name.startswith("record-") and text:
             parts = sections(text)
-            probs += owed_problems(r, parts, text)
+            owed = owed_problems(r, parts, text)
+            probs += owed or full_check_problems(r, n, parts["Result"], text)
             text = parts["Result"]
         probs += handoff_problems(r, n, text) if text.strip() else [f"nothing to check in {n}: no file or an empty ## Result"]
     for x in probs:
@@ -2559,6 +2583,16 @@ def handoff_selftest() -> None:
                 (one + verify + "RED WITHOUT FIX: not applicable: none written\n", "adds tests")):
             code, said = handoff_of(result)
             assert code == 5 and want in said and "NOT ready" in said, (want, result, code, said)
+        # PS83, violation 54: a team-tool record with only focused checks is named; a full run on a commit that holds it passes
+        (r / "plugins").mkdir()
+        tool, holds = commit("plugins/x.py", "x = 1\n"), commit("c.txt", "more\n")
+        only = (f"COMMIT: {tool} a tool\nVERIFY: x selftest alone -> exit 0 on {tool}\n"
+                f'RED WITHOUT FIX: {tool}: "AssertionError"\nCLEAN-UP: none\n')
+        for extra, named in (("", True), ("NOT PROVEN HERE: no full selftest was run (brief).\n", True),
+                             (f"VERIFY: x alone -> exit 0 on {holds}. No full selftest (one joined run covers it).\n", True),
+                             (f"VERIFY: every selftest that reads a changed file, on {holds} -> exit 0\n", False)):
+            code, said = handoff_of(only + extra)
+            assert (code, "no full-check line" in said) == ((5, True) if named else (0, False)), (extra, code, said)
 
 
 def board_hold_selftest() -> None:
