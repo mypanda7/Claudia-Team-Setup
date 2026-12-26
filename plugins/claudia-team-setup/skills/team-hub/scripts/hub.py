@@ -7696,10 +7696,32 @@ def preview_url(u, hub_port, secrets_ok=False):
     return "http://%s:%d%s%s" % (host.group(1), port, p.path or "/", "?" + p.query if p.query else "")
 
 
-def preview_problem(row, row_messages, text):
+def frame_blocked(headers, port):
+    """(card 715) True when these page headers stop the hub page, on another origin, from framing it: CSP frame-ancestors, and only
+    with none of those X-Frame-Options, as a browser reads them. The page may be open under any of its three addresses: each must pass."""
+    rules = []
+    for policy in ",".join(headers.get_all("Content-Security-Policy") or []).split(","):
+        words = [d.split() for d in policy.lower().split(";")]
+        rules += [w[1:] for w in words if w[:1] == ["frame-ancestors"]][:1]
+    if not rules:
+        return any(v.strip().lower() in ("deny", "sameorigin") for x in headers.get_all("X-Frame-Options") or [] for v in x.split(","))
+
+    def allows(source, host, at):
+        if source in ("*", "http:"):
+            return True
+        m = re.fullmatch(r"(?:http://)?(\*|(?:\*\.)?[a-z0-9.-]+)(?::(\*|[0-9]+))?(?:/.*)?", source)
+        return bool(m) and (m[1] in ("*", host) or m[1].startswith("*.") and host.endswith(m[1][1:])) and (
+            m[2] == "*" or int(m[2] or 80) == at)
+
+    pages = (("claudia.localhost", WEB_PORT), ("127.0.0.1", port), ("localhost", port))
+    return not all(any(allows(s, *page) for s in rule) for rule in rules for page in pages)
+
+
+def preview_problem(row, row_messages, text, port):
     """(card 715) None, or why a question cannot be asked: "no_preview_line" (the Designer's question mentions a preview, its chat
     holds one, and the last line names none; shortcut: one that never says "preview" passes), "no_preview" (the named one is not published in that chat) or
-    "preview_down" (its address does not answer 2xx or 3xx; no redirect is followed and no proxy used, so nothing leaves this computer).
+    "preview_down" (its address does not answer 2xx or 3xx; no redirect is followed and no proxy used, so nothing leaves this computer)
+    or "preview_blocked" (its page does not let the hub page at `port` frame it).
     The line is read as the page's previewName reads it."""
     named = re.fullmatch(r"[ \t]*Preview:[ \t]*(\S.*?)[ \t]*", re.split(r"\r?\n", (text or "").rstrip())[-1], re.I)
     if not named:
@@ -7712,7 +7734,10 @@ def preview_problem(row, row_messages, text):
     c = http.client.HTTPConnection(p.hostname, p.port, timeout=2)
     try:
         c.request("GET", p.path + ("?" + p.query if p.query else ""))
-        return None if c.getresponse().status < 400 else "preview_down"
+        r = c.getresponse()
+        if r.status >= 400:
+            return "preview_down"
+        return "preview_blocked" if frame_blocked(r.headers, port) else None
     except (OSError, http.client.HTTPException):
         return "preview_down"
     finally:
@@ -8147,6 +8172,9 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
             return 5, "NOT queued: name an open card with --card, or make the card first"
         if d.get("error") == "no_preview_line":
             return 6, "NOT queued: the question mentions a preview but its last line does not name one. End it with Preview: <name>, then ask again"
+        if d.get("error") == "preview_blocked":
+            return 6, ("NOT queued: that preview's page does not let Team Hub frame it (CSP frame-ancestors or X-Frame-Options). "
+                       "Serve it without that, then ask again")
         if d.get("error") in ("no_preview", "preview_down"):  # (card 715) exit 6, never 1: it is not a reason to ask elsewhere
             return 6, "NOT queued: %s. %s, then ask again" % (
                 ("no preview of that name is published in your chat", "Publish it with hub.py preview --name <name> <url>, or name one that is")
@@ -9836,7 +9864,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 no_card = board and not any(n and r["n"] == n and r["col"] != "done" for r in doc["rows"])  # (PS59)
                 with hub.chat.lock:  # copied: the address is tried with no lock held (card 715)
                     said = list(hub.chat.convs.get(found[0], []))
-                no_show = preview_problem(found[0], said, clean_text(op["text"], CHAT_MAXT))
+                no_show = preview_problem(found[0], said, clean_text(op["text"], CHAT_MAXT), port)
                 code, body = hub.chat.ask(found[0], op["text"], n, op["sid"], no_card, no_show)
                 if code == 200 and n:
                     card_copy(hub.project, "=", found[0], n, clean_text(op["text"], CHAT_MAXT))
@@ -21617,7 +21645,9 @@ def preview_line_selftest():
     and its address answers; the Designer's question that mentions a preview must carry that line. Its own hub and pages, on this computer only."""
     class Page(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            self.send_response(200 if self.path == "/" else 404)
+            self.send_response(404 if self.path == "/missing" else 200)
+            if self.path == "/framed":
+                self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
 
         def log_message(self, *a):
@@ -21645,9 +21675,9 @@ def preview_line_selftest():
             write_state(state_file(sd, proj), {"project": canon(proj), "port": srv.server_address[1], "key": hub.key})
             ask = lambda name: ask_hub("Which look?\n1 = this one\nPreview: %s" % name, "s-lead", host, proj, sd)
             good = "http://127.0.0.1:%d/" % page.server_address[1]
-            for name, url in (("Good", good), ("Dead", "http://127.0.0.1:%d/" % closed), ("Gone", good + "missing")):
+            for name, url in (("Good", good), ("Dead", "http://127.0.0.1:%d/" % closed), ("Gone", good + "missing"), ("Framed", good + "framed")):
                 assert hub.chat.preview("tech-lead", name, url)[0] == 200
-            for name, why in (("Never", "no preview of that name"), ("Dead", "does not answer"), ("Gone", "does not answer")):
+            for name, why in (("Never", "no preview of that name"), ("Dead", "does not answer"), ("Gone", "does not answer"), ("Framed", "does not let")):
                 code, said = ask(name)
                 assert code == 6 and said.startswith("NOT queued: ") and why in said, (name, code, said)
                 assert not hub.chat.questions, (name, "a refused question was queued")

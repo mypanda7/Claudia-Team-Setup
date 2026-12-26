@@ -27,7 +27,7 @@ These apply once Team Hub's session hooks are installed (P205).
   start sessions, when the owner asked in his own words for it to be asked in the session (PS12), or when `hub.py ask` is refused, cannot be run or exits 1 for a reason other than "too many
   questions" (P274). Exit 5 (no open card, on a project with a board: `--card` is left out, unknown or in Live / Done) is
   not such a reason: name the open card with `--card`, or make the card first, and ask again (PS59). Exit 6 (the `Preview: <name>` line names no preview published in your chat, or one
-  whose address does not answer, or the Designer's question mentions a preview and has no such line) is not such a reason either: publish it or start its server, and ask again (card 715). Each session still asks only its own questions and
+  whose address does not answer or whose page does not let the hub frame it, or the Designer's question mentions a preview and has no such line) is not such a reason either: publish it or start its server, and ask again (card 715). Each session still asks only its own questions and
   never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
   first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
   A question whose answer would count for permission mode, settings, CLAUDE.md, installing or updating a plugin, hook or

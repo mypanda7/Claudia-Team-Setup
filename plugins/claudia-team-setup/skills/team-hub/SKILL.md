@@ -64,7 +64,7 @@ without that note says so to the owner and changes nothing (P240). `ask` queues 
 per session: with one open, the next is refused and nothing is kept: hold it in your checkpoint or record and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27); `withdraw --id <question id>` takes one back, open or one an older hub kept waiting (card 772) (exit 0 queued, 1 not queued, 3 another of yours is open, 4 the text holds an email address or one
 of the secret shapes the check knows, 5 on a project with a board when the question has no open card (PS59): none named,
 one the board does not have or one in Live / Done, 6 the last line is `Preview: <name>` and no preview of that name is published
-in the session's chat or its address does not answer, or the Designer's question mentions a preview without that line while its
+in the session's chat, its address does not answer or its page does not let the hub frame it, or the Designer's question mentions a preview without that line while its
 chat holds one: fix that and ask again, never a reason to ask in your own session, card 715) (P202). Those known shapes include an email address, a sign-in link or hub link
 carrying a key, a value given to a name that holds secret, password, token or key, a long random key (24 characters or
 more; all hex only when longer than 40), and any run of 24 or more letters, digits, + / _ or - written straight after

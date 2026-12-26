@@ -29,7 +29,7 @@ Split first (PS74): independent pieces go to one helper each, all at the same ti
   Team Hub is "Show me here" under the question (PS40).
 - The last line of every question for the owner's feedback on a design is `Preview: <name>`, the name it was published
   under, so the button opens that design and no other (card 715). `hub.py ask` refuses it (exit 6, nothing queued) when
-  no preview of that name is published in your chat or its address does not answer, or when it mentions a preview, your
+  no preview of that name is published in your chat, its address does not answer or its page does not let the hub frame it, or when it mentions a preview, your
   chat holds one and the line is missing: fix that and ask again.
 
 ## Follow up on open designs
