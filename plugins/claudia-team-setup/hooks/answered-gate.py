@@ -33,7 +33,8 @@ While Claudia is up (a proven hub with a chat page) a team session's question di
 it goes through `hub.py ask` (P274). Still in the session: a question starting `Claudia cannot:`, for one a Claudia
 answer would not count for (P205), a button click that lets the session start sessions, a question the owner asked in his own words to be asked in the
 session (PS12), or an ask that is refused, cannot be run or exits 1 for a reason other than "too many questions" (P274).
-Exit 5 (no open card) is no such reason: name or make the card with --card and ask again (PS59).
+Exit 5 (no open card) and exit 7 (a waiting dry run no Ready to push card carries) are no such reason: name or make the card
+with --card (PS59), or put the card in Ready to push or add a `No ready card: <reason>` line (card 887), and ask again.
 PreToolUse on AskUserQuestion, the app's wrap_up question, the session messaging tools and the shell tools (P202).
 CLAUDIA_TEAM_SETUP_ANSWERED_GATE_OFF=1 turns it off. Any error lets the call through.
 Python 3.9+, standard library only.
@@ -117,7 +118,9 @@ BOX_DENY = ("Answered gate (P274): Claudia is up, so this question goes there, n
             "permission, settings, CLAUDE.md, trust, install, plugin, hook or protection question, P205), a click on a box "
             "button is what lets the session start sessions, the owner asked in his own words for it to be asked in the "
             "session (PS12), or hub.py ask is refused, cannot be run or exits 1 for another reason (P274). Exit 5 (no "
-            "open card) is no such reason: name or make the card with --card and ask again (PS59).")
+            "open card) and exit 7 (a waiting dry run no Ready to push card carries) are no such reason: name or make the card "
+            "with --card (PS59), or put the card in Ready to push or add a line `No ready card: <reason>` to the question "
+            "(card 887), and ask again.")
 
 
 def claudia_up(payload: dict, env=None) -> bool:
@@ -430,6 +433,7 @@ def selftest() -> None:
     assert sh(q, agent_id="a1", agent_type="executor") == HUB_AGENT_DENY, "sub-agent ask denied"
     assert sh(hub + "note 3 <<'EOF'\nmoved\nEOF", agent_id="a1") == HUB_AGENT_DENY, "sub-agent note denied"
     assert sh(hub + "note 3 <<'EOF'\nmoved\nEOF") is None, "session note passes"
+    assert "Exit 5 (no open card) and exit 7 " in BOX_DENY and " are no such reason" in BOX_DENY, "card 887: exit 7 is no reason to ask here"
     cq = hub + "ask --card 3 --project X <<'EOF'\nWhich?\nEOF"
     assert sh(cq) is None and sh(hub + "ask --project X --card 3 <<'EOF'\nWhich?\nEOF") is None, "ask --card <n> passes for the session"
     assert sh(cq, agent_id="a1") == HUB_AGENT_DENY, "sub-agent ask --card denied"
