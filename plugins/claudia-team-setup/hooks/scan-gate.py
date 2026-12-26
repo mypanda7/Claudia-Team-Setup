@@ -306,7 +306,7 @@ def git_reads(args: list) -> bool:
         name = a.split("=", 1)[0]
         if len(name) > 2 and name not in ("--text", "--filter") and any(bad.startswith(name) for bad in GIT_BAD):
             return False
-        if sub == "grep" and re.match(r"-[A-Za-z0-9]*O", a):  # git takes digits before the O
+        if sub == "grep" and a.startswith("-") and not a.startswith("--") and "O" in a:  # git takes digits and ( ) before the O
             return False
     return True
 
@@ -411,7 +411,7 @@ def marshall_selftest(hook) -> None:
         "git ls-files .handoff 2>/dev/null | wc -l", "git log --text --filter=blob:none 2>&1", "cat a.md\ntail -30 b.md\n",
         "ls -lt --time-style=+%d-%H:%M /c/x/*.jsonl | head -16", "grep -nE \"a|b\" x", "grep -c 'x$' council/*.md",
         "sed -n '1,40p;60p' x.md", "sed -n '/^## Result/,/^## QA/p' x.md", "find /d/Work -maxdepth 1 -type d -mmin -60",
-        "du -sh /d/Work/copies", "grep -rn x . --include=*.md --include=*.json*", "df -h /d/", "date '+%F %T'", "date -r x +%H:%M", "sort -t'|' -k2 -rn x | uniq -c",
+        "du -sh /d/Work/copies", "git grep -e TODO x", "grep -rn x . --include=*.md --include=*.json*", "df -h /d/", "date '+%F %T'", "date -r x +%H:%M", "sort -t'|' -k2 -rn x | uniq -c",
         "echo ----; stat -c %y x",
         "python -I " + team + 'team.py" memory query marshall', "python " + team + 'team.py" records handoff .handoff/t/record-1.md',
         "python " + team + 'team.py" git status --repo /d/x --no-fetch', "python " + team + 'heavy.py" run du -sh /d/Work',
@@ -436,6 +436,7 @@ def marshall_selftest(hook) -> None:
         "python " + team + '../scripts/team.py" memory query x', "python scripts/team.py memory query x",
         "python /x/claudia-team-setup/other/skills/team-workflow/scripts/team.py memory query x",
         "git grep -1O'vim' needle", "git grep -3nOvim needle", "git log --help", "git grep --hel x",  # audit T1
+        "git grep '-(Ovim' -e x ')'", "git grep '-)Ovim' x", "git grep '-(1Ovim' x",  # audit T1: brackets in a dash group
         "python " + team + 'heavy.py" run find /d/x -name y "\'-delete\'"',  # audit T2
         "python " + team + 'heavy.py" run find /d/x -name y \'"-delete"\'', "python " + team + 'heavy.py" run find /d/x "\'-exec\'"',
     ]
