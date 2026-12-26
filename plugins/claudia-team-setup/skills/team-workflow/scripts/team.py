@@ -1381,10 +1381,20 @@ def board_plan(hub, raw: bytes, old: bytes) -> tuple:
     counts = collections.Counter(r["n"] for r in rows)
     subs = [(i, m) for i, m in enumerate(map(hub.SUB_RE.fullmatch, text.split("\n"))) if m]
     open_subs = {m[2] for _, m in subs if m[1] == " "}
+    cells = lambda i: [c.casefold() for c in hub._cells(lines[i].decode("utf-8"))]
+
+    def header(i: int) -> int:
+        while not {"piece", "stage"} <= set(cells(i)):
+            i -= 1
+        return i
+
     move, kept = [], []
     for r in rows:
         if r["col"] == "done" and r["n"]:
             why = board_done_keep(hub, r, open_subs, counts)
+            head = cells(header(r["line"]))
+            if not why and (len(cells(r["line"])) != len(head) or "next" not in head):  # else Next can read as empty
+                why = "its cells do not match its table's header"
             if why:
                 kept.append((r["n"], why))
             else:
@@ -1399,11 +1409,6 @@ def board_plan(hub, raw: bytes, old: bytes) -> tuple:
             have[lines[i]] -= 1
             return False
         return True
-
-    def header(i: int) -> int:
-        while not {"piece", "stage"} <= {c.casefold() for c in hub._cells(lines[i].decode("utf-8"))}:
-            i -= 1
-        return i
 
     add, tables = [], {}
     for r in move:
@@ -1488,7 +1493,8 @@ def board_archive_selftest() -> None:
             row(10, "P1 to P3 and P5 are live"), row(11, "queued again by your \"make it live\""),
             row(12, "in the next release, to check once it is pushed"), row(13, "live", "build P5. Assigned: Builder"),
             row(14, "pushed, blocked on the store"), row(15, "live", "still to do: the Android build. Assigned: Builder"),
-            row(16, "live", "DevOps: checks it on the site. Assigned: Builder")]
+            row(16, "live", "DevOps: checks it on the site. Assigned: Builder"),
+            "| 17 | piece 17 | live |\r\n"]  # a short row: its Next would read as empty
     text = ("# BOARD\r\n\r\n" + head + row(1, "live") + "".join(keep) + "\r\n## Second\r\n\r\n" + head
             + row(9, "in review; card moved to Live / Done in Claudia 2030-01-01", "Nothing left. Assigned: Builder") + "\r\n## Subtasks\r\n"
             + "- [x] #1 ticked (was #40)\r\n- [ ] #6 open\r\n").encode("utf-8")
