@@ -223,7 +223,8 @@ MARSHAL_SAY = ("Marshal's shell is for reading only, and this command is not on 
                 "records handoff | git status --no-fetch, side_by_side.py, hub.py open-questions | ready-check [--project <path>], <project>/.handoff/board-check.py <hub.py> [board], heavy.py run "
                 "du|ls|wc|grep. Join them with ; && || | or new lines; 2>/dev/null is fine. Instead of a variable or "
                 "$(...), write the value or full path out; instead of a loop, one command per item; instead of if, && or "
-                "||; instead of inline Python, awk or graphify, use Grep, Read, Glob, grep -o or side_by_side.py.")
+                "||; instead of inline Python, awk or graphify, use Grep, Read, Glob, grep -o or side_by_side.py. For sort and git "
+                "grep, quote a leading glob or write ./*.")
 WORD = re.compile(r"""
     (?P<space>[ \t]+)
   | (?P<end>&&|\|\||[;|\n])
@@ -249,6 +250,7 @@ SED = re.compile(PRINT + r"(?:;\s*" + PRINT + r")*")
 def commands(text: str):
     """The simple commands as word lists, or None for anything that is not plain words and joins."""
     found, words, word, at = [], [], None, 0
+    led = []  # the commands holding a word that starts with an unquoted glob (card 864)
     while at < len(text):
         match = WORD.match(text, at)
         if not match:
@@ -263,6 +265,8 @@ def commands(text: str):
                 whole = (word or "") + part
                 if glob and whole.startswith("-") and "=" not in whole[:len(word or "") + glob.start()]:
                     return None
+                if glob and glob.start() == 0 and not word:
+                    led.append(len(found))
             elif kind == "single":
                 part = part[1:-1]
             elif kind == "double":
@@ -279,7 +283,11 @@ def commands(text: str):
             words = []
     if word is not None:
         words.append(word)
-    return found + ([words] if words else [])
+    found += [words] if words else []
+    # a file named like an option (-oOUT) would become that option for these two
+    if any(found[i][0] == "sort" or (found[i][0] == "git" and "grep" in found[i]) for i in led):
+        return None
+    return found
 
 
 def git_reads(args: list) -> bool:
@@ -414,7 +422,8 @@ def marshal_selftest(hook) -> None:
         "git ls-files .handoff 2>/dev/null | wc -l", "git log --text --filter=blob:none 2>&1", "cat a.md\ntail -30 b.md\n",
         "ls -lt --time-style=+%d-%H:%M /c/x/*.jsonl | head -16", "grep -nE \"a|b\" x", "grep -c 'x$' council/*.md",
         "sed -n '1,40p;60p' x.md", "sed -n '/^## Result/,/^## QA/p' x.md", "find /d/Work -maxdepth 1 -type d -mmin -60",
-        "du -sh /d/Work/copies", "git grep -e TODO x", "grep -rn x . --include=*.md --include=*.json*", "df -h /d/", "date '+%F %T'", "date -r x +%H:%M", "sort -t'|' -k2 -rn x | uniq -c",
+        "du -sh /d/Work/copies", "git grep -e TODO x", "git grep 'a*b'", "git grep x -- '*.md' src/*.md", "sort file.txt",
+        "sort ./* x*.txt '*' \\*", "sort '*'x*", "ls *.md", "grep x *", "git log -- *.md", "grep -rn x . --include=*.md --include=*.json*", "df -h /d/", "date '+%F %T'", "date -r x +%H:%M", "sort -t'|' -k2 -rn x | uniq -c",
         "echo ----; stat -c %y x",
         "python -I " + team + 'team.py" memory query marshal', "python " + team + 'team.py" records handoff .handoff/t/record-1.md',
         "python " + team + 'team.py" git status --repo /d/x --no-fetch', "python " + team + 'heavy.py" run du -sh /d/Work',
@@ -439,6 +448,8 @@ def marshal_selftest(hook) -> None:
         "python " + team + '../scripts/team.py" memory query x', "python scripts/team.py memory query x",
         "python /x/claudia-team-setup/other/skills/team-workflow/scripts/team.py memory query x",
         "git grep -1O'vim' needle", "git grep -3nOvim needle", "git log --help", "git grep --hel x",  # audit T1
+        "sort *", "sort *.txt", "sort ?x", "sort [-]x", "sort \"\"*", "sort -k2 *", "cat a | sort *", "git grep x *",  # card 864
+        "git grep -e x -- *.md", "git -C /d/x --no-pager grep x *", "git grep x ?.md", "git grep [x] a",
         "git grep '-(Ovim' -e x ')'", "git grep '-)Ovim' x", "git grep '-(1Ovim' x",  # audit T1: brackets in a dash group
         "python " + team + 'heavy.py" run find /d/x -name y "\'-delete\'"',  # audit T2
         "python " + team + 'heavy.py" run find /d/x -name y \'"-delete"\'', "python " + team + 'heavy.py" run find /d/x "\'-exec\'"',
@@ -460,7 +471,7 @@ def marshal_selftest(hook) -> None:
         assert decide({"tool_name": "Bash", "tool_input": "x", **who}), "unreadable input is refused for marshal"
     for who in ({}, {"agent_type": "claudia-team-setup:marshal"}, {"agent_id": "a1"}, {"agent_id": "a1", "agent_type": "qa"},
                 {"agent_id": "a1", "agent_type": "other:marshal"}):
-        for command in ("rm x", "git commit -m x", "python -c 'print(1)' > f"):
+        for command in ("rm x", "sort *", "git grep x *", "git commit -m x", "python -c 'print(1)' > f"):
             assert call(command, **who) is None, ("others are untouched", who, command)
     # a renamed agent must not silently lose its limit: each name matched is still an agent of this plugin
     agents = Path(__file__).resolve().parent.parent / "agents"
