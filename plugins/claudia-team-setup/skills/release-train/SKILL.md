@@ -33,7 +33,8 @@ explicitly; otherwise the urgent path is `hotfix`.
   sync it back first (a pull request from a named branch, conflicts resolved there), then re-check.
 - **Suite on the candidate's tip.** A red is triaged before it is believed: known flakes,
   environment limits and refused runs are not red code, and a refused or deferred run graded
-  nothing. A real failure is fixed on a branch into the integration branch and the check re-run.
+  nothing. A real failure is handled as
+  `team-workflow` skill, "Check, QA, audit", item 22 says (card 880), and the check re-run.
   Never wave a real red through. A push needs zero failures: a
   known failing test is fixed first (`team-workflow` skill, "Check, QA, audit", item 2, PS54).
 - **Reconcile each real failure against the notes.** Decide which side is wrong: the code drifted
@@ -53,8 +54,8 @@ explicitly; otherwise the urgent path is `hotfix`.
 Present one compact summary: commit count, notable changes, the phase 1 flags, suite and
 end-to-end verdicts, open risks. Then ask for an explicit GO. Before the merge, remind the owner
 of the manual steps: a backup now (mandatory when a migration changes data) and the deploy window.
-A real red gate is a NO-GO: fix it, or drop that change from the train (revert it on the
-integration branch). Never "ship anyway, it is probably fine".
+A real red gate is a NO-GO: handle it as `team-workflow` skill, "Check, QA, audit", item 22
+says (card 880). Never "ship anyway, it is probably fine".
 
 ## Phase 4. Ship (`devops` PROPOSE, the owner's 1)
 - Open the release pull request from the integration branch to the live branch, the body listing

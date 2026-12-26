@@ -102,7 +102,7 @@ disagrees with this list, the list wins (PS54).
 21. A one-page tester sheet: `python -B qa_sheet.py <record.md>`, in `skills/team-workflow/scripts`, makes it from the
     record. It links the full rules and never replaces them. It is tried on five low-risk cards before it becomes the
     normal brief (card 842).
-22. Release boarding (card 880), for a release that carries several cards:
+22. Release boarding (card 880):
     - A card joins a release only after its own QA and audit pass (owner, 2026-12-26).
     - Cards changing the same function travel as one (owner, 2026-12-26).
     - The list closes at 6 cards or 3 hours; then nothing joins (owner, 2026-12-26).
@@ -110,7 +110,7 @@ disagrees with this list, the list wins (PS54).
       then tested again (owner, 2026-12-26). Taking it out means rebuilding the release branch without it, not a revert
       (card 880).
     - While the final test runs, no new heavy job starts, app builds included (owner, 2026-12-26).
-    - Every check stays (owner, 2026-12-26): the final version still gets its full run, QA and audit.
+    - Every check stays (owner, 2026-12-26): the final version still gets its full run, QA and audit (card 880).
 
 ## Lean until live
 The owner said (typed in AI Team Optimization, 2026-12-22): "There's a lot of overkill security measures for the build, consult fable, let's just implement what is really necessary." Then: "Unecessary security check is costing time and token, we'll have a review of the app security before we launch." Then: "We are running lean and we should operate lean, we can have all the security measure once we are live." (owner, 2026-12-22, PS21)

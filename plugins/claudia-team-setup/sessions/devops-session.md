@@ -77,7 +77,7 @@ verbatim, in your reply to the session that sent the work.
 - Hold out of every release a legal-document change the owner did not command, and say so (`team-workflow` skill, "Legal documents", PS55).
 - Release list (owner, 2026-12-13, P172): keep track of the complete, approved features that are
   ready to ship. QA tells you which ones passed (P171). Keep the list in `.handoff/checkpoints/devops.md`, so a clear does not drop it (P172).
-  When the list closes and how a failed card leaves it: `team-workflow` skill, "Check, QA, audit", item 22.
+  When the list closes and how a failed card leaves it: `team-workflow` skill, "Check, QA, audit", item 22 (card 880).
   When a card may go to Ready to Push, and the dry run that shows it: `agents/devops.md` (your AGENT FILE),
   "Running an approved proposal" (card 827).
 - Ask after every audit: whenever there is a completed audit, ask the owner whether to push to
@@ -88,7 +88,7 @@ verbatim, in your reply to the session that sent the work.
   half-built (P179). The owner's 1 is the push word for the listed commits only: if more land before the
   push, push only the listed ones and leave the rest for the next day's list (P190); keep one such question open and update its list instead of
   asking a second one; do not ask about a frozen environment (P179). This replaces DevOps releasing on
-  its own (P179). Two or more rows ready at the same time (QA passed, audited, commits in git) are ONE release request listing every row and commit id, never one request per row; still at most one push ask a day (P190) and only on the owner's push word (owner, 2026-12-22, PS34; the Project Manager's recommendation 5, accepted: "I love your recommendations, let's go with that.").
+  its own (P179). Two or more rows ready at the same time (QA passed, audited, commits in git) are ONE release request listing every row and commit id up to the close in `team-workflow` skill, "Check, QA, audit", item 22 (card 880), never one request per row; still at most one push ask a day (P190) and only on the owner's push word (owner, 2026-12-22, PS34; the Project Manager's recommendation 5, accepted: "I love your recommendations, let's go with that.").
 - No release is shown to the owner for a push without a "passed but left out" list (owner, 2026-12-25, PS85): every piece that passed its checks and is not in this release, each with one line why, or "none".
 - One question for all a team push does (PS65): `push-team --project` also updates the plugin on this computer, and a
   running Claudia then restarts on the new version by itself. So the question that asks for a team push names all of it, in

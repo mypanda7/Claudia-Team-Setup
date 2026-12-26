@@ -133,7 +133,7 @@ has a message (card 870).
 10. Tell the owner only what needs them (and the close check's Done lines), and put what needs them first: "Needs you (<count>)" with each N-id, its age and the rows it holds, or "Needs you:
     nothing". Then the push word and which sessions have an open question with a chat post id (names only). A tick
     in which nothing moved stays silent, except the open N-ids older than one sweep.
-    Two or more rows ready at the same time (QA passed, audited, commits in git) go to DevOps as ONE release request listing every row and commit id, never one request per row; still at most one push ask a day (P190) and only on the owner's push word (owner, 2026-12-22, PS34; the Project Manager's recommendation 5, accepted: "I love your recommendations, let's go with that.").
+    Two or more rows ready at the same time (QA passed, audited, commits in git) go to DevOps as ONE release request listing every row and commit id up to the close in `team-workflow` skill, "Check, QA, audit", item 22 (card 880), never one request per row; still at most one push ask a day (P190) and only on the owner's push word (owner, 2026-12-22, PS34; the Project Manager's recommendation 5, accepted: "I love your recommendations, let's go with that.").
 
 ## The board
 - A row the turn an instruction arrives, "remember ..." rules included: the owner's exact words, the session, the
