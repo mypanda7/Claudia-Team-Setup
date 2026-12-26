@@ -10831,7 +10831,7 @@ def push_press(hub, op, me, now=None):
     The order of plan 3 with Security's U1 to U4, M1b, M4, M5, A1: the first refusal answers, nothing has run, and every press leaves one line
     in the attempt log. A window with a valid unlock (its PIN typed there in the last day) is not asked for the PIN
     again; any other proven browser window types it here. A window opened by a link has no device key: it is never unlocked and never gets as far as the PIN."""
-    now = time.time() if now is None else now
+    now, asked = time.time() if now is None else now, time.monotonic()
     cs, project = hub.chat, hub.project
     ok, key, wid = cs.push_who(me)
 
@@ -10901,6 +10901,7 @@ def push_press(hub, op, me, now=None):
         if any(not seen[r["name"]]["now"] or seen[r["name"]]["now"] != seen[r["name"]]["was"] for r in rel["repos"]):
             return end(409, push_address_answer("remote", seen, key, now), "remote")
         with cs.push_lock:
+            now += time.monotonic() - asked  # (card 856) every check below uses the time after the wait for a turn
             late = push_late(hub, rel, rows, rev, now)  # (plan step 6) the cheap checks again, now that nothing else can start a push
             if late:
                 return end(*late)
@@ -11816,9 +11817,11 @@ def push_address_selftest():
             globals().update(PUSH_RUNNER=reads_only, release_load=lambda p, at=None: dict(state["rel"]), release_check=lambda p, r: (True, "ok"),
                              public_repo_check=lambda p, d, c: (True, "ok"), release_view=lambda p, r: {}, push_release=fake_push, board_doc=lambda p: board)
 
-            def press():
+            def press(typed_at=None):
                 unlock_set("d:" + dev, now[0])
                 view = push_view(hub, "pd", {"on": True}, now[0])["release"]["view"]
+                if typed_at is not None:  # the page was read earlier; the window is near its end at the press
+                    unlock_set("d:" + dev, typed_at)
                 got = push_press(hub, {"rows": ["668"], "rev": "r1", "release": {"digest": state["rel"]["_digest"], "view": view}, "pin": ""}, "pd", now[0])
                 w, PUSH_WORKER[0] = PUSH_WORKER[0], None
                 if w:
@@ -11888,6 +11891,11 @@ def push_address_selftest():
             assert confirm(tok) == (200, {}) and stored() == {"project": at("one"), "team": at("two")} and not runs
             assert said() == ["Push address confirmed for project.", "Push address confirmed for team."], said()
             assert unlock_valid("d:" + dev, now[0]) and confirm(tok)[1]["error"] == "changed", "the token worked twice"
+            # (card 856) the window ends while the press waits its turn: nothing starts, nothing is spent
+            cs.push_lock = Late()
+            got = press(now[0] - UNLOCK_SECONDS + 0.2)
+            cs.push_lock = turn
+            assert got == (403, {"error": "pin"}) and not runs and not push_digest_used(db, state["rel"]["_digest"]), "pushed on a window that ended while it waited: %s" % (got,)
             # 5 the same release now pushes
             assert press() == (200, {"state": "pushing"}) and runs == [stored()], runs
             # 6 the address changes later: the press stops again and shows old and new; only the changed one is told again
