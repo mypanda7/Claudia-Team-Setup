@@ -140,7 +140,7 @@ dismissed state, so the step waits for the click (or a typed reply).
    - context `fresh`, `use_worktree: false`, never a worktree, whatever else I said
    - the model from the table, unless the project's CLAUDE.md names another
    - prompt: the line `[claudia-team-setup:<name>]` so the team gate stays quiet, then the full text of
-     the brief, then, when the table names an agent file, a last line
+     the brief, then the line `PLUGIN FOLDER: <absolute path of this plugin's folder>`, then, when the table names an agent file, a last line
      `AGENT FILE: <absolute path of that file>`
    - background: at least 80 characters saying which project folder it serves and which role it
      holds in the team

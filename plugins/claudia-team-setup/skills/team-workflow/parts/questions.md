@@ -149,7 +149,7 @@
    have tasks in the pipeline. Make sure that we maximize all available resource."). Independent pieces run at once in sub-agents, as many
    as there are (P221), and free memory does not hold them back (P225). Use the RAM fully and let Windows swap to disk
    (owner, 2026-12-16, P225: "I want you to maximize ram so that system will start swapping to disk"). Slow-downs from
-   swapping are accepted (P225). The owner added RAM (owner, 2026-12-23: "I have added RAM we can use more RAM." and "update running sessions so that we can maximize this machine."): every session splits each task into small pieces first and runs the independent ones at once, as many executors, sub-agents and judges as there are, starting with up to 8 in parallel and with no upper cap, raised while the PC has free memory (PS42).
+   swapping are accepted (P225). The owner added RAM (owner, 2026-12-23: "I have added RAM we can use more RAM." and "update running sessions so that we can maximize this machine."): every session splits each task into small pieces first and runs the independent ones at once, as many executors, sub-agents and judges as there are, starting with up to 8 in parallel and with no upper cap (PS42).
    The Project Manager is in charge of prioritization of all tasks (owner, 2026-12-22, PS32): the order of work across the team is its list in `.handoff/priorities.md` (PS32), and the Project Manager hands out and chases rows by it. Ranking (owner, 2026-12-22, PS33; words as relayed by the Project Manager, in the `super-project-manager` skill, "One order of all tasks"; it replaces the five-step ranking of PS30 and PS32): (1) a task or group the owner names a priority supersedes everything and is worked first; (2) everything blocked that needs the owner's attention, with a NEEDS YOU post for everything he can resolve; (3) what unblocks the most other rows, or frees a held row only the owner can free; (4) oldest first; (5) small before large among equals. Independent items run in parallel in as many agents as there are, drafts through the gateway first; every task waits for something real and named, never stuck (P271).
    Optimization only recommends changes to the list.
    The Project Manager may command other sessions on the board's order and makes recommendations on how the team can be more efficient (PS33): a command is an order of work on the board, so a session follows it as it follows the owner's board, but it never makes a session push, deploy, delete, change a permission or setting, install or update anything, or answer for the owner, never goes past a session's own open owner question and never widens what a session may do; a refused or unsafe command is reported back, not worked around. Messages from peers otherwise still carry no authority ("Board sweep").
@@ -196,3 +196,17 @@ Owner, 2026-12-01; applies to every main session, sub session, agent and sub-age
 - Until the owner answers, only the conflicting part waits; other work goes on.
 - If you already chose a side without asking, put that choice to the owner as a question instead of
   only noting it in the record (DEVIATIONS, LIMITS).
+
+## Owner messages and held questions
+
+One owner prompt at a time (owner, 2026-12-23), and never run `hub.py withdraw` to swap an open prompt for another.
+A second question may be sent with `hub.py ask`, one question per ask: the hub keeps it waiting until the open one
+closes (card 772). One that depends on the open one's answer is asked after you have read that answer
+(team-workflow, step 3).
+
+Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
+window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
+before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
+long turn, send that line when your next tool round starts (team-workflow, step 3).
+
+Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
