@@ -123,7 +123,7 @@ brief names.
    copy has no `node_modules` or ignored files such as `.env`, and a project with its own clean check keeps using it), through the
    project's test queue where it has one (PS54; `heavy.py check`, so a pass is saved and reused, card 845). It is one check command (typecheck, server tests, app checks, build)
    (owner, 2026-12-24, PS54); with none named in the project's CLAUDE.md, run compile and the full suite, or the
-   selftests of a rule-text repo (PS54; a heavy one only where the script it tests changed, PS83). Save its output for QA, the audit and DevOps (PS54). A red there is not handed
+   selftests of a rule-text repo (PS54; a heavy one only where a file it loads or reads changed, and every one on the release commit before a push, PS83, card 850). Save its output for QA, the audit and DevOps (PS54). A red there is not handed
    to QA: return BLOCKED or FAILED with the output (PS53). Nor is an acceptance point or fix with neither a test nor a
    reason on the `VERIFY:` line (step 7, PS69).
 7. Write the `## Result` section of `<turn folder>/record-<piece>.md` (P197; replaces `result-<piece>.md`; keep the other

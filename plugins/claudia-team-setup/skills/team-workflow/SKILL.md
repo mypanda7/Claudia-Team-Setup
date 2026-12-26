@@ -654,10 +654,11 @@ disagrees with this list, the list wins (PS54).
    `heavy.py check --commit <id> <command>` makes that copy, runs the check in it and removes it (PS53). The copy has no
    `node_modules` or ignored files such as `.env`; a project with its own clean check keeps using it (PS53).
    The project names it in its CLAUDE.md; with none, the builder runs compile and the full suite, and a rule-text
-   repo with no suite runs its selftests (PS54), a heavy one only where the script it tests changed ("Safe parallel work", PS83). The builder runs it and saves the output where QA, the audit and
+   repo with no suite runs its selftests (PS54), a heavy one only where a file it loads or reads changed ("Safe parallel work", PS83). The builder runs it and saves the output where QA, the audit and
    DevOps read it (PS54).
 2. The same full check before any push, zero failures; a known failing test is fixed (owner, 2026-12-24, PS54). The hotfix and
-   release skills are narrowed by this (PS54).
+   release skills are narrowed by this (PS54). In a rule-text repo it is every selftest, heavy ones included, on the release
+   commit (card 850).
 3. The push script stops unless QA and audit passed that exact commit, or the owner says ship anyway (owner, 2026-12-24, PS54). `team.py git push-team`
    and `push-project` check it, `--dry-run` included (PS57). They read `.handoff/*/record-*.md`, `qa-*.md` and `audit*.md` of the
    project: the pushed repo's folder, and for the team repo the `--project` or `--records` folder (PS57); only `--project` updates the plugin after the push (QA B1). Trailing commits that change only
@@ -1305,12 +1306,18 @@ Every split follows this section; the other files only point here (PS74).
   worktree and branch, as many worktrees as independent pieces.
 - **Who does what in git.** The session makes each worktree and branch before it starts the helper. The helper makes its one
   commit there. The session joins the finished branches locally, as each one is done, and gives out numbers that must not
-  clash, such as migrations and versions. Pushes and release merges stay with DevOps and the owner's 1.
+  clash, such as migrations and versions. Only one session joins into a branch, one join at a time, into a clean checkout
+  that nobody else is writing in (where the main checkout holds uncommitted records, a separate worktree). The joined
+  commit gets its own check, QA and audit ("Check, QA, audit", item 4) (card 850). Pushes and release merges stay with DevOps and the owner's 1.
 - **Worktrees.** Each has its own install; where packages are linked instead, remove the link itself before the clean-up. A
   worktree may not contain `.handoff/`, so the brief gives the turn folder's absolute path.
 - **One work folder per session.** A session reuses one work folder (owner, 2026-12-25, PS90), with its install, for piece
-  after piece: before the next one it checks that the folder is clean and the last commit is on a branch, then takes the new
-  branch there (PS90). Pieces that run side by side still get one worktree each (PS74), reused the same way (PS90). The full
+  after piece: before the next one it checks that no job of its own is queued or running there, that nothing is unsaved and
+  that the last commit is on a branch, then takes the new branch there (PS90). A `run` or `check` job reads the folder when
+  its turn comes, so never switch it while one waits or runs (`check --commit` takes its copy before it waits) (card 850).
+  "Nothing is unsaved" is read with `git status --ignored`: a plain `git status` misses ignored files such as `.env` and
+  `node_modules`. The install stays; any other ignored file is checked for whether the next piece may run beside it, and
+  unsaved work is never discarded: keep it and take another folder (card 850). Pieces that run side by side still get one worktree each (PS74), reused the same way (PS90). The full
   check before QA keeps its own fresh, clean copy, removed when it ends (PS90).
 - **Test databases and ports.** The session gives each helper its own, and the helper removes them when it is done. A
   dev-server port in a check is given for that run or picked from the free ports, never fixed; the check itself stays on.
@@ -1335,7 +1342,9 @@ Every split follows this section; the other files only point here (PS74).
   reported to AI Project Manager (PS90). Whoever stops it stops its whole process tree (on Windows `taskkill -PID <pid> -T
   -F`): stopping that one process alone leaves the job running beside the next one (PS90). None starts while the owner has paused the team: the session the owner tells runs
   `heavy.py pause`, and `heavy.py resume` only on the owner's word (PS90). Reading, building, reviewing and single test files
-  go on side by side. A heavy self-test runs once, on the tip, only where the script it tests changed, below normal priority
+  go on side by side. Before QA, a heavy self-test runs once, on the tip, only where a file it loads or reads changed: the
+  script it tests, or a script, skill, agent or session file that one takes in (card 850). Before a push every selftest
+  runs on the release commit ("Check, QA, audit", item 2) (card 850). A heavy one runs below normal priority
   (a new test's red run is separate). A test that times out is run again alone before it counts, and both results are
   reported (PS83). On Windows with `LOCALAPPDATA` set, `heavy.py` sets each job's TEMP and TMP itself: the machine's normal
   temp folder, or the folder on a second drive named on the one line of `~/.claude/claudia-team-setup/heavy-spill-dir`;
@@ -1560,6 +1569,9 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
     no question to the owner each time: temporary files, test databases and servers at the end of the piece, a work copy
     once its commits are live or the piece is dropped. The session that had a helper make it does it when the helper
     cannot. Every other deletion still waits for the owner where a rule says so.
+  - A server or a test database: note its process id, or its exact name, when you make it. Stop only that process id, with
+    its child processes, after checking it is still your server, never one found by name or port. Drop only that exact
+    database, on this computer, never by a pattern. With no note of it, keep it and list it (card 850).
   - The exception (PS90): a work folder a session reuses ("Safe parallel work", "One work folder per session") is not
     removed: it stays for the next piece.
   - First: what a check or audit still needs is in the record folder, and nobody else works there.
