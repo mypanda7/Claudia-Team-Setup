@@ -3652,6 +3652,38 @@ def unproven(r, now):
                 r[k] = PUSH_TAG.sub("", r[k]).strip()
 
 
+def ready_check(project):
+    """(exit code, lines), card 857. Read-only: a card outside Ready to push and Live / Done whose Stage (before " Was: ") names the commit a
+    passing dry run proved, so it waits for the owner's push word unseen. 0 none, 1 some, 2 it could not check; never a card's text."""
+    git, p = git_exe(project), board_path(project)
+    try:
+        with open(p or "", "rb") as f:
+            head, rows = parse_kanban(f.read(MAXFILE + 1).decode("utf-8"))
+    except (OSError, UnicodeDecodeError):
+        head = False
+    if not git or not head:
+        return 2, ["ready-check: not checked, %s" % ("no readable task board" if git else "git not found")]
+    waiting, unread = set(), []
+    for name, repo in (("project", project), ("team", team_repo(project))):
+        if not repo:
+            continue
+        code, tip = run_git(git, repo, ["rev-parse", "--verify", "-q", "refs/remotes/origin/main"], True)
+        if code != 0:
+            unread.append("ready-check: not checked, no origin/main in the %s repo" % name)
+            continue
+        tip = tip.strip().decode("ascii")
+        waiting.update(s for s in receipts(git, repo, tip) if s != tip)  # a receipt of origin/main has nothing to push
+    # read the ids first: a card drop_pushed moves out of Ready loses its push hold, and a commit named only there with it
+    named = [PUSHED_ID.findall(re.split(r" was: ", r["stage"], 1, re.I)[0]) for r in rows]
+    drop_pushed(project, rows)  # the columns as the page shows them
+    bad = ["NOT IN READY TO PUSH: card %s shows in %s though a dry run of %s is waiting for the push word"
+           % (r["n"] if r["n"] and NUM_RE.fullmatch(r["n"]) else "?", r["col"], sha[:7])
+           for sha in sorted(waiting) for r, ids in zip(rows, named)
+           if r["col"] not in ("ready", "done") and any(sha.startswith(i.lower()) for i in ids)]
+    said = "ready-check: %d dry run(s) waiting, %d card(s) wrongly placed" % (len(waiting), len(bad))
+    return 1 if bad else 2 if unread else 0, bad + unread + [said]
+
+
 def in_tip(git, repo, tip, sha):
     key = (repo, tip, sha)
     if key not in _pushed_cache:
@@ -14833,6 +14865,7 @@ def run_selftest():
         marks_audit2_selftest(tmp)
         marks_whotag_selftest()
         ready_proof_selftest(tmp)
+        ready_check_selftest(tmp)
         marks_backfill_limits_selftest(tmp)
         priority_selftest(tmp)
         ensure_selftest(tmp)
@@ -15718,6 +15751,44 @@ def ready_fixture(pj):
     sha = ready_git(pj, "rev-parse", "HEAD")
     ready_receipt(pj, sha, base)
     return sha
+
+
+def ready_check_selftest(tmp):
+    """(card 857) A waiting dry run's commit on a card outside Ready to push is named; the check writes nothing."""
+    pj = os.path.join(tmp, "ready-check")
+    folder = os.path.join(pj, ".handoff", "20260101-000000-tl")
+    os.makedirs(folder)
+    os.makedirs(os.path.join(pj, ".handoff", "checkpoints"))
+    assert ready_check(pj) == (2, ["ready-check: not checked, no readable task board"]), ready_check(pj)
+    with open(os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"), "w") as f:
+        f.write("Turn folder: .handoff/20260101-000000-tl/\n")
+    sha = ready_fixture(pj)
+    base = ready_git(pj, "rev-parse", "HEAD^")
+    ready_git(pj, "commit", "-q", "--allow-empty", "-m", "no dry run")
+    s, other = sha[:9], ready_git(pj, "rev-parse", "HEAD")[:9]
+    board = os.path.join(folder, "tasks.md")
+
+    def check(stage):
+        data = ("| # | Piece | Stage |\n|---|---|---|\n| 7 | p | %s |\n" % stage).encode("utf-8")
+        with open(board, "wb") as f:
+            f.write(data)
+        got = ready_check(pj)
+        with open(board, "rb") as f:
+            assert f.read() == data, "the board changed"
+        return got
+
+    hold = "Hold: owner (push word for %s; type it in DevOps)" % s
+    clean = (0, ["ready-check: 1 dry run(s) waiting, 0 card(s) wrongly placed"])
+    flagged = (1, ["NOT IN READY TO PUSH: card 7 shows in qa though a dry run of %s is waiting for the push word" % sha[:7],
+                   "ready-check: 1 dry run(s) waiting, 1 card(s) wrongly placed"])
+    got = check('audit PASS %s; Hold: owner (type "push %s" in DevOps)' % (s, s))
+    assert got[0] == 1 and "card 7 shows in" in got[1][0], got
+    assert check("audit PASS %s; %s" % (s, hold)) == clean, check("audit PASS %s; %s" % (s, hold))
+    got = check("audit PASS %s; %s" % (other, hold))  # leaving Ready strips the hold, and the only mention of the commit with it
+    assert got == flagged, got
+    assert check("built %s Was: dry run ready %s" % (other, s)) == clean, "history is not read"
+    ready_receipt(pj, sha, "0" * 40)
+    assert base != "0" * 40 and check("built " + s) == (0, ["ready-check: 0 dry run(s) waiting, 0 card(s) wrongly placed"]), check("built " + s)
 
 
 def ready_proof_selftest(tmp, only=None):
@@ -24615,6 +24686,8 @@ def main():
     p = sub.add_parser("open-questions")  # (row 677) read-only: which sessions have an open question, never its text
     p.add_argument("--project")
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
+    p = sub.add_parser("ready-check")  # (card 857) read-only: cards a waiting dry run names outside Ready to push
+    p.add_argument("--project")
     p = sub.add_parser("delivery-check")  # (row 724) read-only: held and taken owner messages, ids and row names, never text
     p.add_argument("--project")
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
@@ -24680,11 +24753,12 @@ def main():
         code, line = queue_ids(a.state_dir, project)
         print(line)
         sys.exit(code)
-    if a.cmd in ("open-questions", "delivery-check"):
+    if a.cmd in ("open-questions", "delivery-check", "ready-check"):
         project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
         while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
             project = os.path.dirname(project)
-        code, lines = (open_questions if a.cmd == "open-questions" else delivery_check)(a.state_dir, project)
+        code, lines = (ready_check(project) if a.cmd == "ready-check"
+                       else (open_questions if a.cmd == "open-questions" else delivery_check)(a.state_dir, project))
         if lines or a.cmd == "open-questions":
             print("\n".join(lines))
         sys.exit(code)
