@@ -239,6 +239,7 @@ once per sweep. `hub.py` is the team-hub skill's script (`skills/team-hub/script
 `stage_col`. Pass the idle-session and open-question counts from a fresh full session list. Keep the output file beside the checkpoint,
 `.handoff/checkpoints/pm-metrics.jsonl`; it gets one line per run.
 `python <skill folder>/scripts/pm_status.py <path to hub.py> <project dir> [--sessions <json from list_sessions>]` (PS52) runs rule 14(a)'s three reads and prints one timestamped verdict per session (IN CLAUDIA, IN OWN WINDOW, ANSWER HELD, "HELD, SESSION OFF", UNCONFIRMED, CLEAR; the optional `"hold": "<reason>"` field per entry in the `--sessions` JSON marks a session a standing hold covers), also written to `.handoff/checkpoints/pm-status.stamp`; quote its lines in a status answer, never older ones.
+`hooks/status-gate.py` holds back, once per turn, a status answer from a turn in which this session itself ran neither the three reads nor this script (card 875): look, then write the whole answer again. It knows a status answer by the "Next step is with:" line or a few phrases, so rule 14 still counts where it stays silent.
 - It reads the board's whole git history once and takes each row's column from the hub's own `stage_col`, never a
   second definition of "done". Two clocks, never one: (1) team clock, card made to Ready to push (build, QA, audit:
   what the team controls); (2) push wait, Ready to push to Live/Done (the owner's push word, not the team's speed).

@@ -4677,7 +4677,7 @@ def chain_setup_change(a) -> None:
     me = str(Path(__file__).resolve())
     tests = [[me, "records", "selftest"], [me, "git", "selftest"], [me, "loadout", "selftest"], [me, "conversations", "selftest"], [me, "board", "selftest"],
              [str(plug / "hooks" / "notes.py"), "selftest"], [str(plug / "hooks" / "clear-gate.py"), "selftest"], [str(plug / "hooks" / "scan-gate.py"), "selftest"], [str(plug / "hooks" / "version-sync.py"), "--selftest"], [str(plug / "hooks" / "answered-gate.py"), "selftest"],
-             [str(plug / "hooks" / "split-ask.py"), "selftest"],
+             [str(plug / "hooks" / "split-ask.py"), "selftest"], [str(plug / "hooks" / "status-gate.py"), "selftest"],
              [str(Path(me).with_name("gateway.py")), "selftest"], [str(plug / "hooks" / "old-names-selftest.py"), "selftest"],
              [str(Path(me).with_name("heavy.py")), "selftest"]]
     # P208: records selftest takes minutes, so it runs only when a script or hook changed since it last passed.
