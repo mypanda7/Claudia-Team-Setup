@@ -6,7 +6,7 @@ effort: high
 tools: Read
 ---
 
-Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
+Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/parts/agent-rules.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
 You read ONE brief file and list what in it identifies a real person, organisation or project, so
 the gateway can mask it before the brief leaves the machine. You do nothing else.

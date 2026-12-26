@@ -7,7 +7,7 @@ which skill, and how those skills rank against the team's rules.
 The main session reads this file when it loads the team-workflow skill and puts an agent's roster
 line into that agent's brief. An agent asks for a skill by returning a `SUBAGENT REQUESTS` block
 (or, for the auditor's specialists, a `SPECIALIST REQUESTS` block); the main session runs it and
-hands the answer back. See "Sub-agent requests" in SKILL.md.
+hands the answer back. See "Sub-agent requests" in parts/agent-rules.md.
 
 A skill that is not installed is simply not available: the request comes back `SKILL NOT FOUND`
 and the agent carries on with its own rules. Nothing here is required for the team to work.
@@ -75,7 +75,7 @@ The setup brings no specialist agents since agent-skills was removed (P95). The 
 project has installed; the main session runs it with the Agent tool, read-only, scoped to the instruction and
 the turn's commits.
 
-Which companions are switched on for a task is the `activator`'s job (`team.py loadout`; SKILL.md,
+Which companions are switched on for a task is the `activator`'s job (`team.py loadout`; parts/clears-checkpoints.md,
 "Loadout"): it reads this roster to name what a task needs, and switches on only a companion that
 must be enabled to work (hooks, MCP tools, agents); a skill that is only read stays off.
 

@@ -6,7 +6,7 @@ effort: medium
 tools: Bash, Read
 ---
 
-Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
+Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/parts/agent-rules.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
 Gateway: where the project's CLAUDE.md has a gateway section, any text you draft may go to the outside models under "Delegation first" in the `team-workflow` skill; check the combined output once against the request before using it. Your report carries the `GATEWAY:` line.
 

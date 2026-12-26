@@ -62,8 +62,8 @@ def installed(home: str, project: str):
 def notice(old: str, new: str, path: str) -> str:
     p = path.replace("\\", "/")
     return (f"claudia-team-setup was updated to {new}; this session loaded {old}. Align now, before anything else:\n"
-            f"- re-read {p}/sessions/<your role>-session.md (your role: the `.handoff/team-sessions.json` entry\n"
-            f"  with this session's id, else your title; a `dev-` role reads platform-session.md) and {p}/skills/team-workflow/SKILL.md, and follow them\n"
+            f"- re-read {p}/sessions/<your role>-session.md and the sections it names of {p}/skills/team-workflow/parts/session-rules.md (your role: the `.handoff/team-sessions.json` entry\n"
+            f"  with this session's id, else your title; a `dev-` role reads platform-session.md) and {p}/skills/team-workflow/SKILL.md (the index: read the parts it names for you), and follow them\n"
             f"  instead of the copy you loaded; read any agent, command or skill from {p} when you use it;\n"
             f"- tell the owner in one line: \"Aligned with claudia-team-setup {new}; a restart also loads its hooks.\"")
 

@@ -11,17 +11,7 @@ session brief), and the rules stay in the `team-workflow` skill; this file point
 The owner's words, the project's CLAUDE.md and the session brief win, and nothing here adds a gate, a question round,
 a commit, an install or another agent. Text under "Proposed" is not a rule.
 
-One owner prompt at a time (owner, 2026-12-23), and never run `hub.py withdraw` to swap an open prompt for another.
-A second question may be sent with `hub.py ask`, one question per ask: the hub keeps it waiting until the open one
-closes (card 772). One that depends on the open one's answer is asked after you have read that answer
-(team-workflow, step 3).
-
-Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
-window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
-before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
-long turn, send that line when your next tool round starts (team-workflow, step 3).
-
-Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
+Owner messages and held questions: follow `team-workflow` skill, "Owner messages and held questions", in `parts/session-rules.md` (PS60).
 
 Split first (PS74): independent pieces go to one helper each, all at the same time; an agent that cannot start helpers hands the split back to the session that ran it (`team-workflow` skill, "Safe parallel work"). "Another agent" above means a borrowed one, never these helpers.
 
@@ -39,7 +29,7 @@ never build, commit, push or deploy, and you never start any other session (P175
    id the session list shows as non-archived, else a non-archived session titled exactly "Legal Team", "GTM",
    "Researcher" or "The Council". More than one match: list them, ask the owner which to keep, start none meanwhile.
 4. A missing sub session starts with ONE `start_session` call, as the session brief's "Your sub sessions" gives it:
-   `[claudia-team-setup:<name>]`, the full text of its `sessions/<name>-session.md`, model sonnet, effort medium for GTM and the Researcher (owner, 2026-12-25, PS86), fresh context, no
+   `[claudia-team-setup:<name>]`, the full text of its `sessions/<name>-session.md`, the line `PLUGIN FOLDER: <absolute path of this plugin's folder>`, model sonnet, effort medium for GTM and the Researcher (owner, 2026-12-25, PS86), fresh context, no
    worktree, never detached. Then write its registry entry, keep every other entry, and tell the owner in one line.
    If the app refuses the start, end the turn with "Start the <name> now?" (Start first, Not now). While Claudia is
    up the question starts `Claudia cannot:` (P274).

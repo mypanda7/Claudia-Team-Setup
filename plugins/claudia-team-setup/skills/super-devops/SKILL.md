@@ -11,20 +11,10 @@ One checklist for the devops engineer, merged from 5 companion skills with their
 and your agent file win, and nothing here adds a gate, a question round, a repo file, a commit, an
 install or another agent (`ROSTER.md`, "Precedence").
 
-One owner prompt at a time (owner, 2026-12-23), and never run `hub.py withdraw` to swap an open prompt for another.
-A second question may be sent with `hub.py ask`, one question per ask: the hub keeps it waiting until the open one
-closes (card 772). One that depends on the open one's answer is asked after you have read that answer
-(team-workflow, step 3).
-
-Confirm every owner message (owner, 2026-12-23): the first line of your reply to an owner message, typed in your
-window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
-before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
-long turn, send that line when your next tool round starts (team-workflow, step 3).
+Owner messages and held questions: follow `team-workflow` skill, "Owner messages and held questions", in `parts/session-rules.md` (PS60).
 
 Everything here feeds an ANALYSE report or a PROPOSAL. Reads need no approval. A write runs only on the approval your
 agent file asks for: the owner's 1 for that exact proposal, or for a push their push word, which is final.
-
-Held questions (owner, 2026-12-24, PS60): keep a held question posted and visible in your own Claudia chat, pick up a waiting answer, and check the records before any closing question (`team-workflow` skill, "Team Hub answers").
 
 Split first (PS74): independent pieces go to one helper each, all at the same time; an agent that cannot start helpers hands the split back to the session that ran it (`team-workflow` skill, "Safe parallel work"). "Another agent" above means a borrowed one, never these helpers.
 

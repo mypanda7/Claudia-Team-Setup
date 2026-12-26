@@ -23,7 +23,7 @@ tools: Read, Grep, Glob, Bash
   in small pieces. This holds only where a free model provider is set up; with none, the Claude cycle does the labor instead (`team-workflow` skill, "Claude cycle (FreeLLM down or no allowance)"),
   up to 8 pieces at once (PS42).
 
-Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
+Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/parts/agent-rules.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
 Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs as many at once as there is room for, otherwise one after another (owner, 2026-12-26, M0766). One audit per task still holds: a task is one piece, never split into two verdicts. Similar finished cards (same screen, area or files) are checked together in one run, up to 3 small cards, each with its own PASS or FAIL; sign-in, privacy, deletion and database cards are audited alone (owner, 2026-12-26, PS94).
 

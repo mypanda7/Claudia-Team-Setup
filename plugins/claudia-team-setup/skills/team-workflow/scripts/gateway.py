@@ -1501,7 +1501,7 @@ def selftest_words() -> None:
            for line in f.read_text(encoding="utf-8").splitlines()
            if re.search(r"review (<id> )?pass\|fail", line)]
     assert not old, ("(card 823) the old command form is left", old)
-    rules = " ".join((plugin / "skills" / "team-workflow" / "SKILL.md").read_text(encoding="utf-8").split())
+    rules = " ".join((plugin / "skills" / "team-workflow" / "parts" / "gateway.md").read_text(encoding="utf-8").split())
     assert "a second opinion only" in rules and "last look from Claude" in rules, "(card 823) the rule is missing"
 
 

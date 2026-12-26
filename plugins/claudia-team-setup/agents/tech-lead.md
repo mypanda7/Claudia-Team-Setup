@@ -22,7 +22,7 @@ tools: Read, Grep, Glob, Bash
   in small pieces. This holds only where a free model provider is set up; with none, the Claude cycle does the labor instead (`team-workflow` skill, "Claude cycle (FreeLLM down or no allowance)"),
   up to 8 pieces at once (PS42).
 
-Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
+Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/parts/agent-rules.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
 Split first (PS74): your decision block is the split. Name every independent piece, mark it `PARALLEL: yes` and count them on the `PIECES:` line, so the session that hands them out starts all of them at the same time, one helper each (`team-workflow` skill, "Safe parallel work"). Run as an agent, you start no helpers yourself.
 
