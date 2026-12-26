@@ -100,8 +100,8 @@ Subcommands:
                                            secret shape the check knows; it is a safety net, other shapes pass (P202)
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
   stall-check [--project P] [--state-dir D]
-                                           read-only: what the hub's watch saw last, sessions idle with cards of their own, a stopped
-                                           team, cards with no session and old holds (exit 0 nothing stalled, 1 something is, 3 no
+                                           read-only: what the hub's watch saw last, idle sessions with or without cards, cards behind
+                                           sessions that are not idle (card 900), a stopped team, cards with no session and old holds (exit 0 nothing stalled, 1 something is, 3 no
                                            reading or one over 5 minutes old) (card 772)
   withdraw [--project P] [--state-dir D]   run by a session: close its own open question, if any (stdin not read) (P258)
                                            the next one it has waiting then opens (card 772)
@@ -2442,10 +2442,10 @@ class CardMarks:
 
 
 def card_mover(row, titles):
-    """(card 772) (kind, row key) of who moves this board row next: "skip" (done, ready or no number), "held", "own" (that key's session) or "free" (no
+    """(card 772) (kind, row key) of who moves this board row next: "skip" (done, ready, on the Wishlist (card 900) or no number), "held", "own" (that key's session) or "free" (no
     session named). titles: {casefolded session title: row key}. Only the Stage before " Was: " counts. Whoever the card waits for comes first,
     and one of them that is no session (the owner, a party outside) holds it; else the first `Assigned:` name that is a session, never the later ones."""
-    if row.get("col") in ("done", "ready") or not row.get("n"):
+    if row.get("col") in ("done", "ready", "good") or not row.get("n"):  # "good" is the Wishlist column (card 900)
         return "skip", None
     who = hold_who(row.get("stage")) or re.sub(r"\([^()]*\)", "", (row.get("waiting") or {}).get("who") or "")
     waits = [titles.get(x.strip().casefold()) for x in who.split(",") if x.strip()]
@@ -2560,7 +2560,8 @@ class Stall:
 
 def stall_check(state_dir, project, now=None):
     """(card 772) (exit code, lines) of `stall-check`: what the hub's watch last saved, row keys and card numbers only. It works nothing out again, asks
-    neither the hub nor `claude` and writes nothing. Exit 0 nothing stalled, 1 a session idle STALL_IDLE or longer with a card of its own, or the
+    neither the hub nor `claude` and writes nothing. Every idle session is listed, one with no card too, and after them the cards behind a session that is
+    not idle (card 900). Exit 0 nothing stalled, 1 a session idle STALL_IDLE or longer with a card of its own, or the
     team stopped, 3 no reading or one over AGENTS_KEEP seconds old."""
     path, now = stall_file(state_dir, project), time.time() if now is None else now
     d = read_stall(path)
@@ -2579,6 +2580,13 @@ def stall_check(state_dir, project, now=None):
             told = d["told"].get(row, {})
             lines.append("%s idle=%dm cards=%s told=%d" % (row, (d["at"] - at) // 60, ",".join(mine), max(told.get(n, ("", 0))[1] for n in mine)))
             due = due or d["at"] - at >= STALL_IDLE
+        else:  # (card 900)
+            lines.append("%s idle=%dm cards=none" % (row, (d["at"] - at) // 60))
+    behind = {}  # (card 900) cards of a session that is not idle: busy, waiting on a dialog or closed
+    for n, _, row in d["cards"]:
+        if row and row not in d["idle"] and row not in d["unknown"]:
+            behind.setdefault(row, []).append(n)
+    lines += ["%s not idle cards=%s" % (row, ",".join(mine)) for row, mine in behind.items()]
     lines += ["free: " + some([c[0] for c in d["cards"] if not c[2]]), "old holds: " + some([c[0] for c in d["held"]])]
     return int(due), lines + (["unknown: " + some(d["unknown"])] if d["unknown"] else [])
 
@@ -22632,6 +22640,8 @@ def stall_selftest(hub, port, req, proj, tmp):
             ("queued, waiting", "Assigned: Ann", ("held", None)),
             ("built. Was: queued. Hold: owner (x)", "Assigned: Ann", ("own", "designer")),  # a hold of the past holds nothing
             ("LIVE", "Assigned: Ann", ("skip", None)),
+            ("queued on the Wishlist", "Assigned: Ann", ("skip", None)),  # (card 900)
+            ("queued on the Wishlist. Hold: owner (x)", "Assigned: Ann", ("skip", None)),
             ("audit PASS", "Assigned: Ann", ("skip", None))):
         assert mover(stage, nxt) == want, (stage, nxt, mover(stage, nxt), want)
     assert mover("queued", "Assigned: Ann", n="x") == ("skip", None), "a card with no number"
@@ -22754,7 +22764,10 @@ def stall_selftest(hub, port, req, proj, tmp):
         with open(os.path.join(turn, "tasks.md"), "w", encoding="utf-8") as f:
             f.write("| # | Piece | Stage | Next |\n|---|---|---|---|\n" + "".join("| %s | Secret piece | %s | %s |\n" % c for c in (
                 ("12", "queued", "Assigned: Ann"), ("5", ann, "Assigned: Ann"), ("9", "queued", "Assigned: Ann"), ("7", "queued", "Assigned: Ann"),
-                ("8", "queued", "Assigned: Twin"), ("3", "LIVE", "Assigned: Ann")) + more))
+                ("8", "queued", "Assigned: Twin"), ("3", "LIVE", "Assigned: Ann"),
+                # (card 900) Wishlist, held, ready and done cards are in none of the lists
+                ("13", "queued on the Wishlist", "Assigned: Ann"), ("14", "queued. Hold: owner (z)", "Assigned: Bob"),
+                ("15", "audit PASS", "Assigned: Bob")) + more))
 
     board()
     with open(os.path.join(pj, *PRIORITY_FILE.split("/")), "w", encoding="utf-8") as f:
@@ -22798,8 +22811,9 @@ def stall_selftest(hub, port, req, proj, tmp):
         minutes(29)
         assert "stall" not in poll(), "told after 29 minutes"
         minutes(1)
-        assert stall_check(sd, pj, wall[0]) == (1, ["read 0m ago", "team: working", "can move: 5", "designer idle=30m cards=9,5,7,12 told=0",
-                                                    "free: 8", "old holds: none"]), stall_check(sd, pj, wall[0])
+        assert stall_check(sd, pj, wall[0]) == (1, ["read 0m ago", "team: working", "can move: 5", "tech-lead idle=30m cards=none",
+                                                    "designer idle=30m cards=9,5,7,12 told=0", "optimization idle=30m cards=none",
+                                                    "project-manager idle=30m cards=none", "free: 8", "old holds: none"]), stall_check(sd, pj, wall[0])
         for off in (None, "0", "true"):
             assert "stall" not in poll(header=off), "handed to a hook that cannot read it"
         assert not told()
@@ -22905,10 +22919,18 @@ def stall_selftest(hub, port, req, proj, tmp):
     saved(rows, [ANN, FREE], [("4", H(4))])
     assert s.take("designer", now)
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 90 - 43 * 60))
-    assert check() == (1, ["read 1m ago", "team: stopped since " + since, "can move: 2", "designer idle=43m cards=9 told=1", "free: 8", "old holds: 4"]), check()
+    assert check() == (1, ["read 1m ago", "team: stopped since " + since, "can move: 2", "designer idle=43m cards=9 told=1", "qa idle=43m cards=none", "free: 8", "old holds: 4"]), check()
     assert cli()[0] == 1 and cli()[1][:3] == ["read", "1m", "ago"], cli()
     saved(dict(rows, qa="unknown", designer="busy"), [ANN], [])
-    assert check() == (0, ["read 1m ago", "team: working", "can move: 1", "free: none", "old holds: none", "unknown: qa"]), check()
+    assert check() == (0, ["read 1m ago", "team: working", "can move: 1", "designer not idle cards=9", "free: none", "old holds: none",
+                           "unknown: qa"]), check()
+    # (card 900) an idle session with no card, and the cards behind a busy and a closed session
+    saved({"designer": "idle", "qa": "busy", PM: "off"}, [ANN, ("7", H(7), "qa"), ("5", H(5), "qa"), ("6", H(6), PM)], [])
+    assert check() == (1, ["read 1m ago", "team: working", "can move: 4", "designer idle=43m cards=9 told=0", "qa not idle cards=7,5",
+                           "project-manager not idle cards=6", "free: none", "old holds: none"]), check()
+    saved({"designer": "idle", "qa": "busy"}, [("7", H(7), "qa")], [])
+    assert check() == (0, ["read 1m ago", "team: working", "can move: 1", "designer idle=43m cards=none", "qa not idle cards=7",
+                           "free: none", "old holds: none"]), check()
     saved(rows, [], [])
     assert check()[0] == 0 and "team: working" in check()[1], check()
     assert check(now - 90 + AGENTS_KEEP + 1) == (3, ["reading old: 5m"]) and check(now - 200)[0] == 3
@@ -27095,7 +27117,7 @@ def main():
     p = sub.add_parser("pin-set")  # (card 645) read-only: whether a PIN is set, never the PIN or its hash
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)  # the folder `open` uses, as this answer gates it
-    p = sub.add_parser("stall-check")  # (card 772) read-only: idle sessions with cards and a stopped team, row keys and card numbers, never text
+    p = sub.add_parser("stall-check")  # (card 772) read-only: idle sessions, waiting cards and a stopped team, row keys and card numbers, never text
     p.add_argument("--project")
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
     p = sub.add_parser("withdraw")

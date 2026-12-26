@@ -175,7 +175,9 @@ later undone too, the count starts again. Two notices of one kind are 30 minutes
 and nobody typed it: it is no approval, no yes or no and no push word (card 772).
 
 `hub.py stall-check` (card 772) only reads: it prints what that watch saved last, row keys and card numbers, never a text: `read <n>m ago`, `team: working` or
-`team: stopped since <UTC time>`, `can move: <n>`, `<row-key> idle=<n>m cards=<numbers> told=<n>` for each idle session with cards of its own, `free:` (cards
+`team: stopped since <UTC time>`, `can move: <n>`, `<row-key> idle=<n>m cards=<numbers> told=<n>` for each idle session with cards of its own,
+`<row-key> idle=<n>m cards=none` for each idle session with none, `<row-key> not idle cards=<numbers>` for cards behind a busy or closed session (card 900;
+a card on the Wishlist is not counted, card 900), `free:` (cards
 that name no session), `old holds:`, and `unknown:` with the sessions whose state could not be told (each counts as working, but for the Project Manager and AI Team Optimization, whose state never hides a stopped team). It exits 0 when nothing is stalled, 1 when a session has
 been idle for 30 minutes with a card or the team has stopped, and 3 with `no reading: missing`, `no reading: unreadable` or `reading old: <n>m` (over 5 minutes).
 

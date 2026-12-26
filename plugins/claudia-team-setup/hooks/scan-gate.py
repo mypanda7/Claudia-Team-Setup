@@ -220,7 +220,7 @@ MARSHAL_SAY = ("Marshal's shell is for reading only, and this command is not on 
                 "read forms; git (-C, --no-pager) show, log, diff, status, ls-files, ls-tree, rev-parse, rev-list, "
                 "merge-base, cat-file, blame, grep, shortlog, check-ignore, cherry, range-diff, for-each-ref, describe, "
                 "branch (listing), worktree list, stash list; python [-I] [-B] <absolute path>/team.py memory query | "
-                "records handoff | git status --no-fetch, side_by_side.py, hub.py open-questions | ready-check [--project <path>], <project>/.handoff/board-check.py <hub.py> [board], heavy.py run "
+                "records handoff | git status --no-fetch, side_by_side.py, hub.py open-questions | ready-check | stall-check [--project <path>], <project>/.handoff/board-check.py <hub.py> [board], heavy.py run "
                 "du|ls|wc|grep. Join them with ; && || | or new lines; 2>/dev/null is fine. Instead of a variable or "
                 "$(...), write the value or full path out; instead of a loop, one command per item; instead of if, && or "
                 "||; instead of inline Python, awk or graphify, use Grep, Read, Glob, grep -o or side_by_side.py. For sort and git "
@@ -345,7 +345,7 @@ def script_reads(args: list) -> bool:
     if script == "super-project-manager/scripts/side_by_side.py":
         return rest[:1] != ["selftest"]
     if script == "team-hub/scripts/hub.py":
-        if rest[:1] == ["ready-check"]:  # card 857: this form alone, with or without --project <absolute path>
+        if rest[:1] in (["ready-check"], ["stall-check"]):  # cards 857, 900: this form alone, with or without --project <absolute path>
             return len(rest) == 1 or (len(rest) == 3 and rest[1] == "--project" and absolute(rest[2].replace("\\", "/"), ""))
         return rest[:1] == ["open-questions"]  # reads the queue only; the other commands write or send
     if script == "team-workflow/scripts/heavy.py":
@@ -492,6 +492,8 @@ def marshal_selftest(hook) -> None:
             'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" open-questions --project /d/Work/repo',
             'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" ready-check --project /d/Work/repo',
             'python "C:/x/claudia-team-setup/1.2.3/skills/team-hub/scripts/hub.py" ready-check',
+            'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" stall-check',  # (card 900)
+            'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" stall-check --project /d/Work/repo',
     ):
         assert call(command, agent_id="a1", agent_type="marshal") is None, ("instructed command refused", command)
     board = "python /d/Work/repo/.handoff/board-check.py /c/x/skills/team-hub/scripts/hub.py"
@@ -507,7 +509,8 @@ def marshal_selftest(hook) -> None:
                     "python " + team + 'team.py" records find x',
                     'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" note 1',
                     'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" queue',
-                    'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" ready-check --state-dir /d/x'):
+                    'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" ready-check --state-dir /d/x',
+                    'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" stall-check --state-dir /d/x'):
         assert call(command, agent_id="a1", agent_type="marshal"), ("writes or not instructed", command)
     # an error inside the marshal branch refuses marshal's call and leaves everyone else as they were
     global reads_only
