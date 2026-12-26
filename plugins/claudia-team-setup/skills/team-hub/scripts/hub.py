@@ -3354,7 +3354,8 @@ def release_load(project, now=None):
         if len(raw) > RELEASE_MAX:
             return None
         rel = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dups, parse_constant=lambda c: 1 / 0)
-        if (type(rel) is not dict or set(rel) != {"v", "at", "repos"} or type(rel["v"]) is not int or rel["v"] != 2
+        if (type(rel) is not dict or set(rel) - {"backup"} != {"v", "at", "repos"} or type(rel["v"]) is not int or rel["v"] != 2
+                or ("backup" in rel and (type(rel["backup"]) is not str or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", rel["backup"])))
                 or type(rel["at"]) is not str or not RELEASE_AT.fullmatch(rel["at"])
                 or type(rel["repos"]) is not list or not 1 <= len(rel["repos"]) <= len(PUSH_REPOS)):
             return None
@@ -3405,6 +3406,96 @@ def release_live_only(git, d, r):
     return [c for c in out.decode("ascii", "replace").split() if c not in picked]
 
 
+# (row 737 P4) database changes that travel in a push. A `migrations/` file runs on the live site by itself, so every one is read and shown.
+MIGRATION_PATH = re.compile(r"(^|/)migrations/", re.I)
+SQL_DELETES = re.compile(r"\b(DELETE|DROP|TRUNCATE|UPDATE)\b", re.I)
+SQL_STRING = re.compile(r"'(?:[^'\n]|'')*'")
+DELETE_NAME = re.compile(r"[0-9]+_delete_\w+\.sql", re.I)
+DELETE_MAX, DELETE_BYTES, SQL_SHOWN, SQL_FILES = 3, 2048, 8192, 20  # `_delete_` files a release, bytes each; characters shown, migrations a sheet
+
+
+def delete_says(raw):
+    """(D3) The words of a `_delete_` migration's first line, when every statement after it is one of the allowed shapes, else None:
+    DELETE FROM a table those words name, or an UPDATE or DELETE whose WHERE is simple terms joined by AND with `id = N` and `name = '...'`.
+    No other comment, quote or backslash is let through, so nothing is read one way here and another way by the database."""
+    try:
+        text = raw.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeError:
+        return None
+    first, _, rest = text.partition("\n")
+    said = re.fullmatch(r"-- DELETES: (\S.*)", first)
+    bare = SQL_STRING.sub("\x00", rest)  # a string's place; a comment's opener stays outside any string it holds
+    if (len(raw) > DELETE_BYTES or not said or "\\" in rest or "\x00" in rest or "\r" in text
+            or any(x in bare for x in ("'", '"', "`", "#", "--", "/*"))):
+        return None
+    words = said.group(1).strip()
+    statements = [s.strip() for s in bare.split(";") if s.strip()]
+    for s in statements:
+        whole = re.fullmatch(r"DELETE\s+FROM\s+(\w+)", s, re.I)
+        if whole and re.search(r"(?<!\w)%s(?!\w)" % whole.group(1), words, re.I):
+            continue
+        m = re.fullmatch(r"(?:DELETE\s+FROM\s+\w+|UPDATE\s+\w+\s+SET\s.+?)\s+WHERE\s+(.+)", s, re.I | re.S)
+        terms = [t.strip() for t in re.split(r"\s+AND\s+", m.group(1), flags=re.I)] if m else []
+        if (not all(re.fullmatch(r"\w+\s*(?:=|<>|!=|<=|>=|<|>)\s*(?:[0-9]+|\x00)|\w+\s+IS(?:\s+NOT)?\s+NULL", t, re.I) for t in terms)
+                or not any(re.fullmatch(r"id\s*=\s*[0-9]+", t, re.I) for t in terms)
+                or not any(re.fullmatch(r"name\s*=\s*\x00", t, re.I) for t in terms)):
+            return None
+    return words if statements else None
+
+
+def release_database(project, release):
+    """(D1, D2) Every migration the release changes, read from the tip: {repo, path, sql, cut, contains, deletes, says, refused}. `contains`: the
+    text has DELETE, DROP, TRUNCATE or UPDATE; `deletes`: that, or a `_delete_` file. None when git cannot list or read them (fails closed)."""
+    git, found = git_exe(project), []
+    for r in release["repos"]:
+        d = _release_dir(project, r["name"])
+        if not (git and d):
+            return None
+        code, out = run_git(git, d, ["diff", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", "-z",
+                                     "refs/remotes/origin/main", r["tip"]], True)  # no renames: a renumbered migration runs again
+        if code != 0 or out is None:
+            return None
+        parts = out.decode("utf-8", "replace").split("\0")
+        for status, path in zip(parts[::2], parts[1::2]):
+            if not MIGRATION_PATH.search(path):
+                continue
+            raw = b""
+            if status != "D":
+                code, size = run_git(git, d, ["cat-file", "-s", r["tip"] + ":" + path], True)
+                if code != 0 or not size or int(size) > PUSH_FILE_MAX:
+                    return None
+                code, raw = run_git(git, d, ["cat-file", "blob", r["tip"] + ":" + path], True)
+                if code != 0 or raw is None:
+                    return None
+            text = raw.decode("utf-8", "replace").replace("\r\n", "\n")
+            name = path.rsplit("/", 1)[-1]
+            named = status != "D" and "_delete_" in name.lower()
+            says = delete_says(raw) if named and DELETE_NAME.fullmatch(name) else None
+            contains = bool(SQL_DELETES.search(text))
+            shown = "".join(ch for ch in text if ch.isprintable() or ch in "\n\t")
+            found.append({"repo": r["name"], "path": _clean(path, 300), "sql": shown[:SQL_SHOWN], "cut": len(shown) > SQL_SHOWN,
+                          "contains": contains, "deletes": named or contains, "says": _clean(says or "", 200), "refused": named and not says,
+                          "removed": status == "D"})
+    return found
+
+
+def database_refused(release, changes):
+    """(D3, D6) None, or the word why a release with these database changes may not go."""
+    if changes is None:
+        return "delete"
+    if len(changes) > SQL_FILES:
+        return "too_many"
+    if (any(e["refused"] for e in changes) or sum("_delete_" in e["path"].rsplit("/", 1)[-1].lower() and not e["removed"] for e in changes) > DELETE_MAX
+            or (any(e["deletes"] for e in changes) and release.get("backup") != release.get("at", "")[:10])):  # DevOps's same-day backup
+        return "delete"
+    return None
+
+
+def push_bound(digest, changes):
+    """(D5) What a view token stands for: the release file and, when it changes the database, the SQL that was shown."""
+    return digest if not changes else hashlib.sha256(json.dumps([digest, changes], sort_keys=True).encode()).hexdigest()
+
+
 def release_check(project, release):
     """(True, "ok") when git agrees with the file, else (False, word): missing, too_many, diverged, changed, list. Read-only; git's text is never kept."""
     git = git_exe(project)
@@ -3441,7 +3532,8 @@ def release_check(project, release):
                 return False, "changed"
             if not set(live) <= set(r.get("live_only", ())):
                 return False, "list"
-    return True, "ok"
+    word = database_refused(release, release_database(project, release))
+    return (False, word) if word else (True, "ok")
 
 
 def _clean(s, n):
@@ -3452,6 +3544,8 @@ def _clean(s, n):
 def release_view(project, release):
     """What the hub itself reads from git for the owner to look at: counts, short shas, subjects, changed paths, risky paths; plus cards, digest, at."""
     git, repos = git_exe(project), []
+    over = any(len(r["commits"]) > RELEASE_MAX_COMMITS for r in release["repos"])
+    changes = None if over else release_database(project, release)
     for r in release["repos"]:
         d, subjects, paths = _release_dir(project, r["name"]), [], []
         big = len(r["commits"]) > RELEASE_MAX_COMMITS  # over the ceiling the poll runs no git at all and shows a fixed word
@@ -3471,8 +3565,11 @@ def release_view(project, release):
             entry["live_only"] = None if live is None else [{"sha": c[:7], "subject": said.get(c[:7], "")} for c in live]
         else:  # (row 737 H1) the release changes the program that runs this press
             entry["changes_hub"] = any(p.endswith("skills/team-hub/scripts/hub.py") for p in paths)
+        mine = None if changes is None else [e for e in changes if e["repo"] == r["name"]]
+        entry["database"], entry["deletes"] = mine, sum(e["deletes"] for e in mine or ())
         repos.append(entry)
-    return {"at": release["at"], "digest": release_digest(release), "repos": repos}
+    return {"at": release["at"], "digest": release_digest(release), "repos": repos,
+            "backup": release.get("backup"), "refused": None if over else database_refused(release, changes)}  # backup: DevOps's claim
 
 
 def view_token_issue(digest, now, key=""):
@@ -3671,6 +3768,53 @@ def release_selftest():
         v = release_view(proj, {"at": at, "_digest": "d", "repos": [entry("project", many[:39] + [tip])]})["repos"][0]
         assert sorted(v["risky"]) == [".github/workflows/x.yml", ".htaccess", "CLAUDE.md", "deploy-now.sh", "server/src/db/migrations/0001.sql", "sub/package.json"], "FAIL risky: %s" % v["risky"]
         assert len(v["commits"][-1]["subject"]) == 80 and v["count"] == 40 and v["more"] == 0 and "readme.md" in v["paths"], "FAIL view clip"
+
+    # (row 737 P4, D1 to D3) a release that changes the database: the hub reads the SQL from the tip and refuses what it cannot vouch for
+    with tempfile.TemporaryDirectory() as base:
+        proj, p0 = pair(base, "proj")
+
+        def migrations(*files, backup=at[:10]):
+            g(proj, "checkout", "-q", "-B", "case", p0)
+            for name, body in files:
+                path = os.path.join(proj, "db", "migrations", name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                pathlib.Path(path).write_bytes(body.encode())
+            g(proj, "add", "db"), g(proj, "commit", "-q", "-m", "migration")
+            tip = g(proj, "rev-parse", "HEAD")
+            g(proj, "checkout", "-q", "main")
+            rel = {"at": at, "_digest": "d", "repos": [dict(entry("project", [tip]), live_only=[tip])]}
+            return dict(rel, backup=backup) if backup else rel
+
+        def check(rel):  # DevOps's ref names the release that is about to be pressed
+            g(proj, "update-ref", "refs/heads/release/cleared", rel["repos"][0]["tip"])
+            return release_check(proj, rel)
+
+        one = lambda sql, name="001_delete_thing.sql": migrations((name, sql))
+        head = "-- DELETES: the thing Alpha\n"
+        where = "WHERE id = 7 AND name = 'Alpha'"
+        for why, rel in (("no DELETES line", one("DELETE FROM things %s;\n" % where)),
+                         ("an OR", one(head + "DELETE FROM things %s OR 1 = 1;\n" % where)),
+                         ("an id alone", one(head + "DELETE FROM things WHERE id = 7;\n")),
+                         ("a second statement", one(head + "DELETE FROM things %s; DROP TABLE things;\n" % where)),
+                         ("a comment inside", one(head + "DELETE FROM things /*! */ %s;\n" % where)),
+                         ("an unnamed table", one(head + "DELETE FROM others;\n")),
+                         ("over 2 KB", one(head + "DELETE FROM things %s;\n" % where + " " * 2048)),
+                         ("a name of another shape", one(head + "DELETE FROM things %s;\n" % where, "x_delete_thing.sql")),
+                         ("four of them", migrations(*[("00%d_delete_t.sql" % i, head + "DELETE FROM things %s;\n" % where) for i in range(4)])),
+                         ("no backup date", migrations(("001_delete_thing.sql", head + "DELETE FROM things %s;\n" % where), backup=None)),
+                         ("an old backup date", migrations(("001_delete_thing.sql", head + "DELETE FROM things %s;\n" % where), backup="2020-01-01"))):
+            got = check(rel)
+            assert got == (False, "delete"), "FAIL a delete with %s: %s" % (why, got)
+        room = head + ("UPDATE rooms\nSET closed_at = NOW(), last_at = NOW() - INTERVAL 31 DAY\n"
+                       "%s AND kind <> 'direct' AND gone_at IS NULL;\n" % where)
+        rel = migrations(("001_delete_room.sql", room), ("002_delete_rows.sql", "-- DELETES: all rows of old_tries\nDELETE FROM old_tries;\n"),
+                         ("003_tidy.sql", "delete from scraps;\n"), ("004_add.sql", "ALTER TABLE t ADD updated_at INT;\n"))
+        assert check(rel) == (True, "ok"), "FAIL a good delete was refused: %s" % (check(rel),)
+        v = release_view(proj, rel)
+        got = v["repos"][0]["database"]
+        assert [e["deletes"] for e in got] == [True, True, True, False] and v["repos"][0]["deletes"] == 3 and v["backup"] == at[:10], "FAIL view: %s" % got
+        assert got[0]["says"] == "the thing Alpha" and got[0]["sql"] == room and got[2]["contains"] and not got[3]["contains"], "FAIL the SQL shown"
+        assert push_bound("d", got) != "d" and push_bound("d", []) == "d" and push_bound("d", got) != push_bound("d", got[:1]), "FAIL the token binding"
 
     # (row 737 C7) a repo config that names a program is overridden on every git call of the hub; a hook only runs for the board commit
     with tempfile.TemporaryDirectory() as base:
@@ -9662,8 +9806,8 @@ def push_words(run):
 def push_notice_started(hub, project, release_view_text):
     """The hub's own line in the chat when a real push starts ("Push started from window <id>: cards ..., N commits"); the caller builds the
     text from plain values. Text of any other shape is replaced by a fixed line, so nothing it was fed can reach the chat."""
-    t = release_view_text if isinstance(release_view_text, str) and re.fullmatch(r"[A-Za-z0-9 ,.:#()-]{1,200}", release_view_text) else "Push started."
-    return hub.chat.push_line(PUSH_ROW, t)
+    t = release_view_text if isinstance(release_view_text, str) and re.fullmatch(r"[A-Za-z0-9 ,.:#()-]{1,400}", release_view_text) else "Push started."
+    return hub.chat.push_line(PUSH_ROW, t) and t == release_view_text  # False too when only the fixed line went
 
 
 def push_notice_ended(hub, project, run):
@@ -10156,7 +10300,7 @@ def push_attempt(project, state_dir, device, word, now):
         pass  # a log that cannot be written never stops a press
 
 
-PUSH_LOG_LINE = re.compile(r"[0-9a-z]{1,16} (?:project|team) [0-9a-f]{7} [a-z_]{1,12}")
+PUSH_LOG_LINE = re.compile(r"[0-9a-z]{1,16} (?:project|team) [0-9a-f]{7} [a-z_]{1,12}(?: deletes [0-9]{1,2})?")
 
 
 def push_log(state_dir, project, line):
@@ -10989,12 +11133,19 @@ def push_worker(hub, project, rel, run, wid, stored):
     cs, res, cards = hub.chat, None, run["cards"]
     n = sum(len(r["commits"]) for r in rel["repos"])
     short = hashlib.sha256(str(wid).encode("utf-8", "replace")).hexdigest()[:8]
+    gone, told = rel.get("_gone") or [], []
 
     def say(_):  # called by push_release once every dry run passed: the real push starts now (U6)
-        push_notice_started(hub, project, "Push started from window %s: cards %s, %d commits" % (short, ", ".join(cards[:12]) + (" and more" if len(cards) > 12 else ""), n))
+        line = "Push started from window %s: cards %s, %d commits" % (short, ", ".join(cards[:12]) + (" and more" if len(cards) > 12 else ""), n)
+        if gone:  # (row 737 D8) only the characters the notice lets through
+            what = [" ".join(re.sub(r"[^A-Za-z0-9 ,.:#()-]+", " ", e.get("says") or e["path"].rsplit("/", 1)[-1]).split())[:50] for e in gone[:3]]
+            line += ". Deletes: %s%s" % (", ".join(what), " and %d more" % (len(gone) - 3) if len(gone) > 3 else "")
+        told.append(push_notice_started(hub, project, line))
 
     def again():  # the second look: both lines, the release file and the cards
         cur = release_load(project)
+        if gone and told != [True]:  # (row 737 D8) a delete whose start line did not reach the chat does not run
+            return False
         return bool(push_direct(project) and cur and cur["_digest"] == rel["_digest"] and still_ready(project, cards))
     try:
         res = push_release(project, rel, say, again, stored)
@@ -11017,7 +11168,9 @@ def push_worker(hub, project, rel, run, wid, stored):
         for name, r in run["repos"].items():
             w = str((got.get(name) or {}).get("word") or "error")
             try:
-                push_log(hub.log_dir, project, "%s %s %s %s" % (run["id"], name, r["sha"], w if re.fullmatch("[a-z_]{1,12}", w) else "error"))
+                k = sum(e.get("repo") == name for e in gone)
+                push_log(hub.log_dir, project, "%s %s %s %s%s" % (run["id"], name, r["sha"], w if re.fullmatch("[a-z_]{1,12}", w) else "error",
+                                                              " deletes %d" % k if k else ""))
             except (ValueError, OSError, TypeError):
                 pass
         push_note(hub, wid, "pushed" if all(r["state"] == "pushed" for r in run["repos"].values()) else "stopped", time.time())
@@ -11080,7 +11233,10 @@ def push_press(hub, op, me, now=None):
     if not key:
         return end(403, {"error": "pin"}, "locked")
     try:
-        if not unlock_valid(key, now):
+        rel = release_load(project, now)
+        changes = release_database(project, rel) if rel else None
+        gone = [e for e in changes or () if e["deletes"]]
+        if gone or not unlock_valid(key, now):  # (row 737 D4) a release that deletes takes the PIN in this very press
             if not pin:
                 return end(403, {"error": "pin"}, "locked")
             said, _, _, wait = pin_check(cs, pin, key)  # (Security G1) `key` is a proven browser's, so "gate" only when it was put out while this try waited
@@ -11094,8 +11250,8 @@ def push_press(hub, op, me, now=None):
                 return end(403, {"error": "wrong"}, "wrong")
             unlock_set(key, now)
             typed.append(1)
-        rel = release_load(project, now)
-        if not rel or not hmac.compare_digest(rel["_digest"].encode(), rel_in["digest"].encode("utf-8", "replace")) or not view_token_take(rel_in["view"], rel["_digest"], now):
+        if (not rel or changes is None or not hmac.compare_digest(rel["_digest"].encode(), rel_in["digest"].encode("utf-8", "replace"))
+                or not view_token_take(rel_in["view"], push_bound(rel["_digest"], changes), now)):
             return end(409, {"error": "changed"}, "changed")
         cards = [c for r in rel["repos"] for c in r["cards"]]
         try:
@@ -11143,7 +11299,7 @@ def push_press(hub, op, me, now=None):
                     pass
                 raise
             push_note(hub, wid, "started", now)  # before the thread: its own `pushed` line must come after this one
-            t = PUSH_WORKER[0] = threading.Thread(target=push_worker, args=(hub, project, rel, run, wid, stored), daemon=True)
+            t = PUSH_WORKER[0] = threading.Thread(target=push_worker, args=(hub, project, dict(rel, _gone=gone), run, wid, stored), daemon=True)
             t.start()
     except PushStoreError:
         return end(503, {"error": "store"}, "store")
@@ -11183,8 +11339,9 @@ def push_view(hub, me, pv, now=None):
     if rel:
         pv["release"] = {"digest": rel["_digest"], "cards": [c for r in rel["repos"] for c in r["cards"]], "repos": {r["name"]: r["tip"][:7] for r in rel["repos"]}}
         if left:  # never for a locked window: no detail, no token
-            pv["release"]["view"] = view_token_issue(rel["_digest"], now, key)
-            pv["release"]["view_detail"] = release_detail(hub.project, rel, now)
+            detail = pv["release"]["view_detail"] = release_detail(hub.project, rel, now)
+            changes = [e for r in detail.get("repos", ()) for e in r.get("database") or ()]
+            pv["release"]["view"] = view_token_issue(push_bound(rel["_digest"], changes), now, key)
     return pv
 
 
@@ -11626,7 +11783,7 @@ def push_route_selftest():
     """(row 679 P8) The press route with fakes only: the runner raises unless a case sets its own, release and board are stand-ins, throwaway
     folders, a made-up PIN, put back at the end."""
     import inspect
-    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "git_exe", "team_repo", "release_view", "push_remote_read")
+    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "git_exe", "team_repo", "release_view", "push_remote_read", "release_database")
     keep = {n: globals().get(n, KeyError) for n in names}
     saved = UNLOCK["marks"], UNLOCK["block"], dict(VIEW_TOKENS)
     UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
@@ -11678,7 +11835,8 @@ def push_route_selftest():
             return {"state": "pushed", "repos": {r["name"]: {"sha": r["tip"][:7], "state": "pushed", "word": "ok"} for r in rel["repos"]}}
         globals().update(PUSH_RUNNER=boom, release_load=fake_release, release_check=lambda p, r: (state["check"], "ok"),
                          public_repo_check=lambda p, d, c: (state.setdefault("pub", []).append(c) or state["public"], "ok"),
-                         release_view=lambda p, r: {"fake": 1}, push_release=fake_push, board_doc=lambda p: board, git_exe=lambda p: "git", team_repo=lambda p: os.path.join(base, "team"),
+                         release_view=lambda p, r: {"repos": [{"database": list(state.get("db") or [])}]},
+                         release_database=lambda p, r: list(state.get("db") or []), push_release=fake_push, board_doc=lambda p: board, git_exe=lambda p: "git", team_repo=lambda p: os.path.join(base, "team"),
                          push_remote_read=lambda p, n: "host/owner/" + n)
         os.makedirs(os.path.join(base, "team"))
         push_doc_put(db, "remote", {n: "host/owner/" + n for n in PUSH_REPOS})  # confirmed; push_address_selftest covers the rest
@@ -11838,6 +11996,28 @@ def push_route_selftest():
                 assert press() == (403, {"error": "pin"}) and len(runs) == n_runs, "a PIN change during a press did not stop it"
             finally:
                 globals()["push_late"] = real_late
+            # 11c (row 737 D4, D8) a release that deletes takes the PIN in that very press, whatever the unlock says
+            newrel()
+            state["db"] = [{"repo": "project", "path": "db/migrations/001_delete_room.sql", "says": "the room #7 \"Alpha\"", "deletes": True}]
+            unlocked()
+            assert press() == (403, {"error": "pin"}) and len(runs) == n_runs, "a delete went on an earlier unlock"
+            unlocked()
+            assert press(pin="0000") == (403, {"error": "wrong"}) and len(runs) == n_runs, "a delete went on a wrong PIN"
+            assert press(pin=PIN_TEXT) == (200, {"state": "pushing"}) and len(runs) == n_runs + 1, "a delete with its PIN did not go"
+            assert any("Deletes: the room #7 Alpha" in m["text"] for m in cs.convs["devops"]), "the start line does not name the delete"
+            with open(os.path.abspath(sd) + "-%s-push.log" % sha(pj)[:16], encoding="utf-8") as f:
+                assert f.read().rstrip().endswith(" ok deletes 1"), "the push log does not count the delete"
+            newrel()
+            real_line, held = cs.push_line, []
+            cs.push_line = lambda row, text, **m: False if text.startswith("Push started") else real_line(row, text, **m)
+            globals()["push_release"] = lambda p, rel, say, again=None, stored=None: (say("x"), held.append(again()), {"state": "stopped", "repos": {}})[2]
+            try:
+                unlocked()
+                assert press(pin=PIN_TEXT)[0] == 200 and held == [False], "a delete ran with no start notice: %s" % held
+            finally:
+                cs.push_line, globals()["push_release"] = real_line, fake_push
+            state["db"] = []
+            n_runs = len(runs)
             # 12 a PIN change blocks for a day
             pin_changed(now[0])
             assert not unlock_valid("d:" + dev, now[0] + 1)
@@ -11992,7 +12172,7 @@ def push_address_selftest():
     """(row 679, F3) The owner's confirm of the push addresses, on real git repos with remotes nothing ever contacts; the release, the board and
     the push itself are stand-ins."""
     import inspect
-    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "release_view")
+    names = ("PUSH_RUNNER", "release_load", "release_check", "public_repo_check", "push_release", "board_doc", "release_view", "release_database")
     keep = {n: globals()[n] for n in names}
     saved = UNLOCK["marks"], UNLOCK["block"], dict(VIEW_TOKENS)
     UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
@@ -12037,7 +12217,7 @@ def push_address_selftest():
                 assert verb in ("config", "remote"), "not a local read: %r" % (verb,)
                 return keep["PUSH_RUNNER"](argv, cwd, left)
             board = {"state": "ok", "rev": "r1", "rows": [{"n": "668", "col": "ready", "tags": []}]}
-            globals().update(PUSH_RUNNER=reads_only, release_load=lambda p, at=None: dict(state["rel"]), release_check=lambda p, r: (True, "ok"),
+            globals().update(PUSH_RUNNER=reads_only, release_load=lambda p, at=None: dict(state["rel"]), release_check=lambda p, r: (True, "ok"), release_database=lambda p, r: [],
                              public_repo_check=lambda p, d, c: (True, "ok"), release_view=lambda p, r: {}, push_release=fake_push, board_doc=lambda p: board)
 
             def press(typed_at=None):
