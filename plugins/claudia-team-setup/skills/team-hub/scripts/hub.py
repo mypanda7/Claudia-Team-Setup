@@ -8008,6 +8008,8 @@ def read_password(path):
 def pin_set(state_dir, project):
     """(card 645) Read-only: False only for a team project with no password file; one that cannot be read counts as set, and nothing
     of it is returned. The file beside the state file a client would use (P267) counts too."""
+    if str(project).replace("/", "\\").startswith("\\\\"):  # a \\?\ or share spelling would look up another state file name
+        return True
     paths = (password_file(state_dir, project), client_state(state_dir, project)[:-len(".json")] + "-password.json")
     return not has_team(project) or any(read_password(p) != "off" for p in paths)
 
@@ -11370,6 +11372,7 @@ def pin_set_selftest():
 
         assert answer() == "pin=no\n" and not os.path.exists(sd), "no state folder yet"
         assert answer(base) == "pin=yes\n", "a folder with no team read as no PIN"
+        assert answer("\\\\?\\" + proj) == "pin=yes\n", "a second spelling of the folder read as no PIN"
         os.mkdir(sd)
         assert answer() == "pin=no\n" and not os.listdir(sd), "no password file, and nothing written"
         pfile = password_file(sd, proj)
