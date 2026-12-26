@@ -2726,16 +2726,17 @@ def git_exe(project):
 
 
 def git_fixed(git, ssh=""):
-    """(row 737 C7) The head of every git command of the hub: a repo's own config cannot run a program during it (fsmonitor, hooks, ssh).
+    """(row 737 C7) The head of every git command of the hub: a repo's own config cannot run a program during it (fsmonitor, hooks, ssh),
+    and `git replace` cannot show it something else than what a push sends.
     A command that goes to the network passes ssh="ssh": git's own default, where an empty one would be run as the command."""
-    return [git, "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "core.sshCommand=" + ssh]
+    return [git, "--literal-pathspecs", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "core.sshCommand=" + ssh]
 
 
 def run_git(git, project, args, out=False, timeout=None):
     """(exit code, stdout or None); (None, None) when git did not run or ran too long. Fixed argv, no shell, no GIT_*
     variables, no prompt, no stdin; stderr is dropped and stdout is read only when out is set, never logged or returned."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
-    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_TERMINAL_PROMPT"], env["GIT_GRAFT_FILE"] = "0", os.devnull  # a graft file rewrites history for this computer only
     kw = {"creationflags": 0x08000000} if WIN else {"start_new_session": True}
     left = timeout or GIT_TIMEOUT
     if CLEAR_END[0] is not None and timeout is None:  # one overall deadline: each call gets what is left, none starts after it
@@ -3741,6 +3742,10 @@ def release_selftest():
         pr, tr = entry("project", [p1, p2]), entry("team", [t1], ["663"])
         assert release_check(proj, {"repos": [pr, tr]}) == (True, "ok"), "FAIL good pair"
         chk("list short", [entry("project", [p2])], "list")
+        grafts = pathlib.Path(proj, ".git", "info", "grafts")  # git's older way to the same trick: it would hide p1 from the list
+        grafts.write_text("%s %s\n" % (p2, p0))
+        chk("a graft hides a commit", [entry("project", [p2])], "list")
+        grafts.unlink()
         chk("list long", [entry("project", [p0, p1, p2])], "list")
         chk("missing commit", [entry("project", [p1, "a" * 40])], "missing")
         g(proj, "checkout", "-q", "-b", "side", p2)
@@ -3824,6 +3829,13 @@ def release_selftest():
         assert [e["deletes"] for e in got] == [True, True, True, False] and v["repos"][0]["deletes"] == 3 and v["backup"] == at[:10], "FAIL view: %s" % got
         assert got[0]["says"] == "the thing Alpha" and got[0]["sql"] == room and got[2]["contains"] and not got[3]["contains"], "FAIL the SQL shown"
         assert push_bound("d", got) != "d" and push_bound("d", []) == "d" and push_bound("d", got) != push_bound("d", got[:1]), "FAIL the token binding"
+        # (QA B3) `git replace` changes what git reads, never what is pushed: the hub reads the real object
+        rel = migrations(("003_tidy.sql", "delete from scraps;\n"), backup=None)
+        harmless = os.path.join(base, "harmless.sql")
+        pathlib.Path(harmless).write_text("SELECT 1;\n")
+        blob = g(proj, "rev-parse", rel["repos"][0]["tip"] + ":db/migrations/003_tidy.sql")
+        g(proj, "replace", blob, g(proj, "hash-object", "-w", harmless))
+        assert check(rel) == (False, "delete"), "FAIL a delete hidden by git replace: %s" % (check(rel),)
 
     # (row 737 C7) a repo config that names a program is overridden on every git call of the hub; a hook only runs for the board commit
     with tempfile.TemporaryDirectory() as base:
