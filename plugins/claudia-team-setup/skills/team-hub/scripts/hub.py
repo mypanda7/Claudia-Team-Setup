@@ -11691,6 +11691,10 @@ def clean_remove(project, git, item, done, now):
     if word:
         return word
     try:
+        # (K4) git removes file by file and would leave a copy in use half gone. Windows refuses to rename a folder with an open file or a
+        # working folder inside, so that is asked first, before even a link goes. shortcut: macOS and Linux let it go, and remove it whole
+        os.rename(path, path + ".removing")
+        os.rename(path + ".removing", path)
         for rel in links:  # K3: the link only, never what it points at
             full = os.path.join(path, *rel.split("/"))
             if not _is_link(full):
@@ -12775,6 +12779,21 @@ def clean_selftest():
                 pathlib.Path(hid, "f.txt").write_text("changed")
                 g(hid, "update-index", flag, "f.txt")
                 assert look(flag[2:]) == "unsaved changes", "FAIL an edit hidden by %s may go: %s" % (flag, look(flag[2:]))
+            if WIN:  # (QA B2) a copy in use is left whole; only Windows stops a removal half way
+                busy = copy("busy")
+                gone = lambda: clean_remove(pj, git_exe(pj), item("busy"), set(), now)
+                whole = lambda: os.path.exists(os.path.join(busy, ".git")) and os.path.exists(os.path.join(busy, "f.txt"))
+                with open(os.path.join(busy, "f.txt")):
+                    said = gone()
+                assert said == "in use" and whole(), "FAIL a copy with an open file: %s" % said
+                inside_it = subprocess.Popen([sys.executable, "-c", "print(1, flush=True); input()"], cwd=busy, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                try:
+                    inside_it.stdout.readline()
+                    said = gone()
+                    assert said == "in use" and whole(), "FAIL a copy a program works in: %s" % said
+                finally:
+                    inside_it.communicate(b"\n", timeout=30)
+                assert gone() == "removed", "FAIL the copy stayed after it was let go"
         finally:
             CLEAN_ROOT[0] = saved
 
