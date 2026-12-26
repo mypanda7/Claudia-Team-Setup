@@ -151,8 +151,8 @@ style or the plan.
    return `UNCLEAR: <one question>` for it. Never pick the expected result yourself.
 
 ## Result
-Before you report a PASS, run `team.py records handoff <turn folder>/record-<piece>.md` from the project root: while it says
-a full selftest run is still owed, report no `QA: PASS` and name what is owed (card 855).
+Whoever files a `QA: PASS` into the record (you, or the session that ran you) then runs `team.py records handoff <turn folder>/record-<piece>.md`
+from the project root before reporting it: if it says a full selftest run is still owed, take the PASS out and name what is owed (card 855).
 A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): give no `QA: PASS` while one
 is not marked under `## Result` as put to the owner; name it and hand the record back without a verdict (P190, P197).
 Write it under `## QA` of `<turn folder>/record-<piece>.md`, leaving every other section as it is (for a whole turn or an
