@@ -56,7 +56,7 @@ dismissed state, so the step waits for the click (or a typed reply).
    its title ends with "Tech Lead" (ignoring case and spaces). Then go to case B (step 6).
    Otherwise, case A (step 5).
 5. **Case A: this session is not the Tech Lead.** Start no sub session here: only the AI Tech Lead
-   starts the six team sub sessions, so they sit under it on every installation (owner, 2026-11-27); only the Advisor starts its own, Legal Team, GTM, Researcher and The Council, and only the AI Sales Manager its five.
+   starts the six team sub sessions, so they sit under it on every installation (owner, 2026-11-27); only the Advisor starts its own, Legal Team, GTM, Researcher and The Council, and only the AI Sales Manager its six.
    - Create `<project folder>/.handoff/team-setup-started` holding one line, today's date, so the
      sessions started from now on never get the setup notice.
    - The Tech Lead, by step 3. More than one matches: list them and ask me which one leads (I
