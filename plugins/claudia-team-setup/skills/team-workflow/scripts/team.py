@@ -2452,6 +2452,66 @@ def owed_problems(r: Path, parts: dict, text: str) -> list:
             "VERIFY: full selftest ... on <that commit or a later one> -> exit 0"]
 
 
+# card 866: a command is a program or script with at least one argument, in backticks on a brief's VERIFY line
+RUNNER = re.compile(r"(?i)^(?:python3?|py|node|npm|npx|pnpm|yarn|git|grep|rg|pytest|cargo|go|make|bash|sh|gh|dotnet|flutter|gradlew|mvn|swift|tsc)$|\.(?:py|mjs|cjs|js|sh|ps1)$")
+NOT_SHOWN = re.compile(NOT_DONE.pattern.replace("(?:DONE|RUN)", "(?:DONE|RUN|PROVEN)"))
+
+
+def command_words(text: str) -> list:
+    """The words two writings of one command share: no interpreter, its flags, settings, placeholders or folders."""
+    words = (w.rstrip(",.;:()").replace("\\", "/").rsplit("/", 1)[-1]
+             for w in re.sub(r"<[^<>]*>|\.\.\.|[\"'`]", " ", text).split()
+             if w not in ("-B", "-I", "-u") and not re.match(r"[A-Z_]+=|(?:python3?|py)(?:\.exe)?$", w, re.I))
+    return [w for w in words if w]
+
+
+def brief_command_problems(n: str, brief: str, result: str) -> list:
+    """card 866: each such command is in a VERIFY line of the result, or under NOT DONE / NOT RUN / NOT PROVEN.
+    shortcut: the words are matched in any order, and prose without backticks is not read."""
+    runs = [f"{label} {v}" for label, v in red_values(result, VERIFY_HEAD)]
+    shown = [set(command_words(x)) for x in runs + NOT_SHOWN.findall(result)]
+    every = any(FULL_SELFTEST.search(x) for x in runs)  # "every selftest that reads a changed file" runs each one
+    out = []
+    for _, value in red_values(brief, VERIFY_HEAD):
+        for command in re.findall(r"`([^`\n]+)`", value):
+            raw, words = command.split(), command_words(command)
+            if (len(raw) < 2 or not RUNNER.search(raw[0].replace("\\", "/").rsplit("/", 1)[-1])
+                    or "commit-team" in words or words[:2] == ["git", "archive"] or every and "selftest" in words):
+                continue
+            if not any(set(words) <= have for have in shown):
+                out.append(f"the brief's VERIFY command `{command}` is not in {n}: write its VERIFY line, "
+                           f"or list it under NOT DONE, NOT RUN or NOT PROVEN")
+    return out
+
+
+# as NOT_DONE's block, and it stops at an upper-case word at the left margin too (a long "DEVIATIONS (...):" heading)
+OWNER_BLOCK = re.compile(NOT_DONE.pattern.replace("NOT (?:DONE|RUN)", "OWNER ANSWERS").replace("|#|", "|#|[A-Z]{3,}\\b|"))
+# a question id, a memory id, a numbered rule or requirement, or a record file
+ANSWER_ID = re.compile(r"\b(?:[0-9a-f]{16}|M\d{4,}|(?:R|P|PS)\d+)\b|[\w-]\.md\b")
+
+
+def answer_id_problems(n: str, result: str) -> list:
+    """card 866: an OWNER ANSWERS entry (each bullet, else the whole value) that declares a change points to its
+    answer. "none" and "not applicable" declare none, unless they quote an answer (a quote beside "owner" or "answer")."""
+    out = []
+    for block in OWNER_BLOCK.findall(result):
+        entries, depth = [], None
+        for line in block.splitlines():
+            item = RED_ITEM.match(line.lstrip())
+            indent = len(line) - len(line.lstrip())
+            if item and (depth is None or indent <= depth):
+                depth = indent
+                entries.append(line.lstrip()[item.end():])
+            elif entries:
+                entries[-1] += " " + line.strip()
+        for entry in entries or [" ".join(block.split())]:
+            none = re.match(r"[\s*`_]*(?:none|nothing|not applicable|n/a)\b", entry, re.I)
+            if entry.strip() and not (none and not (owner_quotes(entry) and re.search(r"(?i)\b(?:owner|answer)", entry))) and not ANSWER_ID.search(entry):
+                out.append(f"OWNER ANSWERS names no answer in {n}: {entry.strip()[:60]}; add its question id, M####, "
+                           f"rule number or record .md file")
+    return out
+
+
 def rec_handoff(a) -> None:
     """Read from disk, so it sees an unstaged record and one in a git-ignored .handoff/ (PS88)."""
     r, probs = root(), []
@@ -2462,6 +2522,7 @@ def rec_handoff(a) -> None:
             parts = sections(text)
             owed = owed_problems(r, parts, text)
             probs += owed or full_check_problems(r, n, parts["Result"], text)
+            probs += brief_command_problems(n, parts["Brief"], parts["Result"]) + answer_id_problems(n, parts["Result"])
             text = parts["Result"]
         probs += handoff_problems(r, n, text) if text.strip() else [f"nothing to check in {n}: no file or an empty ## Result"]
     for x in probs:
@@ -2527,9 +2588,9 @@ def handoff_selftest() -> None:
         sha, later = commit("a.test.ts", "expect(1)\n"), commit("b.txt", "a fix\n")
         (r / ".handoff" / "t1").mkdir(parents=True)
 
-        def handoff_of(result: str, qa: str = "") -> tuple:
+        def handoff_of(result: str, qa: str = "", brief: str = "") -> tuple:
             (r / ".handoff" / "t1" / "record-P1.md").write_text(
-                "# Record P1\n\n## Brief\nCOMMIT: 1234abc\n\n## Result\n" + result + "\n## QA\n" + qa, encoding="utf-8")
+                "# Record P1\n\n## Brief\nCOMMIT: 1234abc\n" + brief + "\n## Result\n" + result + "\n## QA\n" + qa, encoding="utf-8")
             p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P1.md"], cwd=r,
                                capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             return p.returncode, p.stdout + p.stderr
@@ -2572,6 +2633,38 @@ def handoff_selftest() -> None:
                 (two + verify + after + red + "CLEAN-UP: none\n" + owed + ran(sha), passed, True)):  # run on an older commit
             code, said = handoff_of(result, qa)
             assert (code, "full selftest run is still owed" in said) == ((5, True) if due else (0, False)), (result, qa, code, said)
+        # card 866: a command in backticks on a brief's VERIFY line is shown as run, or listed as not run
+        asks = "VERIFY: `python x/team.py records selftest` on a `git archive` copy, then `team.py git commit-team`.\n"
+        for brief, extra, named in (
+                (asks, "", True),
+                (asks, f"VERIFY: team.py git selftest -> exit 0 on {sha}\n", True),
+                (asks, f'VERIFY: python -B "C:/made up/team.py" records selftest -> exit 0 on {sha}\n', False),
+                (asks, f"VERIFY: every selftest that reads a changed file, on {sha} -> exit 0\n", False),
+                (asks, "NOT RUN:\n- team.py records selftest: the caller runs it\n", False),
+                (asks, "NOT PROVEN HERE: `team.py records selftest`\n", False),
+                ("VERIFY: team.py records selftest and the `hub ok` line in `team.py`.\n", "", False)):
+            code, said = handoff_of(base + extra, brief=brief)
+            assert (code, "brief's VERIFY command" in said) == ((5, True) if named else (0, False)), (brief, extra, code, said)
+        # card 866: a declared change from an owner answer points to the answer or its record
+        hub_id = "0123456789" + "abcdef"
+        for answers, named in (
+                ('"Use red now."', True),
+                ("the button is now red, as the owner asked", True),
+                (f'"Use red now." ({hub_id})', False),
+                ('"Use red now." (M0001)', False),
+                ('"Use red now.": R195', False),
+                ('"Use red now.": PS3', False),
+                ('"Use red now.": design/red-proposal.md', False),
+                ("none: no copy or control change", False),
+                ('none: the owner answered "1"', False),
+                ('none: the owner said "keep it red"', True),
+                ('none: the chat line "Address confirmed." is the proposal\'s', False),
+                ('none: no copy change\nDEVIATIONS (details the brief did not give, none an owner answer):\n- ten a minute', False),
+                ("not applicable: no screen", False),
+                ('\n- "Use red now." (M0001)\n- "Hide the old link."', True),
+                ('\n- "Use red now." (M0001)\n- "Hide the old link."\n  answers.md', False)):
+            code, said = handoff_of(base + f"OWNER ANSWERS: {answers}\n")
+            assert (code, "names no answer" in said) == ((5, True) if named else (0, False)), (answers, code, said)
         failed, unsaid, old = "failed or unrun", "does not say exit 0", "names the last COMMIT"
         for result, want in (
                 ("", "nothing to check"),
@@ -4285,6 +4378,7 @@ def push_gate_selftest() -> None:
         records(c, record_p=f"## Result\n\nQA: PASS {sha}\nVERDICT: PASS {sha}\n")
         assert stops(push()), "PS57: a verdict outside ## QA and ## Audit does not count"
         for passing in (rec(f"RE-TEST {sha}: PASS", f"**VERDICT: PASS** for the code of {sha}. More words."),
+                        rec(f"QA: PASS {sha}", f"VERDICT: PASS {sha}\nREASON: none\nASKED: 2026-12-26 10:00\nANSWERED: 2026-12-26 10:05"),
                         f"## QA ({sha}, 2026-12-24)\nPASS. All cases.\n## Audit (round 2, {sha})\n\nVERDICT: PASS\n",
                         f"## QA (diff {old}..{sha})\nQA: PASS\n## Audit\nVERDICT: PASS (auditor, {sha})\n"):
             records(c, record_p=passing)
