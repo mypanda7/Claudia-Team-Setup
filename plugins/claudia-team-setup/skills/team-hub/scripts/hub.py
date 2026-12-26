@@ -10901,13 +10901,13 @@ def push_press(hub, op, me, now=None):
         if any(not seen[r["name"]]["now"] or seen[r["name"]]["now"] != seen[r["name"]]["was"] for r in rel["repos"]):
             return end(409, push_address_answer("remote", seen, key, now), "remote")
         with cs.push_lock:
-            now += time.monotonic() - asked  # (card 856) every check below uses the time after the wait for a turn
+            pressed, now = now, now + time.monotonic() - asked  # (card 856) every check below uses the time after the wait for a turn
             late = push_late(hub, rel, rows, rev, now)  # (plan step 6) the cheap checks again, now that nothing else can start a push
             if late:
                 return end(*late)
             if not cs.confirmed(me):  # (row 784) a browser removed while this press waited starts nothing
                 return end(403, {"error": "confirm"}, "locked")
-            if not unlock_valid(key, now):  # again under the lock: a PIN change since the first look cleared it
+            if not (unlock_valid(key, pressed) and unlock_valid(key, now)):  # again under the lock: at the press and after the wait; a PIN change clears it
                 return end(403, {"error": "pin"}, "locked")
             run = {"v": 1, "id": secrets.token_hex(4), "at": utc(), "cards": cards,
                    "repos": {r["name"]: {"sha": r["tip"][:7], "state": "running"} for r in rel["repos"]}, "state": "running", "told": False}
@@ -11896,6 +11896,16 @@ def push_address_selftest():
             got = press(now[0] - UNLOCK_SECONDS + 0.2)
             cs.push_lock = turn
             assert got == (403, {"error": "pin"}) and not runs and not push_digest_used(db, state["rel"]["_digest"]), "pushed on a window that ended while it waited: %s" % (got,)
+
+            class Retyped(Late):  # the PIN is typed again in this browser during the wait
+                def __enter__(self):
+                    got = Late.__enter__(self)
+                    unlock_set("d:" + dev, now[0] + 0.1)
+                    return got
+            cs.push_lock = Retyped()
+            got = press()
+            cs.push_lock = turn
+            assert got == (403, {"error": "pin"}) and not runs and not push_digest_used(db, state["rel"]["_digest"]), "a PIN typed during the wait let the press through: %s" % (got,)
             # 5 the same release now pushes
             assert press() == (200, {"state": "pushing"}) and runs == [stored()], runs
             # 6 the address changes later: the press stops again and shows old and new; only the changed one is told again
