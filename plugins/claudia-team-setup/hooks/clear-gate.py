@@ -87,7 +87,7 @@ def vague_skip(text: str) -> bool:
 MAIN = ("tech-lead", "project-manager", "optimization", "advisor", "sales-manager")
 # A sub session's reports to its parent pass (P153); `dev-<platform>` is a developer too (P154).
 PARENT = {"fullstack": "developer", "android": "developer", "apple": "developer",
-          **dict.fromkeys(("lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager"), "sales-manager")}
+          **dict.fromkeys(("lead-gen", "lead-manager", "lead-nurturer", "account-manager", "community-manager", "ads-manager"), "sales-manager")}
 
 
 def registry_base(payload: dict):

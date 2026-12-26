@@ -586,7 +586,7 @@ def split_step_selftest() -> None:
 
 # Effort and helper models, from The Council's list (2026-12-25): the lines that must stay, line breaks ignored.
 KEPT = (
-    ("commands/start-team.md", "the AI Sales Manager and its five Sales sub sessions start at `medium` effort"),
+    ("commands/start-team.md", "the AI Sales Manager and its six Sales sub sessions start at `medium` effort"),
     ("sessions/sales-manager-session.md", "model sonnet, effort medium"),
     ("sessions/advisor-session.md", "GTM and the Researcher start at `medium` effort"),
     ("skills/team-workflow/SKILL.md", "is always started with a named `model`"),

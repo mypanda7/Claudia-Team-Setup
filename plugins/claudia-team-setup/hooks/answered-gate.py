@@ -59,10 +59,10 @@ RELAY = re.compile(r"(?i)(\b(ask|put|pass|relay|forward|check)\w* (it |this |tha
 # PS89: the report the team's rules order. Whole message only and no free word, as a question fits in any free text.
 WHO = (r"(?:(?:AI )?(?:Tech Lead|Project Manager|Team Optimization|Advisory Committee|Sales Manager)|Business Analyst|Designer"
        r"|(?:(?:Lead|Full Stack|Android|Apple) )?Developer|QA(?: Engineer)?|DevOps|Security|Legal(?: Team)?|GTM|Researcher"
-       r"|The Council|Lead Gen Specialist|Lead Manager|Lead Nurturer|Account Manager|Community Manager)")
+       r"|The Council|Lead Gen Specialist|Lead Manager|Lead Nurturer|Account Manager|Community Manager|Ads Manager)")
 SLUG = (r"(?:tech-lead|project-manager|optimization|advisor|sales-manager|business-analyst|designer|developer|fullstack"
         r"|android|apple|qa|devops|security|legal|gtm|researcher|council|lead-gen|lead-manager|lead-nurturer"
-        r"|account-manager|community-manager)")
+        r"|account-manager|community-manager|ads-manager)")
 REPORT = re.compile(r"(?i)\s*(?:\[(?:claudia-team-setup|startup-team):(?:" + SLUG + "|" + WHO + r")\]\s*)?"
                     r"(?:CLEAR: skipped,? (?:card|row)s? [0-9]{1,5}(?:(?:, | and )[0-9]{1,5}){0,9} (?:is|are) (?:still )?"
                     r"(?:open|pending|queued|in progress)(?: with you)?\.?[ \t]*\r?\n\s*)?"
