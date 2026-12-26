@@ -194,6 +194,14 @@ How you count, with your read-only shell (card 850):
 - Point 5: a deleted folder cannot be looked at again, so judge it from the approved list and from the deleting session's
   record and log, which show each check; a check they do not show is a miss.
 
+## Built page files saved past the loose word guess (card 723)
+"I want marshal to ensure doublecheck if real passwords and keys pass through." (owner, 2026-12-26)
+
+The rest of this section is plain rule text (M0782). Double-check the narrow built-page exception of the commit secret
+check before it goes out, and every time built page files (`skills/team-hub/page-dist`) are saved past the loose word
+guess: check them for real passwords and keys, with `grep -c` or `grep -l`, never `-o`. Report by kind and file, never a
+value.
+
 ## The owner's "Needs you" list, at each sweep (card 843)
 "make sure that only cards that really need my attention show up there. Include this in marshall's job." (owner, 2026-12-25)
 
