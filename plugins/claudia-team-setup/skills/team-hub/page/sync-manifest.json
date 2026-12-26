@@ -1,5 +1,5 @@
 {
- "sourceCommit": "ccbc48baa98ec3ab864236a1be7c6d69f4b11a46",
+ "sourceCommit": "7a8cdc9d91215baf8b624bece7c4e9b69e14dfb7",
  "pluginVersion": "0.11.794",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
@@ -265,8 +265,8 @@
    "clean": "5ecc97c005d376edd66271c2e488db9f50cc990eea4f38c68e0e0e1e1f603dcd"
   },
   "app/src/hub/Board.tsx": {
-   "source": "1cdb3f4bf15c46992c1cd73b252979c717e4be7d4c62edae7f2c1387309ee90f",
-   "clean": "b180280f82585db913c82195277be4120946616b3127af323fac10a839723747"
+   "source": "d7fb159fb3bb0502b2f9d3f53dcec04308ab218fa6f50fc2331ff4f97891247e",
+   "clean": "d3df2ed72c142237467a10350fc97787657d70f29a70e011802e1c4235819dad"
   },
   "app/src/hub/CardHover.tsx": {
    "source": "7f9824a39f4c8238984b8a8820e0fd902f0b43d14ef63220c042d22eaeb9f51b",
@@ -401,8 +401,8 @@
    "clean": "843d8b97cc5504d67fd65a1bdb204d509c11ed5b22ca87eb3d1063d10d64c088"
   },
   "app/src/hub/find.ts": {
-   "source": "cdd196c97646ae686aeed42e83375b3774cb54b1f36e31ce49dda09e504af59f",
-   "clean": "1aeb84c10d9226317e2540dd0a14d9f50ec0ffc9829b80f4f68b9b7ec03ab363"
+   "source": "3cdbbdad5f27e01751b75f8647da513a5adc5a225c052de8a6c69889d713c220",
+   "clean": "aed2c88b2ee3ee3ef7536e43ace5f99ada03bf5c9cc5373ed90af76894a165e8"
   },
   "app/src/hub/flags.ts": {
    "source": "a76b41b8a1e34f923a1dfb5c0c9ca5ce43f233c2deffedcca95c167cbcf571f4",
@@ -421,8 +421,8 @@
    "clean": "09638ef3536069a84d82886d34add6b9114afa1fb014b5e4192bd49c3c30bc6c"
   },
   "app/src/hub/hub.css": {
-   "source": "c8b3c589a196f5d3b0c69c13e84cc8ae1a78490d2c0946d0463b5c716218dcec",
-   "clean": "6d2a2a184d460e49ba68863c811a0a2bd54514f9e2af9f26f516337ff91dca32"
+   "source": "42b5f83ec623abecb9dd22e40a830fdb6fc4572130bb1627c7a33df02908e737",
+   "clean": "1b8ada6c0ed1ef4bdb44abf6850d4c7f9364862d101d981ea885f6de208ca4f0"
   },
   "app/src/hub/leads.ts": {
    "source": "8303aa2e3ccc5284faa294f64584810a3a8e5bf0686ebb930ea93d05256c7a84",
@@ -441,8 +441,8 @@
    "clean": "1db3c110e45980d01c5297fea7d6f1d796c37a3e065c5540ca80e570871c8d47"
   },
   "app/src/hub/marks.ts": {
-   "source": "3efb2d9a6f32f11d48da0f91d03dc27462f39c7dc16bc77e78f971eedf32fccf",
-   "clean": "79ab5311c254a7173d2661ab6a910451902d84b17600e6e1e080a3eebf5ea7eb"
+   "source": "cc2d9105905b2dded42b9f8ffeeea5894ab96c399a634a999b13cd7bc913bd4f",
+   "clean": "61744af241f0a608d1f753a1766bf0ddc86f5b693d44df61a368425cae79a895"
   },
   "app/src/hub/notices.ts": {
    "source": "e0935a0bfa3c124188ab23fa8c48ccff9fc963896c515d090c6fc9aea1331641",

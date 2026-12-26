@@ -35,7 +35,7 @@ export function cardLine(row: Timed, f: Fmt = local, now = new Date().toISOStrin
   if (m.paused && isPaused(m)) return `${pausedAt(m.paused.at, f)}${waitingFor(m.paused.who) && ` · ${waitingFor(m.paused.who)}`}`;
   if (m.started && m.resumed && m.resumed >= m.started) return `Resumed ${f(m.resumed)} · Started ${f(m.started, true)}`;
   if (m.started) return `Started ${f(m.started)}${m.created ? ` · Created ${f(m.created, true)}` : ''}`;
-  return m.created ? `Created ${f(m.created, true)} · ${row.col === 'backlog' || row.col === 'triage' ? 'Not started yet' : ageText(m.created, now)}` : null;
+  return m.created ? `Created ${f(m.created, true)} · ${row.col === 'good' || row.col === 'backlog' || row.col === 'triage' ? 'Not started yet' : ageText(m.created, now)}` : null;
 }
 
 export function openLines(row: Timed, f: Fmt = local): string[] {

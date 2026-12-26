@@ -1750,7 +1750,7 @@ SECRET_LIKE = re.compile(
 SUB_RE = re.compile(r"- \[( |x)\] #([0-9]{1,6}[a-z]?) (\S.*)")
 BOARD_LOCK = threading.Lock()
 TURN_RE = re.compile(r"^Turn folder:[ \t]*\.handoff/([0-9]{8}-[0-9]{6}-[A-Za-z0-9_-]+)/?(?=\s|$)", re.M)
-COLS = (("backlog", "Backlog"), ("triage", "Triage"), ("design", "Design"), ("plan", "Plan"), ("build", "Build"),
+COLS = (("good", "Good to have"), ("backlog", "Backlog"), ("triage", "Triage"), ("design", "Design"), ("plan", "Plan"), ("build", "Build"),
         ("qa", "QA"), ("audit", "Audit"), ("ready", "Ready to push"), ("done", "Live / Done"))
 MARK = re.compile(r"card moved to (%s) in (?:Claudia|Team Hub) [0-9]{4}-[0-9]{2}-[0-9]{2}" % "|".join(n for _, n in COLS), re.I)
 NEG = re.compile(r"\b(?:not|nothing|never|until|no|before)(?: yet| \w+)? (?:pushed|live)\b|\bgo(?:es|ing)? live\b", re.I)
@@ -1798,20 +1798,32 @@ PUSH_HOLD = re.compile(r"\bHold:\s*owner\b(?=\s*\(\s*(?:the )?push word(?=[;)]| 
 PUSH_TAG = re.compile(r"(?<![`'\"\w])Hold:\s*owner\s*\(\s*(?:the )?push word[^()]*\)\.?", re.I)
 
 
+# (card 863) history written in a bracket, one level of brackets inside; the words around it stay current
+WAS_BRACKET = re.compile(r"\(was:(?:[^()]|\([^()]*\))*\)", re.I)
+
+
+def stage_parts(text):
+    """(card 863) [the current words of a Stage (or Next) cell] or [current, history]: a "(was: ...)" bracket is dropped and
+    " Was: " starts the history. Every reader of those words cuts here."""
+    return re.split(r" was: ", WAS_BRACKET.sub(" ", text), 1, re.I)
+
+
 def stage_col(stage):
     """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides the column, but a card whose
     current part (before " Was: ") has one of the held, unfinished or dependency words, the wait for the owner's push word
-    alone aside, or its `Hold: owner` tag (PS59), is never Ready to push (P277, row 638; PS57)."""
+    alone aside, or its `Hold: owner` tag (PS59), is never Ready to push (P277, row 638; PS57). Done words are read only before
+    " Was: " and outside a "(was: ...)" bracket (card 863)."""
+    stage = WAS_BRACKET.sub(" ", stage)
     m = MARK.fullmatch(stage.split(";")[-1].strip())
     # the history after "Was:" is ignored, and the hub's own move marker is no word of the card after a wait (P277, row 638)
-    now = PUSH_WAIT.sub(" ", PUSH_HOLD.sub(" ", re.split(r" was: ", stage.rpartition(";")[0] if m else stage, 1, re.I)[0]))
+    now = PUSH_WAIT.sub(" ", PUSH_HOLD.sub(" ", stage_parts(stage.rpartition(";")[0] if m else stage)[0]))
     tags = ["held"] if HELD.search(now) else []
     if m:
         col = next(c for c, n in COLS if n.casefold() == m.group(1).casefold())
     else:
         text = NEG.sub(" ", MARK.sub(" ", stage))
-        head = re.split(r" was: ", text, 1, re.I)[0]  # an audit pass named only in the history is not the card's state now (P277, row 638)
-        col = next((c for rx, c in STAGE_MAP if rx.search(head if c == "ready" else text)), None)
+        head = stage_parts(text)[0]  # done words and an audit pass in the history are not the card's state now (P277, row 638; card 863)
+        col = "good" if re.search(r"(?<!\bnot )(?<!\bno longer )\bqueued on the wishlist\b", head, re.I) else next((c for rx, c in STAGE_MAP if rx.search(head if c in ("done", "ready") else text)), None)
         if col == "audit" and not re.search(r"\bqa pass|\baudit fail", head, re.I):  # (card 843) Audit from the history alone
             if AUDITED.search(UNAUDITED.sub(" ", head)):  # it waits for no audit; "qa" as a held audited card, never "ready" by these words
                 col = "qa"
@@ -1870,7 +1882,7 @@ def parse_kanban(text):
         if col == "ready" and (re.search(r"\bwaiting\b", nxt, re.I) or DEPENDS.search(nxt)):
             col = "qa"
         shown = show(stage, 6000)
-        if col == "ready" and shown.endswith("\u2026") and not re.search(r" was: ", shown, re.I):  # cut: it may hide an id (PS61)
+        if col == "ready" and shown.endswith("\u2026") and len(stage_parts(shown)) == 1:  # cut: it may hide an id (PS61)
             col, tags = "qa", tags + ["partial"]
         out.append({**waiting, "line": i, "n": n if n and re.fullmatch(r"[0-9]{1,6}[a-z]?", n) else None,
                     "piece": show(piece, 2000), "stage": shown, "next": show(cell("next"), 2000),
@@ -2162,7 +2174,7 @@ def hold_who(text):
     "Assigned:" or "Was:". `owner` (with or without a bracket) means the owner, `session X` names X, `outside Y` names Y; a bracket
     after a name is dropped, a bracket alone after `session` names no one and after `outside` is the party; `none` names no one.
     Free words after Hold: name no one."""
-    m = HOLD_TAG.search(text or "")
+    m = HOLD_TAG.search(stage_parts(text or "")[0])
     body = re.split(r"\b(?:Assigned|Was):", m[1])[0] if m else ""
     body = re.sub(r"\([^()]*\)", lambda b: b[0].replace("|", "\x00").replace(";", "\x01").replace(".", "\x02"), body)
     names = []
@@ -2216,7 +2228,7 @@ def _hist_row(line):
 
 def history_marks(project, path):
     """{card number: {created, started, done, hold}} (ISO UTC minutes or None) from the git history of the board file: the first commit
-    that adds a row is its created, the first that moves it into Done its done, the first that moves it out of Backlog and Triage
+    that adds a row is its created, the first that moves it into Done its done, the first that moves it out of Good to have, Backlog and Triage
     into another column its started, the commit where the hold it is in now began its hold. Read-only (`git log -p` of that one file); {} when the folder has no .git, git does not run or
     its answer is too big. A row is left out when the history doubts it: removed, added again, added twice in one commit, edited
     with no earlier add (born before this history), or its Piece text shares no word with the one before (renumbered)."""
@@ -2261,7 +2273,7 @@ def history_marks(project, path):
                     continue
                 if col == "done" and s["done"] is None:
                     s["done"] = when
-                if col not in ("backlog", "triage", "done") and s["col"] in ("backlog", "triage") and s["started"] is None:
+                if col not in ("good", "backlog", "triage", "done") and s["col"] in ("good", "backlog", "triage") and s["started"] is None:
                     s["started"] = when
                 held = "held" in stage_col(cells[2])[1]
                 s["hold"] = (s["hold"] or when) if held else None  # when the hold the card is in now began
@@ -2275,7 +2287,7 @@ class CardMarks:
     """Per card, the times the hub saw it change, in <sha16>-marks.json ({"v":2,"marks":{n: {created, started, startedBy, pauses
     [{at, why, who, resumed}], owner, doneTime, col}}}, ISO UTC minutes); path None = memory only. The first board answer of an
     empty store is the baseline: its cards are old, so their created, started and done stay unknown (null) until the hub sees them
-    change. Later: a new card's first sight = created; leaving Backlog and Triage = started, by the cards' assigned names (reset
+    change. Later: a new card's first sight = created; leaving Good to have, Backlog and Triage = started, by the cards' assigned names (reset
     when the assigned set changes to another non-empty one); a held tag = a new pause (every pause is kept, the last 20), its
     going = that pause's resume; first sight in Done, or the move into it = done. Never raises: a file that cannot be read or is not what the hub writes is left alone and the marks stay in
     memory; a failed write is tried again at the next change. At most DONE_KEEP cards, the oldest drop."""
@@ -2314,7 +2326,7 @@ class CardMarks:
                     m, h = self.marks.get(n), hist.get(n)
                     if m and h and m["created"] is None:
                         m["created"] = h["created"]
-                        if m["started"] is None and col not in ("backlog", "triage"):
+                        if m["started"] is None and col not in ("good", "backlog", "triage"):
                             m["started"] = h["started"]
                         if m["doneTime"] is None and col == "done":
                             m["doneTime"] = h["done"]
@@ -2350,9 +2362,9 @@ class CardMarks:
                     before = json.dumps(m, sort_keys=True)
                     tags, col, prev = r.get("tags", []), r.get("col"), m["col"]
                     owner = "|".join(sorted(r.get("assigned", [])))[:400]
-                    working = col not in ("backlog", "triage")
+                    working = col not in ("good", "backlog", "triage")
                     # a card filled from history has a created and a col but no first sight: its unknown started stays null until the hub sees it move or it is handed to someone else
-                    if working and m["started"] is None and (prev in ("backlog", "triage") or (prev is None and m["created"] is not None)):
+                    if working and m["started"] is None and (prev in ("good", "backlog", "triage") or (prev is None and m["created"] is not None)):
                         m["started"], m["startedBy"] = now, owner
                     elif owner and m["owner"] and owner != m["owner"] and (m["started"] or working) and col != "done":
                         m["started"], m["startedBy"] = now, owner  # a hand-over
@@ -3735,7 +3747,7 @@ def drop_pushed(project, rows):
     for r in rows:
         if r["col"] != "ready":
             continue
-        parts = re.split(r" was: ", r["stage"], 1, re.I)
+        parts = stage_parts(r["stage"])
         ids = PUSHED_ID.findall(parts[0])
         cut = len(parts) == 1 and r["stage"].endswith("\u2026")  # a cut cell may hide an unpushed id (P277)
         if ids and tips is None:  # no git call until a Ready row needs one (P277)
@@ -12566,6 +12578,78 @@ def marks_backfill_limits_selftest(tmp):
         globals().update(was)
 
 
+def good_stage_selftest(tmp):
+    """(card 852) The Good to have stage: which Stage text is in it, and that a card in it has not started. Fakes only."""
+    bad = []
+    same = lambda got, want, why: None if got == want else bad.append("%s: %r" % (why, got))
+    mark = lambda name: "card moved to %s in Claudia 2026-12-14" % name
+    for why, stage, col in (("queued on the Wishlist", "queued on the Wishlist", "good"), ("any case", "Queued ON the wishlist", "good"),
+                            ("design only after Was:", "queued on the Wishlist. Was: design approved; brief ready", "good"),
+                            ("the phrase only after Was:", "built x. Was: queued on the Wishlist", "qa"),
+                            ("not queued", "not queued on the Wishlist", "backlog"),
+                            ("no longer queued", "no longer queued on the Wishlist", "backlog"),
+                            ("the phrase in a (was:)", "built (was: queued on the Wishlist)", "qa"),
+                            ("done words in a (was:)", "built a fix (Was: live (0.9)), sent to QA", "qa"),
+                            ("a move marker out", "queued on the Wishlist; " + mark("Build"), "build"),
+                            ("a move marker in", "design asked; " + mark("Good to have"), "good")):
+        same(stage_col(stage)[0], col, why)
+    cm = CardMarks(None, lambda: "2026-12-01T10:00Z")
+    cm.stamp([{"n": "0", "col": "qa"}])
+    at = lambda n, col: cm.stamp([{"n": n, "col": col, "assigned": ["Ann"]}])[n]["started"]
+    same(at("1", "good"), None, "a new Good to have card started")
+    same(at("1", "backlog"), None, "Good to have to Backlog started")
+    same(at("1", "build"), "2026-12-01T10:00Z", "Good to have, Backlog, Build: no start")
+    at("2", "good")
+    same(at("2", "build"), "2026-12-01T10:00Z", "Good to have straight to Build: no start")
+    # the history read and the fill of old cards, on a fake git answer
+    pj = os.path.join(tmp, "good proj")
+    os.makedirs(os.path.join(pj, ".git"))
+    board, wish, rows, out = os.path.join(pj, "tasks.md"), "queued on the Wishlist", {}, ""
+    days = ({"1": wish, "2": wish, "3": "queued", "4": "queued"}, {"1": "queued", "2": "sent to Developer", "3": wish, "4": "sent to Developer"},
+            {"1": "sent to Developer", "4": wish})
+    for day, stages in enumerate(days, 1):
+        out += "@@%s 2026-11-0%dT10:00:00+00:00\n" % ("0" * 40, day)
+        for n, stage in stages.items():
+            line = "| %s | card %s words | %s | x |" % (n, "abcdefgh"[int(n)] * 5, stage)
+            out += ("-%s\n" % rows[n] if n in rows else "") + "+%s\n" % line
+            rows[n] = line
+    was = run_git, board_path
+    try:
+        globals().update(run_git=lambda *a, **k: (0, out.encode()), board_path=lambda project: board)
+        got = history_marks(pj, board)
+        same(got["1"]["started"], "2026-11-03T10:00Z", "history: Good to have, Backlog, Build")
+        same(got["2"]["started"], "2026-11-02T10:00Z", "history: Good to have straight to Build")
+        same(got["3"]["started"], None, "history: Backlog to Good to have started")
+        old = CardMarks(None, lambda: "2026-12-01T10:00Z")
+        old.stamp([{"n": "4", "col": "good"}], pj)
+        old.filler.join(60)
+        same(old.stamp([{"n": "4", "col": "good"}])["4"]["started"], None, "an old Good to have card was filled with a start")
+    finally:
+        globals().update(run_git=was[0], board_path=was[1])
+    assert not bad, "; ".join(bad)
+
+
+def was_done_selftest(tmp):
+    """(card 863) Done words after "Was:" are history: a reopened card is not in Live / Done, so Clear does not pick it."""
+    rows = (("1", "reopened. Was: live"), ("2", "sent to Developer. Was: QA PASS; pushed, live"), ("3", "queued again. Was: closed"),
+            ("4", "built a fix. Was: done in 0.9"), ("5", "live. Was: built"))
+    got = parse_kanban("| # | Piece | Stage |\n|---|---|---|\n" + "".join("| %s | a thing | %s |\n" % r for r in rows))[1]
+    drop_pushed(tmp, got)
+    cols = {r["n"]: r["col"] for r in got}
+    assert cols == {"1": "backlog", "2": "build", "3": "backlog", "4": "qa", "5": "done"}, "card 863: %r" % cols
+    pj = os.path.join(tmp, "was-pushed")  # a pushed id in a "(was: ...)" bracket is history too
+    os.makedirs(pj)
+    ready_git(pj, "init", "-q")
+    ready_git(pj, "commit", "-q", "--allow-empty", "-m", "c")
+    ready_git(pj, "update-ref", "refs/remotes/origin/main", "HEAD")
+    sha = ready_git(pj, "rev-parse", "HEAD")[:9]
+    got = parse_kanban("| # | Piece | Stage |\n|---|---|---|\n| 1 | a | audit PASS (was: pushed %s) |\n| 2 | b | audit PASS %s (was: built) |\n" % (sha, sha))[1]
+    drop_pushed(pj, got)
+    cols = [r["col"] for r in got]
+    assert cols == ["qa", "done"], "card 863, pushed id in history: %r" % cols
+    assert hold_who("built (was: Hold: owner)") == "", "card 863: a hold in history names no one"
+
+
 def marks_selftest(tmp):
     """The card time marks: first sight, started, hand-over, hold and release, Done, the file, the cap."""
     clock, path = ["2026-12-01T10:00Z"], os.path.join(tmp, "m-marks.json")
@@ -15146,6 +15230,8 @@ def run_selftest():
         ready_proof_selftest(tmp)
         ready_check_selftest(tmp)
         marks_backfill_limits_selftest(tmp)
+        good_stage_selftest(tmp)
+        was_done_selftest(tmp)
         priority_selftest(tmp)
         ensure_selftest(tmp)
         canon_selftest(tmp)
@@ -15634,7 +15720,7 @@ def kanban_selftest(hub, port, req, proj, tmp):
         ("QA PASS", "audit"), ("QA passed; nothing pushed", "audit"), ("AUDIT FAIL", "audit"),
         ("built, not live yet", "qa"), ("QA partial", "qa"), ("sent to QA", "qa"), ("sent to Developer", "build"),
         ("owner yes", "build"), ("design approved", "build"), ("brief ready", "build"), ("plan asked", "plan"),
-        ("design asked", "design"), ("found by QA", "triage"), ("from audit", "triage"), ("queued", "backlog"),
+        ("design asked", "design"), ("found by QA", "triage"), ("from audit", "triage"), ("queued", "backlog"), ("queued on the Wishlist", "good"),
         ("goes live with release 9", "backlog"), ("x; " + moved("QA"), "qa"), (moved("Live / Done") + "; built x", "qa"),
         (moved("Live / Done") + ", built x", "qa"), ("built; " + moved("ready to push").upper(), "ready"),
         ("x; card moved to QA in Team Hub 2026-12-14", "qa"),  # a row marked before the rename (P210)
@@ -15643,7 +15729,7 @@ def kanban_selftest(hub, port, req, proj, tmp):
         assert stage_col(stage)[0] == col, (stage, stage_col(stage))
     for n, (cid, name) in enumerate(COLS):
         assert stage_col("built; " + moved(name)) == (cid, []), (cid, n)
-    assert [c for c, _ in COLS] == ["backlog", "triage", "design", "plan", "build", "qa", "audit", "ready", "done"]
+    assert [c for c, _ in COLS] == ["good", "backlog", "triage", "design", "plan", "build", "qa", "audit", "ready", "done"]
     # (card 843) a QA pass or audit FAIL named only in the history moves no card to Audit when the current part names its stage
     for stage, col in (("built. Was: QA PASS", "qa"), ("queued again. Was: QA passed; built", "backlog"), ("QA PASS. Was: built", "audit"),
                        ("sent to the auditor. Was: QA PASS", "audit"), ("waiting for audit. Was: QA PASS; built", "audit"),
