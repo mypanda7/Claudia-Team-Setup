@@ -2,6 +2,7 @@ import { MenuIcon } from '../../components/icons';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { RoomEditInfo } from '@app/shared';
 import { api, ApiError } from '../../lib/api';
+import { useSession } from '../../lib/sessionContext';
 import { imgCors } from '../../lib/native';
 import { copy, fill } from '../../copy';
 import { toast } from '../../components/ui';
@@ -52,6 +53,7 @@ const refusal = (e: unknown, direct: boolean): string => {
 export function BackgroundItems({ groupId, has, direct, close, onSent }: { groupId: number; has: boolean; direct?: boolean; close: () => void; onSent: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const as = useSpeakingAs();
+  const look = useSession().acting?.mode === 'view';
   const ask = async (body: () => Promise<object>) => {
     try {
       await api.post(`/api/groups/${groupId}/background`, { ...(await body()), ...(direct ? {} : { as }) });
@@ -72,7 +74,7 @@ export function BackgroundItems({ groupId, has, direct, close, onSent }: { group
   return (
     <>
       <button onClick={() => (close(), input.current?.click())}><MenuIcon name="photo" />{copy.background.pick}</button>
-      {has && <button onClick={() => (close(), void ask(async () => ({ remove: true })))}><MenuIcon name="trash" />{copy.background.remove}</button>}
+      {has && !look && <button onClick={() => (close(), void ask(async () => ({ remove: true })))}><MenuIcon name="trash" />{copy.background.remove}</button>}
       <input
         ref={input}
         type="file"

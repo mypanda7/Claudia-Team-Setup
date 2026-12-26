@@ -6,11 +6,15 @@ import { useNavigate } from 'react-router';
 import type { InviteFound, InviteLookup, MemberInfo, RoomEmailInviteView, MessageInfo, ReportReason, UserStatus } from '@app/shared';
 import { REACTIONS } from '@app/shared';
 import { Avatar, FormField, Sheet, toast, ShoutCloud, CHAT_EMOJIS } from '../../components/ui';
-import { api, ApiError, APP_BASE, uuid } from '../../lib/api';
+import { Star } from '../../components/Star';
+import { TheirStars } from '../../components/TheirStars';
+import { api, ApiError, APP_BASE, refusedWhileActing, uuid } from '../../lib/api';
 import { copy, fill } from '../../copy';
 import { useSession } from '../../lib/sessionContext';
-import { AiPill, StarterPill } from './parts';
-import { isMine, statusFor } from './status';
+import { AiPill, StarterPill, time } from './parts';
+import { isMine, roomStars, statusFor } from './status';
+import { canEdit, canHide } from './hides';
+import { tapMissed } from './gone';
 import { MessageAnonButton, openDirect, useSpeakingAs } from './anonMessage';
 import { refreshDirect, useDirect } from '../entry/Shell';
 import { declineLine, inviteError, waitLine } from './inviteText';
@@ -106,6 +110,7 @@ export function MessageMenu(props: {
   teen: boolean;
   anchor: HTMLElement | null;
   mine: boolean;
+  gone?: boolean;
   onClose: () => void;
   onReply: (m: MessageInfo) => void;
   onReact: (m: MessageInfo, emoji: string) => void;
@@ -113,7 +118,10 @@ export function MessageMenu(props: {
   onReport: (m: MessageInfo) => void;
   onVote?: (userId: number, handle: string) => void;
   onDelete: (m: MessageInfo) => void;
+  onHide?: (m: MessageInfo) => void;
+  onEdit?: (m: MessageInfo) => void;
 }) {
+  const look = useSession().acting?.mode === 'view';
   const m = props.m;
   const download = useDownload(m, { teen: props.teen, mine: props.mine, hold: false });
   const photo = usePhotoSave();
@@ -124,6 +132,7 @@ export function MessageMenu(props: {
     fn();
     props.onClose();
   };
+  if (m.deleted && look) return null;
   if (m.deleted) {
     return (
       <MenuCard {...card}>
@@ -133,9 +142,10 @@ export function MessageMenu(props: {
       </MenuCard>
     );
   }
+  if (props.gone && look && !m.body && !download) return null;
   return (
     <MenuCard {...card}>
-      {(!__HUB__ || (!props.mine && m.id > 0)) && <div className="pc-react-row" role="group" aria-label={copy.chat.menu.react}>
+      {!props.gone && (!__HUB__ || (!props.mine && m.id > 0)) && <div className="pc-react-row" role="group" aria-label={copy.chat.menu.react}>
         {REACTIONS.map((e) => (
           <button key={e} className="pc-react-pick" onClick={run(() => props.onReact(m, e))} aria-label={`${copy.chat.menu.react} ${e}`}>
             {e}
@@ -143,25 +153,62 @@ export function MessageMenu(props: {
         ))}
       </div>}
       <div className="pc-menu">
-        <button onClick={run(() => props.onReply(m))}><MenuIcon name="reply" />{copy.chat.menu.reply}</button>
+        {!props.gone && <button onClick={run(() => props.onReply(m))}><MenuIcon name="reply" />{copy.chat.menu.reply}</button>}
         {m.body && (
           <button onClick={run(() => void navigator.clipboard.writeText(m.body ?? '').then(() => toast(copy.chat.copied)))}><MenuIcon name="copy" />{copy.chat.menu.copy}</button>
         )}
         {!__HUB__ && download && (
           <a href={download.href} download={download.name} aria-busy={download.photo && photo.busy ? true : undefined} onClick={(e) => { if (download.photo) photo.save(e, download.href, download.name); setTimeout(props.onClose); }}><DownloadIcon size={20} />{copy.chat.download}</a>
         )}
-        {!__HUB__ && !props.mine && m.userId && (
+        {canEdit(m, { hub: __HUB__, mine: props.mine, can: Boolean(props.onEdit) }) && (
+          <button onClick={run(() => props.onEdit?.(m))}><MenuIcon name="edit" />{copy.chat.menu.edit}</button>
+        )}
+        {!__HUB__ && !props.mine && m.userId && !look && (
           <>
             <button aria-label={fill(copy.chat.menu.mute, { handle })} onClick={run(() => props.onMute(m.userId!, handle))}><MenuIcon name="mute" />{copy.chat.menu.muteShort}</button>
             <button onClick={run(() => props.onReport(m))}><MenuIcon name="report" />{copy.chat.menu.report}</button>
-            {props.onVote && <button onClick={run(() => props.onVote?.(m.userId!, handle))}><MenuIcon name="vote" />{fill(copy.chat.menu.vote, { handle })}</button>}
+            {props.onVote && !props.gone && <button onClick={run(() => props.onVote?.(m.userId!, handle))}><MenuIcon name="vote" />{fill(copy.chat.menu.vote, { handle })}</button>}
           </>
         )}
-        {props.mine && m.id > 0 && (
+        {props.mine && m.id > 0 && !look && (
           <button className="pc-danger" onClick={run(() => props.onDelete(m))}><MenuIcon name="trash" />{copy.chat.menu.delete}</button>
+        )}
+        {canHide(m, { hub: __HUB__, mine: props.mine, can: Boolean(props.onHide) }) && (
+          <button className="pc-danger" onClick={run(() => props.onHide?.(m))}><MenuIcon name="trash" />{copy.chat.menu.hide}</button>
         )}
       </div>
     </MenuCard>
+  );
+}
+
+export function EditsSheet({ messageId, onClose }: { messageId: number | null; onClose: () => void }) {
+  const [rows, setRows] = useState<{ text: string; at: string }[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (messageId == null) return;
+    let live = true;
+    setRows(null);
+    setFailed(false);
+    api.get<{ edits: { text: string; at: string }[] }>(`/api/messages/${messageId}/edits`).then(
+      (r) => live && setRows(r.edits),
+      (e: unknown) => {
+        if (!live) return;
+        if (e instanceof ApiError && e.status === 404) { onClose(); toast(copy.chat.messageGone); } else setFailed(true);
+      },
+    );
+    return () => { live = false; };
+  }, [messageId]);
+  return (
+    <Sheet open={messageId != null} onClose={onClose} title={copy.chat.editsTitle}>
+      {failed && <p className="msg err" role="status">{copy.errors.generic}</p>}
+      {rows && (
+        <ul className="pc-vers">
+          {rows.map((v, i) => (
+            <li key={i} className="pc-ver">{v.text}<small>{fill(i ? copy.chat.changed : copy.chat.firstSent, { time: time(v.at) })}</small></li>
+          ))}
+        </ul>
+      )}
+    </Sheet>
   );
 }
 
@@ -225,8 +272,8 @@ export function ReportSheet({ target, onClose }: { target: ReportTarget | null; 
     try {
       await api.post('/api/reports', { reason, groupId: target.groupId, messageId: target.messageId, userId: target.userId, join: target.join, background: target.background, editId: target.editId, familyInviteId: target.familyInviteId, note: note || undefined });
       setState('done');
-    } catch {
-      setState('failed');
+    } catch (e) {
+      setState(refusedWhileActing(e) ? 'idle' : 'failed');
     }
   };
   return (
@@ -274,6 +321,7 @@ export function StartVoteSheet({ target, groupId, onClose, onStarted }: { target
       onStarted();
       onClose();
     } catch (e) {
+      tapMissed();
       setError(e instanceof ApiError && e.code === 'vote_already_open' ? copy.vote.alreadyOpen : copy.errors.generic);
     } finally {
       setBusy(false);
@@ -304,11 +352,12 @@ export function MembersList(props: {
   onReport: (userId: number) => void;
   onProfile?: (m: MemberInfo) => void;
 }) {
+  const { acting } = useSession();
   const [members, setMembers] = useState<MemberInfo[]>([]);
   const [q, setQ] = useState('');
   const [invited, setInvited] = useState<RoomEmailInviteView[]>([]);
   const load = () => api.get<MemberInfo[]>(`/api/groups/${props.groupId}/members`).then(setMembers, () => undefined);
-  const loadInvited = () => api.get<RoomEmailInviteView[]>(`/api/groups/${props.groupId}/email-invites`).then(setInvited, () => undefined);
+  const loadInvited = () => (acting ? undefined : api.get<RoomEmailInviteView[]>(`/api/groups/${props.groupId}/email-invites`).then(setInvited, () => undefined));
   useEffect(() => {
     void load();
     void loadInvited();
@@ -333,12 +382,14 @@ export function MembersList(props: {
     else await api.post(`/api/accepts/${m.id}`);
     props.onChanged();
   };
-  const shown = members.filter((m) => m.handle.toLowerCase().includes(q.toLowerCase()));
+  const { me } = useSession();
+  const own = (id: number) => id === props.meId || isMine(me, id);
+  const gated = (m: MemberInfo) => ({ ...m, stars: roomStars(props.live, own(m.id), m) });
+  const shown = members.map(gated).filter((m) => m.handle.toLowerCase().includes(q.toLowerCase()));
   const dms = useDirect();
   const sentMe = new Set(dms.filter((d) => d.unread && d.other.id != null).map((d) => d.other.id));
   const hover = useMemberHover(props.groupId);
-  const { me } = useSession();
-  const own = (id: number) => id === props.meId || isMine(me, id);
+  const carded = members.find((x) => x.id === hover.shown?.m.id) ?? hover.shown?.m;
   const actions = (m: MemberInfo) => (
     <MemberActions m={m} meId={props.meId} teenGroup={props.teenGroup} onProfile={props.onProfile} onMute={toggleMute} onAccept={toggleAccept} onReport={props.onReport} onVote={props.onVote} />
   );
@@ -357,6 +408,7 @@ export function MembersList(props: {
             >
               <Avatar emoji={m.avatar} imageUrl={m.avatarUrl} size={32} status={statusFor(props.live, props.meId, m.id, m.ai, m.status)} />
               <span className="pc-member-name">{m.handle}{m.ai && ' '}<AiPill ai={m.ai} /></span>
+              {Boolean(m.stars) && <span className="pc-stars-ro"><span aria-hidden="true">{m.stars} <Star /></span><span className="visually-hidden">{m.stars === 1 ? copy.stars.one : fill(copy.stars.count, { n: String(m.stars) })}</span></span>}
               {sentMe.has(m.id) && <span className="visually-hidden">{copy.chat.newMessages}</span>}
             </button>
           </li>
@@ -377,7 +429,7 @@ export function MembersList(props: {
         </section>
       )}
       { }
-      <MemberHoverCard hover={hover} side="left" live={props.live} meId={props.meId} member={members.find((x) => x.id === hover.shown?.m.id) ?? hover.shown?.m}>
+      <MemberHoverCard groupId={props.groupId} hover={hover} side="left" live={props.live} meId={props.meId} member={carded && gated(carded)}>
         {(m) => actions(m)}
       </MemberHoverCard>
     </div>
@@ -394,6 +446,7 @@ export function MemberActions({ m, meId, teenGroup, onProfile, onMute, onAccept,
   onReport: (userId: number) => void;
   onVote: (userId: number, handle: string) => void;
 }) {
+  const look = useSession().acting?.mode === 'view';
   const navigate = useNavigate();
   const { me } = useSession();
   const as = useSpeakingAs();
@@ -404,12 +457,12 @@ export function MemberActions({ m, meId, teenGroup, onProfile, onMute, onAccept,
       {!m.ai && <button className="btn ghost small" onClick={() => void message()}>{copy.direct.message}</button>}
       {!m.ai && <MessageAnonButton userId={m.id} navigate={navigate} className="btn ghost small" />}
       {onProfile && <button className="btn ghost small" onClick={() => onProfile(m)}>{copy.profile.viewProfile}</button>}
-      <button className="btn ghost small" aria-label={m.muted ? undefined : `${copy.chat.cardMute} ${m.handle}`} onClick={() => void onMute(m)}>{m.muted ? copy.chat.unmute : copy.chat.cardMute}</button>
+      {!look && <button className="btn ghost small" aria-label={m.muted ? undefined : `${copy.chat.cardMute} ${m.handle}`} onClick={() => void onMute(m)}>{m.muted ? copy.chat.unmute : copy.chat.cardMute}</button>}
       {teenGroup && (
         <button className="btn ghost small" onClick={() => void onAccept(m)}>{m.accepted ? `Remove ${m.handle} from accepted` : fill(copy.teen.accept, { handle: m.handle })}</button>
       )}
-      <button className="btn ghost small" onClick={() => onReport(m.id)}>{copy.chat.menu.report}</button>
-      <button className="btn ghost small" aria-label={`${copy.chat.cardVote} ${m.handle}`} onClick={() => onVote(m.id, m.handle)}>{copy.chat.cardVote}</button>
+      {!look && <button className="btn ghost small" onClick={() => onReport(m.id)}>{copy.chat.menu.report}</button>}
+      {!look && <button className="btn ghost small" aria-label={`${copy.chat.cardVote} ${m.handle}`} onClick={() => onVote(m.id, m.handle)}>{copy.chat.cardVote}</button>}
     </>
   );
 }
@@ -469,7 +522,8 @@ export function useMemberHover(resetKey: unknown) {
   };
 }
 
-export function MemberHoverCard({ hover, side, member, live, meId, children }: {
+export function MemberHoverCard({ hover, side, member, groupId, live, meId, children }: {
+  groupId: number;
   hover: ReturnType<typeof useMemberHover>;
   side: 'left' | 'right';
   member: MemberInfo | undefined;
@@ -490,7 +544,7 @@ export function MemberHoverCard({ hover, side, member, live, meId, children }: {
     el.style.left = `${Math.max(8, Math.min(x, innerWidth - w - 8))}px`;
     el.style.top = `${Math.max(8, Math.min(rect.top, innerHeight - h - 8))}px`;
     el.style.transformOrigin = `${side === 'left' ? 'right' : 'left'} ${Math.max(0, rect.top + rect.height / 2 - parseFloat(el.style.top))}px`;
-    if (pinned) el.querySelector<HTMLElement>('button')?.focus();
+    if (pinned) (el.querySelector<HTMLElement>('button:not(.pc-stars-btn)') ?? el.querySelector<HTMLElement>('button'))?.focus();
   }, [rect, side]);
   useEffect(() => {
     if (!rect) return;
@@ -533,6 +587,7 @@ export function MemberHoverCard({ hover, side, member, live, meId, children }: {
       <ShoutCloud text={member.shoutOut} />
       <Avatar emoji={member.avatar} imageUrl={member.avatarUrl} size={128} status={statusFor(live, meId, member.id, member.ai, member.status)} />
       <p className="pc-hover-name">{member.handle}</p>
+      <TheirStars userId={member.id} groupId={groupId} name={member.handle} stars={member.stars} />
       <AiPill ai={member.ai} />
       <StarterPill seeded={member.seeded} />
       {children(member)}
@@ -540,10 +595,12 @@ export function MemberHoverCard({ hover, side, member, live, meId, children }: {
   );
 }
 
-export interface ProfileWho { id: number; handle: string; avatar: string | null; avatarUrl: string | null; status?: UserStatus | null; ai?: { owner: string | null } | null; seeded?: boolean; shoutOut?: string | null }
+export interface ProfileWho { id: number; handle: string; avatar: string | null; avatarUrl: string | null; status?: UserStatus | null; ai?: { owner: string | null } | null; seeded?: boolean; shoutOut?: string | null; stars?: number }
 
-export function MemberPop({ who, meId, status, muted, blocked, onClose, onReport, onMute, onBlock }: {
+export function MemberPop({ who, gone, groupId, meId, status, muted, blocked, onClose, onReport, onMute, onBlock }: {
   who: ProfileWho | null;
+  gone?: boolean;
+  groupId: number;
   meId: number;
   status: UserStatus | null;
   muted: boolean;
@@ -553,11 +610,12 @@ export function MemberPop({ who, meId, status, muted, blocked, onClose, onReport
   onMute: (who: ProfileWho) => void | Promise<void>;
   onBlock: (who: ProfileWho, on: boolean) => void | Promise<void>;
 }) {
+  const look = useSession().acting?.mode === 'view';
   const nameId = useId();
   const { me } = useSession();
   const as = useSpeakingAs();
   const navigate = useNavigate();
-  const reportOnly = Boolean(who) && who!.status === null && !who!.ai && !blocked;
+  const reportOnly = Boolean(who) && !gone && who!.status === null && !who!.ai && !blocked;
   const [viewing, setViewing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [broken, setBroken] = useState<string | null>(null);
@@ -595,20 +653,21 @@ export function MemberPop({ who, meId, status, muted, blocked, onClose, onReport
             avatar
           )}
           <h2 id={nameId}>{name}</h2>
+          <TheirStars userId={who.id} groupId={groupId} name={name} stars={blocked || reportOnly ? undefined : who.stars} onOpen={onClose} />
           <AiPill ai={who.ai} />
           <StarterPill seeded={who.seeded} />
           {!own && reportOnly && (
             <div className="pc-pop-grid">
-              <button className="btn ghost" style={{ gridColumn: '1 / -1' }} onClick={() => onReport(who.id)}>{copy.chat.menu.report}</button>
+              {!look && <button className="btn ghost" style={{ gridColumn: '1 / -1' }} onClick={() => onReport(who.id)}>{copy.chat.menu.report}</button>}
             </div>
           )}
-          {!own && !reportOnly && (
+          {!own && !reportOnly && !(gone && look) && (
             <div className="pc-pop-grid">
-              {who.ai ? <span /> : <button className="btn ghost" aria-disabled={blocked || undefined} style={blocked ? { opacity: 0.6 } : undefined} onClick={() => void message()}>{copy.direct.message}</button>}
-              {!who.ai && <MessageAnonButton userId={who.id} navigate={navigate} className="btn ghost" before={onClose} blocked={blocked ? () => toast(fill(copy.direct.blockedMessage, { name })) : undefined} />}
-              <button className="btn ghost" disabled={blocked} onClick={() => void onMute(who)}>{blocked ? copy.direct.muted : muted ? copy.chat.unmute : fill(copy.chat.menu.mute, { handle: name })}</button>
-              <button className="btn ghost" onClick={() => onReport(who.id)}>{copy.chat.menu.report}</button>
-              <button className="btn ghost" onClick={() => (blocked ? void onBlock(who, false) : setConfirming(true))}>{blocked ? copy.direct.unblock : copy.direct.block}</button>
+              {!gone && (who.ai ? <span /> : <button className="btn ghost" aria-disabled={blocked || undefined} style={blocked ? { opacity: 0.6 } : undefined} onClick={() => void message()}>{copy.direct.message}</button>)}
+              {!gone && !who.ai && <MessageAnonButton userId={who.id} navigate={navigate} className="btn ghost" before={onClose} blocked={blocked ? () => toast(fill(copy.direct.blockedMessage, { name })) : undefined} />}
+              {!look && <button className="btn ghost" disabled={blocked} onClick={() => void onMute(who)}>{blocked ? copy.direct.muted : muted ? copy.chat.unmute : fill(copy.chat.menu.mute, { handle: name })}</button>}
+              {!look && <button className="btn ghost" onClick={() => onReport(who.id)}>{copy.chat.menu.report}</button>}
+              {!look && <button className="btn ghost" onClick={() => (blocked ? void onBlock(who, false) : setConfirming(true))}>{blocked ? copy.direct.unblock : copy.direct.block}</button>}
             </div>
           )}
         </div>
@@ -814,14 +873,15 @@ type Invitable = { id: number; handle: string; avatar: string; avatarUrl: string
 
 export function InviteLinkRow({ groupId }: { groupId: number }) {
   const [link, setLink] = useState<string | null>(null);
-  const [linkErr, setLinkErr] = useState(false);
+  const [linkErr, setLinkErr] = useState<'refused' | 'failed' | null>(null);
 
   useEffect(() => {
     api.post<{ code: string }>(`/api/groups/${groupId}/invites`, {})
       .then(({ code }) => setLink(`${publicBase()}${APP_BASE}/invite/${code}`))
-      .catch(() => setLinkErr(true));
+      .catch((e) => setLinkErr(refusedWhileActing(e) ? 'refused' : 'failed'));
   }, [groupId]);
 
+  if (linkErr === 'refused') return null;
   if (linkErr) return <p className="msg err" role="status">{copy.errors.generic}</p>;
   return <LinkRow link={link} />;
 }
@@ -998,7 +1058,7 @@ function InviteBody({ groupId, confidential, onClose }: { groupId: number; confi
       onClose();
     } else {
       setTicked(new Set(failed));
-      setSendErr(true);
+      setSendErr(!res.every((r) => r.status === 'fulfilled' || refusedWhileActing(r.reason)));
       setSending(false);
     }
   };

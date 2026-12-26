@@ -45,7 +45,7 @@ const names = (project = 'This project'): Record<PushRepo, string> => ({ project
 const RESULT = /^Push [0-9a-f?]{1,32}, cards [^:]*: (.*)\.$/;
 
 function parts(m: HubMessage) {
-  const found = m.from === 'them' ? RESULT.exec(m.text) : null;
+  const found = m.from === 'them' && m.hub === true ? RESULT.exec(m.text) : null;
   return found ? found[1]!.split('; ').map((p) => p.split(' ') as [PushRepo, string, string]) : null;
 }
 

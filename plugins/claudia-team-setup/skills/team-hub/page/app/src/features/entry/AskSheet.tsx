@@ -36,7 +36,7 @@ export function AskSheet({ groupId, code, title, noText, anon, onClose, onSent, 
       if (err === 'let_in' || err === 'already_member' || (err === 'removed' && !code)) onIn();
       else if (code && (err === 'request_wait' || err === 'invite_not_found')) onIn();
       else if (err === 'request_already_open') onSent();
-      else setError(err === 'request_limit' ? copy.ask.limit : err === 'group_full' ? copy.list.full : copy.errors.generic);
+      else setError(err === 'parent_needed' ? copy.entry.parentNeeded : err === 'request_limit' ? copy.ask.limit : err === 'group_full' ? copy.list.full : copy.errors.generic);
     } finally {
       busy.current = false;
     }

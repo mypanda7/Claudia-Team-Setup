@@ -4,8 +4,8 @@ export type RoomsState = 'loading' | 'error' | 'empty';
 export type Team = 'sales' | 'tech' | 'advisory';
 const TEAMS: Team[] = ['sales', 'tech', 'advisory'];
 export type Teams<C> = { words: Record<Team, string>; icons: Record<Team, string>; of: (c: C) => Team; top: (c: C) => boolean };
-export type Group = 'unread' | 'rooms' | 'contacts' | 'requests' | Team;
-export type Folds = { unread?: string; rooms?: true; contacts?: true; requests?: true; sales?: true; tech?: true; advisory?: true };
+export type Group = 'unread' | 'rooms' | 'contacts' | 'support' | 'requests' | Team;
+export type Folds = { unread?: string; rooms?: true; contacts?: true; support?: true; requests?: true; sales?: true; tech?: true; advisory?: true };
 export type SideItem<R, C> = { head: Group; open: boolean } | { state: RoomsState } | { room: R; unread: boolean } | { chat: C };
 
 export function newestUnread(unreadAt: ReadonlyMap<number, string>, chats: Pick<DirectSummary, 'unread' | 'lastAt'>[]): string {
@@ -13,6 +13,9 @@ export function newestUnread(unreadAt: ReadonlyMap<number, string>, chats: Pick<
 }
 
 export const badge = (n: number): string => (n > 99 ? '99+' : String(n));
+
+export const askOpened = <C extends Pick<DirectSummary, 'unread' | 'count' | 'askOnly'>>(c: C): C =>
+  c.askOnly ? { ...c, unread: false } : { ...c, count: Math.max((c.count ?? 0) - 1, 0) };
 
 export function unreadTotal(
   mine: Pick<GroupSummary, 'id'>[] | null | 'error', unreadAt: ReadonlyMap<number, string>, counts: ReadonlyMap<number, number>,
@@ -36,7 +39,9 @@ export function sideList<R extends Pick<GroupSummary, 'id'>, C extends Pick<Dire
   const isRoom = (c: C) => (c as { room?: boolean }).room === true;
   const requests = chats.filter((c) => !c.unread && c.state === 'incoming');
   const hubRooms = chats.filter((c) => !c.unread && isRoom(c));
-  const contacts = chats.filter((c) => !c.unread && c.state !== 'incoming' && !isRoom(c));
+  const isSupport = (c: C) => (c as { support?: { admin?: true } }).support?.admin === true;
+  const support = chats.filter((c) => !c.unread && isSupport(c));
+  const contacts = chats.filter((c) => !c.unread && c.state !== 'incoming' && !isRoom(c) && !isSupport(c));
   const group = (head: Group, list: C[]) => (list.length ? [{ head, open: !folds[head as Team] }, ...(folds[head as Team] ? [] : list.map((chat) => ({ chat })))] : []);
   const team = (t: Team) => { const all = contacts.filter((c) => teams!.of(c) === t); return [...all.filter(teams!.top), ...all.filter((c) => !teams!.top(c))]; };
   const unreadOpen = folds.unread === undefined || newestUnread(unreadAt, chats) > folds.unread;
@@ -47,6 +52,7 @@ export function sideList<R extends Pick<GroupSummary, 'id'>, C extends Pick<Dire
     ...(folds.rooms ? [] : read.map((room) => ({ room, unread: false }))),
     ...(hubRooms.length ? [{ head: 'rooms' as const, open: !folds.rooms }, ...(folds.rooms ? [] : hubRooms.map((chat) => ({ chat })))] : []),
     ...(teams ? TEAMS.flatMap((t) => group(t, team(t))) : group('contacts', contacts)),
+    ...(chats.some(isSupport) ? [{ head: 'support' as const, open: !folds.support }, ...(folds.support ? [] : support.map((chat) => ({ chat })))] : []),
     ...(requests.length ? [{ head: 'requests' as const, open: !folds.requests }, ...(folds.requests ? [] : requests.map((chat) => ({ chat })))] : []),
   ];
 }

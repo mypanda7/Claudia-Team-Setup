@@ -1,6 +1,7 @@
 import type { MessageInfo } from '@app/shared';
 import { ApiError } from '../lib/api';
 import { hubMedia, hubPost, hubSigned, hubUpload } from './link';
+import { setQuestion } from './links';
 import type { UploadError } from '../features/chat/uploads';
 
 export const plain = (t: string) => t.replace(/[\u{E0000}-\u{E007F}\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/gu, '');
@@ -18,6 +19,7 @@ export interface HubMessage {
   reaction?: string;
   run?: string;
   preview?: { name: string; url: string; v: number };
+  hub?: true;
 }
 export interface Chats {
   readable: boolean; convs: Record<string, HubMessage[]>; unread: Record<string, number>;
@@ -222,7 +224,7 @@ export interface Mark { row: string; again?: string; drop?: string; restored?: b
 
 export interface Option { n: string; label: string }
 const MARKER = /(?:^[ \t]*(\d)(?:[ \t]*=[ \t]*|[.)][ \t]+)|(?<=[ \t(:,;])(\d)(?:[ \t]*=[ \t]*|\)[ \t]+))(?=\S)/g;
-function inLine(line: string): { found: Option[]; whole: boolean } {
+function inLine(line: string): { found: Option[]; whole: boolean; starts?: boolean } {
   const at = [...line.matchAll(MARKER)];
   const first = at[0];
   if (!first || (at.length === 1 && first.index)) return { found: [], whole: false };
@@ -237,19 +239,42 @@ function inLine(line: string): { found: Option[]; whole: boolean } {
     if (label.split(')').length > label.split('(').length) label = label.replace(/\)$/, '');
     return { n: (m[1] ?? m[2])!, label };
   });
-  return { found, whole: !first.index && !rest };
+  return { found, whole: !first.index && !rest, starts: !first.index };
 }
-export const options = (text: string): Option[] => {
-  const all = text.split(/\r?\n/).flatMap((l) => inLine(l).found);
-  return all.filter((o, i) => all.findIndex((x) => x.n === o.n) === i);
-};
+function answerBlock(text: string) {
+  const lines = text.split(/\r?\n/);
+  const end = lines.findIndex((l) => /^\s*(?:More info|Preview):/.test(l));
+  const head = end < 0 ? lines : lines.slice(0, end);
+  const run: number[] = [];
+  for (let i = head.length - 1; i >= 0; i--) {
+    if (inLine(head[i]!).starts) run.unshift(i);
+    else if (run.length && head[i]!.trim()) break;
+  }
+  const inline = head.filter((l) => (l.match(/(?:^\s*|[ \t(:,;])\d[ \t]*=/g)?.length ?? 0) > 1);
+  const facts = inline.length > 0 && !run.some((i) => /^\s*\d\s*=/.test(head[i]!));
+  if (facts) run.length = 0;
+  const found = (facts ? inline : run.length ? run.map((i) => head[i]!) : head).flatMap((l) => inLine(l).found);
+  const unique = found.filter((o, i) => found.findIndex((x) => x.n === o.n) === i);
+  return { lines, run, choices: run.length && unique.length < found.length ? [] : unique };
+}
+export const options = (text: string): Option[] => answerBlock(text).choices;
 export const previewName = (text: string) => /^[ \t]*Preview:[ \t]*(\S.*?)[ \t]*$/i.exec(text.trimEnd().split(/\r?\n/).pop()!)?.[1];
 export const isTaken = (q: string) => taken.has(q);
 export const isOpen = (m: HubMessage, conv: HubMessage[]) => !!m.ask && !m.dropped && !m.closed && !conv.some((a) => a.answers === m.ask);
 export function shownText(m: HubMessage, conv: HubMessage[]) {
-  if (!isOpen(m, conv) || taken.has(m.ask!)) return plain(m.text);
-  const last = previewName(m.text) ? plain(m.text).trimEnd().split(/\r?\n/).pop() : undefined;
-  return plain(m.text).split(/\r?\n/).filter((l, i, all) => !inLine(l).whole && !(l === last && i === all.length - 1)).join('\n').trim() || plain(m.text);
+  const text = plain(m.text);
+  const q = m.ask;
+  if (!q) return text;
+  const open = isOpen(m, conv) && !taken.has(q);
+  const { lines, run, choices } = answerBlock(text);
+  const whole = new Set(choices.length ? run.filter((i) => inLine(lines[i]!).whole) : []);
+  setQuestion(num(m.id), {
+    block: new Map(run.map((i) => [lines[i]!.trim(), !open && whole.has(i) ? inLine(lines[i]!).found : null])),
+    picked: conv.find((a) => a.answers === q)?.text?.trim() ?? (taken.has(q) && !unsentPicks.has(q) ? tried.get(q)?.n : undefined),
+  });
+  if (!open) return text;
+  const named = previewName(text) ? text.trimEnd().split(/\r?\n/).length - 1 : -1;
+  return lines.filter((_, i) => !whole.has(i) && i !== named).join('\n').trim() || text;
 }
 const tried = new Map<string, { row: string; n: string; clientId: string }>();
 const unsentPicks = new Set<string>();

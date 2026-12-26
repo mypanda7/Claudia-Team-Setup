@@ -8,6 +8,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import type { DirectSummary, GroupSummary } from '@app/shared';
 import { Avatar, RetryButton, RoomMark, Sheet, toast } from '../../components/ui';
 import { api, ApiError, APP_BASE } from '../../lib/api';
+import { roomId } from '../../lib/roomId';
 import { useSession } from '../../lib/sessionContext';
 import { markLeaving } from '../../lib/guestWatch';
 import { dropPage } from '../../lib/pageHistory';
@@ -22,8 +23,9 @@ import { useAiNotices } from '../ai/notices';
 import { UpdateBanner } from './UpdateBanner';
 import { bounceSet } from './bounces';
 import { useActivityFeed, usePolls, useRoomBounce, useUnreadRooms } from './roomActivity';
-import { capRows, newestUnread, sideList, type Group, type Team, type Teams, type RoomsState, badge, unreadTotal } from './sideList';
+import { capRows, newestUnread, sideList, type Group, type Team, type Teams, type RoomsState, askOpened, badge, unreadTotal } from './sideList';
 import { saveFolds, useFolds } from './railFolds';
+import { age, pathOf, supportRows, type SideChat, type SupportAnswer } from '../support/rows';
 import { ActingBanner } from './ActingBanner';
 import { apiUrl } from '../../lib/native.ts';
 import { startProvider } from '../../lib/oauthApp.ts';
@@ -44,6 +46,8 @@ const bounce = (on: boolean) => (on ? 'pc-bounce on' : 'pc-bounce');
 const AnonMark = () => <span className="pc-anon-mark" aria-hidden="true"><IncognitoIcon size={20} /></span>;
 
 const SIDE_PIC = 40;
+
+const goneWords = (g: GroupSummary) => (g.joinAgain === 'no' ? copy.joinAgain.parentNo : copy.joinAgain.gone);
 
 function RoomIcon({ g, size }: { g: GroupSummary; size: 32 | 40 }) {
   const b = useRoomBounce(g.id);
@@ -148,7 +152,7 @@ export function AppHeader({ currentId, room, search, page, leave, onSignIn, menu
   );
 }
 
-const FOLDED: Record<Group, string> = { unread: '🔔', rooms: '💬', contacts: '👤', requests: '📨', sales: '👤', tech: '👤', advisory: '👤' };
+const FOLDED: Record<Group, string> = { unread: '🔔', rooms: '💬', contacts: '👤', support: '🎧', requests: '📨', sales: '👤', tech: '👤', advisory: '👤' };
 const groupWords = (g: Group, teams?: Teams<DirectSummary>) => teams?.words[g as Team] ?? copy.list.rail[g as Exclude<Group, Team>];
 
 export function ChatExpand({ className = 'pc-head-open', onClick = () => void dispatchEvent(new Event('pc-open-drawer')), disabled, quiet }: { className?: string; onClick?: () => void; disabled?: boolean; quiet?: boolean } = {}) {
@@ -299,7 +303,7 @@ export function LeftBar({ currentId, search, asked, anyWidth, bare, loads, onOpe
                     <button
                       type="button"
                       className="icon-btn pc-leftbar-fold"
-                      aria-label={[groupWords(x.head, teams), ...(x.head === 'unread' ? saidNew(msgs, acts) : [])].filter(Boolean).join(', ')}
+                      aria-label={[groupWords(x.head, teams), x.head === 'support' && waitingWords(), ...(x.head === 'unread' ? saidNew(msgs, acts) : [])].filter(Boolean).join(', ')}
                       aria-expanded="false"
                       onClick={(e) => {
                         if (!me) return;
@@ -317,7 +321,7 @@ export function LeftBar({ currentId, search, asked, anyWidth, bare, loads, onOpe
             if ('state' in x) return x.state === 'loading' && [0, 1, 2].map((n) => <div key={n} className="skeleton pc-leftbar-skel" aria-hidden="true" />);
             if ('room' in x)
               return (
-                <Link key={`r${x.room.id}`} to={`/g/${x.room.id}`} aria-label={[x.room.name, x.room.anon && copy.anon.switch, x.room.muted && copy.direct.muted, ...(x.unread ? saidNew(counts.get(x.room.id), actions.get(x.room.id)) : [])].filter(Boolean).join(', ')} aria-current={x.room.id === currentId ? 'page' : undefined}>
+                <Link key={`r${x.room.id}`} className={x.room.joinAgain ? 'gone' : undefined} to={`/g/${x.room.id}`} aria-label={[x.room.name, x.room.joinAgain && goneWords(x.room), x.room.anon && copy.anon.switch, x.room.muted && copy.direct.muted, ...(x.unread ? saidNew(counts.get(x.room.id), actions.get(x.room.id)) : [])].filter(Boolean).join(', ')} aria-current={x.room.id === currentId ? 'page' : undefined}>
                   <RoomIcon g={x.room} size={SIDE_PIC} />
                   {x.unread && <Dot n={(counts.get(x.room.id) ?? 0) + (actions.get(x.room.id) ?? 0)} />}
                 </Link>
@@ -325,8 +329,8 @@ export function LeftBar({ currentId, search, asked, anyWidth, bare, loads, onOpe
             const d = x.chat;
             const { name, news, number } = directWords(d);
             return (
-              <Link key={`d${d.id}`} to={`/dm/${d.id}`} aria-label={[name, d.anon && copy.anon.switch, d.other.status, news].filter(Boolean).join(', ')} aria-current={loc.pathname === `/dm/${d.id}` ? 'page' : undefined}>
-                <span className={bounce(dmBounce.has(d.id))}><Avatar emoji={d.other.avatar} imageUrl={d.other.avatarUrl} size={SIDE_PIC} status={d.other.status} card={d.family ? undefined : name} person={d.family ? undefined : { id: d.other.id, chat: d.id }} />{d.anon && <AnonMark />}</span>
+              <Link key={`d${d.id}`} to={pathOf(d)} aria-label={[name, d.anon && copy.anon.switch, d.other.status, news].filter(Boolean).join(', ')} aria-current={loc.pathname === pathOf(d) ? 'page' : undefined}>
+                <span className={bounce(dmBounce.has(d.id))}><Avatar emoji={d.other.avatar} imageUrl={d.other.avatarUrl} size={SIDE_PIC} status={d.other.status} card={d.family || d.support ? undefined : name} person={d.family || d.support ? undefined : { id: d.other.id, chat: d.id }} />{d.anon && <AnonMark />}</span>
                 {news && <Dot n={number} />}
               </Link>
             );
@@ -393,7 +397,7 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
     }, () => toast(copy.errors.generic));
   };
   const dark = (currentLook() ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
-  const link = (to: string, icon: 'admin' | 'profile' | 'family', label: string, extra?: ReactNode) => (
+  const link = (to: string, icon: 'admin' | 'profile' | 'family' | 'support', label: string, extra?: ReactNode) => (
     <Link to={to} reloadDocument={page === 'static'} replace={loc.pathname === to} viewTransition={!still()} onClick={(e) => {
       setOpen(false);
       if (!leave || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -436,7 +440,8 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
           <span className="pc-switch" aria-hidden="true" />
         </button>
         { }
-        {!__HUB__ && !me.isGuest && link('/family', 'family', copy.family.title, me.familyAsks ? <NewDot words={me.familyAsks === 1 ? copy.chat.oneAction : fill(copy.chat.manyActions, { n: badge(me.familyAsks) })} /> : null)}
+        {!__HUB__ && !me.isGuest && link('/family', 'family', copy.family.title, me.familyAsks ? <NewDot words={me.familyAsks === 1 ? copy.chat.oneAction : fill(copy.chat.manyActions, { n: badge(me.familyAsks) })} n={me.familyAsks} /> : null)}
+        {!__HUB__ && link('/support', 'support', copy.support.menu)}
         <button type="button" onClick={logOut}><MenuIcon name="leave" />{copy.header.logOut}</button>
       </div>
       <GuestSignOut open={confirm} onClose={() => setConfirm(false)} />
@@ -505,7 +510,7 @@ function NoticeBar() {
     api.get<typeof items>('/api/notices').then((now) => setItems((had) => had.filter((i) => (i.kind !== 'room_vote' && i.kind !== 'direct_request') || now.some((n) => n.id === i.id))), () => undefined);
   }, [polls]);
   const { pathname } = useLocation();
-  const here = items.filter((i) => ((i.kind === 'room_vote' || i.kind === 'mention' || i.kind === 'mention_all') && pathname === `/g/${i.payload.groupId}`) || (i.kind === 'direct_request' && pathname === `/dm/${i.payload.chatId}`));
+  const here = items.filter((i) => ((i.kind === 'room_vote' || i.kind === 'mention' || i.kind === 'mention_all') && pathname.startsWith('/g/') && roomId(pathname.slice(3)) === Number(i.payload.groupId)) || (i.kind === 'direct_request' && pathname === `/dm/${i.payload.chatId}`));
   const hereIds = here.map((i) => i.id).join();
   useEffect(() => {
     if (!hereIds) return;
@@ -595,10 +600,13 @@ export function useMine() {
   return { mine, retry: () => ((retrying.current = true), setTick((t) => t + 1)) };
 }
 
-let dms: DirectSummary[] = [];
-let dmsShown: DirectSummary[] = [];
+let dms: SideChat[] = [];
+let dmsShown: SideChat[] = [];
 let dmsFor: number | null = null;
-const wipeDms = () => ((dms = dmsShown = []), (dmsPrimed = false), dmBounce.clear());
+let support = { waiting: 0, more: false, pages: 1, at: undefined as string | undefined };
+const SUPPORT_PAGES = 10;
+const waitingWords = () => support.waiting > 0 && fill(copy.support.waiting, { n: badge(support.waiting) });
+const wipeDms = () => ((dms = dmsShown = []), (support = { waiting: 0, more: false, pages: 1, at: undefined as string | undefined }), (dmsPrimed = false), dmBounce.clear());
 let reqMe: number | null = null;
 const reqKey = () => `pc-req-opened-${reqMe}`;
 const openedReqs = (): number[] => {
@@ -622,6 +630,7 @@ const showDms = () => {
   dmsShown = dms.map((d) =>
     d.id === openDirect && d.unread && d.state !== 'incoming' && !(d as { asking?: boolean }).asking ? { ...d, unread: false }
     : d.state === 'incoming' && opened.includes(d.id) ? { ...d, unread: false, count: undefined }
+    : d.familyAsk != null && opened.includes(-d.familyAsk) ? askOpened(d)
     : d,
   );
 };
@@ -649,9 +658,15 @@ let dmLoading: Promise<void> | null = null;
 function pollDirect(): Promise<void> {
   dmLoading ??= (async () => {
     const who = dmsFor;
-    const got = await api.get<DirectSummary[]>('/api/direct').catch(() => null);
+    const [direct, help] = await Promise.all([
+      api.get<DirectSummary[]>('/api/direct').catch(() => null),
+      __HUB__ ? null : api.get<SupportAnswer>(`/api/support?pages=${support.pages}`).catch(() => null),
+    ]);
     if (who !== dmsFor) return (dmLoading = null), pollDirect();
-    const step = directStep(dms, got, dmsPrimed, dmListeners.size > 0, openDirect);
+    const since = support.at;
+    if (help) support = { ...support, at: help.at, waiting: help.waiting ?? 0, more: Boolean(help.more) };
+    const got = direct && [...direct, ...(help ? supportRows(help, copy.support.name) : dms.filter((d) => d.support))];
+    const step = directStep(dms, got, dmsPrimed, dmListeners.size > 0, openDirect, since);
     dms = step.list;
     showDms();
     dmsPrimed = step.primed;
@@ -668,7 +683,7 @@ export function refreshDirect() {
   dispatchEvent(new Event('pc-direct'));
   void (dmLoading ?? Promise.resolve()).then(pollDirect);
 }
-export function useDirect(): DirectSummary[] {
+export function useDirect(): SideChat[] {
   const { me } = useSession();
   const loc = useLocation();
   const [, rerender] = useState(0);
@@ -691,10 +706,10 @@ export function useDirect(): DirectSummary[] {
   return me ? dmsShown : [];
 }
 
-function directWords(d: DirectSummary) {
-  const name = nameless(d) ?? directName(d.email, d.other.handle, copy.chat.deletedMember);
+function directWords(d: SideChat) {
+  const name = d.support?.name ?? nameless(d) ?? directName(d.email, d.other.handle, copy.chat.deletedMember);
   const number = d.unread ? d.count : undefined;
-  return { name, number, news: !d.unread ? null : d.state === 'incoming' ? fill(copy.direct.incoming, { name }) : newWords(number) };
+  return { name, number, news: !d.unread ? null : d.asks ? fill(copy.notices.direct_request, { name }) : d.state === 'incoming' ? fill(copy.direct.incoming, { name }) : newWords(number) };
 }
 
 const newWords = (n?: number) => (!n ? copy.chat.newMessages : n === 1 ? copy.chat.oneNew : fill(copy.chat.manyNew, { n: badge(n) }));
@@ -717,14 +732,14 @@ const NewDot = ({ words, n }: { words: string; n?: number }) => (
   </>
 );
 
-function DirectRow({ d }: { d: DirectSummary }) {
+function DirectRow({ d }: { d: SideChat }) {
   const loc = useLocation();
   const { name, news, number } = directWords(d);
   return (
-    <Link className="pc-mine-row" to={`/dm/${d.id}`} aria-current={loc.pathname === `/dm/${d.id}` ? 'page' : undefined}>
-      <span className={bounce(dmBounce.has(d.id))}><Avatar emoji={d.other.avatar} imageUrl={d.other.avatarUrl} size={SIDE_PIC} status={d.other.status} card={d.family ? undefined : name} person={d.family ? undefined : { id: d.other.id, chat: d.id }} />{d.anon && <AnonMark />}</span> <span className="pc-mine-name">{d.email ? <><bdi>{name}</bdi>{d.state === 'waiting' && <span className="note">{copy.direct.waitingEmailShort}</span>}</> : name}</span>
+    <Link className="pc-mine-row" to={pathOf(d)} aria-current={loc.pathname === pathOf(d) ? 'page' : undefined}>
+      <span className={bounce(dmBounce.has(d.id))}><Avatar emoji={d.other.avatar} imageUrl={d.other.avatarUrl} size={SIDE_PIC} status={d.other.status} card={d.family || d.support ? undefined : name} person={d.family || d.support ? undefined : { id: d.other.id, chat: d.id }} />{d.anon && <AnonMark />}</span> <span className={d.support ? 'pc-mine-name pc-support-name' : 'pc-mine-name'}>{d.email ? <><bdi>{name}</bdi>{d.state === 'waiting' && <span className="note">{copy.direct.waitingEmailShort}</span>}</> : name}{d.familyAsk != null && <span className="note">{copy.family.chatPreview}</span>}{d.support?.preview && <span className="note">{d.support.preview}</span>}</span>
       {d.anon && <span className="visually-hidden">{copy.anon.switch}</span>}
-      {news && <NewDot words={news} n={number} />}
+      {news && (d.support?.admin ? <span className="pc-support-end"><span className="note pc-support-age">{age(d.lastAt)}</span><NewDot words={news} n={number} /></span> : <NewDot words={news} n={number} />)}
     </Link>
   );
 }
@@ -750,10 +765,11 @@ function RoomsNote({ state, retry }: { state: RoomsState; retry: () => void }) {
 
 const RailHead = ({ words }: { words: string }) => <h2 className="note pc-rail-pad" style={{ paddingTop: 8 }}>{words}</h2>;
 
-const FoldHead = ({ words, open, dot, n, acts, onClick, unread }: { words: string; open: boolean; dot: boolean; n: number; acts: number; onClick: () => void; unread?: boolean }) => (
+const FoldHead = ({ words, open, dot, n, acts, onClick, unread, waiting }: { words: string; open: boolean; dot: boolean; n: number; acts: number; onClick: () => void; unread?: boolean; waiting?: string | false }) => (
   <h2 className={`note pc-rail-pad pc-fold${unread ? ' pc-fold-unread' : ''}`}>
     <button type="button" aria-expanded={open} onClick={onClick}>
       {words}
+      {waiting && <span className="pc-fold-wait">{waiting}</span>}
       {dot && <NewDot words={saidNew(n, acts).filter(Boolean).join(', ')} n={n + acts} />}
       <span className="pc-fold-chevron" aria-hidden="true"><ExpandIcon size={16} stroke={3} /></span>
     </button>
@@ -804,7 +820,7 @@ export function Rail({ currentId, drawer, bare, onPick, onShut, search, inputRef
     </div>
   );
   const [more, setMore] = useState<{ rooms?: boolean; contacts?: boolean }>({});
-  const rows = me ? capRows(sideList(mine, unreadAt, chats, (g) => matches(g.name, q), searching ? {} : folds, teams), more, (x) => ('room' in x ? x.room.id === currentId : loc.pathname === `/dm/${x.chat.id}`), searching || Boolean(teams)) : [];
+  const rows = me ? capRows(sideList(mine, unreadAt, chats, (g) => matches(g.name, q), searching ? {} : folds, teams), more, (x) => ('room' in x ? x.room.id === currentId : loc.pathname === pathOf(x.chat)), searching || Boolean(teams)) : [];
   if (shut) return (
     <div ref={column} className="pc-rail-col">
       <LeftBar currentId={currentId} search={search} bare={bare} onOpen={(toSearch) => shutRail(false, toSearch ? 'input[type=search]' : undefined)} />
@@ -829,20 +845,23 @@ export function Rail({ currentId, drawer, bare, onPick, onShut, search, inputRef
       { }
       {!bare && !(rows[0] && 'head' in rows[0]) && <span className="pc-rail-line" aria-hidden="true" />}
       {bare ? null : me ? (
-        rows.map((x) =>
-          'head' in x ? <FoldHead key={x.head} words={groupWords(x.head, teams)} open={x.open} dot={x.head === 'unread' && !x.open} n={msgs} acts={acts} unread={x.head === 'unread'} onClick={() => toggle(x.head, x.open)} />
+        rows.flatMap((x, i) => {
+          const item = 'head' in x ? <FoldHead key={x.head} words={groupWords(x.head, teams)} open={x.open} dot={x.head === 'unread' && !x.open} n={msgs} acts={acts} unread={x.head === 'unread'} waiting={x.head === 'support' && waitingWords()} onClick={() => toggle(x.head, x.open)} />
           : 'more' in x ? <button key={`more-${x.more}`} type="button" className="pc-mine-row pc-rail-more" aria-expanded={x.expanded} aria-label={x.expanded ? undefined : fill(copy.list.rail.showAll, { n: x.total })} onClick={() => setMore((m) => ({ ...m, [x.more]: !x.expanded }))}><span className="pc-avatar pc-rail-more-n" aria-hidden="true">{x.expanded ? <ExpandIcon size={16} stroke={3} /> : `+${badge(x.hidden)}`}</span><span className="pc-mine-name">{x.expanded ? copy.list.rail.showLess : copy.list.rail.showAllRow}</span></button>
           : 'state' in x ? (__HUB__ ? null : <RoomsNote key="note" state={x.state} retry={retry} />)
           : 'chat' in x ? <DirectRow key={`d${x.chat.id}`} d={x.chat} />
           : (
-            <Link key={`r${x.room.id}`} className="pc-mine-row" to={`/g/${x.room.id}`} aria-current={x.room.id === currentId ? 'page' : undefined}>
-              <RoomIcon g={x.room} size={SIDE_PIC} /> <span className="pc-mine-name">{x.room.name}</span>
+            <Link key={`r${x.room.id}`} className={x.room.joinAgain ? 'pc-mine-row gone' : 'pc-mine-row'} to={`/g/${x.room.id}`} aria-current={x.room.id === currentId ? 'page' : undefined}>
+              <RoomIcon g={x.room} size={SIDE_PIC} /> <span className="pc-mine-name"><span className="pc-gone-name">{x.room.name}</span>{x.room.joinAgain && <span className="note">{goneWords(x.room)}</span>}</span>
               {x.room.muted && <><MenuIcon name="mute" /><span className="visually-hidden">{copy.direct.muted}</span></>}
               {x.room.anon && <span className="visually-hidden">{copy.anon.switch}</span>}
               {x.unread && <NewDot words={saidNew(counts.get(x.room.id), actions.get(x.room.id)).filter(Boolean).join(', ')} n={(counts.get(x.room.id) ?? 0) + (actions.get(x.room.id) ?? 0)} />}
             </Link>
-          ),
-        )
+          );
+          const next = rows[i + 1];
+          const ends = support.more && support.pages < SUPPORT_PAGES && !(next && 'chat' in next) && ('head' in x ? x.head === 'support' && x.open : 'chat' in x && x.chat.support?.admin && !x.chat.unread);
+          return !ends ? [item] : [item, <button key="more-support" type="button" className="btn ghost small" onClick={() => ((support = { ...support, pages: support.pages + 1 }), refreshDirect())}>{copy.list.showMore}</button>];
+        })
       ) : (
         <>
           <RailHead words={copy.list.rail.mine} />

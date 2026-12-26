@@ -1,3 +1,5 @@
+export const refusedWhileActing = (e: unknown) => e instanceof ApiError && e.code === 'not_while_acting';
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -33,9 +35,11 @@ async function request<T>(method: string, path: string, body?: unknown, again = 
   const text = await res.text();
   const data = text ? (JSON.parse(text, API_BASE ? nativeUrls(API_BASE) : undefined) as unknown) : null;
   if (res.status === 403 && (data as { error?: string } | null)?.error === 'not_while_acting') dispatchEvent(new Event('pc-not-while-acting'));
+  if (res.headers.get('x-act-consent')) dispatchEvent(new Event('pc-act-consent'));
   const code = (data as { error?: string } | null)?.error;
   if (!again && isAction(method, path) && (await accepted(res.status, code))) return request(method, path, body, true);
   if (!res.ok) throw new ApiError(res.status, code ?? 'server', data);
+  if (method !== 'GET') globalThis.dispatchEvent?.(new CustomEvent('pc-did', { detail: `${method} ${path}` }));
   return data as T;
 }
 

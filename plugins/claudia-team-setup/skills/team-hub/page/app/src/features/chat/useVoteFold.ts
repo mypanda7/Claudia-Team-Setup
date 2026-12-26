@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
-const KEEPS_OPEN = '#vote-card, #edit-card, .pc-vote-strip, .pc-sheet-backdrop, dialog';
+const KEEPS_OPEN = '#vote-card, #edit-card, .pc-vote-strip, .pc-sheet-backdrop, .pc-starpop-card, dialog';
 
 export function useVoteFold(key: string | null, list: RefObject<HTMLDivElement | null>, stick: RefObject<boolean>) {
   const [foldedKey, setFoldedKey] = useState<string | null>(null);

@@ -7,6 +7,7 @@ import { IncognitoIcon } from '../../components/icons';
 import { useSession } from '../../lib/sessionContext';
 import { copy } from '../../copy';
 import { AnonProfileSheet } from './AnonProfileSheet';
+import { tapMissed } from './gone';
 
 export const SpeakingAnon = createContext(false);
 export const useSpeakingAs = () => (useContext(SpeakingAnon) ? 'anon' : 'real');
@@ -15,6 +16,7 @@ export async function openDirect(navigate: NavigateFunction, userId: number, as:
   try {
     navigate(`/dm/${(await api.post<{ id: number }>('/api/direct', { userId, as })).id}`);
   } catch {
+    tapMissed();
     toast(copy.errors.generic);
   }
 }

@@ -395,6 +395,7 @@ export function RoomReader({ name, groupId, messages, rules, title, short, join,
                   first={first}
                   last={rows.at(-1)!.last}
                   showTime={rows.at(-1)!.showTime}
+                  readOnly
                   status={null}
                   onJumpTo={jumpTo}
                   part={(i, quoted) => bubble(rows[i]!, { part: true, quoted })}
