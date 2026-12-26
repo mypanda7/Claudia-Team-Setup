@@ -8375,10 +8375,11 @@ class Hub:
             self.updating = state
 
     def use_shipped(self, root):
-        """Switches to the built page of `root` (a page-dist folder): it must read whole, then the local build's hub.html goes, so
+        """Switches to the built page of `root` (a page-dist folder): it must name a script and read whole, then the local build's hub.html goes, so
         ui_file takes the shipped one. True when one went; raises when the page is not whole or the file stays."""
         page = self._built(root, "hub.html")
-        if page is None or any(self._built(root, "assets", n.decode()) is None for n in re.findall(rb"/assets/([A-Za-z0-9_.-]+)", page)):
+        names = re.findall(rb"/assets/([A-Za-z0-9_.-]+)", page or b"")  # an empty or cut-off page names no script: a blank screen
+        if not any(n.endswith(b".js") for n in names) or any(self._built(root, "assets", n.decode()) is None for n in names):
             raise ValueError("page")
         if self._built(self.ui, "hub.html") is None:
             return False
@@ -15632,6 +15633,13 @@ def update_selftest(hub, port, req, proj, tmp):
         run("failed", installed=("1.0.1", new))
         hub.hand_over()
         assert os.path.exists(local) and len(started) == 1, "a half page replaced the old one, or no successor"
+        # (card 723) an empty page, one cut off before its script tag, or one with a style sheet alone names no script: the old page stays
+        put(os.path.join(shipped(new), "assets", "new.js"), b"new")
+        put(os.path.join(shipped(new), "assets", "new.css"), b"new")
+        for body in (b"", b'<html lang="en"><head>', b'<html><link rel="stylesheet" href="/assets/new.css">'):
+            put(os.path.join(shipped(new), "hub.html"), body)
+            run("failed", installed=("1.0.1", new))
+            assert os.path.exists(local), "a page that names no script replaced the working one: %r" % body
         with open(os.path.join(logs) + "-ensure.log", encoding="utf-8") as f:
             log = f.read()
         assert "failed: page" in log and "failed: refresh exit 1" in log and "updated 1.0.0 to 1.0.1" in log, log
