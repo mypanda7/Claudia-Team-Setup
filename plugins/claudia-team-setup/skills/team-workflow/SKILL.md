@@ -103,14 +103,17 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Move on while waiting: a session never sits waiting for the owner's answer: the task that needs it is parked (held) and the session
    moves on to the next one and goes back to the held one afterwards (owner, 2026-12-09, P123; 2026-12-11, P146; 2026-12-16,
    P219). A session has one open question at a time (P146, P213, P219), asked as the Team Hub rules say; the next goes
-   out as soon as the owner answers it, and later ones stay held, each noted once in the checkpoint with what it waits
+   out as soon as the owner answers it: later ones are sent too and wait in the hub (card 772), each noted once in the checkpoint with what it waits
    for (P219). No question uses the question dialog while another task can go on, whatever another line says; a
    background `sleep 900` times the 15 minutes of a small choice (P146, P190). Only the stopped task waits: nothing is
    guessed (a small choice's go-ahead aside, next, P190), and what needs the owner's 1 still waits for it (P123).
    Owner (2026-12-23, typed in the team chat page): "never ask a new question until the open question is answered in the
    session". One owner prompt is open at a time for every role: never run `hub.py withdraw` to swap an open prompt for
    another; a prompt with a mistake or a missing picture waits for its answer and is corrected in the next one; a reply
-   that is not a pick gets a plain answer or a preview. Check: `hub.py open-questions` shows open=no before any ask.
+   that is not a pick gets a plain answer or a preview. Plain rule text, not the owner's words (card 772): a second question
+   may be sent with `hub.py ask`, one question per ask; the hub keeps it and the owner is asked it only when the open one closes.
+   A question that depends on the answer to the open one is asked after that answer is read: a waiting one opens at once, so the
+   owner could answer it before the session withdraws it. `hub.py withdraw --id` on a waiting question is no swap.
    Owner (2026-12-23, typed in the Project Manager session): "I want you to make sure that all my messages are confirmed
    by each session, add this to the all the skills of the sessions." Every session confirms every owner message, typed
    or relayed by Claudia or the Project Manager: the first line of its reply says "Got it:" and what it will do, and a
@@ -159,9 +162,9 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    Held tasks (owner, 2026-12-22, PS29; words as relayed by the Project Manager: "If there are tasks that are on hold and
    a user can free them up from being held up, make sure that there is a message in claudia."): a held task that only the
    owner can free (an answer, a typed approval, a push word, a permission) has a NEEDS YOU post open in the owner's chat.
-   The session that holds it posts it, one open post per session at a time; the others wait as a card note and the line
-   `Needs you: queued, not posted` on the row (tagged `Hold: session <name> (question queued)` until its post is up, so it stays off the owner's "Needs you" list: card 843), and are posted in turn as each is answered. The line `Needs you: N-<id>`
-   (with the id and the posting time) is written only after the post is up. A held row with no such post is posted the
+   The session that holds it posts it, one open post per session at a time; the others are sent too and wait in the hub (card 772), each with a card note and the line
+   `Needs you: queued, not posted` on the row (tagged `Hold: session <name> (question queued)` until its post opens, so it stays off the owner's "Needs you" list: card 843). The line `Needs you: N-<id>`
+   (with the id and the posting time) is written only after the post is open. A held row with no such post is posted the
    turn it is found. The post only asks the owner and approves nothing. A held row also carries the one fixed tag `Hold: owner | session <name> | outside <what>` in its Stage cell only (PS34; `super-project-manager` skill, "Hold tag").
    No waiting for nothing. The owner (2026-12-18, P271): "There should be no stuck ups, whenever a session or agent
    is waiting for something make sure hat they are really waiting for something and not being stuck waiting for
@@ -1147,7 +1150,7 @@ that already has the context, not to a new one. Add one line per session to `ses
 turn folder: role, piece, session id, outcome.
 
 **Each session asks its own questions.** A role session asks the owner its own questions in its
-own session, as in step 3: one at a time, waiting for each answer (or a small choice's go-ahead, P190), never a batch and never through
+own session, as in step 3: one at a time, waiting for each answer (or a small choice's go-ahead, P190) unless the next one waits in the hub (card 772), never a batch in one question and never through
 another session; it puts each answer verbatim in its reply, and the main session records it. The
 1/0 proposals and every approval for the main session's steps are put to the owner here, as before. If the owner steers a role session directly, read
 its output file again before the next step.
