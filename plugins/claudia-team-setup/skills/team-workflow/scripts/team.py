@@ -3906,8 +3906,8 @@ FIXTURE = "<redacted-fixture>"
 PICTURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
 
 
-def run_git(repo, *args, check=True) -> str:
-    out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+def run_git(repo, *args, check=True, stdin=None) -> str:
+    out = subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and out.returncode:
         raise SystemExit(f"git {' '.join(a for a in args if not a.startswith('user.'))[:60]} failed: {(out.stderr or out.stdout).strip()[:200]}")
     return out.stdout
@@ -3982,24 +3982,186 @@ def pieces_selftest() -> None:
         assert piece_problems(r, "Team records: P70 P80") != [], "P7 is not P70"
 
 
+def records_only_selftest() -> None:
+    """Card 886, through the real command: a records save commits only the files it was given."""
+    import contextlib
+    import io
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        r = Path(tmp)
+        git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
+        g = lambda *a: subprocess.run(git + list(a), check=True, capture_output=True, text=True).stdout
+        g("init", "-q")
+        t = r / ".handoff" / "t1"
+        t.mkdir(parents=True)
+
+        def put(name: str, text: str) -> None:
+            (t / name).write_text(text, encoding="utf-8")
+
+        def save(*names: str) -> tuple:
+            head = g("rev-parse", "HEAD")
+            p = subprocess.run([sys.executable, __file__, "git", "records-commit", *(f".handoff/t1/{n}" for n in names),
+                                "-m", "Team records"], cwd=r, capture_output=True, text=True)
+            return p.returncode, g("rev-parse", "HEAD") != head, p.stdout + p.stderr
+
+        inside = lambda *a: sorted(n.rsplit("/", 1)[-1] for n in g(*a, "--name-only", "--no-renames", "--format=").split())
+        saved, staged = lambda: inside("show", "HEAD"), lambda: inside("diff", "--cached")
+        for name in ("old.md", "moved.md", "theirs.md"):
+            put(name, name + "\n")
+        g("add", "-f", ".handoff")
+        g("commit", "-qm", "start")
+
+        # another session's staged files stay staged and uncommitted
+        put("theirs.md", "half done\n")
+        put("new.md", "theirs\n")
+        g("add", "-f", ".handoff/t1/theirs.md", ".handoff/t1/new.md")
+        put("mine.md", "mine\n")
+        g("add", "-f", ".handoff/t1/mine.md")
+        code, made, out = save("mine.md")
+        assert (code, made, saved()) == (0, True, ["mine.md"]), (code, saved(), out)
+        assert staged() == ["new.md", "theirs.md"], (staged(), out)
+
+        # a name is never read as a pattern: a[1].md does not take another session's a1.md
+        put("a[1].md", "mine\n")
+        put("a1.md", "theirs\n")
+        g("add", "-f", ".handoff/t1/a1.md")
+        code, made, out = save("a[1].md")
+        assert (code, made, saved()) == (0, True, ["a[1].md"]) and "a1.md" in staged(), (code, saved(), staged(), out)
+        g("reset", "-q", "--", ".handoff/t1/a1.md")
+
+        # a named deletion, and both names of a rename, are saved
+        g("rm", "-q", ".handoff/t1/old.md")
+        g("mv", ".handoff/t1/moved.md", ".handoff/t1/there.md")
+        code, made, out = save("old.md", "moved.md", "there.md")
+        assert (code, made) == (0, True) and saved() == ["moved.md", "old.md", "there.md"], (code, saved(), out)
+        assert staged() == ["new.md", "theirs.md"], (staged(), out)
+
+        code, made, out = save("mine.md")
+        assert (code, made, staged()) == (1, False, ["new.md", "theirs.md"]) and "no changes" in out, (code, made, out)
+
+        # another session's secret shape stops the save and its file is not rewritten; one's own is redacted
+        shape = "tok" + "en = " + "abc123" * 4  # built here: the commit guard refuses it spelled out
+        put("new.md", shape + "\n")
+        g("add", "-f", ".handoff/t1/new.md")
+        put("mine.md", "a note\n")
+        code, made, out = save("mine.md")
+        assert (code, made) == (5, False) and shape in (t / "new.md").read_text(encoding="utf-8"), (code, made, out)
+        g("reset", "-q", "--", ".handoff/t1/new.md")
+        put("mine.md", shape + "\n")
+        code, made, out = save("mine.md")
+        assert (code, made, saved(), staged()) == (0, True, ["mine.md"], ["theirs.md"]), (code, saved(), staged(), out)
+        assert shape not in g("show", "HEAD:.handoff/t1/mine.md"), out
+
+        # what is committed is what was checked: a later edit is left out, a later `git add` stops the save
+        real = commit_problems
+        was = os.getcwd()
+        os.chdir(tmp)
+        try:
+            for stage, want in ((False, "checked\n"), (True, "before the second round\n")):
+                def meddle(root_: Path, stage=stage) -> list:
+                    found_ = real(root_)
+                    put("mine.md", "edited after the check\n")
+                    if stage:
+                        g("add", "-f", ".handoff/t1/mine.md")
+                    return found_
+
+                put("mine.md", "checked\n")
+                globals()["commit_problems"] = meddle
+                head, said = g("rev-parse", "HEAD"), ""
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        git_records_commit(argparse.Namespace(files=[".handoff/t1/mine.md"], message="Team records", trailer=""))
+                except SystemExit as e:
+                    said = str(e)
+                assert (g("rev-parse", "HEAD") != head) is not stage and ("staged again" in said) is stage, (stage, said)
+                assert g("show", "HEAD:.handoff/t1/mine.md") == want and not (r / ".git" / "index.lock").exists(), said
+                globals()["commit_problems"] = real
+                if not stage:
+                    put("mine.md", "before the second round\n")
+                    g("add", "-f", ".handoff/t1/mine.md")
+                    g("commit", "-qm", "reset", "-o", ".handoff/t1/mine.md")
+        finally:
+            globals()["commit_problems"] = real
+            os.chdir(was)
+        assert staged() == ["mine.md", "theirs.md"], staged()
+        g("reset", "-q", "--", ".handoff/t1/mine.md")
+
+        # a partial commit would end a merge: stop before anything is staged
+        (r / ".git" / "MERGE_HEAD").write_text(g("rev-parse", "HEAD"), encoding="utf-8")
+        put("mine.md", "in a merge\n")
+        code, made, out = save("mine.md")
+        assert (code, made, staged()) == (1, False, ["theirs.md"]) and "merge" in out, (code, made, staged(), out)
+
+
+def stop_mid_merge(r: Path) -> None:
+    """A records save during a merge, cherry-pick or revert would end it with only part of its files."""
+    for head in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
+        if run_git(r, "rev-parse", "-q", "--verify", head, check=False).strip():
+            raise SystemExit(f"STOP: {head[:-5].lower().replace('_', '-')} in progress; nothing committed: finish it first")
+
+
+def staged_entries(r: Path, names: list) -> str:
+    """The staged mode and blob of each changed file among `names`, as `update-index -z --index-info` reads them."""
+    raw = run_git(r, "diff-index", "--cached", "--no-renames", "-z", "HEAD").split("\0")
+    wanted = set(names)
+    return "".join(f"{meta.split()[1]} {meta.split()[3]}\t{name}\0" for meta, name in zip(raw[::2], raw[1::2]) if name in wanted)
+
+
+def commit_entries(r: Path, names: list, checked: str, *commit) -> None:
+    """Commit HEAD plus the checked staged content of `names`, from a private index: whatever else is staged stays
+    staged, and an edit made to a file after the check is not taken. The real index is locked meanwhile, so no other
+    session can stage or commit under it (card 886)."""
+    import tempfile
+    lock = r / (run_git(r, "rev-parse", "--git-path", "index").strip() + ".lock")
+    try:
+        lock.open("x").close()
+    except FileExistsError:
+        raise SystemExit("STOP: another git command holds the index lock; nothing committed: run again")
+    old = os.environ.get("GIT_INDEX_FILE")
+    try:
+        stop_mid_merge(r)
+        if staged_entries(r, names) != checked:
+            raise SystemExit("STOP: a named file was staged again while it was checked; nothing committed: run again")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["GIT_INDEX_FILE"] = str(Path(tmp) / "index")
+            run_git(r, "read-tree", "HEAD")
+            run_git(r, "update-index", "-z", "--index-info", stdin=checked)
+            run_git(r, *commit)
+    finally:
+        if old is None:
+            os.environ.pop("GIT_INDEX_FILE", None)
+        else:
+            os.environ["GIT_INDEX_FILE"] = old
+        lock.unlink()
+
+
 def git_records_commit(a) -> None:
     r = root()
     files = [f for f in a.files if f]
     if not files:
         raise SystemExit("no files given")
-    staged = lambda: set(filter(None, run_git(r, "diff", "--cached", "--name-only", "--no-renames", "-z", "--", *files).split("\0")))
-    before = staged()
-    run_git(r, "add", "--", *files)
-    probs = commit_problems(r)
+    stop_mid_merge(r)  # before anything is staged
+    staged = lambda *f: set(filter(None, run_git(r, "--literal-pathspecs", "diff", "--cached", "--name-only", "--no-renames", "-z", "--", *f).split("\0")))
+    before = staged(*files)
+    # a file already removed with `git rm` or `git mv` has nothing left to add, and add refuses its name
+    add = [f for f in files if (r / f).exists() or f not in before]
+    if add:
+        run_git(r, "--literal-pathspecs", "add", "--", *add)  # a name is a name, never a pattern
+    mine = sorted(staged(*files))
+    if not mine:
+        raise SystemExit("STOP: the named files have no changes; commit nothing")
+    checked = staged_entries(r, mine)
+    probs = commit_problems(r)  # reads everything staged, so another session's file can still stop the save
     if any(p.startswith("secret shape in ") for p in probs):  # no other stop rewrites a record (PS76)
         # Records quote test values; a placeholder keeps the record and keeps any real value out of git.
-        for n in filter(None, run_git(r, "diff", "--cached", "--name-only").splitlines()):
+        for n in mine:  # only the named files: another session's is never rewritten
             f = r / n
             if n.startswith(".handoff/") and f.is_file():
                 c = redact_fixtures(f, settings_values(str(r)))
                 if c:
                     print(f"redacted {c} secret shape(s) in {n}")
-                    run_git(r, "add", "--", n)
+                    run_git(r, "--literal-pathspecs", "add", "--", n)
+        checked = staged_entries(r, mine)
         probs = commit_problems(r)  # again only when the first run found a secret shape (P191, PS76)
     WARNINGS.extend(f"warning: {x}" for x in piece_problems(r, a.message))
     for x in WARNINGS:  # P203
@@ -4009,14 +4171,16 @@ def git_records_commit(a) -> None:
             print(x)
         print(stop_line(probs), flush=True)
         if any(p.startswith("board row ") for p in probs):  # left staged, the board would stop every other save too (PS76)
-            mine = sorted(staged() - before)  # never what was staged before this command
-            for i in range(0, len(mine), 100):  # a command line has a length limit
-                run_git(r, "--literal-pathspecs", "reset", "-q", "--", *mine[i:i + 100])
+            new = sorted(set(mine) - before)  # never what was staged before this command
+            for i in range(0, len(new), 100):  # a command line has a length limit
+                run_git(r, "--literal-pathspecs", "reset", "-q", "--", *new[i:i + 100])
         sys.exit(5)
     name = run_git(r, "log", "-1", "--format=%an").strip()
     mail = run_git(r, "log", "-1", "--format=%ae").strip()
     msg = a.message + ("\n\n" + a.trailer if a.trailer else "")
-    run_git(r, "-c", f"user.name={name}", "-c", f"user.email={mail}", "commit", "-q", "-m", msg)
+    if not checked:  # a redaction may have left the named files as they were
+        raise SystemExit("STOP: the named files have no changes; commit nothing")
+    commit_entries(r, mine, checked, "-c", f"user.name={name}", "-c", f"user.email={mail}", "commit", "-q", "-m", msg)
     print("committed " + run_git(r, "rev-parse", "--short", "HEAD").strip() + " (local, not pushed)")
     void_receipts(r)
 
@@ -5690,7 +5854,7 @@ def main() -> None:
     gy = g.add_parser("sync", help="fast-forward the branch to origin, nothing else")
     gy.add_argument("--repo")
     gy.set_defaults(fn=git_sync)
-    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), ready_selftest(), board_hold_selftest(),
+    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), ready_selftest(), board_hold_selftest(), records_only_selftest(),
                                                   print("git selftest ok")))
 
     bo = sub.add_parser("board").add_subparsers(dest="cmd", required=True)

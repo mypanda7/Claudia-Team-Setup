@@ -72,9 +72,9 @@ Split first (PS74): independent pieces go to one helper each, all at the same ti
 ## Rules against repeated mistakes (owner, 2026-12-23)
 Owner: "We have been having a lot of mistakes, let's add rules in the skills file to ensure that mistakes do not
 happen again." Each rule has a check you can show in the record or the reply.
-1. RULE: Commit records with the guarded command `team.py git records-commit <files>`. It commits everything
-   already staged, not only the files given, so first run `git diff --cached --name-only`; if another session's
-   files are there, stop and tell that session.
+1. RULE: Commit records with the guarded command `team.py git records-commit <files>`. It commits only the files given
+   (card 886): another session's staged files stay staged. Its stops still read everything staged; when one names
+   another session's file, tell that session.
    CHECK: `git show --stat HEAD` lists only your own file(s).
 2. RULE: A dry run is valid for the moment it ran. Re-run it right before telling anyone a commit waits for the push
    word and right before acting on the word. Run it when an audit passes, never "when the card is in Ready": the hub
