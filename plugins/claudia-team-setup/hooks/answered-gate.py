@@ -37,6 +37,7 @@ Exit 5 (no open card) is no such reason: name or make the card with --card and a
 PreToolUse on AskUserQuestion, the app's wrap_up question, the session messaging tools and the shell tools (P202).
 CLAUDIA_TEAM_SETUP_ANSWERED_GATE_OFF=1 turns it off. Any error lets the call through.
 Python 3.9+, standard library only.
+Exit 6 of an ask (its preview cannot be shown) is no such reason either: fix the preview and ask again (card 715).
 """
 import importlib.util
 import json
@@ -118,6 +119,9 @@ BOX_DENY = ("Answered gate (P274): Claudia is up, so this question goes there, n
             "button is what lets the session start sessions, the owner asked in his own words for it to be asked in the "
             "session (PS12), or hub.py ask is refused, cannot be run or exits 1 for another reason (P274). Exit 5 (no "
             "open card) is no such reason: name or make the card with --card and ask again (PS59).")
+
+BOX_DENY += (" Exit 6 (the question's preview cannot be shown) is no such reason either: fix the preview as the refusal "
+             "says and ask again (card 715).")
 
 
 def claudia_up(payload: dict, env=None) -> bool:
@@ -499,6 +503,8 @@ def selftest() -> None:
 
     more = "Do you want more information on the open tasks?"
     assert box(more) == BOX_DENY and box(more, "AskUserQuestion") == BOX_DENY, "a box question while Claudia is up"
+    for text in (__doc__, BOX_DENY):
+        assert "Exit 6 " in text and "is no such reason either" in text, "card 715: exit 6 is no reason to ask here"
     assert box(more, up=False) is None, "Claudia down: the box stays"
     for own in ("Claudia cannot: install ImageMagick?", "**Claudia cannot:** switch this session to auto mode?",
                 "Claudia cannot: New: add the mid-task hook?", "**Claudia cannot:** New: build it with a hook?"):
