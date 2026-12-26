@@ -1301,6 +1301,15 @@ START_TAIL = ("End of the role files. A Claudia Start button started you, and th
               "nothing. Until a chat message arrives, this overrides everything in the role files above: do no task, run no "
               "command and change nothing; wait for a chat message.")
 START_PER_HOUR, START_RUNNING, START_PENDING = 6, 3, 120
+# (owner, 2026-12-26; plan 792 piece B, S0 FAIL) a message nobody can be woken for gets a background stand-in: looked for every STANDIN_POLL seconds, once no
+# listener was there for STANDIN_QUIET; its single grant is gone after STANDIN_GRANT, and a look that started nothing waits STANDIN_AGAIN
+STANDIN_POLL, STANDIN_QUIET, STANDIN_GRANT, STANDIN_AGAIN, STANDIN_MARKS = 5, 20, 600, 60, 1000
+STANDIN_PROMPT = ("Read .handoff/checkpoints/%s.md if it exists. Your role text is already in your instructions: read no role "
+                  "file. Team Hub started you for one message that is being held. This approves nothing. Wait for that chat message, "
+                  "answer that message only, and take up no queued work.")
+STANDIN_TAIL = ("End of the role files. Team Hub started you for one message that is being held. This approves nothing. This "
+                "overrides everything in the role files above: until that chat message arrives, do no task, run no command and "
+                "change nothing; then answer that message only and take up no queued or pending work.")
 REPORT_PER_HOUR = 6  # (row 631)
 VIOLATION_LABEL = "Rule notice: "  # (PS65) the hub puts it before every rule notice, so the owner never reads one as an answer
 VIOLATION_MAXT, VIOLATION_PER_MIN = 600 - len(VIOLATION_LABEL), 10  # (PS65) 600 with the label; its own count, never the questions'
@@ -1362,7 +1371,7 @@ def start_env():
     return {k: v for k, v in os.environ.items() if k.upper() in keep}
 
 
-def start_file(row, roles, project, record):
+def start_file(row, roles, project, record, tail=START_TAIL):
     """(row 625 F1) The row's role text, written beside the start record; its path, or None, and then nothing starts. Each
     source is a regular file, not a link, outside the project; the state folder is outside it too."""
     root, state = os.path.realpath(project), os.path.dirname(os.path.abspath(record))
@@ -1378,7 +1387,7 @@ def start_file(row, roles, project, record):
                 return None
             with open(src, "rb") as f:
                 texts.append(b"===== " + os.path.basename(src).encode("utf-8") + b" =====\n" + f.read())
-        texts.append(START_TAIL.encode("utf-8"))
+        texts.append(tail.encode("utf-8"))
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(b"\n\n".join(texts) + b"\n")
@@ -1390,10 +1399,10 @@ def start_file(row, roles, project, record):
     return path
 
 
-def start_argv(exe, row, text):
+def start_argv(exe, row, text, prompt=START_PROMPT):
     # (row 625) --disallowedTools takes every word after it, so a flag follows it
     return [exe, "--bg", "--disallowedTools", "mcp__claude-in-chrome__*", "--strict-mcp-config",
-            "--append-system-prompt-file", text, "--permission-mode", "manual", START_PROMPT % row]
+            "--append-system-prompt-file", text, "--permission-mode", "manual", prompt % row]
 
 
 def run_start(argv, cwd, env):
@@ -2582,6 +2591,11 @@ def stall_check(state_dir, project, now=None):
             due = due or d["at"] - at >= STALL_IDLE
     lines += ["free: " + some([c[0] for c in d["cards"] if not c[2]]), "old holds: " + some([c[0] for c in d["held"]])]
     return int(due), lines + (["unknown: " + some(d["unknown"])] if d["unknown"] else [])
+
+
+def running_full(live, listed, project):  # (card 792) the one running limit: what refuses a start and what the page is told
+    return len(live) >= START_RUNNING or sum(a.get("kind") == "background" and session_inside(a.get("cwd"), project)
+                                             for a in listed if isinstance(a, dict)) >= START_RUNNING
 
 
 def fresh_agents(hub):
@@ -4455,6 +4469,18 @@ def count_retry(path, row):
     return True
 
 
+def read_marks(path):
+    """The ids of the messages a stand-in was already started for (Security T3), [] without a file, None when it cannot be trusted."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, TypeError):
+        return None
+    return d if isinstance(d, list) and all(isinstance(i, str) for i in d) else None
+
+
 def mac(key, msg):
     return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).hexdigest()
 
@@ -5387,6 +5413,10 @@ class ChatStore:
         self.claudia, self.asked_by = {}, {}
         # (row 840) row -> its started session, and those whose Start came from a confirmed window (both memory: bound() sets them again)
         self.started, self.lifted = {}, set()
+        # (owner, 2026-12-26; plan 792 B) memory only: row -> the single grant of its stand-in (F1, F2), when a listener was last there, the owner's Try
+        # again presses not yet used for a start, when a look was last made for a message; auto_file: the marks (C2), set by serve_run
+        self.grants, self.heard, self.again, self.tried, self.auto_file = {}, self.clock(), {}, {}, None
+        self.standins = set()  # (plan 792 F1) the session ids that are stand-ins: given their granted message alone
         self.reported = collections.deque()  # (row 631) times of DevOps' reports of the last hour
         self.noticed = collections.deque()  # (PS65) times of the rule notices of the last minute
         self.uhour = collections.deque()  # (row 624) unconfirmed sends and reactions, the last hour
@@ -6691,6 +6721,8 @@ class ChatStore:
             if not cur and sum(now - w["seen"] <= WAITER_TTL for w in self.waiters.values()) >= MAXWAIT:
                 return False
             self.waiters[row] = {"waiter": waiter, "sid": sid, "since": now, "seen": now}
+            if sid not in self.claudia:
+                self.heard = now
             if row in self.notices:
                 self._save()  # (P272) where this save runs _notices_gc (a waiting file kept, the store not closed) it drops the notice of a row whose listener is back; else that is left to a wake poll's _notices_gc; a session Claudia started is no listener (row 625)
             return True
@@ -6765,18 +6797,100 @@ class ChatStore:
         """(rows 625, 840) The session Claudia started for `row`. DevOps is never lifted (Security S3)."""
         with self.lock:
             got = self.db.read("SELECT v FROM meta WHERE k = ?", ("started.ok." + row,)) if self.db and row != "devops" else None
+            if sid not in self.claudia and self.auto_file:  # (plan 792 F1) also after a hub restart; a file that cannot be read counts as a stand-in
+                marks = read_marks(self.auto_file)
+                if marks is None or "only:%s:%s" % (row, at) in marks:
+                    self.standins.add(sid)
             self.claudia[sid], self.started[row] = at, sid
+            grant = self.grants.get(row)
+            if grant and grant["sid"] is None and grant["at"] == at:
+                grant["sid"] = sid  # (owner, 2026-12-26; plan 792 F1) the session the hub itself matched to this start
             (self.lifted.add if got and got[0][0] == str(at) else self.lifted.discard)(sid)
 
     def _before(self, m, sid):  # lock held. Typed before this started session began, or restored after a restart
         return bool(m.get("restored")) or saved_epoch(m["at"]) < self.claudia[sid]
 
     def _skips(self, m, sid):  # lock held. (rows 625, 840) What a session Claudia started is never given
+        if sid in self.standins:  # (owner, 2026-12-26; plan 792 F1) all but its granted message stays held for the row's desktop session
+            return not any(g["mid"] == m["id"] and self._granted(row, sid, m) for row, g in self.grants.items())
         asked = self.meta[m["id"]][3]
         if m["id"] in self.presses or m.get("result") or asked and self.asked_by.get(asked["q"]) != sid:
             return True
         # what was typed before it: the owner's own typed words alone, and only after a confirmed window's Start (Security S1)
         return self._before(m, sid) and (sid not in self.lifted or bool(m.get("unconfirmed") or "via" in m or m.get("react")))
+
+    def _plain(self, m):  # lock held. (owner, 2026-12-26; plan 792 F1) what a stand-in may be granted: typed words, never restored and never an answer
+        return not (m["id"] in self.presses or "via" in m or m.get("result") or m.get("react") or m.get("unconfirmed")
+                    or m.get("restored") or self.meta[m["id"]][3] or self._in(m, "held"))
+
+    def _standin_rows(self, now):  # lock held: row -> the ids a stand-in may be started for, oldest first; never DevOps (F3)
+        out = {}
+        for r, m in self._typed():
+            if r in START_ROWS and r != "devops" and self._plain(m):
+                out.setdefault(r, []).append(m["id"])
+        return out
+
+    def _settled(self, mid, now):
+        # lock held. (card 792) A row is looked at once its newest message is QUICK_TELL old: one typed just before the start would have no grant
+        # and be refused as older than the start
+        return now - self.meta[mid][0] >= QUICK_TELL
+
+    def _quiet(self, now):  # lock held. (Security T2) no listener for any row for STANDIN_QUIET
+        if any(self._row_waits(r, now) for r in self.waiters):
+            self.heard = now
+        return now - self.heard >= STANDIN_QUIET
+
+    def _just_told(self, row, now):  # lock held
+        return any(k[1] == row and now - t[0] < RETELL for k, t in self.told.items())
+
+    def _granted(self, row, sid, m):  # lock held. (plan 792 F1) the one message this stand-in was started for
+        g = self.grants.get(row)
+        return bool(g) and g["sid"] == sid and g["mid"] == m["id"] and self.clock() < g["until"] and row != "devops" and self._plain(m)
+
+    def standin_due(self):
+        """(owner, 2026-12-26; plan 792 B) One (row, message id) to look further at, or None. In memory and the marks file only: no list is asked yet."""
+        with self.lock:
+            now = self.clock()
+            if self.closed or not self.auto_file or not self._quiet(now):
+                return None
+            self.again = {i: t for i, t in self.again.items() if now - t < STANDIN_GRANT}
+            marks = read_marks(self.auto_file)
+            if marks is None:
+                return None
+            for row, ids in self._standin_rows(now).items():
+                mid, g = ids[-1], self.grants.get(row)
+                if (g and now < g["until"] and any(i == g["mid"] for i in ids) or self._just_told(row, now) or not self._settled(mid, now)
+                        or mid not in self.again and mid in marks or now - self.tried.get(mid, -1e9) < STANDIN_AGAIN):
+                    continue
+                self.tried[mid] = now
+                return row, mid
+            return None
+
+    def grant_one(self, row, mid, at, all_off):
+        """(Security T2, T3, C1, C2) The last look, right before the launch: everything again, then the mark and the count are written
+        and the grant is made. all_off: the fresh list shows no live session on any team row; his Try again needs no such thing."""
+        with self.lock:
+            now, again = self.clock(), mid in self.again
+            ids = self._standin_rows(now).get(row)
+            if self.closed or not (ids and ids[-1] == mid and self._settled(mid, now) and self._quiet(now) and not self._just_told(row, now) and (again or all_off)):
+                return False
+            marks = read_marks(self.auto_file)
+            if marks is None or mid in marks and not again:
+                return False
+            if not again and not count_retry(self.retry_file, row):  # a press was counted when it was taken
+                return False
+            try:
+                # the ids, and that this start is a stand-in: written before the launch
+                write_state(self.auto_file, (marks + [i for i in ids if i not in marks] + ["only:%s:%s" % (row, at)])[-STANDIN_MARKS:])
+            except OSError:
+                return False
+            self.again.pop(mid, None)
+            self.grants[row] = {"mid": mid, "at": at, "until": now + STANDIN_GRANT, "sid": None}
+            return True
+
+    def grant_drop(self, row):
+        with self.lock:
+            self.grants.pop(row, None)
 
     def claim(self, row, waiter, idle, wake=False, marks=False, group=False, results=False, off=(), rest=False, owed=None, tape=None,
               looked=(), busy=(), stall=False):
@@ -6843,6 +6957,8 @@ class ChatStore:
                             self.flight.pop(m["id"], None)
                         return True, None
                     del self.waiters[row]
+                    if self.grants.get(row, {}).get("mid") == m["id"]:
+                        del self.grants[row]  # (owner, 2026-12-26; plan 792 F1) used up
                     got, q = {"id": m["id"], "text": m["text"], "files": self.meta[m["id"]][2]}, self.meta[m["id"]][3]
                     if m.get("react"):  # told, not asked: no answer is owed for it
                         pass
@@ -7047,24 +7163,37 @@ class ChatStore:
                 or row not in self._held_back(now, busy) and any(
                     r != row and self._row_waits(r, now) and self.told.get((r, row, mid), (0, 0))[1] < TELL_MAX for r in self.waiters))
 
-    def _held_view(self, busy=()):
+    def typed_held(self):  # whether a typed message is still held: only then is the running limit looked at
+        with self.lock:
+            return bool(self._typed())
+
+    def _held_view(self, busy=(), full=False):
         # lock held. Per row, for the page, its newest typed message still held: {"id", "state"} and "restored" until Try again; an
         # unconfirmed one, only where no confirmed one is held, has "unconfirmed" and no state, as it wakes nobody (Security A4).
         # A state word only, nothing on who was told: a browser with no link reads this too (Security A2)
         now, out = self.clock(), {r: {"id": m["id"], "unconfirmed": True} for r, m in self._typed(True)}
         for r, m in self._typed():
-            coming = r in self.notices and self._waking(r, m["id"], now, busy) or self._row_waits(r, now)
+            g = self.grants.get(r)
+            granted = bool(g) and g["mid"] == m["id"] and now < g["until"]  # (owner, 2026-12-26; plan 792 B) its stand-in is on the way
+            coming = granted or r in self.notices and self._waking(r, m["id"], now, busy) or self._row_waits(r, now)
             late = now - self.retried.get(m["id"], self.meta[m["id"]][0]) > UNDELIVERED
             out[r] = {"id": m["id"], "state": "undelivered" if late or self._in(m, "held") else "waking" if coming else "waiting"}
+            if self._in(m, "held"):
+                out[r]["lost"] = True  # (card 792) it did not arrive: Try again alone hands it out, unlike one that only waited long
             if m.get("restored") and m["id"] not in self.retried:
                 out[r]["restored"] = True
             sid = self.started.get(r)
-            if sid and not self._desk(r) and self._skips(m, sid):
+            if sid and not granted and not self._desk(r) and self._skips(m, sid):
                 out[r]["skipped"] = True  # (row 840, Security S2) its started session will not read it
+                if sid in self.standins:
+                    out[r]["standin"] = True  # (card 792, audit T1) that session is a stand-in: it waits for the desktop session
+            if full and out[r]["state"] == "waiting":
+                out[r]["limit"] = True  # (card 792; owner, 2026-12-26) a word alone: no id, no name, no count
         return out
 
     def retry(self, mid, me):
-        """(Security A3) The owner's Try again: a typed message still held gets a fresh set of tells. No copy, and nothing starts.
+        """(Security A3) The owner's Try again: a typed message still held gets a fresh set of tells. No copy. It may also start the
+        row's stand-in, when nobody listens (plan 792 B).
         One lost twice, or one for DevOps lost once, is given out again by this press alone (row 840 P4)."""
         with self.lock:
             if self.closed:
@@ -7077,7 +7206,8 @@ class ChatStore:
             said = count_retry(self.retry_file, row)
             if not said:
                 return (500, {"error": "save_failed"}) if said is None else (429, {"error": "too_many"})
-            self.retried[mid] = self.owner_at = self.clock()
+            self.retried[mid] = self.again[mid] = self.owner_at = self.clock()
+            self.tried.pop(mid, None)  # (card 792) his press is looked at at once, then like any other (STANDIN_AGAIN)
             rec = self.flight.get(mid)
             if rec and rec["state"] == "held":
                 rec.update(state="back", n=0)  # (row 840 P4) the owner's fresh word: it goes out again, its last look first
@@ -7354,13 +7484,13 @@ class ChatStore:
         at = next((n for n, m in enumerate(conv) if m["id"] == self.seen.get(row)), -1)
         return min(100, sum(m["from"] == "them" and not m.get("dropped") for m in conv[at + 1:]))
 
-    def view(self, me, busy=()):
+    def view(self, me, busy=(), full=False):
         with self.lock:
             self._expire()
             unread = {row: self._unread(row, conv) for row, conv in self.convs.items()}
             convs = {k: [dict(m, other=True) if m.get("unconfirmed") or m.get("pair") not in (None, me) else m for m in v if "via" not in m and not m.get("result")]
                      for k, v in self.convs.items()}
-            doc = {"convs": convs, "pairings": self._pairings(me), "held": self._held_view(busy),
+            doc = {"convs": convs, "pairings": self._pairings(me), "held": self._held_view(busy, full),
                    "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state(busy),
                             "confirm": not self._confirmed(me)},
                    "unread": {k: n for k, n in unread.items() if n}}
@@ -9048,18 +9178,33 @@ class Hub:
         self.log_dir, self.refused_at = None, {}  # (P267) serve gives the state folder; a refusal is logged once a minute per reason
         self.hand_lock = threading.Lock()  # (row 840 P4) ensure_log rewrites the file: one writer at a time
         # Update Claudia: serve sets `shipped`, the built page of the running plugin version; the last two are the selftest's seams
-        self.shipped, self.updating, self.leaving, self.update_lock = None, None, False, threading.Lock()
+        self.shipped, self.updating, self.leaving = None, None, False
         self.run_update, self.next_hub = run_update, spawn_serve
 
-    def update(self):
-        """POST /api/update: (code, body). The work runs on its own thread; nothing from the request reaches a command."""
+    def update(self, me):
+        """POST /api/update: (code, body). Behind the PIN gate of a push: the PIN is typed at the sign-in route, and only a browser it unlocked starts
+        an update; every press leaves one attempt line. The work runs on its own thread; nothing from the request reaches a command."""
+        ok, key, wid = self.chat.push_who(me)
+
+        def end(code, body, word):
+            push_note(self, wid, word, time.time(), "update")
+            return code, body
+        if not ok:
+            return end(403, {"error": "confirm"}, "locked")
+        if push_blocked_until(self.chat.db) > time.time():
+            return end(409, {"error": "blocked"}, "locked")
+        if not key or not unlock_valid(key, time.time()):  # no key: a window opened by a link
+            return end(403, {"error": "pin"}, "locked")
         exe = start_claude(self.claude, self.project)
         if not (exe and VERSION and self.log_dir and installed(os.path.join(os.path.expanduser("~"), ".claude"), self.project)[0]):
-            return 409, {"error": "unavailable"}
-        with self.update_lock:
+            return end(409, {"error": "unavailable"}, "off")
+        with self.chat.push_lock:  # shared with pushes and actions: one of them starts at a time
+            if not self.chat.confirmed(me) or not unlock_valid(key, time.time()):  # again: the wait for a turn may have ended either
+                return end(403, {"error": "pin"}, "locked")
             if self.updating in ("running", "updated") or push_busy(self):  # (row 737) not while a push or an action runs
-                return 409, {"error": "busy"}
+                return end(409, {"error": "busy"}, "busy")
             self.updating = "running"
+            end(200, {}, "started")
         threading.Thread(target=self._update, args=(exe,), daemon=True).start()
         return 200, {"state": "running"}
 
@@ -9100,8 +9245,9 @@ class Hub:
         if not (runs and page.rstrip().endswith(b"</html>")) or any(not self._built(root, "assets", n.decode()) for n in names):
             raise ValueError("page")
         sums = [line.split("  ", 1) for line in (self._built(root, "sha256.txt") or b"").decode("ascii").splitlines()]
-        # build.mjs lists hub.html last, so a list that names it is whole
-        if "hub.html" not in [s[-1] for s in sums] or any(hashlib.sha256(self._built(root, *n.split("/")) or b"").hexdigest() != d for d, n in sums):
+        # every file the page holds is on the list, and the other way round: a file left out would go unchecked
+        held = ["assets/" + n for n in os.listdir(os.path.join(root, "assets"))] + ["hub.html"]
+        if sorted(n for _, n in sums) != sorted(held) or any(hashlib.sha256(self._built(root, *n.split("/")) or b"").hexdigest() != d for d, n in sums):
             raise ValueError("page")
         if self._built(self.ui, "hub.html") is None:
             return False
@@ -9267,13 +9413,7 @@ class Hub:
             return d
         try:
             d = self._record()
-            keep, now = [], time.time()
-            for e in d["live"]:
-                a = background(listed, e["id"], self.project)
-                if a:
-                    keep.append(dict(e, sid=a["sessionId"]))
-                elif now - e["at"] < START_PENDING:
-                    keep.append(e)
+            keep = self._still_on(d["live"], listed)
             if keep != d["live"]:
                 d["live"] = keep
                 try:
@@ -9346,7 +9486,36 @@ class Hub:
         finally:
             self.start_lock.release()
 
-    def _start(self, row, title, listed, me):  # (row 625) start_lock held
+    def stand_in(self):
+        """(owner, 2026-12-26; plan 792 piece B, S0 FAIL) At most one background stand-in, for one held message nobody can be woken for. All that runs is
+        fixed here; the message itself reaches it only through claim()."""
+        due = self.started_path and self.chat.standin_due()
+        if not due:
+            return
+        row, mid = due
+        entry = (load_registry(self.project) or {}).get(row)
+        if not (isinstance(entry, dict) and isinstance(entry.get("title"), str)):
+            return
+        listed = self._listed()
+        self._settle(listed)
+        if listed is None:
+            return
+        all_off = all(r["status"] == "off" for r in team_rows(load_registry(self.project), listed, self.project))
+        if not self.start_lock.acquire(blocking=False):
+            return
+        marked, code = [], None
+
+        def mark(at):
+            marked.append(self.chat.grant_one(row, mid, at, all_off))
+            return marked[0]
+        try:
+            code = self._start(row, entry["title"], listed, None, mark)[0]
+        finally:
+            self.start_lock.release()
+            if code != 200 and marked == [True]:
+                self.chat.grant_drop(row)  # the launch failed: the message stays held, marked (Security T3)
+
+    def _start(self, row, title, listed, me, auto=None):  # (row 625) start_lock held; auto: (owner, 2026-12-26; plan 792 B) a stand-in's last look
         d = self._record()
         exe = start_claude(self.claude, self.project)
         if d is None or listed is None or exe is None:  # (row 625) what is live or was started cannot be told: nothing starts
@@ -9355,25 +9524,29 @@ class Hub:
         if status != "off" or any(e["row"] == row for e in d["live"]) or self.chat.desktop_live(row):
             return 409, {"error": "live"}
         # (row 625 F1) the list counts too: a launch whose id was not read or that timed out has no record entry
-        if len(d["live"]) >= START_RUNNING or sum(a.get("kind") == "background" and session_inside(a.get("cwd"), self.project)
-                                                  for a in listed if isinstance(a, dict)) >= START_RUNNING:
+        if running_full(d["live"], listed, self.project):
             return 409, {"error": "running"}
         now = time.time()
         d["starts"] = [t for t in d["starts"] if now - t < 3600]
-        if len(d["starts"]) >= START_PER_HOUR:
+        if not auto and len(d["starts"]) >= START_PER_HOUR:  # (owner, 2026-12-26; plan 792 C1) a stand-in has its own count, in grant_one
             return 429, {"error": "too_many"}
-        text = start_file(row, self.roles, self.project, self.started_path)  # (row 625 F1) start_lock held, right before the launch
+        # (row 625 F1) start_lock held, right before the launch
+        text = start_file(row, self.roles, self.project, self.started_path, STANDIN_TAIL if auto else START_TAIL)
         if text is None:
             return 500, {"error": "failed"}
         e = {"row": row, "sid": None, "id": None, "at": int(now)}
-        d["starts"].append(now)
+        if auto and not auto(e["at"]):
+            return 409, {"error": "no"}
+        if not auto:
+            d["starts"].append(now)
         d["live"].append(e)  # (row 625) written before the start: the new session's first hook finds a start pending
         try:
             write_state(self.started_path, d)
         except OSError:
             return 500, {"error": "failed"}
-        self.chat.start_mark(row, e["at"] if self.chat.confirmed(me) else None)  # (row 840) before the new session can ask
-        code, out = self.launch(start_argv(exe, row, text), self.project, start_env())
+        # (row 840) before the new session can ask; a stand-in is never lifted: it gets its one granted message (owner, 2026-12-26; plan 792 F1)
+        self.chat.start_mark(row, e["at"] if not auto and self.chat.confirmed(me) else None)
+        code, out = self.launch(start_argv(exe, row, text, STANDIN_PROMPT if auto else START_PROMPT), self.project, start_env())
         found = PRINTED_ID.search(out)
         if code or not found:
             d["live"].remove(e)
@@ -9389,7 +9562,9 @@ class Hub:
         if a:
             e["sid"] = a["sessionId"]
             write_state(self.started_path, d)
-        said = "started from Claudia, %s, %s" % (utc(), "confirmed" if self.chat.confirmed(me) else "unconfirmed")
+        # (card 792; owner, 2026-12-26) an automatic start was no press: its own words, and no "confirmed"
+        said = "woken by your message in Claudia, %s" % utc() if auto else \
+            "started from Claudia, %s, %s" % (utc(), "confirmed" if self.chat.confirmed(me) else "unconfirmed")
         print("team-hub: %s %s" % (row, said))
         n = newest_cards(self.project).get(title)
         if n:
@@ -9427,6 +9602,24 @@ class Hub:
             if at and now - saved_epoch(at[:-1] + ":00Z") > HOLD_OLD:
                 held.append(piece)
         self.chat.stall.look(rows, cards, held, now)
+
+    def _still_on(self, live, listed):  # (card 792) the record's entries a fresh list keeps: a pending one gets its id, an ended one goes
+        keep, now = [], time.time()
+        for e in live:
+            a = background(listed, e["id"], self.project)
+            if a:
+                keep.append(dict(e, sid=a["sessionId"]))
+            elif now - e["at"] < START_PENDING:
+                keep.append(e)
+        return keep
+
+    def full(self):
+        """(card 792) Whether the running limit a start is refused at is reached now. Called with no chat lock held."""
+        listed = fresh_agents(self)
+        if listed is None:  # a start is then refused for another reason
+            return False
+        d = self._record()
+        return running_full(self._still_on(d["live"], listed) if d else [], listed, self.project)  # reads only: a GET writes nothing
 
     def off_rows(self, rows):
         """(Security A1) Those of rows the session list says are off. Called with no chat lock held; a list or start record that cannot be
@@ -9674,7 +9867,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # (row 624) refused by default: only OPEN_POSTS and the two pairing routes are for an unconfirmed window
         if (method == "POST" and path not in OPEN_POSTS + ("/api/chat/pair", "/api/chat/pair-code")
                 and (me is None or not hub.chat.confirmed(me))):
-            if path in ("/api/board/push", "/api/board/push/confirm", "/api/action"):  # (row 679) a refused press leaves its line too
+            if path in ("/api/board/push", "/api/board/push/confirm", "/api/action", "/api/update"):  # (row 679) a refused press leaves its line too
                 push_note(hub, str(me), "locked", time.time())
             return self.err(403, "confirm")
         if path == "/api/chat/file" and method == "POST":
@@ -9697,7 +9890,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/team":
             return self.js(200, hub.team())
         if path == "/api/chat":
-            code, doc = hub.chat.view(me, busy_rows(hub) if hub.chat.pushed or hub.chat.told else ())  # the agents list only for a press or a tell
+            code, doc = hub.chat.view(me, busy_rows(hub) if hub.chat.pushed or hub.chat.told else (),  # the agents list only for a press or a tell
+                                      hub.chat.typed_held() and hub.full())  # and for the running limit of a held message
             if code == 200 and "push" in doc:
                 doc["push"] = push_view(hub, me, doc["push"])
             if code == 200 and hub.chat.confirmed(me):  # (row 737) only when a switch line names an action
@@ -10074,7 +10268,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             refused, text = push_text(hub.project, op)
             return self.js(*(refused or hub.chat.push(text, op["rows"], keys(), me)))
         if path == "/api/update":
-            return self.js(*hub.update()) if op == {} else self.err(400, "bad_request")
+            return self.js(*hub.update(me)) if op == {} else self.err(400, "bad_request")
         if path == "/api/board/push/confirm":
             return self.js(*push_confirm(hub, op, me))
         if path == "/api/action":  # (row 737) the one route that runs a named action
@@ -10514,6 +10708,18 @@ def push_tell_selftest():
                 globals()[n] = v
 
 
+def standin_loop(hub, state_dir, stop):
+    """(owner, 2026-12-26; plan 792 B) Its own thread: a start takes up to a minute. A failure is logged by its type name and never ends serving."""
+    while not stop.wait(STANDIN_POLL):
+        try:
+            hub.stand_in()
+        except Exception as e:
+            try:
+                ensure_log(state_dir, "standin", "failed: " + type(e).__name__, once=True)
+            except Exception:
+                pass
+
+
 def housekeeping(hub, project, home, state_dir, stop, out):
     """The minute work (P245), on its own thread so a slow `claude agents` never stops the accept loop. It ends by setting
     stop; out["why"] is why serving ends (a fixed word, P235) and out["exc"] a crash of the version check, which serve_run
@@ -10642,6 +10848,7 @@ def serve_run(project, claude, state_dir):
                      {r["key"] for r in team_rows(load_registry(project), None, project)}, history_file(state_dir, project))
     hub.chat.opens_file = path[:-len(".json")] + "-opens.json"
     hub.chat.retry_file = path[:-len(".json")] + "-retries.json"
+    hub.chat.auto_file = path[:-len(".json")] + "-autostarts.json"
     def rekey():  # (row 650) after a password change; the session commands read the new key from the state file
         st["key"] = hub.key = secrets.token_urlsafe(32)
         for last in (False,) * 19 + (True,):
@@ -10667,6 +10874,7 @@ def serve_run(project, claude, state_dir):
     hk.start()
     # (row 679) a push a restart cut off: read-only look at origin once it is old enough, one report, never a push
     threading.Thread(target=push_recover_loop, args=(hub, project, stop), daemon=True).start()
+    threading.Thread(target=standin_loop, args=(hub, state_dir, stop), daemon=True).start()
     web, six = start_web(hub) if default else None, start_v6(hub, st["port"])
     held, retry = [web] if web else [], None
     if default and not web:
@@ -10846,7 +11054,7 @@ def push_digest_mark(db, digest, now):
 def push_attempt(project, state_dir, device, word, now, action=None):
     """One line `<UTC time> <8 hex of a hash of the device id> <word>[ <action name>]` in `<state>/<project key>-push-attempts.log`; lines older
     than 90 days go on every write. A word outside PUSH_WORDS is a ValueError and nothing is written."""
-    if word not in PUSH_WORDS or (action is not None and action not in ACTIONS):
+    if word not in PUSH_WORDS or (action is not None and action not in ACTIONS and action != "update"):
         raise ValueError("word")
     path = os.path.join(state_dir, sha(project)[:16] + "-push-attempts.log")
     line = "%s %s %s%s\n" % (datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -17195,6 +17403,7 @@ def run_selftest():
             waiting_selftest(hub, port, req, proj, tmp)
             notice_selftest(hub, port, req, proj, tmp)
             quick_wake_selftest(hub, port, req, proj, tmp)
+            standin_selftest(tmp)
             rest_selftest(hub, port, req, proj, tmp)
             handover_selftest(hub, port, req, proj, tmp)
             history_selftest(hub, port, req, proj, tmp)
@@ -17314,7 +17523,7 @@ def ui_selftest(hub, port, req, proj, state_dir, tmp):
 
 
 def update_selftest(hub, port, req, proj, tmp):
-    """Update Claudia: a confirmed window runs the two documented commands, then the screen is switched to the page that ships with the
+    """Update Claudia: a window its PIN unlocked runs the two documented commands, then the screen is switched to the page that ships with the
     plugin. A recorder stands for the CLI and for the successor hub; neither is ever started."""
     def put(path, data=b"x"):
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -17353,6 +17562,8 @@ def update_selftest(hub, port, req, proj, tmp):
     names = ("installed", "VERSION")
     keep = {n: globals()[n] for n in names}
     held = hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped, hub.run_update, hub.next_hub
+    saved, key = (UNLOCK["marks"], UNLOCK["block"]), "d:" + secrets.token_hex(8)
+    UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
     globals().update(installed=lambda home, project: now[0], VERSION="1.0.0")
     hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped = ChatStore(), exe, logs, ui, shipped(old)
     hub.run_update, hub.next_hub = runner, lambda *a: started.append(a)
@@ -17396,6 +17607,18 @@ def update_selftest(hub, port, req, proj, tmp):
         got = press()
         assert got[0] == 403 and b"confirm" in got[1], ("a press by an unconfirmed window", got[:2])
         del hub.chat._confirmed
+        # (row 723) the PIN gate of a push: a window a link opened starts nothing, also while another browser is unlocked
+        unlock_set(key, time.time())
+        got = press()
+        assert got[0] == 403 and json.loads(got[1]) == {"error": "pin"} and not calls and hub.updating is None, ("a link window with no PIN started an update", got[:2])
+        # a remembered browser: no PIN typed, one typed over a day ago, one typed before a PIN change
+        hub.chat.push_who = lambda me: (True, key, key[2:])
+        for mark, block, want in ((None, 0.0, (403, "pin")), (time.time() - UNLOCK_SECONDS, 0.0, (403, "pin")), (time.time(), time.time() + 60, (409, "blocked"))):
+            UNLOCK["marks"], UNLOCK["block"] = {key: mark} if mark else {}, block
+            got = press()
+            assert (got[0], json.loads(got[1]).get("error")) == want and not calls and hub.updating is None, ("an update started with no valid PIN", mark, block, got[:2])
+        UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
+        unlock_set(key, time.time())  # the PIN is typed: every press below is an unlocked browser's
         assert press(b'{"x":1}')[0] == 400 and press(headers=dict(hd, Origin="http://evil.test"))[0] == 403
         hub.claude = None
         assert press()[0] == 409 and json.loads(press()[1])["error"] == "unavailable"
@@ -17416,6 +17639,9 @@ def update_selftest(hub, port, req, proj, tmp):
         assert [c[0] for c in calls] == [[exe, "plugin", "marketplace", "update", PLUGIN], [exe, "plugin", "update", PLUGIN + "@" + PLUGIN]], calls
         assert calls[0][1] == hub.project and calls[0][2]["GIT_TERMINAL_PROMPT"] == "0" and "CLAUDECODE" not in calls[0][2]
         assert not os.path.exists(local) and press()[0] == 409 and json.loads(press()[1])["error"] == "busy"
+        tries = pathlib.Path(logs, sha(hub.project)[:16] + "-push-attempts.log")
+        lines = tries.read_text(encoding="utf-8").splitlines() if tries.exists() else []
+        assert [" ".join(l.split(" ")[2:]) for l in lines][-3:] == ["started update", "busy update", "busy update"], ("an unlocked press leaves no attempt line", lines[-3:])
         hub.hand_over()
         assert started == [(os.path.join(new, "skills", "team-hub", "scripts", "hub.py"), hub.project, logs, "update")], started
         # already latest: the local page gives way to the shipped one, then nothing is left to do; no restart either time
@@ -17462,6 +17688,15 @@ def update_selftest(hub, port, req, proj, tmp):
             run("failed", installed=("1.0.1", new))
             assert os.path.exists(local), "a page with %s replaced the working one" % what
             put(path, whole)
+        for part, path, data in ((b"new.js", js, b"ne"), (b"lazy.js", lazy, b"la")):  # a damaged file that the list leaves out
+            put(sums, b"".join(r for r in rows.splitlines(True) if part not in r))
+            with open(path, "rb") as f:
+                whole = f.read()
+            put(path, data)
+            run("failed", installed=("1.0.1", new))
+            assert os.path.exists(local), "a page with a file its list does not name replaced the working one"
+            put(path, whole)
+        put(sums, rows)
         run("updated", installed=("1.0.1", new))  # the same page, whole
         assert not os.path.exists(local)
         with open(os.path.join(logs) + "-ensure.log", encoding="utf-8") as f:
@@ -17510,6 +17745,7 @@ def update_selftest(hub, port, req, proj, tmp):
         globals().update(keep)
         hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped, hub.run_update, hub.next_hub = held
         hub.updating, hub.leaving = None, False
+        UNLOCK["marks"], UNLOCK["block"] = saved
 
 
 def kanban_selftest(hub, port, req, proj, tmp):
@@ -21028,7 +21264,7 @@ def row840_selftest(tmp):
     for mark in (None, since - 9):
         chat.start_mark("developer", mark)
         chat.bind_started("developer", sid, since)
-        assert take() is None and held().get("skipped") is True, mark
+        assert take() is None and held().get("skipped") is True and "standin" not in held(), mark
     chat.start_mark("developer", since)
     chat.bind_started("developer", sid, since)
     assert not held().get("skipped")
@@ -26001,6 +26237,24 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
         write_state(hub.started_path, starts)
         assert again({"id": m["id"]})[0] == 200 and read_started(hub.started_path) == starts, "Start presses used up the retries, or the other way round"
 
+    def the_page_is_told_the_running_limit():  # a word on the waiting state alone: no id, no name, no count
+        cs = rig()
+        listed = hub.fetch
+        bg = [{"kind": "background", "cwd": proj, "sessionId": "b%d" % i, "status": "idle", "name": "x"} for i in range(START_RUNNING)]
+        dev, ops = send("developer"), send("devops")
+        hub.fetch = lambda: listed() + bg[1:]
+        assert held("developer") == {"id": dev["id"], "state": "waiting"}, ("two on", held("developer"))
+        hub.fetch = lambda: listed() + bg
+        for row, m in (("developer", dev), ("devops", ops)):
+            assert held(row) == {"id": m["id"], "state": "waiting", "limit": True}, ("three on", held(row))
+        hub.fetch = listed  # three ended sessions still on the record: a start would not be refused, so no limit is said
+        hub.started_path = os.path.join(sd, "ended-started.json")
+        write_state(hub.started_path, {"starts": [], "live": [{"row": "qa", "sid": None, "id": "dead000%d" % i, "at": 0} for i in range(START_RUNNING)]})
+        assert held("developer") == {"id": dev["id"], "state": "waiting"}, ("ended sessions counted", held("developer"))
+        hub.started_path = None
+        poll("project-manager")
+        assert held("developer") == {"id": dev["id"], "state": "waking"}, held("developer")
+
     def it_is_handed_out_once():
         cs = rig()
         m = send("developer")
@@ -26014,7 +26268,8 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
         assert poll("developer") is None and not cs.notices and held("developer") is None, "one message, two deliveries"
 
     cases = (off_row_is_told_at_10_s, later_messages_do_not_hold_it_back, a_press_or_room_copy_beside_it_does_not_hide_it, only_an_off_row_is_faster,
-             only_a_typed_message_is_faster, the_page_is_told_a_state, a_retry_tells_again, a_retry_is_refused, retries_are_capped, it_is_handed_out_once)
+             only_a_typed_message_is_faster, the_page_is_told_a_state, a_retry_tells_again, a_retry_is_refused, retries_are_capped,
+             the_page_is_told_the_running_limit, it_is_handed_out_once)
     was, real = (hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path), globals()["load_registry"]
     hub.hold, hub.tick = 0, 0.01
     globals()["load_registry"] = lambda project: reg
@@ -26025,6 +26280,345 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
                 case()
     finally:
         hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path = was
+        globals()["load_registry"] = real
+
+
+def standin_selftest(tmp, only=None):
+    """(owner, 2026-12-26; plan 792 piece B, S0 FAIL; Security T1 to T4, F1 to F6, C1, C2 and its selftests 1 to 8) Nobody listens: a background
+    stand-in is started for one held message and is given that one alone. Nothing real is started: the launch and the session list are fakes."""
+    base = tempfile.mkdtemp(dir=tmp)
+    proj, sd = os.path.join(base, "proj"), os.path.join(base, "state")
+    for d in (os.path.join(proj, ".handoff"), sd):
+        os.makedirs(d)
+    exe = os.path.join(base, "claude.exe")
+    open(exe, "wb").close()
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    reg = {k: {"id": uid(n), "title": t} for n, (k, t) in enumerate((
+        ("tech-lead", "Lead"), ("developer", "Builder"), ("designer", "Drawer"), ("devops", "Shipper"), ("security", "Guard"),
+        ("qa", "Checker"), ("project-manager", "Manager")), 1)}
+    rows, now, agents, calls, fail = set(reg), [5000.0], [], [], []
+    hub = Hub(proj, secrets.token_urlsafe(16), TaskStore(os.path.join(base, "tasks"), "ab" * 8), lambda: list(agents))
+    desk = lambda k, status="idle": {"kind": "interactive", "name": reg[k]["title"], "cwd": proj, "sessionId": "s-" + k, "status": status}
+
+    def launch(argv, cwd, env):
+        calls.append(argv)
+        if fail:
+            return 1, ""
+        sid = "%08x-0000-4000-8000-000000000001" % len(calls)
+        agents.append({"kind": "background", "cwd": proj, "sessionId": sid, "id": sid[:8], "status": "idle", "name": "x"})
+        return 0, "Started background session " + sid[:8]
+
+    def boot():  # a hub start: a new store on the same files
+        hub.chat = ChatStore(lambda: now[0])
+        hub.chat.retry_file, hub.chat.auto_file = os.path.join(sd, "retries.json"), os.path.join(sd, "autostarts.json")
+        return hub.chat
+
+    def rig():
+        for name in os.listdir(sd):
+            os.remove(os.path.join(sd, name))
+        del agents[:], calls[:], fail[:]
+        now[0] = 5000.0
+        hub.fetch = lambda: list(agents)
+        hub.started_path, hub.claude, hub.launch = os.path.join(sd, "started.json"), exe, launch
+        return boot()
+
+    def send(row, text="typed words", **kw):
+        kw.setdefault("pair", window())  # a window a link opened
+        c, b = hub.chat.send(row, text, rows, **kw)
+        assert c == 200, (c, b)
+        b["msg"]["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))  # typed before any start of this test
+        return b["msg"]
+
+    def look(secs=STANDIN_QUIET + 1):
+        now[0] += secs
+        before = len(calls)
+        hub.stand_in()
+        return len(calls) - before
+
+    def listen(row, sid=None):
+        w = secrets.token_hex(16)
+        hub.chat.waiters.pop(row, None)
+        assert hub.chat.listen(row, sid or "s-" + row, w, set())
+        return w
+
+    def take(n=-1):  # the newest (or nth) stand-in's own listener asks once: the message it is handed, or None
+        sid = [a for a in agents if a["kind"] == "background"][n]["sessionId"]
+        row = hub.bound(sid, STARTED)[0]
+        got = hub.chat.claim(row, listen(row, sid), True)[1]
+        hub.chat.awaiting.clear()
+        return got
+
+    def held(row):
+        with hub.chat.lock:
+            return hub.chat._held_view().get(row)
+
+    def one_grant_one_message():
+        rig()
+        old, new = send("developer", "qzxolder"), send("developer", "qzxnewest")
+        import contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert look() == 1 and look() == 0, "no start, or a second one"
+        said = out.getvalue()
+        assert "team-hub: developer woken by your message in Claudia, " in said and "started from" not in said and "confirmed" not in said, said
+        assert not [a for a in calls[0] if "qzx" in a] and calls[0][-1] == STANDIN_PROMPT % "developer", calls[0]
+        text = open(calls[0][calls[0].index("--append-system-prompt-file") + 1], encoding="utf-8").read()
+        assert STANDIN_TAIL in text and START_TAIL not in text and "qzx" not in text
+        assert held("developer") == {"id": new["id"], "state": "waking"}, held("developer")
+        got = take()
+        assert got and got["id"] == new["id"] and got.get("early"), got
+        assert take() is None and old["state"] == "queued", "it was given more than the granted message"
+        assert held("developer")["id"] == old["id"] and held("developer").get("skipped")
+        assert held("developer").get("standin") is True, ("a message held during a stand-in is not marked apart", held("developer"))
+        assert look(3600) == 0, "a message held beside the granted one started another"
+
+    def two_messages_close_together():
+        rig()
+        first = send("developer", "qzxfirst")
+        now[0] += 15
+        second = send("developer", "qzxsecond")
+        assert look(5) == 0, "started while the newest message was 5 s old: it would be stranded"
+        assert look(QUICK_TELL) == 1
+        assert take()["id"] == second["id"] and first["state"] == "queued"
+
+    def a_follow_up_stays_held_for_the_desktop_session():  # (F1, selftest 8) the granted id alone, before and after its turn
+        cs = rig()
+        first = send("developer")
+        assert look() == 1
+        later = send("developer", "qzxlater")
+        stray = send("developer", "qzxstray", pair="f" * 16)
+        assert cs.send("tech", "to the room", rows, pair=window())[0] == 200
+        for m in (later, stray):
+            m["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 2))
+        rest = [m for m in cs.convs["developer"] if m is not first]
+        for m in rest:
+            m["at"] = later["at"]
+        assert take()["id"] == first["id"]
+        assert take() is None and len(rest) == 3 and all(m["state"] == "queued" for m in rest), "a follow-up was handed to the stand-in"
+        assert cs.convs["developer"][-1]["state"] == "queued" and held("developer")["id"] == later["id"] and held("developer").get("skipped")
+        keep = cs.convs["developer"], cs.meta
+        boot()  # the hub starts again: the stand-in is still up, its grant is gone
+        hub.chat.convs["developer"], hub.chat.meta = keep
+        assert take() is None and all(m["state"] == "queued" for m in rest), "a hub restart gave the stand-in a follow-up"
+        assert held("developer").get("standin") is True, "a hub restart lost the mark"
+        agents.append(desk("developer"))
+        got = hub.chat.claim("developer", listen("developer"), True, marks=True)[1]
+        assert "standin" not in (held("developer") or {}), "marked while the desktop session listens"
+        assert got and got["id"] == later["id"], "the desktop session did not get the follow-up"
+
+    def a_broken_start_keeps_no_grant():
+        rig()
+        send("developer")
+
+        def boom(*a):
+            raise RuntimeError("broken")
+        hub.launch = boom
+        now[0] += STANDIN_QUIET + 1
+        try:
+            hub.stand_in()
+        except RuntimeError:
+            pass
+        assert not hub.chat.grants and held("developer")["state"] == "waiting", "a grant outlived its failed start"
+
+    def a_blocked_press_waits_a_minute_between_looks():
+        rig()
+        other, m = send("designer"), send("developer")
+        now[0] += STANDIN_QUIET + 1
+        assert hub.chat.retry(m["id"], window())[0] == 200
+        seen = []
+        for _ in range(3):  # three looks 5 s apart, nothing started by any: the 3-running limit, for one
+            seen.append(hub.chat.standin_due())
+            now[0] += STANDIN_POLL
+        assert sorted(x[0] for x in seen if x) == ["designer", "developer"], ("a blocked press was looked at every time", seen)
+        hub.chat.tried[m["id"]] = now[0]
+        os.remove(os.path.join(sd, "retries.json"))
+        assert hub.chat.retry(m["id"], window())[0] == 200 and hub.chat.standin_due()[1] == m["id"], "a fresh press waited"
+
+    def never_starts_for():
+        def none(what):
+            assert not look() and not look(RETELL), what + " started a session"
+        cs = rig()
+        assert cs.send("tech", "to the room", rows, pair=window())[0] == 200
+        none("a room message")
+        rig()
+        send("developer", press=["1"])
+        none("a press")
+        cs = rig()
+        with cs.lock:
+            cs._say("designer", "an answer")
+        assert cs.react("designer", cs.convs["designer"][0]["id"], REACTIONS[0], rows)[0] == 200
+        none("a reaction")
+        cs = rig()
+        cs.group_task = {"id": "work", "at": time.time()}
+        none("group work")
+        rig()
+        assert send("developer", pair="f" * 16)["unconfirmed"]
+        none("an unconfirmed message")
+        rig()
+        send("developer")["restored"] = True
+        none("a restored message")
+        rig()
+        m = send("developer")
+        hub.chat.meta[m["id"]] = hub.chat.meta[m["id"]][:3] + type(hub.chat.meta[m["id"]][:3])([{"q": "1", "text": "which?"}])
+        none("an answer to a question")
+        rig()
+        send("devops")
+        none("a DevOps message")
+        rig()
+        send("developer")
+        assert not look(1), "started 1 s after the send"
+
+    def only_when_nobody_is_up():
+        rig()
+        send("developer")
+        agents.append(desk("tech-lead", "busy"))  # mid-turn: it has no listener, and it is up
+        assert not look() and not look(3600), "started while a session was mid-turn"
+        agents[:] = [desk("tech-lead", "odd")]
+        assert not look(61), "started on an unknown status"
+        del agents[:]
+        hub.fetch = type("F", (), {"__call__": lambda self: [], "current": lambda self: None})()
+        assert not look(61), "started on an unreadable list"
+        hub.fetch = lambda: list(agents)
+        listen("qa")
+        assert not look(1), "started while a session listens"
+        now[0] += WAITER_TTL
+        assert not look(1), "started within 20 s of a listener"
+        hub.chat.told[("qa", "developer", hub.chat.convs["developer"][0]["id"])] = (now[0] + 60, 1)
+        assert not look(61), "started within 90 s of a tell"
+        assert look(RETELL + 1) == 1
+
+    def a_failed_start_is_not_repeated():
+        rig()
+        send("designer")
+        assert look() == 1 and hub.chat.retry(send("designer")["id"], window())[0] == 429, "an automatic start was not counted"
+        rig()
+        m = send("developer")
+        fail.append(1)
+        assert look() == 1 and held("developer")["state"] == "waiting"
+        os.remove(os.path.join(sd, "retries.json"))  # five minutes later, so only the mark of the message holds it back
+        assert look(61) == 0 and look(3600) == 0, "repeated by itself"
+        keep = hub.chat.convs["developer"], hub.chat.meta
+        boot()  # the same held message and the same files
+        hub.chat.convs["developer"], hub.chat.meta = keep
+        assert look() == 0 and look(61) == 0, "repeated after a hub restart"
+        del fail[:]
+        assert hub.chat.retry(m["id"], window())[0] == 200 and look() == 1, "Try again started nothing"
+        assert take()["id"] == m["id"] and look(3600) == 0
+        assert [x["id"] for x in hub.chat.convs["developer"]].count(m["id"]) == 1, "a copy was made"
+
+    def window():
+        pid = secrets.token_hex(8)
+        hub.chat.pairs[pid] = {"secret": b"s" * 32, "seq": 0, "at": utc(), "revoked": False, "seen": now[0], "closed": False, "via": "link"}
+        return pid
+
+    def try_again_reaches_past_a_live_session():
+        rig()
+        m = send("developer")
+        agents.append(desk("tech-lead", "busy"))
+        assert not look()
+        assert hub.chat.retry(m["id"], "0" * 16)[0] == 403 and not look(61), "a refused Try again started one"
+        assert hub.chat.retry(m["id"], window())[0] == 200 and look() == 1, "his Try again did not start the row"
+        rig()
+        m = send("developer")
+        m["restored"] = True
+        assert hub.chat.retry(m["id"], window())[0] == 200 and not look(), "Try again gave a restored message to a stand-in"
+
+    def checked_again_before_the_start():
+        for how in ("left alone", "claimed", "revoked", "written again"):
+            cs = rig()
+            pid = window()
+            m = send("developer", pair=pid)
+            assert not m.get("unconfirmed")
+
+            def late():
+                if how == "written again" and len(cs.convs["developer"]) == 1:
+                    send("developer")  # takes the lock itself
+                    now[0] += QUICK_TELL
+                with cs.lock:
+                    if how == "claimed":
+                        m["state"] = "sent"
+                    elif how == "revoked":
+                        cs._cut([pid], False)
+                return []
+            hub.fetch = late
+            assert look() == (how == "left alone"), ("the last look before the start", how)
+
+    def one_delivery_with_a_late_desktop_session():
+        rig()
+        m = send("developer")
+        assert look() == 1
+        sid = agents[-1]["sessionId"]
+        hub.bound(sid, STARTED)
+        agents.append(desk("developer"))
+        got = hub.chat.claim("developer", listen("developer"), True)[1]
+        assert got["id"] == m["id"]
+        hub.chat.awaiting.clear()
+        assert hub.bound(sid, STARTED) is None or hub.chat.claim("developer", listen("developer", sid), True)[1] is None, "two deliveries"
+
+    def the_grant_is_memory_only_and_ends():
+        rig()
+        m = send("developer")
+        assert look() == 1
+        keep = hub.chat.convs["developer"], hub.chat.meta
+        boot()
+        hub.chat.convs["developer"], hub.chat.meta = keep
+        assert take() is None and m["state"] == "queued", "a grant lived over a hub restart"
+        rig()
+        m = send("developer")
+        assert look() == 1
+        hub.bound(agents[-1]["sessionId"], STARTED)
+        now[0] += STANDIN_GRANT
+        assert take() is None and m["state"] == "queued", "a grant lived past 10 minutes"
+
+    def the_caps():
+        rig()
+        write_state(hub.started_path, {"starts": [time.time()] * START_PER_HOUR, "live": []})
+        send("developer")
+        assert look() == 1, "Start presses used up the automatic starts"
+        assert len(read_started(hub.started_path)["starts"]) == START_PER_HOUR, "it counted as a Start press"
+        send("designer")
+        send("security")
+        send("qa")
+        assert look() == 1 and look() == 1, "one look, one start"
+        assert not look(61) and not look(61), "a fourth stand-in ran"
+        for bad in (b"{}", b"\xff", b""):
+            for name in ("retries.json", "autostarts.json"):
+                rig()
+                send("developer")
+                with open(os.path.join(sd, name), "wb") as f:
+                    f.write(bad)
+                assert not look(), ("started with an unreadable " + name, bad)
+        rig()
+        send("developer")
+        write_state(os.path.join(sd, "retries.json"), [["developer", time.time()]])
+        assert not look(), "a second start of one row in 5 minutes"
+        write_state(os.path.join(sd, "retries.json"), [[str(i), time.time()] for i in range(RETRY_PER_HOUR)])
+        assert not look(61), "a seventh in the hour"
+        os.remove(os.path.join(sd, "retries.json"))
+        assert look(61) == 1, "a capped message never started once the hour had room"
+        rig()
+        send("developer")
+        real = globals()["write_state"]
+
+        def refuse(p, st):
+            raise PermissionError("held")
+        globals()["write_state"] = refuse
+        try:
+            assert not look(), "started though nothing could be written down"
+        finally:
+            globals()["write_state"] = real
+
+    cases = (one_grant_one_message, two_messages_close_together, a_follow_up_stays_held_for_the_desktop_session,
+             a_broken_start_keeps_no_grant, a_blocked_press_waits_a_minute_between_looks, never_starts_for, only_when_nobody_is_up, a_failed_start_is_not_repeated,
+             try_again_reaches_past_a_live_session, checked_again_before_the_start, one_delivery_with_a_late_desktop_session,
+             the_grant_is_memory_only_and_ends, the_caps)
+    real = globals()["load_registry"]
+    globals()["load_registry"] = lambda project: reg
+    try:
+        for case in cases:
+            if only in (None, case.__name__):
+                case()
+    finally:
         globals()["load_registry"] = real
 
 
@@ -26557,6 +27151,7 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
         assert m["state"] == "sent", "queued again on one look"
         later(5)
         assert m["state"] == "queued" and "tech-lead" in hub.chat.notices, ("not queued again", m["state"])
+        assert "lost" not in held(), ("one that goes out again by itself is marked lost", held())
         code, text = hook()
         assert code == 2 and again(m["id"]) in text, ("the second hand-out does not say so", text)
         tape(shows(m))
@@ -26796,10 +27391,12 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
         tape(other(), key="devops")
         looks()
         assert m["state"] == "queued" and state(m) == "held" and take("devops") is None, ("given again by itself", state(m))
+        assert held("devops") == {"id": m["id"], "state": "undelivered", "lost": True}, ("a lost message is not marked apart", held("devops"))
         code, lines = delivery_check(sd[0], proj, now=wall[0] + HELD_DUE_MIN * 60 + 60)  # no wake hands it over, so none is asked for
         assert lines[0].startswith("devops HELD ") and "WAKE devops" not in lines, ("a wake for a message held for Try again", lines)
         assert json.loads(queue_ids(sd[0], proj)[1])["rows"] == [], ("its row is named to be woken", queue_ids(sd[0], proj))
         assert hub.chat.retry(m["id"], window()["pair"]) == (200, {})
+        assert "lost" not in held("devops"), ("still marked lost after Try again", held("devops"))
         now[0] += RETELL
         said = take()
         assert said == ["devops"], ("Try again wakes nobody", said)
