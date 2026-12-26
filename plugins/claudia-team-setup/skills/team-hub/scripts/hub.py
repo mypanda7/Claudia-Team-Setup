@@ -7951,7 +7951,7 @@ def wait_hook(data, host, project, state_dir, pause=10, took=None, **kw):
         if late and took and not took[-1][2]:  # a typed message or a card answer is not held up: from its hand-out an older answer is owed no more
             drop_file(reply_file(state_dir, project, data["session_id"]))
         elif late:  # a reaction changes nothing owed: the late post is waited for, but not so long that its print is too late (HAND_BY)
-            late.join(LATE_REPLY + pause if took else None)
+            late.join(LATE_REPLY + 10 if took else None)
 
 
 def listen_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=True, first=WAIT_FIRST,
