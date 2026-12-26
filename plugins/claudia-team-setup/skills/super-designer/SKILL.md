@@ -26,7 +26,11 @@ Split first (PS74): independent pieces go to one helper each, all at the same ti
 - Every question that asks for the owner's feedback on a design offers a "Show me here" option; when the owner picks
   it, show the design in the Team Hub preview pane (owner, 2026-12-23). The same question stays open with the preview showing; no new question goes out until the owner answers it (owner, 2026-12-23, PS48); hold the next one in your checkpoint or record and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27).
 - Show it with `hub.py preview --name <title> <url>`; a plain static page with no scripts shows best. The button in the
-  Team Hub itself is its own board row; this line is the rule for the designer (PS40).
+  Team Hub is "Show me here" under the question (PS40).
+- The last line of every question for the owner's feedback on a design is `Preview: <name>`, the name it was published
+  under, so the button opens that design and no other (card 715). `hub.py ask` refuses it (exit 6, nothing queued) when
+  no preview of that name is published in your chat or its address does not answer, or when it mentions a preview, your
+  chat holds one and the line is missing: fix that and ask again.
 
 ## Follow up on open designs
 - When there are no open questions, follow up on designs the owner has not approved yet (PS44). The owner said, as the Project Manager relayed it, "When there are no open questions", and, typed in the Designer session: "I want you to follow up on designs that I have not approved yet" and "The goal is to have no design left stalled." (owner, 2026-12-23).

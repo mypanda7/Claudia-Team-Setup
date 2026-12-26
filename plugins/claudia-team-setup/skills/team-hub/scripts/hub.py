@@ -6497,8 +6497,9 @@ class ChatStore:
         with self.lock:
             return self.cards.pop(qid, None)
 
-    def ask(self, row, text, card=None, sid=None, no_card=False):
+    def ask(self, row, text, card=None, sid=None, no_card=False, no_show=None):
         """no_card: the project has a board and the question names no open card, so a new one is not queued (PS59).
+        no_show: preview_problem's answer, likewise for a new question only (card 715).
         With one of the row's own open, a new one is refused and nothing is kept (card 772); `ahead` > 0 names one an older hub kept."""
         t = clean_text(text, CHAT_MAXT)
         if t is None or any("\ud800" <= c <= "\udfff" for c in t):
@@ -6526,6 +6527,8 @@ class ChatStore:
                     return 409, {"error": "already_open", "q": q["q"], "ahead": 0, "ownerIdleMin": idle, "answered": True}
             if no_card:  # after the re-ask answers above: a question already open or answered stays as it is (PS59)
                 return 422, {"error": "no_open_card"}
+            if no_show:  # (card 715) likewise after the re-ask answers: a retry still gets its id back
+                return 422, {"error": no_show}
             if line:  # (card 772) one question per session at a time: the next is asked after this one's answer
                 return 409, {"error": "already_open"}
             while self.asked and now - self.asked[0] >= 60:
@@ -7693,6 +7696,29 @@ def preview_url(u, hub_port, secrets_ok=False):
     return "http://%s:%d%s%s" % (host.group(1), port, p.path or "/", "?" + p.query if p.query else "")
 
 
+def preview_problem(row, row_messages, text):
+    """(card 715) None, or why a question cannot be asked: "no_preview_line" (the Designer's question mentions a preview, its chat
+    holds one, and the last line names none; shortcut: one that never says "preview" passes), "no_preview" (the named one is not published in that chat) or
+    "preview_down" (its address does not answer 2xx or 3xx; no redirect is followed and no proxy used, so nothing leaves this computer).
+    The line is read as the page's previewName reads it."""
+    named = re.fullmatch(r"[ \t]*Preview:[ \t]*(\S.*?)[ \t]*", re.split(r"\r?\n", (text or "").rstrip())[-1], re.I)
+    if not named:
+        meant = row == "designer" and "preview" in (text or "").lower() and any("preview" in m for m in row_messages)
+        return "no_preview_line" if meant else None
+    url = next((m["preview"]["url"] for m in reversed(row_messages) if m.get("preview", {}).get("name") == named.group(1)), None)
+    if not url:
+        return "no_preview"
+    p = urlsplit(url)
+    c = http.client.HTTPConnection(p.hostname, p.port, timeout=2)
+    try:
+        c.request("GET", p.path + ("?" + p.query if p.query else ""))
+        return None if c.getresponse().status < 400 else "preview_down"
+    except (OSError, http.client.HTTPException):
+        return "preview_down"
+    finally:
+        c.close()
+
+
 def preview_name(s, secrets_ok=False):
     """A preview's name: one short line without hidden characters, 1 to PREVIEW_NAME characters, or None."""
     if not isinstance(s, str) or BADCTL.search(s) or "\n" in s or "\r" in s:
@@ -8119,6 +8145,13 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
                429: "too many questions, try again in a minute"}.get(code, "no proven answer from Team Hub")
         if d.get("error") == "no_open_card":
             return 5, "NOT queued: name an open card with --card, or make the card first"
+        if d.get("error") == "no_preview_line":
+            return 6, "NOT queued: the question mentions a preview but its last line does not name one. End it with Preview: <name>, then ask again"
+        if d.get("error") in ("no_preview", "preview_down"):  # (card 715) exit 6, never 1: it is not a reason to ask elsewhere
+            return 6, "NOT queued: %s. %s, then ask again" % (
+                ("no preview of that name is published in your chat", "Publish it with hub.py preview --name <name> <url>, or name one that is")
+                if d["error"] == "no_preview" else
+                ("that preview's address does not answer", "Start its server, or publish it again with an address that answers"))
         if d.get("error") == "unknown_card":
             why = "no card with that number on the board"
         return 1, "NOT queued: %s" % why
@@ -9801,7 +9834,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if n is not None and not board:
                     return self.err(422, "unknown_card")
                 no_card = board and not any(n and r["n"] == n and r["col"] != "done" for r in doc["rows"])  # (PS59)
-                code, body = hub.chat.ask(found[0], op["text"], n, op["sid"], no_card)
+                with hub.chat.lock:  # copied: the address is tried with no lock held (card 715)
+                    said = list(hub.chat.convs.get(found[0], []))
+                no_show = preview_problem(found[0], said, clean_text(op["text"], CHAT_MAXT))
+                code, body = hub.chat.ask(found[0], op["text"], n, op["sid"], no_card, no_show)
                 if code == 200 and n:
                     card_copy(hub.project, "=", found[0], n, clean_text(op["text"], CHAT_MAXT))
                 return self.js(code, body)
@@ -13581,6 +13617,7 @@ def selftest():
     ChatStore._confirmed = lambda self, me: me is None or REAL_CONFIRMED(self, me)
     try:
         push_store_selftest()
+        preview_line_selftest()
         run_selftest()
         release_selftest()
         push_run_selftest()
@@ -21573,6 +21610,63 @@ def preview_selftest(hub, port, req, proj, tmp):
         two.close()
     finally:
         globals()["HSAVE_GAP"] = real_gap
+
+
+def preview_line_selftest():
+    """(card 715) A question whose last line is `Preview: <name>` is queued only when that preview is published in the asker's own chat
+    and its address answers; the Designer's question that mentions a preview must carry that line. Its own hub and pages, on this computer only."""
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path == "/" else 404)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    with tempfile.TemporaryDirectory() as tmp:
+        proj, sd, ui = (os.path.join(tmp, x) for x in ("proj", "state", "ui"))
+        for d in (os.path.join(proj, ".handoff"), sd, ui):
+            os.makedirs(d)
+        host = "local_00000001-0000-0000-0000-000000000001"
+        with open(os.path.join(proj, ".handoff", "team-sessions.json"), "w") as f:
+            json.dump({"tech-lead": {"id": host, "title": "AI Tech Lead"}, "designer": {"id": host[:-1] + "2", "title": "Designer"}}, f)
+        with open(os.path.join(ui, "hub.html"), "w") as f:
+            f.write("<html></html>")
+        agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-lead", "s-des")]
+        hub = Hub(proj, secrets.token_urlsafe(16), TaskStore(os.path.join(tmp, "tasks"), "ab" * 8), lambda: agents, ui=ui)
+        hub.transcripts = os.path.join(tmp, "no-transcripts")
+        srv, page = make_server(hub, 0), http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+        for s in (srv, page):
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+        with socket.socket() as s:  # a port nothing listens on
+            s.bind(("127.0.0.1", 0))
+            closed = s.getsockname()[1]
+        try:
+            write_state(state_file(sd, proj), {"project": canon(proj), "port": srv.server_address[1], "key": hub.key})
+            ask = lambda name: ask_hub("Which look?\n1 = this one\nPreview: %s" % name, "s-lead", host, proj, sd)
+            good = "http://127.0.0.1:%d/" % page.server_address[1]
+            for name, url in (("Good", good), ("Dead", "http://127.0.0.1:%d/" % closed), ("Gone", good + "missing")):
+                assert hub.chat.preview("tech-lead", name, url)[0] == 200
+            for name, why in (("Never", "no preview of that name"), ("Dead", "does not answer"), ("Gone", "does not answer")):
+                code, said = ask(name)
+                assert code == 6 and said.startswith("NOT queued: ") and why in said, (name, code, said)
+                assert not hub.chat.questions, (name, "a refused question was queued")
+            code, said = ask("Good")
+            assert code == 0 and len(hub.chat.questions) == 1, (code, said)
+            des = lambda text: ask_hub(text, "s-des", host[:-1] + "2", proj, sd)
+            assert des("No PREVIEW is up yet, go on?")[0] == 0, "a designer question before any preview was published"
+            hub.chat.withdraw("designer", "s-des")
+            assert hub.chat.preview("designer", "Look", good)[0] == 200
+            code, why = des("Does the Preview look right?")
+            assert code == 6 and "does not name one" in why and len(hub.chat.questions) == 1, (code, why)
+            assert des("May I push?")[0] == 0 and len(hub.chat.questions) == 2, "a designer question that mentions no preview"
+            page.shutdown()
+            page.server_close()
+            assert ask("Good")[1].split()[:2] == said.split()[:2], "(card 812) the very same text no longer gets its id back"
+        finally:
+            for s in (page, srv):
+                s.shutdown()
+                s.server_close()
 
 
 def picture_selftest(hub, port, req, proj, tmp):
