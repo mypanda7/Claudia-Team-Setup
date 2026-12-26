@@ -2729,7 +2729,23 @@ def git_fixed(git, ssh=""):
     """(row 737 C7) The head of every git command of the hub: a repo's own config cannot run a program during it (fsmonitor, hooks, ssh),
     and `git replace` cannot show it something else than what a push sends.
     A command that goes to the network passes ssh="ssh": git's own default, where an empty one would be run as the command."""
-    return [git, "--literal-pathspecs", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "core.sshCommand=" + ssh]
+    return [git, "--literal-pathspecs", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "core.sshCommand=" + ssh,
+            "-c", "log.showSignature=false"]
+
+
+def git_filters_off(head, at, env, kw, left):
+    """(row 737 C7) The `-c` words that empty every filter the repo's own config names (the computer's own, git-lfs say, stay); None when
+    git cannot say or a name does not fit `-c`, so the call does not run."""
+    try:
+        r = subprocess.run(head + ["-C", at, "config", "--includes", "-z", "--show-scope", "--name-only", "--get-regexp", r"^filter\."],
+                           stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=left, **kw)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    parts = r.stdout.decode("utf-8", "replace").split("\0")
+    names = {k[7:].rsplit(".", 1)[0] for where, k in zip(parts[::2], parts[1::2]) if where in ("local", "worktree")}
+    if r.returncode not in (0, 1) or any("=" in n for n in names):  # 1: none set
+        return None
+    return [w for n in sorted(names) for v in ("clean=", "smudge=", "process=", "required=false") for w in ("-c", "filter.%s.%s" % (n, v))]
 
 
 def run_git(git, project, args, out=False, timeout=None):
@@ -2747,6 +2763,12 @@ def run_git(git, project, args, out=False, timeout=None):
     if args[0] == "commit":  # the board save keeps the project's own commit hooks: a hook there is what refuses a bad commit
         i = head.index("core.hooksPath=" + os.devnull)
         del head[i - 1:i + 1]  # the pair: "-c" and its value
+    elif {"status", "diff", "hash-object", "ls-files", "worktree"} & set(args):  # these read work files through the filters
+        # `worktree remove` looks inside the copy, whose own config counts there
+        off = git_filters_off(head, args[-1] if args[:2] == ["worktree", "remove"] else project, env, kw, left)
+        if off is None:
+            return None, None
+        head += off
     try:
         p = subprocess.Popen(head + ["-C", project] + args, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE if out else subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **kw)
@@ -3848,6 +3870,10 @@ def release_selftest():
         assert seen("core.fsmonitor") == "false", "FAIL the repo's fsmonitor program is live: %r" % seen("core.fsmonitor")
         assert seen("core.hooksPath") == os.devnull, "FAIL the repo's hooks are live: %r" % seen("core.hooksPath")
         assert seen("core.sshCommand") == "", "FAIL the repo's ssh program is live: %r" % seen("core.sshCommand")
+        g(base, "config", "log.showSignature", "true")  # (QA B4) would run gpg.program for every signed commit the hub lists
+        assert seen("log.showSignature") == "false", "FAIL the repo's signature program is live: %r" % seen("log.showSignature")
+        g(base, "config", "filter.a=b.clean", "planted")  # a name `-c` cannot carry: nothing that reads work files runs
+        assert run_git(git, base, ["status"])[0] is None, "FAIL ran beside a filter it cannot switch off"
 
     # tokens, fake clock
     t = view_token_issue("dig", 1000)
@@ -12806,6 +12832,15 @@ def clean_selftest():
                 finally:
                     inside_it.communicate(b"\n", timeout=30)
                 assert gone() == "removed", "FAIL the copy stayed after it was let go"
+            # (QA B4) a filter the repo's own config names never runs; without it a changed file cannot pass for a saved one
+            pathlib.Path(copy("filtered"), "f.txt").write_text("y")  # the same size as "x": git has to read it to compare
+            ran = os.path.join(base, "ran")
+            g(pj, "config", "filter.pl.clean", 'echo ran > "%s"; printf x' % ran.replace(os.sep, "/"))
+            os.makedirs(os.path.join(pj, ".git", "info"), exist_ok=True)
+            pathlib.Path(pj, ".git", "info", "attributes").write_text("*.txt filter=pl\n")
+            said = look("filtered")
+            assert not os.path.exists(ran), "FAIL the repo's filter program ran"
+            assert said == "unsaved changes", "FAIL a change a filter hides may go: %s" % said
         finally:
             CLEAN_ROOT[0] = saved
 
