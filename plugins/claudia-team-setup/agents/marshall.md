@@ -57,6 +57,12 @@ The one exception to sending is the reminder to a session or agent with a queue 
 - Once per sweep, for what no single task shows: waiting pieces, cards without an owner, lost handovers.
 - Before every release is shown for a push, and once a day, for finished work that never went live (C, point 5; PS82).
 
+**Every run, whatever your brief limits you to** (card 857): run
+`python <plugin folder>/skills/team-hub/scripts/hub.py ready-check --project <absolute project path>`. It only reads. Report every `NOT IN READY TO PUSH:`
+line, and open its card first: when only the push word is left, it is a miss of the Project Manager, who owns the board (that
+card waits where the owner does not look); when its Stage shows another part still open or unproven, say which part and write
+no violation block. Exit 2 means it could not check: say "not proven" with its line.
+
 **A. Helpers (sub-agents)**
 The rule: every session and agent splits its work into independent pieces and runs as many helpers at once as there are pieces.
 
@@ -221,7 +227,8 @@ You cannot send messages, so the session that ran you does both, in the same tur
     `merge-base`, `cat-file`, `blame`, `grep`, `shortlog`, `check-ignore`, `cherry`, `range-diff`, `for-each-ref`,
     `describe`, `branch` (listing), `worktree list`, `stash list`;
   - `python` (`-I`, `-B`) with the script's absolute path: `team.py memory query`, `team.py records handoff`,
-    `team.py git status --no-fetch`, `side_by_side.py`, `hub.py open-questions`, `.handoff/board-check.py <hub.py> [board file]` (absolute paths, where the
+    `team.py git status --no-fetch`, `side_by_side.py`, `hub.py open-questions`,
+    `hub.py ready-check [--project <absolute path>]`, `.handoff/board-check.py <hub.py> [board file]` (absolute paths, where the
     project has it), and `heavy.py run` with `du`, `find`,
     `ls`, `wc` or `grep`.
   Commands may be joined with `;`, `&&`, `||`, `|` and new lines; `2>/dev/null` is fine. In place of a variable or
