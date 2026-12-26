@@ -3533,7 +3533,8 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
     """Claudia's copied page (card 663) goes out only when its last sync did not stop, which the sync marks with a file
     beside the words list, every copied file has a `<blob id> <path>` line, naming the content that was audited, in the
     repo's own untracked list (page-approved.txt), and, with a
-    project, the copy matches that project's HEAD (the post-commit hook does not run on rebase, merge or pull)."""
+    project, the copy matches that project's HEAD (the post-commit hook does not run on rebase, merge or pull). A page that can
+    be built also ships built (page-dist), from exactly this page."""
     if words_file and (Path(words_file).parent / "claudia-sync-failed.txt").is_file():
         raise SystemExit("STOP: the Claudia page sync stopped (claudia-sync-failed.txt beside the words file); nothing pushed")
     top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
@@ -3563,6 +3564,11 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
     elif stale:
         raise SystemExit(f"STOP: the Claudia page copy is stale for {len(stale)} file(s) (first: {stale[0]}); "
                          "run the page sync (sync.mjs) and commit it; nothing pushed")
+    has = lambda path: run_git(top, "ls-tree", "--name-only", sha, "--", path, check=False).strip()
+    if has(f"{PAGE}/overlay/build.mjs") and not (has(f"{PAGE}-dist/hub.html") and
+            run_git(top, "show", f"{sha}:{PAGE}-dist/source.txt", check=False).strip() == run_git(top, "rev-parse", f"{sha}:{PAGE}").strip()):
+        raise SystemExit("STOP: the shipped Claudia page is not built from this page; run build.mjs --ship and commit page-dist; "
+                         "nothing pushed")
 
 
 def page_gate_selftest() -> None:
@@ -3632,6 +3638,27 @@ def page_gate_selftest() -> None:
         words.with_name("claudia-sync-failed.txt").write_text("x", encoding="utf-8")
         assert "sync stopped" in stop(), "a stopped sync holds the push"
         words.with_name("claudia-sync-failed.txt").unlink()
+
+        # a page that can be built must ship built from exactly this source
+        (r / PAGE / "overlay").mkdir(exist_ok=True)
+        (r / PAGE / "overlay" / "build.mjs").write_text("b", encoding="utf-8")
+        commit()
+        assert "shipped Claudia page is not built" in stop(), "a page with no shipped build was let out"
+        built = r / (PAGE + "-dist")
+        built.mkdir()
+        (built / "source.txt").write_text(run_git(r, "rev-parse", f"HEAD:{PAGE}"), encoding="utf-8")
+        commit()
+        assert "shipped Claudia page is not built" in stop(), "a stamp with no page was let out"
+        (built / "hub.html").write_text("<html>", encoding="utf-8")
+        commit()
+        assert stop() == "", "a page built from this source was held"
+        (r / PAGE / "overlay" / "build.mjs").write_text("b2", encoding="utf-8")
+        commit()
+        assert "shipped Claudia page is not built" in stop(), "a stale build was let out"
+        (r / PAGE / "overlay" / "build.mjs").unlink()
+        (r / PAGE / "overlay").rmdir()
+        subprocess.run(git + ["add", "-A", "--", "plugins"], check=True)
+        commit()
 
         # stale check: a manifest in the team repo against a temp project repo's HEAD
         pr = Path(tmp) / "proj"

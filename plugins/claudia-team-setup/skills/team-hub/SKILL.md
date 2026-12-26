@@ -174,7 +174,16 @@ cannot be read or written refuses it (Security C1, C2). When a session is told, 
 No update goes from Claudia to the project's product: Claudia follows the product, and a change in the product is
 carried into Claudia (owner, 2026-12-14).
 
-The full page is in `page/`: `node page/overlay/build.mjs --project <folder>` builds it for a project. `page/app` and
+The full page ships already built in `page-dist/`, so no build is needed; `node page/overlay/build.mjs --project <folder>`
+still builds a local page for a project, which is served instead while it is there. `node page/overlay/build.mjs --ship`
+rebuilds `page-dist/` after `page/` changes (it needs Node and npm, and refuses uncommitted `page/` files), and `push-team`
+refuses a `page-dist/` not built from the `page/` it pushes.
+
+In a confirmed window, "Update Claudia" runs `claude plugin marketplace update` and `claude plugin update` for this plugin
+only and reads their exit codes. The screen then moves to the page that ships with the plugin (a local build's `hub.html`
+is removed), and after a new version the hub restarts itself. Sessions are not stopped and nothing is pushed.
+
+The page's source: `page/app` and
 `page/shared` are written only by `page/sync.mjs`, from the product's committed files; Claudia's own changes go in
 `page/overlay/`. `push-team` refuses while a sync has stopped or a copied file has not been audited.
 
