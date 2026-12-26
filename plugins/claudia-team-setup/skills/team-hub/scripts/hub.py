@@ -5694,7 +5694,7 @@ class ChatStore:
                      "files": [dict(f, stored=os.path.basename(p)) for f, p in zip(m["files"], self._paths(m["id"]))
                                if os.path.isfile(p)]},
                     **{k: m[k] for k in ("quote", "ask", "who", "key", "reaction", "preview", "unconfirmed", "closing", "answer", "answers", "hub") if m.get(k)},
-                    **({"answer": True} if m.get("answers") else {}))  # (card 772) that it answered a question
+                    **({"answer": True} if m.get("answers") and not m.get("answer") else {}))  # (card 772) that it answered a question
 
     def _hinsert(self, row, m):  # lock held. (P266) A new message's own row, at once. Never raises
         if "via" in m:
@@ -15715,6 +15715,7 @@ def next_question_selftest(tmp):
         elif how == "restarted":
             with cs.lock:
                 cs._hsave(True)
+                assert cs.hist_note is None, ("the whole rewrite failed", cs.hist_note)
     cs.close()
     assert parse_history(hist_doc({"qa": [hdb_entry(1, answer=True, **{"from": "me"})]})) is not None
     for wrong in (hdb_entry(1, answer=True, **{"from": "them"}), hdb_entry(1, answer="x", **{"from": "me"})):
