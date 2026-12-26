@@ -52,6 +52,7 @@
    finish; a later fix commit is reported and checked again, and QA still waits for the check command's clean run (PS88).
    Before a piece is handed on, the builder runs `team.py records handoff <record>` (owner, 2026-12-25, PS88): it
    names each missing proof line (COMMIT, VERIFY, RED WITHOUT FIX, and CLEAN-UP (M0763)) and exits non-zero until none is missing (PS88).
+   It also checks the brief's commands and the owner answers' ids (`agents/executor.md`, step 7; card 866).
    It also refuses a VERIFY line that does not say `exit 0` or that writes a failed or unrun check, a COMMIT line that does
    not start with a commit, and a record where no VERIFY line names the newest COMMIT line's commit, so the newest COMMIT
    line stays last (PS88). The one other COMMIT form that passes is `COMMIT: not applicable: <why>`, for a piece with no

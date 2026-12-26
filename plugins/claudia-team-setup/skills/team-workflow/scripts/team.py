@@ -2470,10 +2470,11 @@ def brief_command_problems(n: str, brief: str, result: str) -> list:
     shortcut: the words are matched in any order, and prose without backticks is not read."""
     runs = [f"{label} {v}" for label, v in red_values(result, VERIFY_HEAD)]
     shown = [set(command_words(x)) for x in runs + NOT_SHOWN.findall(result)]
-    every = any(FULL_SELFTEST.search(x) for x in runs)  # "every selftest that reads a changed file" runs each one
+    # only these words run each selftest: "full hub selftest" is one script's
+    every = any(re.search(r"(?i)(?<!no )\bevery self-?test\b", x) for x in runs)
     out = []
     for _, value in red_values(brief, VERIFY_HEAD):
-        for command in re.findall(r"`([^`\n]+)`", value):
+        for command in (part for quoted in re.findall(r"`([^`\n]+)`", value) for part in quoted.split(" && ")):
             raw, words = command.split(), command_words(command)
             if (len(raw) < 2 or not RUNNER.search(raw[0].replace("\\", "/").rsplit("/", 1)[-1])
                     or "commit-team" in words or words[:2] == ["git", "archive"] or every and "selftest" in words):
@@ -2640,6 +2641,10 @@ def handoff_selftest() -> None:
                 (asks, f"VERIFY: team.py git selftest -> exit 0 on {sha}\n", True),
                 (asks, f'VERIFY: python -B "C:/made up/team.py" records selftest -> exit 0 on {sha}\n', False),
                 (asks, f"VERIFY: every selftest that reads a changed file, on {sha} -> exit 0\n", False),
+                (asks, f"VERIFY: full hub selftest (python -B hub.py selftest) -> exit 0 on {sha}\n", True),
+                (asks, f"VERIFY: lint -> exit 0 on {sha}. No full selftest (one joined run covers it).\n", True),
+                ("VERIFY: `npm run build && npm test`.\n", f"VERIFY: npm run build -> exit 0 on {sha}\nVERIFY: npm test -> exit 0 on {sha}\n", False),
+                ("VERIFY: `npm run build && npm test`.\n", f"VERIFY: npm run build -> exit 0 on {sha}\n", True),
                 (asks, "NOT RUN:\n- team.py records selftest: the caller runs it\n", False),
                 (asks, "NOT PROVEN HERE: `team.py records selftest`\n", False),
                 ("VERIFY: team.py records selftest and the `hub ok` line in `team.py`.\n", "", False)):
