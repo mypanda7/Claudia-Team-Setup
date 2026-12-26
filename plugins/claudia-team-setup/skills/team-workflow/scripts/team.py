@@ -2480,7 +2480,7 @@ NAMED_FIRST = ' (what ran is named before "->", with no skip word such as "not",
 ALL_PASSED = re.compile(r"(?i)(?:FULL [0-9a-f]{7,40}: )?all passed(?: of [1-9]\d*| [0-9a-f]{7,40}(?:\.\.\.)?)?")
 SELFTEST_OK = re.compile(r"(?i)(?:[\w-]+(?:\.py)? )?selftest ok")
 CHANGED_SELFTESTS = "every selftest that reads a changed file"
-NEVER_RAN = re.compile(r"(?i)\bcrash(?:e[sd]|ing)?\b|\bnever (?:been )?r[au]n\b|n['\u2019]t (?:been )?r[au]n\b")
+NEVER_RAN = re.compile(r"(?i)\bcrash(?:e[sd]|ing)?\b|\bpostpon(?:e[sd]?|ing)\b|\bnever (?:been )?r[au]n\b|n['\u2019]t (?:been )?r[au]n\b")
 # not the run's own words: backticks, quotes, a log's path
 QUOTED = re.compile(r"`[^`]*`|\"[^\"]*\"|\b[A-Za-z]:[\\/][^\s,;)]*|[^\s,;()]+\.(?:log|txt|md)\b")
 # true after a pass, though it holds a skip word
@@ -2519,7 +2519,7 @@ def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
 def full_run_on(text: str, repo: Path, sha: str) -> bool:
     """A VERIFY line shows a full check or full selftest run, exit 0, on `sha` or a later commit that holds it (PS94).
     One sentence says all three: "No full selftest" beside another check's exit 0 is no run. The run quotes its own
-    whole-run result, and nothing outside quotes says it crashed, never ran or was skipped (card 842)."""
+    whole-run result, and nothing outside quotes says it crashed, was postponed, never ran or was skipped (card 842)."""
     for _, v in verify_values(text):
         for part, run, head in run_heads(v):
             quotes = re.findall(r'"([^"]*)"', run[len(head):])
@@ -2906,11 +2906,14 @@ def handoff_selftest() -> None:
                              *((f"VERIFY: {line.replace('<c>', holds)}\n", False) for line in (
                                  'full selftest of the tip on <c> -> exit 0 on all 15 steps, "ALL PASSED of 15" (D:/made up/x.log)',
                                  'full check on <c> -> exit 0 (run alone), "FULL <c>: ALL PASSED of 15" (D:/x/not/skip.log)',
-                                 'full check -> exit 0, "all passed <c>", "3 skipped", "it never ran", `skip crash`',
+                                 'full check -> exit 0, "all passed <c>", "3 skipped", "it never ran", "postponed", `skip crash`',
                                  'every selftest that reads a changed file (x.py) on <c> -> exit 0, "selftest ok"')),
                              *((f"VERIFY: {line.replace('<c>', holds)}\n", True) for line in (
                                  'full selftest postponed -> exit 0 on <c>',
                                  'full selftest postponed -> exit 0 on <c>, "records selftest ok"',
+                                 'full selftest postponed -> exit 0 on <c>, "ALL PASSED of 15"',
+                                 'every selftest that reads a changed file postponed -> exit 0 on <c>, "records selftest ok"',
+                                 'full check on <c> -> exit 0, "ALL PASSED of 15", the hub part postponed',
                                  'every selftest on <c> -> exit 0, "records selftest ok"',
                                  'full check on <c> -> exit 0, all passed',
                                  'full check on <c> -> exit 0, "not all passed"',
