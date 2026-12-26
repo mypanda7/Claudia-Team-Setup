@@ -1138,14 +1138,33 @@ def owner_hint(r: Path, path: str) -> str:
     return f" (named in checkpoint: {', '.join(names[:3])})" if names else ""
 
 
+def open_card(r: Path, name: str) -> str:
+    """PS22: the number of a record's card when it is still open on a task board and the record has no audit PASS as its
+    last audit verdict, else "". The record's name starts with the number; every turn folder's board is read."""
+    m = re.match(r"(?:release-|row|card)?(\d+)", RECORD_NAME.match(name)[2])
+    if not m or [v for k, v, _ in record_verdicts(staged_text(r, name), Path(name).name) if k == "audit"][-1:] == ["PASS"]:
+        return ""
+    hub = hub_module()
+    for board in r.glob(".handoff/*/tasks.md"):
+        for head, cells in board_table_rows(hub, staged_text(r, board.relative_to(r).as_posix())):
+            row = dict(zip(head, cells))
+            if row.get("#") == m[1] and hub.stage_col(row.get("stage", ""))[0] != "done":
+                return m[1]
+    return ""
+
+
 def recommit_problems(r: Path, names: list) -> list:
-    """PS22: a record in this commit that already has an earlier commit warns (violations 32-53: records saved early)."""
+    """PS22: a record in this commit that already has an earlier commit warns (violations 32-53: records saved early), and
+    so does a first commit made while its card is open with no audit PASS (open_card)."""
     out = []
     for n in filter(RECORD_NAME.match, names):
         old = run_git(r, "log", "-1", "--format=%h", "--", n, check=False).strip()
         if old:
             out.append(f"{n} already has an earlier commit ({old}): one records commit per task, at close, "
                        "none before the audit (PS22)")
+        elif card := open_card(r, n):
+            out.append(f"{n} is committed while its card {card} is still open and it has no audit PASS: one records commit "
+                       "per task, at close, none before the audit (PS22)")
     return out
 
 
@@ -2736,6 +2755,21 @@ def board_hold_selftest() -> None:
                                cwd=r, capture_output=True, text=True)
             assert p.returncode == 0 and "committed " in p.stdout, (name, p.stdout, p.stderr)
             assert ("already has an earlier commit" in p.stdout) == warned, (name, p.stdout)
+        (t / "tasks.md").write_text(head + row("building"), encoding="utf-8")
+        g(r, "commit", "-qm", "board back", "-o", ".handoff/t1/tasks.md")
+
+        # PS22: a record's first commit warns while its card (on any board) is open with no audit PASS
+        (r / ".handoff" / "t2").mkdir()
+        for name, stage, extra, warned in (("t2/record-7-a.md", "building", "", True),
+                                           ("t1/record-7-b.md", "building", "VERDICT: PASS\n", False),
+                                           ("t1/record-7-c.md", "live", "", False)):
+            (r / ".handoff" / name).write_text(RECORD_SKELETON + extra, encoding="utf-8")
+            (t / "tasks.md").write_text(head + row(stage, "work. Assigned: Builder"), encoding="utf-8")
+            g(r, "add", "-f", f".handoff/{name}", ".handoff/t1/tasks.md")
+            p = subprocess.run([sys.executable, __file__, "git", "records-commit", f".handoff/{name}", ".handoff/t1/tasks.md",
+                                "-m", "Team records"], cwd=r, capture_output=True, text=True)
+            assert p.returncode == 0 and "committed " in p.stdout, (name, p.stdout, p.stderr)
+            assert ("its card 7 is still open" in p.stdout) == warned, (name, p.stdout)
         (t / "tasks.md").write_text(head + row("building"), encoding="utf-8")
         g(r, "commit", "-qm", "board back", "-o", ".handoff/t1/tasks.md")
 
