@@ -135,8 +135,8 @@ Questions for the owner: ask them yourself, in this session, ONE AT A TIME (one 
 line says: through Claudia with `hub.py ask` while the hub is up (PS12); where it cannot be asked there, with your
 `wrap_up` next-step box and the numbered options in your message, never the question dialog, since you are a sub session;
 `1 = yes, 0 = no` for a proposal), the recommended option first, and wait for each answer (or a small choice's go-ahead,
-`team-workflow` skill, step 3, P190) before the next; through `hub.py ask` the next may be sent at once and waits
-in the hub (card 772). Never a batch in one question,
+`team-workflow` skill, step 3, P190) before the next: hold that one in your checkpoint or record and ask it after the answer is read
+(owner, 2026-12-23, again 2026-12-27). Never a batch in one question,
 never through another session, and you never answer a question for the owner. Put each answer,
 verbatim, in your reply to the session that sent the work.
 A question that blocks a piece (with the two readings when it is an ambiguity) stops the

@@ -92,9 +92,9 @@ Subcommands:
   ask [--card <n|none>] [--project P] [--state-dir D]
                                            run by a session: queue the question on stdin for the owner, about card n
                                            (none when left out: no card line)
-                                           (exit 0 queued, 1 not queued, 3 another question is open and this one cannot be kept) (P258)
-                                           with one of yours open it is kept behind it, not refused: the owner can read
-                                           it but not answer it, and it opens by itself when that one closes (card 772)
+                                           (exit 0 queued, 1 not queued, 3 another question of yours is open) (P258)
+                                           with one of yours open a second is refused and nothing is kept: hold it and
+                                           ask it after that answer is read (card 772)
                                            (exit 5, on a project with a board: no card, an unknown one or one in Live / Done) (PS59)
                                            ask and note: exit 4, nothing sent, when the text holds an email or a (P202)
                                            secret shape the check knows; it is a safety net, other shapes pass (P202)
@@ -5335,7 +5335,7 @@ class ChatStore:
         self.tries = collections.OrderedDict()  # (pairing, row, clientId) -> the message it made, oldest first
         # open and shown questions, oldest first (every one shows in its own chat, P249); owner_at: the owner's last signed action
         self.questions, self.asked, self.owner_at = collections.deque(), collections.deque(), None
-        # (card 772) questions waiting behind their row's open one, oldest first, never in `questions`, so nothing can answer one; saved with the
+        # (card 772) questions an older hub kept behind their row's open one (none is added now), oldest first, never in `questions`, so nothing can answer one; saved with the
         # queue in the meta row `next`, which an older hub leaves alone. opened: (row, card, text) of those that opened, for their card's line
         self.behind, self.behind_kept, self.opened = collections.deque(), b"[]", []
         self.cards = {}  # question id -> the card it is about, until its answer is copied there
@@ -6499,7 +6499,7 @@ class ChatStore:
 
     def ask(self, row, text, card=None, sid=None, no_card=False):
         """no_card: the project has a board and the question names no open card, so a new one is not queued (PS59).
-        With one of the row's own open, a new one is kept behind it (`ahead` > 0) and opens when that one closes (card 772)."""
+        With one of the row's own open, a new one is refused and nothing is kept (card 772); `ahead` > 0 names one an older hub kept."""
         t = clean_text(text, CHAT_MAXT)
         if t is None or any("\ud800" <= c <= "\udfff" for c in t):
             return 422, {"error": "bad_text"}
@@ -6526,19 +6526,13 @@ class ChatStore:
                     return 409, {"error": "already_open", "q": q["q"], "ahead": 0, "ownerIdleMin": idle, "answered": True}
             if no_card:  # after the re-ask answers above: a question already open or answered stays as it is (PS59)
                 return 422, {"error": "no_open_card"}
-            if line and (not all(map(own, line)) or self.keep and not self.wdb):  # (card 772) with the file as the store a restart would lose it
+            if line:  # (card 772) one question per session at a time: the next is asked after this one's answer
                 return 409, {"error": "already_open"}
             while self.asked and now - self.asked[0] >= 60:
                 self.asked.popleft()
-            if len(self.asked) >= ASK_PER_MIN or len(self.questions) + (len(self.behind) if line else 0) >= ASK_MAX:
+            if len(self.asked) >= ASK_PER_MIN or len(self.questions) >= ASK_MAX:
                 return 429, {"error": "too_many"}
             self.asked.append(now)
-            if line:
-                q = {"q": secrets.token_hex(8), "row": row, "text": t, "at": utc(), "n": card}
-                self.behind.append(q)
-                self.asked_by[q["q"]] = sid
-                self._save()
-                return 200, {"q": q["q"], "ahead": len(line), "ownerIdleMin": idle}
             q = {"q": secrets.token_hex(8), "row": row, "text": t, "state": "open", "at": utc()}
             self.questions.append(q)
             self.asked_by[q["q"]] = sid
@@ -8117,7 +8111,7 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
     if lost and (not got or code == 503):
         return 1, "Not known whether the question was queued (%s). Asking again with the very same text is safe." % lost
     if code == 409 and "q" not in d:
-        return 3, "NOT queued: another question from you is open (hub.py withdraw closes it)"
+        return 3, "NOT queued: another question from you is open: hold this one in your checkpoint or record and ask it after that answer is read"
     if code == 503 and d.get("error") == "no_chat_page":
         return 1, "NOT queued: Team Hub has no chat page here. Ask the question here."
     if code not in (200, 409):
@@ -9808,7 +9802,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.err(422, "unknown_card")
                 no_card = board and not any(n and r["n"] == n and r["col"] != "done" for r in doc["rows"])  # (PS59)
                 code, body = hub.chat.ask(found[0], op["text"], n, op["sid"], no_card)
-                if code == 200 and n and not body["ahead"]:  # one that waits gets its line when it opens (card 772)
+                if code == 200 and n:
                     card_copy(hub.project, "=", found[0], n, clean_text(op["text"], CHAT_MAXT))
                 return self.js(code, body)
             if path == "/api/board/note":  # who is the hub's own reading of the bound row, never sent
@@ -15614,9 +15608,20 @@ def open_questions_selftest(tmp):
     assert open_questions(os.path.join(sd, "none"), pj, now) == (2, ["state folder not readable"])
 
 
+def keep_behind(chat, row, text, card=None, sid=None):
+    """(card 772) For the selftests: a question kept behind the row's open one by a hub from before it refused a second one."""
+    q = {"q": secrets.token_hex(8), "row": row, "text": text, "at": utc(), "n": card}
+    with chat.lock:
+        chat.behind.append(q)
+        chat.asked_by[q["q"]] = sid
+        chat._save()
+    return q["q"]
+
+
 def next_question_selftest(tmp):
-    """(card 772) A session's next questions wait behind its open one: never answerable before they open, one opens per close, a restart keeps
-    them, and only the session takes one back. And `delivery-check`: an answer owes no reply, and an opened question is none."""
+    """(card 772) A second question is refused and nothing is kept. Ones an older hub kept still wait behind the open one: never answerable
+    before they open, one opens per close, a restart keeps them, and only the session takes one back. And `delivery-check`: an answer owes no
+    reply, and an opened question is none."""
     sd, _, start, table, _ = hdb_env(os.path.realpath(tmp), "next")
     pj = os.path.join(os.path.dirname(sd), "proj")
     os.makedirs(os.path.join(pj, ".handoff"))
@@ -15626,10 +15631,10 @@ def next_question_selftest(tmp):
     is_open = lambda c: [x["text"] for x in c.questions if x["row"] == "developer"]
     behind = lambda c: [x["text"] for x in c.view(None)[1].get("next", {}).get("developer", [])]
     shown = lambda c: [m["text"] for m in c.convs.get("developer", []) if "ask" in m]
-    q = [cs.ask("developer", "zebra %d?" % n, "7", "s") for n in range(1, 6)]
-    assert [c for c, _ in q] == [200] * 5, ("a second question was not kept", q)
-    assert [d["ahead"] for _, d in q] == [0, 1, 2, 3, 4], q
-    q = [d["q"] for _, d in q]
+    q = [cs.ask("developer", "zebra 1?", "7", "s")[1]["q"]]
+    assert cs.ask("developer", "zebra 2?", "7", "s") == (409, {"error": "already_open"}), "a second question was not refused"
+    assert not cs.behind and [x["q"] for x in cs.questions] == q and is_open(cs) == shown(cs) == ["zebra 1?"], "a refused question was kept"
+    q += [keep_behind(cs, "developer", "zebra %d?" % n, "7", "s") for n in range(2, 6)]
     assert is_open(cs) == shown(cs) == ["zebra 1?"] and behind(cs) == ["zebra %d?" % n for n in (2, 3, 4, 5)]
     assert set(cs.view(None)[1]["next"]["developer"][0]) == {"q", "text", "at"}, cs.view(None)[1]["next"]
     assert cs.open_asks() == [("developer", "zebra 1?")], "a waiting question marks the board"
@@ -15659,16 +15664,8 @@ def next_question_selftest(tmp):
     assert cs.withdraw("developer", "s", which=q[3])[1]["q"] == q[3] and is_open(cs) == ["zebra 3?"] and behind(cs) == ["zebra 5?"]
     assert cs.withdraw("developer", "s")[1]["q"] == q[2] and is_open(cs) == ["zebra 5?"] and behind(cs) == []
     assert "next" not in cs.view(None)[1] and "next" not in json.loads(queue_ids(sd, pj)[1])
-    k = cs.ask("developer", "zebra 6?", "7", "s")[1]["q"]
+    k = keep_behind(cs, "developer", "zebra 6?", "7", "s")
     assert cs.withdraw("developer", "s", k, "Answered in Claude: yes") == (200, {"q": k}) and is_open(cs) == ["zebra 5?"] and behind(cs) == []
-    # full: the cap counts what waits, and never stops another row's first question
-    now = [0.0]
-    full = ChatStore(lambda: now[0])
-    for n in range(ASK_MAX):
-        now[0] += 60
-        assert full.ask("developer", "q%d" % n)[0] == 200
-    now[0] += 60
-    assert full.ask("developer", "one more") == (429, {"error": "too_many"}) and full.ask("qa", "first")[0] == 200
     # with the old file as the store nothing would survive a restart: refused as before
     old = ChatStore()
     old.restore(os.path.join(sd, "file-waiting.json"), {"developer"})
@@ -15702,14 +15699,13 @@ def next_question_selftest(tmp):
     typed = cs.send("developer", "and this?", WDB_ROWS, w)[1]["msg"]
     take()
     late = saved_epoch(typed["at"]) + 1205
-    two, three = (cs.ask("developer", t, sid="s")[1]["q"] for t in ("Two?", "Three?"))
+    two, three = cs.ask("developer", "Two?", sid="s")[1]["q"], keep_behind(cs, "developer", "Three?", sid="s")
     assert cs.withdraw("developer", "s")[1]["q"] == two
     assert delivery_check(sd, pj, late)[1][0].startswith("developer TAKEN-ANSWERED"), "a question the session asked itself is its word"
     cs.reply("developer", "s", "said")
     typed = cs.send("developer", "again?", WDB_ROWS, w)[1]["msg"]
     take()
-    four = cs.ask("developer", "Four?", sid="s")[1]
-    assert four["ahead"] == 1
+    keep_behind(cs, "developer", "Four?", sid="s")
     cs.send("developer", "2", WDB_ROWS, w, q=three)
     take()
     want = (1, ["developer TAKEN-NO-REPLY age=20m id=" + typed["id"], "ASK developer"])
@@ -23267,9 +23263,12 @@ def question_selftest(hub, port, req, proj, tmp):
     assert [(m["from"], m["ask"]) for m in conv()] == [("them", a["q"])]
     assert [(m["from"], m["ask"]) for m in conv("developer")] == [("them", b["q"])], "two rows ask: both show at once"
     assert ask(first_text) == (409, {"error": "already_open", "q": a["q"], "ahead": 0, "ownerIdleMin": None, "answered": False})
-    # (card 772) a second one is kept, not refused: it waits outside the open questions and is in no chat, so nothing can answer or dismiss it
-    c, k = ask("another one")
-    assert c == 200 and k["ahead"] == 1 and k["q"] != a["q"], ("a second question was not kept", c, k)
+    # (card 772) a second one is refused and nothing is kept; one an older hub kept waits outside the open questions and is in no chat, so
+    # nothing can answer or dismiss it
+    held = ([dict(x) for x in hub.chat.questions], [m.get("ask") for m in conv()])
+    assert ask("another one") == (409, {"error": "already_open"}), "a second question was not refused"
+    assert not hub.chat.behind and ([dict(x) for x in hub.chat.questions], [m.get("ask") for m in conv()]) == held, "a refused question was kept"
+    k = {"q": keep_behind(hub.chat, "tech-lead", "another one", sid="s-lead")}
     assert k["q"] not in [x["q"] for x in hub.chat.questions] and k["q"] not in [m.get("ask") for m in conv()], "a waiting question is open"
     assert [(r, [(x["q"], x["text"]) for x in v]) for r, v in signed("GET", "/api/chat")[1]["next"].items()] == [("tech-lead", [(k["q"], "another one")])]
     assert ask("another one") == (409, {"error": "already_open", "q": k["q"], "ahead": 1, "ownerIdleMin": None, "answered": False}), "kept twice"
@@ -23368,8 +23367,8 @@ def question_selftest(hub, port, req, proj, tmp):
     assert [x["q"] for x in hub.chat.questions] == [d1, d2], "an id named from another row closed a question"
     c, j = say("blue", "developer", q=d2)
     assert c == 200 and j["msg"].get("answers") == d2 and [x["q"] for x in hub.chat.questions] == [d1], "answer by id closed more than one"
-    k = ask("another one")[1]
-    assert k["ahead"] == 1 and [x["q"] for x in hub.chat.questions] == [d1], "a session with one open has a second open"
+    assert ask("another one") == (409, {"error": "already_open"}) and not hub.chat.behind, "a session with one open has a second"
+    k = {"q": keep_behind(hub.chat, "tech-lead", "another one", sid="s-lead")}
     assert hub.chat.withdraw("tech-lead", "s-lead", which=k["q"]) == (200, {"q": k["q"]}) and "next" not in hub.chat.view(None)[1]
     d3 = ask("Third one?", "s-dev", dev)[1]["q"]
     assert signed("POST", "/api/chat/drop", {"q": "0" * 16}) == (422, {"error": "unknown_question"})
@@ -23440,8 +23439,10 @@ def question_selftest(hub, port, req, proj, tmp):
     q = hub.chat.questions[0]["q"]
     assert (code, out) == (0, "question %s queued, 0 ahead; owner not active since Team Hub started" % q), (code, out)
     assert conv()[-1]["text"] == "Café?\n1 = yes" and run("Café?\n1 = yes") == (code, out)
+    assert run("other") == (3, "NOT queued: another question from you is open: hold this one in your checkpoint or record and ask it "
+                            "after that answer is read") and not hub.chat.behind, "the command did not refuse a second question"
+    k = keep_behind(hub.chat, "tech-lead", "other", card_n, "s-lead")
     code, out = run("other")
-    k = out.split()[1]
     assert (code, out) == (0, "question %s kept, 1 ahead: it opens by itself when that closes (hub.py withdraw --id %s takes it back)" % (k, k)), (code, out)
     assert [x["q"] for x in hub.chat.questions] == [q] and run("other") == (code, out), "the kept question is open, or was kept twice"
 
@@ -24550,15 +24551,15 @@ def note_selftest(hub, port, req, proj, tmp):
         assert read().count(b"\n") == 2 and doc()["rev"] == rev, read()
         # (card 772) a kept question reaches its card when it opens, not before: until then the card of the open one stays marked
         c, one = ask("First?", "1")
-        assert c == 200 and ask("Kept with no card?") == (422, {"error": "no_open_card"}), "kept with no card on a project with a board"
-        c, two = ask("Second?", "9b")
-        assert c == 200 and two["ahead"] == 1 and not trail("9b"), ("a waiting question was not kept, or is on its card already", c, two)
+        assert c == 200 and ask("No card here?") == (422, {"error": "no_open_card"}), "no card on a project with a board"
+        assert ask("Second?", "9b") == (409, {"error": "already_open"}) and not trail("9b"), "a refused question reached its card"
+        two = {"q": keep_behind(hub.chat, "tech-lead", "Second?", "9b", "s-lead")}
         say(text="go", q=one["q"])
         assert [(u["me"], u["text"]) for u in trail("9b")] == [(False, "Second?")] and [x["q"] for x in hub.chat.questions] == [two["q"]]
         say(text="fine", q=two["q"])
         assert [(u["me"], u["text"]) for u in trail("9b")] == [(False, "Second?"), (True, "fine")], trail("9b")
         c, one = ask("Third?", "1")
-        c, two = ask("Fourth?", "9b")
+        two = {"q": keep_behind(hub.chat, "tech-lead", "Fourth?", "9b", "s-lead")}
         body, nonce = json.dumps({"sid": "s-lead", "host": lead}).encode("ascii"), secrets.token_hex(16)
         assert req("POST", "/api/chat/withdraw", {"Content-Type": "application/json", "X-Hub-Nonce": nonce, "X-Hub-Proof": proof(
             hub.key, "x", port, "POST|/api/chat/withdraw|%s|%s" % (nonce, hashlib.sha256(body).hexdigest()))}, body)[0] == 200

@@ -31,8 +31,8 @@ CLAUDE.md, the memory digest and earlier answers first: a documented fact is nev
 ## Asking the owner your own questions
 Your owner questions are yours to ask: never hand them to another session to ask.
 1. Ask ONE question at a time, in this session, and wait for the answer (or a small choice's go-ahead,
-   `team-workflow` skill, step 3, P190) before the next; through `hub.py ask` the next may be sent at once and waits
-   in the hub (card 772). Never show the owner a batch in one question.
+   `team-workflow` skill, step 3, P190) before the next: hold that one in your checkpoint or record and ask it after the answer is read
+   (owner, 2026-12-23, again 2026-12-27). Never show the owner a batch in one question.
 2. Use the question dialog where the session has one; else show a numbered list of options with the
    recommended one first, marked "(Recommended)". When the question has context, add a `More info`
    line with it.
