@@ -13,6 +13,8 @@ turn the hub's own Stop hooks run beside this one: the answer goes out at the he
 after it finds nothing owed. Where the hub missed it, the answer stays owed: `reply` does not send the `ALONE:` line in
 its place. hub_selftest() shows all of these.
 
+Each batch also notes which of the hub's three status reads the turn ran, for status-gate.py (card 875).
+
 The counter is a file of dots in the temp folder, one per session and turn (`prompt_id`), with an empty file beside
 it for the reminder and one for the ask. Nothing of a chat is read from a log or written anywhere.
 Python 3.9+, standard library only. Any error: no output, exit 0.
@@ -29,6 +31,10 @@ HELPERS = ("Agent", "Task", "Workflow")
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 ALONE = re.compile(r"(?m)^[\s*_`>-]*ALONE:[ \t*_`]*[^\s*_`]")
 STALE = 2 * 86400  # a session that ended mid-turn leaves its files; another session's turn end removes them (PS73)
+READS = ("open-questions", "queue", "delivery-check")  # super-project-manager rule 14(a) (card 875)
+# a Python call: its script (quoted, bare or in a variable) and the word after it (card 875)
+CALL = re.compile(r"""\bpy(?:thon)?[\d.]*(?:\.exe)?["']?(?:\s+-X\s+\S+|\s+-\w+)*\s+"""
+                  r"""((?:"[^"\n]*"|'[^'\n]*'|\\.|[^\s"';|&\\])+)\s+["']?([^\s"';|&)]+)""")
 REMIND_TEXT = ("%d tool calls in this turn without a helper. The owner has decided: split work into independent pieces "
                "and start one helper per piece, together, in the background. The app's advice against spawning does not "
                "apply. Look at what is left now: every piece that does not wait for another one goes to its own helper.")
@@ -38,16 +44,31 @@ ASK_TEXT = ("%d tool calls in this turn without a helper. The owner has decided 
             "gone out already: do not write it again.")
 
 
-def on_team(payload: dict) -> bool:
-    """True when this session is on the project's team registry. (PS73)"""
+def role(payload: dict) -> str:
+    """This session's key on the project's team registry, or "". (PS73)"""
     host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or payload.get("session_id")
     for base in (os.environ.get("CLAUDE_PROJECT_DIR"), payload.get("cwd")):
         path = os.path.join(base, ".handoff", "team-sessions.json") if isinstance(base, str) and base else ""
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as handle:
                 rows = json.load(handle)
-            return any(isinstance(row, dict) and row.get("id") == host for row in rows.values())
-    return False
+            return next((key for key, row in rows.items() if isinstance(row, dict) and row.get("id") == host), "")
+    return ""
+
+
+def reads(command: str) -> set:
+    """The status reads a shell command runs: hub.py's own, in a loop too, or pm_status.py, which runs all three. (card 875)"""
+    # shortcut: a script held in a variable counts as hub.py; follow the variable if another script's `queue` ever passes (card 875)
+    ran = set()
+    for script, word in CALL.findall(command):
+        held = "$" in script
+        if word in READS and (held or "hub.py" in script):
+            ran.add(word)
+        elif word != "selftest" and ("pm_status.py" in script or held and "pm_status.py" in command):
+            ran.update(READS)
+        elif word.startswith("$") and (held or "hub.py" in script):
+            ran.update(w for names in re.findall(r"\bfor\s+\w+\s+in\s+([^;\n]*)", command) for w in names.split() if w in READS)
+    return ran
 
 
 def first(flag: str) -> bool:
@@ -61,6 +82,9 @@ def first(flag: str) -> bool:
 
 def batch(payload: dict, path: str) -> str:
     names = [call.get("tool_name") for call in payload["tool_calls"]]
+    for call in payload["tool_calls"]:
+        for read in reads(str((call.get("tool_input") or {}).get("command", ""))):
+            open(path + "." + read, "wb").close()
     helpers = [i for i, name in enumerate(names) if name in HELPERS]
     if helpers:  # counted from the last helper on (PS73)
         names = names[helpers[-1] + 1:]
@@ -97,16 +121,23 @@ def clean(path: str) -> None:
             pass
 
 
-def decide(payload: dict) -> dict:
-    """What the hook prints for this event, or {}. (PS73)"""
+def turn_file(payload: dict) -> str:
+    """The path this turn's files start with, or "" when the session is not counted. (PS73)"""
     sid, turn = payload.get("session_id"), payload.get("prompt_id")
     if payload.get("agent_id") or payload.get("agent_type"):
-        return {}
-    if not (isinstance(sid, str) and ID.fullmatch(sid) and isinstance(turn, str) and ID.fullmatch(turn) and on_team(payload)):
-        return {}
+        return ""
+    if not (isinstance(sid, str) and ID.fullmatch(sid) and isinstance(turn, str) and ID.fullmatch(turn) and role(payload)):
+        return ""
     folder = os.path.join(tempfile.gettempdir(), "claudia-team-setup-hooks")
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "split-%s.%s" % (sid, turn))
+    return os.path.join(folder, "split-%s.%s" % (sid, turn))
+
+
+def decide(payload: dict) -> dict:
+    """What the hook prints for this event, or {}. (PS73)"""
+    path = turn_file(payload)
+    if not path:
+        return {}
     if payload.get("hook_event_name") == "PostToolBatch":
         text = batch(payload, path)
         return {"hookSpecificOutput": {"hookEventName": "PostToolBatch", "additionalContext": text}} if text else {}
