@@ -11734,7 +11734,14 @@ def clean_remove(project, git, item, done, now):
         # (K4) git removes file by file and would leave a copy in use half gone. Windows refuses to rename a folder with an open file or a
         # working folder inside, so that is asked first, before even a link goes. shortcut: macOS and Linux let it go, and remove it whole
         os.rename(path, path + ".removing")
-        os.rename(path + ".removing", path)
+        for last in (False,) * 19 + (True,):  # the way back is tried for 2 s: a copy left under the other name is a lost copy to git
+            try:
+                os.rename(path + ".removing", path)
+                break
+            except OSError:
+                if last:
+                    return "partly removed"
+                time.sleep(0.1)
         for rel in links:  # K3: the link only, never what it points at
             full = os.path.join(path, *rel.split("/"))
             if not _is_link(full):
@@ -12833,7 +12840,22 @@ def clean_selftest():
                     assert said == "in use" and whole(), "FAIL a copy a program works in: %s" % said
                 finally:
                     inside_it.communicate(b"\n", timeout=30)
-                assert gone() == "removed", "FAIL the copy stayed after it was let go"
+                real_rename = os.rename
+
+                def held_once(src, dst):  # a scanner opens a file right after the move: the way back fails at first
+                    if src.endswith(".removing") and not held:
+                        held.append(1)
+                        raise PermissionError("held")
+                    return real_rename(src, dst)
+                held = []
+                os.rename = held_once
+                try:
+                    with open(os.path.join(busy, "f.txt")):
+                        pass
+                    said = gone()
+                finally:
+                    os.rename = real_rename
+                assert held and said == "removed", "FAIL the copy was stranded under another name: %s" % said
             # (QA B4) a filter the repo's own config names never runs; without it a changed file cannot pass for a saved one
             pathlib.Path(copy("filtered"), "f.txt").write_text("y")  # the same size as "x": git has to read it to compare
             ran = os.path.join(base, "ran")
