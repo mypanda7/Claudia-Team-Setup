@@ -4,6 +4,13 @@
 Every split follows this section; the other files only point here (PS74).
 - **Split.** Independent pieces go to one helper (a sub-agent) each, all started at the same time, in the background. Pieces
   go in order only for a real dependency: one needs another's result, or both change the same files.
+- **Every open task.** The owner (2026-12-26, card 861): "We still have a lot of resources, make sure you utilize all
+  available resource, run as much task as possible in parallel to close as much task as possible. This should be part of
+  our standing rules and should always be followed." Plain rule text, not their words: the split is not only inside one
+  task. A session starts a helper for every open task of its own that does not wait on another one, all at once, within
+  "Files" below (card 861). Reading work (review, test cases, audit prep) does not wait for a queued test run, while a
+  verdict still waits for its run and QA still comes before the audit; the jobs "Machine load" calls heavy keep their
+  turn in its queue (card 861).
 - **Hand-off.** A message or brief that hands work over carries `PIECES: <n>, independent: yes | no` in its body, never on its
   first two lines, and everything that is ready goes together. On `no`, say which piece waits for which.
 - **Files.** The brief lists each helper's files. Two pieces that share a file go one after the other. One writer per

@@ -136,6 +136,15 @@
    `Needs you: queued, not posted` on the row (tagged `Hold: session <name> (question queued)` until its post opens, so it stays off the owner's "Needs you" list: card 843). The line `Needs you: N-<id>`
    (with the id and the posting time) is written only after the post is open. A held row with no such post is posted the
    turn it is found. The post only asks the owner and approves nothing. A held row also carries the one fixed tag `Hold: owner | session <name> | outside <what>` in its Stage cell only (PS34; `super-project-manager` skill, "Hold tag").
+   Waiting on the owner. The owner (2026-12-26, card 870): "Make sure that there's a message in claudia for tasks that
+   are waiting on me so that I can act on it immedately. This should also be a standing ruel" Plain rule text, not their
+   words: the moment a task needs the owner, its session posts a message in Claudia with `hub.py ask` and the card,
+   saying what to do and where, and posts again when an answer leaves the owner a further step (card 870). A question
+   sent that way is that message; any other step only the owner can take gets the NEEDS YOU post above, held row or not
+   (card 870). Behind an open post it waits in the hub (card 772). Where the answer must be typed in a session, a
+   `Claudia cannot:` question included, the post names that session and what to type, offers no yes option, and no
+   reply to it is that answer or an approval (card 870). Once answered there, the post is closed ("Team Hub answers",
+   "Answered in Claude", PS62). Team Hub not running: the exit 1 rule there (card 870).
    No waiting for nothing. The owner (2026-12-18, P271): "There should be no stuck ups, whenever a session or agent
    is waiting for something make sure hat they are really waiting for something and not being stuck waiting for
    nothing." Plain rule text, not their words: each wait names what it waits on, and at every idle check that thing is

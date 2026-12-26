@@ -53,7 +53,8 @@ These apply once Team Hub's session hooks are installed (P205).
   or a wake: the question's id in `hub.py queue` under `questions`, `next` (waiting behind the open one, card 772) or `answers`; in none, and no answer received: ask
   it again, same words, same card. One open question per session still holds: the later ones wait their turn in the hub (card 772). A
   session with several checks that each one it has sent is in Claudia or answered. A question that counts only in the
-  session (`Claudia cannot:`) is not posted. Team Hub not running: the exit 1 rule above. The same check runs
+  session (`Claudia cannot:`) is not posted; a post that points the owner to it is (step 3, "Waiting on the owner", card 870).
+  Team Hub not running: the exit 1 rule above. The same check runs
   `hub.py delivery-check` and reads the lines of its own row only: `HELD` = a message is waiting for it, so it ends its
   turn when its work allows and the listener the hooks start hands the message over; it never runs `hub.py wait` by hand,
   and a message also stays held while the session is in the middle of a turn (PS70) or has a permission prompt open. One
