@@ -1280,7 +1280,7 @@ START_TAIL = ("End of the role files. A Claudia Start button started you, and th
               "nothing. Until a chat message arrives, this overrides everything in the role files above: do no task, run no "
               "command and change nothing; wait for a chat message.")
 START_PER_HOUR, START_RUNNING, START_PENDING = 6, 3, 120
-# (plan 792 piece B, S0 FAIL) a message nobody can be woken for gets a background stand-in: looked for every STANDIN_POLL seconds, once no
+# (owner, 2026-12-26; plan 792 piece B, S0 FAIL) a message nobody can be woken for gets a background stand-in: looked for every STANDIN_POLL seconds, once no
 # listener was there for STANDIN_QUIET; its single grant is gone after STANDIN_GRANT, and a look that started nothing waits STANDIN_AGAIN
 STANDIN_POLL, STANDIN_QUIET, STANDIN_GRANT, STANDIN_AGAIN, STANDIN_MARKS = 5, 20, 600, 60, 1000
 STANDIN_PROMPT = ("Read .handoff/checkpoints/%s.md if it exists. Your role text is already in your instructions: read no role "
@@ -2400,6 +2400,11 @@ class CardMarks:
                 return out
         except Exception:
             return {}
+
+
+def running_full(live, listed, project):  # (card 792) the one running limit: what refuses a start and what the page is told
+    return len(live) >= START_RUNNING or sum(a.get("kind") == "background" and session_inside(a.get("cwd"), project)
+                                             for a in listed if isinstance(a, dict)) >= START_RUNNING
 
 
 def fresh_agents(hub):
@@ -5163,7 +5168,7 @@ class ChatStore:
         self.claudia, self.asked_by = {}, {}
         # (row 840) row -> its started session, and those whose Start came from a confirmed window (both memory: bound() sets them again)
         self.started, self.lifted = {}, set()
-        # (plan 792 B) memory only: row -> the single grant of its stand-in (F1, F2), when a listener was last there, the owner's Try
+        # (owner, 2026-12-26; plan 792 B) memory only: row -> the single grant of its stand-in (F1, F2), when a listener was last there, the owner's Try
         # again presses not yet used for a start, when a look was last made for a message; auto_file: the marks (C2), set by serve_run
         self.grants, self.heard, self.again, self.tried, self.auto_file = {}, self.clock(), {}, {}, None
         self.standins = set()  # the session ids that are stand-ins: given their granted message alone
@@ -6506,14 +6511,14 @@ class ChatStore:
             self.claudia[sid], self.started[row] = at, sid
             grant = self.grants.get(row)
             if grant and grant["sid"] is None and grant["at"] == at:
-                grant["sid"] = sid  # (plan 792 F1) the session the hub itself matched to this start
+                grant["sid"] = sid  # (owner, 2026-12-26; plan 792 F1) the session the hub itself matched to this start
             (self.lifted.add if got and got[0][0] == str(at) else self.lifted.discard)(sid)
 
     def _before(self, m, sid):  # lock held. Typed before this started session began, or restored after a restart
         return bool(m.get("restored")) or saved_epoch(m["at"]) < self.claudia[sid]
 
     def _skips(self, m, sid):  # lock held. (rows 625, 840) What a session Claudia started is never given
-        if sid in self.standins:  # (plan 792 F1) all but its granted message stays held for the row's desktop session
+        if sid in self.standins:  # (owner, 2026-12-26; plan 792 F1) all but its granted message stays held for the row's desktop session
             return not any(g["mid"] == m["id"] and self._granted(row, sid, m) for row, g in self.grants.items())
         asked = self.meta[m["id"]][3]
         if m["id"] in self.presses or m.get("result") or asked and self.asked_by.get(asked["q"]) != sid:
@@ -6521,7 +6526,7 @@ class ChatStore:
         # what was typed before it: the owner's own typed words alone, and only after a confirmed window's Start (Security S1)
         return self._before(m, sid) and (sid not in self.lifted or bool(m.get("unconfirmed") or "via" in m or m.get("react")))
 
-    def _plain(self, m):  # lock held. (plan 792 F1) what a stand-in may be granted: typed words, never restored and never an answer
+    def _plain(self, m):  # lock held. (owner, 2026-12-26; plan 792 F1) what a stand-in may be granted: typed words, never restored and never an answer
         return not (m["id"] in self.presses or "via" in m or m.get("result") or m.get("react") or m.get("unconfirmed")
                     or m.get("restored") or self.meta[m["id"]][3] or self._in(m, "held"))
 
@@ -6550,7 +6555,7 @@ class ChatStore:
         return bool(g) and g["sid"] == sid and g["mid"] == m["id"] and self.clock() < g["until"] and row != "devops" and self._plain(m)
 
     def standin_due(self):
-        """(plan 792 B) One (row, message id) to look further at, or None. In memory and the marks file only: no list is asked yet."""
+        """(owner, 2026-12-26; plan 792 B) One (row, message id) to look further at, or None. In memory and the marks file only: no list is asked yet."""
         with self.lock:
             now = self.clock()
             if self.closed or not self.auto_file or not self._quiet(now):
@@ -6659,7 +6664,7 @@ class ChatStore:
                         return True, None
                     del self.waiters[row]
                     if self.grants.get(row, {}).get("mid") == m["id"]:
-                        del self.grants[row]  # (plan 792 F1) used up
+                        del self.grants[row]  # (owner, 2026-12-26; plan 792 F1) used up
                     got, q = {"id": m["id"], "text": m["text"], "files": self.meta[m["id"]][2]}, self.meta[m["id"]][3]
                     if m.get("react"):  # told, not asked: no answer is owed for it
                         pass
@@ -6854,14 +6859,18 @@ class ChatStore:
                 or row not in self._held_back(now, busy) and any(
                     r != row and self._row_waits(r, now) and self.told.get((r, row, mid), (0, 0))[1] < TELL_MAX for r in self.waiters))
 
-    def _held_view(self, busy=()):
+    def typed_held(self):  # whether a typed message is still held: only then is the running limit looked at
+        with self.lock:
+            return bool(self._typed())
+
+    def _held_view(self, busy=(), full=False):
         # lock held. Per row, for the page, its newest typed message still held: {"id", "state"} and "restored" until Try again; an
         # unconfirmed one, only where no confirmed one is held, has "unconfirmed" and no state, as it wakes nobody (Security A4).
         # A state word only, nothing on who was told: a browser with no link reads this too (Security A2)
         now, out = self.clock(), {r: {"id": m["id"], "unconfirmed": True} for r, m in self._typed(True)}
         for r, m in self._typed():
             g = self.grants.get(r)
-            granted = bool(g) and g["mid"] == m["id"] and now < g["until"]  # (plan 792 B) its stand-in is on the way
+            granted = bool(g) and g["mid"] == m["id"] and now < g["until"]  # (owner, 2026-12-26; plan 792 B) its stand-in is on the way
             coming = granted or r in self.notices and self._waking(r, m["id"], now, busy) or self._row_waits(r, now)
             late = now - self.retried.get(m["id"], self.meta[m["id"]][0]) > UNDELIVERED
             out[r] = {"id": m["id"], "state": "undelivered" if late or self._in(m, "held") else "waking" if coming else "waiting"}
@@ -6870,6 +6879,8 @@ class ChatStore:
             sid = self.started.get(r)
             if sid and not granted and not self._desk(r) and self._skips(m, sid):
                 out[r]["skipped"] = True  # (row 840, Security S2) its started session will not read it
+            if full and out[r]["state"] == "waiting":
+                out[r]["limit"] = True  # (card 792; owner, 2026-12-26) a word alone: no id, no name, no count
         return out
 
     def retry(self, mid, me):
@@ -7165,13 +7176,13 @@ class ChatStore:
         at = next((n for n, m in enumerate(conv) if m["id"] == self.seen.get(row)), -1)
         return min(100, sum(m["from"] == "them" and not m.get("dropped") for m in conv[at + 1:]))
 
-    def view(self, me, busy=()):
+    def view(self, me, busy=(), full=False):
         with self.lock:
             self._expire()
             unread = {row: self._unread(row, conv) for row, conv in self.convs.items()}
             convs = {k: [dict(m, other=True) if m.get("unconfirmed") or m.get("pair") not in (None, me) else m for m in v if "via" not in m and not m.get("result")]
                      for k, v in self.convs.items()}
-            doc = {"convs": convs, "pairings": self._pairings(me), "held": self._held_view(busy),
+            doc = {"convs": convs, "pairings": self._pairings(me), "held": self._held_view(busy, full),
                    "push": {"on": push_enabled(self.project), "listening": self._listening(), "state": self._push_state(busy),
                             "confirm": not self._confirmed(me)},
                    "unread": {k: n for k, n in unread.items() if n}}
@@ -9045,7 +9056,7 @@ class Hub:
             self.start_lock.release()
 
     def stand_in(self):
-        """(plan 792 piece B, S0 FAIL) At most one background stand-in, for one held message nobody can be woken for. All that runs is
+        """(owner, 2026-12-26; plan 792 piece B, S0 FAIL) At most one background stand-in, for one held message nobody can be woken for. All that runs is
         fixed here; the message itself reaches it only through claim()."""
         due = self.started_path and self.chat.standin_due()
         if not due:
@@ -9073,7 +9084,7 @@ class Hub:
             if code != 200 and marked == [True]:
                 self.chat.grant_drop(row)  # the launch failed: the message stays held, marked (Security T3)
 
-    def _start(self, row, title, listed, me, auto=None):  # (row 625) start_lock held; auto: (plan 792 B) a stand-in's last look
+    def _start(self, row, title, listed, me, auto=None):  # (row 625) start_lock held; auto: (owner, 2026-12-26; plan 792 B) a stand-in's last look
         d = self._record()
         exe = start_claude(self.claude, self.project)
         if d is None or listed is None or exe is None:  # (row 625) what is live or was started cannot be told: nothing starts
@@ -9082,12 +9093,11 @@ class Hub:
         if status != "off" or any(e["row"] == row for e in d["live"]) or self.chat.desktop_live(row):
             return 409, {"error": "live"}
         # (row 625 F1) the list counts too: a launch whose id was not read or that timed out has no record entry
-        if len(d["live"]) >= START_RUNNING or sum(a.get("kind") == "background" and session_inside(a.get("cwd"), self.project)
-                                                  for a in listed if isinstance(a, dict)) >= START_RUNNING:
+        if running_full(d["live"], listed, self.project):
             return 409, {"error": "running"}
         now = time.time()
         d["starts"] = [t for t in d["starts"] if now - t < 3600]
-        if not auto and len(d["starts"]) >= START_PER_HOUR:  # (plan 792 C1) a stand-in has its own count, in grant_one
+        if not auto and len(d["starts"]) >= START_PER_HOUR:  # (owner, 2026-12-26; plan 792 C1) a stand-in has its own count, in grant_one
             return 429, {"error": "too_many"}
         # (row 625 F1) start_lock held, right before the launch
         text = start_file(row, self.roles, self.project, self.started_path, STANDIN_TAIL if auto else START_TAIL)
@@ -9103,7 +9113,7 @@ class Hub:
             write_state(self.started_path, d)
         except OSError:
             return 500, {"error": "failed"}
-        # (row 840) before the new session can ask; a stand-in is never lifted: it gets its one granted message (plan 792 F1)
+        # (row 840) before the new session can ask; a stand-in is never lifted: it gets its one granted message (owner, 2026-12-26; plan 792 F1)
         self.chat.start_mark(row, e["at"] if not auto and self.chat.confirmed(me) else None)
         code, out = self.launch(start_argv(exe, row, text, STANDIN_PROMPT if auto else START_PROMPT), self.project, start_env())
         found = PRINTED_ID.search(out)
@@ -9121,12 +9131,19 @@ class Hub:
         if a:
             e["sid"] = a["sessionId"]
             write_state(self.started_path, d)
-        said = "started from Claudia, %s, %s" % (utc(), "confirmed" if auto or self.chat.confirmed(me) else "unconfirmed")
+        # (card 792; owner, 2026-12-26) an automatic start was no press: its own words, and no "confirmed"
+        said = "woken by your message in Claudia, %s" % utc() if auto else \
+            "started from Claudia, %s, %s" % (utc(), "confirmed" if self.chat.confirmed(me) else "unconfirmed")
         print("team-hub: %s %s" % (row, said))
         n = newest_cards(self.project).get(title)
         if n:
             board_note(self.project, "Claudia", n, said, self.notes)
         return 200, {"id": e["id"]}
+
+    def full(self):
+        """(card 792) Whether the running limit a start is refused at is reached now. Called with no chat lock held."""
+        d = self._record() if self.started_path else None
+        return running_full(d["live"] if d else [], fresh_agents(self) or [], self.project)
 
     def off_rows(self, rows):
         """(Security A1) Those of rows the session list says are off. Called with no chat lock held; a list or start record that cannot be
@@ -9386,7 +9403,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/team":
             return self.js(200, hub.team())
         if path == "/api/chat":
-            code, doc = hub.chat.view(me, busy_rows(hub) if hub.chat.pushed or hub.chat.told else ())  # the agents list only for a press or a tell
+            code, doc = hub.chat.view(me, busy_rows(hub) if hub.chat.pushed or hub.chat.told else (),  # the agents list only for a press or a tell
+                                      hub.chat.typed_held() and hub.full())  # and for the running limit of a held message
             if code == 200 and "push" in doc:
                 doc["push"] = push_view(hub, me, doc["push"])
             if code == 200 and hub.chat.confirmed(me):  # (row 737) only when a switch line names an action
@@ -10188,7 +10206,7 @@ def push_tell_selftest():
 
 
 def standin_loop(hub, state_dir, stop):
-    """(plan 792 B) Its own thread: a start takes up to a minute. A failure is logged by its type name and never ends serving."""
+    """(owner, 2026-12-26; plan 792 B) Its own thread: a start takes up to a minute. A failure is logged by its type name and never ends serving."""
     while not stop.wait(STANDIN_POLL):
         try:
             hub.stand_in()
@@ -24871,6 +24889,19 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
         write_state(hub.started_path, starts)
         assert again({"id": m["id"]})[0] == 200 and read_started(hub.started_path) == starts, "Start presses used up the retries, or the other way round"
 
+    def the_page_is_told_the_running_limit():  # a word on the waiting state alone: no id, no name, no count
+        cs = rig()
+        listed = hub.fetch
+        bg = [{"kind": "background", "cwd": proj, "sessionId": "b%d" % i, "status": "idle", "name": "x"} for i in range(START_RUNNING)]
+        dev, ops = send("developer"), send("devops")
+        hub.fetch = lambda: listed() + bg[1:]
+        assert held("developer") == {"id": dev["id"], "state": "waiting"}, ("two on", held("developer"))
+        hub.fetch = lambda: listed() + bg
+        for row, m in (("developer", dev), ("devops", ops)):
+            assert held(row) == {"id": m["id"], "state": "waiting", "limit": True}, ("three on", held(row))
+        poll("project-manager")
+        assert held("developer") == {"id": dev["id"], "state": "waking"}, held("developer")
+
     def it_is_handed_out_once():
         cs = rig()
         m = send("developer")
@@ -24884,7 +24915,8 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
         assert poll("developer") is None and not cs.notices and held("developer") is None, "one message, two deliveries"
 
     cases = (off_row_is_told_at_10_s, later_messages_do_not_hold_it_back, a_press_or_room_copy_beside_it_does_not_hide_it, only_an_off_row_is_faster,
-             only_a_typed_message_is_faster, the_page_is_told_a_state, a_retry_tells_again, a_retry_is_refused, retries_are_capped, it_is_handed_out_once)
+             only_a_typed_message_is_faster, the_page_is_told_a_state, a_retry_tells_again, a_retry_is_refused, retries_are_capped,
+             the_page_is_told_the_running_limit, it_is_handed_out_once)
     was, real = (hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path), globals()["load_registry"]
     hub.hold, hub.tick = 0, 0.01
     globals()["load_registry"] = lambda project: reg
@@ -24899,7 +24931,7 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
 
 
 def standin_selftest(tmp, only=None):
-    """(plan 792 piece B, S0 FAIL; Security T1 to T4, F1 to F6, C1, C2 and its selftests 1 to 8) Nobody listens: a background
+    """(owner, 2026-12-26; plan 792 piece B, S0 FAIL; Security T1 to T4, F1 to F6, C1, C2 and its selftests 1 to 8) Nobody listens: a background
     stand-in is started for one held message and is given that one alone. Nothing real is started: the launch and the session list are fakes."""
     base = tempfile.mkdtemp(dir=tmp)
     proj, sd = os.path.join(base, "proj"), os.path.join(base, "state")
@@ -24970,7 +25002,12 @@ def standin_selftest(tmp, only=None):
     def one_grant_one_message():
         rig()
         old, new = send("developer", "qzxolder"), send("developer", "qzxnewest")
-        assert look() == 1 and look() == 0, "no start, or a second one"
+        import contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert look() == 1 and look() == 0, "no start, or a second one"
+        said = out.getvalue()
+        assert "team-hub: developer woken by your message in Claudia, " in said and "started from" not in said and "confirmed" not in said, said
         assert not [a for a in calls[0] if "qzx" in a] and calls[0][-1] == STANDIN_PROMPT % "developer", calls[0]
         text = open(calls[0][calls[0].index("--append-system-prompt-file") + 1], encoding="utf-8").read()
         assert STANDIN_TAIL in text and START_TAIL not in text and "qzx" not in text

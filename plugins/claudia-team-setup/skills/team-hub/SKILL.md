@@ -169,7 +169,7 @@ session with a helper running still gets a message within seconds.
 told, or one was told in the last 90 seconds), `waiting` (none) or `undelivered` (still held 10 minutes after it was sent or last tried again, or waiting for Try again because it did not arrive, row 840), with `restored` on one
 kept over a hub restart; it never says which session was told (Security A2). A row that holds only an unconfirmed message has `unconfirmed` and no state,
 because that message wakes nobody (Security A4). A signed `POST /api/chat/retry` with `{"id": "<message id>"}`, from a confirmed window only, gives
-that same held message a fresh set of tells; it makes no copy (Security A3). Where nobody listens, a held message or this press can start a background stand-in for it (`team-workflow`, "Waking a session"). It is taken once per row in 5 minutes and 6 times an
+that same held message a fresh set of tells; it makes no copy (Security A3). Where nobody listens, a held message or this press can start a background stand-in for it (`team-workflow`, "Waking a session") (owner, 2026-12-26, card 792). A `waiting` entry also has `limit` (true) while 3 background sessions run, the most a start allows: a word alone, no id, name or count (owner, 2026-12-26, card 792). It is taken once per row in 5 minutes and 6 times an
 hour over all rows, counted apart from the Start button in `<state-dir>/<first 16 hex>-retries.json`, which a hub restart keeps; a file that
 cannot be read or written refuses it (Security C1, C2). When a session is told, and how often: `team-workflow`, "Waking a session".
 
