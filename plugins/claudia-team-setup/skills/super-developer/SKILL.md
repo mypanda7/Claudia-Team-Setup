@@ -100,7 +100,7 @@ not happen again." Each rule below comes from a mistake that happened more than 
 10. RULE: Before building from a plan, check that the base tip has what the plan names (helpers, migration numbers)
     and list any difference in the record as a deviation. CHECK: `git grep` for each named helper on the worktree base.
 11. RULE: A piece that changes the team hub's script runs the team hub's full selftest with a `TEAM_HUB_STATE_DIR` of its
-    own, once, on the final tip, below normal priority, in its turn as a heavy job (`team-workflow` skill, "Safe parallel
+    own, once, on the card's final commit, below normal priority, in its turn as a heavy job (`team-workflow` skill, "Safe parallel
     work", PS83); a test that times out is run again alone before it counts, and both results are reported (PS74). Save its
     log, exit code and commit id. CHECK: the record's VERIFY line names exit 0 and the commit id before the hand-off to QA
     (PS53).

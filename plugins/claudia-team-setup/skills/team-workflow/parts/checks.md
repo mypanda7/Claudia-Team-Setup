@@ -80,7 +80,8 @@ disagrees with this list, the list wins (PS54).
     One full check may cover several finished cards: run it on the combined commit; its record names each card's commit it
     covers, with each step timed, and QA and the auditor accept it as that commit's saved run. QA still tests each card. If
     the combined check fails, check the cards one by one. Only the exact version that passed is released; any change means
-    a new check (owner, 2026-12-26, PS94). A covered commit is one the combined commit contains (`git merge-base
+    a new check (owner, 2026-12-26, PS94). A combined commit is never a way onto a release before item 22's passes
+    (card 880). A covered commit is one the combined commit contains (`git merge-base
     --is-ancestor <card commit> <combined commit>` exits 0); any other is not covered, whatever the record says. Each card's
     VERIFY line names both its own commit and the combined one (PS94).
 16. No re-audit when a merge changes no code (owner, 2026-12-24, PS54).
@@ -101,6 +102,15 @@ disagrees with this list, the list wins (PS54).
 21. A one-page tester sheet: `python -B qa_sheet.py <record.md>`, in `skills/team-workflow/scripts`, makes it from the
     record. It links the full rules and never replaces them. It is tried on five low-risk cards before it becomes the
     normal brief (card 842).
+22. Release boarding (card 880):
+    - A card joins a release only after its own QA and audit pass (owner, 2026-12-26).
+    - Cards changing the same function travel as one (owner, 2026-12-26).
+    - The list closes at 6 cards or 3 hours; then nothing joins (owner, 2026-12-26).
+    - A card that fails at the end is taken out, or fixed if the fault is in the join; either way the whole release is
+      then tested again (owner, 2026-12-26). Taking it out means rebuilding the release branch without it, not a revert
+      (card 880).
+    - While the final test runs, no new heavy job starts, app builds included (owner, 2026-12-26).
+    - Every check stays (owner, 2026-12-26): the final version still gets its full run, QA and audit (card 880).
 
 ## Lean until live
 The owner said (typed in AI Team Optimization, 2026-12-22): "There's a lot of overkill security measures for the build, consult fable, let's just implement what is really necessary." Then: "Unecessary security check is costing time and token, we'll have a review of the app security before we launch." Then: "We are running lean and we should operate lean, we can have all the security measure once we are live." (owner, 2026-12-22, PS21)

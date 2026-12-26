@@ -136,7 +136,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   not fail the work: it is noted for Legal Team and fixed the next time the owner asks for a legal update
   (owner, 2026-12-24, PS54). Return a `LEGAL:` line for it, not a `NOTES:` line (PS54).
 - One fix list: have the auditor give one complete fix list per piece, with no new categories in later rounds unless
-  something is broken (owner, 2026-12-24, PS53). So (PS53) audit after QA passes, on the final tip, and put every fix in
+  something is broken (owner, 2026-12-24, PS53). So (PS53) audit after QA passes, on the card's final commit, before it joins a release, and put every fix in
   that one list, "QA missed X" items included. A later round checks that list and adds no new category unless
   something is broken (the build, a test, the behaviour or the owner's words) (PS53). Notes alone do not fail (PS53).
 

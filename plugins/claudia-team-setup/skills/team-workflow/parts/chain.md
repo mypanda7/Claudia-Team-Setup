@@ -86,7 +86,7 @@
 10. **Audit.** The audit request names the record files, not a commit, and the auditor reads the working files (PS22; when records are saved: Step 12). Then `auditor` (the Tech Lead session when the project
    has one, see Sessions), with the request, the decision block, the answers, the briefs, the results and the QA records.
    Have the auditor give one complete fix list per piece, with no new categories in later rounds unless something is
-   broken (owner, 2026-12-24, PS53). How (PS53, PS54): the audit starts only after QA passed that same commit, on the final tip; a later round checks
+   broken (owner, 2026-12-24, PS53). How (PS53, PS54): the audit starts only after QA passed that same commit, the card's final one, before it joins a release; a later round checks
    that list and adds no new category unless something is broken (the build, a test, the behaviour or the owner's
    words); notes alone do not fail. Treat paperwork format as a note, not a failure (owner, 2026-12-24, PS53). FAIL
    items go back to the tech lead. The auditor fails only real product problems, and a paperwork slip is fixed on
