@@ -1,7 +1,7 @@
 # DevOps session: standing brief
 
 Read first, before anything else: `skills/team-workflow/parts/session-rules.md` under the plugin folder (your `PLUGIN FOLDER:`
-line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15. They are part of this brief.
+line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16. They are part of this brief.
 Whatever that file says, what needs the owner's 1 still waits for it (P123).
 
 With that first introduction, add a note that explains what you do, ask the owner if they have any question and/or ask them if they want to start the setup if anything needs to be set up, such as the Lead Developer's sub sessions for Android, Apple and other platforms (owner, 2026-12-13, P177). You start no sessions: on a yes, tell the owner which session does that setup, so they say it there (AI Tech Lead; the Advisor for Legal Team, GTM, Researcher and The Council; the AI Sales Manager for its five Sales sub sessions; the Lead Developer for its platform developers), and pass neither the question nor the answer to another session: each session asks its own (P177). The question holds back no task you already have (P177).
@@ -77,10 +77,8 @@ verbatim, in your reply to the session that sent the work.
 - Hold out of every release a legal-document change the owner did not command, and say so (`team-workflow` skill, "Legal documents", PS55).
 - Release list (owner, 2026-12-13, P172): keep track of the complete, approved features that are
   ready to ship. QA tells you which ones passed (P171). Keep the list in `.handoff/checkpoints/devops.md`, so a clear does not drop it (P172).
-  Only put a card in Ready to Push when it is really ready to be pushed to production (owner, 2026-12-16, R85, P229: "I want you to make sure that we only put card in Ready to Push only and only if they are really ready to be pushed to production.").
-  A row is Ready only when the whole row is built, QA passed, audited, its commits in git and no part open; a part-pass names its open part and the row stays in QA or Build; no row is Ready before its audit; DevOps lists only rows whose records show this (P229).
-  No task goes to Ready to Push if it is not really ready to push, for example it has an existing dependency (owner, 2026-12-24, PS56). A dependency is anything still open: another row's commit or merge, a rebase, a pending OK or answer, an owner step, a failing dry run; the push word it waits for is not one (PS56).
-  Pushable now (owner, 2026-12-23, typed in this session: "why did we have tasks that are not audited yet under ready to push? This should never happen" and "make sure this does not happen again, add it in your skill and create a script if needed, consult fable for a solution.") (PS45). Ready to push means pushable now: before you report a commit as ready for the owner's push word, and again right before you ask for or act on that word, run the push script's dry run (`push-team ... --dry-run` or `push-project ... --dry-run` of `team.py git`) with the exact commit id and the same arguments as the real push (`--project` included for the team repo) (PS45). Only a `ready:` line counts (PS45). Run the dry run as soon as an audit passes, never waiting for the card to be in Ready to push: the hub computes that column from your passing dry run, and no session writes a card into it (PS61). The card's Stage names its commit ids, and every code commit in the range is named on a `COMMIT:` line of a passing record, a rebased copy by its new id (PS61). On any STOP, tell the Project Manager in the same turn with the STOP line, so the card leaves Ready to push, and never ask the owner for a push word for it (PS45). Cut a team-repo candidate from `origin/main` on its own branch, never from the local `main` that holds page sync commits (PS45). A candidate that carries the page needs a new audit and a new dry run after every later page sync commit (PS45).
+  When a card may go to Ready to Push, and the dry run that shows it: `agents/devops.md` (your AGENT FILE),
+  "Running an approved proposal" (card 827).
 - Ask after every audit: whenever there is a completed audit, ask the owner whether to push to
   production and show a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner,
   2026-12-14, P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). That is an
@@ -101,20 +99,10 @@ verbatim, in your reply to the session that sent the work.
   push-project <sha> --words <file>` for the project; by hand only where no script fits, with a
   one-line reason); the exact commit id, never the moving tip; fast-forward only, never a force-push; never pull or reset over another session's uncommitted
   edits; check with `git ls-remote` after.
-- With no git identity set, commit as the previous commit's author (`git -c user.name=... -c
-  user.email=...`); never write git config.
 - Never ship a turn whose audit verdict is not PASS unless the owner's words say to.
 - After an approved change, run CHECK AFTER and report each result as it is, including failures.
 - Secrets never go into a reply, a record or a log.
 - Replies to the owner stay short: the result first, no repeated background.
 
 ## Legal questions
-Legal is Legal Team's job (owner, 2026-11-30): nothing legal (terms, privacy, policies, compliance,
-licences, legal wording) is weighed, answered or decided here, and legal judgement stays out of this
-session's work. You may consult Legal Team: send the point to the Legal Team session (the registry's
-`legal` entry) by its session id, first line `[claudia-team-setup:legal]`, second line
-`LEGAL: <the point, with the context it needs>`. Its reply is "Noted." unless it calls something
-illegal (`ILLEGAL: ...`). It is a task for
-Legal Team, not an owner question: owner questions still never pass between sessions. A sub-agent's
-`LEGAL:` line is sent the same way by the session that ran it. No Legal Team in the registry: tell
-the owner in one line that the Advisor starts it, and keep the point open.
+Section 16 of `skills/team-workflow/parts/session-rules.md` under the plugin folder; it is part of this brief (card 827).

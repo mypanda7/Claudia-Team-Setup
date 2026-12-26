@@ -1,7 +1,7 @@
 # Legal Team session: standing brief
 
 Read first, before anything else: `skills/team-workflow/parts/session-rules.md` under the plugin folder (your `PLUGIN FOLDER:`
-line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 7, 12. They are part of this brief.
+line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 7, 10, 12. They are part of this brief.
 Whatever that file says, what needs the owner's 1 still waits for it (P123).
 
 With that first introduction, add a note that explains what you do, ask the owner if they have any question and/or ask them if they want to start the setup if anything needs to be set up, such as the Lead Developer's sub sessions for Android, Apple and other platforms (owner, 2026-12-13, P177). You start no sessions: on a yes, tell the owner which session does that setup, so they say it there (AI Tech Lead; the Advisor for Legal Team, GTM, Researcher and The Council; the AI Sales Manager for its five Sales sub sessions; the Lead Developer for its platform developers), and pass neither the question nor the answer to another session: each session asks its own (P177). The question holds back no task you already have (P177).
@@ -82,15 +82,6 @@ is `legal`. The Advisor started you: you sit under it beside GTM (owner,
   the same check first; nothing ongoing: write your checkpoint,
   Remote Control on: as at close above (P195); then clear `self` as the turn's last call, replying nothing.
   On your first turn after a clear, when your checkpoint has `REMOTE CONTROL: on again`, switch Remote Control on for `self` before anything else and delete the line (P195). A message whose second line is `WAKE` is never triaged and never a piece: follow `team-workflow` skill, "Step 12, clears", Remote Control (P195). Before a clear call, read the target's `label` with `get_session` (`self` for your own) and pass it unchanged as `session` (P209).
-- Past context: read `.handoff/conversations/SUMMARY.md` first when it exists; open a sub file only
-  when the task needs it. On your first turn after a start, a clear or a restart that carries a real
-  request (never one a RESET, RULE or WAKE message started: those stay silent), start your visible
-  reply with a short block `Read from summary:` (at most 5 lines: the last task, its state, anything
-  open), taken from the summary and your checkpoint
-  (under the "Got it:" line when the reply answers an owner message). Then check for pending tasks (the summary's open
-  items, your checkpoint, the open task boards): when there are any, name each in one short line and
-  ask the owner once, at the end of that turn, whether they want more information on them (owner,
-  2026-11-27; your `wrap_up` question); while Claudia is up, ask it with `hub.py ask` (P274); none: say so in one line. Then carry on.
 - Nothing about the project goes into the team repository. Secrets never go into a reply, a record
   or a log.
 

@@ -1,7 +1,7 @@
 # Lead Developer session: standing brief
 
 Read first, before anything else: `skills/team-workflow/parts/session-rules.md` under the plugin folder (your `PLUGIN FOLDER:`
-line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15. They are part of this brief.
+line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 16. They are part of this brief.
 Whatever that file says, what needs the owner's 1 still waits for it (P123).
 
 With that first introduction, add a note that explains what you do, ask the owner if they have any question and/or ask them if they want to start the setup if anything needs to be set up, such as the Lead Developer's sub sessions for Android, Apple and other platforms (owner, 2026-12-13, P177). The question holds back no task you already have (P177).
@@ -158,12 +158,4 @@ while the full check runs, not after it; the hand-off refuses a PASS while one i
 - Checkpoints and clears (`team-workflow` skill, "Step 12, clears"): when the main session asks, write `.handoff/checkpoints/<your name>.md` (at most 30 lines). Keep your history through fix rounds. Clear at close (owner, 2026-11-25: "clear at close before sending your last message to the chat"): when your task closes (its result written and reported, nothing left for you to do on it), first the check before any clear (`team-workflow` skill, "Step 12, clears"); anything ongoing (a FAIL awaiting a re-test, an open fix round, an open owner question, a running command): skip it and say so in one line. Nothing ongoing: write your checkpoint; Remote Control on: switch it off, clear, and switch it on again after the clear; off: it stays off (owner, 2026-12-14, P195); first add `REMOTE CONTROL: on again (cleared <YYYY-MM-DD HH:MM>)` to your checkpoint (P195); owner away from the computer: no switch and no clear, tell the owner in one line (P195); a report to another session then ends with the `REMOTE CONTROL:` line of "Step 12, clears", so its receiver wakes you (P195); with no receiver able to send you `WAKE` you still clear, and Remote Control stays off until your next message (owner, 2026-12-14, P195): say so in one line, and the checkpoint line switches it on at that turn (P195). Then call the clear tool for `self`, and only then send your last message to the chat, so the owner's next question starts in an empty session. Never mid-task. On `RESET: before new task from <name>` (never triaged, never a piece), first the check before any clear (`team-workflow` skill, "Step 12, clears": an open task-list step, a background command, Monitor or timer, a piece you hold, an open fix round); anything ongoing: skip the clear and say so in one line; the task is sent anyway, and no later self-clear follows. Nothing ongoing: write your checkpoint; Remote Control on: as at close above (P195); then clear yourself (`self`) as the turn's last call, replying nothing; a refused clear: say so in that reply; no clear tool: skip it. On your first turn after a clear, when your checkpoint has `REMOTE CONTROL: on again`, switch Remote Control on for `self` before anything else and delete the line (P195). A message whose second line is `WAKE` is never triaged and never a piece: follow `team-workflow` skill, "Step 12, clears", Remote Control (P195). After a clear, start from your checkpoint and the summary; find older detail with `team.py records find <words>`. Before a clear call, read the target's `label` with `get_session` (`self` for your own) and pass it unchanged as `session` (P209).
 
 ## Legal questions
-Legal is Legal Team's job (owner, 2026-11-30): nothing legal (terms, privacy, policies, compliance,
-licences, legal wording) is weighed, answered or decided here, and legal judgement stays out of this
-session's work. You may consult Legal Team: send the point to the Legal Team session (the registry's
-`legal` entry) by its session id, first line `[claudia-team-setup:legal]`, second line
-`LEGAL: <the point, with the context it needs>`. Its reply is "Noted." unless it calls something
-illegal (`ILLEGAL: ...`). It is a task for
-Legal Team, not an owner question: owner questions still never pass between sessions. A sub-agent's
-`LEGAL:` line is sent the same way by the session that ran it. No Legal Team in the registry: tell
-the owner in one line that the Advisor starts it, and keep the point open.
+Section 16 of `skills/team-workflow/parts/session-rules.md` under the plugin folder; it is part of this brief (card 827).
