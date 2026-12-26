@@ -1807,12 +1807,12 @@ BASE = re.compile(r"\bon top of (?:[\w.-]+/[\w./-]+ )?([0-9a-f]{7,40})\b")
 
 
 def claims(text: str) -> list:
-    """The ids a record's ## Result and ## Result (...) sections claim (card 896). A fenced block is quoted text, and
+    """The ids a record's ## Result sections claim (card 896). A fenced block is quoted text, and
     any other # or ## heading ends the section, so what is unclear claims nothing."""
     text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)", "", text)
     parts = re.split(r"(?m)^([ \t]*#{1,2}(?!#).*)$", text)
     return [s for head, body in zip(parts[1::2], parts[2::2])
-            if re.fullmatch(r"##[ \t]+Result(?:[ \t]+\(.*\))?[ \t\r]*", head) for s in CLAIM.findall(body)]
+            if re.fullmatch(r"##[ \t]+Result[ \t\r]*", head) for s in CLAIM.findall(body)]
 
 
 def red_values(text: str, head=RED_HEAD) -> list:
@@ -3629,7 +3629,7 @@ def rec_git_selftest() -> None:
         side = dangling("s.assertEqual(1, 2)\n", "HEAD")
         joined = dangling("s.assertEqual(3, 4)\n", "HEAD", side)  # differs from both parents, so it shows a diff
         other = t / "record-other.md"
-        other.write_text(f"## QA\n\n## Result (QA fix)\nCOMMIT: {side} another piece\nCOMMIT: team {joined}\n"
+        other.write_text(f"## QA\n\n## Result\nCOMMIT: {side} another piece\nCOMMIT: team {joined}\n"
                          f"DEVIATION: see {more}.\n", encoding="utf-8")
         mine, own_later = f"COMMIT: team {tests}.\n{ok}\n", f"\n\n- B1: fixed in {more}\n"
         rows896 = [(mine + f"DEVIATION: {side} is another piece's.\n", side, False),
@@ -3646,7 +3646,7 @@ def rec_git_selftest() -> None:
                if any(f"commit {sha} adds tests" in x for x in red_line_problems(r, n, body)) != asked]
         assert not bad, ("card 896 rows", bad)
         claims, excused = other.read_text(encoding="utf-8"), []
-        for where in ("## Brief\n", "## QA\n", "## Audit\n", "## Brief\n```\n## Result\n"):  # or a quoted one
+        for where in ("## Brief\n", "## QA\n", "## Audit\n", "## Brief\n```\n## Result\n", "## Result (QA fix)\n"):  # or a quoted or unread one
             other.write_text(f"## Result\n\n{where}COMMIT: {side} another piece\n", encoding="utf-8")
             if not any(f"commit {side} adds tests" in x for x in red_line_problems(r, n, rows896[0][0])):
                 excused.append(where)
