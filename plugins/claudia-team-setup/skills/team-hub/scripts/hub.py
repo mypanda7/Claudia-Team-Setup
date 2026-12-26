@@ -8667,8 +8667,9 @@ class Hub:
         if not (runs and page.rstrip().endswith(b"</html>")) or any(not self._built(root, "assets", n.decode()) for n in names):
             raise ValueError("page")
         sums = [line.split("  ", 1) for line in (self._built(root, "sha256.txt") or b"").decode("ascii").splitlines()]
-        # build.mjs lists hub.html last, so a list that names it is whole
-        if "hub.html" not in [s[-1] for s in sums] or any(hashlib.sha256(self._built(root, *n.split("/")) or b"").hexdigest() != d for d, n in sums):
+        # every file the page holds is on the list, and the other way round: a file left out would go unchecked
+        held = ["assets/" + n for n in os.listdir(os.path.join(root, "assets"))] + ["hub.html"]
+        if sorted(n for _, n in sums) != sorted(held) or any(hashlib.sha256(self._built(root, *n.split("/")) or b"").hexdigest() != d for d, n in sums):
             raise ValueError("page")
         if self._built(self.ui, "hub.html") is None:
             return False
@@ -16708,6 +16709,15 @@ def update_selftest(hub, port, req, proj, tmp):
             run("failed", installed=("1.0.1", new))
             assert os.path.exists(local), "a page with %s replaced the working one" % what
             put(path, whole)
+        for part, path, data in ((b"new.js", js, b"ne"), (b"lazy.js", lazy, b"la")):  # a damaged file that the list leaves out
+            put(sums, b"".join(r for r in rows.splitlines(True) if part not in r))
+            with open(path, "rb") as f:
+                whole = f.read()
+            put(path, data)
+            run("failed", installed=("1.0.1", new))
+            assert os.path.exists(local), "a page with a file its list does not name replaced the working one"
+            put(path, whole)
+        put(sums, rows)
         run("updated", installed=("1.0.1", new))  # the same page, whole
         assert not os.path.exists(local)
         with open(os.path.join(logs) + "-ensure.log", encoding="utf-8") as f:
