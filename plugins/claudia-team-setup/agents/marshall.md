@@ -222,8 +222,8 @@ You cannot send messages, so the session that ran you does both, in the same tur
     `describe`, `branch` (listing), `worktree list`, `stash list`;
   - `python` (`-I`, `-B`) with the script's absolute path: `team.py memory query`, `team.py records handoff`,
     `team.py git status --no-fetch`, `side_by_side.py`, `hub.py open-questions`, `.handoff/board-check.py <hub.py> [board file]` (absolute paths, where the
-    project has it), and `heavy.py run` with `du`, `find`,
-    `ls`, `wc` or `grep`.
+    project has it), and `heavy.py run` with `du`,
+    `ls`, `wc` or `grep` (`find` runs on its own, never through `heavy.py`).
   Commands may be joined with `;`, `&&`, `||`, `|` and new lines; `2>/dev/null` is fine. In place of a variable or
   `$(...)`, write the value or full path out; in place of a loop, one command per item; in place of `if`, `&&` or `||`;
   in place of inline Python or `awk`, Grep, Read, `grep -o` or `side_by_side.py`. You do not run `graphify` (it writes a

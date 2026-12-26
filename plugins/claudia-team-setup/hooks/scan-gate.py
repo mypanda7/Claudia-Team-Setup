@@ -220,7 +220,7 @@ MARSHALL_SAY = ("Marshall's shell is for reading only, and this command is not o
                 "merge-base, cat-file, blame, grep, shortlog, check-ignore, cherry, range-diff, for-each-ref, describe, "
                 "branch (listing), worktree list, stash list; python [-I] [-B] <absolute path>/team.py memory query | "
                 "records handoff | git status --no-fetch, side_by_side.py, hub.py open-questions, <project>/.handoff/board-check.py <hub.py> [board], heavy.py run "
-                "du|find|ls|wc|grep. Join them with ; && || | or new lines; 2>/dev/null is fine. Instead of a variable or "
+                "du|ls|wc|grep. Join them with ; && || | or new lines; 2>/dev/null is fine. Instead of a variable or "
                 "$(...), write the value or full path out; instead of a loop, one command per item; instead of if, && or "
                 "||; instead of inline Python, awk or graphify, use Grep, Read, Glob, grep -o or side_by_side.py.")
 WORD = re.compile(r"""
@@ -237,7 +237,7 @@ PLAIN_READERS = ("cd", "ls", "cat", "head", "tail", "grep", "wc", "cut", "tr", "
 GIT_READS = ("show", "log", "diff", "status", "ls-files", "ls-tree", "rev-parse", "rev-list", "merge-base", "cat-file",
              "blame", "grep", "shortlog", "check-ignore", "cherry", "range-diff", "for-each-ref", "describe")
 # long options that write a file or run a program; git also takes them cut short
-GIT_BAD = ("--output", "--ext-diff", "--textconv", "--filters", "--open-files-in-pager")
+GIT_BAD = ("--output", "--ext-diff", "--textconv", "--filters", "--open-files-in-pager", "--help")  # --help opens a viewer
 FIND_OK = re.compile(r"-(name|iname|path|ipath|regex|type|maxdepth|mindepth|newer[aBcmt]{0,2}|mtime|mmin|size|user|empty|"
                      r"printf|print0?|ls|not|[aoHLP]|prune|quit)|-\d+[ckMGb]?")
 ADDRESS = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/)"
@@ -306,7 +306,7 @@ def git_reads(args: list) -> bool:
         name = a.split("=", 1)[0]
         if len(name) > 2 and name not in ("--text", "--filter") and any(bad.startswith(name) for bad in GIT_BAD):
             return False
-        if sub == "grep" and re.match(r"-[A-Za-z]*O", a):
+        if sub == "grep" and re.match(r"-[A-Za-z0-9]*O", a):  # git takes digits before the O
             return False
     return True
 
@@ -338,8 +338,9 @@ def script_reads(args: list) -> bool:
     if script == "team-hub/scripts/hub.py":
         return rest[:1] == ["open-questions"]  # reads the queue only; the other commands write or send
     if script == "team-workflow/scripts/heavy.py":
-        # only the sizing tools: Windows has its own sort.exe, which writes with /o
-        return rest[:1] == ["run"] and rest[1:2] != [] and rest[1] in ("du", "find", "ls", "wc", "grep") and reads(rest[1:])
+        # only the sizing tools: Windows has its own sort.exe, which writes with /o. No find: heavy.py's own
+        # launch can strip a second layer of quotes and turn "'-delete'" into -delete
+        return rest[:1] == ["run"] and rest[1:2] != [] and rest[1] in ("du", "ls", "wc", "grep") and reads(rest[1:])
     return False
 
 
@@ -434,6 +435,9 @@ def marshall_selftest(hook) -> None:
         "python " + team + 'heavy.py" run rm x', "python " + team + 'heavy.py" run sort /o f x', "python " + team + 'heavy.py" pause',
         "python " + team + '../scripts/team.py" memory query x', "python scripts/team.py memory query x",
         "python /x/claudia-team-setup/other/skills/team-workflow/scripts/team.py memory query x",
+        "git grep -1O'vim' needle", "git grep -3nOvim needle", "git log --help", "git grep --hel x",  # audit T1
+        "python " + team + 'heavy.py" run find /d/x -name y "\'-delete\'"',  # audit T2
+        "python " + team + 'heavy.py" run find /d/x -name y \'"-delete"\'', "python " + team + 'heavy.py" run find /d/x "\'-exec\'"',
     ]
 
     def call(command, tool="Bash", **who):
@@ -468,7 +472,7 @@ def marshall_selftest(hook) -> None:
             f"grep -o '\"timestamp\":\"[^\"]*\"' {log} | head -5", f"grep -n '\"name\":\"Agent\"' {log} | cut -c1-300",
             f"git -C {repo} worktree list", f"git -C {repo} status --porcelain --ignored",
             "ls /d/db/data", "find /d/db/data -maxdepth 1 -type d", "df -h /d/", "ls /tmp/claude",
-            "python " + team + 'heavy.py" run du -sh /tmp/claude', "python " + team + 'heavy.py" run find /tmp/claude -maxdepth 1',
+            "python " + team + 'heavy.py" run du -sh /tmp/claude', "find /tmp/claude -maxdepth 1",
             'python "C:/x/claudia-team-setup/skills/team-hub/scripts/hub.py" open-questions --project /d/Work/repo',
     ):
         assert call(command, agent_id="a1", agent_type="marshall") is None, ("instructed command refused", command)
