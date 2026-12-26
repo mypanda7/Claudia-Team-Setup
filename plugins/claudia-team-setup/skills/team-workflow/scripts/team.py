@@ -20,6 +20,7 @@ Usage:
   team.py loadout inventory [--json] | plan --needs a,b | on|off <plugin> [--approved] [--by W] | selftest
   team.py records index | find <words...> [--kind K] [--last N] | check-commit [files...] | handoff <files...> | selftest
   team.py conversations build | selftest
+  team.py board archive [--repo R] [--write] | next [--repo R] | selftest
 """
 import argparse
 import collections
@@ -1327,6 +1328,209 @@ def board_table_rows(hub, text: str):
             head = low if {"#", "stage", "next"} <= set(low) else None
         elif head:
             yield head, cells
+
+
+def board_done_keep(hub, row: dict, open_subs: set, counts: dict):
+    """Why a row the board shows in Live / Done stays on it (card 847), or None when it may be archived. A false keep is fine."""
+    stage = row["stage"]
+    now = re.split(r" was: ", stage, 1, re.I)[0]  # the history after "Was:" never proves a card finished
+    moved = hub.MARK.fullmatch(stage.split(";")[-1].strip())
+    if not moved and (hub.stage_col(now)[0] != "done" or stage.endswith("\u2026") and now == stage):
+        return "its current stage does not say done"
+    if "held" in row["tags"] or row.get("waiting"):
+        return "held or waiting"
+    if hub.PARTIAL.search(now):
+        return "names unfinished work"
+    if row["n"] in open_subs:
+        return "has an open subtask"
+    if counts[row["n"]] > 1:
+        return "its number is on more than one row"
+    return None if row["move"] else "its row cannot be moved safely"
+
+
+def board_numbers(data: bytes) -> set:
+    """Card numbers in the first cell of any table line; no row limit, unlike the page's reading."""
+    return {m.decode("ascii") for m in re.findall(rb"(?m)^[ \t]*\|[ \t]*([0-9]{1,6}[a-z]?)[ \t]*\|", data)}
+
+
+def board_next(root: Path) -> int:
+    """One above every card number on any board or archive of .handoff, so an archived number is never used again."""
+    used = [0]
+    for f in (root / ".handoff").glob("*/tasks*.md"):
+        data = f.read_bytes()
+        used += [int(re.match(r"[0-9]+", n)[0]) for n in board_numbers(data)]
+        used += [int(n) for n in re.findall(rb"(?m)(?:^- \[[ x]\] #|\bwas #)([0-9]{1,6})", data)]
+    return max(used) + 1
+
+
+def board_plan(hub, raw: bytes, old: bytes) -> tuple:
+    """(new board, new archive, moved numbers, kept) from the two files' bytes; dies unless every line is proven to be
+    where it belongs."""
+    text = raw.decode("utf-8")
+    lines = raw.split(b"\n")
+    rows = hub.parse_kanban(text)[1]
+    counts = collections.Counter(r["n"] for r in rows)
+    subs = [(i, m) for i, m in enumerate(map(hub.SUB_RE.fullmatch, text.split("\n"))) if m]
+    open_subs = {m[2] for _, m in subs if m[1] == " "}
+    move, kept = [], []
+    for r in rows:
+        if r["col"] == "done" and r["n"]:
+            why = board_done_keep(hub, r, open_subs, counts)
+            if why:
+                kept.append((r["n"], why))
+            else:
+                move.append(r)
+    nums = [r["n"] for r in move]
+    sub_lines = [i for i, m in subs if m[2] in nums]
+    gone = {r["line"] for r in move} | set(sub_lines)
+    have = collections.Counter(old.split(b"\n"))  # a line a stopped run already wrote is not written twice
+
+    def fresh(i: int) -> bool:
+        if have[lines[i]]:
+            have[lines[i]] -= 1
+            return False
+        return True
+
+    def header(i: int) -> int:
+        while not {"piece", "stage"} <= {c.casefold() for c in hub._cells(lines[i].decode("utf-8"))}:
+            i -= 1
+        return i
+
+    add, tables = [], {}
+    for r in move:
+        if fresh(r["line"]):
+            tables.setdefault(header(r["line"]), []).append(lines[r["line"]])
+    for h, block in tables.items():
+        eol = b"\r" if lines[h].endswith(b"\r") else b""
+        rule = [lines[h + 1]] if set(lines[h + 1].strip()) <= set(b"|-: ") else []
+        add += [eol, lines[h], *rule, *block]
+    moved_subs = [lines[i] for i in sub_lines if fresh(i)]
+    if moved_subs:
+        eol = b"\r" if moved_subs[0].endswith(b"\r") else b""
+        add += [eol, b"## Subtasks" + eol, *moved_subs]
+    new_arch = old + (b"\n" if add and old and not old.endswith(b"\n") else b"") + b"".join(x + b"\n" for x in add)
+    new_board = b"\n".join(x for i, x in enumerate(lines) if i not in gone)
+    taken = collections.Counter(lines[i] for i in gone)
+    left = {r["n"] for r in hub.parse_kanban(new_board.decode("utf-8"))[1] if r["n"]}
+    both = sorted(left & board_numbers(new_arch))
+    if both:
+        sys.exit("STOP: nothing written; card number(s) on the board and in the archive: " + ", ".join("#" + n for n in both)
+                 + ". Keep one row of each (a reopened card leaves the archive), or give the newer card a new number.")
+    if (collections.Counter(new_board.split(b"\n")) + taken != collections.Counter(lines)
+            or taken - collections.Counter(new_arch.split(b"\n")) or not new_arch.startswith(old)
+            or {r["n"] for r in rows if r["n"]} - left - board_numbers(new_arch)):
+        sys.exit("STOP: nothing written; the check that every line is in exactly one of the two files failed")
+    return new_board, new_arch, nums, kept
+
+
+def board_archive(a) -> None:
+    """Move finished cards from the board to tasks-archive.md beside it (card 847). A dry run unless --write."""
+    root = Path(a.repo).resolve()
+    hub = hub_module()
+    found = hub.board_path(str(root))
+    if not found:
+        sys.exit("STOP: no board (the Tech Lead checkpoint names no turn folder with a tasks.md)")
+    board = Path(found)
+    arch = board.with_name("tasks-archive.md")
+    if arch.is_symlink() or arch.exists() and not arch.is_file():
+        sys.exit("STOP: the archive beside the board is not a plain file")
+    read = lambda p: p.read_bytes() if p.exists() else b""
+    raw, existed, old = board.read_bytes(), arch.exists(), read(arch)
+    new_board, new_arch, nums, kept = board_plan(hub, raw, old)
+    for n, why in kept:
+        print(f"kept #{n}: {why}")
+    print(f"{'move' if a.write else 'would move'} {len(nums)} card(s): {', '.join('#' + n for n in nums) or 'none'}")
+    print(f"next free card number: {board_next(root)}")
+    if not a.write:
+        print("dry run: nothing written; add --write")
+        return
+    if not nums:
+        return
+    dirty = subprocess.run(["git", "-C", str(board.parent), "status", "--porcelain", "--", board.name],
+                           capture_output=True, text=True)
+    if dirty.returncode == 0 and dirty.stdout.strip():  # the board's git history keeps each card's dates
+        sys.exit("STOP: nothing written; the board has uncommitted changes, run records-commit on it first")
+    put = lambda p, data, was: hub.replace_file(str(p), data, f"{p}.{os.urandom(4).hex()}.tmp", like=str(board),
+                                                still=lambda: read(p) == was)
+    if not put(arch, new_arch, old):
+        sys.exit("STOP: nothing written; the archive changed or could not be written")
+    if not put(board, new_board, raw):  # the board stays as it is, so the archive goes back too
+        if existed:
+            put(arch, old, new_arch)
+        else:
+            arch.unlink()
+        sys.exit("STOP: nothing moved; the board changed or could not be written, run again")
+    if board.read_bytes() != new_board or arch.read_bytes() != new_arch:
+        sys.exit("STOP: a file changed right after writing; compare both with git before going on")
+    print(f"written and read back; commit both: team.py git records-commit {board.relative_to(root).as_posix()} "
+          f"{arch.relative_to(root).as_posix()} -m \"Team records: finished cards archived\"")
+
+
+def board_archive_selftest() -> None:
+    """Invented boards only."""
+    import contextlib
+    import io
+    import tempfile
+    hub = hub_module()
+    head = "| # | Piece | Stage | Next |\r\n|---|---|---|---|\r\n"
+    row = lambda n, stage, nxt="Assigned: Builder": f"| {n} | piece {n} | {stage} | {nxt} |\r\n"
+    keep = [row(2, "building. Was: live"), row(3, "queued again. Was: done in abc1234, closed"), row(4, "P1 live, P2 not built"),
+            row(5, "live. Hold: owner"), row(6, "live"), row(7, "live"), row(7, "live")]
+    text = ("# BOARD\r\n\r\n" + head + row(1, "live") + "".join(keep) + "\r\n## Second\r\n\r\n" + head
+            + row(9, "in review; card moved to Live / Done in Claudia 2030-01-01") + "\r\n## Subtasks\r\n"
+            + "- [x] #1 ticked (was #40)\r\n- [ ] #6 open\r\n").encode("utf-8")
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d).resolve()
+        turn = root / ".handoff" / "20300101-000000-t"
+        turn.mkdir(parents=True)
+        (root / ".handoff" / "checkpoints").mkdir()
+        (root / ".handoff" / "checkpoints" / "tech-lead.md").write_text(f"Turn folder: .handoff/{turn.name}/\n", encoding="utf-8")
+        board, arch = turn / "tasks.md", turn / "tasks-archive.md"
+        board.write_bytes(text)
+        run = lambda write: board_archive(argparse.Namespace(repo=str(root), write=write))
+
+        def stops(fn) -> str:
+            try:
+                fn()
+            except SystemExit as e:
+                return str(e.code)
+            raise AssertionError("did not stop")
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            run(False)
+        assert board.read_bytes() == text and not arch.exists(), "a dry run wrote"
+        assert "would move 2 card(s): #1, #9\n" in out.getvalue(), out.getvalue()
+        real = hub.replace_file
+        hub.replace_file = lambda path, *a, **k: None if path == str(board) else real(path, *a, **k)
+        try:
+            with contextlib.redirect_stdout(out):
+                assert "nothing moved" in stops(lambda: run(True))
+        finally:
+            hub.replace_file = real
+        assert board.read_bytes() == text and not arch.exists(), "a failed board write left the archive"
+        with contextlib.redirect_stdout(out):
+            run(True)
+        lines, left, gone = text.split(b"\n"), board.read_bytes().split(b"\n"), arch.read_bytes().split(b"\n")
+        moved = [x for x in lines if x.startswith((b"| 1 |", b"| 9 |", b"- [x] #1 "))]
+        assert left == [x for x in lines if x not in moved] and all(gone.count(x) == 1 for x in moved), "a line is lost or doubled"
+        assert [r["n"] for r in hub.parse_kanban(arch.read_text(encoding="utf-8"))[1]] == ["1", "9"]
+        first = arch.read_bytes()
+        board.write_bytes(text)  # as a run stopped between the two writes leaves them
+        with contextlib.redirect_stdout(out):
+            run(True)
+        assert arch.read_bytes() == first and board.read_bytes().split(b"\n") == left, "a rerun doubled a line"
+        with contextlib.redirect_stdout(out):
+            run(True)
+        assert arch.read_bytes() == first
+        board.write_bytes(board.read_bytes() + row(1, "queued").encode("utf-8"))
+        assert "#1" in stops(lambda: run(True)) and arch.read_bytes() == first, "a reused number passed"
+        older = root / ".handoff" / "20290101-000000-o"
+        older.mkdir()
+        assert board_next(root) == 41, board_next(root)  # the "(was #40)" that left the board with its card
+        (older / "tasks-archive.md").write_bytes((head + row(90, "live")).encode("utf-8"))
+        assert board_next(root) == 91, board_next(root)
+    print("board selftest ok")
 
 
 def board_hold_problems(r: Path, old: str, new: str) -> tuple:
@@ -3858,7 +4062,7 @@ def chain_setup_change(a) -> None:
             ex.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
     plug = Path(__file__).resolve().parents[3]
     me = str(Path(__file__).resolve())
-    tests = [[me, "records", "selftest"], [me, "git", "selftest"], [me, "loadout", "selftest"], [me, "conversations", "selftest"],
+    tests = [[me, "records", "selftest"], [me, "git", "selftest"], [me, "loadout", "selftest"], [me, "conversations", "selftest"], [me, "board", "selftest"],
              [str(plug / "hooks" / "notes.py"), "selftest"], [str(plug / "hooks" / "clear-gate.py"), "selftest"], [str(plug / "hooks" / "scan-gate.py"), "selftest"], [str(plug / "hooks" / "version-sync.py"), "--selftest"], [str(plug / "hooks" / "answered-gate.py"), "selftest"],
              [str(plug / "hooks" / "split-ask.py"), "selftest"],
              [str(Path(me).with_name("gateway.py")), "selftest"], [str(plug / "hooks" / "old-names-selftest.py"), "selftest"],
@@ -4873,6 +5077,16 @@ def main() -> None:
     gy.set_defaults(fn=git_sync)
     g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), ready_selftest(), board_hold_selftest(),
                                                   print("git selftest ok")))
+
+    bo = sub.add_parser("board").add_subparsers(dest="cmd", required=True)
+    ba = bo.add_parser("archive", help="move finished cards to tasks-archive.md beside the board; a dry run unless --write")
+    ba.add_argument("--repo", default=".")
+    ba.add_argument("--write", action="store_true")
+    ba.set_defaults(fn=board_archive)
+    bn = bo.add_parser("next", help="the next free card number, archived ones counted")
+    bn.add_argument("--repo", default=".")
+    bn.set_defaults(fn=lambda a: print(board_next(Path(a.repo).resolve())))
+    bo.add_parser("selftest").set_defaults(fn=lambda _a: board_archive_selftest())
 
     ch = sub.add_parser("chain").add_subparsers(dest="cmd", required=True)
     cs = ch.add_parser("setup-change", help="memory entry + exclude fix + every selftest (records only after a script or hook change, always without git; P208)")

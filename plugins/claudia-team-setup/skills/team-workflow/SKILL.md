@@ -589,6 +589,12 @@ turn's board. Until live no `SECURITY` row is queued, except the findings of the
 and the board note for a real fault ("Check, QA, audit", item 6, PS54); a queued security item is one row with SECURITY, severity, title, file:line, the report
 it came from, and stage QUEUED (owner: security findings are queued for development).
 
+**Archived cards** (card 847). `team.py board archive` moves finished cards, with their subtask lines, from the board to
+`tasks-archive.md` beside it: a dry run that lists what would move and what stays and why, then `--write`, after the
+board's records commit; commit both files after. A card to read or reopen may be there (reopen: move its row back and cut
+it from the archive; a card note needs the row on the board). A new card takes the number `team.py board next` prints,
+which counts the archived ones: never one above the highest row you can see.
+
 **Board sweep** (owner, 2026-12-18, P270). Whoever sweeps the board (the Project Manager, `sessions/project-manager-session.md`,
 "Number one job") reads every open row and, in one pass: folds duplicates; marks a standing rule as a rule, not a task;
 and puts every open row in exactly one group or closes it (P270). Related rows form one group worked in one go by one
