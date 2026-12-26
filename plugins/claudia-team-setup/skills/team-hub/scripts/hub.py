@@ -1786,11 +1786,16 @@ PUSH_HOLD = re.compile(r"\bHold:\s*owner\b(?=\s*\(\s*(?:the )?push word(?=[;)]| 
 PUSH_TAG = re.compile(r"(?<![`'\"\w])Hold:\s*owner\s*\(\s*(?:the )?push word[^()]*\)\.?", re.I)
 
 
+# (card 863) history written in a bracket, one level of brackets inside; the words around it stay current
+WAS_BRACKET = re.compile(r"\(was:(?:[^()]|\([^()]*\))*\)", re.I)
+
+
 def stage_col(stage):
     """(column id, tags) of a whole Stage cell; a move marker as its last ';' part decides the column, but a card whose
     current part (before " Was: ") has one of the held, unfinished or dependency words, the wait for the owner's push word
     alone aside, or its `Hold: owner` tag (PS59), is never Ready to push (P277, row 638; PS57). Done words are read only before
-    " Was: " (card 863)."""
+    " Was: " and outside a "(was: ...)" bracket (card 863)."""
+    stage = WAS_BRACKET.sub(" ", stage)
     m = MARK.fullmatch(stage.split(";")[-1].strip())
     # the history after "Was:" is ignored, and the hub's own move marker is no word of the card after a wait (P277, row 638)
     now = PUSH_WAIT.sub(" ", PUSH_HOLD.sub(" ", re.split(r" was: ", stage.rpartition(";")[0] if m else stage, 1, re.I)[0]))
@@ -1800,7 +1805,7 @@ def stage_col(stage):
     else:
         text = NEG.sub(" ", MARK.sub(" ", stage))
         head = re.split(r" was: ", text, 1, re.I)[0]  # done words and an audit pass in the history are not the card's state now (P277, row 638; card 863)
-        col = "good" if re.search(r"\bqueued on the wishlist\b", head, re.I) else next((c for rx, c in STAGE_MAP if rx.search(head if c in ("done", "ready") else text)), None)
+        col = "good" if re.search(r"(?<!\bnot )(?<!\bno longer )\bqueued on the wishlist\b", head, re.I) else next((c for rx, c in STAGE_MAP if rx.search(head if c in ("done", "ready") else text)), None)
         if col == "audit" and not re.search(r"\bqa pass|\baudit fail", head, re.I):  # (card 843) Audit from the history alone
             if AUDITED.search(UNAUDITED.sub(" ", head)):  # it waits for no audit; "qa" as a held audited card, never "ready" by these words
                 col = "qa"
@@ -12264,6 +12269,10 @@ def good_stage_selftest(tmp):
     for why, stage, col in (("queued on the Wishlist", "queued on the Wishlist", "good"), ("any case", "Queued ON the wishlist", "good"),
                             ("design only after Was:", "queued on the Wishlist. Was: design approved; brief ready", "good"),
                             ("the phrase only after Was:", "built x. Was: queued on the Wishlist", "qa"),
+                            ("not queued", "not queued on the Wishlist", "backlog"),
+                            ("no longer queued", "no longer queued on the Wishlist", "backlog"),
+                            ("the phrase in a (was:)", "built (was: queued on the Wishlist)", "qa"),
+                            ("done words in a (was:)", "built a fix (Was: live (0.9)), sent to QA", "qa"),
                             ("a move marker out", "queued on the Wishlist; " + mark("Build"), "build"),
                             ("a move marker in", "design asked; " + mark("Good to have"), "good")):
         same(stage_col(stage)[0], col, why)
