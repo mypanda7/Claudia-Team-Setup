@@ -67,7 +67,7 @@
    unless the owner says full, or real users run it or it saves their data ("Check, QA, audit", item 11, PS53, PS54). A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
    builder's session asks each one (a question, an UNCLEAR, a NOT DONE) in its own session and marks it in the
-   `## Result` section as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190, P197). They are
+   `## Result` section under `OPEN LIMITS:` as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190, P197). They are
    marked `settled` there once put to the owner, while the full check runs, not after it; the hand-off refuses a PASS while
    one is not marked `settled` (card 842). QA checks
    every screen width and mode the brief names (owner, 2026-12-14, P190), all six size-and-theme views only when the layout

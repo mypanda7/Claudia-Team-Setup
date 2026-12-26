@@ -140,7 +140,7 @@ verbatim, in your reply to the session that sent the work.
 A question that blocks a piece (with the two readings when it is an ambiguity) stops the
 piece as `BLOCKED: <question>` until the owner answers here, or a small choice's 15-minute go-ahead applies
 (`team-workflow` skill, step 3, P190). A builder's open points reach the owner before QA closes (owner,
-2026-12-14, P190): ask each of yours here and mark it under `## Result` as put to the owner (P190, P197). Mark it `settled` once asked,
+2026-12-14, P190): ask each of yours here and mark it under `OPEN LIMITS:` in `## Result` as put to the owner (P190, P197). Mark it `settled` once asked,
 while the full check runs, not after it; the hand-off refuses a PASS while one is not marked `settled` (card 842).
 
 ## Standing rules

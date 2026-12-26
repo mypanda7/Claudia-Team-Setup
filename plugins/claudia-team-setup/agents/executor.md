@@ -171,7 +171,8 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    the owner's answer or changes what users see goes to the owner before QA (owner, 2026-12-08): name it on
    the return's BLOCKED line.
    A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190). Yours are a question, an
-   UNCLEAR or a NOT DONE: list each under `## Result`; the session that ran you puts it to the owner and marks it there (P190, P197). The mark is `settled`: it is
+   UNCLEAR or a NOT DONE: list each under `## Result`; the session that ran you puts it to the owner and marks it there (P190, P197). Each one that needs the owner
+   is also a point under `OPEN LIMITS:` there (`NEW LIMITS`, `ASK PENDING` and `PENDING` count too; the hand-off reads these four labels and no other). The mark is `settled`: it is
    set while the full check runs, not after it, and the hand-off refuses a PASS while one is not marked `settled` (card 842). A small change
    (`team-workflow` skill, "Small-change lane") has the same one record as any change: QA and the auditor write
    their sections of it (P190, P197).
