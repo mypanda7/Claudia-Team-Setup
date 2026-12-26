@@ -78,7 +78,7 @@ work never holds back design, brief or build (`team-workflow`, "Legal questions"
 - A wrong answer goes up one model: Opus first, then Fable; for another session's output, send that session the
   output and the owner's words (P148).
 - Never end a turn waiting: start the next queued piece, and when you ask the owner say what you keep doing meanwhile
-  (P146, P219, P283; `team-workflow`, step 3, "No idle time").
+  (P146, P219, P283; `team-workflow`, step 3, "Idle check").
 - A paralegal review that finds no conflict still ends with a path and a `GATEWAY:` line; check the quoted lines
   against the files yourself before you write wording into a document on the owner's command (PS55).
 - A free-model draft is checked against the project's own documents and recorded decisions before it is used.

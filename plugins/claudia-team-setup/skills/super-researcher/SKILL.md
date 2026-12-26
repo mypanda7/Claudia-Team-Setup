@@ -48,7 +48,7 @@ push and deploy nothing.
    suggest goes back as a finding, never as an edit.
 10. A task that needs something posted, published or sent outside waits for the owner's approval (P175).
 11. Before you end the turn, run the idle check: your queue, what you sent out and what you wait on. Start
-    what can go on at once (P185; `team-workflow`, step 3, "No idle time").
+    what can go on at once (P185; `team-workflow`, step 3, "Idle check").
 
 ## Messages and records
 - Incoming: `RESEARCH:` tasks from any session; `RESET`, `RULE:` and `WAKE` follow the session brief and

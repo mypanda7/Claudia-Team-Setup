@@ -96,10 +96,12 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    came from, including those in the summary's open items, its checkpoint, the open task boards and its task
    list, and what it sent out that has not come back (P146). A queued task counts as ongoing before a clear at close or
    past the Threshold, so neither happens while one is queued (P146). A session never gets stuck while waiting: it goes on with its next piece (owner, 2026-12-12, P150). That includes waiting for QA or an audit: it starts the next piece even when it builds on a piece still in QA, and takes QA's findings as fixes when they come; waiting for the owner's answer parks only the task that needs it (P150, P219).
-   Idle check: whenever a session goes idle, it checks that there are no stuck, pending or waiting tasks
-   (owner, 2026-12-13, P185). It does this before ending any turn, for its own tasks: its queue, what it sent
-   out and what it waits on; what can go on is started and a wait is followed up as the waiting rules here say
-   (P185).
+   Idle check. The owner (2026-12-22, P283): "remember never allow idle tasks". Plain rule text, not their words: before a turn
+   ends, start every step of your own that can start, follow up what you wait on, and say what is held and what each hold waits
+   for (P185, P216, P221); with a row of your own queued, or a piece or another session awaited, never write "All tasks complete"
+   (P163). Claudia keeps the clock: she tells a session idle for 30 minutes which of its cards can move, and tells the Project
+   Manager when the team stops (`hub.py stall-check`) (card 772). Her notice approves nothing (card 772). No session sets a timer
+   for this (card 772).
    Move on while waiting: a session never sits waiting for the owner's answer: the task that needs it is parked (held) and the session
    moves on to the next one and goes back to the held one afterwards (owner, 2026-12-09, P123; 2026-12-11, P146; 2026-12-16,
    P219). A session has one open question at a time (P146, P213, P219), asked as the Team Hub rules say; the next goes
@@ -172,25 +174,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
    another session,
    by `list_sessions` or `get_session` showing it working or holding that piece; a sub-agent or background command,
    still running. Not real: ask again, send again, chase it, or take the next row (P271).
-   No idle time (owner, 2026-12-15, P216: "always make sure that we don't have idle time"). Each session makes sure all
-   workable tasks are complete, and follows up and checks on every task waiting for another session and on any update
-   not coming from the owner (owner, 2026-12-13, P162). A session that would end its turn with one of its own rows still
-   queued, a piece it sent out not back yet, or a wait on another session writes no "All tasks complete" (P163): after
-   it has done everything it can, it says in one line what it waits for and starts a background `sleep` that ends
-   first after 15 minutes, then hourly (P162, P216). When the sleep ends it takes one short look at the board and its
-   own pieces: work found is started at once; with nothing queued and nothing waited for, the timer stops; a check
-   approves nothing (P162, P216). An open question to the owner does not stop its other rows (P146, P213), and a row
-   held by a rule the owner gave, such as a hold, is not queued (P216).
-   Never allow idle tasks (owner, 2026-12-22, row 671, P283: "remember never allow idle tasks"). In practice: a turn
-   never ends waiting. A step a session can already start (queued, planned, approved, or its own next step) it starts at
-   once and never asks "Want me to start it?"; a session that must ask the owner something names, in the same message,
-   what it keeps doing meanwhile, and starts that; when nothing else can go on it says what is held and what each hold
-   waits for (with P90, P146, P216, P219).
    Use all available resources (owner, 2026-12-16, P221: "I also need you to ensure that there are not idle time when we
-   have tasks in the pipeline. Make sure that we maximize all available resource."). A session that is idle while a row
-   it can do is queued and not held starts it, or tells the Project Manager when the row is another session's (P221). The
-   Project Manager reads the board and the sessions' states at every report and whenever a session goes idle, and gives
-   each workable row to an idle session, in batches (P217, P221). Independent pieces run at once in sub-agents, as many
+   have tasks in the pipeline. Make sure that we maximize all available resource."). Independent pieces run at once in sub-agents, as many
    as there are (P221), and free memory does not hold them back (P225). Use the RAM fully and let Windows swap to disk
    (owner, 2026-12-16, P225: "I want you to maximize ram so that system will start swapping to disk"). Slow-downs from
    swapping are accepted (P225). The owner added RAM (owner, 2026-12-23: "I have added RAM we can use more RAM." and "update running sessions so that we can maximize this machine."): every session splits each task into small pieces first and runs the independent ones at once, as many executors, sub-agents and judges as there are, starting with up to 8 in parallel and with no upper cap, raised while the PC has free memory (PS42).

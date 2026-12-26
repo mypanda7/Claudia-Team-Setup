@@ -44,6 +44,7 @@ holds every message of it, and until then it stays. One the hub would not write 
 A run that could not import it, or has no open database, goes on with that file; where the database cannot be opened but
 it or its backup is there and no file is, that run saves no history and keeps every attachment copy. A history in the
 database that the hub would not write is left as it is and that run saves none (P266).
+The file <state-dir>/<first 16 hex>-stall.json is the watch for idle sessions and a stopped team: row keys, card numbers, times and counts, no text (card 772).
 Attached files are in <state-dir>-files/<first 16 hex of sha(project)>/, beside the state folder and never in it. They are
 wiped when the hub starts and stops, but for those of a waiting message; a copy also goes with its message. Only a
 picture or video of a conversation's message is returned, and only to a paired window (POST /api/chat/media).
@@ -68,7 +69,7 @@ Subcommands:
                                            there is a team here and no password file; one that cannot be read counts as set
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
-                                           session hook: wait for a message; exit 2 with it, with a wake notice (P272) or with the Community notice, on stderr. Any other end in a (P202)
+                                           session hook: wait for a message; exit 2 with it, with a wake notice (P272), with the Community notice or with the idle notice, on stderr. Any other end in a (P202)
                                            team session without --no-retry: exit 1 and a line saying to run it again, (P202)
                                            after a "Last failure:" line when one ended it; or, when this session's (P202)
                                            first wait still listens, one line not to start another; else exit 0 (P202).
@@ -76,7 +77,7 @@ Subcommands:
                                            in a row, or at once when the hub restarted or this session's other wait (P202)
                                            took the row (P202).
                                            Retries for the hub up to an hour; --no-retry: no failure is retried (P272), and every end (P202)
-                                           without a message, a wake notice or the Community notice is exit 0 with nothing said (P202, P272). A flag it does not (P202)
+                                           without a message, a wake notice, the Community notice or the idle notice is exit 0 with nothing said (P202, P272). A flag it does not (P202)
                                            know: exit 1 (P202)
   reply   [--project P] [--state-dir D]   Stop hook: send the turn's answer back when a message awaits one, (P202)
                                            with each email and each secret shape the check knows shown as [hidden] (P202)
@@ -96,6 +97,10 @@ Subcommands:
                                            ask and note: exit 4, nothing sent, when the text holds an email or a (P202)
                                            secret shape the check knows; it is a safety net, other shapes pass (P202)
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
+  stall-check [--project P] [--state-dir D]
+                                           read-only: what the hub's watch saw last, sessions idle with cards of their own, a stopped
+                                           team, cards with no session and old holds (exit 0 nothing stalled, 1 something is, 3 no
+                                           reading or one over 5 minutes old) (card 772)
   withdraw [--project P] [--state-dir D]   run by a session: close its own open question, if any (stdin not read) (P258)
                                            (exit 0 withdrawn or none open, 1 not done: the hub is not running; 1 also when its answer is
                                            not proven: it may have closed the question, so check Claudia) (P258) (PS62)
@@ -377,6 +382,11 @@ NOTICE_COOLDOWN, NOTICE_HOURLY = 3, 100
 # while a notice stays with one message or press, at most TELL_MAX tells of it to each listening row, counted in memory only (P272);
 # a notice follows its row's newest confirmed message or press, so a later confirmed one starts a fresh count (P272)
 RETELL, TELL_MAX = 90, 3
+# (card 772) the watch for idle sessions and a stopped team, in seconds: idle this long is told; the Project Manager's notice comes this much before AI
+# Tech Lead's, and a session told this lately is at work on that notice; a hold this old is checked again; then the most cards in a session's
+# own notice and in each list of the stop notice
+STALL_IDLE, STALL_NEXT, HOLD_OLD, OWN_CARDS, STALL_LIST = 1800, 600, 43200, 3, 50
+STALL_WATCHERS = ("project-manager", "optimization")  # (card 772) their turns are no work on the board, so they do not hide a stopped team
 # a message typed to a row the session list says is off: told this many seconds after its own time, and again this many seconds
 # after the row's last tell (Security T1, A1); TELL_MAX stays
 QUICK_TELL, QUICK_RETELL = 10, 30
@@ -2388,6 +2398,148 @@ class CardMarks:
                 return out
         except Exception:
             return {}
+
+
+def card_mover(row, titles):
+    """(card 772) (kind, row key) of who moves this board row next: "skip" (done, ready or no number), "held", "own" (that key's session) or "free" (no
+    session named). titles: {casefolded session title: row key}. Only the Stage before " Was: " counts. Whoever the card waits for comes first,
+    and one of them that is no session (the owner, a party outside) holds it; else the first `Assigned:` name that is a session, never the later ones."""
+    if row.get("col") in ("done", "ready") or not row.get("n"):
+        return "skip", None
+    who = hold_who(re.split(r" was: ", row.get("stage") or "", 1, re.I)[0]) or re.sub(r"\([^()]*\)", "", (row.get("waiting") or {}).get("who") or "")
+    waits = [titles.get(x.strip().casefold()) for x in who.split(",") if x.strip()]
+    if waits:
+        return ("own", waits[0]) if all(waits) else ("held", None)
+    if "held" in row.get("tags", ()):
+        return "held", None
+    key = next((titles[x.casefold()] for x in row.get("assigned") or () if x.casefold() in titles), None)
+    return ("own", key) if key else ("free", None)
+
+
+STALL_KEYS = {"v", "at", "idle", "quiet", "nudged", "unknown", "cards", "held", "last", "told"}
+
+
+def stall_file(state_dir, project):
+    return os.path.join(state_dir, sha(project)[:16] + "-stall.json")
+
+
+def read_stall(path):
+    """(card 772) What a Stall saved, or None when the file is missing, unreadable or not exactly what the hub writes."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(MAXFILE + 1)
+        d = json.loads(raw.decode("utf-8")) if len(raw) <= MAXFILE else None
+    except (OSError, ValueError, RecursionError):
+        return None
+    num = lambda x: type(x) in (int, float) and math.isfinite(x)
+    key = lambda x: isinstance(x, str) and ROW_KEY_RE.fullmatch(x) is not None
+    card = lambda n, h: isinstance(n, str) and NUM_RE.fullmatch(n) and isinstance(h, str) and re.fullmatch(r"[0-9a-f]{12}", h)
+    keyed = lambda v, ok: isinstance(v, dict) and all(key(k) and ok(x) for k, x in v.items())
+    several = lambda v, size: isinstance(v, list) and all(isinstance(c, list) and len(c) == size and card(*c[:2]) for c in v)
+    ok = (isinstance(d, dict) and set(d) == STALL_KEYS and d["v"] == 1 and num(d["at"]) and (d["quiet"] is None or num(d["quiet"]))
+          and type(d["nudged"]) is bool and isinstance(d["unknown"], list) and all(map(key, d["unknown"])) and keyed(d["idle"], num)
+          and several(d["cards"], 3) and all(c[2] is None or key(c[2]) for c in d["cards"]) and several(d["held"], 2)
+          and keyed(d["last"], lambda v: isinstance(v, dict) and set(v) <= {"own", "stop"} and all(map(num, v.values())))
+          and keyed(d["told"], lambda v: isinstance(v, dict) and all(isinstance(c, list) and len(c) == 2 and card(n, c[0]) and type(c[1]) is int
+                                                                     for n, c in v.items())))
+    return d if ok else None
+
+
+class Stall:
+    """(card 772) The watch for idle sessions and a stopped team. look() once a minute keeps, in <sha16>-stall.json, since when each row has been idle, since
+    when nobody has worked, and the cards that can move; due() says what a listening row is told now, take() counts it as told. A piece of
+    work (row, card, the hash of its text) is told at most TELL_MAX times, over restarts too, until a look finds the text changed or the card in no list (then the count starts again); two notices of one kind to one row are
+    STALL_IDLE apart. A file that is not what the hub writes starts empty; a failed write keeps memory. Times are wall time. The chat
+    store's lock may be held when this one is taken, so nothing here calls the chat store."""
+
+    def __init__(self, path):
+        self.path, self.lock = path, threading.Lock()
+        self.doc = path and read_stall(path) or {"v": 1, "at": None, "idle": {}, "quiet": None, "nudged": False, "unknown": [], "cards": [],
+                                                 "held": [], "last": {}, "told": {}}
+
+    def _save(self):  # lock held
+        if self.path:
+            replace_file(self.path, json.dumps(self.doc).encode("utf-8"), "%s.%s.tmp" % (self.path, secrets.token_hex(4)))
+
+    def look(self, rows, cards, held, now):
+        """rows: {row key: status}; cards: those that can move, [(number, hash, row key or None)]; held: the old holds, [(number, hash)]; both in
+        the order they are told. After a gap of AGENTS_KEEP seconds or a clock that went back every clock starts again; the counts stay."""
+        with self.lock:
+            d = self.doc
+            if d["at"] is None or not 0 <= now - d["at"] <= AGENTS_KEEP:
+                d["idle"], d["quiet"] = {}, None
+            d["last"] = {r: {k: t for k, t in v.items() if t <= now} for r, v in d["last"].items() if r in rows}
+            busy = {r for r, s in rows.items() if s in ("busy", "unknown") and r not in STALL_WATCHERS}
+            # (card 772) a row at work on the hub's own notice only holds the stop notice back: the team had stopped all the same
+            told = {r for r in busy if rows[r] == "busy" and now - max(d["last"].get(r, {}).values(), default=-1e18) <= STALL_NEXT}
+            d["nudged"] = bool(told)
+            d["quiet"] = None if busy - told else now if d["quiet"] is None and not told else d["quiet"]
+            d["idle"] = {r: d["idle"].get(r, now) for r, s in rows.items() if s == "idle"}
+            d["unknown"] = sorted(r for r, s in rows.items() if s == "unknown")
+            d["cards"], d["held"], d["at"] = [list(c) for c in cards], [list(c) for c in held], now
+            live = {c[0]: c[1] for c in d["cards"] + d["held"]}
+            d["told"] = {r: {n: c for n, c in v.items() if live.get(n) == c[0]} for r, v in d["told"].items()}
+            self._save()
+
+    def _due(self, row, now):  # lock held
+        d = self.doc
+        if d["at"] is None or not 0 <= now - d["at"] <= AGENTS_KEEP or row not in d["idle"]:
+            return None
+        told, last = d["told"].get(row, {}), d["last"].get(row, {})
+        left = lambda cards: [c for c in cards if told.get(c[0], ("", 0))[1] < TELL_MAX]
+        rested = lambda kind: now - last.get(kind, -1e18) >= STALL_IDLE
+        wait = {"project-manager": STALL_IDLE, "tech-lead": STALL_IDLE + STALL_NEXT}.get(row)
+        if wait and d["quiet"] is not None and not d["nudged"] and now - d["quiet"] >= wait and rested("stop"):
+            move, old = left(d["cards"]), left(d["held"])
+            if move or old and row == "project-manager":
+                return {"kind": "stop", "cards": [c[0] for c in move if c[2]][:STALL_LIST], "free": [c[0] for c in move if not c[2]][:STALL_LIST],
+                        "held": [c[0] for c in old][:STALL_LIST]}
+        mine = [c[0] for c in left(d["cards"]) if c[2] == row][:OWN_CARDS]
+        if mine and now - d["idle"][row] >= STALL_IDLE and rested("own"):
+            return {"kind": "own", "cards": mine, "free": [], "held": []}
+        return None
+
+    def due(self, row, now):
+        with self.lock:
+            return self._due(row, now)
+
+    def take(self, row, now):
+        """due(), counted as told: called at the hand-out and never before."""
+        with self.lock:
+            got = self._due(row, now)
+            if got:
+                d, live = self.doc, {c[0]: c[1] for c in self.doc["cards"] + self.doc["held"]}
+                told = d["told"].setdefault(row, {})
+                for n in got["cards"] + got["free"] + got["held"]:
+                    told[n] = [live[n], told.get(n, ("", 0))[1] + 1]
+                d["last"].setdefault(row, {})[got["kind"]] = now
+                self._save()
+            return got
+
+
+def stall_check(state_dir, project, now=None):
+    """(card 772) (exit code, lines) of `stall-check`: what the hub's watch last saved, row keys and card numbers only. It works nothing out again, asks
+    neither the hub nor `claude` and writes nothing. Exit 0 nothing stalled, 1 a session idle STALL_IDLE or longer with a card of its own, or the
+    team stopped, 3 no reading or one over AGENTS_KEEP seconds old."""
+    path, now = stall_file(state_dir, project), time.time() if now is None else now
+    d = read_stall(path)
+    if d is None:
+        return 3, ["no reading: " + ("unreadable" if os.path.lexists(path) else "missing")]
+    age = now - d["at"]
+    if not 0 <= age <= AGENTS_KEEP:
+        return 3, ["reading old: %dm" % (abs(age) // 60)]
+    some = lambda cards: ", ".join(cards) or "none"
+    stopped = bool(d["cards"]) and d["quiet"] is not None and d["at"] - d["quiet"] >= STALL_IDLE
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(d["quiet"])) if stopped else ""
+    lines, due = ["read %dm ago" % (age // 60), "team: " + ("stopped since " + since if stopped else "working"), "can move: %d" % len(d["cards"])], stopped
+    for row, at in d["idle"].items():
+        mine = [c[0] for c in d["cards"] if c[2] == row]
+        if mine:
+            told = d["told"].get(row, {})
+            lines.append("%s idle=%dm cards=%s told=%d" % (row, (d["at"] - at) // 60, ",".join(mine), max(told.get(n, ("", 0))[1] for n in mine)))
+            due = due or d["at"] - at >= STALL_IDLE
+    lines += ["free: " + some([c[0] for c in d["cards"] if not c[2]]), "old holds: " + some([c[0] for c in d["held"]])]
+    return int(due), lines + (["unknown: " + some(d["unknown"])] if d["unknown"] else [])
 
 
 def fresh_agents(hub):
@@ -4823,6 +4975,7 @@ class ChatStore:
         self.pin_wrong = {}  # (row 679, G1) wrong PINs in a row per proven browser ("" all others while there is no database), for the notice only; under PUSH_PIN_LOCK
         self.pin_lines = {}  # (row 785) (id, run mark) of the last "wrong PINs" line per such counter, "" the shared one
         self.db = None  # Db, set by serve_run; None when it could not be opened (P266)
+        self.stall = None  # (card 772) Stall, set by serve_run: the watch for idle sessions and a stopped team
         self.group_task = None  # {"id", "at"} of the newest group work waiting for the Community Manager (a search, or submitted answers), or None
         self.group_told = (None, -1e9, 0)  # memory only: id of the work last told to the Community Manager's own listener, when, how often
         # when a page last asked anything, when a window was last opened, automatic opens of this run and their file
@@ -5646,6 +5799,12 @@ class ChatStore:
         with self.lock:
             return row == GROUP_ROW and bool(self._group_due(self.clock()))
 
+    def stall_due(self, row):
+        """(card 772) Whether claim() would hand this listener the idle notice, were its session idle."""
+        with self.lock:
+            cur = self.waiters.get(row)
+            return bool(self.stall and cur and cur["sid"] not in self.claudia and row not in self.awaiting and self.stall.due(row, self.wall()))
+
     def _row_waits(self, row, now):  # lock held: the hub's own record of who waits, never a name a session sent
         cur = self.waiters.get(row)
         # (row 625) a session Claudia started is no listener: it removes no notice and is told of none
@@ -6201,7 +6360,7 @@ class ChatStore:
         return self._before(m, sid) and (sid not in self.lifted or bool(m.get("unconfirmed") or "via" in m or m.get("react")))
 
     def claim(self, row, waiter, idle, wake=False, marks=False, group=False, results=False, off=(), rest=False, owed=None, tape=None,
-              looked=(), busy=()):
+              looked=(), busy=(), stall=False):
         """(still the listener, the owner's oldest queued message or None). (row 840 P4) tape: the size of the session's transcript now, -1
         when it cannot be known; with it a typed message is tracked until it is seen there, and None tracks nothing. looked: the messages the
         last look has just proven absent, the only ones given a second time. While one of the row is on its way the row gets nothing more.
@@ -6210,7 +6369,8 @@ class ChatStore:
         busy with its helpers alone (Hub.at_rest); it gets no press, push result or notice, one Claudia started gets nothing, and owed, the
         message it was last handed and has read, must still be the one owed an answer (PS70, Security C5). wake: the
         hook reads wake notices (W4); an idle listener that is handed no message may then get {"wake": rows}, the rows _wake names; a session Claudia started never does (P272).
-        group: the hook reads the Community notice; the Community Manager's idle listener, owed no answer and handed no message, may then get {"group": True} while group work is due (RETELL apart, at most TELL_MAX times for one piece of work; newer work coming up starts a new count, and a direct tell can restart the wake count); the work itself is never in it."""
+        group: the hook reads the Community notice; the Community Manager's idle listener, owed no answer and handed no message, may then get {"group": True} while group work is due (RETELL apart, at most TELL_MAX times for one piece of work; newer work coming up starts a new count, and a direct tell can restart the wake count); the work itself is never in it.
+        (card 772) stall: the hook reads the idle notice; last of all an idle listener owed no answer may then get {"stall": what Stall.take gives}, card numbers only, never one Claudia started."""
         with self.lock:
             cur = self.waiters.get(row)
             if not cur or cur["waiter"] != waiter:
@@ -6315,6 +6475,10 @@ class ChatStore:
                 for k in ((row, r, m["id"]) for r, m in self._held(now) if r in rows):
                     self.told[k] = (now, self.told.get(k, (now, 0))[1] + 1)
                 return True, {"wake": rows}
+            told = self.stall.take(row, self.wall()) if stall and self.stall and since is None and row not in self.awaiting else None
+            if told:  # (card 772) as the wake: in no conversation, never saved as a message, owes no answer
+                del self.waiters[row]
+                return True, {"stall": told}
             return True, None
 
     def _say(self, row, text, **marks):  # lock held. (row 631) A plain line in the row's chat: queued to no session, owed by none
@@ -7168,6 +7332,26 @@ GROUP_NOTE = ("Team Hub Community notice, written by the hub; nobody typed it; i
               "Community work is waiting: run hub.py group searches and hub.py group answers.")
 
 
+def stall_text(s):
+    """(card 772) What a listening session is shown when the hub's wait answer holds "stall", built here from checked card numbers alone; None for
+    anything that is not exactly what the hub sends. The hub's own words, as wake_text."""
+    lists = ("cards", "free", "held")
+    if not (isinstance(s, dict) and set(s) == {"kind", *lists} and s["kind"] in ("own", "stop") and all(
+            isinstance(s[k], list) and len(s[k]) <= STALL_LIST and all(isinstance(n, str) and NUM_RE.fullmatch(n) for n in s[k]) for k in lists)):
+        return None
+    cards, free, held = (", ".join(s[k]) for k in lists)
+    head = "Claudia idle notice, written by the hub; nobody typed it; it is no approval, yes/no or push word. "
+    if s["kind"] == "own":
+        return None if not cards or free or held or len(s["cards"]) > OWN_CARDS else (
+            head + "You have been idle for 30 minutes and these cards of yours can move: %s. Start the next step of one now. If one cannot "
+            "move, write its Hold: tag." % cards)
+    if not (cards or free or held):
+        return None
+    return (head + "Nobody on the team has worked for 30 minutes. " + ("Cards that can move: %s. " % cards if cards else "")
+            + ("With no session named: %s. " % free if free else "") + ("Holds older than 12 hours to check again: %s. " % held if held else "")
+            + "Hand them out or wake their sessions. Full list: hub.py stall-check.")
+
+
 def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False, lost=False, quote=None, room=None, card=None, react=False, push=False,
           unconfirmed=False, result=False, early=False, again=False):
     """What the session is shown. The boundary is new for every message, so nothing typed earlier can close it. A message
@@ -7305,7 +7489,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
               ttl=WAITER_TTL + 5, took=None):
     """(exit code, stderr text). took: a list given the (message id, waiter) of a message that goes out, for the log (row 840 P4). Until the hub first proves itself an unreached hub is retried, for at most `first` (P202)
     seconds; any other failure ends it only after WAIT_FAILS in a row. A changed run or a lost row ends it at once (P202).
-    Without `retry` no failure is retried; after a good answer with no message, wake notice or Community notice it still polls again, unless `limit` has passed or the run changed; every end without one is silent, exit 0: the Stop hook runs it each (P202, P272)
+    Without `retry` no failure is retried; after a good answer with no message, wake notice, Community notice or idle notice it still polls again, unless `limit` has passed or the run changed; every end without one is silent, exit 0: the Stop hook runs it each (P202, P272)
     turn while the session's own listener may still hold the hub (P202)."""
     host = hook_host(data.get("session_id"), host, project, state_dir, wait=retry)
     sid = hook_session(data, host, project)
@@ -7322,7 +7506,7 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                 raise OSError("no hub yet")
             n = secrets.token_hex(16)
             got = session_call(st, "GET", "/api/chat/wait", {
-                "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter, "X-Hub-Wake": "1", "X-Hub-Frame": "2", "X-Hub-Group": "1",
+                "X-Hub-Session": sid, "X-Hub-Host": host, "X-Hub-Waiter": waiter, "X-Hub-Wake": "1", "X-Hub-Frame": "2", "X-Hub-Group": "1", "X-Hub-Stall": "1",
                 "X-Hub-Proof": proof(st["key"], "w", st["port"], "|".join((n, host, sid, waiter)))}, None, n)
         except (OSError, http.client.HTTPException, ValueError) as e:
             if run is None:
@@ -7335,7 +7519,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
             why = "unproven answer"
         if got and got[0] == 200:
             m, rows, group = got[1]["message"], wake_rows(got[1].get("wake")), got[1].get("group") is True
-            if run not in (None, got[1]["run"]) and not m and not rows and not group:
+            stall = stall_text(got[1].get("stall"))
+            if run not in (None, got[1]["run"]) and not m and not rows and not group and not stall:
                 why = "run changed"
                 break
             if run is None:  # (row 840 P4) the first proven answer
@@ -7357,6 +7542,8 @@ def wait_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=Tr
                 return 2, wake_text(rows)
             if group:  # the hub's fixed Community notice; the work is read with `group searches` and `group answers`
                 return 2, GROUP_NOTE
+            if stall:  # (card 772) the hub's own idle notice, card numbers only
+                return 2, stall
             continue
         if got:
             name = str(got[1].get("error"))
@@ -8609,6 +8796,38 @@ class Hub:
             board_note(self.project, "Claudia", n, said, self.notes)
         return 200, {"id": e["id"]}
 
+    def stall_look(self):
+        """(card 772) The minute's look of the watch: who is idle, which cards can move and which holds are over HOLD_OLD seconds old. A list, registry or
+        board that cannot be read changes nothing. No chat lock is held here."""
+        if self.fetch() is None:  # (card 772) asked first: a page waits for a forced run while there is no list at all, not for this one
+            return
+        listed, doc = self._listed(), board_doc(self.project)
+        team = self.team() if listed is not None and doc["state"] == "ok" else {"readable": False}
+        if not team["readable"] or not team["rows"]:
+            return
+        pauses = self.marks.stamp(doc["rows"], self.project)  # (card 772) else only an open page notes when a hold began
+        if doc["rows"] and not pauses:
+            return
+        rows = {r["key"]: r["status"] for r in team["rows"] if ROW_KEY_RE.fullmatch(r["key"])}
+        names = collections.Counter(r["name"].strip().casefold() for r in team["rows"])
+        titles = {r["name"].strip().casefold(): r["key"] for r in team["rows"] if r["key"] in rows and names[r["name"].strip().casefold()] == 1}
+        named, now = priority_named(self.project), self.chat.wall()
+        cards, held, seen = [], [], set()
+        for r in sorted((r for r in doc["rows"] if r["n"]), key=lambda r: (r["n"].lower() not in named, int(re.match(r"\d+", r["n"])[0]), r["n"])):
+            kind, key = card_mover(r, titles)
+            if kind == "skip" or r["n"] in seen:
+                continue
+            seen.add(r["n"])
+            piece = r["n"], hashlib.sha256(("%s\0%s" % (r["stage"], r["next"])).encode("utf-8", "replace")).hexdigest()[:12]
+            if kind != "held":
+                cards.append(piece + (key,))
+                continue
+            got = pauses.get(r["n"], {})
+            at = None if got.get("resumed") else (got.get("paused") or {}).get("at")
+            if at and now - saved_epoch(at[:-1] + ":00Z") > HOLD_OLD:
+                held.append(piece)
+        self.chat.stall.look(rows, cards, held, now)
+
     def off_rows(self, rows):
         """(Security A1) Those of rows the session list says are off. Called with no chat lock held; a list or start record that cannot be
         read, an unknown status and a row whose session Claudia started are not off."""
@@ -9123,7 +9342,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             queued = hub.chat.queued(row, marks, results)
             if queued:
                 hub.receipts(row)  # (row 840 P4) one on its way holds the row's next message back
-            idle = (queued or wake and hub.chat.wake_due(row, off, busy) or group and hub.chat.group_pending(row)) and hub.idle(sid)
+            stall = self.headers.get("X-Hub-Stall") == "1"  # (card 772) likewise for the idle notice
+            idle = (queued or wake and hub.chat.wake_due(row, off, busy) or group and hub.chat.group_pending(row)
+                    or stall and hub.chat.stall_due(row)) and hub.idle(sid)
             rest, owed = False, None
             if queued and not idle:  # (PS70) no chat lock is held while it reads; at_rest last, right before the hand-out
                 owed = hub.chat.awaited(row, sid)
@@ -9131,13 +9352,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             since = hub.chat.waiters.get(row, {}).get("since")  # read first: a hand-out drops the waiter
             # (row 840 P4) only where a message can go out: the last look at one to be sent again, then where the transcript ends now
             looked, tape = (hub.last_look(row, sid), hub.tape_size(sid)) if idle or rest else ((), None)
-            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group, results, off, rest, owed, tape, looked, busy)
+            mine, m = hub.chat.claim(row, waiter, idle, wake, marks, group, results, off, rest, owed, tape, looked, busy, stall=stall)
             if not mine:
                 return 409, {"error": "superseded"}
             if m and m.get("group"):  # beside "message", never in it: the hook shows the fixed GROUP_NOTE
                 return 200, {"run": hub.run, "message": None, "group": True}
             if m and "wake" in m:  # beside "message", never in it (W1): an older hook would frame it as the owner's
                 return 200, {"run": hub.run, "message": None, "wake": m["wake"]}
+            if m and "stall" in m:  # (card 772) likewise: the hook builds the fixed text from these numbers
+                return 200, {"run": hub.run, "message": None, "stall": m["stall"]}
             if m:  # (row 840 P4)
                 hub.hand_log("handed %s %s s=%s w=%s age=%d" % (m["id"], row, sid[:8], waiter[:8], hub.chat.clock() - since))
             if m or time.monotonic() >= end:
@@ -9646,7 +9869,8 @@ def push_tell_selftest():
 def housekeeping(hub, project, home, state_dir, stop, out):
     """The minute work (P245), on its own thread so a slow `claude agents` never stops the accept loop. It ends by setting
     stop; out["why"] is why serving ends (a fixed word, P235) and out["exc"] a crash of the version check, which serve_run
-    raises again as before. A failed sweep or fetch is logged once by its type name and never ends serving."""
+    raises again as before. A failed sweep or fetch is logged once by its type name and never ends serving. The look for idle sessions and a
+    stopped team (stall_look) is part of it (card 772)."""
     def failed(e):
         try:
             ensure_log(state_dir, "housekeeping", "failed: " + type(e).__name__, once=True)
@@ -9687,6 +9911,11 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                 failed(e)
             try:
                 hub.chat.group_tick(True)  # the saved searches that are due
+            except Exception as e:
+                failed(e)
+            try:
+                if getattr(hub.chat, "stall", None):  # (card 772) idle sessions and a stopped team
+                    hub.stall_look()
             except Exception as e:
                 failed(e)
             v = installed(home, project)[0]
@@ -9781,6 +10010,7 @@ def serve_run(project, claude, state_dir):
         threading.Thread(target=start_window, args=(hub, st["port"]), daemon=True).start()
     home = os.path.join(os.path.expanduser("~"), ".claude")
     stop, out = threading.Event(), {"why": "stopped"}
+    hub.chat.stall = Stall(stall_file(state_dir, project))
     hk = threading.Thread(target=housekeeping, args=(hub, project, home, state_dir, stop, out), daemon=True)
     hk.start()
     # (row 679) a push a restart cut off: read-only look at origin once it is old enough, one report, never a push
@@ -15282,6 +15512,7 @@ def run_selftest():
             group_ask_selftest(hub, port, req, proj, tmp)
             group_search_selftest(hub, port, req, proj, tmp)
             group_wake_selftest(hub, port, req, proj, tmp)
+            stall_selftest(hub, port, req, proj, tmp)
             preview_selftest(hub, port, req, proj, tmp)
             rooms_selftest(hub, port, req, proj, tmp)
             hub.ui = os.path.join(tmp, "q-ui")  # question_selftest's built page: `ask` needs one (P202)
@@ -20615,6 +20846,343 @@ def group_wake_selftest(hub, port, req, proj, tmp):
         close()
 
 
+def stall_selftest(hub, port, req, proj, tmp):
+    """(card 772) The watch for idle sessions and a stopped team: whose card it is, the clocks, three tells for one piece of work, the hand-out over
+    the real route, the hook's fixed text, the saved state and `stall-check`. A fake clock and invented data only."""
+    base = os.path.join(os.path.realpath(tmp), "stall")
+    pj, sd, turn = os.path.join(base, "proj"), os.path.join(base, "state"), os.path.join(base, "proj", ".handoff", "20260101-000000-idle")
+    os.makedirs(turn)
+    os.makedirs(sd)
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    PM, LEAD, T0 = "project-manager", "tech-lead", 1700000000.0
+    reg = {"designer": {"id": uid(1), "title": "Ann"}, "qa": {"id": uid(2), "title": "Bob"}, PM: {"id": uid(3), "title": "AI Project Manager"},
+           LEAD: {"id": uid(4), "title": "AI Tech Lead"}, "optimization": {"id": uid(5), "title": "AI Team Optimization"},
+           "legal": {"id": uid(6), "title": "Twin"}, "gtm": {"id": uid(7), "title": "twin"}}
+    with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w", encoding="utf-8") as f:
+        json.dump(reg, f)
+    os.makedirs(os.path.join(pj, ".handoff", "checkpoints"))
+    with open(os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"), "w", encoding="utf-8") as f:
+        f.write("Turn folder: .handoff/%s/\n" % os.path.basename(turn))
+    disk = lambda: {n: (os.stat(os.path.join(sd, n)).st_mtime_ns, pathlib.Path(sd, n).read_bytes()) for n in sorted(os.listdir(sd))}
+
+    def cli():  # the command itself; it leaves the state folder as it was
+        was = disk()
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), "stall-check", "--project", pj, "--state-dir", sd],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        assert disk() == was, "stall-check changed the state folder"
+        return p.returncode, p.stdout.decode("utf-8").split()
+
+    assert cli() == (3, ["no", "reading:", "missing"]), "stall-check did not say that there is no reading"
+
+    # whose card it is
+    titles = {"ann": "designer", "bob": "qa"}
+
+    def mover(stage, nxt="", n="7"):
+        found, rows = parse_kanban("| # | Piece | Stage | Next |\n|---|---|---|---|\n| %s | Card | %s | %s |\n" % (n, stage, nxt))
+        assert found and len(rows) == 1, rows
+        return card_mover(rows[0], titles)
+
+    for stage, nxt, want in (
+            ("queued", "Assigned: Ann, Bob", ("own", "designer")),
+            ("queued", "Assigned: Someone, Bob", ("own", "qa")),
+            ("queued", "Assigned: Someone", ("free", None)),
+            ("queued", "", ("free", None)),
+            ("queued. Hold: owner (x)", "Assigned: Ann", ("held", None)),
+            ("queued. Hold: outside (x)", "Waiting for: Bob - the file. Assigned: Ann", ("held", None)),
+            ("queued. Hold: session Bob (x)", "Assigned: Ann", ("own", "qa")),
+            ("queued. Hold: session Bob; owner", "Assigned: Ann", ("held", None)),
+            ("queued. Hold: session Bob; outside bank", "Assigned: Ann", ("held", None)),
+            ("queued", "Waiting for: Bob - the file. Assigned: Ann", ("own", "qa")),
+            ("queued", "Waiting for: Bob (soon) - the file. Assigned: Ann", ("own", "qa")),
+            ("queued", "Waiting for: the bank - a letter. Assigned: Ann", ("held", None)),
+            ("queued, waiting", "Assigned: Ann", ("held", None)),
+            ("built. Was: queued. Hold: owner (x)", "Assigned: Ann", ("own", "designer")),  # a hold of the past holds nothing
+            ("LIVE", "Assigned: Ann", ("skip", None)),
+            ("audit PASS", "Assigned: Ann", ("skip", None))):
+        assert mover(stage, nxt) == want, (stage, nxt, mover(stage, nxt), want)
+    assert mover("queued", "Assigned: Ann", n="x") == ("skip", None), "a card with no number"
+
+    # the clocks, one look a minute
+    path = os.path.join(base, "x-stall.json")
+    H = lambda n, v=1: hashlib.sha256(("%s-%d" % (n, v)).encode()).hexdigest()[:12]
+    ANN, FREE = ("9", H(9), "designer"), ("8", H(8), None)
+    ALL = ("designer", "qa", PM, LEAD, "optimization")
+
+    class Day:
+        """A store (in memory, or in the file x-stall.json) and its minutes. go(to, busy) looks at every minute up to `to`; rows not named busy are idle."""
+
+        def __init__(self, cards, held=(), file=None):
+            self.s, self.cards, self.held, self.m = Stall(file), list(cards), list(held), -1
+
+        def go(self, to, *busy, unknown=()):
+            while self.m < to:
+                self.m += 1
+                self.s.look({r: "busy" if r in busy else "unknown" if r in unknown else "idle" for r in ALL}, self.cards, self.held, T0 + self.m * 60)
+            return self
+
+        due = lambda self, row: self.s.due(row, T0 + self.m * 60)
+        take = lambda self, row: self.s.take(row, T0 + self.m * 60)
+
+    own = lambda *n: {"kind": "own", "cards": list(n), "free": [], "held": []}
+    stop = lambda cards=(), free=(), held=(): {"kind": "stop", "cards": list(cards), "free": list(free), "held": list(held)}
+
+    # own: 30 minutes idle in a row, at most OWN_CARDS cards, in the order given
+    many = [(n, H(n), "designer") for n in ("9", "3", "5", "7")]
+    d = Day(many)
+    assert d.go(29, "qa").due("designer") is None, "told after 29 minutes"
+    assert d.go(30, "qa").due("designer") == own("9", "3", "5") and d.due("qa") is None
+    d = Day([ANN]).go(20, "qa")
+    d.go(21, "designer", "qa")
+    assert d.go(42, "qa").due("designer") is None, "a busy look did not start the clock again"
+    assert Day([FREE]).go(40, "qa").due("designer") is None, "told of a card that is not its own"
+
+    # the whole team: the Project Manager at 30 minutes, AI Tech Lead at 40; those two watchers' own turns are no work
+    d = Day([FREE]).go(30, PM, "optimization")
+    assert d.due(LEAD) is None and d.go(31).due(PM) == stop(free=["8"]), "a stopped team was not reported"
+    d = Day([FREE]).go(20)
+    d.go(21, "qa")
+    assert d.go(31).due(PM) is None, "work 10 minutes ago is no stop"
+    assert Day([FREE]).go(45, unknown=("qa",)).due(PM) is None, "a session with an unknown state counts as working"
+    assert Day([]).go(45).due(PM) is None, "nothing can move and nothing is old"
+    old = Day([], [("4", H(4))]).go(45)
+    assert old.due(PM) == stop(held=["4"]) and old.due(LEAD) is None, "an old hold is the Project Manager's alone"
+    d = Day([ANN, FREE], [("4", H(4))])
+    assert d.go(39).due(LEAD) is None and d.go(40).due(LEAD) == stop(["9"], ["8"], ["4"])
+    assert len(Day([(str(n), H(n), None) for n in range(1, 80)]).go(30).due(PM)["free"]) == STALL_LIST
+
+    # a session woken by the notice does not hide the stop, real work does
+    def nudged():  # Ann is idle a minute longer than the team, so her own notice comes first
+        d = Day([ANN]).go(0, "qa").go(30)
+        assert d.due(PM) is None and d.take("designer") == own("9"), d.s.doc
+        return d
+
+    d = nudged()
+    assert d.go(32, "designer").due(PM) is None, "reported while the nudged session was at work"
+    assert d.go(33).due(PM) == stop(["9"]), "the hub's own notice hid the stop"
+    assert d.go(40).due(LEAD) is None and d.go(41).due(LEAD) == stop(["9"])
+    d = nudged().go(41, "designer")
+    assert d.go(45).due(PM) is None and d.s.doc["quiet"] == T0 + 42 * 60, "eleven minutes of work after a notice are real work"
+
+    # three tells for one piece of work, 30 minutes apart; both kinds share the count; a changed card is new work
+    d = Day([ANN])
+    for at in (30, 60, 90):
+        assert d.go(at, "qa").take("designer") == own("9"), at
+        assert d.go(at + 15, "qa").due("designer") is None, "a second notice after 15 minutes"
+    assert d.go(130, "qa").due("designer") is None, "a fourth tell of the same card"
+    d.cards = [("9", H(9, 2), "designer")]
+    assert d.go(131, "qa").take("designer") == own("9"), "a changed card is new work"
+    lead = Day([("6", H(6), LEAD)]).go(30)
+    assert lead.take(LEAD)["kind"] == "own" and lead.go(40).take(LEAD)["kind"] == "stop" and lead.s.doc["told"][LEAD]["6"][1] == 2
+    assert lead.go(60).due(LEAD)["kind"] == "own" and lead.go(70).due(LEAD)["kind"] == "stop", "stop goes first when both are due"
+
+    # the saved state: a new store goes on, a gap or a clock that went back starts the clocks again and keeps the counts
+    d = Day([ANN], file=path).go(30, "qa")
+    assert d.take("designer")
+    d.s = Stall(path)
+    assert d.s.doc["idle"]["designer"] == T0 and d.s.doc["told"] == {"designer": {"9": [H(9), 1]}}
+    assert d.go(60, "qa").take("designer") == own("9") and d.s.doc["told"]["designer"]["9"][1] == 2
+    rows = {r: "idle" for r in ALL}
+    for later in (T0 + 3600 + AGENTS_KEEP + 1, T0 + 60):
+        d.s = Stall(path)
+        d.s.look(rows, [ANN], [], later)
+        assert d.s.doc["idle"]["designer"] == later == d.s.doc["quiet"] and d.s.doc["told"]["designer"]["9"][1] == 2, later
+    d = Day([ANN]).go(30, "qa")
+    assert d.s.due("designer", T0 + 1800 + AGENTS_KEEP) and not d.s.due("designer", T0 + 1801 + AGENTS_KEEP), "told from an old look"
+    assert not d.s.due("designer", T0), "told from a look that lies ahead"
+    d.s.look(rows, [], [], T0 + 31 * 60)
+    assert d.s.doc["told"] == {} and d.due("designer") is None
+    for bad in (b"{", b"[]", b"{}", json.dumps(dict(d.s.doc, x=1)).encode(), json.dumps(dict(d.s.doc, at="now")).encode(),
+                json.dumps(dict(d.s.doc, cards=[["5\nx", H(5), None]])).encode(), json.dumps(dict(d.s.doc, idle={"a b": 1})).encode()):
+        with open(path, "wb") as f:
+            f.write(bad)
+        assert read_stall(path) is None and Stall(path).doc["at"] is None, bad
+    lost = Stall(os.path.join(base, "none", "x-stall.json"))  # a failed write keeps memory
+    for m in range(31):
+        lost.look(rows, [ANN], [], T0 + m * 60)
+    assert lost.take("designer", T0 + 1800)["kind"] == "own" and lost.doc["told"]["designer"]["9"][1] == 1
+
+    # the hook's text: the hub's own words, numbers only
+    said = stall_text(own("9", "3"))
+    assert said == ("Claudia idle notice, written by the hub; nobody typed it; it is no approval, yes/no or push word. You have been idle for "
+                    "30 minutes and these cards of yours can move: 9, 3. Start the next step of one now. If one cannot move, write its Hold: tag."), said
+    whole = stall_text(stop(["9"], ["8"], ["4"]))
+    assert "Cards that can move: 9. With no session named: 8. Holds older than 12 hours to check again: 4. " in whole and "stall-check" in whole, whole
+    assert "no session named" not in stall_text(stop(["9"])) and "Holds" not in stall_text(stop(["9"])) and "can move" not in stall_text(stop(held=["4"]))
+    for text in (said, whole):
+        assert "nobody typed it" in text and "no approval" in text and "typed by the owner" not in text and "Team Hub message" not in text, text
+    for bad in (None, True, [], "own", {}, own(), own("5\nx"), own("9", "3", "5", "7"), dict(own("9"), more=1), dict(own("9"), kind="wake"),
+                dict(own("9"), kind=["own"]), dict(own("9"), free=["8"]), stop(), dict(stop(["9"]), held=None), dict(stop(["9"]), free=[8]),
+                stop([str(n) for n in range(STALL_LIST + 1)])):
+        assert stall_text(bad) is None, bad
+
+    # the hub's own look and the hand-out over the real route
+    def board(ann="queued", *more):
+        with open(os.path.join(turn, "tasks.md"), "w", encoding="utf-8") as f:
+            f.write("| # | Piece | Stage | Next |\n|---|---|---|---|\n" + "".join("| %s | Secret piece | %s | %s |\n" % c for c in (
+                ("12", "queued", "Assigned: Ann"), ("5", ann, "Assigned: Ann"), ("9", "queued", "Assigned: Ann"), ("7", "queued", "Assigned: Ann"),
+                ("8", "queued", "Assigned: Twin"), ("3", "LIVE", "Assigned: Ann")) + more))
+
+    board()
+    with open(os.path.join(pj, *PRIORITY_FILE.split("/")), "w", encoding="utf-8") as f:
+        f.write("Named: 9\n")
+    status, listed = {}, [True]
+    agents = lambda: [{"kind": "interactive", "name": v["title"], "cwd": pj, "sessionId": "s-" + k, "status": status.get(k, "idle")}
+                      for k, v in reg.items() if k not in ("legal", "gtm")]
+    agents.current = lambda: agents() if listed[0] else None  # as Fetcher: the list of a failed run stands in, but not for a state
+    keep = hub.project, hub.chat, hub.fetch, hub.hold, hub.tick, hub.marks, hub.started_path
+    wall, mono, stamp = [T0], [5000.0], ["2023-11-14T00:00Z"]
+    write_state(state_file(sd, pj), {"project": norm(pj), "port": port, "key": hub.key})
+    try:
+        hub.project, hub.fetch, hub.hold, hub.tick, hub.started_path = pj, agents, 0.05, 0.01, None
+        hub.marks = CardMarks(None, lambda: stamp[0])
+        cs = hub.chat = ChatStore(lambda: mono[0], project=pj)
+        cs.wall = lambda: wall[0]
+        assert cs.stall is None and cs.stall_due("designer") is False
+        cs.stall = Stall(stall_file(sd, pj))
+
+        def minutes(n):
+            for _ in range(n):
+                wall[0] += 60
+                mono[0] += 60
+                hub.stall_look()
+
+        def poll(key="designer", header="1", clear=True):
+            if clear:
+                cs.waiters.clear()
+            w, n = secrets.token_hex(16), secrets.token_hex(16)
+            hd = {"X-Hub-Session": "s-" + key, "X-Hub-Host": reg[key]["id"], "X-Hub-Waiter": w, "X-Hub-Nonce": n, "X-Hub-Wake": "1", "X-Hub-Frame": "2",
+                  "X-Hub-Proof": proof(hub.key, "w", port, "|".join((n, reg[key]["id"], "s-" + key, w)))}
+            if header is not None:
+                hd["X-Hub-Stall"] = header
+            c, body, _ = req("GET", "/api/chat/wait", hd)
+            assert c == 200 and "Secret" not in body.decode(), body
+            return json.loads(body)
+
+        told = lambda: cs.stall.doc["told"]
+        status["qa"] = "busy"
+        hub.stall_look()
+        minutes(29)
+        assert "stall" not in poll(), "told after 29 minutes"
+        minutes(1)
+        assert stall_check(sd, pj, wall[0]) == (1, ["read 0m ago", "team: working", "can move: 5", "designer idle=30m cards=9,5,7,12 told=0",
+                                                    "free: 8", "old holds: none"]), stall_check(sd, pj, wall[0])
+        for off in (None, "0", "true"):
+            assert "stall" not in poll(header=off), "handed to a hook that cannot read it"
+        assert not told()
+        # the owner's message first, and nothing while its answer is owed; an open question stops nothing
+        cs.send("designer", "typed words", set(reg))
+        got = poll()
+        assert got["message"]["text"] == "typed words" and "stall" not in got and not told(), got
+        mono[0] += REPLY_GRACE + 1
+        assert "stall" not in poll() and not told(), "told while an answer was owed"
+        assert cs.reply("designer", "s-designer", "ok")
+        assert cs.ask("designer", "Which one?", None, "s-designer")[0] == 200
+        status["designer"] = "busy"
+        assert "stall" not in poll(), "handed to a busy session"
+        status["designer"] = "idle"
+        before = json.dumps(cs.convs, sort_keys=True)
+        got = poll()
+        assert got == {"run": hub.run, "message": None, "stall": own("9", "5", "7")}, got
+        assert json.dumps(cs.convs, sort_keys=True) == before and "designer" not in cs.awaiting and "designer" not in cs.waiters, "kept as a message"
+        assert {n: c for n, (_, c) in told()["designer"].items()} == {"9": 1, "5": 1, "7": 1}
+        assert "stall" not in poll(), "told twice over the route"
+        # a session Claudia started is told nothing
+        minutes(30)
+        cs.claudia["s-designer"] = 1
+        assert "stall" not in poll()
+        del cs.claudia["s-designer"]
+        # a reading that failed changes nothing and nothing goes out
+        was = disk()
+        listed[0] = False
+        minutes(1)
+        assert disk() == was and "stall" not in poll(), "a failed look moved something"
+        listed[0] = True
+        gone = os.path.join(pj, ".handoff", "team-sessions.json")
+        os.rename(gone, gone + ".x")
+        minutes(1)
+        os.rename(gone + ".x", gone)
+        assert disk() == was, "a missing registry was read as a team at rest"
+        with open(os.path.join(turn, "tasks.md"), "wb") as f:
+            f.write(b"\xff\xfe")
+        minutes(1)
+        assert disk() == was, "an unreadable board was read"
+        board()
+        # the hook itself: exit 2 with the fixed text
+        minutes(1)
+        cs.waiters.clear()
+        code, text = wait_hook({"session_id": "s-designer", "cwd": pj}, reg["designer"]["id"], pj, sd, pause=0.02, limit=2)
+        assert (code, text) == (2, stall_text(own("9", "5", "7"))), (code, text)
+        # an old hold: over 12 hours, with a known time; the first board of an empty store has none
+        board("queued. Hold: owner (x)", ("11", "queued. Hold: owner (y)", "Assigned: Bob"))
+        stamp[0] = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(wall[0] - HOLD_OLD + 600))
+        minutes(1)
+        assert cs.stall.doc["held"] == [], "a hold younger than 12 hours"
+        minutes(11)
+        assert [n for n, _ in cs.stall.doc["held"]] == ["5", "11"], cs.stall.doc["held"]
+        hub.marks = CardMarks(None, lambda: stamp[0])
+        minutes(1)
+        assert cs.stall.doc["held"] == [], "a hold with no known time was called old"
+        # a team that stopped, over the route
+        status["qa"] = "idle"
+        minutes(31)
+        got = poll(PM)
+        assert got["stall"]["kind"] == "stop" and got["stall"]["free"] == ["8"] and got["stall"]["cards"][0] == "9", got
+        assert "stall" not in poll(LEAD)
+        minutes(10)
+        assert poll(LEAD)["stall"]["kind"] == "stop"
+        # the minute work asks for the look, and a hub without the watch is not asked
+        ran, halt, out = [], threading.Event(), {}
+        quiet = {"sweep": lambda self: None, "group_tick": lambda self, due=False: None}
+        busy = type("H", (), {"chat": type("C", (), dict(quiet, stall=True))(), "fetch": lambda self: None, "stall_look": lambda self: ran.append(1)})()
+        olds = {n: globals()[n] for n in ("HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "installed")}
+        globals().update(HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", installed=lambda home, project: ("9.9.9", ""))
+        hk = threading.Thread(target=housekeeping, args=(busy, base, base, os.path.join(base, "hk-state"), halt, out), daemon=True)
+        try:
+            hk.start()
+            for _ in range(150):
+                if ran:
+                    break
+                time.sleep(0.02)
+            assert ran, "the minute work never looked: %s" % out
+        finally:
+            halt.set()
+            hk.join(5)
+            globals().update(olds)
+    finally:
+        hub.project, hub.chat, hub.fetch, hub.hold, hub.tick, hub.marks, hub.started_path = keep
+
+    # the command, on what a store saved
+    file, now = stall_file(sd, pj), time.time()
+    s = Stall(None)
+
+    def saved(rows, cards, held, ago=90, minutes=43):
+        s.doc = dict(s.doc, at=None, told={}, last={})
+        for m in range(minutes, -1, -1):
+            s.path = None if m else file  # written once, at the last look
+            s.look(rows, cards, held, now - ago - m * 60)
+
+    def check(at=now):
+        was = disk()
+        got = stall_check(sd, pj, at)
+        assert disk() == was, "stall-check changed the state folder"
+        return got
+
+    rows = {"designer": "idle", "qa": "idle", PM: "busy"}
+    saved(rows, [ANN, FREE], [("4", H(4))])
+    assert s.take("designer", now)
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 90 - 43 * 60))
+    assert check() == (1, ["read 1m ago", "team: stopped since " + since, "can move: 2", "designer idle=43m cards=9 told=1", "free: 8", "old holds: 4"]), check()
+    assert cli()[0] == 1 and cli()[1][:3] == ["read", "1m", "ago"], cli()
+    saved(dict(rows, qa="unknown", designer="busy"), [ANN], [])
+    assert check() == (0, ["read 1m ago", "team: working", "can move: 1", "free: none", "old holds: none", "unknown: qa"]), check()
+    saved(rows, [], [])
+    assert check()[0] == 0 and "team: working" in check()[1], check()
+    assert check(now - 90 + AGENTS_KEEP + 1) == (3, ["reading old: 5m"]) and check(now - 200)[0] == 3
+    with open(file, "wb") as f:
+        f.write(b"{}")
+    assert check() == (3, ["no reading: unreadable"])
+
+
 def notices_selftest(hub, port, req, proj, tmp):
     """(row 735) One-time notices kept in the hub: a confirmed window lists and marks them; an unpaired, key-only or unconfirmed
     window is refused; a bad key, a body with more in it and a 21st key are refused; marking twice changes nothing."""
@@ -21621,8 +22189,9 @@ def delivery_selftest(hub, port, req, proj, tmp):
                 msg = {"id": "cd", "text": "arrived"}
             if mode[0] == "moved" and len(seen) == 2:  # a restarted hub hands a message out on its first answer
                 msg = {"id": "ef", "text": "kept"}
-            body = json.dumps(dict({"run": "r%d" % (len(seen) if mode[0] in ("runs", "moved", "group") else 1), "message": msg},
+            body = json.dumps(dict({"run": "r%d" % (len(seen) if mode[0] in ("runs", "moved", "group", "stall") else 1), "message": msg},
                                    **({"wake": ["developer", "x\nbad"]} if mode[0] == "wake" else {}),
+                                   **({"stall": {"kind": "own", "cards": ["9"], "free": [], "held": []}} if mode[0] == "stall" and len(seen) == 2 else {}),
                                    **({"group": True} if mode[0] == "group" and len(seen) == 2 else {}))).encode()
             # "old": a hub from before "listening". "lost": it was listening, then another took the row
             refusal = "superseded" if mode[0] == "old" else "listening" if mode[0] == "lost" and len(seen) > 1 else None
@@ -21665,6 +22234,11 @@ def delivery_selftest(hub, port, req, proj, tmp):
     s = serve_fake()
     got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
     assert got == (2, GROUP_NOTE) and seen[0].get("X-Hub-Group") == "1" and len(seen) == 2, ("the hook lost a Community notice", got, len(seen))
+    close(s)
+    seen[:], mode[0] = [], "stall"  # (card 772) likewise the idle notice
+    s = serve_fake()
+    got = wait_hook(stop, lead, proj, sd, pause=0.01, limit=20)
+    assert got[0] == 2 and got[1].startswith("Claudia idle notice") and seen[0].get("X-Hub-Stall") == "1" and len(seen) == 2, ("the hook lost an idle notice", got, len(seen))
     close(s)
     seen[:], mode[0] = [], "moved"
     s = serve_fake()
@@ -24743,6 +25317,9 @@ def main():
     p = sub.add_parser("pin-set")  # (card 645) read-only: whether a PIN is set, never the PIN or its hash
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)  # the folder `open` uses, as this answer gates it
+    p = sub.add_parser("stall-check")  # (card 772) read-only: idle sessions with cards and a stopped team, row keys and card numbers, never text
+    p.add_argument("--project")
+    p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
     p = sub.add_parser("withdraw")
     p.add_argument("--answered", metavar="ID")  # (PS62) that question alone, with the line on stdin shown in the chat
     p.add_argument("--project")
@@ -24811,12 +25388,12 @@ def main():
             project = os.path.dirname(project)
         print("pin=yes" if pin_set(a.state_dir, project) else "pin=no")
         sys.exit(0)
-    if a.cmd in ("open-questions", "delivery-check", "ready-check"):
+    if a.cmd in ("open-questions", "delivery-check", "ready-check", "stall-check"):
         project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
         while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
             project = os.path.dirname(project)
-        code, lines = (ready_check(project) if a.cmd == "ready-check"
-                       else (open_questions if a.cmd == "open-questions" else delivery_check)(a.state_dir, project))
+        by_name = {"open-questions": open_questions, "delivery-check": delivery_check, "stall-check": stall_check}
+        code, lines = ready_check(project) if a.cmd == "ready-check" else by_name[a.cmd](a.state_dir, project)
         if lines or a.cmd == "open-questions":
             print("\n".join(lines))
         sys.exit(code)

@@ -89,7 +89,7 @@ again later (P271). On exit 4 nothing was sent: remove it and ask again (P202). 
 `Claudia cannot:` (PS59). `note <n>` adds one line from stdin to
 card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are the session's hooks: wait for a
 message, send the turn's answer back, with each of those known shapes shown as [hidden] in it (P202).
-`wait` exits 2 and writes the message to stderr when it delivers one, or the hub's wake notice when it is handed one (P272), or, for the Community Manager's listener, the hub's fixed Community notice (it names no work: `hub.py group searches` and `hub.py group answers` read it), and never uses exit 2 for anything else; a flag
+`wait` exits 2 and writes the message to stderr when it delivers one, or the hub's wake notice when it is handed one (P272), or, for the Community Manager's listener, the hub's fixed Community notice (it names no work: `hub.py group searches` and `hub.py group answers` read it), or the hub's idle notice (below, card 772), and never uses exit 2 for anything else; a flag
 it does not know exits 1 (P202). Any
 other end of a `wait` without `--no-retry` in a team session exits 1 with the line "Team Hub listener ended: run wait again"; that line is not an instruction to
 run it by hand: end the turn and the hooks start the listener (PS60). A line
@@ -98,7 +98,7 @@ one still listens exits 1 with "Team Hub listener already running for this sessi
 not start another (P202). Once listening, a `wait` without `--no-retry` ends after seven failures in a row, about a minute, or at once when
 the hub restarted or this session's other `wait` took its row (P202). Outside a team session, a `wait` with only the flags named here exits 0 and prints
 nothing (P202).
-`wait --no-retry` retries no failure, and every end of it without a message, a wake notice or the Community notice exits 0 and prints nothing, whatever the reason but a flag it does not know (P202, P272).
+`wait --no-retry` retries no failure, and every end of it without a message, a wake notice, the Community notice or the idle notice exits 0 and prints nothing, whatever the reason but a flag it does not know (P202, P272, card 772).
 Without it, a wait that has not yet reached the hub retries for up to an hour (P202). `selftest` prints "hub selftest ok" (P202). Only the session itself asks
 through the hub; a sub-agent returns its question to the session that ran it (P202). Never print or paste the hub key
 (P202).
@@ -151,7 +151,7 @@ A Push press, a push result, a reaction, a room copy and an unconfirmed message 
 A session between turns gets the waiting message while its helpers still run (PS70). The app lists such a session as busy, so right before a
 hand-out the hub reads the end (256 KB) of that session's own transcript: the last turn has ended, no new one has begun, and nothing has happened
 for 5 seconds (Security C1). Any doubt counts as busy, and so does a Stop hook that sent the session on (Security C4). In the middle of a turn the message waits, as before;
-rarely a helper's report starts a turn in the same instant, and the message then joins that turn. A Push press, the hub's push result, the wake and Community notices and a session Claudia started still wait for idle.
+rarely a helper's report starts a turn in the same instant, and the message then joins that turn. A Push press, the hub's push result, the wake, Community and idle notices and a session Claudia started still wait for idle.
 A session Claudia started also reads the messages you typed before it began, or that a hub restart held over, oldest first, but only after a Start
 from a confirmed window; each says it approves no push, deploy, deletion, payment, password or key, or outside message. DevOps, Push presses,
 unconfirmed messages, room copies and reactions from before the start are never handed over, and the page's held state says `skipped` (row 840).
@@ -160,6 +160,20 @@ this way (Security C5). The hub keeps, logs and shows nothing of a transcript (S
 session with a helper running still gets a message within seconds.
 
 `hub.py delivery-check` (row 724) only reads: it prints one line per row holding an owner message, held or taken (answered or not), `<row-key> <HELD|TAKEN-ANSWERED|TAKEN-NO-REPLY|EXPIRED|UNDELIVERED> age=<n>m id=<message id>` (EXPIRED and UNDELIVERED are in the report, but today's hub does not save them, so they do not appear in practice; row 724), never the message text, and leaving out messages marked unconfirmed (row 724) and, as no reply, the line `hub.py withdraw --answered <question id>` posts when a question was answered in Claude (PS62) and a `hub.py violation` notice (PS65); `<row-key> TAKEN-UNPROVEN age=<n>m id=<message id>` with `ASK <row-key>` for a message handed out more than a minute ago that could not be proven to have arrived (row 840); then `WAKE <row-key>` for each row holding a HELD message older than 3 minutes (never for one that waits for Try again, as no wake hands it over, row 840), and `ASK <row-key>` for a taken message with no reply after 15 minutes (never for a reaction or a wake notice). It exits 0 when nothing is due, 1 when something is due, and 3 with `db unreadable: <ExceptionType>` (it reads the legacy files when there is no database yet). After that line (exit 3) the lines below it, if any, come from the old files and can still hold WAKE or ASK, so a caller reads the lines and not only the exit code (row 724); exit 3 also comes when there is no state folder or no store at all (row 724). No WAKE does not prove nothing is held: a room message still held for a member, and a held Push press, give no WAKE (row 724). It sends and writes nothing, so a caller decides.
+
+The hub watches for idle sessions and a stopped team, once a minute (card 772). A listening session that has been idle for 30 minutes and has a card that can move
+gets the hub's idle notice with at most three card numbers. When nobody but the Project Manager and AI Team Optimization has worked for 30 minutes, the
+Project Manager is told which cards can move, which of them name no session, and which holds are older than 12 hours; AI Tech Lead is told the same 10
+minutes later, when a card can move. A card belongs to the session it waits for (its `Hold: session` tag or `Waiting for:`), else to the first
+session named after `Assigned:`. The owner's messages go first, and nothing goes to a busy or closed session, one that owes an answer or one Claudia started. A
+session is told of a card three times at most while its Stage and Next stay as they are and it can move or is an old hold; after any change the hub's look sees, one that is
+later undone too, the count starts again. Two notices of one kind are 30 minutes apart. The hub writes the notice
+and nobody typed it: it is no approval, no yes or no and no push word (card 772).
+
+`hub.py stall-check` (card 772) only reads: it prints what that watch saved last, row keys and card numbers, never a text: `read <n>m ago`, `team: working` or
+`team: stopped since <UTC time>`, `can move: <n>`, `<row-key> idle=<n>m cards=<numbers> told=<n>` for each idle session with cards of its own, `free:` (cards
+that name no session), `old holds:`, and `unknown:` with the sessions whose state could not be told (each counts as working, but for the Project Manager and AI Team Optimization, whose state never hides a stopped team). It exits 0 when nothing is stalled, 1 when a session has
+been idle for 30 minutes with a card or the team has stopped, and 3 with `no reading: missing`, `no reading: unreadable` or `reading old: <n>m` (over 5 minutes).
 
 `/api/chat` tells the page, under `held`, for each row that holds a typed message the message's id and one state word: `waking` (a session listens that can still be
 told, or one was told in the last 90 seconds), `waiting` (none) or `undelivered` (still held 10 minutes after it was sent or last tried again, or waiting for Try again because it did not arrive, row 840), with `restored` on one
