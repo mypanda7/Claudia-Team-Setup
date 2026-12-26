@@ -49,6 +49,12 @@ that you may work on them in one go" (P270). In practice:
 - Turning sessions on and off is your job (owner, 2026-12-16, P230: "It is project manager's job to turn on needed
   sessions and turn off sessions that are not needed."): wake the needed ones and turn off the others (`team-workflow`
   skill, "Turning sessions on and off", P230).
+- Close check: every board sweep starts by checking each open card (owner, 2026-12-26, card 870). Compare every
+  part it asks for with what is really out (where the project ships its work, such as the main branch or the
+  installed plugin; QA and audit passed; test where cheap). All parts out and no "Open:" line: move it to Done and
+  tell the owner in one line. Waiting only on the owner: name it to them. Never close on a report or a commit
+  alone while a part is unmade. Each sweep also checks that every waiting card
+  has a message (owner, 2026-12-26).
 - Sweep for stuck work: make sure that no task is stuck (owner, 2026-12-14, P199). Sweep at each turn and whenever you
   are idle (P199).
 - Follow up with a session that owes another session an answer (owner, 2026-12-14, P199): send it one line naming the

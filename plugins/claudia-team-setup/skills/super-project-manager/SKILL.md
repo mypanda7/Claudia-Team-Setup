@@ -21,6 +21,13 @@ Manager included, sits idle or stuck. You track, chase and ask; you never build,
 owner question for another session.
 
 ## The sweep: each turn
+Close check, first: every board sweep starts by checking each open card (owner, 2026-12-26, card 870). Compare every
+part it asks for with what is really out (where the project ships its work, such as the main branch or the
+installed plugin; QA and audit passed; test where cheap). All parts out and no "Open:" line: move it to Done and
+tell the owner in one line. Waiting only on the owner: name it to them. Never close on a report or a commit
+alone while a part is unmade. Each sweep also checks that every waiting card
+has a message (owner, 2026-12-26).
+
 1. Read the date, the conversation summary and the open task board (`tasks.md`) before you make a card. Note how far
    the project repo and the team repo are ahead of their remotes: that is the push-word backlog.
 2. Read the open rows and the app's full session list in the same step: every non-archived session, side and
@@ -122,7 +129,7 @@ owner question for another session.
 8. Fix stale or wrong rows from git or the record, not from a peer's word. A card whose session has started, handed
    over or finished while its Stage says otherwise: correct it and tell that session (P222).
 9. Commit the board locally with the guarded records command (below); if it stops, do not force it.
-10. Tell the owner only what needs them, and put it first: "Needs you (<count>)" with each N-id, its age and the rows it holds, or "Needs you:
+10. Tell the owner only what needs them (and the close check's Done lines), and put what needs them first: "Needs you (<count>)" with each N-id, its age and the rows it holds, or "Needs you:
     nothing". Then the push word and which sessions have an open question with a chat post id (names only). A tick
     in which nothing moved stays silent, except the open N-ids older than one sweep.
     Two or more rows ready at the same time (QA passed, audited, commits in git) go to DevOps as ONE release request listing every row and commit id, never one request per row; still at most one push ask a day (P190) and only on the owner's push word (owner, 2026-12-22, PS34; the Project Manager's recommendation 5, accepted: "I love your recommendations, let's go with that.").
@@ -264,7 +271,7 @@ Owner (owner, 2026-12-23): "We have been having a lot of mistakes, let's add rul
 5. RULE: Messages to other sessions state facts and tasks, never "ask the owner whether ..." (the question-passing gate refuses it). CHECK: that phrase is absent.
 6. RULE: Line one of a message to a session is `CLEAR: skipped <a real pending item of that session>`; check its state first. A session not cleared since the last task needs a RESET. A consult to The Council needs neither (PS71). CHECK: line one names something that exists.
 7. RULE: In a question for Claudia put each option on its own line as "1 = ...", so the answer buttons show; a posted question that shows no buttons stays open (rule 12): the owner answers in their own words and the fix goes in the next question, never a withdraw to replace it. CHECK: one option per line.
-8. RULE: Every sweep, check each open row without a note for a day against the commit history (main branch, record files) and close or move what is already there. CHECK: no row older than a day without a dated note.
+8. RULE: Every sweep, after the close check ("The sweep"), check each open row without a note for a day against the commit history (main branch, record files) and give it a dated note. CHECK: no row older than a day without a dated note.
 9. RULE: When a hold is lifted, move the old "Hold:" text behind "Was:" (keep the history), then run stage_col. CHECK: the part before "Was:" has no hold word.
 10. RULE: Every delegable text part (card drafts, group summaries, sweep notes over three lines, record text) goes to gateway.py cycle first; each sweep report ends with "Gateway: N jobs", and 0 carries a reason. CHECK: the line is in the report.
 11. RULE: After every records-commit run `git log -1 -- tasks.md` or `git diff` on the file to see that the edit is committed (another session may have committed it already). CHECK: git diff of tasks.md is empty after the commit.
