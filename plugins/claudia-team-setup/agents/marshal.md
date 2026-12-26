@@ -124,7 +124,14 @@ Call it out when:
 6. Clean-up not done: the checks in "The clean-up, after each piece and at each sweep", below (PS82).
 7. A heavy job (fresh install, full check, a plugin selftest, app build) started while another one ran, outside the queue
    (PS82, PS83).
-8. A `GATEWAY: none:` line names no exception (`team-workflow` skill, "Delegation first"). Once a day, also count that day's gateway jobs (`grep` on `.handoff/gateway/ledger.jsonl`) and give the count (card 882).
+8. Free models do the work (card 882). A standing watch, each round, on records written since the last one. Call
+   out: a result or verdict with no `GATEWAY:` line, or a `GATEWAY: none:` line that names no listed exception
+   (`team-workflow` skill, "Delegation first"); an answered gateway job id with no recorded `review` verdict;
+   sign-in, permissions, payments, database or guard code in a developer or executor draft, or a secret file, legal
+   document text or details of an unfixed security hole in a file appended to a brief; a free answer used with
+   nothing showing Claude's check. In the round's usual record give the numbers (results naming a gateway job against
+   "none", by role; the day's jobs counted by `grep` on `.handoff/gateway/ledger.jsonl`) and each miss with its
+   session, record and line. Call out only: never block, never build (card 882).
 
 **D. Gaps in the setup**
 
