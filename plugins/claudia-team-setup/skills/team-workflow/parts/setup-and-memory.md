@@ -124,7 +124,8 @@ Flow, per change:
    briefs, agents, hooks and skill, plus the project's memory note and its `MEMORY.md` index line (owner).
 2. **Build.** The Lead Developer builds it in the clone named by `TEAM REPO CLONE:`, in generic words
    only, as ONE commit on `main` that also raises the plugin's patch version. Independent changes are built at the same
-   time, each in its own worktree of the clone, and joined on `main` ("Safe parallel work", PS74). The build brief
+   time, each in its own worktree of the clone, and joined on `main` ("Safe parallel work", PS74); one that ships in a release joins it only after step 3
+   ("Check, QA, audit", item 22). The build brief
    carries the line `MEMORY: M####` naming the step-1 setup-change record (more than one allowed,
    comma separated). In the rule text, the mark `(owner, <date>)` goes only on what the owner said
    or answered, and a detail the builder or an audit added (a format, a fallback, a check) carries

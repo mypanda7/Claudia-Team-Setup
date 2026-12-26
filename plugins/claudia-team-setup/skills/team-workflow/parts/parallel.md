@@ -16,10 +16,10 @@ Every split follows this section; the other files only point here (PS74).
 - **Files.** The brief lists each helper's files. Two pieces that share a file go one after the other. One writer per
   worktree and branch, as many worktrees as independent pieces.
 - **Who does what in git.** The session makes each worktree and branch before it starts the helper. The helper makes its one
-  commit there. The session joins the finished branches locally, as each one is done, and gives out numbers that must not
+  commit there. The session joins the finished branches of a card locally, as each one is done, and gives out numbers that must not
   clash, such as migrations and versions. Only one session joins into a branch, one join at a time, into a clean checkout
   that nobody else is writing in (where the main checkout holds uncommitted records, a separate worktree). The joined
-  commit gets its own check, QA and audit ("Check, QA, audit", item 4) (card 850). Pushes and release merges stay with DevOps and the owner's 1.
+  commit gets its own check, QA and audit ("Check, QA, audit", item 4) (card 850); a card joins a release only after its own pass ("Check, QA, audit", item 22). Pushes and release merges stay with DevOps and the owner's 1.
 - **Worktrees.** Each has its own install; where packages are linked instead, remove the link itself before the clean-up. A
   worktree may not contain `.handoff/`, so the brief gives the turn folder's absolute path.
 - **One work folder per session.** A session reuses one work folder (owner, 2026-12-25, PS90), with its install, for piece
@@ -47,15 +47,15 @@ Every split follows this section; the other files only point here (PS74).
   `check` in place of `run`, so a saved pass is reused ("Check, QA, audit", item 15, card 845); installs and builds keep
   `run`, which always runs. Jobs start first come, first served, and a job
   that ends or dies gives up its turn (PS90). As many run at once as there is room for, otherwise one after another (owner,
-  2026-12-26, M0766): a job always starts when none runs, unless the team pause is on (PS90, M0759). There is room
+  2026-12-26, M0766), except beside a release's final test ("Check, QA, audit", item 22): a job always starts when none runs, unless the team pause is on (PS90, M0759). There is room
   for one more only on Windows, with a spill folder set, when the processor, free memory and drive readings can be read and
   pass (PS90, M0759). Each one more is judged on its own readings, a minute after the newest job started, and at most one
   job beside others goes to the spill drive (M0766). A job that seems stuck (the waiting line names its process) is
   reported to AI Project Manager (PS90). Whoever stops it stops its whole process tree (on Windows `taskkill -PID <pid> -T
   -F`): stopping that one process alone leaves the job running beside the next one (PS90). None starts while the owner has paused the team: the session the owner tells runs
   `heavy.py pause`, and `heavy.py resume` only on the owner's word (PS90). Reading, building, reviewing and single test files
-  go on side by side. Before QA, a heavy self-test runs once, on the tip, only where a file it loads or reads changed: the
-  script it tests, or a script, skill, agent or session file that one takes in (card 850). It is run before QA takes the piece, never later; one run on the joined commit covers every card in it, and no brief can waive it (PS54, PS83, PS94). Before a push every selftest
+  go on side by side. Before QA, a heavy self-test runs once, on the card's own commit, only where a file it loads or reads changed: the
+  script it tests, or a script, skill, agent or session file that one takes in (card 850). It is run before QA takes the piece, never later; cards that travel as one share that run, and no brief can waive it (PS54, PS83, PS94). Before a push every selftest
   runs on the release commit ("Check, QA, audit", item 2) (card 850). A heavy one runs below normal priority
   (a new test's red run is separate). A test that times out is run again alone before it counts, and both results are
   reported (PS83). On Windows with `LOCALAPPDATA` set, `heavy.py` sets each job's TEMP and TMP itself: the machine's normal

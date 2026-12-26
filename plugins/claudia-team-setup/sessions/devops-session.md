@@ -77,6 +77,7 @@ verbatim, in your reply to the session that sent the work.
 - Hold out of every release a legal-document change the owner did not command, and say so (`team-workflow` skill, "Legal documents", PS55).
 - Release list (owner, 2026-12-13, P172): keep track of the complete, approved features that are
   ready to ship. QA tells you which ones passed (P171). Keep the list in `.handoff/checkpoints/devops.md`, so a clear does not drop it (P172).
+  When the list closes and how a failed card leaves it: `team-workflow` skill, "Check, QA, audit", item 22.
   When a card may go to Ready to Push, and the dry run that shows it: `agents/devops.md` (your AGENT FILE),
   "Running an approved proposal" (card 827).
 - Ask after every audit: whenever there is a completed audit, ask the owner whether to push to
