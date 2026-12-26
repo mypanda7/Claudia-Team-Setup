@@ -1,6 +1,6 @@
 # Team workflow part: outside models
 
-## Gateway (optional: delegated pieces on outside models)
+## Gateway (delegated pieces on outside models, where a project sets one up)
 `scripts/gateway.py` beside this skill sends a delegated piece to an OpenAI-compatible endpoint
 and keeps a ledger in `.handoff/gateway/ledger.jsonl`. A project switches it on by naming, in its
 CLAUDE.md, the base URL, the NAME of the environment variable that holds the key (the key itself
@@ -95,10 +95,17 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     once more, then swapped (P145).
   - Drafts around a run are delegable too: test lists before QA runs, write-ups after,
     summaries, briefs, copy and code drafts. An audit is not sent to them (owner, 2026-12-09, P133).
+  - Builds: for the Lead Developer, the platform developers and the `executor`, the free outside models are the
+    primary executor, under the executor-judge rules here (owner, 2026-12-26). They write the build draft first, in
+    small pieces through `cycle` with its judges; Claude checks each answer against the brief and applies it. What
+    stays here ("Not delegable" below and the project's own list) still does. A build result's `GATEWAY: none:` names
+    which of those applied, or the fallback used: gateway down or no free provider (Claude cycle), a refused or failed
+    launch, or an answer that failed the check twice (suggested by The Council).
   - Skipping it is written `GATEWAY: none: <why it stayed here>`, naming what stays here (one list with "Not
     delegable" below): auth, permissions, payments, database, secrets, personal data, reading or
     writing files, running commands or tests, browsers, an owner question, an approval, a push or
-    deploy, a legal document's text (PS55), or a re-run only. The text is free; only a missing line warns (PS22).
+    deploy, a legal document's text (PS55), or a re-run only. The text is free except on a build
+    result ("Builds" above); only a missing line warns (PS22).
   - Rule and brief text is a draft too (owner): it goes to the gateway before it is written, not after.
   - A part done here (drafted, written, made or kept here) names its gateway launch id or why it stayed here on the `GATEWAY:` line; "a slip" is not a reason (owner, 2026-12-01).
   - A part done here by mistake and already committed is recorded honestly as `slip: <what was done
@@ -164,7 +171,7 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     instead, see "Claude cycle (FreeLLM down or no allowance)" (PS42).
 When the project's CLAUDE.md names the gateway's base URL, key variable and commands, this rule
 applies to every main session, sub session, role session, agent, sub-agent, skill and command of
-the team: each of them may delegate, and each checks the combined output once against the requirement (the
+the team: each of them delegates, and each checks the combined output once against the requirement (the
 brief, the owner's words, the project's rules) before using it. Questions to the owner and their
 answers are never sent. Without that section nothing here changes.
 - Your main task, in every main and sub session: DELEGATE and REVIEW. Hand each text-producing
@@ -205,8 +212,8 @@ answers are never sent. Without that section nothing here changes.
   (<pass rate>, median <n> tokens)"`. A job whose pass rate over its last 10 reviews
   (`gateway.py ... scores --last 10`) is below 60% is raised to the owner in one line.
 - Record line. Every `## Result`, `## QA` and `## Audit` section (in older folders every result file, QA record and audit record; P197) carries, in its header, one line:
-  `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <why it stayed here>`. The text is free (PS22): no list of
-  allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
+  `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <why it stayed here>`. The text is free (PS22; a build result
+  follows "Builds" above): the tool has no list of allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
   `team.py records check-commit` stops a records commit only on a leak (a secret shape in the staged diff, a staged name outside
   `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22), and on the three board save stops ("Task board", PS59, PS76).
   Everything else only prints a `warning:` line, and the commit goes through (PS22): a result with no MODEL line (P187), a repeat
