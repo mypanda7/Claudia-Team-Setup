@@ -58,9 +58,10 @@ The one exception to sending is the reminder to a session or agent with a queue 
 - Before every release is shown for a push, and once a day, for finished work that never went live (C, point 5; PS82).
 
 **Every run, whatever your brief limits you to** (card 857): run
-`python <plugin folder>/skills/team-hub/scripts/hub.py ready-check --project <absolute project path>`. It only reads. Each
-`NOT IN READY TO PUSH:` line is a miss of the board's owner, the Project Manager: that card waits for the owner's push word
-where the owner does not look. Exit 2 means it could not check: say "not proven" with its line.
+`python <plugin folder>/skills/team-hub/scripts/hub.py ready-check --project <absolute project path>`. It only reads. Report every `NOT IN READY TO PUSH:`
+line, and open its card first: when only the push word is left, it is a miss of the Project Manager, who owns the board (that
+card waits where the owner does not look); when its Stage shows another part still open or unproven, say which part and write
+no violation block. Exit 2 means it could not check: say "not proven" with its line.
 
 **A. Helpers (sub-agents)**
 The rule: every session and agent splits its work into independent pieces and runs as many helpers at once as there are pieces.
