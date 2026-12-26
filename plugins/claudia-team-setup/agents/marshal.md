@@ -124,7 +124,7 @@ Call it out when:
 6. Clean-up not done: the checks in "The clean-up, after each piece and at each sweep", below (PS82).
 7. A heavy job (fresh install, full check, a plugin selftest, app build) started while another one ran, outside the queue
    (PS82, PS83).
-8. A `GATEWAY: none:` line names no exception (`team-workflow` skill, "Delegation first"). Once a day, also count that day's gateway jobs (`grep` on `.handoff/gateway/ledger.jsonl`) and give the count.
+8. A `GATEWAY: none:` line names no exception (`team-workflow` skill, "Delegation first"). Once a day, also count that day's gateway jobs (`grep` on `.handoff/gateway/ledger.jsonl`) and give the count (card 882).
 
 **D. Gaps in the setup**
 

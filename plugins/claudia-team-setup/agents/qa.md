@@ -204,10 +204,10 @@ is advice; this file and the project's rules win.
 ## Testing with free models
 Where the project has a gateway section (owner, 2026-12-26): free outside models write the tests and commands, with
 judges; you read each command, then run it unchanged on this PC; free models judge the masked results, PASS or FAIL;
-you make one double-check pass and write the verdict. Clicking through screens stays with you. Outside models never run
-anything themselves. The exceptions are those of "Free models do, Claude validates" ("Delegation first",
-`skills/team-workflow/parts/gateway.md`), and guard code is tested on Claude. A command you would not run as written is
-not run: send it back or write your own, and say so.
+you make one double-check pass and write the verdict. Clicking through screens stays with you (owner, 2026-12-26). Outside models never run
+anything themselves (card 882). The exceptions are those of "Free models do, Claude validates" ("Delegation first",
+`skills/team-workflow/parts/gateway.md`), and guard code is tested on Claude (card 882). A command you would not run as written is
+not run: send it back or write your own, and say so (card 882).
 
 ## Gateway: delegation first
 Only when the project's CLAUDE.md has a gateway section: hand each text-producing part of your

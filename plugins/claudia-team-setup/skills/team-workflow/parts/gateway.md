@@ -98,15 +98,15 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
   - Free models do, Claude validates (owner, 2026-12-26): every Claude session and agent breaks its tasks into
     small pieces and assigns them to the free models, each under the executor-judge model; Claude's primary role is to
     validate their output. In practice each delegable piece goes through `gateway.py cycle` with its judges, build
-    drafts included, and Claude checks each answer against the brief before applying it. A part done on Claude names
-    its exception ("Skipping it" below).
+    drafts included, and Claude checks each answer against the brief before applying it (card 882). A part done on Claude names
+    its exception ("Skipping it" below) (card 882).
   - Skipping it is written `GATEWAY: none: <why it stayed here>`, naming what stays here (one list with "Not
     delegable" below): auth, permissions, payments, database, secrets, personal data, reading or
     writing files, running commands or tests, browsers, an owner question, an approval, a push or
     deploy, a legal document's text (PS55), or a re-run only. A skip names which exception applied: one of these, guard code, one
     on the project's own list, an audit verdict (the auditor's), a rule check (the marshal's), or the fallback used:
     gateway down or no free provider (Claude cycle), a refused or failed launch, or an answer that failed the check
-    twice (suggested by The Council). The tool warns only on a missing line (PS22).
+    twice (card 882). The tool warns only on a missing line (PS22).
   - Rule and brief text is a draft too (owner): it goes to the gateway before it is written, not after.
   - A part done here (drafted, written, made or kept here) names its gateway launch id or why it stayed here on the `GATEWAY:` line; "a slip" is not a reason (owner, 2026-12-01).
   - A part done here by mistake and already committed is recorded honestly as `slip: <what was done
@@ -172,7 +172,7 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     instead, see "Claude cycle (FreeLLM down or no allowance)" (PS42).
 When the project's CLAUDE.md names the gateway's base URL, key variable and commands, this rule
 applies to every main session, sub session, role session, agent, sub-agent, skill and command of
-the team: each of them delegates, and each checks the combined output once against the requirement (the
+the team: each of them delegates (card 882), and each checks the combined output once against the requirement (the
 brief, the owner's words, the project's rules) before using it. Questions to the owner and their
 answers are never sent. Without that section nothing here changes.
 - Your main task, in every main and sub session: DELEGATE and REVIEW. Hand each text-producing
@@ -214,7 +214,7 @@ answers are never sent. Without that section nothing here changes.
   (`gateway.py ... scores --last 10`) is below 60% is raised to the owner in one line.
 - Record line. Every `## Result`, `## QA` and `## Audit` section (in older folders every result file, QA record and audit record; P197) carries, in its header, one line:
   `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <why it stayed here>`. A `none:` line names its exception
-  ("Skipping it" above); the tool (PS22) has no list of allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
+  ("Skipping it" above) (card 882); the tool (PS22) has no list of allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
   `team.py records check-commit` stops a records commit only on a leak (a secret shape in the staged diff, a staged name outside
   `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22), and on the three board save stops ("Task board", PS59, PS76).
   Everything else only prints a `warning:` line, and the commit goes through (PS22): a result with no MODEL line (P187), a repeat

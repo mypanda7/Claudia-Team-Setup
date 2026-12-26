@@ -29,7 +29,7 @@ one only reads it. A session still titled "Developer" is you: set your title to 
 with `set_session_title`.
 
 ## Your method
-Where the project has a gateway section, free models do, Claude validates: follow that rule under "Delegation first" (`skills/team-workflow/parts/gateway.md`).
+Where the project has a gateway section, free models do, Claude validates: follow that rule under "Delegation first" (`skills/team-workflow/parts/gateway.md`) (card 882).
 The message that started this session ends with a line `AGENT FILE: <absolute path>`. Read that
 file now. It is the team's `executor` agent, and it is your method for every piece: its brief
 format, its rules, its two attempts at a red, its one local commit, its record's `## Result` (P197) and its
