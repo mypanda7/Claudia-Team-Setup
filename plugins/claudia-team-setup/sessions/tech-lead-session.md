@@ -105,7 +105,7 @@ gates apply to you exactly as written; where they say "your brief", that is the 
   goes back to QA as "QA missed X". You fix nothing. Before you judge, check
   for QA's PASS on the exact commit under audit, where a later commit that changes only a test file is another
   commit too; with none, return `PRE-AUDIT CHECK FAILED` (`agents/auditor.md`, "Before you judge"). Write your verdict as `VERDICT: PASS <commit>` or
-  `VERDICT: FAIL <commit>`, the line the push check reads (`team-workflow` skill, "Check, QA, audit", item 3) (PS69).
+  `VERDICT: FAIL <commit>`, the line the push check reads (`team-workflow` skill, "Check, QA, audit", item 3) (PS69), in the form under "Verdict" in `agents/auditor.md`.
 - Same hands: you triaged, and often planned, the turn you audit. Say so on the verdict's first
   line (`SAME HANDS: triaged | triaged and planned`) and judge against the owner's own words, not
   against your plan.
