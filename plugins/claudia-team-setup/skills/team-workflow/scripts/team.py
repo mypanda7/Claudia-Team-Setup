@@ -2169,14 +2169,42 @@ def handoff_problems(r: Path, n: str, text: str) -> list:
     return out + red_line_problems(r, n, text) + cleanup_problems(n, text)
 
 
+# card 855: the NOT DONE / NOT RUN block, read as CLEAN_UP's is
+NOT_DONE = re.compile(r"(?m)^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?\**NOT (?:DONE|RUN)\b[^:\n]*:\**"
+                      r"(.*(?:\n(?![ \t]*$|#|[ \t]*(?:[-*][ \t]+)?\**[A-Z]{2,}\b[^:\n]{0,40}:).*)*)")
+FULL_SELFTEST = re.compile(r"(?i)\b(?:full|every)\b(?:(?!\. )[^;\n]){0,60}?\bself-?tests?\b")
+
+
+def owed_problems(r: Path, parts: dict, text: str) -> list:
+    """card 855: QA's latest verdict is a PASS while ## Result still owes a full selftest run, and no VERIFY line of the
+    record shows one, exit 0, on the newest commit or a later one that holds it (PS94)."""
+    result, verdicts = parts["Result"], QA_ROUND.findall(parts["QA"])
+    owes = any(not re.match(r"\s*(?:none|nothing)\b", block, re.I) and FULL_SELFTEST.search(" ".join(block.split()))
+               for block in NOT_DONE.findall(result))
+    owes = owes or any(FULL_SELFTEST.search(x) and re.search(r"\bOWED\b", x) for x in result.splitlines())
+    built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", result)
+    repo = commit_repo(r, built[-1]) if built else None
+    if not (owes and verdicts and verdicts[-1] == "PASS" and repo):
+        return []
+    for _, v in red_values(text, VERIFY_HEAD):
+        if FULL_SELFTEST.search(v) and VERIFY_PASS.search(v) and not VERIFY_BAD.search(v) and "OWED" not in v:
+            if any(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", built[-1], x],
+                                  capture_output=True).returncode == 0 for x in re.findall(r"\b[0-9a-f]{7,40}\b", v)):
+                return []
+    return [f"QA says PASS but a full selftest run is still owed on {built[-1][:9]}: run it, then add "
+            "VERIFY: full selftest ... on <that commit or a later one> -> exit 0"]
+
+
 def rec_handoff(a) -> None:
     """Read from disk, so it sees an unstaged record and one in a git-ignored .handoff/ (PS88)."""
     r, probs = root(), []
     for n in a.files:
         p = r / n
         text = p.read_text(encoding="utf-8-sig", errors="replace") if p.is_file() else ""
-        if p.name.startswith("record-"):
-            text = sections(text)["Result"]
+        if p.name.startswith("record-") and text:
+            parts = sections(text)
+            probs += owed_problems(r, parts, text)
+            text = parts["Result"]
         probs += handoff_problems(r, n, text) if text.strip() else [f"nothing to check in {n}: no file or an empty ## Result"]
     for x in probs:
         print(x)
@@ -2241,9 +2269,9 @@ def handoff_selftest() -> None:
         sha, later = commit("a.test.ts", "expect(1)\n"), commit("b.txt", "a fix\n")
         (r / ".handoff" / "t1").mkdir(parents=True)
 
-        def handoff_of(result: str) -> tuple:
+        def handoff_of(result: str, qa: str = "") -> tuple:
             (r / ".handoff" / "t1" / "record-P1.md").write_text(
-                "# Record P1\n\n## Brief\nCOMMIT: 1234abc\n\n## Result\n" + result + "\n## QA\n", encoding="utf-8")
+                "# Record P1\n\n## Brief\nCOMMIT: 1234abc\n\n## Result\n" + result + "\n## QA\n" + qa, encoding="utf-8")
             p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P1.md"], cwd=r,
                                capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             return p.returncode, p.stdout + p.stderr
@@ -2267,6 +2295,25 @@ def handoff_selftest() -> None:
                        ready + copy + "CLEAN-UP (step 2): temporary files removed.\nLeft: wt-one, for the session that made it.\n"):
             code, said = handoff_of(result)
             assert code == 0, (result, code, said)
+        # card 855: a QA PASS is refused while the record still owes a full selftest run on its last commit
+        passed, owed = f"QA: PASS {sha}\n", "NOT DONE: the full hub selftest on the newest commit: the caller's run covers it.\n"
+        ran = "VERIFY: full hub selftest on {} -> exit 0\n".format
+        base = ready + "CLEAN-UP: none\n"
+        for result, qa, due in (
+                (base + owed, "", False),
+                (base + owed, f"QA: FAIL {sha}\n", False),
+                (base + "NOT DONE: nothing; the full selftest ran.\n", passed, False),
+                (base + "NOT DONE: `team.py git selftest` (no git command changed)\n", passed, False),
+                (base + owed + ran(later), passed, False),  # one combined run on a later commit that holds this one (PS94)
+                (base + owed, passed + ran(sha), False),
+                (base + owed, passed, True),
+                (base + owed, f"QA: FAIL {sha}\nRE-TEST {sha}: PASS\n", True),
+                (base + "NOT RUN:\n- full team.py, gateway.py and hub selftests\n", passed, True),
+                (base + "FULL SELFTEST: OWED on the joined tip\n", passed, True),
+                (base + owed + f"VERIFY: push_selftest alone on {sha} -> exit 0\n", passed, True),
+                (two + verify + after + red + "CLEAN-UP: none\n" + owed + ran(sha), passed, True)):  # run on an older commit
+            code, said = handoff_of(result, qa)
+            assert (code, "full selftest run is still owed" in said) == ((5, True) if due else (0, False)), (result, qa, code, said)
         failed, unsaid, old = "failed or unrun", "does not say exit 0", "names the last COMMIT"
         for result, want in (
                 ("", "nothing to check"),
