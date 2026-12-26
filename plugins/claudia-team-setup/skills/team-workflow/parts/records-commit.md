@@ -21,7 +21,8 @@
   All other git work runs as scripts too (owner): `team.py git commit-team <files> --repo <repo>
   [--words <file>] -m <msg> [--bump]` (`--words` is needed where `page-dist/` is committed, below; one local commit in any repo, the team repo or the project: given files only, patch bump,
   private words and secret shapes checked. The secret check of both commit checks reads every file as text, one with a
-  NUL byte or in UTF-16 too, and a lone carriage return ends a line for it; in a picture
+  NUL byte or in UTF-16 too; a file type git has a converter for (`.pdf` and `.docx` with Git for Windows) is read only
+  as the converter shows it, not as its own bytes. A lone carriage return ends a line for it; in a picture
   file a long hex run alone passes, as a screenshot's colour profile id is one (card 871). A commit in a project's own repo skips that project's own list,
   `.handoff/private-words.txt`, never in the team repo (owner, 2026-12-09, P121). The team repo is told by its
   marketplace file, so any repo holding one checks the list too). In both commit checks, this rule lets a 40-character commit id pass only when it is a middle part of a web

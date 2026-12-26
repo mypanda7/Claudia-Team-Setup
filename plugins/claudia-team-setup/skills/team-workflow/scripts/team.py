@@ -1178,7 +1178,7 @@ def staged_problems(r: Path) -> list:
             out.append(f"outside .handoff/: {n}")
         elif BLOCKED_STAGED.search(n):
             out.append(f"blocked name: {n}{owner_hint(r, n)}")
-    diff = subprocess.run(git + ["diff", "--cached", "-U0"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+    diff = run_git(r, "diff", "--cached", "-U0", check=False)
     for fname, line in added_pieces(r, "--cached", "-U0"):
         if shaped_secret(line, fname, r):
             out.append(f"secret shape in {fname}{owner_hint(r, fname)}")  # the value itself is never printed
@@ -2363,11 +2363,11 @@ LONG_HEX = re.compile(r"\b[A-Fa-f0-9]{40,}\b")
 
 def added_pieces(repo, *args, at: str = ""):
     """added_by_file of `git diff <args>` for the secret check (card 871): every file is read as text, one with a NUL
-    byte too, and a lone carriage return ends a line. A piece with NUL bytes comes a second time without them, as a
+    byte too (as its text where git has a converter for the file type, not as its own bytes), and a lone carriage return ends a line. A piece with NUL bytes comes a second time without them, as a
     UTF-16 file has one in each character. `at` is the commit the diff ends in, or the index.
     A browser screenshot carries a long hex id of its colour profile, so in a picture, told by its header and only where
     git takes it for binary (which showed no line of it before), a long hex run alone is dropped; the rest is read."""
-    out = subprocess.run(["git", "-C", str(repo), "diff", "--text", "--no-ext-diff", *args], capture_output=True)
+    out = subprocess.run([*PLAIN_GIT, "-C", str(repo), "diff", "--text", "--no-ext-diff", *args], capture_output=True)
     if out.returncode:
         raise SystemExit(f"STOP: git diff failed, so nothing was checked: {out.stderr.decode('utf-8', 'replace').strip()[:200]}")
     for name, line in added_by_file(out.stdout.decode("utf-8", errors="replace")):
@@ -3811,8 +3811,13 @@ FIXTURE = "<redacted-fixture>"
 PICTURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
 
 
+# What the secret and private-word checks parse comes from this git: color.ui or color.diff = always would put a color code before each
+# "+", and the check would see no added line (card 871). -c wins over any git config; color.diff wins over color.ui.
+PLAIN_GIT = ("git", "-c", "color.diff=false")
+
+
 def run_git(repo, *args, check=True) -> str:
-    out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    out = subprocess.run([*PLAIN_GIT, "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and out.returncode:
         raise SystemExit(f"git {' '.join(a for a in args if not a.startswith('user.'))[:60]} failed: {(out.stderr or out.stdout).strip()[:200]}")
     return out.stdout
@@ -5777,10 +5782,57 @@ def guard_selftest(only=None) -> None:
             commit({PAGE + "-reviewed.txt": short + "\n"})
             assert push(str(c)).startswith("STOP: secret shape"), "871 a match reviewed only later"
 
+        def colored() -> None:  # qa-871 B1: git set to color all its output, which puts a code before each "+"
+            subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+            subprocess.run(g + ["push", "-q", "-f", "origin", "main"], check=True, capture_output=True)
+            words = Path(tmp) / "colored-words.txt"
+            words.write_text("zqbrand\n", encoding="utf-8")
+
+            def says(run) -> str:
+                out = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(out):
+                        run()
+                except SystemExit as e:
+                    return out.getvalue() + str(e)
+                return out.getvalue()
+
+            for setting in ("color.ui", "color.diff"):
+                run_git(c, "config", setting, "always")
+                missed = []
+                if not refused("k.txt", key.encode()):
+                    missed.append("key at commit")
+                (c / "w.txt").write_text("zqbrand\n", encoding="utf-8")
+                if "private-word hit(s)" not in says(lambda: git_commit_team(argparse.Namespace(
+                        repo=str(c), files=["w.txt"], message="m", bump=False, words=str(words), trailer=""))):
+                    missed.append("word at commit")
+                subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+                commit({"w.txt": "zqbrand\n"})
+                if "private-word hit(s)" not in says(lambda: push_checked(c, "HEAD", "main", str(words), True, None, "ship anyway")):
+                    missed.append("word at push")
+                commit({"w.txt": "gone\n", "k.txt": key + "\n"})
+                commit({"k.txt": "gone\n"})
+                if not push().startswith("STOP: secret shape"):
+                    missed.append("key at push")
+                subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+                note = c / ".handoff" / "checkpoints" / "n.md"
+                note.parent.mkdir(parents=True, exist_ok=True)
+                note.write_text(f"records commit next\n{key}\n", encoding="utf-8")
+                subprocess.run(g + ["add", "-f", "--", ".handoff"], check=True, capture_output=True)
+                had = len(WARNINGS)
+                if not any("secret shape" in x for x in staged_problems(c)):
+                    missed.append("key in records")
+                if not any("records commit ... next" in x for x in WARNINGS[had:]):
+                    missed.append("records warning")
+                del WARNINGS[had:]
+                subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+                run_git(c, "config", "--unset", setting)
+                assert not missed, ("871 missed with git always in color", setting, missed)
+
         def page_build() -> None:  # item 2
             page_build_selftest(Path(tmp) / "b")
 
-        for case in (formats, line_ends, encoded, outgoing, page_build):
+        for case in (formats, line_ends, encoded, outgoing, colored, page_build):
             if only in (None, case.__name__):
                 case()
 
