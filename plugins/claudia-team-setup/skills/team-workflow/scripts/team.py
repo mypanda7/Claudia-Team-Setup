@@ -2408,6 +2408,8 @@ NOT_DONE = re.compile(r"(?m)^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?\**NOT (?:DONE|RUN
                       r"(.*(?:\n(?![ \t]*$|#|[ \t]*(?:[-*][ \t]+)?\**[A-Z]{2,}\b[^:\n]{0,40}:).*)*)")
 FULL_SELFTEST = re.compile(r"(?i)\b(?:full|every)\b(?:(?!\. )[^;\n]){0,60}?\bself-?tests?\b")
 FULL_RUN = re.compile(rf"(?<!no )(?<!without )(?:{FULL_SELFTEST.pattern[4:]}|\bfull check\b|heavy\.py check\b)", re.I)
+# one script's own selftest is no full run, whatever else its line calls it (card 829)
+OWN_SELFTEST = re.compile(r"(?i)(?:\bits|\bown|(?:\bscript|\.py`?)['’]s) self-?test\b")
 
 
 def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
@@ -2429,7 +2431,7 @@ def full_run_on(text: str, repo: Path, sha: str) -> bool:
     One sentence says all three: "No full selftest" beside another check's exit 0 is no run."""
     for _, v in red_values(text, VERIFY_HEAD):
         for part in re.split(r"\n|[.;]\s", v):
-            if not VERIFY_BAD.search(v) and FULL_RUN.search(part) and VERIFY_PASS.search(part) and "OWED" not in part and any(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, x],
+            if not VERIFY_BAD.search(v) and FULL_RUN.search(part) and VERIFY_PASS.search(part) and "OWED" not in part and not OWN_SELFTEST.search(part) and any(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, x],
                                   capture_output=True).returncode == 0 for x in re.findall(r"\b[0-9a-f]{7,40}\b", part)):
                 return True
     return False
@@ -2569,6 +2571,7 @@ def handoff_selftest() -> None:
                 (base + "NOT RUN:\n- full team.py, gateway.py and hub selftests\n", passed, True),
                 (base + "FULL SELFTEST: OWED on the joined tip\n", passed, True),
                 (base + owed + f"VERIFY: push_selftest alone on {sha} -> exit 0\n", passed, True),
+                (base + owed + f"VERIFY: full check of the changed script (its selftest) on {sha} -> exit 0\n", passed, True),
                 (two + verify + after + red + "CLEAN-UP: none\n" + owed + ran(sha), passed, True)):  # run on an older commit
             code, said = handoff_of(result, qa)
             assert (code, "full selftest run is still owed" in said) == ((5, True) if due else (0, False)), (result, qa, code, said)
