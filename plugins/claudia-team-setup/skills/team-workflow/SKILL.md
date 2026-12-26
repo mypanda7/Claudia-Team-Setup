@@ -36,7 +36,8 @@ one. When a step or an agent names one (`ship`, `test-gate`, `scan-errors`, ...)
 3. **Questions.** Run the answered-check (below), then put each open question to the owner ONE AT A
    TIME, in this session (the question dialog where the session has one, else typed with numbered
    options, or `1 = yes, 0 = no` for a proposal), the recommended option first, and wait for each
-   answer (or a small choice's go-ahead, below, P190) before the next. Every question, in any session, shows numbered options, so the owner can reply with a
+   answer (or a small choice's go-ahead, below, P190) before the next; through `hub.py ask` the next may be sent at once and waits in the hub,
+   but one that depends on the open one is asked after its answer is read (card 772). Every question, in any session, shows numbered options, so the owner can reply with a
    number; 1 is yes by default (owner, 2026-12-09). The reply lists them (where the closing message is passed to
    another session, in the text before the `wrap_up` call, never in the closing message or recap), and dialog and button labels carry the same
    numbers. Setup questions (owner): the claudia-team-setup configuration is the default, the first option,
@@ -1193,7 +1194,7 @@ These apply once Team Hub's session hooks are installed (P205).
   has an open question that session should check the chatbox if there is an open question in the chatbox, and send
   the oldest question to the chatbox." And (2026-12-18, P271): "moving forward all questions go to claudia". Plain
   rule text, not their words: a session sends each question to the
-  hub as it arises, oldest first, and the hub keeps the ones behind the open one and opens them in that order (card 772). A question waiting in its own window or box while the hub is up is held
+  hub as it arises, oldest first (one that depends on the open one only after that answer is read, step 3), and the hub keeps the ones behind the open one and opens them in that order (card 772). A question waiting in its own window or box while the hub is up is held
   too and moves to Claudia, except one the owner asked in his own words to be asked there (PS12). The session notes each question's words, id and card until its answer is received ("Held questions" below, PS60). Only one the hub did
   not take is held in the checkpoint: exit 3, or exit 1 "too many questions", is tried again at the next idle check, never in the
   window (P271). The questions that stay in their own session are the ones named above (P205, P214).
