@@ -1,5 +1,5 @@
 import { flagOf } from './flags';
-import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ExpandIcon, GearIcon } from '../components/icons';
 import { archivedOf, loadKeep } from './archive';
@@ -19,13 +19,13 @@ import { Scroller } from './Scroller';
 import { downWords, hubGet, hubPost, isRestarted } from './link';
 
 export const COLUMNS = [
-  ['backlog', 'Backlog'], ['triage', 'Triage'], ['design', 'Design'], ['plan', 'Plan'], ['build', 'Build'],
+  ['good', 'Good to have'], ['backlog', 'Backlog'], ['triage', 'Triage'], ['design', 'Design'], ['plan', 'Plan'], ['build', 'Build'],
   ['qa', 'QA'], ['audit', 'Audit'], ['ready', 'Ready to push'], ['done', 'Live / Done'],
 ] as const;
 export type Col = (typeof COLUMNS)[number][0];
 const inView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 export const colName = (col: Col) => COLUMNS.find(([id]) => id === col)![1];
-const SHUT: readonly Col[] = ['backlog', 'audit', 'ready', 'done'];
+const SHUT: readonly Col[] = ['good', 'backlog', 'audit', 'ready', 'done'];
 const OPEN_KEY = 'hub-board-open';
 
 const TAGS = { security: 'Security', legal: 'Legal', held: 'Held', unsorted: 'Unsorted', fixes: 'Fixes', partial: 'Partial' } as const;
@@ -307,6 +307,15 @@ function NeedsYou({ rows, asks, show }: { rows: ReturnType<typeof withIds>; asks
   );
 }
 
+function byGroup<T extends { row: Row }>(list: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const c of list) {
+    const name = c.row.group?.replace(/^Wishlist - /, '') || NO_GROUP;
+    groups.set(name, [...(groups.get(name) ?? []), c]);
+  }
+  return [...groups].sort(([a], [b]) => +(a === NO_GROUP) - +(b === NO_GROUP) || a.localeCompare(b));
+}
+
 export function Board() {
   const { doc, down, load, move } = useBoard();
   const wide = useWide();
@@ -362,7 +371,7 @@ export function Board() {
   const old = archivedOf(doc.rows, loadKeep(), new Date().toISOString().slice(0, 10));
   const inCol = (col: Col) => cards.filter((c) => c.row.col === col && !(col === 'done' && c.row.n && old.has(c.row.n)));
   const oldCards = cards.filter((c) => c.row.col === 'done' && c.row.n && old.has(c.row.n) && hit(c));
-  const numbered = numberOf(find) ? cards.find(hit)?.row.col : undefined;
+  const numbered = cards.find((c) => c.row.n === numberOf(find) && hit(c))?.row.col;
   const options: Options = {
     stage: COLUMNS.map(([id, name]) => [id, name]),
     assigned: [...[...new Set(doc.rows.flatMap((r) => [...(r.assigned ?? []), ...(r.working ?? [])]))].sort().map((v): [string, string] => [v, v]), [UNASSIGNED, UNASSIGNED]],
@@ -372,7 +381,7 @@ export function Board() {
   const unfinished = doc.rows.filter((r) => r.col !== 'done');
   const heldCount = choiceCount(doc.rows, 'held');
   const entries: Entry[] = [{ value: '', label: 'All', count: unfinished.length, short: `All · ${unfinished.length} open` }, ...CHOICES.map(([c, name]) => ({ value: c, label: name, count: choiceCount(doc.rows, c) }))];
-  const at = numbered ?? picked ?? COLUMNS.find(([id]) => id !== 'done' && inCol(id).length)?.[0] ?? 'backlog';
+  const at = numbered ?? picked ?? COLUMNS.find(([id]) => id !== 'done' && id !== 'good' && inCol(id).length)?.[0] ?? 'backlog';
   const holdOf = (c: (typeof cards)[number]): Held | undefined => (c.row.move && doc.rev && !isRestarted() ? { ...c, rev: doc.rev } : undefined);
   const drop = (id: Col) => ({
     onDragOver: (e: DragEvent) => void (dragged.current && e.preventDefault()),
@@ -427,7 +436,11 @@ export function Board() {
                   </button>
                 );
               }
-              const upTo = shown[id] ?? 10;
+              const upTo = id === 'good' ? Infinity : (shown[id] ?? 10);
+              const card = (c: (typeof cards)[number]) => {
+                const held = holdOf(c);
+                return <Card key={c.id} {...c} show={showCard} group={group} onGroup={toggleGroup} drag={held && ((on) => ((dragging = on), (dragged.current = on ? held : undefined)))} />;
+              };
               return (
                 <section key={id} ref={wide && numbered === id ? inView : undefined} className="card pc-board-col" data-picked={at === id || undefined} {...drop(id)}>
                   { }
@@ -449,13 +462,15 @@ export function Board() {
                   {id === 'done' && doc.rev && !isRestarted() && <Clear count={clearRows(doc.rows)} rev={doc.rev} wide={wide} />}
                   { }
                   <Scroller>
-                    {list.length === 0 ? (numbered === id ? null : <p className="note">Nothing here</p>) : (
-                      <ul>
-                        {list.slice(0, upTo).map((c) => {
-                          const held = holdOf(c);
-                          return <Card key={c.id} {...c} show={showCard} group={group} onGroup={toggleGroup} drag={held && ((on) => ((dragging = on), (dragged.current = on ? held : undefined)))} />;
-                        })}
-                      </ul>
+                    {list.length === 0 ? (numbered === id ? null : <p className="note">Nothing here</p>) : id === 'good' ? (
+                      byGroup(list).map(([heading, under]) => (
+                        <Fragment key={heading}>
+                          <h3 className="note">{heading}</h3>
+                          <ul>{under.map(card)}</ul>
+                        </Fragment>
+                      ))
+                    ) : (
+                      <ul>{list.slice(0, upTo).map(card)}</ul>
                     )}
                     {id === 'done' && old.size > 0 && (
                       <button type="button" className="btn ghost small" aria-expanded={showOld || numbered === id} onClick={() => setShowOld(!showOld)}>{`Archived (${old.size})`}</button>

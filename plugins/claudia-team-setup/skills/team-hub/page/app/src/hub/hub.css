@@ -31,6 +31,7 @@
 .pc-board-col h2.pc-fold { padding: 0; font-size: 1rem; color: inherit; }
 .pc-board-col h2.pc-fold button { padding: 0 4px; }
 .pc-board-col p { margin: 0; }
+.pc-board-col h3 { margin: 0; padding: 0 4px; font-size: .85rem; }
 .pc-hover-card.pc-board-hover { width: 320px; justify-items: stretch; text-align: left; overflow-wrap: anywhere; }
 .pc-board-hover p { margin: 0; }
 :root .pc-hover-card.pc-board-hover { background: color-mix(in srgb, var(--tint) 60%, var(--float-thick)); padding: 16px; gap: 12px; }
