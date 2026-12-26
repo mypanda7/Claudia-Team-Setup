@@ -137,6 +137,7 @@ Every agent in `agents/` and every sub-agent it runs keeps these, beside its own
 - Never a secret, key or the contents of the private-words file in any output.
 - Nothing about the project goes into the team repo. No push, deploy or install.
 - A session passes the `RULE:` notices it has received into the brief of every agent it runs.
+- In records, write a commit id as 7 characters, never the full 40 (owner, 2026-12-26). Say this in every helper brief.
 
 ## Sub-agent requests
 When an agent returns a `SUBAGENT REQUESTS` or `SPECIALIST REQUESTS` block, run each request with
