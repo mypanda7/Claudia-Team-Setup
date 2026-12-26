@@ -5166,6 +5166,7 @@ class ChatStore:
         # (plan 792 B) memory only: row -> the single grant of its stand-in (F1, F2), when a listener was last there, the owner's Try
         # again presses not yet used for a start, when a look was last made for a message; auto_file: the marks (C2), set by serve_run
         self.grants, self.heard, self.again, self.tried, self.auto_file = {}, self.clock(), {}, {}, None
+        self.standins = set()  # the session ids that are stand-ins: given their granted message alone
         self.reported = collections.deque()  # (row 631) times of DevOps' reports of the last hour
         self.noticed = collections.deque()  # (PS65) times of the rule notices of the last minute
         self.uhour = collections.deque()  # (row 624) unconfirmed sends and reactions, the last hour
@@ -6498,6 +6499,10 @@ class ChatStore:
         """(rows 625, 840) The session Claudia started for `row`. DevOps is never lifted (Security S3)."""
         with self.lock:
             got = self.db.read("SELECT v FROM meta WHERE k = ?", ("started.ok." + row,)) if self.db and row != "devops" else None
+            if sid not in self.claudia and self.auto_file:  # also after a hub restart; a file that cannot be read counts as a stand-in
+                marks = read_marks(self.auto_file)
+                if marks is None or "only:%s:%s" % (row, at) in marks:
+                    self.standins.add(sid)
             self.claudia[sid], self.started[row] = at, sid
             grant = self.grants.get(row)
             if grant and grant["sid"] is None and grant["at"] == at:
@@ -6508,6 +6513,8 @@ class ChatStore:
         return bool(m.get("restored")) or saved_epoch(m["at"]) < self.claudia[sid]
 
     def _skips(self, m, sid):  # lock held. (rows 625, 840) What a session Claudia started is never given
+        if sid in self.standins:  # (plan 792 F1) all but its granted message stays held for the row's desktop session
+            return not any(g["mid"] == m["id"] and self._granted(row, sid, m) for row, g in self.grants.items())
         asked = self.meta[m["id"]][3]
         if m["id"] in self.presses or m.get("result") or asked and self.asked_by.get(asked["q"]) != sid:
             return True
@@ -6575,7 +6582,8 @@ class ChatStore:
             if not again and not count_retry(self.retry_file, row):  # a press was counted when it was taken
                 return False
             try:
-                write_state(self.auto_file, (marks + [i for i in ids if i not in marks])[-STANDIN_MARKS:])
+                # the ids, and that this start is a stand-in: written before the launch
+                write_state(self.auto_file, (marks + [i for i in ids if i not in marks] + ["only:%s:%s" % (row, at)])[-STANDIN_MARKS:])
             except OSError:
                 return False
             self.again.pop(mid, None)
@@ -6623,7 +6631,7 @@ class ChatStore:
                     if not idle and press:  # never stepped over: a later "no" would arrive before it
                         return True, None
                     asked = self.meta[m["id"]][3]
-                    if since is not None and self._skips(m, cur["sid"]) and not self._granted(row, cur["sid"], m):
+                    if since is not None and self._skips(m, cur["sid"]):
                         continue
                     if press and not (self.project and push_enabled(self.project, True)
                                       and still_ready(self.project, self.pushed_rows)):
@@ -24981,13 +24989,28 @@ def standin_selftest(tmp, only=None):
         assert look(QUICK_TELL) == 1
         assert take()["id"] == second["id"] and first["state"] == "queued"
 
-    def a_message_typed_after_the_start_is_handed_over():  # open for Security: as for any session Claudia started
-        rig()
-        send("developer")
+    def a_follow_up_stays_held_for_the_desktop_session():  # (F1, selftest 8) the granted id alone, before and after its turn
+        cs = rig()
+        first = send("developer")
         assert look() == 1
         later = send("developer", "qzxlater")
-        later["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 2))
-        assert take() and take()["id"] == later["id"]
+        stray = send("developer", "qzxstray", pair="f" * 16)
+        assert cs.send("tech", "to the room", rows, pair=window())[0] == 200
+        for m in (later, stray):
+            m["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 2))
+        rest = [m for m in cs.convs["developer"] if m is not first]
+        for m in rest:
+            m["at"] = later["at"]
+        assert take()["id"] == first["id"]
+        assert take() is None and len(rest) == 3 and all(m["state"] == "queued" for m in rest), "a follow-up was handed to the stand-in"
+        assert cs.convs["developer"][-1]["state"] == "queued" and held("developer")["id"] == later["id"] and held("developer").get("skipped")
+        keep = cs.convs["developer"], cs.meta
+        boot()  # the hub starts again: the stand-in is still up, its grant is gone
+        hub.chat.convs["developer"], hub.chat.meta = keep
+        assert take() is None and all(m["state"] == "queued" for m in rest), "a hub restart gave the stand-in a follow-up"
+        agents.append(desk("developer"))
+        got = hub.chat.claim("developer", listen("developer"), True, marks=True)[1]
+        assert got and got["id"] == later["id"], "the desktop session did not get the follow-up"
 
     def a_broken_start_keeps_no_grant():
         rig()
@@ -25177,7 +25200,7 @@ def standin_selftest(tmp, only=None):
         finally:
             globals()["write_state"] = real
 
-    cases = (one_grant_one_message, two_messages_close_together, a_message_typed_after_the_start_is_handed_over,
+    cases = (one_grant_one_message, two_messages_close_together, a_follow_up_stays_held_for_the_desktop_session,
              a_broken_start_keeps_no_grant, never_starts_for, only_when_nobody_is_up, a_failed_start_is_not_repeated,
              try_again_reaches_past_a_live_session, checked_again_before_the_start, one_delivery_with_a_late_desktop_session,
              the_grant_is_memory_only_and_ends, the_caps)
