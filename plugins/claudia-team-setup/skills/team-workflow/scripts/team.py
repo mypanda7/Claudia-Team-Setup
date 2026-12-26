@@ -785,7 +785,7 @@ def unnamed_commit_problems(r: Path) -> list:
     for row in run_git(r, "grep", "--cached", "-z", "-I", "-E", "^##[[:space:]]|[0-9a-f]{7}", "--",
                        ":(glob).handoff/**/record-*.md", check=False).splitlines():
         path, _, line = row.partition("\0")
-        head = SECTION_HEAD.match(line)
+        head = SECTION_START.match(line)
         if head:
             section[path] = head.group(1)
         elif section.get(path) == "Result":
@@ -970,6 +970,8 @@ def onefile_selftest() -> None:
         rule = commit("agents/qa.md", "rule\n")
         warns(write(qa=f"COMMIT: {sha}\n"), "named in no result")
         assert not any("named in no" in x for x in write(f"COMMIT: {sha}, {rule}\n")), "P197: named in ## Result"
+        assert not any("named in no" in x for x in write(audit=f"## Result (follow-up)\n\nCOMMIT: {sha}, {rule}\n")), \
+            "P197: named in a later ## Result block"
         # the layout: every heading, nothing above the first (P197)
         for body, want in ((RECORD_SKELETON.replace("## QA\n", ""), "no `## QA` heading"),
                            ("COMMIT: x\n" + RECORD_SKELETON, "above its first heading")):
@@ -1247,6 +1249,8 @@ SECTION_AUDIT = r"(?:#+[ \t]*AUDIT\b|AUDIT:?[ \t]*$|VERDICT:[ \t]*(?:PASS|FAIL)\
 # P197: one record file per change; each section stands in for the separate file it replaces
 SECTIONS = ("Owner words", "Brief", "Result", "QA", "Audit")
 SECTION_HEAD = re.compile(rf"(?m)^##[ \t]+({'|'.join(SECTIONS)})[ \t\r]*$")
+# where a section starts when it is read: a later round's heading, such as "## Result (follow-up)", opens its section too
+SECTION_START = re.compile(rf"(?m)^(?=##[ \t]+({'|'.join(SECTIONS)})\b)")
 RECORD_SKELETON = "".join(f"## {name}\n\n" for name in SECTIONS)
 RECORD_NAME = re.compile(r"(\.handoff/.+/)record-([^/]+)\.md$")
 VERDICT_LINE = re.compile(r"(?m)^[ \t*#]*(?:AUDIT[ \t:*]*)?VERDICT\b")  # where an audit's report starts (P197)
@@ -1255,11 +1259,12 @@ QA_VERDICT = re.compile(rf"(?m)^[ \t*]*(?:{SECTION_QA}|RE-TEST\b[^\n]*?:[ \t]*(?
 
 
 def sections(text: str) -> dict:
-    """The sections of a one-file record, stripped; "" for one that is empty or missing (P197)."""
-    parts = SECTION_HEAD.split(text)
+    """The sections of a one-file record, stripped; "" for one that is empty or missing (P197). Every block of a section
+    is read, in file order; a suffixed heading stays as the first line of its block."""
+    parts = SECTION_START.split(text)
     out = dict.fromkeys(SECTIONS, "")
-    for name, body in zip(parts[1::2], parts[2::2]):
-        out[name] = (out[name] + "\n" + body.strip()).strip()
+    for name, body in zip(parts[1::2], parts[2::2]):  # a blank line between blocks, so no field value runs on
+        out[name] = (out[name] + "\n\n" + SECTION_HEAD.sub("", body, count=1).strip()).strip()
     return out
 
 
@@ -4848,6 +4853,25 @@ def push_gate_selftest() -> None:
         assert ready(push(proj)), "PS57: a team push reads the project's records and skips a version bump"
         commit("app.py")
         assert stops(push(proj)), "PS57: a newer code commit needs its own QA and audit"
+
+        # a commit named only in a later "## Result (...)" block; the tip's verdicts are in a record of their own, so
+        # the push reaches the check of the commits below the tip
+        subprocess.run(g + ["push", "-q", "origin", "main"], check=True)
+        first, tip = commit("app.py")[:9], commit("app.py")[:9]
+        qa, audit = f"QA: PASS {tip}", f"VERDICT: PASS {tip}"
+        tip_rec = f"## Result\n\nCOMMIT: {tip}\n\n## QA\n\n{qa}\n\n## Audit\n\n{audit}\n"
+        head = "## Result\n\n## QA\n\n## Audit\n\n"
+        later = f"{head}## Result (follow-up)\n\nCOMMIT: {first}\n\n## QA (follow-up)\n\n{qa}\n\n## Audit (follow-up)\n\n{audit}\n"
+        records(proj, record_p=later, record_q=tip_rec)
+        got = push(proj)
+        assert ready(got), ("a commit named in a later Result block, with QA and audit, pushes", got)
+        for bad in (later.replace(audit, ""),
+                    later + f"\n## QA (round 3)\n\nQA: FAIL {first}\n",
+                    f"{head}## Result (follow-up)\n\n## QA (follow-up)\n\nCOMMIT: {first}\n{qa}\n\n## Audit\n\n{audit}\n",
+                    f"{head}## Result (follow-up)\n\n## Audit (follow-up)\n\nCOMMIT: {first}\n\n## QA\n\n{qa}\n\n## Audit\n\n{audit}\n"):
+            records(proj, record_p=bad, record_q=tip_rec)
+            got = push(proj)
+            assert got.startswith("STOP: ") and first[:7] in got, ("the later-block commit must still stop", bad, got)
 
 
 def ready_selftest(only=None) -> None:
