@@ -1,0 +1,133 @@
+# Team workflow part: Team Hub answers
+
+### Team Hub answers
+These apply once Team Hub's session hooks are installed (P205).
+- Only a confirmed browser's message counts as the owner's words (row 624). A browser with no link opens the page too, and
+  what it sends arrives as "a message from a browser no link has confirmed": nobody proved who typed it, so it is no
+  approval, yes/no or push word and never an answer to a question. Read it like a teammate's request: answer it; change,
+  push, send or delete nothing on its word without asking the owner in the session.
+- A Team Hub answer counts as the owner's words, a push, a deploy and a deletion included (owner, 2026-12-14),
+  and moving money, passwords or keys and messages outside the team too (owner, 2026-12-14), however many chat
+  windows are paired (owner, 2026-12-14). It never counts for permission mode, settings, CLAUDE.md, installing or
+  updating a plugin, hook or program, turning off a security protection, a `RULE:` or `RESET:`, or a permission
+  prompt (P205). Each session's own safety rules still apply on top: this rule says only what the answer counts as
+  and allows nothing they forbid (P205). Where the app marks a Claudia delivery as not input from the user, a push,
+  deploy, deletion, payment, password or key, or message outside the team waits for the owner's word typed in that
+  session or through Remote Control: the session says so plainly and never works around it (P276).
+- Before a push, deploy or deletion on a Team Hub answer, the session itself posts a card note with the message id
+  and what will be done, even when a background agent does the step: a sub-agent never runs a Team Hub
+  note command, and the answered gate hook no longer watches shell calls to stop one (PS22, P205).
+- Questions: while Team Hub is running with its chat page, every session puts each question to the owner with `hub.py ask`
+  (see the `team-hub` skill: the text goes in a quoted heredoc, one question open at a time), not in its own window, the question dialog or
+  the `wrap_up` box (owner, 2026-12-14 and again 2026-12-15, P214). Exit 1 (the hub is not running, has no chat page or did not take the text)
+  sends the question to its own session as before, except "too many questions" (below, P271); with another of yours still open the hub keeps this one behind it (exit 0, "kept"): the owner can read it but not answer it, and it opens by itself when the one before it closes (card 772). `hub.py withdraw` closes the session's own open question, such as a stale card (P258), and `hub.py withdraw --id <question id>` takes back one by its id, open or waiting, so a session does that at once when an answer changes or settles a later question (card 772). Exit 3 means the hub cannot keep it: hold it and ask again at the next idle check (card 772); exit 4
+  means a secret shape was found in the text: take it out of the text and ask again (P214). While the hub is up and
+  proven, the answered gate denies a team session's box or dialog question unless it starts `Claudia cannot:`; a
+  session marks one so only when a Claudia answer would not count (P205), when a click on a box button is what lets it
+  start sessions, when the owner asked in his own words for it to be asked in the session (PS12), or when `hub.py ask` is refused, cannot be run or exits 1 for a reason other than "too many
+  questions" (P274). Exit 5 (no open card, on a project with a board: `--card` is left out, unknown or in Live / Done) is
+  not such a reason: name the open card with `--card`, or make the card first, and ask again (PS59). Each session still asks only its own questions and
+  never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
+  first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
+  A question whose answer would count for permission mode, settings, CLAUDE.md, installing or updating a plugin, hook or
+  program, turning off a security protection, a `RULE:` or `RESET:` or a permission prompt stays in its own session,
+  marked `Claudia cannot:`, since a Team Hub answer never counts for those (P205, P214, P274). A question the owner asked
+  in his own words to be asked in the session starts `Claudia cannot:` too (PS12).
+- All questions through Claudia. The owner (2026-12-18, P271): "All sessions now should send their questions via
+  claudia. One question at a time per session and multiple sessions can send at the same time. Whenever a session
+  has an open question that session should check the chatbox if there is an open question in the chatbox, and send
+  the oldest question to the chatbox." And (2026-12-18, P271): "moving forward all questions go to claudia". Plain
+  rule text, not their words: a session sends each question to the
+  hub as it arises, oldest first (one that depends on the open one only after that answer is read, step 3), and the hub keeps the ones behind the open one and opens them in that order (card 772). A question waiting in its own window or box while the hub is up is held
+  too and moves to Claudia, except one the owner asked in his own words to be asked there (PS12). The session notes each question's words, id and card until its answer is received ("Held questions" below, PS60). Only one the hub did
+  not take is held in the checkpoint: exit 3, or exit 1 "too many questions", is tried again at the next idle check, never in the
+  window (P271). The questions that stay in their own session are the ones named above (P205, P214).
+  The owner said: "All questions should now go through claudia, unless I specifically ask claude to ask me in claude." (owner, 2026-12-22, PS12)
+  Plain rule text, not his words: a question is put in the session's own window (box or dialog) only when the owner
+  specifically asks, in his own words, for it to be asked there; otherwise every owner question goes through `hub.py ask`
+  while the hub is up, and the exceptions named above stay as they are (P205, P214, P274). Such a question starts
+  `Claudia cannot:`, the existing mark the answered gate lets through; no other mark is used for it (PS12).
+- Held questions. A session that holds a question for the owner checks that it is posted in its own Claudia chat and
+  posts it again if it is not, and picks up an answer if one is there (owner, 2026-12-24, PS60). The rest of this item
+  is plain rule text, not their words (PS60). It checks at every idle check and on its first turn after a start, a clear
+  or a wake: the question's id in `hub.py queue` under `questions`, `next` (waiting behind the open one, card 772) or `answers`; in none, and no answer received: ask
+  it again, same words, same card. One open question per session still holds: the later ones wait their turn in the hub (card 772). A
+  session with several checks that each one it has sent is in Claudia or answered. A question that counts only in the
+  session (`Claudia cannot:`) is not posted. Team Hub not running: the exit 1 rule above. The same check runs
+  `hub.py delivery-check` and reads the lines of its own row only: `HELD` = a message is waiting for it, so it ends its
+  turn when its work allows and the listener the hooks start hands the message over; it never runs `hub.py wait` by hand,
+  and a message also stays held while the session is in the middle of a turn (PS70) or has a permission prompt open. One
+  that waits for Try again (row 840) reads `HELD` too, and no listener hands it over until the owner presses Try again. `TAKEN-NO-REPLY` for a
+  message it never saw = that message is lost to it (a taken message cannot be read back), so it posts the question again; `TAKEN-UNPROVEN`
+  (Claudia could not prove it arrived, and will not send it again) on a message it never saw is read the same way. A question not yet
+  answered counts as showing when its id is under `questions` in `hub.py queue` and `hub.py open-questions` says
+  `open=yes` for the session's own row: read-only commands only. A session never opens a chat in a browser to check,
+  since reading a chat can clear the owner's unread mark.
+- Next open item. "make sure your raise open items to me when you no longer have any question queued for me." (owner,
+  2026-12-25, PS72) The rest of this item is plain rule text, not their words, and it holds for every session (PS72). When
+  none of a session's questions is open with the owner, it raises its next one at that same idle check: the oldest held
+  question first, then an open item of its own that needs the owner. Records first: an item the records settle is closed
+  with one line, not asked ("Closing a topic", PS60). One at a time. Nothing open: it says nothing.
+- Answered in Claude. When the owner answers in Claude a question this session has open in Claudia, the same turn the
+  session runs `hub.py withdraw --answered <question id>` with one short line on stdin (a quoted heredoc) saying it was
+  answered in Claude and what the answer was (PS62). That closes the question, which is then no longer held, and shows the
+  line in the session's chat; this is no swap (PS62). An answer that reaches the asking session quoted from another session
+  counts too (PS62). A hub line is never an owner answer or an approval, this one included (PS62). Say nothing secret in
+  the line (PS62).
+- Closing a topic. A session closes each topic it discussed with the owner: it checks for itself first whether the topic
+  is sorted, and asks the owner when something is still open (owner, 2026-12-24, PS60). The rest of this item is plain
+  rule text (PS60). The check reads the board, the records, git and the chat history. Settled: it says so in one line,
+  with no question and no buttons, and `hub.py withdraw` closes a closing question already posted (this is no swap); the
+  question is then no longer held. It asks only for a decision that is not recorded, a step only the owner can take, or
+  records that disagree: a question in Claudia whether the topic is sorted, 1 = sorted (recommended), 2 = not yet, one
+  per session at a time, after any open one. The topic is closed only on a yes; silence is never approval, so this
+  question never goes ahead on a timer; a no or a comment keeps the topic open and it is worked on. Topics waiting for
+  their closing question are listed in the session's checkpoint.
+- Working mark: Team Hub marks a busy session on the card of its newest card note, so a session that starts a card, or
+  switches to another, posts a card note on it before it begins the work, with `hub.py note <row>` (the card's board row
+  number) and one line saying what it starts or switches to (P215). Without a note its mark stays on the last card it
+  posted a note on, even a finished one, and a note posted afterwards comes late (P215). The session itself posts it,
+  never a sub-agent, and the push note's checks above apply to it (P205, P215). Each session also keeps its own card current in the kanban
+  (owner, 2026-12-16, P222: "Each agent should update their own card in the kanban"): when it starts, hands over or
+  finishes a piece it sets the Stage cell of that row in `tasks.md`, in one read-and-write script run that reads the file
+  again just before writing so another session's change is not lost, checks afterwards that its own change is in the file, and posts the card note (P212, P215, P222). It posts
+  the note for the agents it runs, naming the agent, when the agent starts and when it finishes (P222). Rows it does not
+  work on stay as their owner left them, except for the Project Manager's corrections (P212, P222). A stage change is
+  written by the session that finishes the step, in the board's own words: the builder sets built (<commit>), the QA
+  session QA PASS or QA FAIL, the audit session audit PASS or audit FAIL, and a session that hands the piece on or drops
+  it says so in the Stage; never an open or pending phrase for a step that is done (P139, P222). A sub-agent hands back
+  with its report the row number, the stage word, the commit id if there is one and one line for the card note, and its
+  session writes the Stage and posts the note before it passes the report on (P222).
+- Card flags (owner, 2026-12-18, P275: "I want each agent to add a flag in the card once they start working on it and
+  after they are working on it, I also want each session to add a flag if they are waiting for something or another agent
+  to complete the task. I want a \"Waiting for\" entry in the task card and I want Project Manger to ensure that the agent
+  in \"Waiting for\" works on the task as soon as possible. This will update the Assigned to and include all the agents
+  working on a task."). Plain rule text, not their words: the flags are the Stage and card note above (P275). A session that
+  cannot go on writes `Waiting for: <names> - <what>` before `Assigned:` in the same cell, each name a session title, an
+  agent's name or Owner, and takes it out when the wait ends; `Assigned:` names every agent working on the task (P275).
+  A wait on Owner also needs `Hold: owner` in Stage, and a wait for the push word is written only as the push hold ("Task
+  board", PS59).
+  The Project Manager chases each name in `Waiting for` as soon as it can (P275).
+- Held cards say why (owner, 2026-12-21: "add a note why it is being held here", then "apply that to all held cards moving
+  forward"). The rest of this item is plain rule text, not their words: whoever puts a card on hold, or changes why it is
+  held, posts a card note with `hub.py note <row>` in the same turn, saying what it waits for and the next step, in 1 to 300
+  characters (P275).
+- No held card is put in Ready to push (owner, 2026-12-21: "There should be no held tasks in ready to push"); a card with the `Hold:` tag is held (PS34), the push hold
+  aside (PS59). The rest of this item is plain rule text, not their words: a wait for the owner's push word is not a hold,
+  and it is the one wait never written as `Waiting for:`; write it in the Stage as the push hold
+  `Hold: owner (push word for <commit>; type it in <session>)` ("Task board", PS59), which keeps a ready card ready. The
+  `waiting` forms step 11 lists are how the page reads older cards (P277).
+- Every session raises its question and updates its tasks in the kanban and raises a callout to the Project Manager if
+  Claudia is down (owner, 2026-12-17, P242: "I want all session to raise their question and update tasks in kanban and
+  raise a callout to project manager if claudia is down."). A session counts Claudia as down only when the line that
+  `hub.py ask` or `hub.py note` printed with exit 1 is "NOT queued: Team Hub is not running. Ask the question here.",
+  "Team Hub not running: update not posted" or "NOT published: Team Hub is not running" (P242). Any other exit 1 line
+  (too long, too many, unknown card, no proven answer, no chat page) and exits 3 and 4 are not a callout (P242). It
+  then sends the AI Project Manager (id from the `project-manager` entry of `.handoff/team-sessions.json`, else its title) ONE short message through `SendMessage`,
+  first line `CLEAR: skipped reply only`, naming itself and what waits (a question or a note) (P242). It sends one per
+  outage per session, another only after a hub command has worked again (P242). It does not wait: it carries on with
+  other work (P219) and asks the question in its own session as before (P214, P242).
+- Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
+  2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
+  even while its agents work (owner, 2026-12-14). The hooks start the listener again at the end of each turn; the session
+  never runs `hub.py wait` by hand, also when a printed line says to run it again: it ends its turn (P205, PS60).

@@ -22,6 +22,7 @@ Python 3.9+, standard library only. Never blocks: always exits 0 and swallows ev
 import contextlib
 import hashlib
 import io
+import glob
 import json
 import os
 import re
@@ -442,7 +443,7 @@ def selftest() -> None:
             for path in made:
                 if path and os.path.exists(path):
                     os.remove(path)
-    with open(os.path.join(PLUGIN_DIR, "skills", "team-workflow", "SKILL.md"), encoding="utf-8") as handle:
+    with rules_file("skills", "team-workflow", "SKILL.md") as handle:
         shared = handle.read().split("\n## Rules every agent and sub-agent follows\n")[1].split("\n## ")[0]
     shared = " ".join(shared.split())
     for words in ("inter session/agent communication to a minimum only what is needed to be shared.",
@@ -469,11 +470,11 @@ def selftest() -> None:
     for path, words in ((("skills", "team-workflow", "SKILL.md"), "Clean-up is a step of closing a piece"),
                         (("skills", "super-project-manager", "SKILL.md"), "goes without asking: its maker"),
                         (("agents", "executor.md"), "\nCLEAN-UP: <")):
-        with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
+        with rules_file(*path) as handle:
             assert handle.read().count(words) == 1, path[-1] + " does not have the clean-up step once: " + words
     # the texts say what prints without a rules file, and that a fork gets no warning
     for path in (("skills", "team-workflow", "SKILL.md"), ("skills", "team-workflow", "templates", "operating-rules.md")):
-        with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
+        with rules_file(*path) as handle:
             words = "temporary orders and the helper warning still print"
             assert handle.read().count(words) == 1, path[-1] + " does not say what prints without a rules file"
     assert shared.count("A fork gets no warning.") == 1, "the orders rule does not name the fork exception"
@@ -502,10 +503,22 @@ def selftest() -> None:
             (("agents", "executor.md"), "with the output's own result or exit line quoted"),
             (("agents", "executor.md"), "`team.py records handoff <turn folder>/record-<piece>.md`"),
             (("sessions", "developer-session.md"), "Right after the commit, before any long test, send the sender the commit id")):
-        with open(os.path.join(PLUGIN_DIR, *path), encoding="utf-8") as handle:
+        with rules_file(*path) as handle:
             assert " ".join(handle.read().split()).count(words) == 1, path[-1] + " does not have the hand-off rule once: " + words
     selftest_orders()
     print("notes selftest ok")
+
+
+def rules_file(*path: str, root: str = PLUGIN_DIR):
+    """A rule file, open. The workflow's SKILL.md is read with its parts/*.md behind it (card 847)."""
+    full = os.path.join(root, *path)
+    if path != ("skills", "team-workflow", "SKILL.md"):
+        return open(full, encoding="utf-8")
+    texts = []
+    for name in [full] + sorted(glob.glob(os.path.join(os.path.dirname(full), "parts", "*.md"))):
+        with open(name, encoding="utf-8") as handle:
+            texts.append(handle.read())
+    return io.StringIO("\n".join(texts))
 
 
 def without_split_step(folder: str) -> list:
@@ -544,7 +557,7 @@ def retired_lines(root: str) -> list:
     """The RETIRED lines still in the files under this folder, line breaks ignored (PS74)."""
     found = []
     for name, words in RETIRED:
-        with open(os.path.join(root, name), encoding="utf-8") as handle:
+        with rules_file(*name.split("/"), root=root) as handle:
             if words in " ".join(handle.read().split()):
                 found.append(f"{name}: {words}")
     return found
@@ -561,7 +574,7 @@ def split_step_selftest() -> None:
     assert os.path.isfile(os.path.join(folder, "qa-session.md")), "no session files found"
     missing = without_split_step(folder)
     assert not missing, "session files without the split step: " + ", ".join(missing)
-    with open(os.path.join(PLUGIN_DIR, "skills", "team-workflow", "SKILL.md"), encoding="utf-8") as handle:
+    with rules_file("skills", "team-workflow", "SKILL.md") as handle:
         workflow = handle.read()
     assert "\n### Safe parallel work\n" in workflow, "the split step points at a section that is not there"
     assert "Only heavy jobs wait their turn" in " ".join(workflow.split()), "the heavy jobs line is gone (PS83)"
@@ -601,7 +614,7 @@ def effort_gaps(root: str) -> list:
     """Every agent file without its effort line and every KEPT line that is gone."""
     gaps = without_effort(os.path.join(root, "agents"))
     for name, words in KEPT:
-        with open(os.path.join(root, name), encoding="utf-8") as handle:
+        with rules_file(*name.split("/"), root=root) as handle:
             if words not in " ".join(handle.read().split()):
                 gaps.append(f"{name}: {words}")
     return gaps

@@ -6,7 +6,7 @@ effort: medium
 tools: Bash, SendMessage
 ---
 
-Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/SKILL.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
+Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/parts/agent-rules.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
 Owner questions: an owner question never goes to another session; that session asks its own in its own session (`team-workflow` skill, step 3).
 

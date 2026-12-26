@@ -56,7 +56,7 @@ def marshall_checks_never_live():
         return " ".join(text.partition(heading)[2].partition("\n## ")[0].split())
 
     watch = part("agents/marshall.md", "\n## What you watch")
-    runs = part("skills/team-workflow/SKILL.md", "\n## Marshall\n")
+    runs = part("skills/team-workflow/parts/marshal.md", "\n## Marshall\n")
     limits = part("agents/marshall.md", "\n## Limits")
     when = watch.partition("**When you run**")[2].partition("**A. Helpers")[0]
     helpers = watch.partition("**A. Helpers")[2].partition("**B. Unsafe speed**")[0]
