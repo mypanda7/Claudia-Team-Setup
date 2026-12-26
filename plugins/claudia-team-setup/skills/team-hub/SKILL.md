@@ -183,7 +183,7 @@ still builds a local page for a project, which is served instead while it is the
 rebuilds `page-dist/` after `page/` changes (it needs Node and npm, and refuses uncommitted `page/` files), and `push-team`
 refuses a `page-dist/` not built from the `page/` it pushes.
 
-In a confirmed window, "Update Claudia" runs `claude plugin marketplace update` and `claude plugin update` for this plugin
+"Update Claudia" needs the PIN, like Push: a window opened by a link runs nothing until it is typed there. It runs `claude plugin marketplace update` and `claude plugin update` for this plugin
 only and reads their exit codes. The screen then moves to the page that ships with the plugin (a local build's `hub.html`
 is removed), and after a new version the hub restarts itself. Sessions are not stopped and nothing is pushed.
 

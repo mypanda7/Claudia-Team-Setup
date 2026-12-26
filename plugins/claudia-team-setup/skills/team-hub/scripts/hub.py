@@ -8615,18 +8615,33 @@ class Hub:
         self.log_dir, self.refused_at = None, {}  # (P267) serve gives the state folder; a refusal is logged once a minute per reason
         self.hand_lock = threading.Lock()  # (row 840 P4) ensure_log rewrites the file: one writer at a time
         # Update Claudia: serve sets `shipped`, the built page of the running plugin version; the last two are the selftest's seams
-        self.shipped, self.updating, self.leaving, self.update_lock = None, None, False, threading.Lock()
+        self.shipped, self.updating, self.leaving = None, None, False
         self.run_update, self.next_hub = run_update, spawn_serve
 
-    def update(self):
-        """POST /api/update: (code, body). The work runs on its own thread; nothing from the request reaches a command."""
+    def update(self, me):
+        """POST /api/update: (code, body). Behind the PIN gate of a push: the PIN is typed at the sign-in route, and only a browser it unlocked starts
+        an update; every press leaves one attempt line. The work runs on its own thread; nothing from the request reaches a command."""
+        ok, key, wid = self.chat.push_who(me)
+
+        def end(code, body, word):
+            push_note(self, wid, word, time.time(), "update")
+            return code, body
+        if not ok:
+            return end(403, {"error": "confirm"}, "locked")
+        if push_blocked_until(self.chat.db) > time.time():
+            return end(409, {"error": "blocked"}, "locked")
+        if not key or not unlock_valid(key, time.time()):  # no key: a window opened by a link
+            return end(403, {"error": "pin"}, "locked")
         exe = start_claude(self.claude, self.project)
         if not (exe and VERSION and self.log_dir and installed(os.path.join(os.path.expanduser("~"), ".claude"), self.project)[0]):
-            return 409, {"error": "unavailable"}
-        with self.update_lock:
+            return end(409, {"error": "unavailable"}, "off")
+        with self.chat.push_lock:  # shared with pushes and actions: one of them starts at a time
+            if not self.chat.confirmed(me) or not unlock_valid(key, time.time()):  # again: the wait for a turn may have ended either
+                return end(403, {"error": "pin"}, "locked")
             if self.updating in ("running", "updated") or push_busy(self):  # (row 737) not while a push or an action runs
-                return 409, {"error": "busy"}
+                return end(409, {"error": "busy"}, "busy")
             self.updating = "running"
+            end(200, {}, "started")
         threading.Thread(target=self._update, args=(exe,), daemon=True).start()
         return 200, {"state": "running"}
 
@@ -9199,7 +9214,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # (row 624) refused by default: only OPEN_POSTS and the two pairing routes are for an unconfirmed window
         if (method == "POST" and path not in OPEN_POSTS + ("/api/chat/pair", "/api/chat/pair-code")
                 and (me is None or not hub.chat.confirmed(me))):
-            if path in ("/api/board/push", "/api/board/push/confirm", "/api/action"):  # (row 679) a refused press leaves its line too
+            if path in ("/api/board/push", "/api/board/push/confirm", "/api/action", "/api/update"):  # (row 679) a refused press leaves its line too
                 push_note(hub, str(me), "locked", time.time())
             return self.err(403, "confirm")
         if path == "/api/chat/file" and method == "POST":
@@ -9586,7 +9601,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             refused, text = push_text(hub.project, op)
             return self.js(*(refused or hub.chat.push(text, op["rows"], keys(), me)))
         if path == "/api/update":
-            return self.js(*hub.update()) if op == {} else self.err(400, "bad_request")
+            return self.js(*hub.update(me)) if op == {} else self.err(400, "bad_request")
         if path == "/api/board/push/confirm":
             return self.js(*push_confirm(hub, op, me))
         if path == "/api/action":  # (row 737) the one route that runs a named action
@@ -10348,7 +10363,7 @@ def push_digest_mark(db, digest, now):
 def push_attempt(project, state_dir, device, word, now, action=None):
     """One line `<UTC time> <8 hex of a hash of the device id> <word>[ <action name>]` in `<state>/<project key>-push-attempts.log`; lines older
     than 90 days go on every write. A word outside PUSH_WORDS is a ValueError and nothing is written."""
-    if word not in PUSH_WORDS or (action is not None and action not in ACTIONS):
+    if word not in PUSH_WORDS or (action is not None and action not in ACTIONS and action != "update"):
         raise ValueError("word")
     path = os.path.join(state_dir, sha(project)[:16] + "-push-attempts.log")
     line = "%s %s %s%s\n" % (datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -16561,7 +16576,7 @@ def ui_selftest(hub, port, req, proj, state_dir, tmp):
 
 
 def update_selftest(hub, port, req, proj, tmp):
-    """Update Claudia: a confirmed window runs the two documented commands, then the screen is switched to the page that ships with the
+    """Update Claudia: a window its PIN unlocked runs the two documented commands, then the screen is switched to the page that ships with the
     plugin. A recorder stands for the CLI and for the successor hub; neither is ever started."""
     def put(path, data=b"x"):
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -16600,6 +16615,8 @@ def update_selftest(hub, port, req, proj, tmp):
     names = ("installed", "VERSION")
     keep = {n: globals()[n] for n in names}
     held = hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped, hub.run_update, hub.next_hub
+    saved, key = (UNLOCK["marks"], UNLOCK["block"]), "d:" + secrets.token_hex(8)
+    UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
     globals().update(installed=lambda home, project: now[0], VERSION="1.0.0")
     hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped = ChatStore(), exe, logs, ui, shipped(old)
     hub.run_update, hub.next_hub = runner, lambda *a: started.append(a)
@@ -16643,6 +16660,18 @@ def update_selftest(hub, port, req, proj, tmp):
         got = press()
         assert got[0] == 403 and b"confirm" in got[1], ("a press by an unconfirmed window", got[:2])
         del hub.chat._confirmed
+        # (row 723) the PIN gate of a push: a window a link opened starts nothing, also while another browser is unlocked
+        unlock_set(key, time.time())
+        got = press()
+        assert got[0] == 403 and json.loads(got[1]) == {"error": "pin"} and not calls and hub.updating is None, ("a link window with no PIN started an update", got[:2])
+        # a remembered browser: no PIN typed, one typed over a day ago, one typed before a PIN change
+        hub.chat.push_who = lambda me: (True, key, key[2:])
+        for mark, block, want in ((None, 0.0, (403, "pin")), (time.time() - UNLOCK_SECONDS, 0.0, (403, "pin")), (time.time(), time.time() + 60, (409, "blocked"))):
+            UNLOCK["marks"], UNLOCK["block"] = {key: mark} if mark else {}, block
+            got = press()
+            assert (got[0], json.loads(got[1]).get("error")) == want and not calls and hub.updating is None, ("an update started with no valid PIN", mark, block, got[:2])
+        UNLOCK["marks"], UNLOCK["block"] = {}, 0.0
+        unlock_set(key, time.time())  # the PIN is typed: every press below is an unlocked browser's
         assert press(b'{"x":1}')[0] == 400 and press(headers=dict(hd, Origin="http://evil.test"))[0] == 403
         hub.claude = None
         assert press()[0] == 409 and json.loads(press()[1])["error"] == "unavailable"
@@ -16663,6 +16692,9 @@ def update_selftest(hub, port, req, proj, tmp):
         assert [c[0] for c in calls] == [[exe, "plugin", "marketplace", "update", PLUGIN], [exe, "plugin", "update", PLUGIN + "@" + PLUGIN]], calls
         assert calls[0][1] == hub.project and calls[0][2]["GIT_TERMINAL_PROMPT"] == "0" and "CLAUDECODE" not in calls[0][2]
         assert not os.path.exists(local) and press()[0] == 409 and json.loads(press()[1])["error"] == "busy"
+        tries = pathlib.Path(logs, sha(hub.project)[:16] + "-push-attempts.log")
+        lines = tries.read_text(encoding="utf-8").splitlines() if tries.exists() else []
+        assert [" ".join(l.split(" ")[2:]) for l in lines][-3:] == ["started update", "busy update", "busy update"], ("an unlocked press leaves no attempt line", lines[-3:])
         hub.hand_over()
         assert started == [(os.path.join(new, "skills", "team-hub", "scripts", "hub.py"), hub.project, logs, "update")], started
         # already latest: the local page gives way to the shipped one, then nothing is left to do; no restart either time
@@ -16766,6 +16798,7 @@ def update_selftest(hub, port, req, proj, tmp):
         globals().update(keep)
         hub.chat, hub.claude, hub.log_dir, hub.ui, hub.shipped, hub.run_update, hub.next_hub = held
         hub.updating, hub.leaving = None, False
+        UNLOCK["marks"], UNLOCK["block"] = saved
 
 
 def kanban_selftest(hub, port, req, proj, tmp):
