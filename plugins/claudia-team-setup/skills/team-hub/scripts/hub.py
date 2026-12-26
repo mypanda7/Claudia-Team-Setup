@@ -2942,6 +2942,9 @@ def git_filters_off(head, at, env, kw, left):
     return [w for n in sorted(names) for v in ("clean=", "smudge=", "process=", "required=false") for w in ("-c", "filter.%s.%s" % (n, v))]
 
 
+GIT_LATE = [0]  # git calls that ran too long
+
+
 def run_git(git, project, args, out=False, timeout=None):
     """(exit code, stdout or None); (None, None) when git did not run or ran too long. Fixed argv, no shell, no GIT_*
     variables, no prompt, no stdin; stderr is dropped and stdout is read only when out is set, never logged or returned."""
@@ -2971,7 +2974,9 @@ def run_git(git, project, args, out=False, timeout=None):
         except BaseException:
             kill_tree(p)
             raise
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as e:
+        if isinstance(e, subprocess.TimeoutExpired):
+            GIT_LATE[0] += 1  # (card 887) "no" from a late git is no answer
         return None, None
     return p.returncode, o
 
@@ -4078,6 +4083,8 @@ def drop_pushed(project, rows):
                     tip = tip.strip().decode("ascii")
                     tips.append((repo, tip))
                     proofs += [(repo, sha) for sha in receipts(git, repo, tip)]
+        if git:
+            ids = [i for i in ids if not no_object(git, project, i)]
         held_by = lambda where, i: any(in_tip(git, repo, at, i) for repo, at in where)
         if ids and not cut and all(held_by(tips, i) for i in ids):
             r["col"] = "done"
@@ -4138,36 +4145,120 @@ def unproven(r, now):
                 r[k] = PUSH_TAG.sub("", r[k]).strip()
 
 
-def ready_check(project):
-    """(exit code, lines), card 857. Read-only: a card outside Ready to push and Live / Done whose Stage (before " Was: ") names the commit a
-    passing dry run proved, so it waits for the owner's push word unseen. 0 none, 1 some, 2 it could not check; never a card's text."""
-    git, p = git_exe(project), board_path(project)
-    try:
-        with open(p or "", "rb") as f:
-            head, rows = parse_kanban(f.read(MAXFILE + 1).decode("utf-8"))
-    except (OSError, UnicodeDecodeError):
-        head = False
-    if not git or not head:
-        return 2, ["ready-check: not checked, %s" % ("no readable task board" if git else "git not found")]
-    waiting, unread = set(), []
+def no_object(git, project, word):
+    """(card 887) True for a 16-hex word that git knows as no object in the project or the team clone: a question id, not a
+    commit. An ambiguous prefix or any git error is False."""
+    if len(word) != 16:
+        return False
+    for repo in filter(None, (project, team_repo(project))):
+        code, out = run_git(git, repo, ["rev-parse", "--disambiguate=" + word.lower()], True)
+        if code != 0 or out.strip():
+            return False
+    return True
+
+
+def waiting_runs(git, project):
+    """([(repo, its origin/main, the commit of a waiting dry run)], [the repos with no origin/main])."""
+    runs, unread = [], []
     for name, repo in (("project", project), ("team", team_repo(project))):
         if not repo:
             continue
         code, tip = run_git(git, repo, ["rev-parse", "--verify", "-q", "refs/remotes/origin/main"], True)
         if code != 0:
-            unread.append("ready-check: not checked, no origin/main in the %s repo" % name)
+            unread.append(name)
             continue
         tip = tip.strip().decode("ascii")
-        waiting.update(s for s in receipts(git, repo, tip) if s != tip)  # a receipt of origin/main has nothing to push
+        runs += [(repo, tip, s) for s in receipts(git, repo, tip) if s != tip]  # a receipt of origin/main has nothing to push
+    return runs, unread
+
+
+def board_columns(project):
+    """(the rows in the columns the page shows, the ids each names), or None with no readable board."""
+    try:
+        with open(board_path(project) or "", "rb") as f:
+            head, rows = parse_kanban(f.read(MAXFILE + 1).decode("utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not head:
+        return None
     # read the ids first: a card drop_pushed moves out of Ready loses its push hold, and a commit named only there with it
     named = [PUSHED_ID.findall(stage_parts(r["stage"])[0]) for r in rows]
-    drop_pushed(project, rows)  # the columns as the page shows them
-    bad = ["NOT IN READY TO PUSH: card %s shows in %s though a dry run of %s is waiting for the push word"
-           % (r["n"] if r["n"] and NUM_RE.fullmatch(r["n"]) else "?", r["col"], sha[:7])
-           for sha in sorted(waiting) for r, ids in zip(rows, named)
-           if r["col"] not in ("ready", "done") and any(sha.startswith(i.lower()) for i in ids)]
+    drop_pushed(project, rows)
+    return rows, named
+
+
+def carries(git, run, ids):
+    """(card 887) One of `ids` is a not-yet-live commit inside the dry run."""
+    repo, tip, head = run
+    return any(in_tip(git, repo, head, i) and not in_tip(git, repo, tip, i) for i in ids)
+
+
+def ask_overrides(state_dir, project):
+    return os.path.join(state_dir, sha(project)[:16] + "-ask-overrides.log")
+
+
+def uncarried_runs(project, text):
+    """(card 887) The waiting dry runs `text` names that no card in Ready to push carries; [] when that cannot be told."""
+    try:
+        late = GIT_LATE[0]
+        ids = [i.lower() for i in PUSHED_ID.findall(text)]
+        git = git_exe(project) if ids else None
+        runs = [r for r in waiting_runs(git, project)[0] if any(r[2].startswith(i) for i in ids)] if git else []
+        board = board_columns(project) if runs else None
+        if not board:
+            return []
+        ready = [i for r, named in zip(*board) if r["col"] == "ready" for i in named]
+        bare = sorted(r[2][:7] for r in runs if not carries(git, r, ready))
+        return bare if GIT_LATE[0] == late else []
+    except Exception:  # a check that cannot run never stops a question
+        return []
+
+
+def ready_check(project, state_dir=None):
+    """(exit code, lines), cards 857 and 887. Read-only. A finding: a card outside Ready to push and Live / Done whose Stage
+    (before " Was: ") names the commit a passing dry run proved, so it waits for the owner's push word unseen; or a waiting
+    dry run that no Ready card carries. CHECK and OVERRIDE lines are no finding. 0 none, 1 some, 2 it could not check;
+    never a card's text."""
+    late, git = GIT_LATE[0], git_exe(project)
+    board = board_columns(project)
+    if not git or not board:
+        return 2, ["ready-check: not checked, %s" % ("no readable task board" if git else "git not found")]
+    rows, named = board
+    runs, unread = waiting_runs(git, project)
+    unread = ["ready-check: not checked, no origin/main in the %s repo" % name for name in unread]
+    waiting = {s for _, _, s in runs}
+    held = {s for repo, _, s in runs  # a newer waiting dry run holds it
+            if any(other == repo and h != s and in_tip(git, repo, h, s) for other, _, h in runs)}
+    num = lambda r: r["n"] if r["n"] and NUM_RE.fullmatch(r["n"]) else "?"
+    bad = ["NOT IN READY TO PUSH: card %s shows in %s though a dry run of %s is waiting for the push word" % (num(r), r["col"], s[:7])
+           for s in sorted(waiting - held) for r, ids in zip(rows, named)
+           if r["col"] not in ("ready", "done") and any(s.startswith(i.lower()) for i in ids)]
+    ready = [i for r, ids in zip(rows, named) if r["col"] == "ready" for i in ids]
+    lost, look = [], []
+    for run in sorted(runs, key=lambda x: x[2]):
+        head = run[2]
+        if head in held:
+            continue
+        if not carries(git, run, ready):
+            lost.append("NOT IN READY TO PUSH: no card there names a commit of the waiting dry run of %s" % head[:7])
+        for r, ids in zip(rows, named):
+            part = [i for i in ids if not head.startswith(i.lower()) and carries(git, run, [i])]
+            if part and r["col"] not in ("ready", "done"):
+                look.append("CHECK: card %s shows in %s and names %s of the dry run of %s" % (num(r), r["col"], part[0][:7], head[:7]))
+    over = []
+    if state_dir:
+        week = datetime.fromtimestamp(time.time() - 7 * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            with open(ask_overrides(state_dir, project), encoding="utf-8") as f:
+                over = ["OVERRIDE: " + line for line in f.read().splitlines() if line[:20] >= week]
+        except (OSError, UnicodeDecodeError):
+            pass
+    if GIT_LATE[0] != late:
+        return 2, ["ready-check: not checked, git ran too long"]
     said = "ready-check: %d dry run(s) waiting, %d card(s) wrongly placed" % (len(waiting), len(bad))
-    return 1 if bad else 2 if unread else 0, bad + unread + [said]
+    if lost:
+        said += ", %d dry run(s) on no card there" % len(lost)
+    return 1 if bad or lost else 2 if unread else 0, bad + lost + look + over + unread + [said]
 
 
 def in_tip(git, repo, tip, sha):
@@ -8099,6 +8190,15 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
         return 1, "NOT queued: the question could not be checked. Ask it here."
     if clean != text:  # never echo the match (P202)
         return 4, "NOT queued: remove the secret or personal data"
+    bare = uncarried_runs(project, text)
+    if bare:  # (card 887) exit 7, never 1: it is not a reason to ask in the session
+        line = re.search(r"(?mi)^No ready card:(.*)$", text)  # a line, not a flag: the answered gate allows no new one
+        why = " ".join(line.group(1).split())[:200] if line else ""
+        if not why:
+            return 7, ("NOT queued: put the card in Ready to push first, naming %s (check with hub.py ready-check), then ask again. "
+                       "Do not ask it in the session instead. Override, logged: a line `No ready card: <reason>` in the question" % ", ".join(bare))
+        with open(ask_overrides(state_dir, project), "a", encoding="utf-8") as f:
+            f.write("%s %s %s\n" % (datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), ",".join(bare), why))
     st, why = client_hub(state_dir, project)
     if not st:
         return 1, "NOT queued: Team Hub is not running. Ask the question here.\n" + HUB_WHY[why]
@@ -16677,6 +16777,7 @@ def run_selftest():
         marks_whotag_selftest()
         ready_proof_selftest(tmp)
         ready_check_selftest(tmp)
+        ready_miss_selftest(tmp)
         marks_backfill_limits_selftest(tmp)
         good_stage_selftest(tmp)
         was_done_selftest(tmp)
@@ -17595,16 +17696,95 @@ def ready_check_selftest(tmp):
     hold = "Hold: owner (push word for %s; type it in DevOps)" % s
     clean = (0, ["ready-check: 1 dry run(s) waiting, 0 card(s) wrongly placed"])
     flagged = (1, ["NOT IN READY TO PUSH: card 7 shows in qa though a dry run of %s is waiting for the push word" % sha[:7],
-                   "ready-check: 1 dry run(s) waiting, 1 card(s) wrongly placed"])
+                   "NOT IN READY TO PUSH: no card there names a commit of the waiting dry run of %s" % sha[:7],
+                   "ready-check: 1 dry run(s) waiting, 1 card(s) wrongly placed, 1 dry run(s) on no card there"])
     got = check('audit PASS %s; Hold: owner (type "push %s" in DevOps)' % (s, s))
     assert got[0] == 1 and "card 7 shows in" in got[1][0], got
     assert check("audit PASS %s; %s" % (s, hold)) == clean, check("audit PASS %s; %s" % (s, hold))
     got = check("audit PASS %s; %s" % (other, hold))  # leaving Ready strips the hold, and the only mention of the commit with it
     assert got == flagged, got
-    assert check("built %s Was: dry run ready %s" % (other, s)) == clean, "history is not read"
-    assert check("built %s (was: dry run ready %s)" % (other, s)) == clean, "card 863: history in a bracket is not read"
+    bare = (1, ["NOT IN READY TO PUSH: no card there names a commit of the waiting dry run of %s" % sha[:7],
+                "ready-check: 1 dry run(s) waiting, 0 card(s) wrongly placed, 1 dry run(s) on no card there"])
+    assert check("built %s Was: dry run ready %s" % (other, s)) == bare, "history is not read"
+    assert check("built %s (was: dry run ready %s)" % (other, s)) == bare, "card 863: history in a bracket is not read"
     ready_receipt(pj, sha, "0" * 40)
     assert base != "0" * 40 and check("built " + s) == (0, ["ready-check: 0 dry run(s) waiting, 0 card(s) wrongly placed"]), check("built " + s)
+
+
+def ready_miss_selftest(tmp):
+    """(card 887) A waiting dry run no Ready card carries is named; a question id is no commit; its push ask is refused."""
+    pj, sd = os.path.join(tmp, "ready-miss"), os.path.join(tmp, "ready-miss-state")
+    folder = os.path.join(pj, ".handoff", "20260101-000000-tl")
+    os.makedirs(folder)
+    os.makedirs(os.path.join(pj, ".handoff", "checkpoints"))
+    os.makedirs(sd)
+    with open(os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"), "w") as f:
+        f.write("Turn folder: .handoff/20260101-000000-tl/\n")
+    inner = ready_fixture(pj)
+    base = ready_git(pj, "rev-parse", "HEAD^")
+    ready_git(pj, "commit", "-q", "--allow-empty", "-m", "more")
+    head = ready_git(pj, "rev-parse", "HEAD")
+    ready_receipt(pj, head, base)  # supersedes the dry run of `inner`
+    qid = secrets.token_hex(8)
+    board = os.path.join(folder, "tasks.md")
+
+    def check(stage, state=None):
+        with open(board, "w", encoding="utf-8") as f:
+            f.write("| # | Piece | Stage |\n|---|---|---|\n| 7 | p | %s |\n" % stage)
+        return ready_check(pj, state)
+
+    ready = lambda i: "audit PASS %s; Hold: owner (push word for %s; type it in DevOps)" % (i[:9], i[:9])
+    lost = "NOT IN READY TO PUSH: no card there names a commit of the waiting dry run of %s" % head[:7]
+    said = "ready-check: 2 dry run(s) waiting, 0 card(s) wrongly placed"
+    clean, bare = (0, [said]), (1, [lost, said + ", 1 dry run(s) on no card there"])
+    assert check(ready(inner)) == clean, ("a card naming its own commit of the release carries it", check(ready(inner)))
+    assert check("built") == bare, ("an uncarried dry run, the superseded one skipped", check("built"))
+    got = check("built " + inner[:9])
+    assert got == (1, [lost, "CHECK: card 7 shows in qa and names %s of the dry run of %s" % (inner[:7], head[:7]), bare[1][1]]), got
+    assert check("audit PASS %s; question %s" % (inner[:9], qid)) == clean, ("a question id is no commit", check("audit PASS %s; question %s" % (inner[:9], qid)))
+    assert check("audit PASS " + qid) == bare, ("a card with only an ignored id is not Ready", check("audit PASS " + qid))
+    assert check("audit PASS " + inner[:16]) == clean, ("a real 16-character prefix is a commit", check("audit PASS " + inner[:16]))
+    with open(os.path.join(pj, "CLAUDE.md"), "w") as f:
+        f.write("- TEAM REPO CLONE: %s\n" % os.path.join(tmp, "ready-miss-none"))
+    got = check("audit PASS %s; question %s" % (inner[:9], qid))
+    assert got[0] == 1 and lost in got[1], ("a git error keeps the word a commit", got)
+    os.remove(os.path.join(pj, "CLAUDE.md"))
+
+    text = "Push %s now?\n1 = yes" % head[:9]
+    ask = lambda words=text: ask_hub(words, "s", "h", pj, sd)
+    check("built")
+    code, line = ask()
+    assert code == 7 and head[:7] in line and "Ready to push" in line, (code, line)
+    assert ask(text + "\nNo ready card:  \nthanks")[0] == 7 and not os.listdir(sd), "a blank reason overrode"
+    assert ask("Ship it?")[0] == 1, "a question naming no dry run was stopped"  # 1: past the check, no hub runs here
+    code, line = ask(text + "\nNo ready card: the card is being split")
+    assert code == 1 and "Team Hub is not running" in line, (code, line)
+    code, lines = check("built", sd)
+    assert code == 1 and any(x.startswith("OVERRIDE: ") and head[:7] in x and x.endswith("the card is being split") for x in lines), lines
+    code, lines = check(ready(inner), sd)
+    assert code == 0 and len(lines) == 2, ("an override is listed and is no finding", code, lines)
+    assert ask()[0] == 1, "a carried dry run was stopped"
+    real = subprocess.Popen
+
+    class Late(real):  # merge-base runs too long
+        def communicate(self, *a, **kw):
+            got = super().communicate(*a, **kw)
+            if "merge-base" in self.args:
+                raise subprocess.TimeoutExpired(self.args, 0)
+            return got
+
+    subprocess.Popen = Late
+    try:
+        _pushed_cache.clear()
+        got = ask()
+        assert got[0] == 1, ("git ran too long, the question was stopped", got)
+        _pushed_cache.clear()
+        got = ready_check(pj)
+        assert got == (2, ["ready-check: not checked, git ran too long"]), got
+    finally:
+        subprocess.Popen = real
+    os.remove(board)
+    assert ask()[0] == 1, "a check that cannot run stopped the question"
 
 
 def ready_proof_selftest(tmp, only=None):
@@ -27049,6 +27229,7 @@ def main():
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
     p = sub.add_parser("ready-check")  # (card 857) read-only: cards a waiting dry run names outside Ready to push
     p.add_argument("--project")
+    p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)  # where `ask` logs its overrides (card 887)
     p = sub.add_parser("delivery-check")  # (row 724) read-only: held and taken owner messages, ids and row names, never text
     p.add_argument("--project")
     p.add_argument("--state-dir", default=os.environ.get("TEAM_HUB_STATE_DIR") or DEFAULT_STATE_DIR)
@@ -27134,7 +27315,7 @@ def main():
         while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
             project = os.path.dirname(project)
         by_name = {"open-questions": open_questions, "delivery-check": delivery_check, "stall-check": stall_check}
-        code, lines = ready_check(project) if a.cmd == "ready-check" else by_name[a.cmd](a.state_dir, project)
+        code, lines = ready_check(project, a.state_dir) if a.cmd == "ready-check" else by_name[a.cmd](a.state_dir, project)
         if lines or a.cmd == "open-questions":
             print("\n".join(lines))
         sys.exit(code)

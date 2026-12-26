@@ -86,7 +86,9 @@ question in your own session
 instead (P202), starting it `Claudia cannot:` if the hub is up (P274), except on "too many questions": hold it and try
 again later (P271). On exit 4 nothing was sent: remove it and ask again (P202). On exit 5 nothing was queued: name the open card with
 `--card`, or make the card first, and ask again; it is never a reason to ask in your own session or to mark a question
-`Claudia cannot:` (PS59). `note <n>` adds one line from stdin to
+`Claudia cannot:` (PS59). On exit 7 nothing was queued: the text names a waiting dry run that no card in Ready to push carries;
+put the card there (its Stage names the commit) and ask again, or add a line `No ready card: <reason>` to the question, which is logged and listed by
+`ready-check`; never ask in your own session instead (card 887). `note <n>` adds one line from stdin to
 card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are the session's hooks: wait for a
 message, send the turn's answer back, with each of those known shapes shown as [hidden] in it (P202).
 `wait` exits 2 and writes the message to stderr when it delivers one, or the hub's wake notice when it is handed one (P272), or, for the Community Manager's listener, the hub's fixed Community notice (it names no work: `hub.py group searches` and `hub.py group answers` read it), or the hub's idle notice (below, card 772), and never uses exit 2 for anything else; a flag
