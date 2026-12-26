@@ -95,12 +95,11 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     once more, then swapped (P145).
   - Drafts around a run are delegable too: test lists before QA runs, write-ups after,
     summaries, briefs, copy and code drafts. An audit is not sent to them (owner, 2026-12-09, P133).
-  - Use the free models as much as possible (owner, 2026-12-26): every session and agent sends each delegable text
-    part to the gateway first, with judges.
-  - Builds: for the Lead Developer, the platform developers and the `executor`, the free outside models are the
-    primary executor, under the executor-judge rules here (owner, 2026-12-26). They write the build draft first, in
-    small pieces through `cycle` with its judges; Claude checks each answer against the brief and applies it. What
-    stays here ("Not delegable" below and the project's own list) still does.
+  - Free models do, Claude validates (owner, 2026-12-26): every Claude session and agent breaks its tasks into
+    small pieces and assigns them to the free models, each under the executor-judge model; Claude's primary role is to
+    validate their output. In practice each delegable piece goes through `gateway.py cycle` with its judges, build
+    drafts included, and Claude checks each answer against the brief before applying it. A part done on Claude names
+    its exception ("Skipping it" below).
   - Skipping it is written `GATEWAY: none: <why it stayed here>`, naming what stays here (one list with "Not
     delegable" below): auth, permissions, payments, database, secrets, personal data, reading or
     writing files, running commands or tests, browsers, an owner question, an approval, a push or
