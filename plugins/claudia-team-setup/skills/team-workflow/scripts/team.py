@@ -1366,13 +1366,14 @@ BOARD_NOTHING_LEFT = re.compile(r"(?i)\s*(?:(?:none|nothing(?: is)?(?: left)?(?:
 def board_done_keep(hub, row: dict, open_subs: set, counts: dict):
     """Why a row the board shows in Live / Done stays on it (card 847), or None when it may be archived. A false keep is fine."""
     stage = row["stage"]
-    now = re.split(r" was: ", stage, 1, re.I)[0]  # the history after "Was:" never proves a card finished
-    moved = hub.MARK.fullmatch(stage.split(";")[-1].strip())
+    parts = hub.stage_parts(stage)
+    now = parts[0]  # the history after "Was:" never proves a card finished
+    moved = hub.stage_move(stage)[2]
     said = hub.UNAUDITED.sub(" ", now)  # a clause with not, once, until, before and the like proves nothing
     if not moved and (hub.stage_col(said)[0] != "done" or re.search(r"\b(?:queued|sent to|off hold)\b", now, re.I)
-                      or stage.endswith("\u2026") and now == stage):
+                      or stage.endswith("\u2026") and len(parts) == 1):
         return "its current stage does not say done"
-    nxt = re.split(r" was: ", row["next"] or "", 1, re.I)[0]
+    nxt = hub.stage_parts(row["next"] or "")[0]
     if "held" in row["tags"] or row.get("waiting"):
         return "held or waiting"
     # P<n> names a part of a card; hub.PARTIAL knows only S<n>
@@ -1518,6 +1519,11 @@ def board_archive_selftest() -> None:
     hub = hub_module()
     head = "| # | Piece | Stage | Next |\r\n|---|---|---|---|\r\n"
     row = lambda n, stage, nxt="Assigned: Builder": f"| {n} | piece {n} | {stage} | {nxt} |\r\n"
+    done = "card moved to Live / Done in Claudia 2030-01-01"
+    for stage, col, kept in (("reopened. Was: built; " + done, "qa", True), ("in review; %s Was: built" % done, "done", False),
+                             ("live (was: built) " + "x " * 4000, "done", True)):  # (card 863) an old move, a new one, a cut cell
+        got = hub.parse_kanban(head + row(1, stage, "None. Assigned: Builder"))[1][0]
+        assert (got["col"], bool(board_done_keep(hub, got, set(), {"1": 1}))) == (col, kept), ("card 863", stage[:80], got["col"])
     keep = [row(2, "building. Was: live"), row(3, "queued again. Was: done in abc1234, closed"), row(4, "P1 live, P2 not built"),
             row(5, "live. Hold: owner"), row(6, "live"), row(7, "live"), row(7, "live"),
             row(10, "P1 to P3 and P5 are live"), row(11, "queued again by your \"make it live\""),
@@ -1593,9 +1599,7 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
         cells = list(cells)
         k = head.index("stage")
         if k < len(cells):
-            parts = cells[k].split(";")
-            if hub.MARK.fullmatch(parts[-1].strip()):
-                cells[k] = ";".join(parts[:-1]).rstrip()
+            cells[k] = " ".join(hub.stage_move(cells[k])[:2]).strip()
         return tuple(cells)
 
     before = {unmoved(h, c) for h, c in board_table_rows(hub, old)}
@@ -2865,6 +2869,10 @@ def board_hold_selftest() -> None:
         page = hub_module().move_stage(old, 2, "card moved to QA in Claudia 2026-01-01")
         assert page != old and board_hold_problems(r, old, page) == ([], []), "the page's own move is not refused (PS76)"
         assert len(board_hold_problems(r, old, page.replace("| work |", "| more work |"))[0]) == 1, "an edit beside the move is (PS76)"
+        for tail in ("", "; card moved to Live / Done in Claudia 2025-01-01"):  # (card 863) the move goes before the history
+            was = head + row("built. Was: queued" + tail)
+            page = hub_module().move_stage(was, 2, "card moved to QA in Claudia 2026-01-01")
+            assert page != was and board_hold_problems(r, was, page) == ([], []), ("a move on a row with history", page)
         both = stops("waits for the owner", "work")
         assert len(both) == 2 and waits in both[0] and nobody in both[1], ("both said at once (PS76)", both)
 
