@@ -54,7 +54,7 @@ Split first (PS74): independent pieces go to one helper each, all at the same ti
 - Loops: one source repeats up to three rounds. Here a FAIL goes back through the tech lead, and a later round adds no new category unless something is broken (agent file, PS53).
 - Size limits (100, 300, 1,000 lines) and general hardening (bounded lists, query style): not a finding unless the
   brief or a project rule asks for it.
-- Privacy, consent, deletion and access faults always fail (agent file, PS54). Until live any other security doubt is not raised (`SECURITY QUEUE: none`, `team-workflow` skill, "Lean until live"); once live it goes under `SECURITY QUEUE:` and never holds the verdict.
+- Privacy, consent, deletion and access faults always fail (agent file, PS54). Until live any other security doubt is not raised (`SECURITY QUEUE: none`, `team-workflow` skill, "Lean until live"); once live it goes under `SECURITY QUEUE:` and never holds the verdict; only a sensitive change gets a check (card 842).
 - Style lists (fonts, dashes, shapes, icons): never a finding against the project's rules or approved copy and design.
 - No audit files, modes, announcements or settings from the design sources.
 

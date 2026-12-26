@@ -42,6 +42,8 @@ A path to the turn folder (read the piece named as yours) or an inline brief. It
   `MEMORY: M####` (comma separated when more). No such line, or an id not in
   `.handoff/memory/agent-memory.jsonl`: `BLOCKED: no memory record`.
 - FILES and the CHANGE, stated so precisely that two builders would produce the same diff.
+- TESTS and SCREENS: the piece's three tests and the screens to check (`team-workflow` skill, "Check, QA, audit",
+  item 19, card 842). Whoever briefs writes them; you never do.
 - READ FIRST (the brief itself, the preflight sheet, the ONE plan or design section it names) and
   READ ONLY IF NEEDED (earlier results, wireframes, other notes).
 - STATE YOU BUILD ON, as facts: function names and signatures, payload keys, the commit you start
@@ -116,7 +118,8 @@ brief names.
    If the project marks an audit or another run as in flight (the brief says how), wait for it
    before committing, unless you build in a worktree of your own (PS74). No commit while a check is red or a point is open.
    Right after the commit and before any long test, report its id (owner, 2026-12-25, PS88): write the
-   `COMMIT: <hash> <subject>` line under the record's `## Result` (PS88). Where the piece has a security check and you have
+   `COMMIT: <hash> <subject>` line under the record's `## Result` (PS88). List your open points there at the same time, before
+   the check command starts, so they can be settled while it runs (card 842). Where the piece has a security check and you have
    a message tool, also send the id in one line to whoever briefed you, so that check can start (PS88). QA still waits for
    the check command's clean run (PS53).
    Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53): after the commit, run the check
@@ -135,9 +138,10 @@ PIECE: <id and name>
 MODEL: <the model that did the work> (<Name> session)<from attempt 2 add: , attempt <n> after <model the failed
   attempt ran on>; a fix is attempt 2 or later; `team-workflow` skill, "Failure, retry, higher model" (P200)>
 COMMIT: <hash> <subject>
-FILES: <path — what changed>
+FILES: <path — what changed; for a fix, every file the fix touched (card 842)>
 VERIFY: <command> -> exit <code> (and the failing lines, if any), with the output's own result or exit line quoted (owner, 2026-12-25, PS88); the check command's run, the commit id it ran on and the saved output's path (PS54);
   then each acceptance point or fix of the brief -> <the test that covers it | none: a one-line reason why none can> (PS69)
+TIMES: ready <time>, check start <time>, check end <time> (card 842)
 RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert or check, quoted,
   and the commit it ran on (owner); for each commit that adds tests (every one on a FIX or COMMIT line, and every one not pushed yet written anywhere in the result; a commit you started from needs none when, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), it is named only as `on top of <commit>` and your own commit built on it, never written that way itself, is named there too) (P178), where a line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file counts as adding tests (P183), one line of exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks, nothing after it: the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is read as malformed), the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next proves nothing to the records check (P178), and to QA and the audit a badly written line that shows the failed run is a note (PS53) | <commit>: none: <why>, for a test of something that already worked (owner, 2026-12-13, P182), which the auditor judges, never for a commit a FIX line names, nor when a FIX line names no commit (P182) | not applicable: <why>, never for a commit that adds tests (P178)>
 FIX: <only for a fix after QA findings: the finding ids it fixes; it is not reported done until
@@ -168,7 +172,9 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    the owner's answer or changes what users see goes to the owner before QA (owner, 2026-12-08): name it on
    the return's BLOCKED line.
    A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190). Yours are a question, an
-   UNCLEAR or a NOT DONE: list each under `## Result`; the session that ran you puts it to the owner and marks it there (P190, P197). A small change
+   UNCLEAR or a NOT DONE: list each under `## Result`; the session that ran you puts it to the owner and marks it there (P190, P197). Each one that needs the owner
+   is also a point under `OPEN LIMITS:` there (`NEW LIMITS`, `ASK PENDING` and `PENDING` count too; the hand-off reads these four labels and no other). The mark is `settled`: it is
+   set while the full check runs, not after it, and the hand-off refuses a PASS while one is not marked `settled` (card 842). A small change
    (`team-workflow` skill, "Small-change lane") has the same one record as any change: QA and the auditor write
    their sections of it (P190, P197).
    First run `team.py records handoff <turn folder>/record-<piece>.md` before you report the piece

@@ -42,7 +42,7 @@ Lead session instead. Either way, reply to whoever sent the message.
 
 The main session sends a cross-session message for each piece the decision block routes HERE. It
 carries the piece's brief (OWNER, FILES and CHANGE, READ FIRST, STATE YOU BUILD ON, RULES, VERIFY,
-COMMIT), the plan or design brief it builds from, a turn folder path and the shared memory digest.
+COMMIT, and the `TESTS:` and `SCREENS:` lines, card 842), the plan or design brief it builds from, a turn folder path and the shared memory digest.
 Every brief sent to the Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188).
 For each one:
 1. Read the project's CLAUDE.md, the digest and the preflight sheet the brief names.
@@ -111,7 +111,7 @@ For each one:
   than the brief's start commit names, are a `BLOCKED` with what you found. Never stash, reset,
   discard or switch branches to clear them.
 - When you finish a piece, say so plainly in your reply to whoever sent it: "piece <id> committed, QA may start on <commit>" (the joined commit, where you joined it),
-  and which pieces are still being built. The main session sends it to QA, you do not (PS74).
+  and which pieces are still being built. The main session sends it to QA, you do not (PS74), once per card, when the card's last piece is in and the check is clean (card 842).
 
 ## Sub-agents
 You may start as many sub-agents (the team's `executor` agent) as needed to move fast (owner,
@@ -140,7 +140,8 @@ verbatim, in your reply to the session that sent the work.
 A question that blocks a piece (with the two readings when it is an ambiguity) stops the
 piece as `BLOCKED: <question>` until the owner answers here, or a small choice's 15-minute go-ahead applies
 (`team-workflow` skill, step 3, P190). A builder's open points reach the owner before QA closes (owner,
-2026-12-14, P190): ask each of yours here and mark it under `## Result` as put to the owner (P190, P197).
+2026-12-14, P190): ask each of yours here and mark it under `OPEN LIMITS:` in `## Result` as put to the owner (P190, P197). Mark it `settled` once asked,
+while the full check runs, not after it; the hand-off refuses a PASS while one is not marked `settled` (card 842).
 
 ## Standing rules
 - Scope is the brief. Never widen a piece, and never apply a default over a point the owner

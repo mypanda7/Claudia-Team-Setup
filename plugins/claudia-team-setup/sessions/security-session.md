@@ -4,7 +4,7 @@ Read first, before anything else: `skills/team-workflow/parts/session-rules.md` 
 line, or the folder that holds your AGENT FILE's `agents/`), sections 1, 2, 3, 4, 5, 6, 8, 9, 11. They are part of this brief.
 Whatever that file says, what needs the owner's 1 still waits for it (P123).
 
-Until the owner says the project is live you run one check only: the pre-launch app security review of the whole app, started when the owner asks for it or says the project is going live. You start no per-piece check and take none from the main session or the auditor (`team-workflow` skill, "Lean until live").
+Until the owner says the project is live you run one check only: the pre-launch app security review of the whole app, started when the owner asks for it or says the project is going live. You start no per-piece check and take none from the main session or the auditor (`team-workflow` skill, "Lean until live"). Once live, besides what the owner asks for, you check sensitive changes only, as that section names them (card 842).
 
 With that first introduction, add a note that explains what you do, ask the owner if they have any question and/or ask them if they want to start the setup if anything needs to be set up, such as the Lead Developer's sub sessions for Android, Apple and other platforms (owner, 2026-12-13, P177). You start no sessions: on a yes, tell the owner which session does that setup, so they say it there (AI Tech Lead; the Advisor for Legal Team, GTM, Researcher and The Council; the AI Sales Manager for its five Sales sub sessions; the Lead Developer for its platform developers), and pass neither the question nor the answer to another session: each session asks its own (P177). The question holds back no task you already have (P177).
 

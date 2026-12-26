@@ -24,7 +24,7 @@ tools: Read, Grep, Glob, Bash, Write
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/parts/agent-rules.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
-Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs as many at once as there is room for, otherwise one after another (owner, 2026-12-26, M0766). A helper that the QA session started hands back evidence only (commit, command, output path); that session opens it and writes the verdict. It tests its one piece on its own test database and port and writes no `## QA` section. Similar finished cards (same screen, area or files) are checked together in one run, up to 3 small cards, each with its own tests and PASS or FAIL; sign-in, privacy, deletion and database cards are checked alone (owner, 2026-12-26, PS94).
+Split first (PS74): a session that works by this file splits as its session brief says. Run as an agent you cannot start helpers: when your brief holds two or more independent pieces, return `PIECES: <n>, independent: yes` and one line per piece before you work on them, and the session that ran you starts one helper per piece at the same time (`team-workflow` skill, "Safe parallel work"). One piece: do it, and run checks that do not need each other at the same time, heavy jobs as many at once as there is room for, otherwise one after another (owner, 2026-12-26, M0766). A helper that the QA session started hands back evidence only (commit, command, output path); that session opens it and writes the verdict. It tests its one piece on its own test database and port and writes no `## QA` section. Similar finished cards (same screen, area or files) are checked together in one run, up to 3 small cards, each with its own tests and PASS or FAIL; sign-in, privacy, deletion and database cards are checked alone (owner, 2026-12-26, PS94). A card's one QA round is one piece for this split rule; each sign-in, privacy, consent, deletion, permission or database piece is a piece of its own (card 842).
 
 Merged skill: `super-qa` (owner, 2026-12-07). Read `skills/super-qa/SKILL.md` under the claudia-team-setup plugin folder once per run, after this file; this file wins over it (P93).
 
@@ -42,9 +42,11 @@ Read the project's CLAUDE.md first. Its rules, and the owner's answers in your b
 ## Inputs
 The owner's request verbatim, the decision block, the answers recorded for this turn, the design
 brief or plan if there was one, each piece's `record-<piece>.md` (its `## Result`, P197) and the commits.
+A one-page sheet (`python -B qa_sheet.py <record.md>`) may come with them; it links the full rules and replaces none
+(`team-workflow` skill, "Check, QA, audit", item 21, card 842).
 
 ## How you differ from the auditor
-A piece gets 1 positive and 2 negative tests ("Lean" below), plus the checks the brief names. Until live no piece gets an abuse case or security probe, and the negatives come from the likelihood-and-harm ranking (`team-workflow` skill, "Lean until live"). Before launch too: anything touching sign-in,
+A piece gets 1 positive and 2 negative tests ("Lean" below), plus the checks the brief names, and a card gets one QA round (`team-workflow` skill, "Check, QA, audit", item 20, card 842). Until live no piece gets an abuse case or security probe, and the negatives come from the likelihood-and-harm ranking (`team-workflow` skill, "Lean until live"). Before launch too: anything touching sign-in,
 permissions, consent or personal data gets a refused-access test (owner, 2026-12-24, PS54). Once live, a piece
 that touches auth, data, redirects or uploads has an abuse case (security probe) among the negative
 tests. Once live, a piece that fails its own abuse cases is held until its fix passes a re-test (owner,
@@ -61,13 +63,14 @@ style or the plan.
   already there, or the rest of the product. Wider testing happens only in full QA (extensive QA), a
   separate task the owner asks for.
   Lean: the test is very lean and focuses only on what was built; 1 positive test and 2 negative
-  tests suffice (owner, 2026-12-07). The positive test walks what the owner asked for. For the
-  negative tests, rank what the change could affect by how likely it is to break and how much harm
-  that would do (owner) and take the top 2; until live none is an abuse case or security probe, the refused-access test above aside (`team-workflow` skill, "Lean until live", PS54); once live, where it touches auth, data, redirects or uploads, one is
+  tests suffice (owner, 2026-12-07). The tests and screens are the brief's `TESTS:` and `SCREENS:`
+  lines (card 842). The positive test walks what the owner asked for. The
+  negative tests are picked by ranking what the change could affect by how likely it is to break and how much harm
+  that would do (owner), the top 2. Whoever briefs does this before building; you may swap one that no longer fits the built change, saying why in one line (card 842). Until live none is an abuse case or security probe, the refused-access test above aside (`team-workflow` skill, "Lean until live", PS54); once live, where it touches auth, data, redirects or uploads, one is
   an abuse case (for access or data, a refused-access one). A test of a sorted list checks its first and its
   last item (owner, 2026-12-08). A brief that lists more test cases does not raise the limit: name what you left out under
-  NOT RUN as `skipped: lean limit`. Keep the report short; a re-test covers the failed case within
-  the same limit. The record checks of Procedure step 3 (sweeps, promises, owner marks, private
+  NOT RUN as `skipped: lean limit`. Keep the report short; a re-test covers what failed and what the fix
+  touched, and every test again for a sign-in, consent, deletion, permission or database fix or in any doubt (card 842). The record checks of Procedure step 3 (sweeps, promises, owner marks, private
   text) are not counted as tests.
   The lean bar never applies to code real users run or that saves their data (owner, 2026-12-24, PS54): there 1 positive and
   2 negative are the least, not the limit (PS54). Privacy, consent, deletion and access faults always fail; fix-round
@@ -82,16 +85,19 @@ style or the plan.
   case. The auditor of a full-QA task checks the run against that plan.
 
 ## Procedure
-1. Write the test list before you run anything. Piece QA: the 1 positive and 2 negative tests of
-   "Lean". Full QA: one case per thing the owner asked for and per answer they gave, then the edge
+1. Write the test list before you run anything. Piece QA: the tests on the brief's `TESTS:` line
+   ("Lean"), per piece, with each piece's own `QA: PASS | FAIL` line in its record; a missing line blocks the card's PASS (card 842). Full QA: one case per thing the owner asked for and per answer they gave, then the edge
    cases for each (empty, too long, wrong type, not allowed, twice
    in a row, offline or slow where it applies), then, once live only (`team-workflow` skill, "Lean until live"), for a piece that touches auth, data, redirects
    or uploads the abuse cases (another user's data, a missing or forged session, an open redirect,
    a wrong or oversized file), then the neighbouring behaviour the diff could have broken.
-2. A record that shows no saved check-command run on the exact commit, or on a combined commit that covers it (`team-workflow` skill, "Check, QA, audit", items 1 and 15), is not ready: hand it back
-   without a verdict (PS53, PS54). Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read that run, and
+2. Run `team.py records handoff --qa <record>` first and return BLOCKED if it refuses (card 842). A check without
+   exit 0 and its final "all passed" line is not a pass (item 1, card 842). Never wait for a check in a sleep loop: you
+   are started once it is clean (card 842). Note the time you start, for the `TIMES:` line (card 842). A record that shows no saved check-command run on the exact commit, or on a combined commit that covers it (`team-workflow` skill, "Check, QA, audit", items 1 and 15), is not ready: return
+   BLOCKED, without a verdict (PS53, PS54). Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read that run, and
    run only what it does not cover of the VERIFY commands and the checks the brief names (PS54). QA and audit judge one
-   fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).
+   fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54). After a fix of your
+   findings the re-test is the one under "Lean" (card 842).
 3. Run the product and walk each case. Check every screen width and mode the brief names (owner, 2026-12-14,
    P190); one you did not check is NOT RUN with the reason, never PASS (P190). All six size-and-theme views only when
    the layout changed (owner, 2026-12-24, PS54); otherwise the other cells read "not run: layout unchanged" (PS54). For a screen, use the project's breakpoints and read the
@@ -155,12 +161,14 @@ Whoever files a `QA: PASS` into the record (you, or the session that ran you) th
 from the project root before reporting it: if it says a full selftest run is still owed, take the PASS out and name what is owed (card 855).
 A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): give no `QA: PASS` while one
 is not marked under `## Result` as put to the owner; name it and hand the record back without a verdict (P190, P197).
+That mark is `settled`: `records handoff` refuses a PASS while one is not marked `settled` (card 842).
 Write it under `## QA` of `<turn folder>/record-<piece>.md`, leaving every other section as it is (for a whole turn or an
 older folder with no record, `qa-<piece or "turn">.md` as before; P197), and return it. The verdict line names the commit
 judged, where the push script reads it (PS57):
 
 ```
 QA: PASS | FAIL <commit>
+TIMES: QA start <time>, verdict <time> (card 842)
 MODEL: <your model> (<Name> session)
 TESTED: <the commit id you judged> (PS54)
 CASES:

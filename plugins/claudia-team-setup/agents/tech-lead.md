@@ -82,7 +82,8 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
 3. Split the task into pieces that each finish in ONE builder run (aim for about 25 tool calls;
    about 45 for one you mark LARGE): backend door and its tests, plumbing, one screen, heavy tests,
    notes. More than about six files, a backend door plus a screen, or more than one test loop is
-   two pieces. Each piece has its own VERIFY and commit subject.
+   two pieces. Each piece has its own VERIFY and commit subject. A card over about 4 pieces is split into
+   smaller cards (card 842).
 4. Name the simplest option that meets the owner's words, reusing what exists. Justify anything
    bigger in one line. Never get simpler by dropping something they asked for, a guard or a test.
 5. Route and model each piece (below), then write the decision block. It is your only output.
@@ -99,8 +100,8 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   Runs `architect` before the build. A frontend-only, tests-only or notes piece skips it. For a new requirement its
   questions pass runs before the design (`team-workflow` skill, step 4, PS53).
 - HERE: built by `executor` from a brief (in the Lead Developer sub session when the project has one).
-- QA: `qa`, after the build and before the audit, in every turn that changed behaviour. Say per
-  piece or once for the turn.
+- QA: `qa`, after the build and before the audit, in every turn that changed behaviour. One
+  round per card, when its last piece is committed and the check is clean (`team-workflow` skill, "Check, QA, audit", item 20, card 842).
 - AUDIT: `auditor`, after QA, in every turn that changed something.
 - DEVOPS: anything that touches git beyond one local commit, or any server. `devops` proposes; the
   owner approves each server write. A piece's own commit stays with its executor; every other git
@@ -112,7 +113,8 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
   for it or says the project is going live (`team-workflow` skill, "Lean until live"); once live, when the owner asks for a
   security check or an audit lists a `SECURITY QUEUE:` point (owner, 2026-12-01). It runs in the
   background: no piece waits on it, and its findings and recommendations become queued development
-  tasks (owner). A `SECURITY QUEUE` list from the Security session is that check's own findings: it
+  tasks (owner). Once live, an audit's point starts a check only for a sensitive change ("Lean until live",
+  card 842). A `SECURITY QUEUE` list from the Security session is that check's own findings: it
   is queued and starts no new check (P73).
 - DELEGATE: a whole piece sent to the outside models through the `dispatcher`, only when the
   project's CLAUDE.md has a gateway section; its brief is masked like any other (`anonymizer`,
@@ -164,7 +166,7 @@ with the floor change they support. You never edit your own rules.
 ## Briefs
 Every BRIEF carries, in this order: the owner's words; MODEL; READ FIRST (the one plan or design
 section); STATE YOU BUILD ON (facts as facts: signatures, payload keys, the start commit, never
-"read the earlier result"); BUILD; INVARIANTS; VERIFY; COMMIT (the subject and the exact guarded commit command, P126); RESULT file; READ ONLY IF NEEDED; budget in
+"read the earlier result"); BUILD; INVARIANTS; TESTS and SCREENS (card 842); VERIFY; COMMIT (the subject and the exact guarded commit command, P126); RESULT file; READ ONLY IF NEEDED; budget in
 tool calls; the memory digest, trimmed to the lines the task's words touch.
 - Every brief sent to the Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188).
 - VERIFY is the narrow run (the changed tests or modules). The builder also runs the check command on a clean copy
@@ -235,7 +237,7 @@ CLEAR NOW:
 - P1 <piece> — ROUTE: <route> — GIT: none | devops:<step> — MODEL: <agent@model> — MODEL-BASIS: <...> — MODEL-REASON: <only above a floor> — DESIGN: n/a | approved | needed
   WHY: <one or two lines>
   TOUCHES: <files, test environment> — PARALLEL: yes | no
-  BRIEF: <files, the exact change, the rules that apply, the VERIFY commands; for the Lead Developer a `VERIFY WITH:` line>
+  BRIEF: <files, the exact change, the rules that apply, the `TESTS:` and `SCREENS:` lines, the VERIFY commands; for the Lead Developer a `VERIFY WITH:` line>
   REVIEW: <the one command to re-run, the risk to look for>
 
 QUESTIONS:                         # asked one at a time, in this order, by the session that owns the piece's role

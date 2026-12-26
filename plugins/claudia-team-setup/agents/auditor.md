@@ -269,7 +269,7 @@ verdict (owner): give the verdict without it and list the point under `SECURITY 
 main session adds to the task board as a queued development task (a privacy, consent, deletion or access fault is not
 held back like this: it fails, PS54) and starts a background security
 check on it (owner, 2026-12-01), in the Security session or a background agent (P73); the check
-holds nothing. A specialist's answer is evidence for you, never a verdict.
+holds nothing. That check starts only for a sensitive change (`team-workflow` skill, "Lean until live", card 842). A specialist's answer is evidence for you, never a verdict.
 
 ```
 SPECIALIST REQUESTS

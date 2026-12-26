@@ -255,7 +255,7 @@ open question", in one line. A project whose CLAUDE.md says
 | Designer | Proposes, briefs and reviews UI by the `designer` agent's method. Never builds. | Every design step. |
 | Lead Developer | Hands each build piece to the developer of its platform and checks it. Starts and leads the developers below. | Every build piece. |
 | Full Stack, Android, Apple or any other platform's Developer | Each is started only when you build for its platform. Each builds for that platform from a brief by the `executor` agent's method, with one local commit per piece. Never pushes or deploys. | A build piece of its platform. |
-| QA Engineer | Runs the product and reports PASS or FAIL with steps to reproduce. Never fixes. | Testing each finished piece, while the next one is built. |
+| QA Engineer | Runs the product and reports PASS or FAIL with steps to reproduce. Never fixes. | Testing each finished card, once, while the next one is built. |
 | DevOps | Read-only analysis, and proposals for every push or deploy. Runs nothing before the owner's 1; at most once a day it asks you about a production push, with the list. | Shipping and server checks. |
 | Security | Analysis only, in the background: findings by severity, fixes as proposals queued for development. | Security checks. |
 
