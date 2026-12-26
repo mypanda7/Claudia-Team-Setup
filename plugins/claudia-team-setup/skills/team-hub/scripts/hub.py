@@ -11331,7 +11331,7 @@ def push_press(hub, op, me, now=None):
 
 
 # --- (row 737 P1) named actions the hub runs itself. The list is this dict and nothing else (Security C4): name -> {"facts": fn(project) -> a dict
-# of what would happen, or None on any doubt; "run": fn(project, facts) -> (ok, a short line of counts)}. A new name is a code change.
+# of what would happen, or None on any doubt; "run": fn(project, facts, state folder) -> (ok, a short line of counts)}. A new name is a code change.
 ACTIONS = {}
 ACTION_BODY = {"name", "digest", "view", "pin"}
 ACTION_LINE = "claudia runs:"  # the CLAUDE.md line, typed by the owner: the names it lists are on, unknown words are ignored
@@ -11378,7 +11378,7 @@ def action_worker(hub, run, facts, wid, today, hour):
         if action_line(hub, "Claudia action started from window %s: %s, action %d today" % (short, name, today)):
             if hour == ACTION_OFTEN + 1:
                 action_line(hub, "Claudia has run %s %d times in the last hour" % (name, hour))
-            ok, said = ACTIONS[name]["run"](hub.project, facts)
+            ok, said = ACTIONS[name]["run"](hub.project, facts, hub.log_dir)
     except Exception:
         ok, said = False, "stopped by an error"
     try:
@@ -11485,6 +11485,225 @@ def action_recover(hub):
         action_line(hub, "Claudia action %s: cut off by a restart, not run again" % run["name"])
     except Exception:
         return
+
+
+# --- (row 737 P3) clean finished work copies (Security K1 to K8). Only git removes a copy, never with force; the branch always stays.
+CLEAN_FILE = ".handoff/cleanup-cleared.json"  # DevOps's list: names only, never a path
+CLEAN_MAX, CLEAN_ITEMS, CLEAN_IDLE, CLEAN_REMOVE_WAIT = 16 << 10, 20, 86400, 600
+CLEAN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+CLEAN_BUILD = {"node_modules", "dist", ".vite", ".cache", "__pycache__"}  # the only ignored folders a copy may hold
+CLEAN_ROOT = [None]  # None: the Claude folder of the temp folder; the selftest points it at a throwaway one
+
+
+def clean_load(project, now):
+    """(items, the file's sha256) of DevOps's list, or None on any doubt: a plain file of the exact shape, 1 to 20 items, at most a day old."""
+    try:
+        path = os.path.join(project, *CLEAN_FILE.split("/"))
+        if _is_link(os.path.join(project, ".handoff")) or _is_link(path) or not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        with open(path, "rb") as f:
+            raw = f.read(CLEAN_MAX + 1)
+        if len(raw) > CLEAN_MAX:
+            return None
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dups, parse_constant=lambda c: 1 / 0)
+        if (type(doc) is not dict or set(doc) != {"v", "at", "items"} or type(doc["v"]) is not int or doc["v"] != 1
+                or type(doc["at"]) is not str or not RELEASE_AT.fullmatch(doc["at"]) or type(doc["items"]) is not list
+                or not 1 <= len(doc["items"]) <= CLEAN_ITEMS):
+            return None
+        at = datetime.strptime(doc["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        if not now - 86400 <= at <= now + 300:
+            return None
+        for i in doc["items"]:
+            if (type(i) is not dict or set(i) != {"repo", "name", "head", "card"} or not all(type(v) is str for v in i.values())
+                    or i["repo"] not in PUSH_REPOS or not CLEAN_NAME.fullmatch(i["name"]) or not SHA40.fullmatch(i["head"])
+                    or not NUM_RE.fullmatch(i["card"])):
+                return None
+        if len({(i["repo"], i["name"]) for i in doc["items"]}) != len(doc["items"]):
+            return None
+        return doc["items"], hashlib.sha256(raw).hexdigest()
+    except (OSError, ValueError, UnicodeError, ZeroDivisionError, RecursionError, TypeError, KeyError):
+        return None
+
+
+def clean_copies(git, repo):
+    """`git worktree list` as dicts, the main folder first; [] when git cannot say."""
+    code, out = run_git(git, repo, ["worktree", "list", "--porcelain", "-z"], True)
+    copies = []
+    for line in (out or b"").decode("utf-8", "replace").split("\0") if code == 0 else []:
+        key, _, value = line.partition(" ")
+        if key == "worktree":
+            copies.append({"worktree": value})
+        elif key and copies:
+            copies[-1][key] = value
+    return copies
+
+
+def clean_scan(top):
+    """(links, env files) under `top` as relative paths with "/", never walking into a link; None on any doubt, a reparse point that is
+    neither a junction nor a symlink too (K3). An .env inside node_modules is a package's own file."""
+    links, envs, todo = [], [], [""]
+    try:
+        while todo:
+            at = todo.pop()
+            with os.scandir(os.path.join(top, at)) as entries:
+                for e in entries:
+                    rel = at + "/" + e.name if at else e.name
+                    if _is_link(e.path):
+                        st = os.lstat(e.path)
+                        if not stat.S_ISLNK(st.st_mode) and getattr(st, "st_reparse_tag", 0) not in (0xA0000003, 0xA000000C):
+                            return None
+                        links.append(rel)
+                    elif e.is_dir(follow_symlinks=False):
+                        todo.append(rel)
+                    elif e.name.lower().startswith(".env") and "node_modules" not in rel.split("/"):
+                        envs.append(rel)
+    except OSError:
+        return None
+    return links, envs
+
+
+def clean_unsaved(git, path, links):
+    """None, or why the copy's files are not all saved or build output. A link found by the scan, and what git sees through it, is not the
+    copy's own file. --no-optional-locks: looking must not rewrite the index, whose age counts as use."""
+    code, out = run_git(git, path, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignored"], True)
+    if code != 0 or out is None:
+        return "unreadable"
+    for entry in out.decode("utf-8", "replace").split("\0"):
+        if not entry:
+            continue
+        kind, name = entry[:2], entry[3:].rstrip("/")
+        if kind in ("??", "!!") and any(name == x or name.startswith(x + "/") for x in links):
+            continue
+        if kind != "!!":
+            return "unsaved changes"
+        if not CLEAN_BUILD.intersection(name.split("/")):
+            return "holds other files"
+    return None
+
+
+def clean_check(project, git, item, done, now):
+    """(None, the copy's real path, its links) when the listed item may go, else (a fixed word, None, []). Nothing is changed."""
+    no = lambda word: (word, None, [])
+    repo = _release_dir(project, item["repo"])
+    if not repo:
+        return no("not found")
+    copies = clean_copies(git, repo)
+    mine = [c for c in copies[1:] if os.path.basename(c["worktree"]) == item["name"]]  # [0] is the main folder: never
+    if len(mine) != 1:
+        return no("not found")
+    copy, path = mine[0], mine[0]["worktree"]
+    try:
+        real = os.path.realpath(path)
+        parts = os.path.relpath(real, os.path.realpath(CLEAN_ROOT[0] or os.path.join(tempfile.gettempdir(), "claude"))).split(os.sep)
+        if (_is_link(path) or len(parts) != 4 or parts[0] == ".." or parts[2] != "scratchpad"  # K2: <root>/<x>/<id>/scratchpad/<name>
+                or inside(os.path.realpath(HERE), real) or inside(os.path.realpath(project), real)):
+            return no("not a work copy folder")
+    except (OSError, ValueError):
+        return no("not found")
+    branch = copy.get("branch", "")
+    if "locked" in copy:
+        return no("locked")
+    if copy.get("HEAD") != item["head"]:
+        return no("changed since listed")
+    code, out = run_git(git, repo, ["rev-parse", "--verify", "-q", branch or "refs/heads/"], True)
+    if not branch.startswith("refs/heads/") or code != 0 or (out or b"").strip().decode("ascii", "replace") != item["head"]:
+        return no("no branch")  # K6: a detached head can be lost to git's own clean-up
+    if item["card"] not in done and run_git(git, repo, ["merge-base", "--is-ancestor", item["head"], "refs/heads/main"])[0] != 0:
+        return no("unfinished")
+    code, files = run_git(git, path, ["ls-files", "-s", "-z"], True)
+    code2, gitdir = run_git(git, path, ["rev-parse", "--absolute-git-dir"], True)
+    if code != 0 or code2 != 0 or files is None or not gitdir:
+        return no("unreadable")
+    tracked = [e.split("\t", 1) for e in files.decode("utf-8", "replace").split("\0") if "\t" in e]
+    if any(mode.startswith("120000") for mode, _ in tracked):
+        return no("holds a tracked link")
+    gitdir = gitdir.decode("utf-8", "replace").strip()
+    used = 0
+    for p in [os.path.join(path, n) for _, n in tracked] + [os.path.join(gitdir, *n) for n in (("index",), ("HEAD",), ("logs", "HEAD"))]:
+        try:
+            used = max(used, os.lstat(p).st_mtime)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return no("unreadable")
+    if now - used < CLEAN_IDLE:
+        return no("used today")
+    scan = clean_scan(path)
+    if scan is None:
+        return no("unreadable")
+    links, envs = scan
+    if set(envs) - {n for _, n in tracked}:
+        return no("holds other files")
+    word = clean_unsaved(git, path, links)
+    return no(word) if word else (None, path, links)
+
+
+def clean_done(project):
+    try:
+        doc = board_doc(project)
+        return {r["n"] for r in doc["rows"] if r["col"] == "done"} if doc["state"] == "ok" else set()
+    except Exception:
+        return set()
+
+
+def clean_facts(project, now=None):
+    """What a press would do: {list, items: [{repo, name, card, head, keep: a fixed word or None}]}, or None without a good list."""
+    now = time.time() if now is None else now
+    git, got = git_exe(project), clean_load(project, now)
+    if not (git and got):
+        return None
+    done = clean_done(project)
+    return {"list": got[1], "items": [{"repo": i["repo"], "name": i["name"], "card": i["card"], "head": i["head"][:7],
+                                       "keep": clean_check(project, git, i, done, now)[0]} for i in got[0]]}
+
+
+def clean_remove(project, git, item, done, now):
+    """"removed", or the fixed word why not. Every check again, then the links themselves, then a second look, then git without force."""
+    word, path, links = clean_check(project, git, item, done, now)
+    if word:
+        return word
+    try:
+        for rel in links:  # K3: the link only, never what it points at
+            full = os.path.join(path, *rel.split("/"))
+            if not _is_link(full):
+                return "unreadable"
+            try:
+                os.unlink(full)
+            except OSError:
+                os.rmdir(full)
+    except OSError:
+        return "in use"
+    scan = clean_scan(path)
+    if scan is None or scan[0] or clean_unsaved(git, path, []):
+        return "unsaved changes"
+    code, _ = run_git(git, _release_dir(project, item["repo"]), ["worktree", "remove", path], timeout=CLEAN_REMOVE_WAIT)
+    if code == 0 and not os.path.lexists(path):
+        return "removed"
+    return "in use" if os.path.lexists(os.path.join(path, ".git")) else "partly removed"
+
+
+def clean_run(project, facts, log_dir, now=None):
+    """The runner of the `clean` action: (True, the counts and which were kept), one log line per item."""
+    now = time.time() if now is None else now
+    git, got = git_exe(project), clean_load(project, now)
+    if not (git and got) or got[1] != facts["list"]:
+        return False, "the list changed"
+    done, removed, kept = clean_done(project), 0, []
+    for item, shown in zip(got[0], facts["items"]):
+        word = shown["keep"] or clean_remove(project, git, item, done, now)  # what was shown as kept stays kept
+        if word == "removed":
+            removed += 1
+        else:
+            kept.append("%s %s" % (item["name"], word))
+        try:
+            ensure_log(log_dir, "clean", "%s %s %s" % (item["repo"], item["head"][:7], "removed" if word == "removed" else "kept"),
+                       name="-%s-clean.log" % sha(project)[:16])
+        except Exception:
+            pass
+    return True, "removed %d, kept %d%s" % (removed, len(kept), ": " + ", ".join(kept) if kept else "")
+
+
+ACTIONS["clean"] = {"facts": clean_facts, "run": clean_run}
 
 
 def push_recover_loop(hub, project, stop, every=30):
@@ -12314,7 +12533,7 @@ def action_selftest():
             cs.pairs[pid] = {"revoked": False, "closed": False, "via": via, "device": d}
         hub = type("H", (), {"chat": cs, "project": pj, "log_dir": sd, "updating": None})()
         ACTIONS.clear()
-        ACTIONS["demo"] = {"facts": lambda p: {"n": state["n"]}, "run": lambda p, f: (runs.append(f), (True, "removed %d" % f["n"]))[1]}
+        ACTIONS["demo"] = {"facts": lambda p: {"n": state["n"]}, "run": lambda p, f, d: (runs.append(f), (True, "removed %d" % f["n"]))[1]}
         said = lambda: [m["text"] for m in cs.convs.get("devops", []) if m["from"] == "them"]
         t = time.time()
 
@@ -12358,15 +12577,16 @@ def action_selftest():
                 assert press()[0] == 200
             assert len([x for x in said() if x == "Claudia has run demo 4 times in the last hour"]) == 1 and len(runs) == 5, said()
             # one at a time, both ways
-            run = {"v": 1, "id": "ab12", "at": utc(), "cards": [], "repos": {}, "state": "running", "told": False}
+            before = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t - 5))  # not after the clock the presses are given
+            run = {"v": 1, "id": "ab12", "at": before, "cards": [], "repos": {}, "state": "running", "told": False}
             push_run_save(db, run)
             assert press() == (409, {"error": "busy"}) and len(runs) == 5, "FAIL an action ran during a push"
             push_run_save(db, dict(run, state="done", told=True))
             hub.updating = "running"
             assert press()[0] == 409 and len(runs) == 5, "FAIL an action ran during an update"
             hub.updating = None
-            push_doc_put(db, "action", {"v": 1, "id": "cd34", "at": utc(), "name": "demo", "state": "running"})
-            assert push_busy(hub) and press()[0] == 409 and len(runs) == 5, "FAIL a second run started"
+            push_doc_put(db, "action", {"v": 1, "id": "cd34", "at": before, "name": "demo", "state": "running"})
+            assert push_busy(hub, t) and press()[0] == 409 and len(runs) == 5, "FAIL a second run started"
             action_recover(hub)
             action_recover(hub)
             assert not push_busy(hub) and len([x for x in said() if "cut off" in x]) == 1 and len(runs) == 5, "FAIL the left-over run"
@@ -12398,6 +12618,97 @@ def action_selftest():
             UNLOCK["marks"], UNLOCK["block"] = saved[0], saved[1]
             VIEW_TOKENS.clear()
             VIEW_TOKENS.update(saved[2])
+
+
+def clean_selftest():
+    """(row 737 P3, K1 to K8) Throwaway repo and work copies only, with real links (a junction on Windows) to a folder holding a marker."""
+    import inspect
+    assert "clean" in ACTIONS, "FAIL there is no clean-up action"
+    env = dict({k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+
+    def g(cwd, *a):
+        r = subprocess.run(["git", "-C", cwd, "-c", "commit.gpgsign=false"] + list(a), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        assert r.returncode == 0, "FAIL git setup: " + " ".join(a)
+        return r.stdout.strip()
+
+    def link(target, at):
+        os.makedirs(os.path.dirname(at), exist_ok=True)
+        if WIN:
+            import _winapi
+            _winapi.CreateJunction(target, at)  # no right needed, so the case never skips
+        else:
+            os.symlink(target, at)
+
+    saved = CLEAN_ROOT[0]
+    with tempfile.TemporaryDirectory() as base:
+        base = os.path.realpath(base)
+        pj, sd, shared = (os.path.join(base, n) for n in ("acmeproj", "state", "shared"))
+        pad = os.path.join(base, "root", "s", "123", "scratchpad")
+        CLEAN_ROOT[0] = os.path.join(base, "root")
+        for d in (pj, sd, shared, pad):
+            os.makedirs(d)
+        marker = os.path.join(shared, "marker.txt")
+        pathlib.Path(marker).write_text("x")
+        g(pj, "init", "-q", "-b", "main")
+        pathlib.Path(pj, ".gitignore").write_text("node_modules\nnode_modules/\ndist/\n.env\n.handoff/\nCLAUDE.md\n")
+        pathlib.Path(pj, "f.txt").write_text("x")
+        g(pj, "add", "."), g(pj, "commit", "-q", "-m", "one")
+        head = g(pj, "rev-parse", "HEAD")
+
+        def copy(name, where=pad, branch=True):
+            path = os.path.join(where, name)
+            g(pj, "worktree", "add", "-q", *(["-b", "b-" + name] if branch else ["--detach"]), path, head)
+            return path
+
+        try:
+            now = time.time() + 2 * 86400  # two days on, so nothing just made counts as used
+            names = ("done1", "dirty", "secret", "detached", "locked", "moved", "open1", "outside")
+            done = copy("done1")
+            link(shared, os.path.join(done, "node_modules"))
+            link(shared, os.path.join(done, "sub", "node_modules"))
+            os.makedirs(os.path.join(done, "dist"))
+            pathlib.Path(done, "dist", "out.js").write_text("x")
+            pathlib.Path(copy("dirty"), "f.txt").write_text("changed")
+            pathlib.Path(copy("secret"), ".env").write_text("x")
+            copy("detached", branch=False)
+            g(pj, "worktree", "lock", copy("locked"))
+            moved = copy("moved")
+            g(moved, "commit", "-q", "--allow-empty", "-m", "later")
+            unfinished = copy("open1")
+            g(unfinished, "commit", "-q", "--allow-empty", "-m", "not merged")
+            copy("outside", where=os.path.join(base, "elsewhere"))
+            os.makedirs(os.path.join(pj, ".handoff"))
+            item = lambda n, h=head: {"repo": "project", "name": n, "head": h, "card": "668"}
+            items = [item(n, g(unfinished, "rev-parse", "HEAD") if n == "open1" else head) for n in names] + [item("gone")]
+            listed = {"v": 1, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "items": items}
+            put = lambda doc: pathlib.Path(pj, ".handoff", "cleanup-cleared.json").write_text(json.dumps(doc), encoding="utf-8")
+            put(listed)
+            # a list of another shape is no list: a path as a name, an extra key, no item, too old
+            for why, doc in (("a path", dict(listed, items=[item("../x")])), ("a key", dict(listed, x=1)), ("no item", dict(listed, items=[])),
+                             ("old", dict(listed, at="2020-01-01T00:00:00Z"))):
+                put(doc)
+                assert clean_facts(pj, now) is None, "FAIL read a list with " + why
+            put(listed)
+            early = clean_facts(pj, time.time() + 300 - 1)
+            assert early is None or early["items"][0]["keep"] == "used today", "FAIL a copy in use may go: %s" % early
+            facts = clean_facts(pj, now)
+            keeps = {i["name"]: i["keep"] for i in facts["items"]}
+            assert keeps == {"done1": None, "dirty": "unsaved changes", "secret": "holds other files", "detached": "no branch", "locked": "locked",
+                             "moved": "changed since listed", "open1": "unfinished", "outside": "not a work copy folder", "gone": "not found"}, keeps
+            assert os.path.exists(os.path.join(done, "node_modules")), "FAIL a look removed a link"
+            ok, said = clean_run(pj, facts, sd, now)
+            assert ok and said.startswith("removed 1, kept 8: dirty unsaved changes, "), said
+            assert not os.path.exists(done) and os.path.isfile(marker), "FAIL the copy stayed, or the link's target was emptied"
+            assert g(pj, "rev-parse", "b-done1") == head, "FAIL the branch is gone"
+            assert all(os.path.isdir(os.path.join(pad, n)) for n in names[1:-1]) and os.path.isdir(os.path.join(base, "elsewhere", "outside"))
+            with open(os.path.abspath(sd) + "-%s-clean.log" % sha(pj)[:16], encoding="utf-8") as f:
+                log = f.read()
+            assert " project %s removed" % head[:7] in log and log.count(" kept") == 8, log
+            assert clean_run(pj, dict(facts, list="0" * 64), sd, now) == (False, "the list changed")
+            assert "--" + "force" not in inspect.getsource(clean_remove) and "rmtree" not in inspect.getsource(clean_remove)
+        finally:
+            CLEAN_ROOT[0] = saved
 
 
 def push_view_selftest():
@@ -12711,6 +13022,7 @@ def selftest():
         push_route_selftest()
         push_view_selftest()
         action_selftest()
+        clean_selftest()
         push_address_selftest()
         push_mark_selftest()
         assert not unasked, "a window would have opened"
