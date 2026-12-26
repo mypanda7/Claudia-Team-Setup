@@ -6521,9 +6521,14 @@ class ChatStore:
     def _standin_rows(self, now):  # lock held: row -> the ids a stand-in may be started for, oldest first; never DevOps (F3)
         out = {}
         for r, m in self._typed():
-            if r in START_ROWS and r != "devops" and self._plain(m) and now - self.meta[m["id"]][0] >= QUICK_TELL:
+            if r in START_ROWS and r != "devops" and self._plain(m):
                 out.setdefault(r, []).append(m["id"])
         return out
+
+    def _settled(self, mid, now):
+        # lock held. A row is looked at once its newest message is QUICK_TELL old: one typed just before the start would have no grant
+        # and be refused as older than the start
+        return now - self.meta[mid][0] >= QUICK_TELL
 
     def _quiet(self, now):  # lock held. (Security T2) no listener for any row for STANDIN_QUIET
         if any(self._row_waits(r, now) for r in self.waiters):
@@ -6549,7 +6554,7 @@ class ChatStore:
                 return None
             for row, ids in self._standin_rows(now).items():
                 mid, g = ids[-1], self.grants.get(row)
-                if (g and now < g["until"] and any(i == g["mid"] for i in ids) or self._just_told(row, now)
+                if (g and now < g["until"] and any(i == g["mid"] for i in ids) or self._just_told(row, now) or not self._settled(mid, now)
                         or mid not in self.again and (mid in marks or now - self.tried.get(mid, -1e9) < STANDIN_AGAIN)):
                     continue
                 self.tried[mid] = now
@@ -6562,7 +6567,7 @@ class ChatStore:
         with self.lock:
             now, again = self.clock(), mid in self.again
             ids = self._standin_rows(now).get(row)
-            if self.closed or not (ids and ids[-1] == mid and self._quiet(now) and not self._just_told(row, now) and (again or all_off)):
+            if self.closed or not (ids and ids[-1] == mid and self._settled(mid, now) and self._quiet(now) and not self._just_told(row, now) and (again or all_off)):
                 return False
             marks = read_marks(self.auto_file)
             if marks is None or mid in marks and not again:
@@ -9047,17 +9052,17 @@ class Hub:
         all_off = all(r["status"] == "off" for r in team_rows(load_registry(self.project), listed, self.project))
         if not self.start_lock.acquire(blocking=False):
             return
-        try:
-            marked = []
+        marked, code = [], None
 
-            def mark(at):
-                marked.append(self.chat.grant_one(row, mid, at, all_off))
-                return marked[0]
+        def mark(at):
+            marked.append(self.chat.grant_one(row, mid, at, all_off))
+            return marked[0]
+        try:
             code = self._start(row, entry["title"], listed, None, mark)[0]
         finally:
             self.start_lock.release()
-        if code != 200 and marked == [True]:
-            self.chat.grant_drop(row)  # the launch failed: the message stays held, marked (Security T3)
+            if code != 200 and marked == [True]:
+                self.chat.grant_drop(row)  # the launch failed: the message stays held, marked (Security T3)
 
     def _start(self, row, title, listed, me, auto=None):  # (row 625) start_lock held; auto: (plan 792 B) a stand-in's last look
         d = self._record()
@@ -24967,6 +24972,37 @@ def standin_selftest(tmp, only=None):
         assert held("developer")["id"] == old["id"] and held("developer").get("skipped")
         assert look(3600) == 0, "a message held beside the granted one started another"
 
+    def two_messages_close_together():
+        rig()
+        first = send("developer", "qzxfirst")
+        now[0] += 15
+        second = send("developer", "qzxsecond")
+        assert look(5) == 0, "started while the newest message was 5 s old: it would be stranded"
+        assert look(QUICK_TELL) == 1
+        assert take()["id"] == second["id"] and first["state"] == "queued"
+
+    def a_message_typed_after_the_start_is_handed_over():  # open for Security: as for any session Claudia started
+        rig()
+        send("developer")
+        assert look() == 1
+        later = send("developer", "qzxlater")
+        later["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 2))
+        assert take() and take()["id"] == later["id"]
+
+    def a_broken_start_keeps_no_grant():
+        rig()
+        send("developer")
+
+        def boom(*a):
+            raise RuntimeError("broken")
+        hub.launch = boom
+        now[0] += STANDIN_QUIET + 1
+        try:
+            hub.stand_in()
+        except RuntimeError:
+            pass
+        assert not hub.chat.grants and held("developer")["state"] == "waiting", "a grant outlived its failed start"
+
     def never_starts_for():
         def none(what):
             assert not look() and not look(RETELL), what + " started a session"
@@ -25022,17 +25058,19 @@ def standin_selftest(tmp, only=None):
 
     def a_failed_start_is_not_repeated():
         rig()
+        send("designer")
+        assert look() == 1 and hub.chat.retry(send("designer")["id"], window())[0] == 429, "an automatic start was not counted"
+        rig()
         m = send("developer")
         fail.append(1)
         assert look() == 1 and held("developer")["state"] == "waiting"
+        os.remove(os.path.join(sd, "retries.json"))  # five minutes later, so only the mark of the message holds it back
         assert look(61) == 0 and look(3600) == 0, "repeated by itself"
         keep = hub.chat.convs["developer"], hub.chat.meta
         boot()  # the same held message and the same files
         hub.chat.convs["developer"], hub.chat.meta = keep
-        assert look() == 0, "repeated after a hub restart"
+        assert look() == 0 and look(61) == 0, "repeated after a hub restart"
         del fail[:]
-        assert hub.chat.retry(m["id"], window())[0] == 429, "the automatic start was not counted"
-        os.remove(os.path.join(sd, "retries.json"))  # five minutes later
         assert hub.chat.retry(m["id"], window())[0] == 200 and look() == 1, "Try again started nothing"
         assert take()["id"] == m["id"] and look(3600) == 0
         assert [x["id"] for x in hub.chat.convs["developer"]].count(m["id"]) == 1, "a copy was made"
@@ -25055,21 +25093,24 @@ def standin_selftest(tmp, only=None):
         assert hub.chat.retry(m["id"], window())[0] == 200 and not look(), "Try again gave a restored message to a stand-in"
 
     def checked_again_before_the_start():
-        for how in ("claimed", "revoked"):
+        for how in ("left alone", "claimed", "revoked", "written again"):
             cs = rig()
             pid = window()
             m = send("developer", pair=pid)
             assert not m.get("unconfirmed")
 
             def late():
+                if how == "written again" and len(cs.convs["developer"]) == 1:
+                    send("developer")  # takes the lock itself
+                    now[0] += QUICK_TELL
                 with cs.lock:
                     if how == "claimed":
                         m["state"] = "sent"
-                    else:
+                    elif how == "revoked":
                         cs._cut([pid], False)
                 return []
             hub.fetch = late
-            assert not look(), ("started though the message was " + how)
+            assert look() == (how == "left alone"), ("the last look before the start", how)
 
     def one_delivery_with_a_late_desktop_session():
         rig()
@@ -25136,7 +25177,8 @@ def standin_selftest(tmp, only=None):
         finally:
             globals()["write_state"] = real
 
-    cases = (one_grant_one_message, never_starts_for, only_when_nobody_is_up, a_failed_start_is_not_repeated,
+    cases = (one_grant_one_message, two_messages_close_together, a_message_typed_after_the_start_is_handed_over,
+             a_broken_start_keeps_no_grant, never_starts_for, only_when_nobody_is_up, a_failed_start_is_not_repeated,
              try_again_reaches_past_a_live_session, checked_again_before_the_start, one_delivery_with_a_late_desktop_session,
              the_grant_is_memory_only_and_ends, the_caps)
     real = globals()["load_registry"]
