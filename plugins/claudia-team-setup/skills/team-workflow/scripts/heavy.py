@@ -16,6 +16,8 @@ On Windows with LOCALAPPDATA set, each job's TEMP and TMP are set to the normal 
 one line of ~/.claude/claudia-team-setup/heavy-spill-dir; elsewhere they are left as they are (PS90, M0759).
 shortcut: a hung job holds the queue until it is reported and stopped, and a heavy.py killed on its own leaves its
 command running while the next one starts; add a time limit or a process group if either happens (PS90).
+shortcut: an older copy's ticket has no random value, so a leftover CLAUDIA_HEAVY_TICKET naming a live one still skips
+the queue and the pause; stop accepting such a ticket once no older copy is installed (card 850).
 
 A pass is saved and reused only for the same commit, command and environment, at the top of a git work tree with nothing
 changed, untracked or hidden from git status, and no submodule, before and after the run; anything else runs, and `run`
@@ -27,11 +29,13 @@ not part of the environment, and saved passes are never removed; use `run` where
 """
 import contextlib
 import csv
+import errno
 import hashlib
 import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -41,43 +45,61 @@ import time
 from pathlib import Path
 
 HELD = "CLAUDIA_HEAVY_TICKET"  # set for the job, so a heavy.py inside it does not wait for itself (PS90)
+NONCE = "CLAUDIA_HEAVY_NONCE"  # the random value in that job's ticket, as ticket numbers are used again (card 850)
+BUSY = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}  # a lock error that says another process holds it (card 850)
 POLL = 1.0
 CMD_UNSAFE = set('&|<>^%"\r\n')
 FAR = 1 << 30  # Windows locks bytes against readers too: lock one far past the text (PS90)
 # A session's or a shell's own ids and bookkeeping, which say nothing about a check's result. Every other variable is
 # part of the environment, so an unknown one means a rerun (card 845).
-NOISE = {HELD, "_", "PWD", "OLDPWD", "SHLVL", "CLAUDE_PID", "CLAUDE_EFFORT",
+NOISE = {HELD, NONCE, "_", "PWD", "OLDPWD", "SHLVL", "CLAUDE_PID", "CLAUDE_EFFORT",
          *("CLAUDE_CODE_" + name for name in ("SESSION_ID", "HOST_SESSION_ID", "CHILD_NOTES_DIR", "MESSAGING_SOCKET",
                                               "MESSAGING_TOKEN"))}
 SAMPLE = 30  # seconds of readings averaged before a second job (PS90, M0759)
 SETTLE = 60  # seconds the running job has had before they are taken (PS90, M0759)
 FLOOR = 20 << 30  # free bytes the normal temp folder's drive must have (PS90, M0759)
 
+
+def stop(why: str):
+    print("heavy: stopped:", why, file=sys.stderr, flush=True)
+    sys.exit(2)
+
+
+def refused(handle, error: OSError) -> bool:
+    """False for a busy lock. Anything else stops: read as busy it waits for ever, or takes a live ticket for gone."""
+    if error.errno not in BUSY:
+        stop(f"cannot lock {handle.name}: {error}")
+    return False
+
+
 if os.name == "nt":
     import msvcrt
 
-    def lock(handle, how=msvcrt.LK_NBLCK) -> bool:
+    def lock(handle) -> bool:
         handle.seek(FAR)
         try:
-            msvcrt.locking(handle.fileno(), how, 1)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
             return True
-        except OSError:
-            return False
+        except OSError as error:
+            return refused(handle, error)
 
     def unlock(handle) -> None:
-        lock(handle, msvcrt.LK_UNLCK)
+        handle.seek(FAR)
+        with contextlib.suppress(OSError):  # closing the file releases it too
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 else:
     import fcntl
 
-    def lock(handle, how=fcntl.LOCK_EX | fcntl.LOCK_NB) -> bool:
+    def lock(handle) -> bool:
         try:
-            fcntl.flock(handle, how)
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
-        except OSError:
-            return False
+        except OSError as error:
+            return refused(handle, error)
 
     def unlock(handle) -> None:
-        lock(handle, fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def queue_dir() -> Path:
@@ -98,11 +120,35 @@ def gate(folder: Path):
             unlock(handle)
 
 
+def tickets(folder: Path) -> list:
+    """The queue's tickets in order: regular files with a 12 digit name, whatever else is in the folder (card 850)."""
+    return sorted(path for path in folder.glob("*.job")
+                  if re.fullmatch(r"[0-9]{12}\.job", path.name) and path.is_file())
+
+
+def inside(folder: Path, held: Path) -> bool:
+    """Whether this process runs under the live ticket that the variable names (card 850)."""
+    if held.parent != folder:
+        return False
+    with gate(folder):  # a ticket is written under the gate, so it is never read half made
+        try:
+            with open(held, "r+b") as handle:
+                if lock(handle):
+                    unlock(handle)
+                    return False
+                handle.seek(0)
+                text = handle.read()
+        except OSError:
+            return False
+    nonce = re.search(rb"\nnonce (\w+)", text)  # none: an older heavy.py's ticket, which has only its number
+    return not nonce or nonce[1].decode() == os.environ.get(NONCE)
+
+
 def ahead(folder: Path, mine: Path) -> list:
     """What the live tickets before mine say; an unlocked one belongs to a process that is gone, and is removed (PS90)."""
     live = []
     with gate(folder):
-        for other in sorted(folder.glob("*.job")):
+        for other in tickets(folder):
             if other.name >= mine.name:
                 break
             try:
@@ -350,20 +396,25 @@ def run(command: list, job=subprocess.call) -> int:
         print('heavy: refused: cmd.exe would change these in an argument of a .cmd or .bat file: & | < > ^ % " or a new line. '
               "Leave them out (such as a version range in package.json instead).", file=sys.stderr, flush=True)
         return 2
-    held = Path(os.environ.get(HELD, ""))
-    if held.parent == folder and held.is_file():
+    if inside(folder, Path(os.environ.get(HELD, ""))):
         return job(command)
+    nonce = secrets.token_hex(8)
     with gate(folder):
-        number = max((int(p.stem) for p in folder.glob("*.job")), default=0) + 1
+        number = max((int(p.stem) for p in tickets(folder)), default=0) + 1
+        while (folder / f"{number:012d}.job").exists():  # such as a folder of that name
+            number += 1
         mine = folder / f"{number:012d}.job"
         handle = open(mine, "a+b")
-        lock(handle)
+        if not lock(handle):
+            handle.close()
+            mine.unlink()
+            stop(f"cannot lock this job's own ticket {mine}")
         # the job is this process's child: stopping this process alone would leave it running beside the next one (PS90)
         pid = os.getpid()
         tree = f"taskkill -PID {pid} -T -F" if os.name == "nt" else f"process {pid} and every process it started"
         # no arguments: they can hold a secret (PS90)
         handle.write(f"process {pid} since {time.strftime('%H:%M:%S')} in {os.getcwd()} "
-                     f"(to stop it, stop its whole process tree: {tree})".encode("utf-8"))
+                     f"(to stop it, stop its whole process tree: {tree})\nnonce {nonce}".encode("utf-8"))
         handle.flush()
     try:
         said = None
@@ -389,7 +440,7 @@ def run(command: list, job=subprocess.call) -> int:
             (folder / "alone").write_text(mine.name if not before and drive == "C" else "")
             handle.write(f"\nstarted {int(time.time())} {drive}".encode("utf-8"))
             handle.flush()
-        env = {**os.environ, HELD: str(mine)}
+        env = {**os.environ, HELD: str(mine), NONCE: nonce}
         place = spill if drive == "D" else temp
         if place:
             env.update(TEMP=str(place), TMP=str(place))
@@ -479,6 +530,7 @@ def check_selftest(home: Path, env: dict, me: str, job, go, until) -> None:
     again = expect(0, "the same commit, command and environment")
     assert "output of the check" in again.stdout and first in again.stdout and "reused" in again.stderr, again
     expect(0, "another session", CLAUDE_CODE_SESSION_ID="two")
+    expect(0, "another job's random value", CLAUDIA_HEAVY_NONCE=secrets.token_hex(8))
     expect(1, "another environment", NODE_ENV="other")
     expect(1, "a flag that changes what hooks do", CLAUDE_CODE_CHILD_SESSION="other")
     expect(1, "another command", "extra")
@@ -806,6 +858,108 @@ def rule_selftest() -> None:
         readings, FLOOR = real, floor
 
 
+def finished(me: str, env: dict, *args, seconds=30):
+    """(exit code, stderr) of one heavy.py call, (None, "") if it did not end in time and was stopped."""
+    try:
+        done = subprocess.run([sys.executable, *args] if me is None else [sys.executable, me, *args], env=env,
+                              cwd=env["HOME"], capture_output=True, text=True, timeout=seconds)
+    except subprocess.TimeoutExpired:
+        return None, ""
+    return done.returncode, done.stderr
+
+
+def own_home(home: Path, name: str):
+    """A home of its own for one test: (environment, queue folder)."""
+    mine = home / name
+    queue = mine / ".claude" / "claudia-team-setup" / "heavy-queue"
+    queue.mkdir(parents=True)
+    env = {key: value for key, value in os.environ.items() if not key.startswith("CLAUDIA_HEAVY_")}
+    return {**env, "HOME": str(mine), "USERPROFILE": str(mine)}, queue
+
+
+# A job under a new ticket: the ticket holds its random value, and the variable an older heavy.py reads is still a file.
+TICKET_JOB = """import os, pathlib, sys
+ticket = pathlib.Path(os.environ["CLAUDIA_HEAVY_TICKET"])
+sys.exit(not ticket.is_file() or ("\\nnonce " + os.environ.get("CLAUDIA_HEAVY_NONCE", "-")).encode() not in ticket.read_bytes())
+"""
+
+
+def ticket_selftest(home: Path, me: str) -> None:
+    """A leftover CLAUDIA_HEAVY_TICKET with a reused number skips nothing; a job's own parent, old or new, does (card 850)."""
+    env, queue = own_home(home, "nonce")
+    ticket, value = queue / "000000000001.job", secrets.token_hex(8)
+    new, old = f"process 1\nnonce {value}".encode(), b"process 1"
+    (queue / "paused").touch()
+
+    def skips(content: bytes, live=True, **variables) -> bool:
+        """Whether a job given this ticket's path ran through the pause instead of queueing."""
+        ticket.write_bytes(content)
+        with open(ticket, "r+b") as handle:
+            assert not live or lock(handle)
+            child = subprocess.Popen([sys.executable, me, "run", sys.executable, "-c", "pass"], cwd=env["HOME"],
+                                     env={**env, "CLAUDIA_HEAVY_TICKET": str(ticket), **variables},
+                                     stderr=subprocess.PIPE, text=True)
+            try:
+                ran = "waiting" not in child.stderr.readline()  # a job inside a job says nothing
+                if ran:
+                    child.wait(30)
+                return ran
+            finally:
+                child.kill()
+                child.wait(30)
+                child.stderr.close()
+
+    assert not skips(new), "a leftover variable without the ticket's value skipped the queue"
+    assert not skips(new, CLAUDIA_HEAVY_NONCE=secrets.token_hex(8)), "another ticket's value skipped the queue"
+    assert skips(new, CLAUDIA_HEAVY_NONCE=value), "a job inside a job queued behind its own parent"
+    assert skips(old), "a job inside an older heavy.py's job queued behind its own parent"
+    assert skips(old, CLAUDIA_HEAVY_NONCE=value), "a leftover value made a job queue behind its older parent"
+    assert not skips(old, live=False), "a ticket nobody holds skipped the queue"
+    (queue / "paused").unlink()
+    assert finished(me, env, "run", sys.executable, "-c", TICKET_JOB)[0] == 0, "the ticket and the job's variables differ"
+
+
+def stray_selftest(home: Path, me: str) -> None:
+    """Only regular files with a 12 digit name are tickets (card 850)."""
+    env, queue = own_home(home, "stray")
+    for name in ("000000000000.job", "000000000001.job"):
+        (queue / name).mkdir()
+    assert finished(me, env, "run", sys.executable, "-c", "pass", seconds=20)[0] == 0, "a folder named like a ticket blocked"
+    (queue / "note.job").write_text("x")
+    code, err = finished(me, env, "run", sys.executable, "-c", "pass", seconds=20)
+    assert code == 0, f"a stray .job file stopped the run: {err[-300:]}"
+
+
+# A heavy.py on which locking one file fails as where locking is not supported (card 850).
+UNLOCKABLE = """import errno, os, sys
+sys.path.insert(0, sys.argv.pop(1))
+import heavy
+target = sys.argv.pop(1)
+module, name = (heavy.msvcrt, "locking") if os.name == "nt" else (heavy.fcntl, "flock")
+real = getattr(module, name)
+def fail(handle, *args):
+    fd = handle if isinstance(handle, int) else handle.fileno()
+    if os.path.exists(target) and os.path.samestat(os.fstat(fd), os.stat(target)):
+        raise OSError(errno.ENOLCK, "no locks here")
+    return real(handle, *args)
+setattr(module, name, fail)
+heavy.main()
+"""
+
+
+def lock_selftest(home: Path, me: str) -> None:
+    """A lock error that is not "busy" stops with a message: the gate, a job's own ticket, another's (card 850)."""
+    for case, target in (("gate", "gate"), ("own", "000000000001.job"), ("other", "000000000001.job")):
+        env, queue = own_home(home, "lock-" + case)
+        if case == "other":
+            (queue / target).write_text("process 1")
+        ran = Path(env["HOME"]) / "ran"
+        code, err = finished(None, env, "-c", UNLOCKABLE, str(Path(me).parent), str(queue / target), "run",
+                             sys.executable, "-c", "open('ran', 'w').close()", seconds=20)
+        assert (code, ran.exists()) == (2, False) and "cannot lock" in err, \
+            f"{case}: locking unsupported: exit {code}, ran {ran.exists()}: {err[-300:]}"
+
+
 def selftest() -> None:
     rule_selftest()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -904,6 +1058,8 @@ def selftest() -> None:
                 assert stuck.wait(30) == 0 and queued.wait(30) == 0
             check_selftest(home, env, me, job, go, until)
             commit_selftest(home, env, me)
+            for test in (ticket_selftest, stray_selftest, lock_selftest):
+                test(home, me)
             assert not list(folder.glob("*.job")), "tickets left behind"
 
             if os.name == "nt":  # two at once, each with its own TEMP (PS90, M0759)
