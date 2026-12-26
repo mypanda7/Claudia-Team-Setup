@@ -922,7 +922,7 @@ def lead_do(db, op, who, row=None):
 
 
 # ---------- community groups ----------
-# Group names, links and notes come from the web and may be personal: kept in the database and its backups, never in a log, an
+# Group names, links and notes come from the web and may be personal: kept in the database, its backups and the copies a session delete keeps (group_copy), never in a log, an
 # error or a card; `hub.py group list`, `group answers` and `group searches` print them, to the console of the session that ran it.
 
 # the only list of platforms: growing it is one line here (the page reads it from GET /api/groups)
@@ -930,14 +930,14 @@ GROUP_PLATFORMS = (("facebook", "Facebook"), ("linkedin", "LinkedIn"))
 GROUP_STAGES = ("for-review", "joining", "attention", "waiting", "joined", "invalid")
 GROUP_TEXT = {"name": 200, "url": 2000, "members": 100}
 GROUP_NOTE_MAX, GROUPS_MAX, GROUP_NOTES_MAX = 4000, 2000, 200
-# the keys each operation takes besides "op"; the window route takes the eight it lists, the session route the nine it lists, from
-# the `community-manager` row alone
+# the keys each operation takes besides "op"; each route takes the ones it lists, the session route from the `community-manager`
+# row alone. A session deletes with `remove` and `clear`, which keep a copy first (group_copy), never with the window's `delete`
 GROUP_OPS = {"list": {"stage"}, "add": {"group"}, "move": {"id", "to"}, "note": {"id", "text"}, "delete": {"id"},
              "ask": {"id", "ask"}, "reject": {"id", "ask"}, "submit": {"id", "ask", "answers"}, "answers": set(), "sent": {"id"},
              "search": {"platform", "keywords", "every"}, "every": {"id", "every"}, "unsave": {"id"}, "searches": set(),
-             "done": {"run"}, "cannot": {"run"}}
+             "done": {"run"}, "cannot": {"run"}, "remove": {"ids"}, "clear": {"confirm"}}
 GROUP_WINDOW_OPS = ("add", "move", "note", "delete", "submit", "search", "every", "unsave")
-GROUP_SESSION_OPS = ("add", "list", "ask", "reject", "answers", "sent", "searches", "done", "cannot")
+GROUP_SESSION_OPS = ("add", "list", "move", "note", "remove", "clear", "ask", "reject", "answers", "sent", "searches", "done", "cannot")
 GROUP_SEARCH_OPS = ("search", "every", "unsave", "searches", "done", "cannot")
 GROUP_EVERY = {"6h": 21600, "daily": 86400, "weekly": 604800}  # seconds between two runs of a saved search
 GROUP_KEYWORDS, GROUP_SAVED_MAX, GROUP_LATE = 300, 20, 1800  # a hand search with no answer is late after GROUP_LATE seconds
@@ -1156,6 +1156,25 @@ def group_ask_new(given, old, rejected):
             "answers": [kept[q["q"]].pop(0) if kept.get(q["q"]) else "" for q in questions], "sent": "", "at": 0}
 
 
+def group_copy(path, c, rows):
+    """Writes the (id, url_key, body) rows a session is about to delete, with their notes, beside the database; its path. Refuses
+    when it cannot, so the delete's transaction rolls back."""
+    groups = [{"id": i, "url_key": key, "body": json.loads(body), "notes": [
+        {"at": at, "who": who, "text": text} for at, who, text in c.execute(
+            "SELECT at, who, text FROM group_notes WHERE grp = ? ORDER BY rowid", (i,))]} for i, key, body in rows]
+    to = "%s.deleted-%s-%s.json" % (path, utc("%Y%m%dT%H%M%SZ"), secrets.token_hex(4))
+    if not replace_file(to, json.dumps({"at": utc(), "groups": groups}).encode("ascii"), to + ".tmp"):
+        raise LeadRefused(503, {"error": "no_copy"})
+    return to
+
+
+def group_drop(c, gid, key):
+    """Removes one group and its notes and remembers its link, so a session's `add` skips it."""
+    c.execute("INSERT OR REPLACE INTO group_gone (url_key, at) VALUES (?, ?)", (key, utc()))
+    c.execute("DELETE FROM group_notes WHERE grp = ?", (gid,))
+    c.execute('DELETE FROM "groups" WHERE id = ?', (gid,))
+
+
 def group_do(db, op, by, who="Community Manager", now=None, busy=False):
     """(status, answer) of one operation whose keys the route has checked. `by` is "you" for the window and GROUP_ROW for a
     session; it, the stage and every time come from the hub. `who` is the session's title, the author of its notes."""
@@ -1190,13 +1209,19 @@ def group_do(db, op, by, who="Community Manager", now=None, busy=False):
             text = clean_text(text, GROUP_NOTE_MAX) if isinstance(text, str) else None
             if not text or any("\ud800" <= c <= "\udfff" for c in text):
                 raise LeadRefused(400, {"error": "bad_value", "field": "text"})
+        elif kind == "remove":
+            ids = op["ids"]
+            if not (isinstance(ids, list) and ids and all(isinstance(i, str) and TID_RE.fullmatch(i) for i in ids)):
+                raise LeadRefused(400, {"error": "bad_value", "field": "ids"})
+        elif kind == "clear" and type(op["confirm"]) is not int:
+            raise LeadRefused(400, {"error": "bad_value", "field": "confirm"})
         elif kind == "submit":
             ask_id, answers = op["ask"], op["answers"]
             if not (isinstance(ask_id, str) and TID_RE.fullmatch(ask_id)):
                 raise LeadRefused(400, {"error": "bad_value", "field": "ask"})
             if not isinstance(answers, list):
                 raise LeadRefused(400, {"error": "bad_value", "field": "answers"})
-        skipped, listed = [], []
+        skipped, listed, deleted = [], [], {"deleted": 0, "copy": ""}
 
         def change(c):  # one transaction
             if kind == "add":
@@ -1221,6 +1246,18 @@ def group_do(db, op, by, who="Community Manager", now=None, busy=False):
                         if a["sent"] == "waiting":
                             c.execute('UPDATE "groups" SET body = ? WHERE id = ?', (json.dumps(dict(b, ask=dict(a, sent="taken"))), i))
                 return
+            if kind in ("remove", "clear"):  # all or nothing: the copy first, then the rows
+                found = {i: (key, body) for i, key, body in c.execute('SELECT id, url_key, body FROM "groups" ORDER BY rowid')}
+                if kind == "clear" and op["confirm"] != len(found):
+                    raise LeadRefused(409, {"error": "count"})
+                gone = list(found) if kind == "clear" else list(dict.fromkeys(op["ids"]))
+                if any(i not in found for i in gone):
+                    raise LeadRefused(404, {"error": "gone"})
+                if gone:
+                    deleted.update(deleted=len(gone), copy=group_copy(db.path, c, [(i,) + found[i] for i in gone]))
+                for i in gone:
+                    group_drop(c, i, found[i][0])
+                return
             got = c.execute('SELECT url_key, body FROM "groups" WHERE id = ?', (gid,)).fetchone()
             if not got:
                 raise LeadRefused(404, {"error": "gone"})
@@ -1228,17 +1265,17 @@ def group_do(db, op, by, who="Community Manager", now=None, busy=False):
             ask = body.get("ask")
             save = lambda **more: c.execute('UPDATE "groups" SET body = ? WHERE id = ?', (json.dumps(dict(body, **more)), gid))
             if kind == "delete":
-                c.execute("INSERT OR REPLACE INTO group_gone (url_key, at) VALUES (?, ?)", (got[0], utc()))
-                c.execute("DELETE FROM group_notes WHERE grp = ?", (gid,))
-                c.execute('DELETE FROM "groups" WHERE id = ?', (gid,))
+                group_drop(c, gid, got[0])
             elif kind == "note":
                 if c.execute("SELECT count(*) FROM group_notes WHERE grp = ?", (gid,)).fetchone()[0] >= GROUP_NOTES_MAX:
                     raise LeadRefused(409, {"error": "full"})
-                c.execute("INSERT INTO group_notes (grp, at, who, text) VALUES (?, ?, ?, ?)", (gid, utc(), "You", text))
-            elif kind == "move":  # Needs Attention is entered and left by the Community Manager and by Submit alone; `sent` stays
-                if "attention" in (body["stage"], to):
+                c.execute("INSERT INTO group_notes (grp, at, who, text) VALUES (?, ?, ?, ?)", (gid, utc(), "You" if window else who, text))
+            elif kind == "move":  # Needs Attention is entered by `ask`/`reject` alone, and the window's move never leaves it
+                if to == "attention" or window and body["stage"] == "attention":
                     raise LeadRefused(409, {"error": "attention"})
-                save(stage=to)
+                # a session that puts a card into Waiting never brings back answers the owner took out of it
+                closed = not window and to == "waiting" and body["stage"] != "waiting" and ask
+                save(stage=to, **({"ask": dict(ask, sent="")} if closed else {}))
             elif kind in ("ask", "reject"):
                 if body["stage"] not in (("joining", "attention") if kind == "ask" else ("joining", "waiting")):
                     raise LeadRefused(409, {"error": "stage"})
@@ -1266,9 +1303,11 @@ def group_do(db, op, by, who="Community Manager", now=None, busy=False):
 
         if not (db and db.write(change)):
             raise LeadRefused(503, {"error": "not_saved"})
-        if kind == "delete":  # for good: the backup and the write-ahead file still hold it until these
+        if kind in ("delete", "remove", "clear"):  # the backup and the write-ahead file still hold it until these
             db.backup()
             db.read("PRAGMA wal_checkpoint(TRUNCATE)")
+        if kind in ("remove", "clear"):
+            return 200, deleted
         if not window:
             if kind == "answers":
                 return 200, {"rows": listed}
@@ -8495,6 +8534,14 @@ def group_args(action, args, read):
         return {"op": "add", "group": json.loads(read())}
     if action == "list" and len(args) <= 1:
         return {"op": "list", "stage": args[0] if args else ""}
+    if action == "move" and len(args) == 2:
+        return {"op": "move", "id": args[0], "to": args[1]}
+    if action == "note" and len(args) == 1:
+        return {"op": "note", "id": args[0], "text": read()}
+    if action == "delete" and args:
+        return {"op": "remove", "ids": args}
+    if action == "delete-all" and len(args) == 1 and re.fullmatch("[0-9]{1,6}", args[0]):
+        return {"op": "clear", "confirm": int(args[0])}
     if action in ("ask", "reject") and len(args) == 1:
         return {"op": action, "id": args[0], "ask": json.loads(read())}
     if action == "searches" and not args:
@@ -8515,7 +8562,7 @@ def group_hub(action, args, read, sid, host, project, state_dir):
     except ValueError:
         return 1, "NOT done: stdin is not a JSON object"
     if op is None:
-        return 1, "NOT done: use group add | list [stage] | ask <id> | reject <id> | answers | sent <id> | searches | done <run> | cannot <run>"
+        return 1, "NOT done: use group add | list [stage] | move <id> <stage> | note <id> | delete <id>... | delete-all <count> | ask <id> | reject <id> | answers | sent <id> | searches | done <run> | cannot <run>"
     body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op, ensure_ascii=False)}).encode("ascii")
     if len(body) > CHAT_MAXBODY:
         return 1, "NOT done: too long"
@@ -8531,8 +8578,16 @@ def group_hub(action, args, read, sid, host, project, state_dir):
         why = {"forbidden": "Team Hub does not know this session", "not_community": "Team Hub binds this session to a row other than the Community Manager",
                "bad_value": "bad value for %s" % d.get("field"), "bad_request": "bad request", "full": "no room for more",
                "gone": "no %s with that id" % ("search run" if action in ("done", "cannot") else "group"), "stage": "the group is not in a stage that allows it",
+               "attention": "only group ask or group reject puts a group into Needs Attention", "count": "the count is not the number of groups on the board; run group list",
+               "no_copy": "the copy could not be written, so nothing was deleted",
                "unavailable": "the database is not available", "not_saved": "Team Hub could not store it"}.get(d.get("error"), "no proven answer from Team Hub")
         return 1, "NOT done: %s" % why
+    if action == "move":
+        return 0, "group moved"
+    if action == "note":
+        return 0, "note added"
+    if action in ("delete", "delete-all"):
+        return 0, "deleted %d; a copy is in %s" % (d["deleted"], d["copy"]) if d["deleted"] else "nothing to delete"
     if action in ("list", "answers", "searches"):
         return 0, json.dumps(d["rows"], ensure_ascii=True)  # safe in every console
     if action in ("done", "cannot"):
@@ -8542,7 +8597,7 @@ def group_hub(action, args, read, sid, host, project, state_dir):
     if action == "sent":
         return 0, "answers closed"
     if "skipped" in d:
-        return 0, "skipped: " + {"board": "already on the board", "deleted": "the owner deleted it"}[d["skipped"]]
+        return 0, "skipped: " + {"board": "already on the board", "deleted": "it was deleted"}[d["skipped"]]
     return 0, "group added: %s" % d["id"]
 
 
@@ -9772,7 +9827,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.err(400, "bad_request")
                 who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or found[0]
                 return self.js(*lead_do(hub.chat.db, lead, who, found[0]))
-            if path == "/api/chat/groups":  # the Community Manager row alone: it adds (always to For Review), lists, and reads or reports the entry questions, answers and searches, nothing else
+            if path == "/api/chat/groups":  # the Community Manager row alone: it adds (always to For Review), lists, moves, notes, deletes, and reads or reports the entry questions, answers and searches; never `submit`
                 if found[0] != GROUP_ROW:
                     return self.err(403, "not_community")
                 try:
@@ -17046,6 +17101,7 @@ def run_selftest():
             group_ask_selftest(hub, port, req, proj, tmp)
             group_search_selftest(hub, port, req, proj, tmp)
             group_wake_selftest(hub, port, req, proj, tmp)
+            group_power_selftest(hub, port, req, proj, tmp)
             stall_selftest(hub, port, req, proj, tmp)
             preview_selftest(hub, port, req, proj, tmp)
             rooms_selftest(hub, port, req, proj, tmp)
@@ -21664,7 +21720,7 @@ def picture_selftest(hub, port, req, proj, tmp):
 def groups_selftest(hub, port, req, proj, tmp):
     """Community groups in the database: an older file keeps its data and gets the tables, only a session bound to the Community
     Manager row adds (always to For Review) and lists, the same group under another form of its link is one group, a deleted
-    group stays out of the session's adds, and only a confirmed window reads, adds, moves, notes, deletes, submits answers and starts searches. Invented groups only."""
+    group stays out of the session's adds, and of the windows only a confirmed one reads, adds, moves, notes, deletes, submits answers and starts searches. Invented groups only."""
     uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
     cm, gen = uid(21), uid(11)
     FB = "https://www.facebook.com/groups/abc"
@@ -21725,7 +21781,7 @@ def groups_selftest(hub, port, req, proj, tmp):
         # a stage, a by or an id in the object is a bad value; nothing was written
         for more in ({"stage": "joined"}, {"by": "you"}, {"id": "0" * 16}):
             assert session(add("https://www.facebook.com/groups/other", **more)) == (400, {"error": "bad_value", "field": "unknown"}), more
-        assert session({"op": "add", "group": [], "x": 1})[0] == 400 and session({"op": "move", "id": gid, "to": "joined"})[0] == 400
+        assert session({"op": "add", "group": [], "x": 1})[0] == 400
         assert session({"op": "delete", "id": gid})[0] == 400 and len(window()[1]["rows"]) == 1
         # only that row: another session, an unbound one, a wrong proof letter, a browser header
         assert session(add("https://www.facebook.com/groups/other"), "s-gen", gen) == (403, {"error": "not_community"})
@@ -21880,7 +21936,7 @@ def groups_selftest(hub, port, req, proj, tmp):
         assert cli("{}", "add") == (1, "NOT done: bad value for platform")
         assert cli(one, "add", host=gen, sid="s-gen") == (1, "NOT done: Team Hub binds this session to a row other than the Community Manager")
         gone = window()[1]["rows"][-1]["id"]
-        assert window({"op": "delete", "id": gone})[0] == 200 and cli(one, "add") == (0, "skipped: the owner deleted it")
+        assert window({"op": "delete", "id": gone})[0] == 200 and cli(one, "add") == (0, "skipped: it was deleted")
 
         shown = window()
         db.close()  # a hub restart: a new store on the same file
@@ -21897,6 +21953,140 @@ def groups_selftest(hub, port, req, proj, tmp):
     finally:
         if hub.chat.db:
             hub.chat.db.close()
+        hub.chat, hub.fetch = was
+        with open(reg_file, "wb") as f:
+            f.write(reg_was)
+
+
+def group_power_selftest(hub, port, req, proj, tmp):
+    """The Community Manager's session moves, notes and deletes (one, several, all). Every session delete keeps a copy first or
+    deletes nothing, and no move or delete makes `answers` list what the owner did not submit. Invented groups only."""
+    uid = lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    cm, gen = uid(21), uid(11)
+    home = os.path.join(tmp, "power")
+    os.makedirs(home)
+    db = Db(os.path.join(home, "power.db"))
+    reg_file = os.path.join(proj, ".handoff", "team-sessions.json")
+    with open(reg_file, "rb") as f:
+        reg_was = f.read()
+    with open(reg_file, "w", encoding="utf-8") as f:
+        json.dump(dict(json.loads(reg_was), **{"community-manager": {"id": cm, "title": "Community Manager"},
+                                               "lead-gen": {"id": gen, "title": "Lead Gen"}}), f)
+    agents = [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": "idle"} for s in ("s-cm", "s-gen")]
+    was = hub.chat, hub.fetch
+    hub.chat, hub.fetch = ChatStore(), lambda: agents
+    hub.chat.db = db
+
+    def session(op, sid="s-cm", host=cm):
+        body = json.dumps({"sid": sid, "host": host, "text": json.dumps(op)}).encode("ascii")
+        n = secrets.token_hex(16)
+        c, d, _ = req("POST", "/api/chat/groups", {"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Proof": proof(
+            hub.key, "g", port, "POST|/api/chat/groups|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def window(op=None):
+        method, body = ("GET", None) if op is None else ("POST", json.dumps(op).encode("ascii"))
+        c, d, _ = req(method, "/api/groups", {"Test-Signer": hub.key, "Test-Confirmed": "1", "Content-Type": "application/json"}, body)
+        return c, json.loads(d) if d[:1] == b"{" else d
+
+    def add(n):
+        c, d = session({"op": "add", "group": {"platform": "facebook", "url": "https://www.facebook.com/groups/power%d" % n}})
+        assert c == 200, (c, d)
+        return d["id"]
+
+    ids = lambda: [r["id"] for r in window()[1]["rows"]]
+    row = lambda gid: [r for r in window()[1]["rows"] if r["id"] == gid][0]
+    listed = lambda: [r["id"] for r in session({"op": "answers"})[1]["rows"]]
+    copies = lambda: sorted(n for n in os.listdir(home) if n.endswith(".json"))
+
+    def held(name):
+        with open(os.path.join(home, name), encoding="utf-8") as f:
+            return json.load(f)["groups"]
+
+    move = lambda gid, to: session({"op": "move", "id": gid, "to": to})
+    QS = [{"q": "Why?", "optional": False}]
+
+    def submitted(gid):
+        assert move(gid, "joining")[0] == 200
+        assert session({"op": "ask", "id": gid, "ask": {"why": "w", "questions": QS}})[0] == 200
+        assert window({"op": "submit", "id": gid, "ask": row(gid)["ask"]["id"], "answers": ["an answer"]})[0] == 200
+
+    try:
+        g1, g2, g3, g4, g5 = [add(n) for n in range(5)]
+        # move: every stage, but into Needs Attention only by `ask`; the session may leave it
+        got = move(g1, "joined")
+        assert got == (200, {"id": g1}) and row(g1)["stage"] == "joined", "the session's move was refused: %r" % (got,)
+        assert move(g1, "attention") == (409, {"error": "attention"}) and move(g1, "nowhere")[0] == 400
+        assert move("0" * 16, "joined") == (404, {"error": "gone"})
+        assert move(g2, "joining")[0] == 200 and session({"op": "ask", "id": g2, "ask": {"why": "w", "questions": QS}})[0] == 200
+        assert move(g2, "invalid")[0] == 200 and row(g2)["stage"] == "invalid" and "ask" not in row(g2)
+        # note: under the session's title, never "You"
+        assert session({"op": "note", "id": g1, "text": "a session note"}) == (200, {"id": g1})
+        assert [(n["who"], n["text"]) for n in row(g1)["notes"]] == [("Community Manager", "a session note")]
+        assert session({"op": "note", "id": g1, "text": " "})[0] == 400
+        # answers: no session move hands over what the owner did not submit
+        assert move(g1, "waiting")[0] == 200 and listed() == [], "a card moved to Waiting was listed"
+        submitted(g3)
+        assert listed() == [g3] and move(g3, "waiting")[0] == 200 and listed() == [g3]
+        assert window({"op": "move", "id": g3, "to": "joined"})[0] == 200 and listed() == []  # the owner takes it out
+        assert move(g3, "waiting")[0] == 200 and listed() == [], "a session move brought back answers the owner had taken out"
+        submitted(g4)
+        assert move(g4, "joined")[0] == 200 and move(g4, "waiting")[0] == 200 and listed() == []
+        assert session({"op": "submit", "id": g2, "ask": "0" * 16, "answers": []}) == (400, {"error": "bad_request"})
+
+        # delete: explicit, all or nothing, a copy first
+        before = window()
+        for op in ({"op": "delete", "id": g1}, {"op": "remove"}, {"op": "remove", "ids": []}, {"op": "remove", "ids": "all"},
+                   {"op": "remove", "ids": [g1, 5]}, {"op": "clear"}, {"op": "clear", "confirm": "5"}, {"op": "clear", "confirm": True},
+                   {"op": "clear", "confirm": 5, "ids": [g1]}):
+            assert session(op)[0] == 400, op
+        assert session({"op": "remove", "ids": [g1, "0" * 16]}) == (404, {"error": "gone"})
+        for n in (0, 4, 6):
+            assert session({"op": "clear", "confirm": n}) == (409, {"error": "count"}), n
+        for op in ({"op": "remove", "ids": [g1]}, {"op": "clear", "confirm": 5}):
+            assert window(op)[0] == 400, op  # the session's, not the window's
+            assert session(op, "s-gen", gen) == (403, {"error": "not_community"}), op
+        real = globals()["replace_file"]
+        globals()["replace_file"] = lambda *a, **k: False
+        try:
+            for op in ({"op": "remove", "ids": [g1]}, {"op": "clear", "confirm": 5}):
+                assert session(op) == (503, {"error": "no_copy"}), op
+        finally:
+            globals()["replace_file"] = real
+        assert window() == before and copies() == [] and db.read("SELECT count(*) FROM group_gone") == [(0,)], "a refused delete wrote"
+
+        c, d = session({"op": "remove", "ids": [g1, g3, g1]})
+        assert c == 200 and d["deleted"] == 2 and copies() == [os.path.basename(d["copy"])] and ids() == [g2, g4, g5], (c, d)
+        kept = held(d["copy"])
+        assert [(g["id"], g["url_key"], g["body"]["stage"]) for g in kept] == [
+            (g1, "facebook.com/groups/power0", "waiting"), (g3, "facebook.com/groups/power2", "waiting")], kept
+        assert [n["text"] for n in kept[0]["notes"]] == ["a session note"] and kept[1]["body"]["ask"]["answers"] == ["an answer"]
+        assert listed() == [] and db.read("SELECT count(*) FROM group_notes WHERE grp IN (?, ?)", (g1, g3)) == [(0,)]
+        assert session({"op": "add", "group": {"platform": "facebook", "url": "https://www.facebook.com/groups/power0"}}) == (
+            200, {"skipped": "deleted"})
+
+        # the command
+        sdir = os.path.join(tmp, "power-state")
+        os.makedirs(sdir)
+        write_state(state_file(sdir, proj), {"project": norm(proj), "port": port, "key": hub.key})
+
+        def cli(text, *args):
+            env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=cm, CLAUDE_CODE_SESSION_ID="s-cm")
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), "group"] + list(args) + ["--project", proj, "--state-dir", sdir],
+                               env=env, timeout=30, input=text.encode("utf-8"), capture_output=True)
+            return r.returncode, r.stdout.decode("utf-8").strip()
+
+        assert cli("", "move", g2, "joined") == (0, "group moved") and row(g2)["stage"] == "joined"
+        assert cli("from the command", "note", g2) == (0, "note added") and row(g2)["notes"][-1]["text"] == "from the command"
+        assert cli("", "delete")[0] == 1 and cli("", "delete-all")[0] == 1 and cli("", "delete-all", "x")[0] == 1 and len(ids()) == 3
+        assert cli("", "delete-all", "2")[0] == 1 and len(ids()) == 3
+        code, said = cli("", "delete", g2)
+        assert code == 0 and said.startswith("deleted 1; a copy is in ") and ids() == [g4, g5], (code, said)
+        code, said = cli("", "delete-all", "2")
+        assert code == 0 and said.startswith("deleted 2; a copy is in ") and ids() == [] and len(copies()) == 3, (code, said)
+        assert session({"op": "clear", "confirm": 0}) == (200, {"deleted": 0, "copy": ""}) and len(copies()) == 3
+    finally:
+        db.close()
         hub.chat, hub.fetch = was
         with open(reg_file, "wb") as f:
             f.write(reg_was)
@@ -27101,7 +27291,7 @@ def main():
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     p = sub.add_parser("group")  # Community Manager session; the group on stdin, the stage as an argument
-    p.add_argument("action", choices=("add", "list", "ask", "reject", "answers", "sent", "searches", "done", "cannot"))
+    p.add_argument("action", choices=("add", "list", "move", "note", "delete", "delete-all", "ask", "reject", "answers", "sent", "searches", "done", "cannot"))
     p.add_argument("args", nargs="*")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
