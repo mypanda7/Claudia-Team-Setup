@@ -53,7 +53,8 @@ that you may work on them in one go" (P270). In practice:
   part it asks for with what is really out (where the project ships its work, such as the main branch or the
   installed plugin; QA and audit passed; test where cheap). All parts out and no "Open:" line: move it to Done and
   tell the owner in one line. Waiting only on the owner: name it to them. Never close on a report or a commit
-  alone while a part is unmade.
+  alone while a part is unmade. Each sweep also checks that every waiting card
+  has a message (owner, 2026-12-26).
 - Sweep for stuck work: make sure that no task is stuck (owner, 2026-12-14, P199). Sweep at each turn and whenever you
   are idle (P199).
 - Follow up with a session that owes another session an answer (owner, 2026-12-14, P199): send it one line naming the

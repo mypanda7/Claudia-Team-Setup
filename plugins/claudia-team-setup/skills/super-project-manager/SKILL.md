@@ -25,7 +25,8 @@ Close check, first: every board sweep starts by checking each open card (owner, 
 part it asks for with what is really out (where the project ships its work, such as the main branch or the
 installed plugin; QA and audit passed; test where cheap). All parts out and no "Open:" line: move it to Done and
 tell the owner in one line. Waiting only on the owner: name it to them. Never close on a report or a commit
-alone while a part is unmade.
+alone while a part is unmade. Each sweep also checks that every waiting card
+has a message (owner, 2026-12-26).
 
 1. Read the date, the conversation summary and the open task board (`tasks.md`) before you make a card. Note how far
    the project repo and the team repo are ahead of their remotes: that is the push-word backlog.
