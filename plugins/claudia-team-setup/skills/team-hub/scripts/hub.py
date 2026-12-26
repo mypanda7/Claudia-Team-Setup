@@ -2721,6 +2721,12 @@ def git_exe(project):
     return g
 
 
+def git_fixed(git, ssh=""):
+    """(row 737 C7) The head of every git command of the hub: a repo's own config cannot run a program during it (fsmonitor, hooks, ssh).
+    A command that goes to the network passes ssh="ssh": git's own default, where an empty one would be run as the command."""
+    return [git, "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "core.sshCommand=" + ssh]
+
+
 def run_git(git, project, args, out=False, timeout=None):
     """(exit code, stdout or None); (None, None) when git did not run or ran too long. Fixed argv, no shell, no GIT_*
     variables, no prompt, no stdin; stderr is dropped and stdout is read only when out is set, never logged or returned."""
@@ -2732,8 +2738,12 @@ def run_git(git, project, args, out=False, timeout=None):
         left = min(left, CLEAR_END[0] - time.monotonic())
         if left <= 0:
             return None, None
+    head = git_fixed(git)
+    if args[0] == "commit":  # the board save keeps the project's own commit hooks: a hook there is what refuses a bad commit
+        i = head.index("core.hooksPath=" + os.devnull)
+        del head[i - 1:i + 1]  # the pair: "-c" and its value
     try:
-        p = subprocess.Popen([git, "--literal-pathspecs", "-C", project] + args, stdin=subprocess.DEVNULL,
+        p = subprocess.Popen(head + ["-C", project] + args, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE if out else subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **kw)
         try:
             o = p.communicate(timeout=left)[0]
@@ -2864,7 +2874,7 @@ def push_remote_read(project, repo):
     d, git = push_repo_dir(project, repo), git_exe(project)
     if not (d and git):
         return None
-    base = [git, "--literal-pathspecs", "-C", d]
+    base = git_fixed(git) + ["-C", d]
     if PUSH_RUNNER(base + ["config", "--get-regexp", r"^url\..*insteadof$"], project, 30)[0] != 1:  # 1 = none set; 0 or an error = refuse
         return None
     got = set()
@@ -2885,7 +2895,7 @@ def push_remote_tip(project, name, sha, left):
     git, d = git_exe(project), push_repo_dir(project, name)
     if not (git and d):
         return "unknown"
-    code, text = PUSH_RUNNER([git, "--literal-pathspecs", "-C", d, "ls-remote", "origin", "refs/heads/main"], project, left)
+    code, text = PUSH_RUNNER(git_fixed(git, "ssh") + ["-C", d, "ls-remote", "origin", "refs/heads/main"], project, left)
     w = (text or "").split()[:2]
     if code != 0 or len(w) < 2 or not PUSH_SHA.fullmatch(w[0]) or w[1] != "refs/heads/main":
         return "unknown"
@@ -3354,9 +3364,10 @@ def release_load(project, now=None):
             return None
         names = set()
         for r in rel["repos"]:
-            if type(r) is not dict or set(r) != {"name", "tip", "commits", "cards"} or type(r["name"]) is not str:
+            if type(r) is not dict or type(r.get("name")) is not str or r["name"] not in PUSH_REPOS or r["name"] in names:
                 return None
-            if r["name"] not in PUSH_REPOS or r["name"] in names:
+            # (row 737 H1b) only the project's entry may name commits that local main does not hold
+            if set(r) - ({"live_only"} if r["name"] == "project" else set()) != {"name", "tip", "commits", "cards"}:
                 return None
             names.add(r["name"])
             c, cards = r["commits"], r["cards"]
@@ -3364,6 +3375,9 @@ def release_load(project, now=None):
                     or not all(type(x) is str and SHA40.fullmatch(x) for x in c) or len(set(c)) != len(c)
                     or type(r["tip"]) is not str or r["tip"] != c[-1]
                     or not all(type(x) is str and NUM_RE.fullmatch(x) for x in cards) or len(set(cards)) != len(cards)):
+                return None
+            live = r.get("live_only", [])
+            if type(live) is not list or not all(type(x) is str and x in c for x in live) or len(set(live)) != len(live):
                 return None
         rel["_digest"] = hashlib.sha256(raw).hexdigest()
         return rel
@@ -3378,6 +3392,17 @@ def release_digest(release):
 def _release_dir(project, name):
     d = project if name == "project" else team_repo(project)
     return d if d and os.path.isdir(d) else None
+
+
+def release_live_only(git, d, r):
+    """(row 737 H1b) The release's commits that local main holds neither as they are nor under the same patch id (git cherry "-"), oldest
+    first; None when git cannot say. `cherry` leaves merges out, so the list starts from rev-list and only its "-" lines are taken off."""
+    a, out = run_git(git, d, ["rev-list", "--reverse", "refs/heads/main.." + r["tip"], "^refs/remotes/origin/main"], True)
+    b, same = run_git(git, d, ["cherry", "refs/heads/main", r["tip"], "refs/remotes/origin/main"], True)
+    if a != 0 or b != 0 or out is None or same is None:
+        return None
+    picked = {line[2:] for line in same.decode("ascii", "replace").splitlines() if line.startswith("- ")}
+    return [c for c in out.decode("ascii", "replace").split() if c not in picked]
 
 
 def release_check(project, release):
@@ -3396,7 +3421,11 @@ def release_check(project, release):
         tip = r["tip"]
         if run_git(git, d, ["merge-base", "--is-ancestor", "refs/remotes/origin/main", tip])[0] != 0:
             return False, "diverged"
-        if run_git(git, d, ["merge-base", "--is-ancestor", tip, "refs/heads/main"])[0] != 0:
+        if r["name"] == "project":  # (row 737 H1a) live and local main have split: the tip is exactly what DevOps's full ref names
+            code, out = run_git(git, d, ["rev-parse", "--verify", "-q", "refs/heads/release/cleared"], True)
+            if code != 0 or out is None or out.strip().decode("ascii", "replace") != tip:
+                return False, "changed"
+        elif run_git(git, d, ["merge-base", "--is-ancestor", tip, "refs/heads/main"])[0] != 0:
             return False, "changed"
         code, out = run_git(git, d, ["rev-list", "--reverse", "refs/remotes/origin/main.." + tip], True)
         if code != 0 or out is None:
@@ -3406,6 +3435,12 @@ def release_check(project, release):
             return False, "too_many"
         if got != r["commits"]:
             return False, "list"
+        if r["name"] == "project":
+            live = release_live_only(git, d, r)
+            if live is None:
+                return False, "changed"
+            if not set(live) <= set(r.get("live_only", ())):
+                return False, "list"
     return True, "ok"
 
 
@@ -3427,9 +3462,16 @@ def release_view(project, release):
                 subjects.append({"sha": sha[:7], "subject": _clean(subj, 80)})
             code, out = run_git(git, d, ["diff", "--name-only", "-z", "refs/remotes/origin/main", r["tip"]], True)
             paths = [_clean(p, 300) for p in (out or b"").decode("utf-8", "replace").split("\0") if p] if code == 0 else []
-        repos.append({"name": r["name"], "count": len(r["commits"]), "commits": subjects, "paths": paths[:200],
-                      "more": max(0, len(paths) - 200), "risky": [p for p in paths if RELEASE_RISKY.search(p)][:200], "cards": list(r["cards"]),
-                      **({"word": "too_many"} if big else {})})
+        entry = {"name": r["name"], "count": len(r["commits"]), "commits": subjects, "paths": paths[:200],
+                 "more": max(0, len(paths) - 200), "risky": [p for p in paths if RELEASE_RISKY.search(p)][:200], "cards": list(r["cards"]),
+                 **({"word": "too_many"} if big else {})}
+        if r["name"] == "project":  # (row 737 H1b) what the hub works out, never what the file says; None: git could not say
+            live = release_live_only(git, d, r) if git and d and not big else None
+            said = {x["sha"]: x["subject"] for x in subjects}
+            entry["live_only"] = None if live is None else [{"sha": c[:7], "subject": said.get(c[:7], "")} for c in live]
+        else:  # (row 737 H1) the release changes the program that runs this press
+            entry["changes_hub"] = any(p.endswith("skills/team-hub/scripts/hub.py") for p in paths)
+        repos.append(entry)
     return {"at": release["at"], "digest": release_digest(release), "repos": repos}
 
 
@@ -3504,6 +3546,7 @@ def release_selftest():
         put(proj, good)
         rel = release_load(proj)
         assert rel and rel["_digest"] == hashlib.sha256(json.dumps(good).encode()).hexdigest() == release_digest(rel), "FAIL good release not loaded"
+        g(proj, "update-ref", "refs/heads/release/cleared", p2)
         assert release_check(proj, rel) == (True, "ok"), "FAIL good release did not check: %s" % (release_check(proj, rel),)
         v = release_view(proj, rel)
         assert v["digest"] == rel["_digest"] and v["at"] == at and v["repos"][0]["count"] == 2 and v["repos"][1]["cards"] == ["663"], "FAIL view"
@@ -3553,7 +3596,39 @@ def release_selftest():
         os.replace(real + ".real", real)
 
         # git
+        def cleared(commit_id):  # (row 737 H1a) the project's tip is what DevOps's ref names, not "on local main"
+            g(proj, "update-ref", "refs/heads/release/cleared", commit_id)
+
+        # (row 737 B1) a release re-picked on the live base: one commit keeps its patch id in local main, one is in no local main at all
+        g(proj, "checkout", "-q", "-b", "repick", p0)
+        pathlib.Path(proj, "f90.txt").write_text("x")  # that file alone: the untracked release file must not ride into the commit
+        g(proj, "add", "f90.txt"), g(proj, "commit", "-q", "-m", "change 90")
+        live_fix = g(proj, "rev-parse", "HEAD")
+        g(proj, "cherry-pick", p1)
+        picked = g(proj, "rev-parse", "HEAD")
+        g(proj, "checkout", "-q", "main")
+        cleared(picked)
+        repick = dict(entry("project", [live_fix, picked]), live_only=[live_fix])
+        got = release_check(proj, {"repos": [repick]})
+        assert got == (True, "ok"), "FAIL a re-picked release was refused: %s" % (got,)
+        put(proj, {"v": 2, "at": at, "repos": [repick]})
+        rl = release_load(proj)
+        assert rl and release_view(proj, rl)["repos"][0]["live_only"] == [{"sha": live_fix[:7], "subject": "change 90"}], "FAIL the commits not in local main"
+        for name, live in (("not named", []), ("another one named", [picked])):
+            got = release_check(proj, {"repos": [dict(repick, live_only=live)]})
+            assert got == (False, "list"), "FAIL a commit not in local main, %s: %s" % (name, got)
+        cleared(live_fix)
+        got = release_check(proj, {"repos": [repick]})
+        assert got == (False, "changed"), "FAIL a tip that release/cleared does not name: %s" % (got,)
+        for bad_live in (["a" * 40], [picked[:7]], [live_fix, live_fix], "x"):
+            bad("live_only " + repr(bad_live)[:20], {"v": 2, "at": at, "repos": [dict(repick, live_only=bad_live)]})
+        bad("live_only on the team repo", {"v": 2, "at": at, "repos": [dict(entry("team", [t1]), live_only=[])]})
+        put(proj, good)
+        cleared(p2)
+
         def chk(name, repos, expect):
+            if repos[0]["name"] == "project" and expect != "missing":  # git refuses a ref to a commit it lacks
+                cleared(repos[0]["tip"])
             got = release_check(proj, {"repos": repos})
             assert got == (False, expect), "FAIL %s: %s" % (name, got)
 
@@ -3565,7 +3640,11 @@ def release_selftest():
         g(proj, "checkout", "-q", "-b", "side", p2)
         side = commit(proj, 3)
         g(proj, "checkout", "-q", "main")
-        chk("tip not on main", [entry("project", [p1, p2, side])], "changed")
+        chk("a commit not on local main and not named", [entry("project", [p1, p2, side])], "list")
+        g(team, "checkout", "-q", "-b", "side")
+        team_side = commit(team, 5)
+        g(team, "checkout", "-q", "main")
+        chk("team tip not on main", [entry("team", [t1, team_side], ["663"])], "changed")
         g(proj, "checkout", "-q", "-b", "old", p0)
         old = commit(proj, 4)
         g(proj, "checkout", "-q", "main")
@@ -3580,6 +3659,7 @@ def release_selftest():
         many = g(proj, "rev-list", "--reverse", "refs/remotes/origin/main..main").split()
         assert len(many) == 43, "FAIL setup count"
         chk("41+ commits", [entry("project", many)], "too_many")
+        cleared(many[39])
         assert release_check(proj, {"repos": [entry("project", many[:40])]}) == (True, "ok"), "FAIL 40 commits are the limit and allowed"
 
         # the view: risky paths, clipping, the 200 limit
@@ -3591,6 +3671,18 @@ def release_selftest():
         v = release_view(proj, {"at": at, "_digest": "d", "repos": [entry("project", many[:39] + [tip])]})["repos"][0]
         assert sorted(v["risky"]) == [".github/workflows/x.yml", ".htaccess", "CLAUDE.md", "deploy-now.sh", "server/src/db/migrations/0001.sql", "sub/package.json"], "FAIL risky: %s" % v["risky"]
         assert len(v["commits"][-1]["subject"]) == 80 and v["count"] == 40 and v["more"] == 0 and "readme.md" in v["paths"], "FAIL view clip"
+
+    # (row 737 C7) a repo config that names a program is overridden on every git call of the hub; a hook only runs for the board commit
+    with tempfile.TemporaryDirectory() as base:
+        g(base, "init", "-q", "-b", "main", base)
+        g(base, "config", "core.fsmonitor", "planted")
+        g(base, "config", "core.sshCommand", "planted")
+        g(base, "config", "core.hooksPath", "planted")
+        git = git_exe(base)
+        seen = lambda key: (run_git(git, base, ["config", "--get", key], True)[1] or b"").decode().strip()
+        assert seen("core.fsmonitor") == "false", "FAIL the repo's fsmonitor program is live: %r" % seen("core.fsmonitor")
+        assert seen("core.hooksPath") == os.devnull, "FAIL the repo's hooks are live: %r" % seen("core.hooksPath")
+        assert seen("core.sshCommand") == "", "FAIL the repo's ssh program is live: %r" % seen("core.sshCommand")
 
     # tokens, fake clock
     t = view_token_issue("dig", 1000)
@@ -9596,7 +9688,7 @@ def push_remote_state(project, name, sha7):
     if not (git and cwd and isinstance(sha7, str) and re.fullmatch("[0-9a-f]{7}", sha7)):
         return "unknown"
     try:
-        code, text = PUSH_RUNNER([git, "ls-remote", "origin", "refs/heads/main"], cwd, 60)
+        code, text = PUSH_RUNNER(git_fixed(git, "ssh") + ["ls-remote", "origin", "refs/heads/main"], cwd, 60)
         m = re.match("([0-9a-f]{40})\\trefs/heads/main\\s*$", (text or "").strip().splitlines()[0]) if code == 0 and text and text.strip() else None
     except Exception:
         return "unknown"
@@ -9679,7 +9771,7 @@ def push_tell_selftest():
         store["run"], n0, calls[:] = run(at=t0), len(said()), []
         assert push_recover(hub, "proj", t0 + 100) == "waiting" and not calls and len(said()) == n0
         assert push_recover(hub, "proj", t0 + 700) == "told" and store["run"]["state"] == "done" and store["run"]["told"] is True
-        assert len(calls) == 2 and all(a[1] == "ls-remote" and "push" not in a for a in calls), calls
+        assert len(calls) == 2 and all("ls-remote" in a and "push" not in a for a in calls), calls
         assert store["run"]["repos"]["project"]["state"] == "pushed" and store["run"]["repos"]["team"]["state"] == "stopped", store["run"]
         assert len(said()) == n0 + 1 and said()[-1].startswith("Push ab12, cards 668"), said()
         sent = sum(1 for m in cs.convs["devops"] if m.get("result"))
@@ -11772,7 +11864,7 @@ def push_route_selftest():
             globals()["PUSH_RUNNER"] = lambda argv, cwd, left: (calls.append(argv), (0, "a" * 40 + "\trefs/heads/main\n"))[1]
             assert push_recover(hub2, pj, time.time() + 700) == "told" and push_run_load(db)["state"] == "done"
             said = lambda: [m["text"] for m in cs2.convs.get("devops", []) if m["from"] == "them"]
-            assert len(said()) == 1 and all("push" not in a[1:3] or a[1] == "ls-remote" for a in calls), (said(), calls)
+            assert len(said()) == 1 and all("ls-remote" in a and "push" not in a for a in calls), (said(), calls)
             assert push_recover(hub2, pj, time.time() + 800) == "done" and len(said()) == 1, "reported twice"
             globals()["PUSH_RUNNER"] = boom
             # 14b the checks made again under the lock; the recovery loop
@@ -11800,7 +11892,7 @@ def push_route_selftest():
             th.start()
             th.join(15)
             assert not th.is_alive() and push_run_load(db)["state"] == "done" and push_run_load(db)["told"] is True, push_run_load(db)
-            assert len(calls2) == 1 and "push" not in calls2[0][1:3] or calls2[0][1] == "ls-remote", calls2
+            assert len(calls2) == 1 and "ls-remote" in calls2[0] and "push" not in calls2[0], calls2
             push_run_save(db, dict(old, id="ef56", at=at(10)))  # another run's record appears while the loop waits: it leaves it alone
             th = threading.Thread(target=push_recover_loop, args=(hub2, pj, ev, 0.2), daemon=True)
             th.start()
@@ -11941,7 +12033,8 @@ def push_address_selftest():
                 return {"state": "pushed", "repos": {r["name"]: {"sha": r["tip"][:7], "state": "pushed", "word": "ok"} for r in rel["repos"]}}
 
             def reads_only(argv, cwd, left):
-                assert argv[4] in ("config", "remote"), "not a local read: %r" % (argv[4],)
+                verb = argv[argv.index("-C") + 2]
+                assert verb in ("config", "remote"), "not a local read: %r" % (verb,)
                 return keep["PUSH_RUNNER"](argv, cwd, left)
             board = {"state": "ok", "rev": "r1", "rows": [{"n": "668", "col": "ready", "tags": []}]}
             globals().update(PUSH_RUNNER=reads_only, release_load=lambda p, at=None: dict(state["rel"]), release_check=lambda p, r: (True, "ok"),
