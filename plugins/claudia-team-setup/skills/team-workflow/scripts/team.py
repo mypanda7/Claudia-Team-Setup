@@ -1154,14 +1154,29 @@ def open_card(r: Path, name: str) -> str:
     return m[1] if done == {False} else ""
 
 
+def results(text: str, name: str) -> collections.Counter:
+    """PS22: a record's QA and audit results, counted: its verdicts and each RE-TEST <commit> line, as record_verdicts
+    drops a passing one inside a failed run."""
+    return collections.Counter(
+        [(k, v, tuple(i or ())) for k, v, i in record_verdicts(text, name)]
+        + [m[0] for m in map(VERDICT.match, text.splitlines()) if m and m[2] and COMMIT_ID.search(m[3])])
+
+
 def recommit_problems(r: Path, names: list) -> list:
-    """PS22: a record saved with no new QA or audit result while its card is open warns (owner, 2026-12-26, PS22). A
-    verdict line its HEAD copy does not hold is a new result; a card not found on any board says nothing."""
-    out = []
+    """PS22: a save with no new result is still early (owner, 2026-12-26, PS22). Here it warns while the record's card
+    is open. A verdict or RE-TEST line a record's HEAD copy does not hold is a new result, and one
+    in any of a card's records in this save covers them all; a card not found on any board says nothing (PS22)."""
+    idle, covered = [], set()
     for n in filter(RECORD_NAME.match, names):
-        now, was = (collections.Counter((k, v, tuple(i or ())) for k, v, i in record_verdicts(t, Path(n).name))
+        now, was = (results(t, Path(n).name)
                     for t in (staged_text(r, n), run_git(r, "show", f"HEAD:{n}", check=False)))
-        if not now - was and (card := open_card(r, n)):
+        if now - was:
+            covered.add(open_card(r, n))
+        else:
+            idle.append(n)
+    out = []
+    for n in idle:
+        if (card := open_card(r, n)) and card not in covered:
             out.append(f"{n} is saved with no new QA or audit result while its card {card} is still open: a record is "
                        "saved after a QA or audit result, or at close (PS22)")
     return out
@@ -3039,6 +3054,18 @@ def board_hold_selftest() -> None:
         body.update(Brief="", QA="", Audit="")
         assert not saved(f=t / "record-W.md"), "PS22: no card, first save"
         assert not saved("Brief", "again", f=t / "record-W.md"), "PS22: no card, so not shown to be early"
+        two = [f".handoff/t1/record-7-{x}.md" for x in "xy"]
+        for name, qa in zip(two, ("QA: PASS aaa1111", "")):
+            (r / name).write_text(RECORD_SKELETON.replace("## QA\n\n", f"## QA\n\n{qa}\n"), encoding="utf-8")
+        g(r, "add", "-f", *two)
+        assert not recommit_problems(r, two), "PS22: one new result covers every record of its card"
+        g(r, "commit", "-qm", "two records")
+        body.update(Brief="", QA="", Audit="")
+        retest = t / "record-7-z.md"
+        assert not saved("QA", "QA: FAIL aaa1111", f=retest), "PS22: a failed QA run"
+        assert not saved("QA", "RE-TEST ccc3333: PASS", f=retest), "PS22: a passing re-test line with no heading"
+        assert not saved("QA", "RE-TEST ddd4444: FAIL", f=retest), "PS22: a failing re-test line with no heading"
+        assert saved("Brief", "a note", f=retest), "PS22: re-test lines saved earlier are no new result"
         (t / "record-7-c.md").write_text(RECORD_SKELETON, encoding="utf-8")
         (t / "tasks.md").write_text(head + row("building", "work. Assigned: Builder"), encoding="utf-8")
         g(r, "add", "-f", ".handoff/t1/record-7-c.md", ".handoff/t1/tasks.md")
