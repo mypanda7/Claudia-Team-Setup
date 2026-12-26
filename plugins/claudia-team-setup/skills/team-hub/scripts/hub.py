@@ -5171,7 +5171,7 @@ class ChatStore:
         # (owner, 2026-12-26; plan 792 B) memory only: row -> the single grant of its stand-in (F1, F2), when a listener was last there, the owner's Try
         # again presses not yet used for a start, when a look was last made for a message; auto_file: the marks (C2), set by serve_run
         self.grants, self.heard, self.again, self.tried, self.auto_file = {}, self.clock(), {}, {}, None
-        self.standins = set()  # the session ids that are stand-ins: given their granted message alone
+        self.standins = set()  # (plan 792 F1) the session ids that are stand-ins: given their granted message alone
         self.reported = collections.deque()  # (row 631) times of DevOps' reports of the last hour
         self.noticed = collections.deque()  # (PS65) times of the rule notices of the last minute
         self.uhour = collections.deque()  # (row 624) unconfirmed sends and reactions, the last hour
@@ -6504,7 +6504,7 @@ class ChatStore:
         """(rows 625, 840) The session Claudia started for `row`. DevOps is never lifted (Security S3)."""
         with self.lock:
             got = self.db.read("SELECT v FROM meta WHERE k = ?", ("started.ok." + row,)) if self.db and row != "devops" else None
-            if sid not in self.claudia and self.auto_file:  # also after a hub restart; a file that cannot be read counts as a stand-in
+            if sid not in self.claudia and self.auto_file:  # (plan 792 F1) also after a hub restart; a file that cannot be read counts as a stand-in
                 marks = read_marks(self.auto_file)
                 if marks is None or "only:%s:%s" % (row, at) in marks:
                     self.standins.add(sid)
@@ -6538,7 +6538,7 @@ class ChatStore:
         return out
 
     def _settled(self, mid, now):
-        # lock held. A row is looked at once its newest message is QUICK_TELL old: one typed just before the start would have no grant
+        # lock held. (card 792; open, for Security) A row is looked at once its newest message is QUICK_TELL old: one typed just before the start would have no grant
         # and be refused as older than the start
         return now - self.meta[mid][0] >= QUICK_TELL
 
@@ -6550,7 +6550,7 @@ class ChatStore:
     def _just_told(self, row, now):  # lock held
         return any(k[1] == row and now - t[0] < RETELL for k, t in self.told.items())
 
-    def _granted(self, row, sid, m):  # lock held: the one message this stand-in was started for
+    def _granted(self, row, sid, m):  # lock held. (plan 792 F1) the one message this stand-in was started for
         g = self.grants.get(row)
         return bool(g) and g["sid"] == sid and g["mid"] == m["id"] and self.clock() < g["until"] and row != "devops" and self._plain(m)
 
@@ -6899,7 +6899,7 @@ class ChatStore:
             if not said:
                 return (500, {"error": "save_failed"}) if said is None else (429, {"error": "too_many"})
             self.retried[mid] = self.again[mid] = self.owner_at = self.clock()
-            self.tried.pop(mid, None)  # his press is looked at at once, then like any other (STANDIN_AGAIN)
+            self.tried.pop(mid, None)  # (card 792) his press is looked at at once, then like any other (STANDIN_AGAIN)
             rec = self.flight.get(mid)
             if rec and rec["state"] == "held":
                 rec.update(state="back", n=0)  # (row 840 P4) the owner's fresh word: it goes out again, its last look first
@@ -8976,13 +8976,7 @@ class Hub:
             return d
         try:
             d = self._record()
-            keep, now = [], time.time()
-            for e in d["live"]:
-                a = background(listed, e["id"], self.project)
-                if a:
-                    keep.append(dict(e, sid=a["sessionId"]))
-                elif now - e["at"] < START_PENDING:
-                    keep.append(e)
+            keep = self._still_on(d["live"], listed)
             if keep != d["live"]:
                 d["live"] = keep
                 try:
@@ -9140,10 +9134,23 @@ class Hub:
             board_note(self.project, "Claudia", n, said, self.notes)
         return 200, {"id": e["id"]}
 
+    def _still_on(self, live, listed):  # (card 792) the record's entries a fresh list keeps: a pending one gets its id, an ended one goes
+        keep, now = [], time.time()
+        for e in live:
+            a = background(listed, e["id"], self.project)
+            if a:
+                keep.append(dict(e, sid=a["sessionId"]))
+            elif now - e["at"] < START_PENDING:
+                keep.append(e)
+        return keep
+
     def full(self):
         """(card 792) Whether the running limit a start is refused at is reached now. Called with no chat lock held."""
-        d = self._record() if self.started_path else None
-        return running_full(d["live"] if d else [], fresh_agents(self) or [], self.project)
+        listed = fresh_agents(self)
+        if listed is None:  # a start is then refused for another reason
+            return False
+        d = self._record()
+        return running_full(self._still_on(d["live"], listed) if d else [], listed, self.project)  # reads only: a GET writes nothing
 
     def off_rows(self, rows):
         """(Security A1) Those of rows the session list says are off. Called with no chat lock held; a list or start record that cannot be
@@ -24899,6 +24906,11 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
         hub.fetch = lambda: listed() + bg
         for row, m in (("developer", dev), ("devops", ops)):
             assert held(row) == {"id": m["id"], "state": "waiting", "limit": True}, ("three on", held(row))
+        hub.fetch = listed  # three ended sessions still on the record: a start would not be refused, so no limit is said
+        hub.started_path = os.path.join(sd, "ended-started.json")
+        write_state(hub.started_path, {"starts": [], "live": [{"row": "qa", "sid": None, "id": "dead000%d" % i, "at": 0} for i in range(START_RUNNING)]})
+        assert held("developer") == {"id": dev["id"], "state": "waiting"}, ("ended sessions counted", held("developer"))
+        hub.started_path = None
         poll("project-manager")
         assert held("developer") == {"id": dev["id"], "state": "waking"}, held("developer")
 
