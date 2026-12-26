@@ -183,7 +183,7 @@ answers are never sent. Without that section nothing here changes.
 - The loop, per task: split it, `gateway.py ... cycle --job <type> --brief <files>` (without `--model` it
   takes what `pick --job <type>` prints), then your check of the combined output, then ALWAYS
   `review <id> pass|wrong|partly|unusable|unused [--note <why>]`, also on a fail and before you redo it. Job types:
-  `code-draft`, `copy`, `plan`, `test-list`, `review`, `summary`, `brief`, `general`; free text
+  `code`, `copy`, `plan`, `test-list`, `review`, `summary`, `brief`, `general`; free text
   only when none fits. `pick` takes a model with a good record: 2 or more passes and a rate
   (passed+1)/(reviewed+2) of 0.5 or more, on that job first, then over all jobs, never one with a poor record
   on that job (P119). It ranks by that rate (P77), giving low-review models a fair chance (owner,
@@ -270,7 +270,7 @@ checked here: an outside draft of it is never used as it is.
 - Verdict: `review <id> pass|wrong|partly|unusable|unused` for every doer id the run prints, earlier rounds included,
   also on a fail; `unused` for one nobody judged or used (card 882).
 - Measures (card 882): pass rate per job and model (`scores --last 10`; a round a judge sent back counts as a fail
-  unless reviewed again); judge approvals Claude then failed (`scores --job check`, column `wrong`); results naming a gateway job against `none:`, and answers with no verdict; Claude tokens per
+  unless reviewed again); judge approvals Claude then failed (`scores --job check`, column `wrong`); results naming a gateway job against `none:`, and doer answers with no verdict; Claude tokens per
   finished task before and after on similar tasks (the gateway does not measure this); faults QA or the audit finds
   in free-model work, which must not rise (card 882).
 
@@ -289,12 +289,12 @@ checked here: an outside draft of it is never used as it is.
 | Job | Model (card 882) |
 |---|---|
 | summary | gemini-3.5-flash-lite |
-| brief | nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free |
-| test-list | nvidia/nemotron-3.5-super-vl:free |
+| brief | no name: let the gateway pick |
+| test-list | no name: let the gateway pick |
 | copy | gemini-3.6-flash |
-| code-draft | gemini-flash-lite-latest or gemini-3.6-flash |
+| code | gemini-flash-lite-latest or gemini-3.6-flash |
 | check (judge) | gemini-3.5-flash or openai/gpt-oss-120b |
-| review | nvidia/nemotron-3.5-lightning:free |
+| review | no name: let the gateway pick |
 
 ### Claude cycle (FreeLLM down or no allowance)
 - The owner asked, typed in AI Project Manager: "If FreeLLM is unavailable do we still have the executor judge setup using claude?" and "Can we also create multiple executor and judges to replicate how it is done via freellm?" (owner, 2026-12-23). The rest of this section is the answer (PS41).

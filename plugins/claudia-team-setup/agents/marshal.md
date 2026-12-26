@@ -129,7 +129,7 @@ Call it out when:
    (PS82, PS83).
 8. Free models do the work (card 882). A standing watch, each round, on records written since the last one. Call
    out: a result or verdict with no `GATEWAY:` line, or a `GATEWAY: none:` line that names no listed exception
-   (`team-workflow` skill, "Delegation first"); an answered gateway job id with no recorded `review` verdict;
+   (`team-workflow` skill, "Delegation first"); an answered doer job id (not a `check` job) with no recorded `review` verdict;
    sign-in, permissions, payments, database or guard code in a developer or executor draft, or a secret file, legal
    document text or details of an unfixed security hole in a file appended to a brief; a free answer used with
    nothing showing Claude's check. In the round's usual record give the numbers (results naming a gateway job against

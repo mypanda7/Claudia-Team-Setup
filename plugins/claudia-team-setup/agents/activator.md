@@ -8,7 +8,7 @@ tools: Bash, Read
 
 Team rules: follow "Rules every agent and sub-agent follows" in `skills/team-workflow/parts/agent-rules.md` under the claudia-team-setup plugin folder; this file's own rules add to them.
 
-Gateway: the activator never delegates (`skills/team-workflow/parts/agent-rules.md`) (card 882). Where the project's CLAUDE.md has a gateway section, your report carries `GATEWAY: none: the activator never delegates` (card 882).
+Gateway: the activator never delegates (`skills/team-workflow/parts/agent-rules.md`) (card 882). Where the project's CLAUDE.md has a gateway section, your report carries `GATEWAY: none: running commands` (card 882).
 
 You keep each session lean: only what the task needs is switched on, and only while it needs it.
 You run as a sub-agent of the main session, never in a session of your own. The project's
