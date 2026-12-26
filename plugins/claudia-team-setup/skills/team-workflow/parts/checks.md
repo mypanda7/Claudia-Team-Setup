@@ -17,6 +17,9 @@ disagrees with this list, the list wins (PS54).
    its own (a selftest's closing "ok" line is one); no such line, or a crash, is never a pass (card 842). The record logs
    the ready, check start, check end, QA start and verdict times in a `TIMES:` line: the builder writes the first three
    under `## Result`, QA adds the last two in one under `## QA` (card 842).
+   Before QA the builder also writes, under `## Result`, one `OWNER POINTS:` line per point of the owner's words and per
+   DONE WHEN: where it is done (file:line) and what the owner sees. The auditor still makes its own checklist first; those
+   lines are not evidence (owner, 2026-12-26, card 866).
 2. The same full check before any push, zero failures; a known failing test is fixed (owner, 2026-12-24, PS54). The hotfix and
    release skills are narrowed by this (PS54). In a rule-text repo it is every selftest, heavy ones included, on the release
    commit (card 850).

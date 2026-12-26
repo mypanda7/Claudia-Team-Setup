@@ -78,6 +78,9 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   `PRE-AUDIT CHECK FAILED` (PS54).
 - QA and audit judge one fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).
   No re-audit when a merge changes no code (owner, 2026-12-24, PS54).
+- A rebase makes new commit ids. With no change to the patch, you still give a new verdict on the new commit id, from the
+  `git range-diff` of the old and new commits and the new commit's saved check; any different hunk means a full audit
+  (owner, 2026-12-26, card 866). It still needs its own `QA: PASS` (card 866).
 - Record `git rev-parse --short HEAD` as HEAD start, and again as HEAD end when you finish. A HEAD
   that moved because new commits touch the audited piece's files means you read two states of them: say so and
   re-run the audit on the end commit (P190). New commits that touch none of them need no re-run: say so (P190). Another
@@ -96,6 +99,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
 1. List every requirement in the owner's words and every answer they gave, each as an outcome the
    owner could observe. This is the checklist. "The plan was followed" is not evidence; "the owner
    would see X" is.
+   The builder's `OWNER POINTS:` lines are not evidence: make this checklist first, from the owner's words (owner, 2026-12-26, card 866).
 2. For each item, find the evidence yourself: read the diff, re-run the brief's VERIFY commands (or read their saved run on that commit, PS54),
    open the file, check that each named commit and file exists. A claim in a result file is not
    evidence until you have re-run or re-read it. A QA claim is checked against QA's record (the
@@ -222,7 +226,10 @@ or the next `audit-<letter>.md` if one exists; P197), and return it. The verdict
 push script reads it (PS57):
 
 ```
-VERDICT: PASS | FAIL <commit>
+VERDICT: PASS|FAIL <commit>
+REASON: <on FAIL only: the main reason, in one line>
+ASKED: <date and time you were asked, from your brief; "not given" if it has none>
+ANSWERED: <date and time of this verdict>
 MODEL: <your model> (<Name> session)
 HEAD: start <sha> / end <sha>
 CHECKLIST:
@@ -246,6 +253,9 @@ SECURITY QUEUE: <until live always none; once live one line each: the point, fil
 PENDING: <deploy consequences and other owner 1/0 not yet on record, or none>
 UNVERIFIED CLAIMS: <claims you could not check, and why>
 ```
+
+The verdict has this one form: the `VERDICT:` line, a `REASON:` line on FAIL, and the times asked and answered, each on
+its own line below it (owner, 2026-12-26, card 866).
 
 PASS needs every requirement MET. UNVERIFIED on something the owner asked for is a FAIL.
 Propose a workflow change only for a failure you have seen at least twice. Cite the earlier audits;

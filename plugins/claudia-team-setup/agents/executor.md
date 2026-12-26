@@ -95,6 +95,9 @@ brief names.
 - You never put a question to the owner. Your only outputs are edits in the working tree, one
   commit when green, the record's `## Result` (P197) and your report.
 
+- A piece that changes a rule, promise or behaviour: search for the old wording and record the hits under `## Result`
+  (owner, 2026-12-26, card 866), on its `OLD WORDING:` line (card 866).
+
 ## Procedure
 1. Read the preflight sheet, the brief, the plan or design brief it names, and the files it lists.
 2. Make the change. Write or update the tests the brief names, and register a new test file
@@ -146,6 +149,10 @@ RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert
   and the commit it ran on (owner); for each commit that adds tests (every one on a FIX or COMMIT line, and every one not pushed yet written anywhere in the result; a commit you started from needs none when, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), it is named only as `on top of <commit>` and your own commit built on it, never written that way itself, is named there too) (P178), where a line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file counts as adding tests (P183), one line of exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks, nothing after it: the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is read as malformed), the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next proves nothing to the records check (P178), and to QA and the audit a badly written line that shows the failed run is a note (PS53) | <commit>: none: <why>, for a test of something that already worked (owner, 2026-12-13, P182), which the auditor judges, never for a commit a FIX line names, nor when a FIX line names no commit (P182) | not applicable: <why>, never for a commit that adds tests (P178)>
 FIX: <only for a fix after QA findings: the finding ids it fixes; it is not reported done until
   the record's `## QA` (P197) has `RE-TEST <commit>: PASS` for it (owner); the fix must also have proof its test failed without it (owner, 2026-12-12, P149); the proof is a RED WITHOUT FIX line, and each fix commit that adds tests has its own proof line in the form above (P149, P178) | omit>
+OLD WORDING: <the search run for the old wording -> each hit (file:line), changed, or why it stays | no hit |
+  not applicable: no rule, promise or behaviour changed>
+OWNER POINTS: one line per point of the owner's words and per DONE WHEN of the brief -> where it is done (file:line) and
+  what the owner sees (owner, 2026-12-26, card 866); written before QA
 NOT PROVEN HERE: <what the tests could not exercise because a part was stubbed or mocked | nothing>
 LIMITS: <what the change does not cover | none>; for every keyword exemption in a built check, one
   negated or off-topic phrase that also passes, for example "no secret involved" (owner)
@@ -155,7 +162,8 @@ SIZE AND THEME: <one row per screen the piece changes, one column per project wi
   "not run"; all six views only when the layout changed, else "not run: layout unchanged" (PS54); "not applicable: no screen change" when none>
 NOT DONE: <anything in the brief left out, and why>
 OWNER ANSWERS: <each new or changed copy key and each hidden or removed control -> the owner's
-  answer behind it, quoted with where it was given; one with none is marked "TOUCHES OWNER ANSWER:
+  answer behind it, quoted with where it was given, and the answer's id (owner, 2026-12-26, card 866): a question id
+  (16 hex), M####, an R, P or PS number, or the record's .md file (card 866); one with none is marked "TOUCHES OWNER ANSWER:
   none found", and the piece stops (BLOCKED) for the Designer (owner) | none: no copy or control change>
 DEVIATIONS: <anything done differently from the brief, plan or design brief, or "none"; mark
             "TOUCHES OWNER ANSWER: "<the owner's words>" — <what was built instead and why>" if it
@@ -184,7 +192,9 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    missing; fix what it names (PS88). It also refuses a VERIFY line that does not say `exit 0` or that writes a failed or
    unrun check (one line per check; a check not run goes under NOT DONE), and wants the newest COMMIT line last and named
    by a VERIFY line (PS88). The one other COMMIT form that passes is `COMMIT: not applicable: <why>`, for a
-   piece with no commit (PS88). Its ok is about what the lines say: it runs no check (PS88).
+   piece with no commit (PS88). It also wants each command in backticks on a VERIFY line of the record's `## Brief` in a
+   VERIFY line of `## Result`, or under NOT DONE, NOT RUN or NOT PROVEN, and each `OWNER ANSWERS` entry that declares a
+   change to carry the answer's id (owner, 2026-12-26, card 866). Its ok is about what the lines say: it runs no check (PS88).
    Then run the records check before handing the piece over (owner, 2026-12-14, P191): `team.py records check-commit
    <turn folder>/record-<piece>.md <your other record files>`, paths from the project root; it stages nothing (P191, P197).
    Fix what your own files cause and run it again (a `warning:` line stops nothing, PS22); report anything else it lists, such as the missing QA re-test of
