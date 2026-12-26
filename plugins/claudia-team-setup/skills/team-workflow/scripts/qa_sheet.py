@@ -28,6 +28,12 @@ SENSITIVE = re.compile(r"(?i)\b(sign(ed)?[- ]?(in|up|out)|log[- ]?(in|out)|auth\
 TEAM_TOOL = re.compile(r"(?m)^MEMORY:|\b(plugins|agents|skills|hooks)/|\b(team|gateway|heavy|hub)\.py\b")
 
 
+def saved(line: str) -> bool:
+    """A VERIFY line that names a saved log, or a full check or selftest on a commit that exited 0 (card 842)."""
+    passed = re.search(r"(?i)(full check|selftest).*\b[0-9a-f]{7,40}\b.*->\s*exit 0\b", line)
+    return ".log" in line or bool(passed)
+
+
 def field(text: str, name: str) -> str:
     """Every `name:` line with the lines under it, up to a blank line, a heading or the next FIELD: line."""
     out, inside = [], False
@@ -55,10 +61,10 @@ def sheet(text: str) -> tuple:
     # a bare "none" says nothing about why, so it is no screen list
     listed = not empty(screens, "SCREENS") and not re.fullmatch(r"(?i)SCREENS:\W*(none|nothing|not applicable|n/a)\W*", screens)
     commits = field(result, "COMMIT")
-    checks = [x for x in result.splitlines() if x.startswith("VERIFY:") and re.search(r"(?i)\bfull\b|\.log\b", x)]
+    checks = [x for x in result.splitlines() if x.startswith("VERIFY:") and (saved(x) or re.search(r"(?i)\bfull\b", x))]
     missing = [name for name, ok in (
         ("card", title), ("owner words", words), ("TESTS", not empty(tests, "TESTS")), ("SCREENS", listed),
-        ("COMMIT", not empty(commits, "COMMIT")), ("saved full check path", any(".log" in x for x in checks)),
+        ("COMMIT", not empty(commits, "COMMIT")), ("saved full check path", any(map(saved, checks))),
     ) if not ok]
 
     files = field(result, "FILES")
@@ -111,7 +117,10 @@ def selftest() -> None:
         for want in (words, "Card 1", "- negative: it is not red", "SCREENS: home", "abc1234 blue", "blue.log",
                      "Card type: app screen change\n"):
             assert want in out, (want, out)
-        code, out = run(full.replace("SCREENS: home", "SCREENS: none").replace(" (checks/blue.log)", ""))
+        for line in ("VERIFY: full check on abc1234 -> exit 0", "VERIFY: blue_selftest on abc1234 -> exit 0"):
+            code, out = run(full.replace("VERIFY: full check on abc1234 -> exit 0 (checks/blue.log)", line))
+            assert code == 0 and line + "\n" in out, (line, out)
+        code, out = run(full.replace("SCREENS: home", "SCREENS: none").replace("-> exit 0 (checks/blue.log)", "-> exit 1"))
         assert code == 1, out
         assert re.findall(r"MISSING: (.+)", out) == ["SCREENS", "saved full check path"], out
         code, out = run(full.replace("blue button", "delete an account").replace("app/src/home.tsx", "hooks/x.py"))
