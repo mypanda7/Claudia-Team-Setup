@@ -112,12 +112,13 @@ disagrees with this list, the list wins (PS54).
     - While the final test runs, no new heavy job starts, app builds included (owner, 2026-12-26).
     - Every check stays (owner, 2026-12-26): the final version still gets its full run, QA and audit (card 880).
     - Before the release is handed to QA, whoever joins it replays the candidate's own `team.py records handoff`, read-only,
-      over each record that names a commit on no remote, and reviews every refusal: a right one goes back to the record's
+      over each open record that names a commit on no remote, and reviews every refusal: a right one goes back to the record's
       author, a wrong one falls under item 23, and no record is edited just to pass (M0867). It does not find a wrong pass, a
       pushed record or what the secret guard misses (M0867). From the project root, with `T` the candidate's `team.py` and
-      `C` the team repo clone (`.` when the project names none) (M0867):
+      `C` the team repo clone (`.` when the project names none). A record is open unless its last `QA:` or `VERDICT:` line passes (M0867):
       ```
       for f in .handoff/*/record-*.md; do
+        grep -E '^(QA|VERDICT):' "$f" | tail -1 | grep -q PASS && continue
         for id in $(grep -owE '[0-9a-f]{7,40}' "$f" | sort -u); do
           for repo in . "$C"; do
             if git -C "$repo" cat-file -e "$id^{commit}" 2>/dev/null && [ -z "$(git -C "$repo" branch -r --contains "$id^{commit}")" ]; then
