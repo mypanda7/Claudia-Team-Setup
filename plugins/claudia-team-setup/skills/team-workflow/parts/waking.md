@@ -10,8 +10,9 @@ Any session shown a wake notice reads only those row names and sends the bare `W
   question, its checkpoint names nothing out or awaited and its Remote Control is off (P230). Turn on: send a needed
   session that is not live, and not covered by a standing hold (`super-project-manager` skill, step 3, P282), its row, or `[claudia-team-setup:<its name>]` + `WAKE`; for Remote Control see "Step 12, clears"
   (P195, P230). Summarize and clear first (owner, 2026-12-28: "Before turning them off, they should summarize and
-  clear."): send it `[claudia-team-setup:<its name>]` + `RESET: before turning off from <own name>`, so it writes its
-  checkpoint and clears by "Step 12, clears"; stop it only once its turn has ended. Unused helpers too (owner,
+  clear."): send it `[claudia-team-setup:<its name>]` + `RESET: threshold from <own name>` (no task follows), so it writes
+  its checkpoint and clears by "Step 12, clears"; stop it only once its turn has ended, and leave it on when it says
+  something is still ongoing. Unused helpers too (owner,
   2026-12-28: "turn-off unused sessions and agents and turn them on only if they'll be needed"): a session stops a
   helper it started as soon as its work is not needed, and starts one only when there is work for it.
   Turn off: stop the process that a `list_sessions` call of the same turn reports as its `pid`, never the
