@@ -2823,6 +2823,10 @@ def command_words(text: str) -> list:
     return [w for w in words if w]
 
 
+def brief_commands(brief: str) -> list:
+    return [part for _, value in red_values(brief, VERIFY_HEAD) for quoted in re.findall(r"`([^`\n]+)`", value) for part in quoted.split(" && ")]
+
+
 def brief_command_problems(n: str, brief: str, result: str) -> list:
     """card 866: each such command is in a VERIFY line of the result, or under NOT DONE / NOT RUN / NOT PROVEN.
     shortcut: the words are matched in any order, and prose without backticks is not read."""
@@ -2833,15 +2837,14 @@ def brief_command_problems(n: str, brief: str, result: str) -> list:
     # only these words run each selftest: "full hub selftest" is one script's
     every = any(re.search(r"(?i)(?<!no )\bevery self-?test\b", x) for x in heads)
     out = []
-    for _, value in red_values(brief, VERIFY_HEAD):
-        for command in (part for quoted in re.findall(r"`([^`\n]+)`", value) for part in quoted.split(" && ")):
-            raw, words = command.split(), command_words(command)
-            if (len(raw) < 2 or not RUNNER.search(raw[0].replace("\\", "/").rsplit("/", 1)[-1])
-                    or "commit-team" in words or words[:2] == ["git", "archive"] or every and "selftest" in words):
-                continue
-            if not any(set(words) <= have for have in shown):
-                out.append(f"the brief's VERIFY command `{command}` is not in {n}: run it and have its VERIFY line, "
-                           f"or list it under NOT DONE, NOT RUN or NOT PROVEN" + NAMED_FIRST)
+    for command in brief_commands(brief):
+        raw, words = command.split(), command_words(command)
+        if (len(raw) < 2 or not RUNNER.search(raw[0].replace("\\", "/").rsplit("/", 1)[-1])
+                or "commit-team" in words or words[:2] == ["git", "archive"] or every and "selftest" in words):
+            continue
+        if not any(set(words) <= have for have in shown):
+            out.append(f"the brief's VERIFY command `{command}` is not in {n}: run it and have its VERIFY line, "
+                       f"or list it under NOT DONE, NOT RUN or NOT PROVEN" + NAMED_FIRST)
     return out
 
 
@@ -2879,7 +2882,6 @@ TYPED_UNTIL = "2026-12-29T00:00:00+08:00"
 RUNS_DIR = "TEAM_RUNS_DIR"  # another folder for the logs and receipts, for a selftest
 RUN_IT = "run it with `team.py records run --record <record> -- <command>`, which writes the line"
 RUN_LINE = re.compile(r"`([^`]+)` on [0-9a-f]{7} -> exit 0 \(runs/\w+\.log\)")
-COMMIT_ID = re.compile(r"\b[0-9a-f]{7,40}\b")
 WITHDRAWN = re.compile(r"RUN WITHDRAWN: runs/(\w+)(?:\.log)?: +(?=.*\w)(.+)")
 
 
@@ -2946,7 +2948,9 @@ def tool_lines(r: Path, n: str, text: str) -> tuple:
     last = run_git(repo, "rev-parse", built[-1] + "^{commit}").strip() if repo else ""
 
     def why_not(x: dict) -> str:
-        holds = x["commit"] == last or x["log"] in full_logs and repo and subprocess.run(
+        if x["order"] < cut["order"]:
+            return f"does not count, runs/{cut['log']} was withdrawn after this pass: run it again"
+        holds = no_commit(result) or x["commit"] == last or x["log"] in full_logs and repo and subprocess.run(
             ["git", "-C", str(repo), "merge-base", "--is-ancestor", last, x["commit"]], capture_output=True).returncode == 0
         if not holds:
             return f"ran on {x['commit'][:9]}, not on the newest commit {last[:9] or '(none)'}: run it again there (one record per repository)"
@@ -2955,8 +2959,8 @@ def tool_lines(r: Path, n: str, text: str) -> tuple:
             return f"has no log as it was saved, runs/{x['log']}.log: run it again"
         return ""
 
-    stops, notes, gone, out, host, later = [], [], set(), [], None, None
-    asked = sections(text)["Brief"] if whole else ""
+    stops, notes, gone, out, host, later, cut = [], [], set(), [], None, None, {"order": 0}
+    asked = [set(command_words(x)) for x in brief_commands(sections(text)["Brief"])] if whole else []
     for line in re.findall(r"(?m)^RUN WITHDRAWN\b.*", result):
         m = WITHDRAWN.fullmatch(line.rstrip())
         x = m and next((x for x in runs if x["log"] == m[1] and not x["ok"]), None)
@@ -2964,10 +2968,11 @@ def tool_lines(r: Path, n: str, text: str) -> tuple:
         if not x:
             stops.append(f"a RUN WITHDRAWN line in {n} needs a failed or stopped run of this record and a reason, as "
                          f"`RUN WITHDRAWN: runs/<log>: <reason>`: {line.strip()[:60]}")
-        elif brief_command_problems(n, asked, "") != brief_command_problems(n, asked, f"VERIFY: `{said}` on 0000000 -> exit 0 (runs/x.log)"):
+        elif set(command_words(" ".join(re.sub(r".*[\\/]", "", arg) for arg in x["argv"]))) in asked:  # no folders: a name can hold a space
             stops.append(f"a RUN WITHDRAWN line in {n} is for a command the brief names, `{said[:60]}`: fix it and run it again")
-        else:  # it stays the newest run of its command, so no older pass of it counts again
+        else:  # no pass from before it counts, whatever the command
             gone.add(m[1])
+            cut = max(cut, x, key=lambda run: run["order"])
             notes.append(f"in {n} the run of `{said[:60]}`, runs/{m[1]} is withdrawn: {m[2]}")
     for x in runs:
         if x["order"] == newest[run_key(x)] and not x["ok"] and x["log"] not in gone:  # also when its line was taken out
@@ -3959,28 +3964,48 @@ def tool_lines_selftest() -> None:
         kid.wait()
         go.write_text("", encoding="utf-8")
         handoff("record-stop.md", 5, "or was stopped", "B9 the tool was stopped")
-        # N1: a failed or stopped run is withdrawn in words, as a note; it proves nothing and no brief command goes that way
+        # N1: a failed or stopped run is withdrawn in words, as a note; only passes after it count, and no brief command goes that way
         name_of = lambda text: (re.findall(r"runs/(run_\w+)", text) or ["none"])[-1]
         stuck = name_of(tool("handoff", ".handoff/t1/record-stop.md")[1])
         away = lambda log, why="a mistyped command": under(f"RUN WITHDRAWN: runs/{log}{why and ': ' + why}")
-        variant("N1 a stopped run", away(stuck), f"runs/{stuck} is withdrawn: a mistyped command", 0, "record-stop.md")
+        variant("N1 a stopped run", away(stuck), f"runs/{stuck} is withdrawn: a mistyped command", name="record-stop.md")
+        variant("N1 a stopped run, the pass before it", away(stuck), f"runs/{stuck} was withdrawn after this pass: run it again", name="record-stop.md")
         fresh("record-wrong.md")
         code, said = run("record-wrong.md", py, "chekc.py", "x")
         wrong = name_of(said)
         handoff("record-wrong.md", 5, f"runs/{wrong}", "N1 the stop names the run")
-        variant("N1 a failed run", away(wrong), "is withdrawn: a mistyped command", 0, "record-wrong.md")
         variant("N1 a failed run, its line taken out", lambda text: away(wrong + ".log")("\n".join(x for x in text.split("\n") if "-> FAILED" not in x)),
-                "is withdrawn: a mistyped command", 0, "record-wrong.md")
+                "was withdrawn after this pass", name="record-wrong.md")
         for case, change in (("no reason", away(wrong, "")), ("an empty reason", away(wrong, " -")), ("another record's run", away(stuck)),
                              ("a run that passed", away(name_of(lines("record-wrong.md")[0]))), ("no such run", away("run_x"))):
             variant(f"N1 {case}", change, "RUN WITHDRAWN line", name="record-wrong.md")
             variant(f"N1 {case}, the run", change, "did not pass", name="record-wrong.md")
-        variant("N1 a brief command", lambda text: away(wrong)(text).replace("SCREENS: none: a script\n", "SCREENS: none: a script\nVERIFY: `python chekc.py`\n"),
+        variant("N1 a brief command", lambda text: away(wrong)(text).replace("SCREENS: none: a script\n", "SCREENS: none: a script\nVERIFY: `python chekc.py x`\n"),
                 "the brief names", name="record-wrong.md")
         state.write_text("1", encoding="utf-8")
         failed = name_of(run("record-wrong.md", py, "full.py", str(state))[1])
         variant("N1 a full check, its older pass stays out", lambda text: away(failed)(away(wrong)(text)), "no clean full check", name="record-wrong.md")
         state.write_text("0", encoding="utf-8")
+        # the brief's command passes, fails with one more argument, is withdrawn: that run can go, and both checks are run again
+        write("record-more.md", head + red, "VERIFY: `python check.py more state`\n")
+
+        def both() -> None:
+            run("record-more.md", py, "check.py", "more", "state", str(state))
+            tool("full-line", log_of(run("record-more.md", py, "full.py", str(state))[1]), ".handoff/t1/record-more.md")
+        both()
+        handoff("record-more.md", 0, case="N1 before one more argument")
+        state.write_text("1", encoding="utf-8")
+        more = name_of(run("record-more.md", py, "check.py", "more", "state", str(state), "--wrong")[1])
+        state.write_text("0", encoding="utf-8")
+        path = here / "record-more.md"
+        path.write_bytes(away(more)(path.read_text(encoding="utf-8")).encode("utf-8"))
+        handoff("record-more.md", 5, f"runs/{more} was withdrawn after this pass: run it again", "N1 one more argument")
+        both()
+        handoff("record-more.md", 0, f"runs/{more} is withdrawn: a mistyped command", "N1 one more argument, both run again")
+        state.write_text("1", encoding="utf-8")
+        more = name_of(run("record-more.md", py, "check.py", "more", "state", str(state))[1])
+        state.write_text("0", encoding="utf-8")
+        variant("N1 the brief's command itself", away(more), "the brief names", name="record-more.md")
         fresh("record-refused.md")
         before, had = (here / "record-refused.md").read_bytes(), len(list(runs.iterdir()))
         whole = git("rev-parse", "HEAD")
@@ -4108,7 +4133,7 @@ def tool_lines_selftest() -> None:
         fix = lambda text: text.replace(head, head + f"COMMIT: {newer} a fix\n")
         handoff("record-good.md", 0, case="B4 before the fix is named")
         variant("B4 an older commit", fix, "not on the newest commit")
-        variant("B4 no commit", lambda text: text.replace(head, "COMMIT: not applicable: nothing built\n"), "not on the newest commit (none)")
+        variant("B4 no commit", lambda text: text.replace(head, "COMMIT: not applicable: nothing built\n"), "hand-off ok", 0)  # nothing to be on
         # a piece with no commit owes no full check and no run; every other line, and a commit named beside it, is still judged
         none = "COMMIT: not applicable: a study, nothing built\n"
         write("record-none.md", none + "RED WITHOUT FIX: not applicable: nothing built\nCLEAN-UP: none\n")
@@ -4118,6 +4143,17 @@ def tool_lines_selftest() -> None:
                                    ("no owner words", lambda text: text.replace("Make it red.", ""), "record-none.md"),
                                    ("a typed VERIFY line", under(cmd + " -> exit 0"), wrote)):
             variant(f"no commit, {case}", change, want, name="record-none.md")
+        code, said = run("record-none.md", py, "check.py", "none", "state", str(state))
+        handoff("record-none.md", 0, "hand-off ok", "no commit, a run that passed")
+        variant("no commit, its line edited", lambda text: text.replace("-> exit 0", "-> exit 0."), wrote, name="record-none.md")
+        held = Path(log_of(said)).read_bytes()
+        Path(log_of(said)).write_bytes(held + b"x")
+        handoff("record-none.md", 5, "no log as it was saved", "no commit, its log changed")
+        Path(log_of(said)).write_bytes(held)
+        state.write_text("1", encoding="utf-8")
+        run("record-none.md", py, "check.py", "none", "state", str(state))
+        handoff("record-none.md", 5, "did not pass", "no commit, a run that failed")
+        state.write_text("0", encoding="utf-8")
         write("record-side.md", head + red)
         git("checkout", "-q", "--detach", old, at=copy)
         (copy / "side.txt").write_text("x", encoding="utf-8")

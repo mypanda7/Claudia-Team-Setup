@@ -200,7 +200,7 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    its log and a receipt in `~/.claude/claudia-team-setup/runs`, and writes the line. A typed, edited or copied line stops. Of the same command only the
    newest run counts, and it must have passed on the newest commit, so after a fix run each check again; one record per repository. A run you will not
    repeat (a mistyped command) leaves the stops with `RUN WITHDRAWN: runs/<log>: <reason>` under `## Result`: a note, never a pass, and never for a command
-   the brief names. No clean-up touches that folder until the piece is live: a line whose log is gone stops. A run that is meant to fail (RED WITHOUT FIX) never goes through it: that line stays typed. A record that git held before
+   the brief names in just those words. Passes from before that run no longer count: run each check again. No clean-up touches that folder until the piece is live: a line whose log is gone stops. A run that is meant to fail (RED WITHOUT FIX) never goes through it: that line stays typed. A record that git held before
    2026-12-29 keeps the older rule: each VERIFY line says `exit 0` and writes no failed or unrun check. A `warning:` line stops nothing (card 912): a withdrawn run, or a CLEAN-UP line that is missing or
    does not name each work copy whose path (drive or scratchpad) stands right after the words "work copy" or "worktree" in
    the result (of a list of paths only the first is read, M0763). Run the full check through `records run` too, then `team.py records full-line <its log> <record>...` writes the
