@@ -119,7 +119,7 @@ export const copy = {
   },
   age: {
     heading: 'Welcome to Claudia',
-    tagline: 'Talk freely. Without judgement.',
+    tagline: 'Your team, in one place.',
     againHeading: 'Quick check-in',
     againLine: 'Give our rules a fresh yes to keep chatting.',
     signedInWith: 'Signed in with [provider]',
@@ -547,7 +547,7 @@ export const copy = {
     gifsFailed: 'GIFs could not load. Try again.',
     welcomeTitle: 'Welcome to [group]',
     welcomeBody:
-      "Said something you'd take back? You can delete your own messages any time while you're in the room. Talk freely, no judging. We all look after this place: any member can start a vote to remove someone. Votes are secret, and a removal vote lasts 5 minutes.",
+      "Said something you'd take back? You can delete your own messages any time while you're in the room. Be open and be kind. We all look after this place: any member can start a vote to remove someone. Votes are secret, and a removal vote lasts 5 minutes.",
     readRules: 'Read the rules',
     gotIt: 'Got it',
     noRules: 'This room has no extra rules yet. Be kind.',
