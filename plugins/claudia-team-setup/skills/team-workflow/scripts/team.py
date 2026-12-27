@@ -4115,12 +4115,21 @@ VERDICT = re.compile(r"[ \t*#>-]*(?:(QA|VERDICT|AUDIT[ \t:*]*VERDICT)\b[ \t:*]*|
 PREFIXED_FAIL = re.compile(r"(?<![\w-])(?:(QA|VERDICT)[ \t*]*|RE-TEST\b[^:\n]*):[ \t*]*FAIL\b")
 
 
+def fail_ids(rest: str) -> list:
+    """The ids that open the text after a FAIL, all of them: a list with only spaces, / or & between its ids is read as
+    one with commas, as lead_ids would drop every id after the first and lift its veto. [] when anything else opens it."""
+    rest = re.sub(r"[*`]", "", rest).lstrip(" \t:")
+    if not COMMIT_ID.match(rest):  # an id in opening brackets too, which lead_ids would drop
+        return []
+    return lead_ids(":" + re.sub(rf"(?:[\s,;+/&]|\band\b)+(?={COMMIT_ID.pattern})", ", ", rest))
+
+
 def record_verdicts(text: str, name: str):
     """(qa|audit, PASS|FAIL, ids) of each verdict line of a record, in file order (PS57). A PASS counts for the first id
     of its line's first sentence, else for the one id of its heading; a bare PASS, first under a QA heading, for that one
-    id only. A FAIL counts for every id of its line and heading; ids None, a FAIL that names none or has words before it,
-    fails any. A FAIL with words before it, and a RE-TEST FAIL, is given once more with the ids of its line and heading,
-    if any."""
+    id only. A FAIL counts for the ids it opens with (fail_ids), every id of its line when it opens with none, and the ids
+    of its heading; ids None, a FAIL that names none or has words before it, fails any. A FAIL with words before it is
+    given once more with its ids, if any, and a RE-TEST FAIL with every id of its line and heading."""
     ids_in = lambda t: COMMIT_ID.findall(RANGE_BASE.sub(" ", t))
     kind = "qa" if name.startswith("qa-") else "audit" if name.startswith("audit") else None
     fixed, top, under, first, run = kind is not None, [], [], False, None
@@ -4143,8 +4152,10 @@ def record_verdicts(text: str, name: str):
         first = bool(head)  # a heading line leaves the next one the opening line
         word, retest, named, verdict = m.groups() if m else (None,) * 4
         read = bool(m and (word or retest or opening)) and kind == ("audit" if word and word != "QA" else "qa")
-        late = any(kind == ("audit" if w == "VERDICT" else "qa")  # RE-TEST gives "", a QA line
-                   for w in PREFIXED_FAIL.findall(QUOTED.sub(" ", line[m.end():] if read else line)))
+        at = m.end() if read else 0
+        late = [fail_ids(line[at + f.end():]) if f[1] else []  # a RE-TEST names its id before the FAIL: the whole line
+                for f in PREFIXED_FAIL.finditer(QUOTED.sub(lambda q: " " * len(q[0]), line[at:]))
+                if kind == ("audit" if f[1] == "VERDICT" else "qa")]
         # a passing re-test line inside a failed run is no pass
         if read and not (retest and run == "FAIL" and verdict == "PASS"):
             one = under if len(set(under)) == 1 else []
@@ -4153,7 +4164,7 @@ def record_verdicts(text: str, name: str):
             else:
                 run, rest = verdict, line[m.end():]
                 if verdict == "FAIL":
-                    ids = ids_in(rest) + under
+                    ids = (fail_ids(rest) or ids_in(rest)) + under
                 elif word:
                     ids = ids_in(re.split(r"\.(?:\s|$)|;", rest)[0])[:1] or one
                 else:
@@ -4162,8 +4173,10 @@ def record_verdicts(text: str, name: str):
         if late:
             run = "FAIL"
             yield kind, "FAIL", None  # it cancels every earlier PASS of this kind in the record, this line's too
-        if (late or read and retest and verdict == "FAIL") and ids_in(line) + under:
-            yield kind, "FAIL", ids_in(line) + under  # the commit it names, which review_gate stops for
+        if late or read and retest and verdict == "FAIL":
+            ids = (sum(late, []) if all(late) and not (read and retest and verdict == "FAIL") else ids_in(line)) + under
+            if ids:
+                yield kind, "FAIL", ids  # the commit it names, which review_gate stops for
 
 
 def records_only(repo: Path, sha: str, team: bool) -> bool:
@@ -4901,6 +4914,27 @@ def push_gate_selftest() -> None:
                         rec(f"Round 2: QA: FAIL {sha}\nQA: PASS {sha}", f"VERDICT: FAIL {sha}\nVERDICT: PASS {sha}")):
             records(c, record_p=good, record_q=cleared)
             assert ready(push()), ("PS57: a later PASS in the failing record, or a FAIL of another commit, still stops", cleared)
+
+        # a FAIL counts for every id it opens with, and for its whole line when it opens with none; one it only mentions is not failed
+        a1, b1, c1 = "aaaaaa1", "bbbbbb2", "cccccc3"
+        rows = [(f"QA: FAIL {x}", want) for x, want in (
+            (f"{a1} (compared with {b1})", {a1}), (f"{a1}. Same tree as {b1}.", {a1}), (f"`{a1}`, not {b1}", {a1}),
+            (f"{a1} and {b1}", {a1, b1}), (f"{a1}, {b1} and {c1}: two bugs", {a1, b1, c1}), (f"`{a1}` and `{b1}`", {a1, b1}),
+            (f"{a1} {b1}", {a1, b1}), (f"{a1} / {b1}", {a1, b1}), (f"{a1} & {b1}", {a1, b1}), (f"{a1} (server) {b1} (app)", {a1, b1}),
+            (f"({a1}) {b1}", {a1, b1}), (f"on {a1}, after {b1}", {a1, b1}), (f"team {a1} and {b1}", {a1, b1}))]
+        rows += [(f"### Round 2 at {c1}\nQA: FAIL {a1}, not {b1}", {a1, c1}),
+                 (f"NOTE (after QA: FAIL {a1}): {b1} is dropped", {a1}), (f"Round 2: QA: FAIL {a1} and {b1}, not {c1}", {a1, b1}),
+                 (f"Round 2: QA: FAIL `{a1}` {b1}", {a1, b1}), (f"Round 2 at {a1}: QA: FAIL, see {b1}", {a1, b1}),
+                 (f"QA: PASS {a1}, but then QA: FAIL", {a1}), (f"QA: FAIL {a1}, then QA: FAIL on {b1}", {a1, b1}),
+                 (f"RE-TEST {a1}: FAIL {b1}", {a1, b1}), (f"Then RE-TEST {a1}: FAIL {b1}", {a1, b1})]
+        got = [{i for _, verdict, ids in record_verdicts(line, "qa-p.md") if verdict == "FAIL" for i in ids or ()} for line, _ in rows]
+        bad = [(line, sorted(ids)) for (line, want), ids in zip(rows, got) if ids != want]
+        assert not bad, ("the ids a FAIL counts for", bad)
+        for line, stop in ((f"QA: FAIL {old} (compared with {sha})", False), (f"NOTE (after QA: FAIL {old}): {sha} is dropped", False),
+                           (f"QA: FAIL {old} and {sha}", True), (f"QA: FAIL compared with {sha}", True)):
+            records(c, record_p=good, record_q=rec(line, ""))
+            got = push()
+            assert stops(got) if stop else ready(got), ("a FAIL in another record that names the commit, or only mentions it", line, got)
 
         records(c, record_p=good)
         commit("design/d.md")
