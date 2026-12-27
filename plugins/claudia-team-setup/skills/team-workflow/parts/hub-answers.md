@@ -26,7 +26,7 @@ These apply once Team Hub's session hooks are installed (P205).
   session marks one so only when a Claudia answer would not count (P205), when a click on a box button is what lets it
   start sessions, when the owner asked in his own words for it to be asked in the session (PS12), or when `hub.py ask` is refused, cannot be run or exits 1 for a reason other than "too many
   questions" (P274). Exit 5 (no open card, on a project with a board: `--card` is left out, unknown or in Live / Done) is
-  not such a reason: name the open card with `--card`, or make the card first, and ask again (PS59). Each session still asks only its own questions and
+  not such a reason: name the open card with `--card`, or make the card first, and ask again (PS59). Nor is exit 7 (the text names a waiting dry run that no card in Ready to push carries): put the card there and ask again, or add a line `No ready card: <reason>` to the question, which is logged (card 887). Each session still asks only its own questions and
   never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
   first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
   A question whose answer would count for permission mode, settings, CLAUDE.md, installing or updating a plugin, hook or

@@ -63,10 +63,24 @@ The one exception to sending is the reminder to a session or agent with a queue 
 - Before every release is shown for a push, and once a day, for finished work that never went live (C, point 5; PS82).
 
 **Every run, whatever your brief limits you to** (card 857): run
-`python <plugin folder>/skills/team-hub/scripts/hub.py ready-check --project <absolute project path>`. It only reads. Report every `NOT IN READY TO PUSH:`
+`python <plugin folder>/skills/team-hub/scripts/hub.py ready-check --project <absolute project path>`. It only reads. Report every `OVERRIDE:` line (a push asked with no card in Ready to push, and why), and open the card of each `CHECK:` line (no violation by itself). A `NOT IN READY TO PUSH:` line with no card number means no Ready card carries that dry run: a miss of the Project Manager. Report every `NOT IN READY TO PUSH:`
 line, and open its card first: when only the push word is left, it is a miss of the Project Manager, who owns the board (that
 card waits where the owner does not look); when its Stage shows another part still open or unproven, say which part and write
 no violation block. Exit 2 means it could not check: say "not proven" with its line.
+
+**Once per sweep, idle sessions** (card 900): run
+`python <plugin folder>/skills/team-hub/scripts/hub.py stall-check --project <absolute project path>`. It only reads. Read its
+lines whatever the exit code; exit 3 means "not proven". When an idle session and a card that can move are both shown, open
+the card, then name the card, the idle session and the next step (card 900).
+Count only a session idle 30 minutes or more and right for the next step. `not idle cards=` can include the card a busy
+session is working on, and the watch sees no file clash or heavy-queue ticket: check the board and the log first, and call
+none of these a miss (card 900).
+
+**Every sweep, unasked questions** (M0855): "marshal should ensure that no question is left un-asked via claudia."
+(owner, 2026-12-27). Read the `owner, no question:` line of the same `stall-check` run: each card on it waits for the owner,
+or holds a question not yet posted, with no open question from its session. Open the card, and name it and the session that must ask it in Claudia now; `no
+session` goes to the Project Manager. Also call out a question for the owner that you meet only in a record or report,
+which the script cannot see. No line means it found none; `not proven`, or exit 3 (no line is printed then), proves nothing.
 
 **A. Helpers (sub-agents)**
 The rule: every session and agent splits its work into independent pieces and runs as many helpers at once as there are pieces.
@@ -241,7 +255,7 @@ You cannot send messages, so the session that ran you does both, in the same tur
     `describe`, `branch` (listing), `worktree list`, `stash list`;
   - `python` (`-I`, `-B`) with the script's absolute path: `team.py memory query`, `team.py records handoff`,
     `team.py git status --no-fetch`, `side_by_side.py`, `hub.py open-questions`,
-    `hub.py ready-check [--project <absolute path>]`, `.handoff/board-check.py <hub.py> [board file]` (absolute paths, where the
+    `hub.py ready-check [--project <absolute path>]`, `hub.py stall-check [--project <absolute path>]` (card 900), `.handoff/board-check.py <hub.py> [board file]` (absolute paths, where the
     project has it), and `heavy.py run` with `du`,
     `ls`, `wc` or `grep` (`find` runs on its own, never through `heavy.py`).
   Commands may be joined with `;`, `&&`, `||`, `|` and new lines; `2>/dev/null` is fine. In place of a variable or

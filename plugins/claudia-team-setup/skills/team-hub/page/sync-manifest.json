@@ -1,6 +1,6 @@
 {
- "sourceCommit": "63aea5de28f11e16f196f56c76936eb3cfdc3447",
- "pluginVersion": "0.11.794",
+ "sourceCommit": "b4b8674229e4c3d9b01e7db98bd61b7ffe509c4e",
+ "pluginVersion": "0.11.800",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "9f5ef137e4f106a4cb091c9dcef15d64f981d830095654cac1db311989c92db7",
   "app/src/features/chat/nudity.ts": "4a6803203ef55da09770e1f3e16c845ac92961030f205f0d3c6f17cbbfe22a56",
@@ -44,7 +44,7 @@
   },
   "app/src/copy.ts": {
    "source": "a8271030276973e5ca1a25e2c5ec3233f043c5cf0368de41b85f4ff98e70c598",
-   "clean": "51b3ec1b6e08789b8b2cc68a3e48ec85e82fed6db6120ba7da371cf266144cd9"
+   "clean": "5b5c7846974120990ef005670d7183fad65031984be85dd11c104fa01f45a869"
   },
   "app/src/features/admin/RemoveSheet.tsx": {
    "source": "58f94800ae468e3819f10d25400a581f5611d35255434881b56d7701e2def05f",
@@ -518,8 +518,8 @@
    "clean": "e06e6f78d86c55417376bb8942b315a75e1dc4f510acc23940a08b78c7f23c4a"
   },
   "app/src/hub/teams.ts": {
-   "source": "52f975b3fd06eecd88f084fb647ce61a5dc097cac676e329cbcbf12191989d40",
-   "clean": "9ba34200a84a05ea3a2b9ae5f287bb35a5b00ff7c7dd1407e145b479468b20aa"
+   "source": "f093b953d8b2eaa8f25e26b4671e08d3fbc4390da19b04c98a24bbdc68a3f6b0",
+   "clean": "117cc15c6099c15284be2612b2879b6ac342da35dd2d1b674cd795580e28338a"
   },
   "app/src/hub/tick.ts": {
    "source": "5c5568010ff8ce4f428f5e0acd1315e22612d4521863adc5d711cd5687114c2f",

@@ -11,8 +11,8 @@
   Every other slip (a reason line, a title that leaves a piece out, MODEL, RED WITHOUT FIX, GATEWAY, FILES, a memory id or owner quote, a task-board row, a result with no
   commit id, an unpushed code commit that no result names) only prints a `warning:` line and the commit goes through (PS22). A records commit still carries only its own
   piece's lines, or its title names every piece whose lines it carries (owner, 2026-12-01).
-  Scripts first (owner): `team.py git records-commit <files> -m "Team records: <task>"` does the stage, check and commit in one call; only when its check finds a secret shape (PS76) it puts `<redacted-fixture>` in
-  place of each secret shape in the staged `.handoff/` records, and of any settings value or key format on the same line (P124), and prints the count, never the value.
+  Scripts first (owner): `team.py git records-commit <files> -m "Team records: <task>"` does the stage, check and commit in one call, committing only the named files (card 886; during a merge, cherry-pick or revert it stops); only when its check finds a secret shape (PS76) it puts `<redacted-fixture>` in
+  place of each secret shape in the named `.handoff/` records, and of any settings value or key format on the same line (P124), and prints the count, never the value.
   `team.py git push-team <sha> --repo
   <team repo> --words <private-words file> --project <dir>` pushes the team repo only after the
   owner's push word (fast-forward, private words, QA and audit ("Check, QA, audit", item 3), ls-remote, plugin update; it also stops a Claudia page copy older than the project's origin/main as fetched at that moment, and stops when it cannot be fetched). `team.py chain

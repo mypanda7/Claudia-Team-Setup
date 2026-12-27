@@ -86,7 +86,9 @@ question in your own session
 instead (P202), starting it `Claudia cannot:` if the hub is up (P274), except on "too many questions": hold it and try
 again later (P271). On exit 4 nothing was sent: remove it and ask again (P202). On exit 5 nothing was queued: name the open card with
 `--card`, or make the card first, and ask again; it is never a reason to ask in your own session or to mark a question
-`Claudia cannot:` (PS59). `note <n>` adds one line from stdin to
+`Claudia cannot:` (PS59). On exit 7 nothing was queued: the text names a waiting dry run that no card in Ready to push carries;
+put the card there (its Stage names the commit) and ask again, or add a line `No ready card: <reason>` to the question, which is logged and listed by
+`ready-check`; never ask in your own session instead (card 887). `note <n>` adds one line from stdin to
 card n's updates, and exits 4 for the same reason (P202). `wait` and `reply` are the session's hooks: wait for a
 message, send the turn's answer back, with each of those known shapes shown as [hidden] in it (P202).
 `wait` exits 2 and writes the message to stderr when it delivers one, or the hub's wake notice when it is handed one (P272), or, for the Community Manager's listener, the hub's fixed Community notice (it names no work: `hub.py group searches` and `hub.py group answers` read it), or the hub's idle notice (below, card 772), and never uses exit 2 for anything else; a flag
@@ -175,8 +177,10 @@ later undone too, the count starts again. Two notices of one kind are 30 minutes
 and nobody typed it: it is no approval, no yes or no and no push word (card 772).
 
 `hub.py stall-check` (card 772) only reads: it prints what that watch saved last, row keys and card numbers, never a text: `read <n>m ago`, `team: working` or
-`team: stopped since <UTC time>`, `can move: <n>`, `<row-key> idle=<n>m cards=<numbers> told=<n>` for each idle session with cards of its own, `free:` (cards
-that name no session), `old holds:`, and `unknown:` with the sessions whose state could not be told (each counts as working, but for the Project Manager and AI Team Optimization, whose state never hides a stopped team). It exits 0 when nothing is stalled, 1 when a session has
+`team: stopped since <UTC time>`, `can move: <n>`, `<row-key> idle=<n>m cards=<numbers> told=<n>` for each idle session with cards of its own,
+`<row-key> idle=<n>m cards=none` for each idle session with none, `<row-key> not idle cards=<numbers>` for cards behind a busy or closed session (card 900;
+a card on the Wishlist is not counted, card 900), `free:` (cards
+that name no session), `old holds:`, `owner, no question:` (only when there is one: cards held for the owner, or tagged `Hold: session <name> (question queued)`, whose session has no open question, `no session` for unassigned ones, `not proven` when the board, the session list or the questions cannot be read; read at the call, no change to the exit code; M0855), and `unknown:` with the sessions whose state could not be told (each counts as working, but for the Project Manager and AI Team Optimization, whose state never hides a stopped team). It exits 0 when nothing is stalled, 1 when a session has
 been idle for 30 minutes with a card or the team has stopped, and 3 with `no reading: missing`, `no reading: unreadable` or `reading old: <n>m` (over 5 minutes).
 
 `/api/chat` tells the page, under `held`, for each row that holds a typed message the message's id and one state word: `waking` (a session listens that can still be
@@ -218,12 +222,23 @@ itself as a window and read, add, edit, move, note and delete leads, and OK a me
 The Community Manager session keeps the groups it finds in Claudia's database with `hub.py group`. `add` takes one JSON
 object on stdin: `platform` (facebook or linkedin: the one list, `GROUP_PLATFORMS` in hub.py) and `url` are required;
 `name` and `members` are optional, as shown on the platform. Answers: `group added: <id>`, or, with exit 0, `skipped:
-already on the board` or `skipped: the owner deleted it`. A session's add always lands in For Review, and a `stage`, `by`
+already on the board` or `skipped: it was deleted`. A session's add always lands in For Review, and a `stage`, `by`
 or `id` in the object is refused. `group list [stage]` prints a JSON list of id, platform, name, url, members and stage.
 Stages: for-review, joining, attention (shown as Needs Attention), waiting, joined, invalid (shown as No Valid). Only the
 `community-manager` row may use the command: a session the hub does not know gets 403 `forbidden`, and a session bound to another row gets 403 `not_community`. The hub gives a confirmed window
-alone the groups, to read, add, move, note, delete, submit answers and start searches, except that a move into or out of attention is refused (409
-`attention`): only the Community Manager and a submitted answer form change it. Two links are one group when they differ only by http or https, `www.` or `m.`, a Facebook or LinkedIn subdomain,
+the groups, to read, add, move, note, delete, submit answers and start searches, except that a move into or out of attention is refused (409
+`attention`): only the Community Manager and a submitted answer form change it.
+
+The Community Manager session has full control of the board (M0849): `group move <id> <stage>` (into attention only by
+`ask` or `reject`; out of it is allowed), `group note <id>` (the text on stdin, the note under the session's title),
+`group delete <id> [<id> ...]` and `group delete-all <count>`, where the count must equal the number of groups on the
+board or nothing is deleted. A list with an unknown id deletes nothing. Before a session delete removes anything, the
+hub writes each group with its link key and notes to `<database file>.deleted-<time>-<random>.json` in its state folder;
+if that file cannot be written, nothing is deleted. The copies hold the deleted text until someone removes them; the
+window's own delete keeps none. A session cannot submit answers, and its move into waiting from another stage closes
+any earlier answers, so `group answers` never brings back what the owner took out of waiting (card 895).
+
+Two links are one group when they differ only by http or https, `www.` or `m.`, a Facebook or LinkedIn subdomain,
 `fb.com` (written without `www.` or `m.`: `www.fb.com` and `m.fb.com` count as another site), a trailing `/`, the port 80 or 443, or anything after `#`. For a `/groups/<name>` link only the name counts: its
 letter case, the query and anything after the name are ignored. A Facebook `/share/` link is told apart by its path,
 letter case included; its query is ignored. For any other link the letter case of the path and the query count, apart
@@ -244,7 +259,7 @@ fills the form in Claudia and presses Submit answers: the answers are stored, th
 note holds each question with its answer. `group answers` prints a JSON list of id, platform, name, url, questions and
 answers for every card in Waiting for approval whose answers are not yet reported sent, and marks them taken; they stay
 listed until `group sent <id>` (`answers closed`), so a cleared session loses none. A card the owner moved out of waiting
-is not listed, and again when it is moved back. Answers and questions may be personal: only `group answers` prints them,
+is not listed, and again when the owner moves it back (a session's move back closes the answers). Answers and questions may be personal: only `group answers` prints them,
 to the session that asked, and they never go into git, `.handoff`, a card, a notice or a gateway brief.
 
 The owner's Search groups button starts a search on one platform with keywords; the session reads what waits with `group
