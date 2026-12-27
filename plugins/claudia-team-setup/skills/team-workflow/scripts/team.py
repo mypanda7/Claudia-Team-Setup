@@ -4627,8 +4627,9 @@ def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool, p
         raise SystemExit(f"STOP: ls-remote {branch} does not show the pushed commit")
     print(f"pushed {sha[:7]} ({n} commit(s)) to {branch}; ls-remote {sha}")
     try:
-        live_copies(repo, base, sha, Path(project) if project else repo_top(repo)[0])
-    except Exception as e:  # the push is done: a list that fails must not make it look failed
+        if branch == "main":  # a side branch makes nothing live
+            live_copies(repo, base, sha, Path(project) if project else repo_top(repo)[0])
+    except (Exception, SystemExit) as e:  # the push is done: a failing list must not hide that
         print(f"note: could not list work copies ({type(e).__name__}); the push above stands")
     return sha
 
@@ -5173,10 +5174,10 @@ def live_copies_selftest() -> None:
             f"## Result\nMODEL: m1 (Developer session)\nCOMMIT: {g(done, 'rev-parse', '--short', 'HEAD')} x\n",
             encoding="utf-8")
 
-        def push(dry: bool) -> str:
+        def push(dry: bool, branch: str = "main") -> str:
             said = io.StringIO()
             with contextlib.redirect_stdout(said):
-                push_checked(repo, sha, "main", None, dry, anyway="selftest")
+                push_checked(repo, sha, branch, None, dry, anyway="selftest")
             return said.getvalue()
 
         assert "work copy" not in push(True), "card 888: a dry run lists nothing"
@@ -5186,6 +5187,26 @@ def live_copies_selftest() -> None:
         assert "record-P1.md" in rows["wc-done"] and "m1 (Developer session)" in rows["wc-done"], said
         assert rows["wc-lone"] == "maker not found" and "nothing was removed" in said, said
         assert all(x.is_dir() for x in (fresh, done, lone, dirty, held)), "card 888: nothing is removed"
+        g(repo, "push", "-q", "origin", "wc-fresh:refs/heads/side")
+        sha = g(held, "rev-parse", "HEAD")
+        said = push(False, "side")
+        assert "pushed " in said and "work copy" not in said, "card 888: a push to a side branch makes no copy live"
+        sha, real = commit(repo, "list.txt"), run_git
+
+        def no_list(at, *args, **kw) -> str:
+            if args[:2] == ("worktree", "list"):
+                raise SystemExit("git worktree list failed")
+            return real(at, *args, **kw)
+
+        globals()["run_git"] = no_list
+        try:
+            said = push(False)
+        except SystemExit:
+            said = ""
+        finally:
+            globals()["run_git"] = real
+        assert run_git(origin, "rev-parse", "main").strip() == sha, "card 888: the push itself is done"
+        assert "note: could not list work copies" in said, "card 888: a failing git list must not make a push look failed"
         (repo / ".handoff" / "t1" / "record-P2.md").mkdir()  # a record that cannot be read
         sha = commit(repo, "more.txt")
         g(repo, "merge", "-q", "--no-ff", "-m", "held", "wc-held")
