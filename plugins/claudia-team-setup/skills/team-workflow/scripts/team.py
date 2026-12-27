@@ -912,6 +912,13 @@ def onefile_selftest() -> None:
         warns(write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: FAIL\n"), gone)
         warns(write(fixa, qa=sup), gone)
         warns(write(entry2.lstrip() + fixa, qa=sup + f"RE-TEST {fixb}: PASS\n"), gone)  # the passing commit is the earlier one
+        # card 888: a cited file that is neither in the record's folder nor tracked is named, and it stops nothing
+        inside, kept = t / "shot.png", r / "x" / "a.py"
+        lost = ["D:/nowhere/run.log", "D:/no where/shot one.png", "/tmp/x/dump.txt"]
+        probs = write(good + f"VERIFY: check -> exit 0 ({lost[0]}), `{lost[1]}` and {lost[2]}\n")
+        warns(probs, "cites a file outside its record folder", *lost)
+        fine = f"VERIFY: `{inside.as_posix()}` `{inside}` `{kept.as_posix()}` https://a.example/b.png x/a.py `python tool.py`\n"
+        assert not [x for x in write(good + fine) if "cites a file outside" in x], ("card 888", found(r))
         said = 'OWNER ANSWERS: "Use red now."\n'
         warns(write(good + said, brief=said), "owner answer not in")
         assert not write(good + said, words='- "Use red now."\n'), ("P197: ## Owner words", found(r))
@@ -1126,6 +1133,40 @@ def recommit_problems(r: Path, names: list) -> list:
     return out
 
 
+# Card 888: a file a record cites by an absolute path, outside its own folder and not tracked, can vanish with the proof.
+# shortcut: relative paths are not read, and an unquoted path with a space in it is missed.
+ABS_START = r"(?:[A-Za-z]:[\\/]|/[a-z]/|/tmp/|~[\\/])"
+CITED = re.compile(rf"(?<![\w/\\])(?:(?<=[`\"]){ABS_START}[^`\"\n*?<>|]*?\.\w{{1,8}}(?=[`\"])"
+                   rf"|{ABS_START}[^\s`\"'<>|()*?,;]*\.\w{{1,8}}(?![\w\\/]))")
+
+
+def outside_problems(r: Path, diff: str) -> list:
+    """Each record whose added lines cite such a file, with the files named; a warning, never a stop (card 888)."""
+    cited = {}
+    for name, line in added_by_file(diff):
+        if RECORD_NAME.match(name):
+            cited.setdefault(name, []).extend(CITED.findall(line))
+
+    def kept(cite: str, folder: Path) -> bool:
+        if os.name == "nt":
+            cite = re.sub(r"^/([a-z])/", r"\1:/", cite)
+        path = Path(os.path.expanduser(cite)).resolve()
+        if path.is_relative_to(folder):
+            return True
+        return any(path.is_relative_to(top) and tracked(top, str(path.relative_to(top)))
+                   for top in (repo.resolve() for repo in repos(r)))
+
+    out = []
+    for name, paths in cited.items():
+        folder = (r / name).parent.resolve()
+        lost = [x for x in dict.fromkeys(paths) if not kept(x, folder)]
+        if lost:
+            more = f" and {len(lost) - 3} more" if len(lost) > 3 else ""
+            out.append(f"{name} cites a file outside its record folder: {', '.join(lost[:3])}{more}; keep the proof "
+                       "beside the record, or write what it showed (card 888)")
+    return out
+
+
 def staged_problems(r: Path) -> list:
     """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes,
     and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76).
@@ -1146,7 +1187,7 @@ def staged_problems(r: Path) -> list:
     stops, soft = [], record_problems(r, names)
     soft += layout_problems(r, names) + red_problems(r, names) + left_out_problems(r) + audit_brief_problems(r, names)
     soft += browser_check_problems(r, names) + board_open_problems(r, diff)
-    soft += unnamed_commit_problems(r) + recommit_problems(r, names)
+    soft += unnamed_commit_problems(r) + recommit_problems(r, names) + outside_problems(r, diff)
     for n in filter(BOARD_FILE.match, names):
         old, new = (run_git(r, "show", f"{at}:{n}", check=False) for at in ("HEAD", ""))
         held, unchecked = board_hold_problems(r, old, new)
@@ -4584,7 +4625,34 @@ def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool, p
     if remote != [sha]:
         raise SystemExit(f"STOP: ls-remote {branch} does not show the pushed commit")
     print(f"pushed {sha[:7]} ({n} commit(s)) to {branch}; ls-remote {sha}")
+    try:
+        live_copies(repo, base, sha, Path(project) if project else repo_top(repo)[0])
+    except Exception as e:  # the push is done: a list that fails must not make it look failed
+        print(f"note: could not list work copies ({type(e).__name__}); the push above stands")
     return sha
+
+
+def live_copies(repo: Path, base: str, sha: str, project: Path) -> None:
+    """Card 888: list the clean work copies whose HEAD this push made live, each with the record that names it and that
+    record's MODEL line. It lists only and removes nothing."""
+    new = set(run_git(repo, "rev-list", f"{base}..{sha}").split())
+    listed = run_git(repo, "worktree", "list", "--porcelain").splitlines()
+    records, found = None, False
+    for path in [x[len("worktree "):] for x in listed if x.startswith("worktree ")][1:]:  # the first is the main one
+        head = run_git(path, "rev-parse", "HEAD", check=False).strip()  # "" for a folder that is gone
+        if head not in new or run_git(path, "--no-optional-locks", "status", "--porcelain", check=False).strip():
+            continue
+        if records is None:
+            records = [(f, f.read_text(encoding="utf-8", errors="replace")) for f in project.glob(".handoff/*/record-*.md")]
+        here = re.compile(re.escape(Path(path).name) + r"(?![\w-])", re.I)
+        named = ([x for x in records if any(head.startswith(c) for c in claims(x[1]))]
+                 or [x for x in records if here.search(x[1])])
+        who = "; ".join(f"{f.name}: {', '.join(re.findall(r'(?m)^MODEL:[ \t]*(.+?)[ \t\r]*$', text)) or 'no MODEL line'}"
+                        for f, text in named[:3])
+        print(f"work copy now live: {path} ({head[:7]}); {who or 'maker not found'}")
+        found = True
+    if found:
+        print("each had no unsaved change; check it is not in use before removing it (nothing was removed)")
 
 
 def plugin_update(project) -> None:
@@ -5059,6 +5127,71 @@ def chain_setup_change(a) -> None:
             print("next: send the RULE: notice to " + ", ".join(names))
     if bad:
         sys.exit(6)
+
+
+def live_copies_selftest() -> None:
+    """Card 888: a real push lists the clean work copies whose commits it made live, with who made them; all stay."""
+    import contextlib
+    import io
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        origin, repo = t / "origin.git", t / "repo"
+
+        def g(at: Path, *args) -> str:
+            return run_git(at, "-c", "user.name=t", "-c", "user.email=t@t", *args).strip()
+
+        def commit(at: Path, name: str) -> str:
+            (at / name).write_text(name, encoding="utf-8")
+            g(at, "add", name)
+            g(at, "commit", "-qm", name)
+            return g(at, "rev-parse", "HEAD")
+
+        def copy(name: str, own: bool = True) -> Path:
+            at = t / name
+            g(repo, "worktree", "add", "-q", "-b", name, str(at), "main")
+            if own:
+                commit(at, name + ".txt")
+            return at
+
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        (repo / ".gitignore").write_text(".handoff/\n", encoding="utf-8")
+        g(repo, "add", ".gitignore")
+        commit(repo, "base.txt")
+        g(repo, "remote", "add", "origin", str(origin))
+        g(repo, "push", "-q", "origin", "main")
+        fresh = copy("wc-fresh", own=False)
+        done, lone, dirty, held = copy("wc-done"), copy("wc-lone"), copy("wc-dirty"), copy("wc-held")
+        (dirty / "unsaved.txt").write_text("x", encoding="utf-8")
+        for name in ("wc-done", "wc-lone", "wc-dirty"):
+            g(repo, "merge", "-q", "--no-ff", "-m", name, name)
+        sha = g(repo, "rev-parse", "HEAD")
+        (repo / ".handoff" / "t1").mkdir(parents=True)
+        (repo / ".handoff" / "t1" / "record-P1.md").write_text(
+            f"## Result\nMODEL: m1 (Developer session)\nCOMMIT: {g(done, 'rev-parse', '--short', 'HEAD')} x\n",
+            encoding="utf-8")
+
+        def push(dry: bool) -> str:
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                push_checked(repo, sha, "main", None, dry, anyway="selftest")
+            return said.getvalue()
+
+        assert "work copy" not in push(True), "card 888: a dry run lists nothing"
+        said = push(False)
+        rows = {Path(m[1]).name: m[2] for m in re.finditer(r"(?m)^work copy now live: (.+) \([0-9a-f]{7}\); (.*)$", said)}
+        assert set(rows) == {"wc-done", "wc-lone"}, ("card 888: the copies listed", said)
+        assert "record-P1.md" in rows["wc-done"] and "m1 (Developer session)" in rows["wc-done"], said
+        assert rows["wc-lone"] == "maker not found" and "nothing was removed" in said, said
+        assert all(x.is_dir() for x in (fresh, done, lone, dirty, held)), "card 888: nothing is removed"
+        (repo / ".handoff" / "t1" / "record-P2.md").mkdir()  # a record that cannot be read
+        sha = commit(repo, "more.txt")
+        g(repo, "merge", "-q", "--no-ff", "-m", "held", "wc-held")
+        sha = g(repo, "rev-parse", "HEAD")
+        said = push(False)
+        assert "pushed " in said and "note: could not list work copies" in said, ("card 888: a push stays a push", said)
+    print("live copies selftest ok")
 
 
 def push_gate_selftest() -> None:
@@ -6552,7 +6685,7 @@ def main() -> None:
     gy = g.add_parser("sync", help="fast-forward the branch to origin, nothing else")
     gy.add_argument("--repo")
     gy.set_defaults(fn=git_sync)
-    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), ready_selftest(), board_hold_selftest(), records_only_selftest(),
+    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), live_copies_selftest(), ready_selftest(), board_hold_selftest(), records_only_selftest(),
                                                   print("git selftest ok")))
 
     bo = sub.add_parser("board").add_subparsers(dest="cmd", required=True)
