@@ -22,3 +22,6 @@ d13782f986625110a9431a73ffdbc9df  yes or no field of the hub's stand-in session 
 # Looked at again for source b794546, assets/hub-DntSPqsi.js.
 a180f11b511eb580429500bbad8fb8e8  phone push registration, app/src/lib/pushNative.ts
 a50abc7231e5a61f37f4849d03cd0c0c  a yes or no check, app/src/hub/Switches.tsx
+# Looked at again for source 4da5224, assets/hub-BHp-TLDa.js (Marshal PASS, 2026-12-28).
+41e16d3671c39682253c288b47ed3bd1  phone push registration, app/src/lib/pushNative.ts
+4a053c87b1431d96e01cd2649b5ad3a8  a yes or no check, app/src/hub/Switches.tsx
