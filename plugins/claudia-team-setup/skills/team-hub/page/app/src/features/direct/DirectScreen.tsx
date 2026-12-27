@@ -2,7 +2,7 @@ import { ChatFrame } from '../chat/ChatLayout';
 import { useTitle } from '../../lib/useTitle';
 import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
-import type { DirectView, FamilyView, UserStatus } from '@app/shared';
+import type { DirectSummary, DirectView, FamilyView, UserStatus } from '@app/shared';
 import { useSession } from '../../lib/sessionContext';
 import { api, ApiError } from '../../lib/api';
 import { copy, fill } from '../../copy';
@@ -12,6 +12,7 @@ import { WhyNotSheet } from './EmailInviteCard';
 import { DOORS, reasonBody } from './emailInvite';
 import { Avatar, Sheet, toast } from '../../components/ui';
 import { MenuIcon, GearIcon } from '../../components/icons';
+import { markSeen } from '../../lib/seen';
 import { AppHeader, ChatExpand, HubHead, markRequestOpened, refreshDirect, useDirect } from '../entry/Shell';
 import { RoomReader } from '../chat/InviteRoom';
 import { Centered, Conversation, placeUnderGear } from '../chat/ChatScreen';
@@ -41,13 +42,16 @@ function DirectPerson({ chatId }: { chatId: number }) {
   const load = useCallback(async () => {
     try {
       if (chatId < 0) {
+        const list = await api.get<DirectSummary[]>('/api/direct');
+        const shared = list.find((d) => d.familyAsk === -chatId);
+        if (shared) return void navigate(`/dm/${shared.id}`, { replace: true });
         const fam = await api.get<FamilyView>('/api/family');
         const r = fam.parents.find((p) => p.id === -chatId && p.state === 'incoming');
         if (!r) {
           return setNotFound(true);
         }
         const other = { id: null, handle: r.handle, avatar: r.avatar, avatarUrl: null, status: null, shoutOut: null, shortIntro: null };
-        return setView({ id: chatId, family: r.id, other, state: 'incoming', unread: true, lastAt: '', muted: false, accepted: false, opened: false });
+        return setView({ id: chatId, family: r.id, familyKey: list.find((d) => d.family === r.id)?.familyKey, other, state: 'incoming', unread: true, lastAt: '', muted: false, accepted: false, opened: false });
       }
       const v = await api.get<DirectView>(`/api/direct/${chatId}`);
       if (cancelledOnScreen(v.state, shown.current, whyOpen.current)) return home();
@@ -118,7 +122,7 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
   const [deleting, setDeleting] = useState(false);
   const [report, setReport] = useState<ReportTarget | null>(null);
   const [busy, setBusy] = useState(false);
-  const { acting, refresh } = useSession();
+  const { me, acting, refresh } = useSession();
   const stateRef = useRef<HTMLDivElement>(null);
   const moveFocus = useRef(false);
   const focusHead = useRef((useLocation().state as { focusHead?: true } | null)?.focusHead === true);
@@ -192,9 +196,10 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
 
   const family = view?.family;
   const pinned = view?.familyAsk;
+  const familyKey = view?.familyKey;
   useEffect(() => {
-    if (pinned != null) markRequestOpened(-pinned);
-  }, [pinned]);
+    if (me && familyKey) markSeen(me.id, [familyKey]);
+  }, [me, familyKey]);
   const answerFamily = async (what: 'accept' | 'decline' | 'block') => {
     setBusy(true);
     try {

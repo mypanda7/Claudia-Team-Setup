@@ -10,10 +10,22 @@ const PIN_SHAPE = new RegExp(`^[0-9]{${PIN}}$`);
 export const HELD = 'Held until you confirm. Your text is still here.';
 export const isHeld = (e: unknown) => (e as { code?: string } | null)?.code === 'confirm';
 
+const here = new Set<number>();
+let waiting: { chatId: number; done: (go: boolean) => void }[] = [];
+let unlocking = false;
+export const canHold = (chatId: number) => (here.add(chatId), () => (here.delete(chatId), void endHold(false, chatId)));
+export const untilUnlocked = (chatId: number) => new Promise<boolean>((done) => (here.has(chatId) ? waiting.push({ chatId, done }) : done(false)));
+export function endHold(go: boolean, chatId?: number) {
+  const ended = waiting.filter((w) => chatId === undefined || w.chatId === chatId);
+  waiting = waiting.filter((w) => !ended.includes(w));
+  ended.forEach((w) => w.done(go));
+  return ended.length > 0;
+}
+
 export function useConfirmed(on: boolean, clear: () => void) {
   useEffect(() => {
     if (!on) return;
-    const check = () => void chats().then((c) => c.push?.confirm || clear(), () => undefined);
+    const check = () => void chats().then((c) => c.push?.confirm || unlocking || clear(),() => undefined);
     const t = setInterval(() => void (document.visibilityState === 'visible' && check()), 5000);
     const now = () => (freshChats(), check());
     addEventListener('pc-hub-unlocked', now);
@@ -26,7 +38,7 @@ const REFUSED = { wrong: "That's not the PIN.", wait: "Can't check it yet. Try a
 const variant = (wide: boolean) => (wide ? 'side' : 'bottom');
 const focus = (id: string) => document.getElementById(id)?.focus();
 
-export function UnlockForm({ onClose, unlocked, bare, intro }: { onClose: () => void; unlocked: string; bare?: boolean; intro?: string }) {
+export function UnlockForm({ onClose, unlocked, bare, intro, update }: { onClose: () => void; unlocked: string; bare?: boolean; intro?: string; update?: boolean }) {
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,13 +49,16 @@ export function UnlockForm({ onClose, unlocked, bare, intro }: { onClose: () => 
     if (busy) return;
     setBusy(true);
     setError(null);
-    const got = await unlock(pw);
+    unlocking = true;
+    const got = await unlock(pw, update);
+    unlocking = false;
     setBusy(false);
     setPw('');
     if (got === 'none') return setNone(true);
     if (got !== 'ok') return (setError(REFUSED[got]), focus('hub-unlock'));
+    const sends = endHold(true);
     onClose();
-    toast(unlocked);
+    toast(sends ? 'Unlocked.' : unlocked);
     dispatchEvent(new Event('pc-hub-unlocked'));
   };
   const notNow = bare ? null : <button type="button" className="btn ghost block" onClick={onClose}>Not now</button>;
@@ -63,16 +78,22 @@ export function UnlockForm({ onClose, unlocked, bare, intro }: { onClose: () => 
         <button type="submit" className="btn block" disabled={busy} aria-busy={busy}>Unlock</button>
       </form>
       {notNow}
-      <p className="note">Or run this in your session and open the link it gives.</p>
-      <CopyCommand />
+      {update ? (
+        <p className="note">Heads up: this swaps out the program behind these buttons 🔧</p>
+      ) : (
+        <>
+          <p className="note">Or run this in your session and open the link it gives.</p>
+          <CopyCommand />
+        </>
+      )}
     </>
   );
 }
 
-function Unlock({ open, onClose, wide, unlocked }: { open: boolean; onClose: () => void; wide: boolean; unlocked: string }) {
+function Unlock({ open, onClose, wide, unlocked, update }: { open: boolean; onClose: () => void; wide: boolean; unlocked: string; update?: boolean }) {
   return (
     <Sheet open={open} onClose={onClose} title="Confirm it's you" variant={variant(wide)} focusSelf>
-      <UnlockForm onClose={onClose} unlocked={unlocked} />
+      <UnlockForm onClose={onClose} unlocked={unlocked} update={update} />
     </Sheet>
   );
 }
@@ -87,8 +108,8 @@ export function HowToConfirm() {
   return <Unlock open={open} onClose={() => setOpen(false)} wide={matchMedia('(min-width: 768px)').matches} unlocked="Unlocked. Try that again." />;
 }
 
-export function Confirm({ open, onClose, wide, what }: { open: boolean; onClose: () => void; wide: boolean; what: 'push' | 'send to DevOps' | 'submit' | 'again' }) {
-  return <Unlock open={open} onClose={onClose} wide={wide} unlocked={what === 'again' ? 'Unlocked. Try that again.' : `Unlocked. Press ${what === 'push' ? 'Push' : what === 'submit' ? 'Submit' : 'Send'} again.`} />;
+export function Confirm({ open, onClose, wide, what }: { open: boolean; onClose: () => void; wide: boolean; what: 'push' | 'send to DevOps' | 'submit' | 'again' | 'update' }) {
+  return <Unlock open={open} onClose={onClose} wide={wide} update={what === 'update'} unlocked={what === 'again' ? 'Unlocked. Try that again.' : `Unlocked. Press ${what === 'push' ? 'Push' : what === 'submit' ? 'Submit' : what === 'update' ? 'Update' : 'Send'} again.`} />;
 }
 
 function NewPassword({ change, onClose }: { change: boolean; onClose: () => void }) {

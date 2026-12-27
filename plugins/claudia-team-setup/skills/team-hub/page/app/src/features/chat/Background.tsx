@@ -10,6 +10,7 @@ import { usePhotoCheck } from './nudity';
 import { backgroundJpeg } from './shrink';
 import { CancelVote, EditCount, useCardHandover } from './parts';
 import { useSpeakingAs } from './anonMessage';
+import { useCardSeen } from '../entry/roomActivity';
 
 function mainColour(img: HTMLImageElement): string | null {
   const canvas = document.createElement('canvas');
@@ -119,6 +120,7 @@ export function BackgroundCard({ edit, directName, teen, drop, tally, onChanged,
   const url = bg.to ?? bg.from;
   const asked = direct && !edit.canVote;
   const card = useCardHandover();
+  useCardSeen(card, `edit:${edit.id}`);
   const cast = async (choice: 'yes' | 'no') => {
     setBusy(true);
     await api.post(`/api/room-edits/${edit.id}/ballot`, { choice }).catch(() => toast(copy.errors.generic));

@@ -10,6 +10,7 @@ export const session: SessionValue = {
   acting: null,
   ageBand: 'adult',
   ads: null,
+  setAds: () => undefined,
   accepted: true,
   setAccepted: () => undefined,
   loading: false,

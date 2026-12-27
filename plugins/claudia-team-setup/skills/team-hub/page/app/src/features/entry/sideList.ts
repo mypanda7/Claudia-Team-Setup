@@ -17,6 +17,27 @@ export const badge = (n: number): string => (n > 99 ? '99+' : String(n));
 export const askOpened = <C extends Pick<DirectSummary, 'unread' | 'count' | 'askOnly'>>(c: C): C =>
   c.askOnly ? { ...c, unread: false } : { ...c, count: Math.max((c.count ?? 0) - 1, 0) };
 
+export function withActs<C extends Pick<DirectSummary, 'unread' | 'count' | 'asks' | 'acts' | 'actsCounted' | 'actsOnly'>>(c: C, seen: ReadonlySet<string>): C {
+  if (!c.acts) return c;
+  const fresh = c.acts.filter((k) => !seen.has(k));
+  const count = Math.min(Math.max((c.unread ? (c.count ?? 0) : 0) - (c.actsCounted ?? 0), 0) + fresh.length, 100);
+  return { ...c, acts: fresh, count, unread: fresh.length > 0 || (c.unread && !(c.actsOnly && !count)), asks: fresh.some((k) => k.startsWith('kid:')) ? c.asks : undefined };
+}
+
+export const votesIn = (chats: Pick<DirectSummary, 'unread' | 'count' | 'acts'>[]): number =>
+  chats.reduce((n, c) => n + (c.unread ? (c.acts?.length ?? 0) : 0), 0);
+
+export function openedChat<C extends Pick<DirectSummary, 'unread' | 'count' | 'acts'>>(c: C, seen: ReadonlySet<string>): C {
+  const fresh = c.acts?.filter((k) => !seen.has(k)).length;
+  return fresh ? { ...c, count: fresh } : { ...c, unread: false };
+}
+
+export function waitingElsewhere(roomInvites: number, askKeys: readonly string[], chats: Pick<DirectSummary, 'unread' | 'familyKey'>[], seen: ReadonlySet<string>): number {
+  const rows = chats.filter((c) => c.familyKey != null && !seen.has(c.familyKey));
+  const shown = new Set(rows.filter((c) => c.unread).map((c) => c.familyKey!));
+  return roomInvites + new Set([...askKeys.filter((k) => !seen.has(k)), ...rows.map((c) => c.familyKey!)]).size - shown.size;
+}
+
 export function unreadTotal(
   mine: Pick<GroupSummary, 'id'>[] | null | 'error', unreadAt: ReadonlyMap<number, string>, counts: ReadonlyMap<number, number>,
   chats: Pick<DirectSummary, 'unread' | 'count'>[], actions: ReadonlyMap<number, number> = new Map(),

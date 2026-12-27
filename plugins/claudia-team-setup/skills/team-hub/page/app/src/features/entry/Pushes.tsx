@@ -21,7 +21,7 @@ export function PushLink() {
     if (!sw) return;
     const open = (e: MessageEvent) => {
       const path = (e.data as { open?: unknown } | null)?.open;
-      if (typeof path === 'string' && /^\/((g|dm)\/\d+|me\/ais|support|invite\/[A-Za-z0-9_-]{1,22})?$/.test(path)) navigate(path);
+      if (typeof path === 'string' && /^\/(g\/\d+|dm\/-?\d+|me\/ais|support|invite\/[A-Za-z0-9_-]{1,22})?$/.test(path)) navigate(path);
     };
     sw.addEventListener('message', open);
     sw.startMessages();

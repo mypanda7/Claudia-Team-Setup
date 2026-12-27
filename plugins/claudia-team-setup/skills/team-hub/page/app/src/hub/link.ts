@@ -38,21 +38,24 @@ const heard = (now: boolean) => {
   dispatchEvent(new Event('pc-hub-restarted'));
 };
 
-async function health(again = true): Promise<boolean> {
+async function health(again = true): Promise<string> {
   const nonce = newNonce();
   const answer = await fetch('/api/health', {
     headers: { 'X-Hub-Nonce': nonce, 'X-Hub-Proof': await mac(`team-hub|c|${location.port}|${nonce}`) },
   });
   heard(answer.status === 403);
   if (answer.status === 403 && again && device && typeof (await login()) === 'object') return health(false);
-  if (!answer.ok) return false;
+  if (!answer.ok) return '';
   const got = (await answer.json()) as { app: string; version: string; proof: string };
-  return got.app === 'team-hub' && got.proof === (await mac(`team-hub|s|${location.port}|${nonce}|${__HUB_PROJECT__}|${got.version}`));
+  return got.app === 'team-hub' && got.proof === (await mac(`team-hub|s|${location.port}|${nonce}|${__HUB_PROJECT__ || document.documentElement.dataset.project}|${got.version}`)) ? got.version : '';
 }
+
+export const hubVersion = () => health().catch(() => '');
 
 let proof: Promise<boolean> | undefined;
 export function proven(): Promise<boolean> {
   return (proof ??= health()
+    .then(Boolean)
     .catch(() => (heard(false), false))
     .then((ok) => (ok || (proof = undefined), ok)));
 }
@@ -140,7 +143,7 @@ async function send(method: 'GET' | 'POST', path: string, data?: object, paired?
     const proved = `team-hub|r|${location.port}|${nonce}|${await sha(got)}`;
     if (!anon && res.headers.get('X-Hub-Body-Proof') !== (paired ? await sign(paired.seal, proved) : await mac(proved))) throw new Error('unproven');
     const body2 = raw && res.status === 200 ? new Blob([got], { type: res.headers.get('Content-Type') ?? '' }) : (JSON.parse(new TextDecoder().decode(got)) as unknown);
-    if (method === 'POST' && res.status === 403 && (body2 as { error?: unknown }).error === 'confirm' && path !== '/api/board/push' && path !== '/api/notices' && path !== '/api/leads' && !(path === '/api/groups' && (data as { op?: string } | undefined)?.op === 'submit') && !(path === '/api/chat/send' && (data as { row?: string }).row === 'devops'))
+    if (method === 'POST' && res.status === 403 && (body2 as { error?: unknown }).error === 'confirm' && path !== '/api/board/push' && path !== '/api/update' && path !== '/api/notices' && path !== '/api/leads' && !(path === '/api/groups' && (data as { op?: string } | undefined)?.op === 'submit') && !(path === '/api/chat/send' && (data as { row?: string }).row === 'devops'))
       dispatchEvent(new Event('pc-hub-confirm'));
     return { status: res.status, body: body2 };
   } catch {
@@ -199,7 +202,7 @@ function login(): Promise<Login> {
   })().finally(() => void (signing = undefined)));
 }
 
-export async function unlock(password: string): Promise<'ok' | 'wrong' | 'wait' | 'none' | 'down'> {
+export async function unlock(password: string, unlocks = false): Promise<'ok' | 'wrong' | 'wait' | 'none' | 'down'> {
   await loaded;
   try {
     const nonce = newNonce();
@@ -214,6 +217,7 @@ export async function unlock(password: string): Promise<'ok' | 'wrong' | 'wait' 
     if (typeof got.device === 'string' && typeof got.secret === 'string' && HEX(16).test(got.device) && HEX(64).test(got.secret)) {
       device = { id: got.device, key: await seal(got.secret), banner: 'new' };
       await putDevice(device);
+      if (unlocks) return unlock(password);
     }
     if (typeof (await login()) !== 'object') return 'down';
     dispatchEvent(new Event('pc-hub-remembered'));

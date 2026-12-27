@@ -49,6 +49,7 @@ import { MediaViewer, type ViewerOpen } from './MediaViewer';
 import { RevealContext, useRevealState } from './reveal';
 import { useHeaderVar } from '../../lib/useHeaderVar';
 import { useVoteFold } from './useVoteFold';
+import { markSeen } from '../../lib/seen';
 import { PushAsk } from '../entry/Pushes';
 import { BackgroundCard, BackgroundItems, backgroundTitle, ChatBackground, Preview } from './Background';
 import { blockedCls, blockedProps, useBlocked } from './Decide';
@@ -975,6 +976,13 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const askNow = useRef<{ id: number | null; at: number }>({ id: null, at: 0 });
   const askAt = queueAt(asks.map((c) => c.id), askNow.current.id, askNow.current.at);
   const shownAsk = asks[askAt];
+  const queueKeys = direct ? asks.map((c) => `kid:${c.id}:${Date.parse(c.askedAt)}`).join() : '';
+  useEffect(() => {
+    const mark = () => void (me && queueKeys && !document.hidden && markSeen(me.id, queueKeys.split(',')));
+    mark();
+    document.addEventListener('visibilitychange', mark);
+    return () => document.removeEventListener('visibilitychange', mark);
+  }, [me, queueKeys]);
   useEffect(() => { askNow.current = { id: shownAsk?.id ?? null, at: Math.max(askAt, 0) }; });
   useEffect(() => { askNow.current = { id: null, at: 0 }; }, [groupId]);
   const moveAsk = (to: number) => ((askNow.current = { id: asks[to]!.id, at: to }), askTick((n) => n + 1));

@@ -3,7 +3,7 @@ import { InviteFriends } from '../chat/sheets';
 import { directName, nameless } from '../chat/inviteText';
 import { PUBLIC_PAGE } from '../../lib/publicPages.ts';
 import { still } from '../../lib/still';
-import { createContext, Fragment, useContext, useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
+import { createContext, Fragment, useContext, useEffect, useId, useRef, useState, type ReactNode, type Ref, useSyncExternalStore } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { DirectSummary, GroupSummary } from '@app/shared';
 import { Avatar, RetryButton, RoomMark, Sheet, toast } from '../../components/ui';
@@ -17,13 +17,14 @@ import { currentLook } from '../../lib/theme';
 import { forgetDevice } from '../../lib/forgetDevice';
 import { chime, directStep, setSounds, soundsOn } from '../../lib/sound';
 import { shows, usePopups } from '../../lib/popups';
+import { markSeen, onSeen, seenKeys, seenVersion } from '../../lib/seen';
 import { copy, fill } from '../../copy';
 import { MenuIcon, ExpandIcon, IncognitoIcon, InfoIcon, PlusIcon, SearchIcon } from '../../components/icons';
 import { useAiNotices } from '../ai/notices';
 import { UpdateBanner } from './UpdateBanner';
 import { bounceSet } from './bounces';
 import { useActivityFeed, usePolls, useRoomBounce, useUnreadRooms } from './roomActivity';
-import { capRows, newestUnread, sideList, type Group, type Team, type Teams, type RoomsState, askOpened, badge, unreadTotal } from './sideList';
+import { capRows, newestUnread, sideList, type Group, type Team, type Teams, type RoomsState, askOpened, withActs, openedChat, votesIn, badge, unreadTotal, waitingElsewhere } from './sideList';
 import { saveFolds, useFolds } from './railFolds';
 import { age, pathOf, supportRows, type SideChat, type SupportAnswer } from '../support/rows';
 import { ActingBanner } from './ActingBanner';
@@ -161,11 +162,13 @@ export function ChatExpand({ className = 'pc-head-open', onClick = () => void di
   const aiActivity = useAiNotices().length > 0;
   const unread = unreadAt.size > 0 || direct.some((d) => d.unread);
   const here = Array.from(unreadAt.keys(), (id) => ({ id }));
-  const msgs = __HUB__ ? 0 : unreadTotal(here, unreadAt, counts, direct), acts = unreadTotal(here, unreadAt, new Map(), [], actions);
+  const elsewhere = useElsewhere(direct);
+  const votes = votesIn(direct);
+  const msgs = __HUB__ ? 0 : unreadTotal(here, unreadAt, counts, direct) - votes, acts = unreadTotal(here, unreadAt, new Map(), [], actions) + elsewhere + votes;
   return (
-    <button type="button" className={`icon-btn ${className}`} aria-label={[copy.header.menu, ...(!quiet && unread ? saidNew(msgs, acts) : []), !quiet && aiActivity && copy.ais.menuActivity].filter(Boolean).join(', ')} aria-haspopup="dialog" disabled={disabled} onClick={onClick}>
+    <button type="button" className={`icon-btn ${className}`} aria-label={[copy.header.menu, ...(!quiet && (unread || elsewhere) ? saidNew(msgs, acts) : []), !quiet && aiActivity && copy.ais.menuActivity].filter(Boolean).join(', ')} aria-haspopup="dialog" disabled={disabled} onClick={onClick}>
       <ExpandIcon />
-      {!quiet && (unread || aiActivity) && <Dot n={msgs + acts} />}
+      {!quiet && (unread || aiActivity || elsewhere > 0) && <Dot n={msgs + acts} />}
     </button>
   );
 }
@@ -191,8 +194,9 @@ export function LeftBar({ currentId, search, asked, anyWidth, bare, loads, onOpe
   const direct = useDirect();
   const { unreadAt, counts, actions } = useUnreadRooms();
   const folds = useFolds(me?.id ?? null, newestUnread(unreadAt, direct));
-  const msgs = __HUB__ ? 0 : unreadTotal(mine, unreadAt, counts, direct);
-  const acts = unreadTotal(mine, unreadAt, new Map(), [], actions);
+  const votes = votesIn(direct);
+  const msgs = __HUB__ ? 0 : unreadTotal(mine, unreadAt, counts, direct) - votes;
+  const acts = unreadTotal(mine, unreadAt, new Map(), [], actions) + votes;
   const roomsBox = useRef<HTMLDivElement>(null);
   const focusAt = useRef<number | null>(null);
   const cues = () => {
@@ -213,6 +217,7 @@ export function LeftBar({ currentId, search, asked, anyWidth, bare, loads, onOpe
     focusAt.current = null;
   }, [folds]);
   const aiActivity = useAiNotices().length > 0;
+  const elsewhere = useElsewhere(direct);
   useEffect(() => {
     if (onOpen) return;
     const news = () => document.querySelector('.pc-head-open') && setPeek(true);
@@ -282,10 +287,10 @@ export function LeftBar({ currentId, search, asked, anyWidth, bare, loads, onOpe
   return (
     <>
       <nav ref={bar} className="pc-leftbar" aria-label={copy.list.rail.mine} data-closing={closing ? '' : undefined} data-peek={peek ? '' : undefined}>
-        <button type="button" className={onOpen ? 'icon-btn pc-leftbar-open pc-rail-open' : 'icon-btn pc-leftbar-open'} aria-label={[copy.header.menu, aiActivity && copy.ais.menuActivity].filter(Boolean).join(', ')} aria-expanded={drawer} aria-haspopup={onOpen ? undefined : 'dialog'} onClick={() => (onOpen ? onOpen(false) : ((toSearch.current = false), setDrawer(true)))}>
+        <button type="button" className={onOpen ? 'icon-btn pc-leftbar-open pc-rail-open' : 'icon-btn pc-leftbar-open'} aria-label={[copy.header.menu, ...(elsewhere ? saidNew(0, elsewhere) : []), aiActivity && copy.ais.menuActivity].filter(Boolean).join(', ')} aria-expanded={drawer} aria-haspopup={onOpen ? undefined : 'dialog'} onClick={() => (onOpen ? onOpen(false) : ((toSearch.current = false), setDrawer(true)))}>
           <ExpandIcon />
           { }
-          {aiActivity && <Dot />}
+          {elsewhere ? <Dot n={elsewhere} /> : aiActivity && <Dot />}
         </button>
         <button type="button" className="icon-btn" aria-label={search ? copy.list.search : copy.list.rail.search} aria-haspopup={onOpen ? undefined : 'dialog'} onClick={() => (onOpen ? onOpen(true) : ((toSearch.current = true), setDrawer(true)))}>
           <SearchIcon />
@@ -382,6 +387,9 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  useSyncExternalStore(onSeen, seenVersion);
+  const seen = me ? seenKeys(me.id) : new Set<string>();
+  const asks = me?.familyAskKeys?.filter((k) => !seen.has(k)).length ?? 0;
   if (!me) return null;
   const logOut = () => {
     chip.current?.focus();
@@ -440,7 +448,7 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
           <span className="pc-switch" aria-hidden="true" />
         </button>
         { }
-        {!__HUB__ && !me.isGuest && link('/family', 'family', copy.family.title, me.familyAsks ? <NewDot words={me.familyAsks === 1 ? copy.chat.oneAction : fill(copy.chat.manyActions, { n: badge(me.familyAsks) })} n={me.familyAsks} /> : null)}
+        {!__HUB__ && !me.isGuest && link('/family', 'family', copy.family.title, asks ? <NewDot words={asks === 1 ? copy.chat.oneAction : fill(copy.chat.manyActions, { n: badge(asks) })} n={asks} /> : null)}
         {!__HUB__ && link('/support', 'support', copy.support.menu)}
         <button type="button" onClick={logOut}><MenuIcon name="leave" />{copy.header.logOut}</button>
       </div>
@@ -489,13 +497,37 @@ export function GuestSignOut({ open, onClose }: { open: boolean; onClose: () => 
   );
 }
 
+let roomInvites: string[] = [];
+const inviteListeners = new Set<() => void>();
+const onInvites = (f: () => void) => (inviteListeners.add(f), () => void inviteListeners.delete(f));
+function useElsewhere(direct: SideChat[]): number {
+  const { me } = useSession();
+  const invites = useSyncExternalStore(onInvites, () => roomInvites);
+  useSyncExternalStore(onSeen, seenVersion);
+  if (__HUB__ || !me) return 0;
+  const seen = seenKeys(me.id);
+  return waitingElsewhere(invites.filter((k) => !seen.has(k)).length, me.familyAskKeys ?? [], direct, seen);
+}
+
 function NoticeBar() {
   const { me } = useSession();
   const popups = usePopups();
   const [items, setItems] = useState<{ id: number; kind: string; payload: Record<string, string> }[]>([]);
+  const { pathname } = useLocation();
+  const direct = useDirect();
+  const inviting = pathname.startsWith('/invite/');
+  const loaded = useRef(false);
+  useEffect(() => {
+    if (!loaded.current) return;
+    roomInvites = items.flatMap((i) => (i.kind === 'invite' ? [`inv:${i.id}`] : []));
+    inviteListeners.forEach((f) => f());
+  }, [items]);
+  useEffect(() => {
+    if (me) markSeen(me.id, items.flatMap((i) => (i.kind === 'invite' && pathname === `/invite/${i.payload.code}` ? [`inv:${i.id}`] : [])));
+  }, [me, items, pathname]);
   useEffect(() => {
     if (!me) return setItems([]);
-    const load = () => void api.get<typeof items>('/api/notices').then(setItems, () => undefined);
+    const load = () => void api.get<typeof items>('/api/notices').then((got) => ((loaded.current = true), setItems(got)), () => undefined);
     load();
     addEventListener('pc-vote-closed', load);
     addEventListener('pc-news', load);
@@ -503,14 +535,14 @@ function NoticeBar() {
       removeEventListener('pc-vote-closed', load);
       removeEventListener('pc-news', load);
     };
-  }, [me]);
-  const polls = usePolls(items.some((i) => i.kind === 'room_vote'));
+  }, [me, inviting]);
+  const polls = usePolls(items.some((i) => i.kind === 'room_vote' || i.kind === 'family_invite'));
   useEffect(() => {
     if (!polls) return;
-    api.get<typeof items>('/api/notices').then((now) => setItems((had) => had.filter((i) => (i.kind !== 'room_vote' && i.kind !== 'direct_request') || now.some((n) => n.id === i.id))), () => undefined);
+    api.get<typeof items>('/api/notices').then((now) => setItems((had) => had.filter((i) => (i.kind !== 'room_vote' && i.kind !== 'direct_request' && i.kind !== 'family_invite') || now.some((n) => n.id === i.id))), () => undefined);
   }, [polls]);
-  const { pathname } = useLocation();
-  const here = items.filter((i) => ((i.kind === 'room_vote' || i.kind === 'mention' || i.kind === 'mention_all') && pathname.startsWith('/g/') && roomId(pathname.slice(3)) === Number(i.payload.groupId)) || (i.kind === 'direct_request' && pathname === `/dm/${i.payload.chatId}`));
+  const asking = (id: number) => pathname === '/family' || pathname === `/dm/-${id}` || direct.some((d) => d.familyAsk === id && pathname === `/dm/${d.id}`);
+  const here = items.filter((i) => (i.kind === 'family_invite' && asking(Number(i.payload.inviteId))) || ((i.kind === 'room_vote' || i.kind === 'mention' || i.kind === 'mention_all') && pathname.startsWith('/g/') && roomId(pathname.slice(3)) === Number(i.payload.groupId)) || (i.kind === 'direct_request' && pathname === `/dm/${i.payload.chatId}`));
   const hereIds = here.map((i) => i.id).join();
   useEffect(() => {
     if (!hereIds) return;
@@ -518,7 +550,7 @@ function NoticeBar() {
     setItems((had) => had.filter((i) => !hereIds.split(',').includes(String(i.id))));
   }, [hereIds]);
   const passed = items.find((i) => i.kind === 'vote_passed');
-  const first = items.find((i) => copy.notices[i.kind] && !here.includes(i) && shows(i.kind, popups));
+  const first = items.find((i) => copy.notices[i.kind] && !here.includes(i) && shows(i.kind, popups) && !(i.kind === 'invite' && pathname === `/invite/${i.payload.code}`));
   const text = first ? fill(copy.notices[first.kind] ?? '', first.payload) : '';
   const read = async (id = first!.id) => {
     await api.post(`/api/notices/${id}/read`).catch(() => undefined);
@@ -551,13 +583,16 @@ function NoticeBar() {
           <span>{text}</span>
         )}
         {first.kind === 'invite' && first.payload.code && (
-          <Link className="btn small" to={`/invite/${first.payload.code}`} onClick={() => void read()}>{copy.teen.join}</Link>
+          <Link className="btn small" to={`/invite/${first.payload.code}`}>{copy.teen.join}</Link>
         )}
         {first.kind === 'let_in' && (
           <Link className="btn small" to={`/g/${first.payload.groupId}`} onClick={() => void read()}>{copy.notices.open}</Link>
         )}
         {first.kind === 'join_question' && (
           <Link className="btn small" to={`/g/${first.payload.groupId}`} onClick={() => void read()}>{copy.notices.answer}</Link>
+        )}
+        {first.kind === 'family_invite' && (
+          <Link className="btn small" to={`/dm/-${first.payload.inviteId}`} onClick={() => void read()}>{copy.notices.see}</Link>
         )}
         {first.kind === 'direct_request' && (
           <Link className="btn small" to={`/dm/${first.payload.chatId}`} onClick={() => void read()}>{copy.notices.see}</Link>
@@ -627,12 +662,12 @@ export function markRequestOpened(id: number) {
 }
 const showDms = () => {
   const opened = reqMe == null ? [] : openedReqs();
-  dmsShown = dms.map((d) =>
-    d.id === openDirect && d.unread && d.state !== 'incoming' && !(d as { asking?: boolean }).asking ? { ...d, unread: false }
-    : d.state === 'incoming' && opened.includes(d.id) ? { ...d, unread: false, count: undefined }
-    : d.familyAsk != null && opened.includes(-d.familyAsk) ? askOpened(d)
-    : d,
-  );
+  const seen = reqMe == null ? new Set<string>() : seenKeys(reqMe);
+  dmsShown = dms.map((raw) => {
+    const d = withActs(raw.state !== 'incoming' && raw.familyKey != null && seen.has(raw.familyKey) ? askOpened(raw) : raw, seen);
+    if (d.id === openDirect && d.unread && d.state !== 'incoming' && !(d as { asking?: boolean }).asking) return openedChat(d, seen);
+    return d.state === 'incoming' && (d.familyKey ? seen.has(d.familyKey) : opened.includes(d.id)) ? { ...d, unread: false, count: undefined } : d;
+  });
 };
 let dmsPrimed = false;
 const dmBounce = bounceSet(() => dmListeners.forEach((f) => f()));
@@ -653,6 +688,7 @@ export function useOpenDirect(id: number | null) {
   }, [id]);
 }
 const dmListeners = new Set<() => void>();
+onSeen(() => (showDms(), dmListeners.forEach((f) => f())));
 let dmTimer: ReturnType<typeof setTimeout> | undefined;
 let dmLoading: Promise<void> | null = null;
 function pollDirect(): Promise<void> {
@@ -709,7 +745,8 @@ export function useDirect(): SideChat[] {
 function directWords(d: SideChat) {
   const name = d.support?.name ?? nameless(d) ?? directName(d.email, d.other.handle, copy.chat.deletedMember);
   const number = d.unread ? d.count : undefined;
-  return { name, number, news: !d.unread ? null : d.asks ? fill(copy.notices.direct_request, { name }) : d.state === 'incoming' ? fill(copy.direct.incoming, { name }) : newWords(number) };
+  const votes = votesIn([d]);
+  return { name, number, news: !d.unread ? null : d.asks ? fill(copy.notices.direct_request, { name }) : d.state === 'incoming' ? fill(copy.direct.incoming, { name }) : saidNew((number ?? 0) - votes, votes).filter(Boolean).join(', ') };
 }
 
 const newWords = (n?: number) => (!n ? copy.chat.newMessages : n === 1 ? copy.chat.oneNew : fill(copy.chat.manyNew, { n: badge(n) }));
@@ -804,7 +841,8 @@ export function Rail({ currentId, drawer, bare, onPick, onShut, search, inputRef
   const q = search ? search.q : ownQ;
   const searchId = useId();
   const { unreadAt, counts, actions } = useUnreadRooms();
-  const msgs = __HUB__ ? 0 : unreadTotal(mine, unreadAt, counts, direct), acts = unreadTotal(mine, unreadAt, new Map(), [], actions);
+  const votes = votesIn(direct);
+  const msgs = __HUB__ ? 0 : unreadTotal(mine, unreadAt, counts, direct) - votes, acts = unreadTotal(mine, unreadAt, new Map(), [], actions) + votes;
   const label = search ? copy.list.search : copy.list.rail.search;
   const chats = direct.filter((d) => matches(directWords(d).name, q));
   const newest = newestUnread(unreadAt, direct);

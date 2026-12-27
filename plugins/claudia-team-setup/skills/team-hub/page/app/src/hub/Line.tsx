@@ -5,18 +5,19 @@ import { GearIcon, MenuIcon } from '../components/icons';
 import { roomId, staleTeam } from './api';
 import { CopyCommand } from './CopyCommand';
 import { hubPost, isRestarted } from './link';
-import { Confirm, HELD, useConfirmed } from './Confirm';
+import { canHold, Confirm, endHold, HELD, useConfirmed } from './Confirm';
 import { notices } from './notices';
 import { answering, cancelAnswer, clearAll, onAnswering, retry, type Chats, type HubMessage } from './chat';
 
 interface State {
   name: string; status: string; link?: string; readable: boolean; row?: string; canStart?: boolean; attach?: string;
   last?: Pick<HubMessage, 'id' | 'from' | 'state' | 'unconfirmed'>; history?: Chats['history']; restoreFailed?: true;
-  wake?: { state?: string; restored?: true; skipped?: true };
+  wake?: { state?: string; restored?: true; skipped?: true; limit?: true; standin?: true; lost?: true };
   tellsHeld?: boolean;
   unconfirmed?: boolean;
 }
 const states = new Map<number, State>();
+export const stateOf = (chatId: number) => states.get(chatId);
 const failed = new Set<number>();
 const held = new Set<number>();
 const sheet = new Set<number>();
@@ -49,10 +50,13 @@ export function words({ name, status, readable, last, tellsHeld }: State, notSen
   return last.unconfirmed || !tellsHeld ? `Not read yet. If ${name} doesn't answer, send it again.` : `Not read yet. Your message still waits for ${name}.`;
 }
 
-export interface Press { phase: 'starting' | 'silent' | 'busy' | 'limit' | 'untrusted' | 'failed'; id?: string; last?: HubMessage['id']; up?: true }
+export interface Press { phase: 'starting' | 'silent' | 'busy' | 'limit' | 'running' | 'untrusted' | 'failed'; id?: string; last?: HubMessage['id']; up?: true }
 const presses = new Map<number, Press>();
+export const pressOf = (chatId: number) => presses.get(chatId);
 const SILENT_AFTER = 60_000;
-const REFUSED: Record<string, Press['phase']> = { busy: 'busy', too_many: 'limit', untrusted: 'untrusted' };
+const FULL_FOR = 30_000;
+export const REFUSED: Record<string, Press['phase']> = { busy: 'busy', too_many: 'limit', running: 'running', untrusted: 'untrusted' };
+const FULL = '3 sessions Claudia started are still on, the most allowed.';
 
 export interface Retry { phase: 'out' | 'sent' | 'refused'; id: string; state?: string }
 const retries = new Map<number, Retry>();
@@ -71,13 +75,19 @@ export async function tryAgain(chatId: number, id: string) {
 }
 
 interface Offer { text: string; control?: 'start' | 'starting' | 'retry' | 'retrying'; dot?: 'pulse' | 'still'; command?: string }
-function wakeLine({ name, wake, unconfirmed }: State, r?: Retry): Offer | null {
+function wakeLine({ name, row, wake, unconfirmed }: State, r?: Retry): Offer | null {
   const again = unconfirmed || r?.phase === 'sent' ? {} : { control: r?.phase === 'out' ? ('retrying' as const) : ('retry' as const) };
   if (wake?.state === 'waking') return { text: `Waking ${name}… Your message arrives by itself.`, dot: 'pulse' };
   if (wake?.state !== 'waiting' && wake?.state !== 'undelivered') return null;
   if (r?.phase === 'refused') return { text: "Couldn't try again just now. Your message still waits.", ...again };
+  const devops = row === 'devops' ? 'DevOps never wakes on its own. Say hi in its Claude chat and your message goes through.' : '';
+  if (devops && wake.lost) return { text: `Not read yet. Your message still waits for ${name}.`, ...again };
+  if (devops && wake.state === 'undelivered') return { text: devops, dot: 'still', ...again };
   if (wake.state === 'undelivered') return { text: `${name} hasn't woken up. Your message still waits.`, ...again };
-  return { text: `Nobody can wake ${name} right now. Your message waits, no need to send it again.`, dot: 'still', ...(wake.restored && again) };
+  const text = devops ? devops
+    : wake.limit ? `${FULL} Your message waits. Say hi in ${name}'s Claude chat to get it moving.`
+    : `Nobody can wake ${name} right now. Your message waits, no need to send it again.`;
+  return { text, dot: 'still', ...(wake.restored && again) };
 }
 
 const isUp = (status: string) => status === 'idle' || status === 'busy' || status === 'waiting';
@@ -90,6 +100,8 @@ export function startLine(state: State, press?: Press, r?: Retry): Offer | null 
   if (status !== 'off') {
     if (waits && !last?.unconfirmed && isUp(status)) {
       if (status === 'waiting') return null;
+      if (state.row === 'devops' && state.wake?.lost) return wakeLine(state, r);
+      if (tellsHeld && state.wake?.standin) return { text: `Not read yet. Your message still waits for ${name}.` };
       const pressed = (press?.phase === 'starting' || press?.phase === 'silent') && press.last === last?.id;
       if (tellsHeld) return (pressed || attach) && (!state.wake?.state || state.wake.skipped) ? { text: `${name} is running.` } : null;
       return pressed && !state.wake?.state ? { text: `${name} is running. Send your message again.` } : null;
@@ -106,6 +118,7 @@ export function startLine(state: State, press?: Press, r?: Retry): Offer | null 
   switch (phase) {
     case 'busy': return { text: 'Another session is starting. Press Start again in a moment.', control: 'start' };
     case 'limit': return { text: '6 starts in the last hour, the most allowed. Try again later.' };
+    case 'running': return { text: `${FULL} Say hi in ${name}'s Claude chat instead.`, control: 'start' };
     case 'untrusted': return { text: "Claude doesn't trust this project folder yet. Run claude in that folder, answer yes, then press Start.", control: 'start' };
     case 'silent':
     case 'failed': return { text: `Couldn't start ${name}. Try again.`, control: 'start' };
@@ -114,7 +127,7 @@ export function startLine(state: State, press?: Press, r?: Retry): Offer | null 
   return { text: waits ? `${name} is not running. Your message waits.` : `${name} is not running.`, control: 'start' };
 }
 
-async function start(chatId: number, row: string, last?: HubMessage['id']) {
+export async function start(chatId: number, row: string, last?: HubMessage['id']) {
   if (presses.get(chatId)?.phase === 'starting') return;
   const mine: Press = { phase: 'starting', last };
   const set = (p?: Press) => ((p ? presses.set(chatId, p) : presses.delete(chatId)), changed());
@@ -129,7 +142,11 @@ async function start(chatId: number, row: string, last?: HubMessage['id']) {
       set(started);
       setTimeout(() => presses.get(chatId) === started && set({ ...started, phase: 'silent' }), SILENT_AFTER);
     } else if (got?.error === 'live') set();
-    else set({ phase: REFUSED[String(got?.error)] ?? 'failed' });
+    else {
+      const refused: Press = { phase: REFUSED[String(got?.error)] ?? 'failed' };
+      set(refused);
+      if (refused.phase === 'running') setTimeout(() => presses.get(chatId) === refused && set(), FULL_FOR);
+    }
   } catch {
     set({ phase: 'failed' });
   }
@@ -234,7 +251,8 @@ export function Line({ chatId }: { chatId: number }) {
   const notSent = useSyncExternalStore(subscribe, () => failed.has(chatId));
   const onHold = useSyncExternalStore(subscribe, () => held.has(chatId));
   const sheetOpen = useSyncExternalStore(subscribe, () => sheet.has(chatId));
-  useConfirmed(onHold, () => sendHeld(chatId, false));
+  useEffect(() => canHold(chatId), [chatId]);
+  useConfirmed(onHold, () => (endHold(false, chatId), sendHeld(chatId, false)));
   const asked = useSyncExternalStore(onAnswering, () => answering(chatId)?.line);
   const now = JSON.parse(state) as State | null;
   const press = useSyncExternalStore(subscribe, () => presses.get(chatId));
@@ -275,7 +293,7 @@ export function Line({ chatId }: { chatId: number }) {
           }}>{copy.chat.cancelReply}</button>
         </div>
       )}
-      <Confirm open={sheetOpen} onClose={() => (sheet.delete(chatId), changed())} wide={matchMedia('(min-width: 768px)').matches} what="send to DevOps" />
+      <Confirm open={sheetOpen} onClose={() => (endHold(false, chatId), sheet.delete(chatId), changed())} wide={matchMedia('(min-width: 768px)').matches} what="send to DevOps" />
       <Sheet open={confirm.open} onClose={confirm.close} title="Send to everyone?" variant={matchMedia('(min-width: 768px)').matches ? 'side' : 'bottom'} focusSelf>
         <p>Every session in Entire Team gets this message.</p>
         <button type="button" className="btn block" onClick={confirm.send}>Send</button>

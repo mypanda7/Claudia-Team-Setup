@@ -17,6 +17,7 @@ app/src/features/chat/Background.tsx
 app/src/features/chat/ChatLayout.tsx
 app/src/features/chat/ChatScreen.tsx
 app/src/features/chat/Decide.tsx
+app/src/features/chat/Frost.tsx
 app/src/features/chat/HeldFiles.tsx
 app/src/features/chat/InviteRoom.tsx
 app/src/features/chat/LinkCard.tsx
@@ -145,6 +146,7 @@ app/src/lib/pushNative.ts
 app/src/lib/roomActions.ts
 app/src/lib/roomId.ts
 app/src/lib/saveMode.ts
+app/src/lib/seen.ts
 app/src/lib/sessionContext.ts
 app/src/lib/shortDate.ts
 app/src/lib/sound.ts

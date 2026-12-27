@@ -22,6 +22,7 @@ export function pushPath(d: unknown): string {
   if (to === 'ais') return '/me/ais';
   if (to === 'support') return '/support';
   if (to === 'invite' && typeof c === 'string' && /^[A-Za-z0-9_-]{1,22}$/.test(String(c))) return `/invite/${c}`;
+  if (to === 'family' && typeof c === 'string' && /^[1-9]\d{0,14}$/.test(c)) return `/dm/-${c}`;
   return Number.isInteger(id) && id > 0 ? `/${dm === '1' || dm === 1 || dm === true ? 'dm' : 'g'}/${id}` : '/';
 }
 
