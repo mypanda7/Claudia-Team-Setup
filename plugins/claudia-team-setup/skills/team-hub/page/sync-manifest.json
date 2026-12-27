@@ -1,5 +1,5 @@
 {
- "sourceCommit": "05a33d6c0546f1125f58ce5cb129250a9eaf9e80",
+ "sourceCommit": "b7945467db19fbf27e4076b3489da22f95cacdb1",
  "pluginVersion": "0.11.800",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "db9d778c41d20218647f2cb726489f7b1e46d311eb64c6d2ae87d0b0e24444a6",
@@ -338,8 +338,8 @@
    "clean": "ef92a4259ce480517a38884bbc87867b9f7e5bc5c36abdc395e3d79affbe1c4f"
   },
   "app/src/hub/Comments.tsx": {
-   "source": "ed18e5d44f5210345c67fdae066489660aca1f6dd33793d0265aa90b1d554fcb",
-   "clean": "6a1651d4c194fe24ab1a4efe312808995fa0d75245db9c08817abcc427993ebb"
+   "source": "53a40047c21c8b9234ad925de293fa27fd7dd8709e6e0f13beb0fa8f9f7a6603",
+   "clean": "745276a71ec2aaded1df8c6c4bbda2af65f480134ea424124abd01f54551b6b7"
   },
   "app/src/hub/Community.tsx": {
    "source": "8c475e6925645a11f051b2c36e1edfd2e4b53ceb063f3b6e53dc8a4a8a823e04",
@@ -370,8 +370,8 @@
    "clean": "96a5755ee4f6ed71dd89df62d52f4093c41691f30274e711ba556771f1c956b3"
   },
   "app/src/hub/Line.tsx": {
-   "source": "bac226fcb723243b7cb4671a0be99dfe4e2603d56d171b64da17d171febd756a",
-   "clean": "43999405e2c15201fd8e237ba9b2eb1137ae25e936a02d7846643a92b8c06402"
+   "source": "a7a2c9988c743ef73e033c72fa48aa82614f63f8d3d1a0d317efde8bbf4a124b",
+   "clean": "ebf9d52a229bc6a090342a7ecbd7ad9c16cf54dc12d9f818e35c5dbb4ab8edd5"
   },
   "app/src/hub/Notify.tsx": {
    "source": "3ef4191cbfa40d427c42bc9e171c7c0c5601654e0e87b479d59b218e6b2ec451",
@@ -426,8 +426,8 @@
    "clean": "0d36e60f4ec4d5e09a8975d4768fe27dfe7645d3e4b2f82b6637ae9c933ef4ba"
   },
   "app/src/hub/chat.ts": {
-   "source": "91f2fbbb4769b0d566f16f550c49854de9e349b00673f93fac748c4377904b0c",
-   "clean": "86c2fe8ccb474a1731add0d730e8fe4423c39ad9e901fefa86b67ab26f9df062"
+   "source": "1658f7d58ab26218c9ed62f9cc13a6241233bc804818cc421c126f5f6dc9e21d",
+   "clean": "b95698f10d30836d339faebd02073008c8c35df946393ba2733a73f11d6ee7dd"
   },
   "app/src/hub/claudia-small.svg": {
    "source": "ab9496ccd6c7e0ea63456e408db1e0da6b2c23f84bdad2d0f50b6868ec790828",

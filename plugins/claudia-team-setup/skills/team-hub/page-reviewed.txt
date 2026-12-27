@@ -19,3 +19,6 @@ c7d8c42b77a77b510d796499c499ade4  a yes or no check, app/src/hub/Switches.tsx
 453a445d4714534c76e5f748e9afc691  phone push registration, app/src/lib/pushNative.ts
 d13782f986625110a9431a73ffdbc9df  yes or no field of the hub's stand-in session object, app/src/hub/session.ts
 5656ed8787679d468039bcc97b933f99  a yes or no check, app/src/hub/Switches.tsx
+# Looked at again for source b794546, assets/hub-DntSPqsi.js.
+a180f11b511eb580429500bbad8fb8e8  phone push registration, app/src/lib/pushNative.ts
+a50abc7231e5a61f37f4849d03cd0c0c  a yes or no check, app/src/hub/Switches.tsx

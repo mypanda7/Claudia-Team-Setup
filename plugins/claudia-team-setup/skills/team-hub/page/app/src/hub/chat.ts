@@ -291,7 +291,10 @@ export async function answerWith(row: string, q: string, n: string) {
   keep(clientId, q);
   const sending = send(row, n, clientId);
   changed();
-  await sending.catch(() => void unsentPicks.add(q));
+  await sending.catch((e: unknown) => {
+    unsentPicks.add(q);
+    if ((e as ApiError).code === 'confirm') dispatchEvent(new Event('pc-hub-confirm'));
+  });
   changed();
 }
 export const under = new Map<number, Mark>();
