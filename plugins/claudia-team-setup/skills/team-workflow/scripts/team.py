@@ -18,7 +18,8 @@ Usage:
   team.py learn decide <id> 1|0
   team.py learn apply <id> --repo <clone of the team repository>
   team.py loadout inventory [--json] | plan --needs a,b | on|off <plugin> [--approved] [--by W] | selftest
-  team.py records index | find <words...> [--kind K] [--last N] | check-commit [files...] | handoff <files...> | selftest
+  team.py records index | find <words...> [--kind K] [--last N] | check-commit [files...] | handoff <files...> |
+                  full-line <log> <records...> | selftest
   team.py conversations build | selftest
   team.py board archive [--repo R] [--write] | next [--repo R] | selftest
 """
@@ -2903,6 +2904,80 @@ def rec_handoff(a) -> None:
     print(f"hand-off ok: {len(a.files)} record(s), proof lines present and no failure written in them (it runs no check)")
 
 
+# card 912: the runner's own last line, whole, with the commit it ran on, and a step or run that ended badly
+LOG_PASS = re.compile(r"FULL ([0-9a-f]{7,40}): (ALL PASSED of [1-9][0-9]*)|all passed ([0-9a-f]{7,40})")
+LOG_BAD = re.compile(r"(?m)^(?:[\w.-]+ ){0,2}exit (?:code )?-?0*[1-9]")
+
+
+def log_verdict(raw: bytes) -> tuple:
+    """(commit, quote) of the one full run a saved log shows as passed; an unclear log is refused (card 912)."""
+    text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+    said = [x.rstrip() for x in text.splitlines() if re.match(r"FULL\b|all passed [0-9a-f]{7}", x)]
+    runs = [LOG_PASS.fullmatch(x) for x in said]
+    if not said:
+        raise ValueError('no line "FULL <commit>: ALL PASSED of <n>" or "all passed <commit>"')
+    if not all(runs):
+        raise ValueError(f"a full run did not pass: {said[runs.index(None)][:60]}")
+    if len({m[1] or m[3] for m in runs}) > 1:
+        raise ValueError("it holds full runs of more than one commit")
+    bad = LOG_BAD.search(text)
+    if bad:
+        raise ValueError(f"a step ended badly: {text[bad.start():].splitlines()[0][:60]}")
+    m = runs[-1]
+    return (m[1], m[2]) if m[1] else (m[3], f"all passed {m[3][:7]}")
+
+
+def with_full_line(r: Path, n: str, raw: bytes, log: str, sha: str, quote: str) -> bytes:
+    """The record's bytes with its full-check line under the bare ## Result, the same bytes when it has one (card 912)."""
+    text = raw.decode("utf-8")  # a record in another encoding is refused, not rewritten
+    result = sections(text.lstrip("\ufeff"))["Result"]
+    built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", result)
+    repo = commit_repo(r, built[-1]) if built else None
+    if not repo:
+        raise ValueError("no COMMIT line that starts with a commit here under ## Result")
+    if full_run_on(result, repo, built[-1]):
+        return raw
+    # the full id is judged, the short one written: the save guard reads a 40-character id as a secret
+    if not full_run_on(f'VERIFY: full check on {sha} -> exit 0, "ALL PASSED of 1"', repo, built[-1]):
+        raise ValueError(f"the log's run is on {sha[:9]}, which is not the newest commit {built[-1][:9]} or a later one that holds it")
+    line = f'full check on {sha[:7]} -> exit 0, "{quote}"'
+    if FULL_RUN_LINE.fullmatch(f"{line} ({log})"):
+        line += f" ({log})"
+    eol = "\r\n" if "\r\n" in text else "\n"
+    at = next(m.end() for m in SECTION_HEAD.finditer(text) if m[1] == "Result")
+    end = BLOCK_START.search(text, at)
+    head, tail = text[:end.start() if end else len(text)], text[end.start():] if end else ""
+    new = head.rstrip() + eol * 2 + "VERIFY: " + line + eol + (eol + tail if tail else "")
+    if not full_run_on(sections(new.lstrip("\ufeff"))["Result"], repo, built[-1]):
+        raise ValueError("its layout does not take the line")
+    return new.encode("utf-8")
+
+
+def rec_full_line(a) -> None:
+    """card 912: write the full-check line from a saved log into each record, or into none and say why."""
+    r, bad, new = root(), [], {}
+    try:
+        sha, quote = log_verdict(Path(a.log).read_bytes())
+    except (OSError, ValueError) as e:
+        print(f"not proven by {a.log}: {e}\nnothing written")
+        sys.exit(5)
+    for n in a.files:
+        try:
+            if not Path(n).name.startswith("record-"):
+                raise ValueError("not a record-<piece>.md file")
+            raw = (r / n).read_bytes()
+            new[n] = (raw, with_full_line(r, n, raw, Path(a.log).as_posix(), sha, quote))
+        except (OSError, ValueError, StopIteration) as e:
+            bad.append(f"{n}: {str(e) or 'no bare ## Result heading'}")
+    if bad:
+        print("\n".join(bad + ["nothing written"]))
+        sys.exit(5)
+    for n, (raw, text) in new.items():
+        if text != raw:
+            (r / n).write_bytes(text)
+        print(f"{n}: " + (f"full-check line written for {sha[:7]}" if text != raw else "has a full-check line already, not changed"))
+
+
 def lean_selftest() -> None:
     """PS22, through the real command: a paperwork slip is printed and committed; a leak or an untested fix is not."""
     import tempfile
@@ -3284,6 +3359,68 @@ def handoff_selftest() -> None:
                 ("- PENDING: none.\n- DEVIATIONS: one.\n", passed, False)):
             code, said = handoff_of(base + point, qa)
             assert (code, "open point is not marked" in said) == ((5, True) if due else (0, False)), (point, qa, code, said)
+
+        # card 912: the full-check line is written from a saved log of a passed run on the newest commit or a later one
+        rec, log = r / ".handoff" / "t1" / "record-P3.md", r / "run.log"
+        whole, newer = run_git(r, "rev-parse", later).strip(), two + verify + after + red
+
+        def fill(said, record, *more) -> tuple:
+            """(exit code, output, the record before, after) of the real command on a log that holds `said`."""
+            before = record if isinstance(record, bytes) else (
+                "## Owner words\nMake it red.\n\n## Brief\nSCREENS: none: a script\n\n## Result\n" + record + "\n## QA\n").encode("utf-8")
+            rec.write_bytes(before)
+            if said is None:
+                log.unlink(missing_ok=True)
+            else:
+                log.write_bytes(said if isinstance(said, bytes) else said.encode("utf-8"))
+            p = subprocess.run([sys.executable, __file__, "records", "full-line", log.as_posix(), ".handoff/t1/record-P3.md", *more],
+                               cwd=r, capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
+            return p.returncode, p.stdout + p.stderr, before, rec.read_bytes()
+
+        good = f"step1 exit 0  5s x selftest\nwall 9s\nFULL {later}: ALL PASSED of 18\n"
+        wrapped = f"COMMIT: {sha} a test\n  with a long subject\n" + verify + red + "CLEAN-UP: none\n  and a wrapped line"
+        crlf = f"\ufeff## Owner words\r\nMake it red.\r\n\r\n## Brief\r\nSCREENS: none: x\r\n\r\n## Result\r\n{ready}".encode("utf-8")
+        for said, record in ((good, one + verify + red), (good.replace("\n", "\r\n"), wrapped), (good.encode("utf-16"), wrapped),
+                             (f"FULL {whole}: ALL PASSED of 18\nexit 0\n", one + verify + red),
+                             (f"all passed {whole}\n", one + verify + red),
+                             (f"FULL {sha}: ALL PASSED of 18\n", one + verify + red),
+                             (good, crlf.replace(full.encode("utf-8"), b""))):
+            code, out, before, after = fill(said, record)
+            assert code == 0 and "written" in out, (said, code, out)
+            kept = [x for x in after.splitlines() if not x.startswith(b"VERIFY: full check on ")]
+            assert [x for x in kept if x] == [x for x in before.splitlines() if x], (before, after)
+            assert after.count(b"\r\n") == (after.count(b"\n") if b"\r\n" in before else 0), after
+            assert whole.encode() not in after, "a 40-character id reads as a secret when the record is saved"
+            p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P3.md"], cwd=r,
+                               capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
+            assert p.returncode == 0, (after, p.stdout + p.stderr)
+        code, out, before, after = fill(good, ready)
+        assert code == 0 and "already" in out and before == after, (code, out)
+        other = r / ".handoff" / "t1" / "record-P4.md"
+        other.write_text("## Result\n" + newer, encoding="utf-8")
+        for said, record, more, want in (
+                (None, one, (), "not proven"),
+                (b"", one, (), "no line"),
+                ("step1 exit 0\nstep2 exit 1\n", one, (), "no line"),
+                (f"FULL {later}: FAILED 1 of 18\n", one, (), "did not pass"),
+                (f"FULL {later}: ALL PASSED of 18, 2 skipped\n", one, (), "did not pass"),
+                (f"FULL {later}: ALL PASSED of 0\n", one, (), "did not pass"),
+                (good + f"FULL {later}: FAILED 1 of 18\n", one, (), "did not pass"),
+                (good.replace("step1 exit 0", "step1 exit 3"), one, (), "ended badly"),
+                (good + "exit 1\n", one, (), "ended badly"),
+                (good + f"all passed {sha}\n", one, (), "more than one commit"),
+                (f"note: FULL {later}: ALL PASSED of 18\n", one, (), "no line"),
+                ("all passed\nALL PASSED of 18\n", one, (), "no line"),
+                (f"FULL {sha}: ALL PASSED of 18\n", newer, (), "not the newest commit"),
+                ("FULL 1234abc: ALL PASSED of 18\n", one, (), "not the newest commit"),
+                (good, verify, (), "no COMMIT line"),
+                (good, "COMMIT: not applicable: nothing built\n", (), "no COMMIT line"),
+                (good, "## Result\nCOMMIT: \u00e9\n".encode("latin-1"), (), "utf-8"),
+                (f"FULL {sha}: ALL PASSED of 18\n", one, (".handoff/t1/record-P4.md",), "record-P4.md: the log's run"),  # one refused, none written
+                (good, one, (".handoff/t1/record-gone.md",), "record-gone.md"),
+                (good, one, (".handoff/t1/answers.md",), "not a record")):
+            code, out, before, now = fill(said, record, *more)
+            assert code == 5 and want in out and "nothing written" in out and before == now, (said, record, want, code, out)
 
 
 def board_hold_selftest() -> None:
@@ -6727,6 +6864,10 @@ def main() -> None:
     h.add_argument("files", nargs="+")
     h.add_argument("--qa", action="store_true", help="for a record file, the same check with or without it (card 912)")
     h.set_defaults(fn=rec_handoff)
+    fl = rc.add_parser("full-line", help="write the full-check line into each record from a full run's saved log, or into none and say why")
+    fl.add_argument("log", help='a saved log with the whole line "FULL <commit>: ALL PASSED of <n>" or "all passed <commit>"')
+    fl.add_argument("files", nargs="+", metavar="record")
+    fl.set_defaults(fn=rec_full_line)
     rc.add_parser("selftest").set_defaults(fn=rec_selftest)
 
     g = sub.add_parser("git").add_subparsers(dest="cmd", required=True)
