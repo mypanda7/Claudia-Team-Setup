@@ -112,6 +112,34 @@ disagrees with this list, the list wins (PS54).
       (card 880).
     - While the final test runs, no new heavy job starts, app builds included (owner, 2026-12-26).
     - Every check stays (owner, 2026-12-26): the final version still gets its full run, QA and audit (card 880).
+    - Before the release is handed to QA, whoever joins it replays the candidate's own `team.py records handoff`, read-only,
+      over each record that names a commit on no remote and is open or holds a commit of this release, and reviews every
+      refusal: a right one goes back to the record's author, a wrong one falls under item 23, and no record is edited just to
+      pass (M0867). It does not find a wrong pass, a pushed record or what the secret guard misses (M0867). From the project
+      root, with `T` the candidate's `team.py` and `C` the team repo work copy (`.` when the project names none), checked out
+      at the candidate when the release is the team's. A record is open unless its last `QA:` or `VERDICT:` line begins with
+      `PASS`; a passed one is still replayed when the release holds its commit (M0867):
+      ```
+      held=$({ git rev-list HEAD --not --remotes; git -C "$C" rev-list HEAD --not --remotes; })
+      for f in .handoff/*/record-*.md; do
+        ids=$(grep -owE '[0-9a-f]{7,40}' "$f" | sort -u)
+        if grep -E '^(QA|VERDICT):' "$f" | tail -1 | grep -qE '^(QA|VERDICT): *PASS'; then
+          echo "$held" | grep -qE "^($(echo $ids | tr ' ' '|'))" || continue
+        fi
+        for id in $ids; do
+          for repo in . "$C"; do
+            if git -C "$repo" cat-file -e "$id^{commit}" 2>/dev/null && [ -z "$(git -C "$repo" branch -r --contains "$id^{commit}")" ]; then
+              echo "== $f"; python -B "$T" records handoff "$f"; continue 3
+            fi
+          done
+        done
+      done
+      ```
+23. A wrong verdict of a guard or record check, whether it stops good work or passes bad work, is kept as a permanent
+    selftest of that check (M0867). QA writes the case, with made-up values and the commit pushed or not pushed as it was
+    where it happened; the builder adds it with the fix, and the fix is not done without it (M0867).
+24. Two strikes: a safety check that was patched twice and still gets it wrong is not patched again; redesign that part or
+    remove it (M0869). A check that blocks something still changes only with the owner's yes (M0869).
 
 ## Lean until live
 The owner said (typed in AI Team Optimization, 2026-12-22): "There's a lot of overkill security measures for the build, consult fable, let's just implement what is really necessary." Then: "Unecessary security check is costing time and token, we'll have a review of the app security before we launch." Then: "We are running lean and we should operate lean, we can have all the security measure once we are live." (owner, 2026-12-22, PS21)

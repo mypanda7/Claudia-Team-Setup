@@ -111,6 +111,9 @@ brief names.
 5. For a bug fix, prove the test: run it with the fix reverted (then restore the fix) and record
    that it failed. A test that passes without the fix proves nothing. Make no hand-made backup
    copies for it: take the red run before the fix goes in, or undo and redo the fix by edit (PS53).
+   A fix for a wrong verdict of a guard or record check adds QA's case as a permanent selftest (`team-workflow` skill,
+   "Check, QA, audit", item 23, M0867); a check already
+   patched twice is not patched again (item 24, M0869).
 6. When every VERIFY command shows the required outcome, make ONE commit with the guarded
    command (owner, 2026-12-09, P128): `team.py git commit-team <files> --repo . [--words .handoff/private-words.txt] -m "<subject>"`
    (it does all of the following in one call: only this piece's files, never `-A`, never unrelated
