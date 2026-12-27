@@ -400,6 +400,9 @@ function commitPage(from, page) {
 // After a source commit: sync when it touched something used, then commit only this folder, locally.
 async function hookRun(options) {
   const { from, page } = options;
+  // Work copies share this hook, but the sync reads `from`: a commit made anywhere else is not its business.
+  const gitDir = (dir) => realpathSync.native(git(dir, 'rev-parse', '--absolute-git-dir'));
+  if (gitDir(process.cwd()) !== gitDir(from)) return;
   const failed = join(from, '.handoff', 'claudia-sync-failed.txt');
   const old = JSON.parse(read(join(page, 'sync-manifest.json')) ?? '{}');
   const used = new Set([...Object.keys(old.files ?? {}), ...Object.keys(old.watched ?? {})]);
@@ -486,6 +489,33 @@ async function selftest(from) {
     assert.equal(count, '2');
   }
   assert.deepEqual(printed, ['page sync committed: a push candidate that carries the page needs a new audit and a new dry run']);
+
+  // Work copies share the hooks folder: only a commit in the source folder itself syncs.
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'claudia-hook-')));
+  const cwd = process.cwd();
+  try {
+    const main = join(base, 'main');
+    const copy = join(base, 'copy');
+    const options = { from: main, page: join(base, 'page') };
+    const failed = join(main, '.handoff', 'claudia-sync-failed.txt');
+    mkdirSync(join(main, 'app'), { recursive: true });
+    mkdirSync(options.page);
+    writeFileSync(join(options.page, 'sync-manifest.json'), '{"files":{"app/a.ts":{}}}');
+    writeFileSync(join(main, 'app/a.ts'), 'used');
+    git(main, 'init', '-q');
+    git(main, 'add', '-A');
+    git(main, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'one');
+    git(main, 'worktree', 'add', '-q', '--detach', copy);
+    process.chdir(copy);
+    await hookRun(options);
+    assert.equal(existsSync(failed), false, 'a commit in a work copy started a sync');
+    process.chdir(join(main, 'app'));
+    await assert.rejects(hookRun(options)); // the source folder still syncs; this one has nothing to build
+    assert.equal(existsSync(failed), true);
+  } finally {
+    process.chdir(cwd);
+    rmSync(base, { recursive: true, force: true });
+  }
 
   const dir = mkdtempSync(join(tmpdir(), 'claudia-selftest-'));
   try {
