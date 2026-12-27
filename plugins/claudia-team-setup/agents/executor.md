@@ -185,17 +185,22 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190). Yours are a question, an
    UNCLEAR or a NOT DONE: list each under `## Result`; the session that ran you puts it to the owner and marks it there (P190, P197). Each one that needs the owner
    is also a point under `OPEN LIMITS:` there (`NEW LIMITS`, `ASK PENDING` and `PENDING` count too; the hand-off reads these four labels and no other). The mark is `settled` (`put to the owner` or `asked the owner` count too): it is
-   set while the full check runs, not after it, and the hand-off refuses a PASS while one is not marked (card 842). A small change
+   set while the full check runs, not after it, and the hand-off stops while one is not marked, before any PASS too (cards 842, 912).
+   Where an unmarked point is all it still names, report the piece: the session that ran you marks it and runs it again (card 912). A small change
    (`team-workflow` skill, "Small-change lane") has the same one record as any change: QA and the auditor write
    their sections of it (P190, P197).
+   Before you hand over, run the brief's three `TESTS:` yourself and check that each new line on screen is true (card 912).
    First run `team.py records handoff <turn folder>/record-<piece>.md` before you report the piece
-   (owner, 2026-12-25, PS88). It takes the path from the project root, names each missing proof line (COMMIT, VERIFY, RED
-   WITHOUT FIX, and a CLEAN-UP line, which must name each work copy whose path (drive or scratchpad) stands right after
-   the words "work copy" or "worktree" in the result; of a list of paths only the first is read (M0763)), reads the file on disk, so it also works where git ignores `.handoff/`, and exits non-zero until none is
+   (owner, 2026-12-25, PS88). It is the one check QA starts with (card 912). It takes the path from the project root, names each missing proof line (COMMIT, VERIFY, RED
+   WITHOUT FIX, the full-check line, the owner's words and SCREENS), reads the file on disk, so it also works where git ignores `.handoff/`, and exits non-zero until none is
    missing; fix what it names (PS88). It also refuses a VERIFY line that does not say `exit 0` or that writes a failed or
    unrun check (one line per check; a check not run goes under NOT DONE), and wants the newest COMMIT line last and named
-   by a VERIFY line (PS88). The one other COMMIT form that passes is `COMMIT: not applicable: <why>`, for a
-   piece with no commit (PS88). It also wants each command in backticks on a VERIFY line of the record's `## Brief` in a
+   by a VERIFY line (PS88). A `warning:` line there stops nothing, for two gaps only (card 912): a CLEAN-UP line that is missing or
+   does not name each work copy whose path (drive or scratchpad) stands right after the words "work copy" or "worktree" in
+   the result (of a list of paths only the first is read, M0763), and a VERIFY line that says nothing about how its check
+   went, where another one passes and names the newest commit. `team.py records full-line <saved log> <record>...` writes the
+   full-check line for you when the log shows a pass on the newest commit or a later one that holds it (card 912). A piece with no
+   commit writes `COMMIT: not applicable: <why>` (PS88); the check still stops there, as no full check can name a commit (card 912). It also wants each command in backticks on a VERIFY line of the record's `## Brief` in a
    VERIFY line of `## Result`, or under NOT DONE, NOT RUN or NOT PROVEN, and each `OWNER ANSWERS` entry that declares a
    change to carry the answer's id (owner, 2026-12-26, card 866). Its ok is about what the lines say: it runs no check (PS88).
    Then run the records check before handing the piece over (owner, 2026-12-14, P191): `team.py records check-commit

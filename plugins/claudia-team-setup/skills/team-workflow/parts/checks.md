@@ -92,7 +92,8 @@ disagrees with this list, the list wins (PS54).
     (owner, 2026-12-24, PS54). The records check asks for neither line (PS57).
 19. Before building, the brief lists three tests per piece (1 positive, 2 negative) and the screens to check, as the record lines
     `TESTS:` and `SCREENS: <list>` or `SCREENS: none: <why>`, written by whoever briefs, never by the builder; where a plan or
-    design brief is the brief, whoever sends it adds them. The briefer picks the negative ones by likelihood and harm. QA may
+    design brief is the brief, whoever sends it adds them, and runs `team.py records handoff --brief <record>` before the build:
+    it stops while the owner's words or SCREENS are missing (card 912). The builder runs the three tests before handing over (card 912). The briefer picks the negative ones by likelihood and harm. QA may
     swap a negative test that no longer fits the built change, saying why in one line (card 842). Items 8 and 11 still add tests (card 842).
 20. One QA round per card, not per piece: it starts when the card's last piece is committed and the check command is
     clean on a commit that holds them all, and runs on that commit; QA never waits for it in a sleep loop. For the split

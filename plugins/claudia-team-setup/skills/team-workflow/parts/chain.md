@@ -52,25 +52,26 @@
    Where the piece has a security check, the session starts it on that commit then, without waiting for the builder to
    finish; a later fix commit is reported and checked again, and QA still waits for the check command's clean run (PS88).
    Before a piece is handed on, the builder runs `team.py records handoff <record>` (owner, 2026-12-25, PS88): it
-   names each missing proof line (COMMIT, VERIFY, RED WITHOUT FIX, and CLEAN-UP (M0763)) and exits non-zero until none is missing (PS88).
+   names each missing proof line (COMMIT, VERIFY, RED WITHOUT FIX, the full-check line, the owner's words, SCREENS) and exits non-zero until none is missing (PS88, card 912).
+   A CLEAN-UP gap (M0763), or a VERIFY line with no result beside one that passes on the newest commit, is a `warning:` that stops nothing (card 912).
    It also checks the brief's commands and the owner answers' ids (`agents/executor.md`, step 7; card 866).
    It also refuses a VERIFY line that does not say `exit 0` or that writes a failed or unrun check, a COMMIT line that does
    not start with a commit, and a record where no VERIFY line names the newest COMMIT line's commit, so the newest COMMIT
-   line stays last (PS88). The one other COMMIT form that passes is `COMMIT: not applicable: <why>`, for a piece with no
-   commit (PS88). Its ok is about what the lines say: it runs no check, and QA still reads the check command's own run
+   line stays last (PS88). A piece with no commit writes `COMMIT: not applicable: <why>` (PS88), and the check still stops
+   there, as no full check can name a commit (card 912). Its ok is about what the lines say: it runs no check, and QA still reads the check command's own run
    (PS88).
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
    project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with no screenshots report line
    ("Check, QA, audit", item 18, PS54).
 8. **QA.** A hand-off with no saved check-command run on its commit is not ready for QA (step 6, PS53, PS54).
-   QA runs `team.py records handoff --qa <record>` first and returns BLOCKED if it refuses (card 842).
+   QA runs the same `records handoff` first and returns BLOCKED if it refuses (cards 842, 912).
    A temporary tool is held to the lean bar (this step's 1 positive and 2 negative tests, no extra hardening)
    unless the owner says full, or real users run it or it saves their data ("Check, QA, audit", item 11, PS53, PS54). A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
    builder's session asks each one (a question, an UNCLEAR, a NOT DONE) in its own session and marks it in the
    `## Result` section under `OPEN LIMITS:` as put to the owner; QA runs its cases meanwhile and gives no PASS before that (P190, P197). They are
-   marked `settled` (`put to the owner` or `asked the owner` count too) there once put to the owner, while the full check runs, not after it; the hand-off refuses a PASS while
-   one is not marked (card 842). QA checks
+   marked `settled` (`put to the owner` or `asked the owner` count too) there once put to the owner, while the full check runs, not after it; the hand-off stops while
+   one is not marked, before any PASS too (cards 842, 912). QA checks
    every screen width and mode the brief names (owner, 2026-12-14, P190), all six size-and-theme views only when the layout
    changed ("Check, QA, audit", item 17, PS54). QA, audit and security run while the
    next piece is built (owner, 2026-12-14, P190). They are the finished piece's, and it is done only when QA and

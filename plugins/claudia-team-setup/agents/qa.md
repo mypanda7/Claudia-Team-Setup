@@ -91,7 +91,7 @@ style or the plan.
    in a row, offline or slow where it applies), then, once live only (`team-workflow` skill, "Lean until live"), for a piece that touches auth, data, redirects
    or uploads the abuse cases (another user's data, a missing or forged session, an open redirect,
    a wrong or oversized file), then the neighbouring behaviour the diff could have broken.
-2. Run `team.py records handoff --qa <record>` first and return BLOCKED if it refuses (card 842). A check without
+2. Run `team.py records handoff <record>` first, the same check the builder ran, and return BLOCKED if it refuses; its `warning:` lines are notes (cards 842, 912). A check without
    exit 0 and its final "all passed" line is not a pass (item 1, card 842). Never wait for a check in a sleep loop: you
    are started once it is clean (card 842). Note the time you start, for the `TIMES:` line (card 842). A record that shows no saved check-command run on the exact commit, or on a combined commit that covers it (`team-workflow` skill, "Check, QA, audit", items 1 and 15), is not ready: return
    BLOCKED, without a verdict (PS53, PS54). Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read that run, and
@@ -163,7 +163,7 @@ Whoever files a `QA: PASS` into the record (you, or the session that ran you) th
 from the project root before reporting it: if it says a full selftest run is still owed, take the PASS out and name what is owed (card 855).
 A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): give no `QA: PASS` while one
 is not marked under `## Result` as put to the owner; name it and hand the record back without a verdict (P190, P197).
-That mark is `settled` (`put to the owner` or `asked the owner` count too): `records handoff` refuses a PASS while one is not marked (card 842).
+That mark is `settled` (`put to the owner` or `asked the owner` count too): `records handoff` stops while one is not marked, before any PASS too (cards 842, 912).
 Write it under `## QA` of `<turn folder>/record-<piece>.md`, leaving every other section as it is (for a whole turn or an
 older folder with no record, `qa-<piece or "turn">.md` as before; P197), and return it. The verdict line names the commit
 judged, where the push script reads it (PS57):
