@@ -3583,6 +3583,10 @@ def release_load(project, now=None):
             live = r.get("live_only", [])
             if type(live) is not list or not all(type(x) is str and x in c for x in live) or len(set(live)) != len(live):
                 return None
+        git = git_exe(project)  # (card 893) all of it already on origin/main: nothing to offer. Git in doubt: the release stays.
+        if git and all((d := _release_dir(project, r["name"])) and
+                       run_git(git, d, ["merge-base", "--is-ancestor", r["tip"], "refs/remotes/origin/main"])[0] == 0 for r in rel["repos"]):
+            return None
         rel["_digest"] = hashlib.sha256(raw).hexdigest()
         return rel
     except (OSError, ValueError, UnicodeError, ZeroDivisionError, RecursionError, TypeError, KeyError):
@@ -3852,6 +3856,12 @@ def release_selftest():
         assert v["digest"] == rel["_digest"] and v["at"] == at and v["repos"][0]["count"] == 2 and v["repos"][1]["cards"] == ["663"], "FAIL view"
         assert [c["subject"] for c in v["repos"][0]["commits"]] == ["change 1", "change 2"] and v["repos"][0]["commits"][0]["sha"] == p1[:7], "FAIL view commits"
         assert v["repos"][0]["paths"] == ["CLAUDE.md", "f1.txt", "f2.txt"] and v["repos"][0]["risky"] == ["CLAUDE.md"], "FAIL view paths"
+        # (card 893) a release that every repo's origin/main already holds is not offered; one still waiting on a repo is
+        g(proj, "update-ref", "refs/remotes/origin/main", p2)
+        assert release_load(proj), "FAIL a release half pushed was hidden"
+        g(team, "update-ref", "refs/remotes/origin/main", t1)
+        assert release_load(proj) is None, "FAIL a release already pushed was still offered"
+        g(proj, "update-ref", "refs/remotes/origin/main", p0), g(team, "update-ref", "refs/remotes/origin/main", t0)
 
         def bad(why, obj=None, raw=None, now_=None):
             put(proj, obj, raw)
