@@ -101,7 +101,8 @@ Subcommands:
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
   stall-check [--project P] [--state-dir D]
                                            read-only: what the hub's watch saw last, idle sessions with or without cards, cards behind
-                                           sessions that are not idle (card 900), a stopped team, cards with no session and old holds (exit 0 nothing stalled, 1 something is, 3 no
+                                           sessions that are not idle (card 900), a stopped team, cards with no session and old holds, and waits for the owner
+                                           with no open question (M0855) (exit 0 nothing stalled, 1 something is, 3 no
                                            reading or one over 5 minutes old) (card 772)
   withdraw [--project P] [--state-dir D]   run by a session: close its own open question, if any (stdin not read) (P258)
                                            the next one it has waiting then opens (card 772)
@@ -2597,8 +2598,39 @@ class Stall:
             return got
 
 
+def owner_unasked(state_dir, project):
+    """(M0855) `stall-check`'s last line, or none: cards held for the owner (the `Hold: owner` tag or "Waiting for"), or tagged
+    `Hold: session X (question queued)`, whose session has no open question and no answer held for it. An unreadable board,
+    session list or queue is "not proven". A session with one open is not listed: its next question waits for that answer. Card numbers and row keys only."""
+    reg, doc = load_registry(project), board_doc(project)
+    if reg is None or doc["state"] != "ok":
+        return ["owner, no question: not proven"]
+    team = team_rows(reg, None, project)
+    names = collections.Counter(r["name"].strip().casefold() for r in team)
+    titles = {r["name"].strip().casefold(): r["key"] for r in team if names[r["name"].strip().casefold()] == 1}
+    miss = {}
+    for r in doc["rows"]:
+        who = hold_who(r.get("stage")) or re.sub(r"\([^()]*\)", "", (r.get("waiting") or {}).get("who") or "")
+        if card_mover(r, titles)[0] == "skip":
+            continue
+        tag = HOLD_TAG.search(stage_parts(r.get("stage") or "")[0])
+        keys = [titles.get(x.strip().casefold()) for x in re.findall(r"\bsession\s+([^|;()]+?)\s*\(question queued\)", tag[1] if tag else "", re.I)]
+        if "owner" in (x.strip().casefold() for x in who.split(",")):
+            keys.append(next((titles[x.casefold()] for x in r.get("assigned") or () if x.casefold() in titles), None))
+        for key in dict.fromkeys(keys):
+            miss.setdefault(key, []).append(r["n"])
+    if not miss:
+        return []
+    queue = read_queue(state_dir, project)
+    if queue is None:
+        return ["owner, no question: not proven"]
+    asked = {q["row"] for q in queue[1]} | {m["row"] for m in queue[0] if m["q"]}
+    said = ["%s cards=%s" % (key or "no session", ",".join(cards)) for key, cards in miss.items() if key not in asked]
+    return ["owner, no question: " + "; ".join(said)] if said else []
+
+
 def stall_check(state_dir, project, now=None):
-    """(card 772) (exit code, lines) of `stall-check`: what the hub's watch last saved, row keys and card numbers only. It works nothing out again, asks
+    """(card 772) (exit code, lines) of `stall-check`: what the hub's watch last saved, row keys and card numbers only. Only owner_unasked reads the board and the queue now. It asks
     neither the hub nor `claude` and writes nothing. Every idle session is listed, one with no card too, and after them the cards behind a session that is
     not idle (card 900). Exit 0 nothing stalled, 1 a session idle STALL_IDLE or longer with a card of its own, or the
     team stopped, 3 no reading or one over AGENTS_KEEP seconds old."""
@@ -2627,7 +2659,7 @@ def stall_check(state_dir, project, now=None):
             behind.setdefault(row, []).append(n)
     lines += ["%s not idle cards=%s" % (row, ",".join(mine)) for row, mine in behind.items()]
     lines += ["free: " + some([c[0] for c in d["cards"] if not c[2]]), "old holds: " + some([c[0] for c in d["held"]])]
-    return int(due), lines + (["unknown: " + some(d["unknown"])] if d["unknown"] else [])
+    return int(due), lines + (["unknown: " + some(d["unknown"])] if d["unknown"] else []) + owner_unasked(state_dir, project)
 
 
 def fresh_agents(hub):
@@ -23018,6 +23050,32 @@ def stall_selftest(hub, port, req, proj, tmp):
         assert mover(stage, nxt) == want, (stage, nxt, mover(stage, nxt), want)
     assert mover("queued", "Assigned: Ann", n="x") == ("skip", None), "a card with no number"
 
+    # (M0855) a wait for the owner that no open question covers is named; a session with one open, or an outside hold, is not
+    qd = os.path.join(base, "q-state")
+    os.makedirs(qd)
+    with open(os.path.join(turn, "tasks.md"), "w", encoding="utf-8") as f:
+        f.write("| # | Piece | Stage | Next |\n|---|---|---|---|\n" + "".join("| %s | Card | queued. Hold: %s | %s |\n" % c for c in (
+            ("5", "owner (x)", "Assigned: Ann"), ("6", "owner", "Assigned: Bob"), ("7", "outside bank", "Assigned: Bob"),
+            ("8", "owner", "Assigned: Nobody"))))
+    Stall(stall_file(qd, pj)).look({}, [], [], T0)
+    unasked = lambda: [x for x in stall_check(qd, pj, T0)[1] if x.startswith("owner, no question")]
+    assert unasked() == ["owner, no question: not proven"], unasked()
+    with open(waiting_file(qd, pj), "w", encoding="utf-8") as f:
+        json.dump({"v": 1, "messages": [], "questions": [{"q": secrets.token_hex(8), "row": "designer", "text": "x", "at": "2026-01-01T00:00:00Z"}]}, f)
+    assert unasked() == ["owner, no question: qa cards=6; no session cards=8"], unasked()
+    # (M0855, QA B2) an owner question not yet posted waits on the owner too, unless that session has one open
+    with open(os.path.join(turn, "tasks.md"), "a", encoding="utf-8") as f:
+        f.write("".join("| %s | Card | queued. Hold: session %s | |\n" % c for c in (
+            ("10", "Ann (question queued)"), ("11", "Bob (question queued)"), ("12", "Bob (x)"))))
+    assert unasked() == ["owner, no question: qa cards=6,11; no session cards=8"], unasked()
+    # (M0855, QA B1) a board or a session list that cannot be read proves nothing
+    for name in (os.path.join(turn, "tasks.md"), os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"),
+                 os.path.join(pj, ".handoff", "team-sessions.json")):
+        was = pathlib.Path(name).read_bytes()
+        pathlib.Path(name).write_bytes(b"\xff\xfe")
+        assert unasked() == ["owner, no question: not proven"], (name, unasked())
+        pathlib.Path(name).write_bytes(was)
+
     # the clocks, one look a minute
     path = os.path.join(base, "x-stall.json")
     H = lambda n, v=1: hashlib.sha256(("%s-%d" % (n, v)).encode()).hexdigest()[:12]
@@ -23185,7 +23243,8 @@ def stall_selftest(hub, port, req, proj, tmp):
         minutes(1)
         assert stall_check(sd, pj, wall[0]) == (1, ["read 0m ago", "team: working", "can move: 5", "tech-lead idle=30m cards=none",
                                                     "designer idle=30m cards=9,5,7,12 told=0", "optimization idle=30m cards=none",
-                                                    "project-manager idle=30m cards=none", "free: 8", "old holds: none"]), stall_check(sd, pj, wall[0])
+                                                    "project-manager idle=30m cards=none", "free: 8", "old holds: none",
+                                                    "owner, no question: not proven"]), stall_check(sd, pj, wall[0])
         for off in (None, "0", "true"):
             assert "stall" not in poll(header=off), "handed to a hook that cannot read it"
         assert not told()
@@ -23291,18 +23350,18 @@ def stall_selftest(hub, port, req, proj, tmp):
     saved(rows, [ANN, FREE], [("4", H(4))])
     assert s.take("designer", now)
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 90 - 43 * 60))
-    assert check() == (1, ["read 1m ago", "team: stopped since " + since, "can move: 2", "designer idle=43m cards=9 told=1", "qa idle=43m cards=none", "free: 8", "old holds: 4"]), check()
+    assert check() == (1, ["read 1m ago", "team: stopped since " + since, "can move: 2", "designer idle=43m cards=9 told=1", "qa idle=43m cards=none", "free: 8", "old holds: 4", "owner, no question: not proven"]), check()
     assert cli()[0] == 1 and cli()[1][:3] == ["read", "1m", "ago"], cli()
     saved(dict(rows, qa="unknown", designer="busy"), [ANN], [])
     assert check() == (0, ["read 1m ago", "team: working", "can move: 1", "designer not idle cards=9", "free: none", "old holds: none",
-                           "unknown: qa"]), check()
+                           "unknown: qa", "owner, no question: not proven"]), check()
     # (card 900) an idle session with no card, and the cards behind a busy and a closed session
     saved({"designer": "idle", "qa": "busy", PM: "off"}, [ANN, ("7", H(7), "qa"), ("5", H(5), "qa"), ("6", H(6), PM)], [])
     assert check() == (1, ["read 1m ago", "team: working", "can move: 4", "designer idle=43m cards=9 told=0", "qa not idle cards=7,5",
-                           "project-manager not idle cards=6", "free: none", "old holds: none"]), check()
+                           "project-manager not idle cards=6", "free: none", "old holds: none", "owner, no question: not proven"]), check()
     saved({"designer": "idle", "qa": "busy"}, [("7", H(7), "qa")], [])
     assert check() == (0, ["read 1m ago", "team: working", "can move: 1", "designer idle=43m cards=none", "qa not idle cards=7",
-                           "free: none", "old holds: none"]), check()
+                           "free: none", "old holds: none", "owner, no question: not proven"]), check()
     saved(rows, [], [])
     assert check()[0] == 0 and "team: working" in check()[1], check()
     assert check(now - 90 + AGENTS_KEEP + 1) == (3, ["reading old: 5m"]) and check(now - 200)[0] == 3
