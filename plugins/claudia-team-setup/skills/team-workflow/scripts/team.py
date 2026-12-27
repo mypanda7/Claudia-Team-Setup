@@ -3399,12 +3399,12 @@ def handoff_selftest() -> None:
 
         good = f"step1 exit 0  5s x selftest\nwall 9s\nFULL {later}: ALL PASSED of 18\n"
         wrapped = f"COMMIT: {sha} a test\n  with a long subject\n" + verify + red + "CLEAN-UP: none\n  and a wrapped line"
-        crlf = f"\ufeff## Owner words\r\nMake it red.\r\n\r\n## Brief\r\nSCREENS: none: x\r\n\r\n## Result\r\n{ready}".encode("utf-8")
+        crlf = f"\ufeff## Owner words\nMake it red.\n\n## Brief\nSCREENS: none: x\n\n## Result\n{ready}".replace(full, "").replace("\n", "\r\n").encode("utf-8")
         for said, record in ((good, one + verify + red), (good.replace("\n", "\r\n"), wrapped), (good.encode("utf-16"), wrapped),
                              (f"FULL {whole}: ALL PASSED of 18\nexit 0\n", one + verify + red),
                              (f"all passed {whole}\n", one + verify + red),
                              (f"FULL {sha}: ALL PASSED of 18\n", one + verify + red),
-                             (good, crlf.replace(full.encode("utf-8"), b""))):
+                             (good, crlf)):
             code, out, before, after = fill(said, record)
             assert code == 0 and "written" in out, (said, code, out)
             kept = [x for x in after.splitlines() if not x.startswith(b"VERIFY: full check on ")]
