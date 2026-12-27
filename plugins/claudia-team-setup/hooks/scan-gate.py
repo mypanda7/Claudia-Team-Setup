@@ -419,15 +419,22 @@ OWN = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/"
 
 PROGRAM = {"sed": "efl", "awk": "fFv", "gawk": "fFv", "jq": "f"}  # their first word is a program; letters as in VALUED
 COMMIT_TOOL = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/team-workflow/scripts/team\.py\Z")
-PY_OPTION = re.compile(r"-[IBuEsS]+|-3[\d.]*")
 PYTHON = re.compile(r"(?:.*[\\/])?(?:python[\d.]*|py)(?:\.exe)?", re.I)
+
+
+def script_at(args: list) -> int:
+    """Where python's own options end and the script starts."""
+    i = 0
+    while i < len(args) and re.fullmatch(r"-[IBuEsSOq]+|-3[\d.]*|-[XW].*", args[i]):
+        i += 2 if args[i] in ("-X", "-W") else 1
+    return i
 
 
 def unwrap(words: list) -> list:
     """The command behind the queue: `python heavy.py run <command>` (also `check`, `check --commit <id>`)."""
-    rest = words[1:] if words and PYTHON.fullmatch(words[0]) else words
-    while rest and PY_OPTION.fullmatch(rest[0]):
-        rest = rest[1:]
+    rest = words
+    if words and PYTHON.fullmatch(words[0]):
+        rest = words[1 + script_at(words[1:]):]
     if len(rest) > 2 and re.split(r"[\\/]", rest[0])[-1] == "heavy.py" and rest[1] in ("run", "check"):
         return unwrap(strip_prefix(rest[4:] if rest[2] == "--commit" else rest[2:]))
     return words
@@ -468,7 +475,7 @@ def shell_secret(command: str, ps: bool):
             if at is not None and args[at] in (("grep",) if name == "git" else ("grep", "egrep", "fgrep", "rg")):
                 name, before, args = args[at], args[:at], args[at + 1:]
         python = PYTHON.fullmatch(name)
-        at = next((i for i, a in enumerate(args) if not PY_OPTION.fullmatch(a)), len(args)) if python else -1
+        at = script_at(args) if python else -1
         script = ("".join(args[at:at + 1]) if python else words[0]).replace("\\", "/")
         if OWN.search(script):
             continue
@@ -491,8 +498,10 @@ def shell_secret(command: str, ps: bool):
                 code += "".join(args[flag + 1:flag + 2])
                 del args[flag + 1:flag + 2]
             inner = [a or b for a, b in re.findall(r"'([^'\n]*)'|\"([^\"\n]*)\"", code)]  # the strings in inline code
-        elif name in ("bash", "sh", "cmd", "powershell", "pwsh"):
+        elif name in ("bash", "sh", "cmd", "powershell", "pwsh", "eval"):
             flag = next((i for i, a in enumerate(args) if re.fullmatch(r"(?i)-[a-z]*c|-command|//?[ck]", a)), None)
+            if name == "eval":
+                args, flag = ["-c", *args], 0
             run = heredoc if flag is None else " ".join(args[flag + 1:])
             hit = shell_secret(run, name in ("powershell", "pwsh"))
             if hit:
@@ -723,7 +732,7 @@ def secret_selftest(hook) -> None:
             f"python {plug}team-workflow/scripts/heavy.py run cat .env", f"python -B heavy.py check --commit abc cat {words}",
             'X="$(cat .env)"', 'echo "$(cat "server/.env")"', 'echo "`cat .env`"', "X=`cat .env`", "sed -n 1p .env",
             "sed -i -e s/a/b/ .env", "awk -F = '{print $1}' server/.env", "jq . .private/a.json",
-            "find . -name .env", "tar -c --exclude-from=.env .", "find . -not -name a -path ./.private"):
+            "find . -name .env", "eval 'cat .env'", "python -X utf8 x.py .env", "tar -c --exclude-from=.env .", "find . -not -name a -path ./.private"):
         assert sh(command), ("refused", command)
     for command in ("gc .\\.env", "Select-String KEY .env", "Select-String -Path .env -Pattern KEY",
                     "$x = Get-Content .private\\config.php", "Copy-Item a.txt,.env D:\\x"):
@@ -745,6 +754,7 @@ def secret_selftest(hook) -> None:
             f"python {plug}team-workflow/scripts/heavy.py run python -B {team} git commit-team a.py --words {words} -m x",
             f'python "C:/x y/cache/claudia-team-setup/claudia-team-setup/1.2.3/skills/team-workflow/scripts/team.py" '
             f"git commit-team a.py --words .handoff/private-words.txt -m x",
+            f"python -X utf8 -B {hub} open-questions --state-dir /x/.claude/team-hub", "eval 'ls src'",
             "python heavy.py run grep -rn private-words.txt skills", "echo '$(cat .env)'", 'git commit -m "$(cat <<\'EOF\'\nserver/.env\nEOF\n)"',
             "tar -czf a.tgz --exclude=.env --exclude .private src", "find . -not -path ./.private -name '*.py'",
             "find . -path ./.private -prune -o -name '*.py' -print", "sed -i 's/x/.env/' a.md", "awk '/.env/' a.md",
