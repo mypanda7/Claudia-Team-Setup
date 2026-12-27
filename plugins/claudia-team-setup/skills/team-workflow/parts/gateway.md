@@ -138,6 +138,10 @@ OpenAI-compatible endpoint works by editing that section, such as OpenRouter's f
     counts against it; a 429 that names no reset counts as before. A model with no key leaves the judge pool
     while its last call by that name got that answer: briefly when it answered in the day before (owner,
     2026-12-09, P132), which is 1 hour (P132), else for 24 hours at most (P108). A model you name yourself is still called (P108).
+  - A free model that fails 3 times in a row rests for an hour while the others keep working (owner, 2026-12-27).
+    The gateway's own picks and judges skip it, a 502 or 503 included; a success resets the count; a launch that
+    reached no model (guard, gateway down, sign-in refused) or a 429 naming its reset does not count; with no other
+    model answering in that hour none is skipped; a model you name yourself is still called (card 904).
   - `gateway.py cycle --job <job> --text "<requirements>"` runs that loop for at most 3 doer rounds
     (owner, 2026-12-09, P131); when 3 is not enough, run it again with a higher `--max-cycles n` (owner,
     2026-12-09, P131); `0` means no cap (P131). It prints a progress line after every step (P86).

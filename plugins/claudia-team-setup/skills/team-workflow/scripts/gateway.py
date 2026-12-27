@@ -111,6 +111,7 @@ REVIEW_FORM = "|".join(("pass", *WHY, "unused"))
 MIN_REVIEWS = 3   # a model with fewer reviewed launches for a job is one pick explores (P77)
 EXPLORE_EVERY = 5  # one pick in this many explores an under-reviewed model
 JUDGE_FAIL_HOURS = 24  # a failed judge call counts against its model this long (P106)
+REST_AFTER, REST_HOURS = 3, 1  # card 904: this many failures in a row rest a named model this long
 NO_KEY_SKIP_HOURS = 1  # a no-key reply skips a model that answered in the day before it only this long (P132)
 NO_KEY = "No candidate model has a configured, usable provider key"  # the router's text for a model with no key
 LONG_TOKEN = re.compile(r"[A-Za-z0-9+/_=-]{40,}")
@@ -263,11 +264,35 @@ def last_calls(rows: list) -> dict:
             and (r.get("status") != "refused" or "--model" in str(r.get("error") or ""))}
 
 
+def resting_models(rows: list, now: float) -> set:
+    """A free model that fails 3 times in a row rests for an hour while the others keep working (owner, 2026-12-27).
+    Card 904: a success resets the count; a launch that reached no model (guard, gateway-down, auth) and a 429 that
+    names its reset (P108) don't count; with no other model answering in that hour, none rests."""
+    streak, answered = {}, []  # streak: model -> (failures in a row, time of the last)
+    for r in rows:
+        if r.get("kind"):
+            continue
+        if r.get("status") == "done":
+            streak.pop(r.get("model_asked"), None)
+            streak.pop(r.get("model_answered"), None)
+            if now - (epoch(r.get("time")) or 0) < REST_HOURS * 3600:
+                answered.append(r.get("model_answered") or r.get("model_asked"))
+        elif r.get("status") == "failed" and r.get("error_class") not in ("gateway-down", "auth") \
+                and not r.get("reset_at"):
+            m = r.get("model_asked")
+            streak[m] = (streak.get(m, (0, 0))[0] + 1, epoch(r.get("time")) or 0)
+    rest = {m for m, (n, at) in streak.items()
+            if m and not m.startswith("auto") and n >= REST_AFTER and now - at < REST_HOURS * 3600}
+    return rest if set(answered) - rest else set()
+
+
 def down_models(rows: list, now: float = None) -> set:
     """Models whose last call was turned away by name (by the router, a no-key reply aside, or by the guard on the
-    --model value), and named models whose last call got a 429 naming a reset that has not passed (P108)."""
+    --model value), named models whose last call got a 429 naming a reset that has not passed (P108), and resting
+    models (card 904)."""
     now = time.time() if now is None else now
-    return {m for m, r in last_calls(rows).items()
+    return resting_models(rows, now) | {
+        m for m, r in last_calls(rows).items()
             if (r.get("status") == "failed" and r.get("error_class") == "model" and NO_KEY not in str(r.get("error")))
             or (not m.startswith("auto") and (epoch(r.get("reset_at")) or 0) > now)
             or (r.get("status") == "refused" and "--model" in str(r.get("error") or ""))}
@@ -2146,6 +2171,25 @@ def selftest() -> int:
         assert down_models(jr + limited + [unsent], t0) == {"good"}
         assert judge_pool(jr + nokey + [unsent], "x", now=t0) == []
         assert down_models(jr + [dict(nokey[0], error_class="model")], t0) == set()
+        # card 904: 3 failures in a row rest a named model for an hour while another model still answers
+        def F(model, at="2026-01-02 09:30:00", **kw):
+            return dict({"status": "failed", "model_asked": model, "error_class": "worker", "time": at}, **kw)
+
+        ok = {"status": "done", "model_asked": "auto", "model_answered": "other", "time": "2026-01-02 09:40:00"}
+        bad = [F("dead"), F("dead"), F("dead")]
+        assert down_models(bad + [ok], t0) == {"dead"}, down_models(bad + [ok], t0)
+        assert down_models(bad[:2] + [ok], t0) == set()
+        assert down_models(bad + [ok], t0 + 1800) == set()  # the hour is over
+        # a success resets the count, one through an auto route too
+        assert down_models(bad[:2] + [dict(ok, model_answered="dead"), bad[2]], t0) == set()
+        # nothing else answering, or every answering model failing too: none is left out
+        assert down_models(bad, t0) == set()
+        assert down_models(bad + [dict(ok, model_answered="dead")] + bad, t0) == set()
+        # a router that cannot be reached, a guard refusal and a named reset say nothing about the model
+        for skip in ({"error_class": "gateway-down"}, {"error_class": "auth"}, {"status": "refused"},
+                     {"error_class": "rate-limit", "reset_at": "2026-01-02 09:31:00"}):
+            assert down_models(bad[:2] + [F("dead", **skip), ok], t0) == set(), skip
+        assert down_models([F("auto:smart")] * 3 + [ok], t0) == set()
         # P99: an answer given through an auto route counts for the model that answered in the general ranking
         via = [{"id": f"a{i}", "status": "done", "model_asked": "auto", "model_answered": "wide"} for i in (1, 2, 3)]
         via += [{"kind": "review", "id": f"a{i}", "verdict": "pass"} for i in (1, 2, 3)]
