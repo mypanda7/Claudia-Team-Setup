@@ -4698,17 +4698,19 @@ PAGE = "plugins/claudia-team-setup/skills/team-hub/page"
 
 def git_blob(repo, spec: str):
     """Raw bytes of `git show <spec>`, or None when it is not there."""
-    out = subprocess.run(["git", "-C", str(repo), "show", spec], capture_output=True)
+    out = subprocess.run(["git", "--no-replace-objects", "-C", str(repo), "show", spec], capture_output=True)
     return None if out.returncode else out.stdout
 
 
-def page_stale(page_dir_sha: str, top: Path, project) -> list:
+def page_stale(page_dir_sha: str, top: Path, project) -> tuple:
     """Paths whose sha256 in the page's sync-manifest differs from the project's origin/main, the live app, fetched now; a
     fetch that fails stops here, never read from an older origin/main. No checkout is touched. A path missing there counts
-    only when it is a copied file, not a watched one. Names only."""
+    only when it is a copied file, not a watched one. Names only.
+    Second value: the manifest's sourceCommit when it is on that origin/main and has every file, watched ones too, with
+    exactly the manifest's sha256 (M0885), else ""."""
     raw = git_blob(top, f"{page_dir_sha}:{PAGE}/sync-manifest.json")
     if not project or raw is None:
-        return []
+        return [], ""
     # the refspec is written out, as a clone may be set to fetch other branches only
     run_git(project, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
     live = run_git(project, "rev-parse", "--verify", "refs/remotes/origin/main^{commit}").strip()  # once: it may move
@@ -4720,15 +4722,24 @@ def page_stale(page_dir_sha: str, top: Path, project) -> list:
         blob = git_blob(project, f"{live}:{path}")
         if (blob is None and path in manifest.get("files", {})) or (blob is not None and hashlib.sha256(blob).hexdigest() != digest):
             stale.append(path)
-    return stale
+    source = manifest.get("sourceCommit")
+    if not (stale and isinstance(source, str) and re.fullmatch(r"[0-9a-f]{40}", source)):
+        return stale, ""
+    on_main = subprocess.run(["git", "--no-replace-objects", "-C", str(project), "merge-base", "--is-ancestor", source, live],
+                             capture_output=True).returncode == 0
+    for path, digest in want.items() if on_main else ():
+        blob = git_blob(project, f"{source}:{path}")
+        if blob is None or hashlib.sha256(blob).hexdigest() != digest:
+            return stale, ""
+    return stale, source if on_main else ""
 
 
 def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
     """Claudia's copied page (card 663) goes out only when its last sync did not stop, which the sync marks with a file
     beside the words list, every copied file has a `<blob id> <path>` line, naming the content that was audited, in the
     repo's own untracked list (page-approved.txt), and, with a
-    project, the copy matches that project's live app (page_stale). A page that can be built also ships
-    built (page-dist), from exactly this page."""
+    project, the copy matches that project's live app or an older commit on its main (page_stale). A page that can be built
+    also ships built (page-dist), from exactly this page."""
     if words_file and (Path(words_file).parent / "claudia-sync-failed.txt").is_file():
         raise SystemExit("STOP: the Claudia page sync stopped (claudia-sync-failed.txt beside the words file); nothing pushed")
     top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
@@ -4748,13 +4759,16 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
                          + ", ".join(new[:5]) + "; after a file passes its audit, add the line `<blob id> <path>`, the blob id from "
                          f"git rev-parse <audited commit>:{PAGE}/<path>; a line with only the path no longer counts{gone}; "
                          "nothing pushed")
-    stale = page_stale(sha, top, project)
-    # PS45: a stale copy stops only a push that carries the page; no origin/main ref (any diff failure) counts as carrying it.
+    stale, source = page_stale(sha, top, project)
+    # PS45: a stale copy stops only a push that carries the page, and not a proven copy of an older commit (M0885); no origin/main
+    # ref (any diff failure) counts as carrying it.
     # The sync tool itself (sync.mjs, .gitattributes) lives in the page folder but is not the copied page.
     tool = [f":(exclude){PAGE}/sync.mjs", f":(exclude){PAGE}/.gitattributes"]
     carries = subprocess.run(["git", "-C", str(top), "diff", "--quiet", "origin/main", sha, "--", PAGE] + tool, stderr=subprocess.DEVNULL).returncode != 0
     if stale and not carries:
         print(f"note: the Claudia page copy is {len(stale)} file(s) behind the project; this push does not carry the page")
+    elif stale and source:  # M0885: only being behind the newest is no stop
+        print(f"note: the Claudia page copy is {len(stale)} file(s) behind the project; it is the copy of commit {source[:7]} on its main")
     elif stale:
         raise SystemExit(f"STOP: the Claudia page copy is stale for {len(stale)} file(s) (first: {stale[0]}); "
                          "run the page sync (sync.mjs) and commit it; nothing pushed")
@@ -4981,6 +4995,40 @@ def page_gate_selftest() -> None:
         (r / PAGE / "overlay" / "x").write_text("x", encoding="utf-8")
         commit()
         assert "stale for 1 file(s)" in stale(pr), "a new overlay file carries the page"
+
+        # M0885: a copy of an older commit on the project's main goes out with a note; any other stale copy is stopped
+        def copied(**change) -> None:
+            data = {"sourceCommit": pgit_out("rev-parse", "HEAD"), "watched": {"app/w.json": digest("app/w.json")},
+                    "files": {"app/s.ts": {"source": digest("app/s.ts")}}, **change}
+            (r / PAGE / "sync-manifest.json").write_text(json.dumps(data), encoding="utf-8")
+            commit()
+
+        older, old_s, old_w = pgit_out("rev-parse", "HEAD"), digest("app/s.ts"), digest("app/w.json")
+        copied()
+        (pr / "app" / "s.ts").write_bytes(b"newer")
+        pcommit()
+        got, out = noted()
+        assert got == "" and "1 file(s) behind the project" in out and f"commit {older[:7]} on its main" in out, (got, out)
+        was_old = {"sourceCommit": older, "watched": {"app/w.json": old_w}, "files": {"app/s.ts": {"source": old_s}}}
+        wrong, empty = (hashlib.sha256(b).hexdigest() for b in (b"never committed", b""))  # a missing file is no empty one
+        for name, change in (("one source hash of another file", {"files": {"app/s.ts": {"source": wrong}}}),
+                             ("one watched hash of another file", {"watched": {"app/w.json": wrong}}),
+                             ("a copied file that commit has not", {"files": {**was_old["files"], "app/no.ts": {"source": empty}}}),
+                             ("a watched file that commit has not", {"watched": {**was_old["watched"], "app/no.json": empty}}),
+                             ("no sourceCommit", {"sourceCommit": None}), ("a short sourceCommit", {"sourceCommit": older[:12]}),
+                             ("a ref for a sourceCommit", {"sourceCommit": "HEAD~1"}),
+                             ("an unknown sourceCommit", {"sourceCommit": wrong[:40]})):
+            copied(**{**was_old, **change})
+            assert "STOP: the Claudia page copy is stale for" in stale(pr), ("M0885", name)
+        # every hash matches this commit, so only its place outside main can stop it, a local replace ref included
+        (pr / "app" / "s.ts").write_bytes(b"never on main")
+        pcommit(push=False)
+        copied()
+        assert "stale for 1 file(s) (first: app/s.ts)" in stale(pr), "M0885: a sourceCommit that is not on main"
+        aside = pgit_out("rev-parse", "HEAD")
+        subprocess.run(pgit + ["replace", "--graft", ref, aside], check=True)
+        assert run_git(pr, "merge-base", "--is-ancestor", aside, ref) == "", "the replace ref puts it on main for a plain git"
+        assert "stale for 1 file(s)" in stale(pr), "M0885: a replace ref puts no commit on main"
 
 
 def git_push_team(a) -> None:
