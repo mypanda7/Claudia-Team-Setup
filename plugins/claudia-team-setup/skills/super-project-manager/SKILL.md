@@ -187,9 +187,9 @@ time (card 870).
 - Commit board, answers file and other records with `team.py git records-commit`, only the files you changed, never
   `git add` by hand (P126). It is local only.
 - Read its warnings: they stop nothing (PS22). Tell the session that owns the work about an unpushed code commit named in no `## Result`. A leak, or a FIX with no passing `RE-TEST`, stops a commit: that goes to the owner. The only other stops are the three board save stops (`team-workflow`, "Task board"): fix the row each names and run again, with no need to ask the owner (PS59, PS76).
-- Files other sessions staged in the shared index get swept into your commit: run `git diff --cached --name-only`
-  first, and if they are there, stop and let the session that runs the combined records commit carry your rows.
-- A records commit blocked by another session's uncommitted file: message that session at once to commit it (`[claudia-team-setup:<name>]` first line, one line naming the file), instead of waiting or sweeping the file into your commit (PS33, the Project Manager's recommendation).
+- `records-commit` commits only the files you name (card 886): files other sessions staged stay staged. A file two
+  sessions edit, such as `tasks.md`, is committed whole, with whatever the other wrote in it.
+- A records commit blocked by another session's uncommitted file: message that session at once to commit it (`[claudia-team-setup:<name>]` first line, one line naming the file), instead of waiting (PS33, the Project Manager's recommendation).
 
 ## One order of all tasks
 Owner (owner, 2026-12-22, PS32): "correction project manager will be in charge of prioritization of all tasks across the entire claudia-team-setup".
