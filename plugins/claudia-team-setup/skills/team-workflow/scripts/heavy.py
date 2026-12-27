@@ -3,13 +3,20 @@
 
   heavy.py run <command> [args...]   wait for your turn, run it, exit with its code
   heavy.py check <command> [args...] the same for a check: a saved pass is shown instead of running it again (card 845)
+  heavy.py quick <command> [args...] `run` for a test of a few seconds: it goes ahead of the waiting jobs (card 905)
   heavy.py check --commit <id> <command> [args...] `check` on a fresh clone of that commit, removed again (PS53)
       the copy has no node_modules or ignored files such as .env; a project with its own clean check keeps using it
   heavy.py pause | resume            the team pause: no job starts while it is on; a running one finishes
   heavy.py selftest
 
 A job is a numbered ticket file that its own process keeps locked. The lowest locked ticket has the turn (first come,
-first served), and the lock goes when the process ends, however it ends (PS90).
+first served, except `quick`), and the lock goes when the process ends, however it ends (PS90).
+A `quick` job takes a free number below the waiting jobs, so older copies of this script see it as ahead too. It never
+starts beside a job that can still save its pass: one that started alone and has had no company (a `run` counts too, as
+the ticket mark does not say which it is). A `check` that repeats one already queued or running (the same
+commit, command and environment) is turned away with exit 2 (card 905).
+shortcut: "quick" is the caller's word, and a stream of quick jobs delays the others; a repeated `run`, and a check that a
+run on a newer commit already covers, are not caught (card 905).
 As many jobs run at once as there is room for (owner, 2026-12-26, M0766), otherwise one after another: see choose().
 Room is Windows only; without the spill file and folder below, or with unreadable counters, it is one job at a time (PS90,
 M0759).
@@ -60,6 +67,7 @@ NOISE = {HELD, NONCE, "_", "PWD", "OLDPWD", "SHLVL", "CLAUDE_PID", "CLAUDE_EFFOR
 SAMPLE = 30  # seconds of readings averaged before a job beside others (PS90, M0759)
 SETTLE = 60  # seconds the newest running job has had before they are taken (PS90, M0759)
 FLOOR = 20 << 30  # free bytes the normal temp folder's drive must have (PS90, M0759)
+STEP = 1000  # the gap between ticket numbers, which quick jobs go into (card 905)
 
 
 def stop(why: str):
@@ -146,26 +154,54 @@ def inside(folder: Path, held: Path) -> bool:
     return not nonce or nonce[1].decode() == os.environ.get(NONCE)
 
 
+def live(folder: Path, below: str) -> list:
+    """(ticket, what it says) for the live tickets named before `below`; an unlocked one belongs to a process that is
+    gone, and is removed (PS90). Call it with the gate held."""
+    found = []
+    for other in tickets(folder):
+        if other.name >= below:
+            break
+        try:
+            with open(other, "r+b") as handle:
+                if not lock(handle):
+                    handle.seek(0)
+                    found.append((other, handle.read().decode("utf-8", "replace")))
+                    continue
+                unlock(handle)
+            other.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:  # cannot tell whether it is alive: wait for it (PS90)
+            found.append((other, f"ticket {other.name}, which cannot be opened or removed"))
+    return found
+
+
 def ahead(folder: Path, mine: Path) -> list:
-    """What the live tickets before mine say; an unlocked one belongs to a process that is gone, and is removed (PS90)."""
-    live = []
+    """What the live tickets before mine say (PS90)."""
     with gate(folder):
-        for other in tickets(folder):
-            if other.name >= mine.name:
-                break
-            try:
-                with open(other, "r+b") as handle:
-                    if not lock(handle):
-                        handle.seek(0)
-                        live.append(handle.read().decode("utf-8", "replace"))
-                        continue
-                    unlock(handle)
-                other.unlink()
-            except FileNotFoundError:
-                pass
-            except OSError:  # cannot tell whether it is alive: wait for it (PS90)
-                live.append(f"ticket {other.name}, which cannot be opened or removed")
-    return live
+        return [text for _, text in live(folder, mine.name)]
+
+
+def quick_number(queue: list):
+    """A free number just before the first waiting job that is not quick, or None for the end of the line (card 905)."""
+    after = max((at + 1 for at, (_, text) in enumerate(queue) if "\nstarted " in text), default=0)
+    for at in range(after, len(queue)):
+        path, text = queue[at]
+        if "\nquick" not in text:
+            number = (int(queue[at - 1][0].stem) if at else max(int(path.stem) - STEP, 0)) + 1
+            while (path.parent / f"{number:012d}.job").exists():
+                number += 1
+            return number if number < int(path.stem) else None
+    return None
+
+
+def saving(folder: Path, mine: Path) -> bool:
+    """Whether a job ahead of mine may still save its pass, which a start beside it would stop (card 905, M0759)."""
+    try:
+        name = (folder / "alone").read_text()
+    except OSError:
+        return False
+    return name not in ("", mine.name) and (folder / name).exists()
 
 
 def git(*args) -> str:
@@ -391,7 +427,7 @@ def choose(before: list, temp, spill) -> str:
     return "D" if all(mark[2] != "D" for mark in marks) and spill_busy < 50 and spill_waiting < 1 else ""
 
 
-def run(command: list, job=subprocess.call) -> int:
+def run(command: list, job=subprocess.call, quick: bool = False) -> int:
     folder = queue_dir()
     command = [shutil.which(command[0]) or command[0], *command[1:]]  # npm is npm.cmd on Windows (PS90)
     # Windows runs a batch file through cmd.exe, which reads the arguments again: ^ is lost and & starts a command (PS90)
@@ -403,8 +439,18 @@ def run(command: list, job=subprocess.call) -> int:
     if inside(folder, Path(os.environ.get(HELD, ""))):
         return job(command)
     nonce = secrets.token_hex(8)
+    # a check's identity is where its pass would be saved; None for any other job, or a tree that cannot save one
+    log = saved_path(command)[1] if job is checked else None
     with gate(folder):
-        number = max((int(p.stem) for p in tickets(folder)), default=0) + 1
+        queue = live(folder, "~")  # sorts after every ticket
+        if log and any(f"\nsame {log.stem}" in text for _, text in queue):
+            print("heavy: refused: this check is already queued or running. Not run: run it again when that one ends; it "
+                  "shows the saved pass if there is one, else it runs:",
+                  next(text for _, text in queue if f"\nsame {log.stem}" in text).splitlines()[0],
+                  file=sys.stderr, flush=True)
+            return 2
+        number = quick_number(queue) if quick else None
+        number = number or max((int(p.stem) for p in tickets(folder)), default=0) + STEP  # never 1: a quick job needs room below
         while (folder / f"{number:012d}.job").exists():  # such as a folder of that name
             number += 1
         mine = folder / f"{number:012d}.job"
@@ -418,7 +464,8 @@ def run(command: list, job=subprocess.call) -> int:
         tree = f"taskkill -PID {pid} -T -F" if os.name == "nt" else f"process {pid} and every process it started"
         # no arguments: they can hold a secret (PS90)
         handle.write(f"process {pid} since {time.strftime('%H:%M:%S')} in {os.getcwd()} "
-                     f"(to stop it, stop its whole process tree: {tree})\nnonce {nonce}".encode("utf-8"))
+                     f"(to stop it, stop its whole process tree: {tree})\nnonce {nonce}"
+                     f"{f'{chr(10)}same {log.stem}' if log else ''}{f'{chr(10)}quick' if quick else ''}".encode("utf-8"))
         handle.flush()
     try:
         said = None
@@ -426,11 +473,19 @@ def run(command: list, job=subprocess.call) -> int:
             before = ahead(folder, mine)
             paused = (folder / "paused").exists()
             temp, spill = normal_temp(), spill_dir()
-            drive = "" if paused else choose(before, temp, spill)
+            held = paused or (quick and before and saving(folder, mine))
+            drive = "" if held else choose(before, temp, spill)
             if drive:
-                # the readings take a while: a pause or a change ahead since then means look again (PS90, M0759)
-                if before and ((folder / "paused").exists() or ahead(folder, mine) != before):
-                    continue
+                # the readings take a while: a pause or a change ahead since then means look again (PS90, M0759). Looked at
+                # and marked started under one gate, so no quick job gets in between (card 905)
+                with gate(folder):
+                    if (before and (folder / "paused").exists()) or [t for _, t in live(folder, mine.name)] != before:
+                        continue
+                    # names the job a pass may be saved from; any other job empties it before it runs, see
+                    # undisturbed() (M0759)
+                    (folder / "alone").write_text(mine.name if not before and drive == "C" else "")
+                    handle.write(f"\nstarted {int(time.time())} {drive}".encode("utf-8"))  # for the next in line
+                    handle.flush()
                 break
             first = before[0].splitlines()[0] if before and before[0] else ""
             state = "team pause" if paused else f"{len(before)} ahead, running: {first}"
@@ -439,11 +494,6 @@ def run(command: list, job=subprocess.call) -> int:
                 said = state
             time.sleep(POLL)
         print("heavy: start", time.strftime("%H:%M:%S"), file=sys.stderr, flush=True)
-        with gate(folder):  # appended for the next in line (PS90, M0759)
-            # names the job a pass may be saved from; any other job empties it before it runs, see undisturbed() (M0759)
-            (folder / "alone").write_text(mine.name if not before and drive == "C" else "")
-            handle.write(f"\nstarted {int(time.time())} {drive}".encode("utf-8"))
-            handle.flush()
         env = {**os.environ, HELD: str(mine), NONCE: nonce}
         place = spill if drive == "D" else temp
         if place:
@@ -631,9 +681,9 @@ def check_selftest(home: Path, env: dict, me: str, job, go, until) -> None:
     twins = [subprocess.Popen([sys.executable, me, "check", *command], cwd=repo, env=env, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL) for _ in range(2)]
     queue = home / ".claude" / "claudia-team-setup" / "heavy-queue"
-    until(lambda: len(list(queue.glob("*.job"))) >= 3, "the two checks got no tickets")
+    until(lambda: any(p.poll() is not None for p in twins), "the repeat of a waiting check was not turned away")
     go("l")
-    assert [p.wait(30) for p in (blocker, *twins)] == [0, 0, 0]
+    assert blocker.wait(30) == 0 and sorted(p.wait(30) for p in twins) == [0, 2]
     assert runs() - before == 1, f"two queued identical checks ran {runs() - before} times"
 
     git("init", "-q", "sub")  # a submodule: its own flags and ignored files can hide a change, so nothing is reused
@@ -814,6 +864,55 @@ def shared_selftest(home: Path, env: dict, me: str, started: list, until) -> Non
     assert count("start") == before + 1, "a pass made alone on the normal temp folder was not reused"
 
 
+def quick_selftest(home: Path, me: str, until) -> None:
+    """A quick job goes ahead of waiting ones, not of running ones, and never beside a run that can save (card 905)."""
+    env, queue = own_home(home, "quick")
+    home = Path(env["HOME"])
+    (home / "local" / "Temp").mkdir(parents=True)
+    (home / "spill").mkdir()
+    (queue.parent / "heavy-spill-dir").write_text(str(home / "spill"))
+    env["LOCALAPPDATA"] = str(home / "local")
+    started = []
+
+    def job(how: str, name: str, got=FINE) -> subprocess.Popen:
+        before = len(list(queue.glob("*.job")))
+        started.append(subprocess.Popen([sys.executable, "-c", FAKED, str(Path(me).parent), json.dumps(got), how,
+                                         sys.executable, "-c", JOB, str(home), name], env=env, cwd=home,
+                                        stderr=subprocess.DEVNULL))
+        until(lambda: len(list(queue.glob("*.job"))) > before, f"job {name} got no ticket")
+        return started[-1]
+
+    def order() -> str:
+        return (home / "order").read_text() if (home / "order").exists() else ""
+
+    try:
+        (queue / "paused").touch()  # on an empty queue there must still be room ahead of the first ticket
+        for name in "xy":
+            (home / ("go-" + name)).touch()
+        empty = job("run", "x", [60, *FINE[1:]]), job("quick", "y")
+        (queue / "paused").unlink()
+        assert [p.wait(30) for p in empty] == [0, 0]
+        assert [word for word in order().split() if "." not in word] == ["y", "x"], \
+            f"a quick job did not go ahead of the first one queued: {order()!r}"
+        (home / "order").unlink()
+        holder = job("run", "a")
+        until(lambda: "a" in order(), "the holder did not start")
+        (queue / "paused").touch()  # so the long one only waits, whatever room there is
+        long = job("run", "b", [60, *FINE[1:]])  # no room beside another job
+        quick, second = job("quick", "q"), job("quick", "r")
+        (queue / "paused").unlink()
+        time.sleep(3 * POLL)
+        assert order() == "a ", f"a job started beside a run that can still save its pass: {order()!r}"
+        assert (queue / "alone").read_text() == f"{STEP:012d}.job", "the holder can no longer save its pass"
+        for name in "aqrb":
+            (home / ("go-" + name)).touch()
+        assert [p.wait(30) for p in (holder, quick, second, long)] == [0, 0, 0, 0]
+        assert [word for word in order().split() if "." not in word] == ["a", "q", "r", "b"], f"quick jobs did not go ahead: {order()!r}"
+    finally:
+        for process in started:
+            process.kill()
+
+
 def rule_selftest() -> None:
     """The start rule with faked readings (PS90, M0759)."""
     global readings, FLOOR
@@ -963,7 +1062,7 @@ heavy.main()
 
 def lock_selftest(home: Path, me: str) -> None:
     """A lock error that is not "busy" stops with a message: the gate, a job's own ticket, another's (card 850)."""
-    for case, target in (("gate", "gate"), ("own", "000000000001.job"), ("other", "000000000001.job")):
+    for case, target in (("gate", "gate"), ("own", f"{STEP:012d}.job"), ("other", "000000000001.job")):
         env, queue = own_home(home, "lock-" + case)
         if case == "other":
             (queue / target).write_text("process 1")
@@ -1072,6 +1171,7 @@ def selftest() -> None:
                 assert stuck.wait(30) == 0 and queued.wait(30) == 0
             check_selftest(home, env, me, job, go, until)
             commit_selftest(home, env, me)
+            quick_selftest(home, me, until)
             for test in (ticket_selftest, stray_selftest, lock_selftest):
                 test(home, me)
             assert not list(folder.glob("*.job")), "tickets left behind"
@@ -1114,6 +1214,8 @@ def main() -> None:
     args = sys.argv[1:]
     if args[:1] == ["run"] and args[1:]:
         sys.exit(run(args[1:]))
+    if args[:1] == ["quick"] and args[1:]:
+        sys.exit(run(args[1:], quick=True))
     if args[:2] == ["check", "--commit"] and args[3:]:
         sys.exit(check_commit(args[2], args[3:]))
     if args[:1] == ["check"] and args[1:] and args[1] != "--commit":
@@ -1127,7 +1229,7 @@ def main() -> None:
     elif args == ["selftest"]:
         selftest()
     else:
-        sys.exit("usage: heavy.py run|check <command> [args...] | check --commit <id> <command> [args...] | pause | resume | selftest")
+        sys.exit("usage: heavy.py run|quick|check <command> [args...] | check --commit <id> <command> [args...] | pause | resume | selftest")
 
 
 if __name__ == "__main__":

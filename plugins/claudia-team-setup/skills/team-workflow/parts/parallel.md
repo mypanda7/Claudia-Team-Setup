@@ -46,7 +46,10 @@ Every split follows this section; the other files only point here (PS74).
   plugin's folder>/skills/team-workflow/scripts/heavy.py run <command>` (PS90). A full check or selftest is started with
   `check` in place of `run`, so a saved pass is reused ("Check, QA, audit", item 15, card 845); installs and builds keep
   `run`, which always runs. Jobs start first come, first served, and a job
-  that ends or dies gives up its turn (PS90). As many run at once as there is room for, otherwise one after another (owner,
+  that ends or dies gives up its turn (PS90). A test of a few seconds is started with `quick` in place of `run`: it goes
+  ahead of the waiting jobs, but never starts beside a job that can still save its pass, so it can
+  still wait out a long one (card 905). A `check` that
+  repeats one already queued or running is turned away with exit 2: run it again when that one ends (card 905). As many run at once as there is room for, otherwise one after another (owner,
   2026-12-26, M0766), except beside a release's final test ("Check, QA, audit", item 22) (card 880): a job always starts when none runs, unless the team pause is on (PS90, M0759). There is room
   for one more only on Windows, with a spill folder set, when the processor, free memory and drive readings can be read and
   pass (PS90, M0759). Each one more is judged on its own readings, a minute after the newest job started, and at most one
