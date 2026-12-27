@@ -633,7 +633,15 @@ NPM = set("ci clean-install ic install-clean isntall-clean install add i in ins 
 INSTALLS = {"npm": NPM, "pnpm": NPM | {"fetch"}, "yarn": {"install", "add", "up", "upgrade", "upgrade-interactive", "dedupe"}}
 INTO = ("--prefix", "--cwd", "--dir", "-C")  # the options that name the folder
 TAKES = INTO + ("--loglevel", "--registry", "--cache", "--cache-folder", "--store-dir", "--userconfig", "--omit",
-                "--include", "--location", "--filter", "-F", "--workspace", "--mutex")
+                "--include", "--location", "--filter", "-F", "--workspace", "--mutex", "--network-timeout",
+                "--network-concurrency", "--modules-folder", "--preferred-cache-folder", "--global-folder", "--link-folder",
+                "--use-yarnrc", "--proxy", "--https-proxy", "--otp")
+# npm's and pnpm's commands that install nothing; any other word right after an option is that option's value
+OTHER = set("run run-script rum urn test t tst start stop restart exec x dlx create init innit view v info show ls list la ll "
+            "why explain audit outdated pack publish unpublish help help-search config c get set cache store whoami version "
+            "prune rebuild rb uninstall un unlink remove rm r doctor docs home bugs issues repo search find s ping prefix root "
+            "bin fund token login logout adduser add-user team star stars unstar owner author dist-tag dist-tags deprecate "
+            "diff query sbom shrinkwrap completion edit explore hook org profile access pkg env setup patch deploy".split())
 # with these the tool puts nothing in the project's package folder
 NO_FILL = {"npm": re.compile(r"-g|--global|--location=global|--dry-run|--package-lock-only|-v|--version|-h|--help"),
            "pnpm": re.compile(r"-g|--global|--lockfile-only|-v|--version|-h|--help"),
@@ -701,6 +709,8 @@ def fills(words: list):
     """The folder an install command names ("" for the current one), or None when it installs nothing here."""
     while words:
         name = re.sub(r"\.(cmd|exe|ps1)$", "", re.split(r"[\\/]", words[0])[-1].lower())
+        if name == "command" and re.fullmatch(r"-p*[vV][pvV]*", "".join(words[1:2])):
+            return None  # it only says where the tool is
         if name in ("npx", "corepack", "xargs", "command", "node"):  # `npx npm@10 ci`, `node npm-cli.js ci`
             words = words[1:]
             while words and words[0].startswith("-"):
@@ -715,20 +725,29 @@ def fills(words: list):
     tool = name.split("@")[0] if words else ""
     if tool not in INSTALLS:
         return None
-    into, bare, options, args = "", [], [], iter(words[1:])
+
+    def installing(word: str) -> bool:  # npm also takes a name cut short (`upd`, `install-t`)
+        return word in INSTALLS[tool] or tool == "npm" and len(word) > 2 and any(n.startswith(word) for n in NPM)
+
+    into, bare, options, args, loose = "", [], [], iter(words[1:]), False
     for a in args:
         if a == "--":
             break
         if not a.startswith("-"):
-            bare.append(a.lower())
+            a = a.lower()
+            if bare or not loose or a not in ("true", "false") and (tool == "yarn" or a in OTHER or installing(a)):
+                bare.append(a)
+            loose = False  # an option takes one word
             continue
         option, given, value = a.partition("=")
         if option in TAKES or (option == "-w" and tool == "npm"):
             value = value if given else next(args, "")
             into = value if option in INTO else into
             options.append(f"{option}={value}")
+            loose = False
         else:
             options.append(a)
+            loose = not given
     if tool == "npm" and bare and bare[0] not in NPM - set(CLEAN) and any(n.startswith(bare[0]) for n in CLEAN):
         options = [o for o in options if o != "--package-lock-only"]
     if any(NO_FILL[tool].fullmatch(o) for o in options):
@@ -739,10 +758,7 @@ def fills(words: list):
         bare = ["install"]
     if not bare:
         return into if tool == "yarn" else None  # `yarn` alone installs
-    # npm also takes a name cut short (`upd`, `install-t`)
-    does = bare[0] in INSTALLS[tool] or (tool == "npm" and (bare[:2] == ["audit", "fix"] or (
-        len(bare[0]) > 2 and any(n.startswith(bare[0]) for n in NPM))))
-    return into if does else None
+    return into if installing(bare[0]) or (tool == "npm" and bare[:2] == ["audit", "fix"]) else None
 
 
 def installs(command: str, ps: bool, here):
@@ -754,20 +770,23 @@ def installs(command: str, ps: bool, here):
     # brackets start and end a shell of their own, and a `cd` inside them ends with it
     command = "".join(re.sub(r"[()]", lambda b: ";\x01;" if b.group() == "(" else ";\x02;", m.group())
                       if m.lastgroup == "end" else m.group() for m in PART.finditer(command))
-    known, outer, pushed = dict(os.environ), [], []
+    known, outer, pushed, last = dict(os.environ), [], [], None  # last: the folder before this one, for `cd -`
 
     def value(word: str) -> str:
         return re.sub(r"\$(?:env:)?(\w+)", lambda m: known.get(m.group(1), m.group()), word)
 
-    for words in segments(command):
+    for words in segments(apart(command, ps)):
         if words == ["\x01"]:
-            outer.append(here)
+            outer.append((here, last))
             continue
         if words == ["\x02"]:
-            here = outer.pop() if outer else here
+            here, last = outer.pop() if outer else (here, last)
             continue
         heredoc = heredoc_of(words, bodies)
-        known["PWD"] = str(here or "$")
+        words = redirects(words)[0]
+        if not words:
+            continue
+        known["PWD"], known["OLDPWD"] = str(here or "$"), str(last or "$")
         known["GIT_TOP"] = str(next((p for p in (Path(here), *Path(here).parents) if (p / ".git").exists()), "$") if here else "$")
         words = words[1:] if words[0] == "export" and words[1:] else words
         if words[1:2] == ["="]:  # PowerShell's `$x = 1`
@@ -776,29 +795,33 @@ def installs(command: str, ps: bool, here):
         if given and len(words) == 1:
             known[given.group(1)] = value(given.group(2))
             continue
-        words = unwrap(strip_prefix([value(w) for w in words]))
+        queued = strip_prefix([value(w) for w in words])
+        words = unwrap(queued)
         if not words:
             continue
+        # `heavy.py check --commit <id>` runs its command in a fresh clone, not here
+        there = None if words != queued and "\0check\0--commit\0" in "\0".join(queued[:-len(words)]) + "\0" else here
         name, args = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe"), words[1:]
         if name in ("cd", "chdir", "pushd", "set-location", "sl", "push-location"):
-            pushed.append(here)
-            to = [a for a in args if a.lower() not in ("-path", "-literalpath", "/d", "--")]
-            here = going(here, to[0] if to else "~")
+            if name.startswith("push"):
+                pushed.append(here)
+            to = [a for a in args if a == "-" or not a.startswith("-") and a.lower() != "/d"]
+            here, last = last if to[:1] == ["-"] else going(here, to[0] if to else "~"), here
             continue
         if name in ("popd", "pop-location"):
-            here = pushed.pop() if pushed else here
+            here, last = pushed.pop() if pushed else here, here
             continue
         if name in ("bash", "sh", "cmd", "powershell", "pwsh", "eval"):
-            flag = next((i for i, a in enumerate(args) if re.fullmatch(r"(?i)-[a-z]*c|-command|//?[ck]", a)), None)
+            flag = code_flag(name, args)
             if flag is None and name not in ("bash", "sh") and not heredoc:  # `eval 'x'`, `powershell "x"`
                 flag = -1 if name == "eval" else len(args) - 2
             run = heredoc if flag is None else " ".join(args[flag + 1:])
-            hit = installs(run, name in ("powershell", "pwsh"), here)
+            hit = installs(run, name in ("powershell", "pwsh"), there)
             if hit:
                 return hit
             continue
         into = fills(words)
-        at = None if into is None else going(here, into) if into else here
+        at = None if into is None else going(there, into) if into else there
         hit = at and linked(Path(at))
         if hit:
             return hit
@@ -1135,16 +1158,27 @@ def install_selftest(hook) -> None:
                 "python heavy.py run bash -c 'npm ci'", "if true; then npm ci; fi", "cd app && npm install", "cd app/src; npm i x",
                 "for d in server app; do (cd $d && npm ci); done", "npm ci # fresh", "X=$(npm ci)", "npm ci &", "while ! npm ci; do sleep 1; done",
                 "env -i A=1 npm ci", "nice -n 10 npm ci", "sudo -E npm ci", "eval 'npm ci'", 'powershell -NoProfile "npm ci"',
-                'cd app; cd "$(git rev-parse --show-toplevel)" && npm ci', "python -X utf8 heavy.py run npm ci"]
+                'cd app; cd "$(git rev-parse --show-toplevel)" && npm ci', "python -X utf8 heavy.py run npm ci",
+                # card 916's QA: B4 and B5, and their neighbours
+                "npm ci>log.txt 2>&1", "npm install>log.txt", "yarn > log.txt", "yarn 2>&1 | tail -5", "yarn>log.txt", "yarn 2>&1",
+                "yarn &>log.txt", ">log.txt npm ci", "npm 2>&1 ci", "npm>log.txt ci", "cd app>x.txt && npm ci", "yarn 2>/dev/null",
+                "npm --fetch-retries 5 ci", "npm --cpu x64 install", "npm --no-audit --tag next i x", "npm --offline false ci",
+                "yarn --network-timeout 100000", "yarn --network-timeout 100000 install", "pnpm --reporter silent i",
+                "npm --silent ci", "npm --silent audit fix", "cd app && cd - && npm ci", 'cd app; cd "$OLDPWD"; npm ci', "cd -P app && npm ci",
+                "pushd app; cd src; popd; npm ci", "(cd app; cd ..); npm ci", "bash -ce 'npm ci'", "command npm ci",
+                "command -p npm ci", "command -v yarn && yarn", "python heavy.py check npm ci",
+                "python heavy.py check --commit abc npm test; npm ci"]
             for command in installing:
-                for tool in ("Bash", "PowerShell")[:1 if re.search("heredoc|<<|for d|then", command) else 2]:
+                for tool in ("Bash", "PowerShell")[:1 if re.search("heredoc|<<|for d|then|&>", command) else 2]:
                     assert ask(command, tool=tool), ("refused", tool, command)
                 assert ask(command, flat) is None, ("a normal folder installs", command, ask(command, flat))
             for command in (f'cd "{c}" && npm ci', f"cd '{c}/app' && npm ci", f'npm --prefix "{c}" ci', f'npm ci --prefix="{c}/app"',
                             f'yarn --cwd "{c}" install', f'pnpm -C "{c}" i', f'pnpm --dir="{c}" i', f'W="{c}"; cd "$W/app" && npm ci',
                             f'export W="{c}"\ncd "${{W}}" && npm ci', f'(cd "{f}" && npm ci); cd "{c}"; npm ci',
                             f'pushd "{f}"; popd; cd "{c}"; npm ci', f'cmd /c "cd /d \\"{c}\\" && npm ci"', f'cd "{bashed}" && npm ci',
-                            f'cd "{f}"; cd ../copy; npm ci', f'python heavy.py run npm --prefix "{c}" ci'):
+                            f'cd "{f}"; cd ../copy; npm ci', f'python heavy.py run npm --prefix "{c}" ci',
+                            f'cd "{c}"; cd "{f}"; cd - && npm ci', f'python heavy.py check --commit abc npm --prefix "{c}" ci',
+                            f'npm --cpu x64 --prefix "{c}" ci', f'npm --prefix "{c}" ci>log.txt'):
                 assert ask(command, flat), ("refused from elsewhere", command)
             for command in (f"$w = '{c}'; Set-Location $w; npm ci", f"Set-Location -Path '{c}'; npm install", f"& npm ci --prefix '{c}'"):
                 assert ask(command, flat, "PowerShell"), ("refused in PowerShell", command)
@@ -1157,7 +1191,12 @@ def install_selftest(hook) -> None:
                             "echo npm ci", 'git commit -m "run npm ci"', "grep -rn 'npm ci' .", "node install.js", "pip install x",
                             f'cd "{f}" && npm ci', f'npm --prefix "{f}" ci', f'cd "{f}/app" && npm install', "cd alone && npm ci",
                             f'(cd app; ls); (cd "{f}"; npm ci)', "cd $(mktemp -d) && npm ci", "cd $UNKNOWN_X && npm ci",
-                            "python heavy.py check --commit abc npm test", "cat > x.md <<'EOF'\nnpm ci\nEOF"):
+                            "python heavy.py check --commit abc npm test", "python -B heavy.py check --commit abc npm ci",
+                            "python heavy.py check --commit abc bash -c 'cd app && npm ci'", "command -v yarn", "command -V yarn",
+                            "command -v yarn >/dev/null 2>&1", "npm --silent run ci", "npm --silent test install", "npm --cpu x64 run ci",
+                            "yarn --silent build", "pnpm --silent build", "npm run build>log.txt 2>&1", "echo 'x>y' npm ci",
+                            f'cd "{f}"; cd app; cd - && npm ci', "npm --fetch-retries 5 ls",
+                            "cat > x.md <<'EOF'\nnpm ci\nEOF"):
                 assert ask(command) is None, ("allowed", command, ask(command))
             said = json.loads(hook(json.dumps({"tool_name": "Bash", "tool_input": {"command": "npm ci"},
                                                "cwd": str(copy)}).encode()))["hookSpecificOutput"]
