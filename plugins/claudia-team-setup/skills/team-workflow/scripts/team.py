@@ -665,7 +665,7 @@ def memory_selftest() -> None:
 
         def add(text: str, kind: str = "setup-change") -> tuple:
             p = subprocess.run([sys.executable, __file__, "memory", "add", "--kind", kind, "--evidence", "x", "--text", text],
-                               cwd=tmp, capture_output=True, text=True)  # root() goes by the current folder
+                               cwd=tmp, capture_output=True, encoding="utf-8", errors="replace")  # root() goes by the current folder
             return p.returncode, p.stdout + p.stderr
 
         # saved notes first: they prove `notes` is the file written, so the refusals' count below can fail
