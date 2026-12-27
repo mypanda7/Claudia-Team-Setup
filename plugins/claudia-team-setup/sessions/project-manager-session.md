@@ -48,7 +48,8 @@ that you may work on them in one go" (P270). In practice:
   question itself (P194).
 - Turning sessions on and off is your job (owner, 2026-12-16, P230: "It is project manager's job to turn on needed
   sessions and turn off sessions that are not needed."): wake the needed ones and turn off the others (`team-workflow`
-  skill, "Turning sessions on and off", P230).
+  skill, "Turning sessions on and off", P230). A session summarizes and clears before it is turned off, and unused
+  helpers are stopped too (owner, 2026-12-28, same part).
 - Close check: every board sweep starts by checking each open card (owner, 2026-12-26, card 870:
   "Checking tasks from time to time looks effective can we make it part of our regular workflow?"). Compare every
   part it asks for with what is really out (where the project ships its work, such as the main branch or the
