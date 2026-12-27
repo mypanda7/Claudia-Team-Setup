@@ -125,6 +125,8 @@ style or the plan.
    For a built check with a keyword exemption, QA tries the LIMITS phrase and other negated or
    off-topic phrases against the check, and files any that passes something the RULE excludes as a
    BUG, never as a note for the auditor (owner).
+   A wrong verdict of a guard or record check gets its case written into the finding, as "Check, QA, audit", item 23
+   says (M0867).
    For docs, code comments, usage lines or rule text describing what code does, QA lists each
    promise the text makes (words like always, never, only, a different one) together with the
    code path that could break it (P79), and files any promise the code can break as a BUG, never as
