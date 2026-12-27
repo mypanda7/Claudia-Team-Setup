@@ -9,6 +9,7 @@ export const plain = (t: string) => t.replace(/[\u{E0000}-\u{E007F}\u202A-\u202E
 export interface HubMessage {
   id: string; from: 'me' | 'them'; text: string; at: string; state: string; files: { name: string }[];
   ask?: string; answers?: string; dropped?: boolean;
+  typed?: true;
   closed?: boolean;
   who?: string;
   key?: string;
@@ -221,7 +222,8 @@ export const message = (m: HubMessage, them: Sender): MessageInfo => ({
   ai: null,
 });
 
-export interface Mark { row: string; again?: string; drop?: string; restored?: boolean; discard?: string; options?: Option[]; preview?: HubMessage['preview']; show?: number }
+export interface Mark { row: string; again?: string; drop?: string; restored?: boolean; discard?: string; options?: Option[]; preview?: HubMessage['preview']; show?: number; typed?: Asker }
+export interface Asker { name: string; link?: string }
 
 export interface Option { n: string; label: string }
 const MARKER = /(?:^[ \t]*(\d)(?:[ \t]*=[ \t]*|[.)][ \t]+)|(?<=[ \t(:,;])(\d)(?:[ \t]*=[ \t]*|\)[ \t]+))(?=\S)/g;
@@ -275,7 +277,7 @@ export function shownText(m: HubMessage, conv: HubMessage[]) {
   });
   if (!open) return text;
   const named = previewName(text) ? text.trimEnd().split(/\r?\n/).length - 1 : -1;
-  return lines.filter((_, i) => !whole.has(i) && i !== named).join('\n').trim() || text;
+  return lines.filter((_, i) => (m.typed || !whole.has(i)) && i !== named).join('\n').trim() || text;
 }
 const tried = new Map<string, { row: string; n: string; clientId: string }>();
 const unsentPicks = new Set<string>();
@@ -314,7 +316,7 @@ function target(q: HubMessage, conv: HubMessage[]) {
   return conv.slice(settled + 1).findLast((x) => x.preview);
 }
 
-export function marks(row: string, conv: HubMessage[]) {
+export function marks(row: string, conv: HubMessage[], who?: Asker) {
   for (const [n, mark] of under) if (mark.row === row && mark.discard && !conv.some((m) => m.id === mark.discard)) gone(n);
   let moved = false;
   for (const m of conv) {
@@ -327,6 +329,7 @@ export function marks(row: string, conv: HubMessage[]) {
       ...(lost && { again: m.text }),
       ...(open && { drop: m.ask }),
       ...(choices.length && { options: choices }),
+      ...(open && m.typed && who && { typed: who }),
       ...(m.restored && (m.from === 'me' || open) && { restored: true }),
       ...(m.restored && m.from === 'me' && m.state === 'queued' && { discard: m.id }),
       ...(m.preview && { preview: m.preview }),
@@ -392,7 +395,7 @@ const drafting = () => Boolean((document.getElementById('composer') as HTMLTextA
 export function showing(chatId: number, conv: HubMessage[]) {
   const a = asks.get(chatId) ?? {};
   asks.set(chatId, a);
-  a.all = conv.filter((x) => isOpen(x, conv))
+  a.all = conv.filter((x) => isOpen(x, conv) && !x.typed)
     .map((x) => ({ q: x.ask!, line: x.text.trim().split('\n')[0]! }));
   a.open = a.all.find((x) => x.q === a.picked) ?? a.all.at(-1);
   if (!document.hidden && !drafting()) a.shown = a.open;

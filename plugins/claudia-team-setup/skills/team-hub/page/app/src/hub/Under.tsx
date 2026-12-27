@@ -35,7 +35,7 @@ export function Under() {
     const press = (words: string, cls: string, what: () => Promise<void>) => (
       <button type="button" className={cls} disabled={busy === n} onClick={() => void run(n, what)}>{words}</button>
     );
-    const { row, again, drop, restored, discard: waiting, options, preview, show } = mark;
+    const { row, again, drop, restored, discard: waiting, options, preview, show, typed } = mark;
     const shows = show === undefined ? undefined : under.get(show)?.preview;
     const pick = (n: string, label: string) => {
       if (/\bsay (how|which)\b/i.test(label)) return void (pickAnswer(drop!), document.getElementById('composer')?.focus());
@@ -45,7 +45,7 @@ export function Under() {
       <>
         {preview && <button type="button" className="btn ghost small pc-hub-dismiss" onClick={() => showPreview(n)}>Show me here</button>}
         {shows && drop && !isTaken(drop) && (
-          <button type="button" className="btn pc-hub-option" onClick={() => showPreview(show!)}>{opened?.n === show ? `Showing: ${shows.name}` : 'Show me here'}</button>
+          <button type="button" className={typed ? 'btn ghost small pc-hub-dismiss pc-hub-option' : 'btn pc-hub-option'} onClick={() => showPreview(show!)}>{opened?.n === show ? `Showing: ${shows.name}` : 'Show me here'}</button>
         )}
         {restored && <span className="note pc-hub-restored">Restored after restart</span>}
         {waiting && press('Discard', 'btn ghost small pc-hub-dismiss', () => discard(waiting))}
@@ -53,13 +53,19 @@ export function Under() {
         {drop && !isTaken(drop) && (
           <button type="button" className="btn ghost small pc-hub-dismiss" onClick={() => (pickAnswer(drop), document.getElementById('composer')?.focus())}>{copy.chat.menu.reply}</button>
         )}
-        {options && drop && !isTaken(drop) && options.map((o) => (
+        {typed && (
+          <>
+            <button type="button" className="btn pc-hub-option" disabled={!typed.link} onClick={() => location.assign(typed.link!)}>Answer in {typed.name}</button>
+            <p className="note">{typed.link ? 'This one needs your typed yes. Hop over and type 1 or 0 there 🐼' : `This one needs your typed yes. Open the ${typed.name} session in Claude and type 1 or 0 there 🐼`}</p>
+          </>
+        )}
+        {options && !typed && drop && !isTaken(drop) && options.map((o) => (
           <button key={o.n} type="button" className="btn ghost small pc-hub-dismiss pc-hub-option" onClick={() => pick(o.n, o.label)}>{o.label}</button>
         ))}
-        {options && drop && !isTaken(drop) && missed(drop) && (
+        {options && !typed && drop && !isTaken(drop) && missed(drop) && (
           <button type="button" className="note pc-hub-from" onClick={() => void answerWith(row, drop, missed(drop)!.n)}>{copy.chat.notSent}</button>
         )}
-        {drop && !options && press('Dismiss', 'btn ghost small pc-hub-dismiss', () => dismiss(drop))}
+        {drop && !options && !typed && press('Dismiss', 'btn ghost small pc-hub-dismiss', () => dismiss(drop))}
       </>,
       el,
       `under-${n}`,

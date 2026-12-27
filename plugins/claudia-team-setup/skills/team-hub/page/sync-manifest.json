@@ -1,6 +1,6 @@
 {
- "sourceCommit": "b7945467db19fbf27e4076b3489da22f95cacdb1",
- "pluginVersion": "0.11.800",
+ "sourceCommit": "631be46541933b6cf8ded0a039c8d846c17cf0d4",
+ "pluginVersion": "0.11.808",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "db9d778c41d20218647f2cb726489f7b1e46d311eb64c6d2ae87d0b0e24444a6",
   "app/src/features/chat/nudity.ts": "4a6803203ef55da09770e1f3e16c845ac92961030f205f0d3c6f17cbbfe22a56",
@@ -410,24 +410,24 @@
    "clean": "5528f3ef38d813b668b7fad45fc03dd35d9c2fa3dff933ac87feffc2f3206f9a"
   },
   "app/src/hub/Under.tsx": {
-   "source": "6dbc70fc38636a49289367feba4b89235a6ba29b317896f6bd5bdaa62bef4e79",
-   "clean": "5c6d72e10c3ace401d207d4ef92af65ec8dd11f51c63f7b1f9ed63b393d0fe17"
+   "source": "32269a63355b83e2039c1b452681687b8a9334e9f431ef5a716211c24ad65c99",
+   "clean": "2c821dd96afe8eca423b5c6aeffb12e4e4488c73979de6b9b95be552d1e6cd4f"
   },
   "app/src/hub/Windows.tsx": {
    "source": "35ca34e3c9badcf0f237451ec4d2693c3e70f152a2bada27292503a44218b427",
    "clean": "ed17fe1b43a07e6f4d9909bc9da2f7befde13eca76b6308acf562f3a3ce2bf56"
   },
   "app/src/hub/api.ts": {
-   "source": "c5a3e54fa2edbc96bb499d5aa753b8931c1c7dc79b140660fa9d825d3f191e09",
-   "clean": "7cbbc6c710aa8ffce113d0c3e62a962fcc72b105111069d6702db86ece728ebd"
+   "source": "6bdcf71c1123f16a2cd34c4934e746d470a2c96487796aba4ad122d4c9570231",
+   "clean": "d447f6719ce3885e81642178cd6861bb9b1548d7b97423d8b45cee9e2bd9083a"
   },
   "app/src/hub/archive.ts": {
    "source": "f8fbce083ce1794db980a46f06ca970fcae1d34f93a328a5bdb05255d088a3a4",
    "clean": "0d36e60f4ec4d5e09a8975d4768fe27dfe7645d3e4b2f82b6637ae9c933ef4ba"
   },
   "app/src/hub/chat.ts": {
-   "source": "1658f7d58ab26218c9ed62f9cc13a6241233bc804818cc421c126f5f6dc9e21d",
-   "clean": "b95698f10d30836d339faebd02073008c8c35df946393ba2733a73f11d6ee7dd"
+   "source": "40f760d2866ba1130c1c55be0a3b0828efa478c46f473198b8a1acb077f0ba0f",
+   "clean": "b3c78e3787e2c19e07f344920cfbccef1a56c8a3bc68d55b3a8088df8ed67625"
   },
   "app/src/hub/claudia-small.svg": {
    "source": "ab9496ccd6c7e0ea63456e408db1e0da6b2c23f84bdad2d0f50b6868ec790828",
