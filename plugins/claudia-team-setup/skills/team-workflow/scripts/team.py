@@ -2865,9 +2865,10 @@ def rec_handoff(a) -> None:
     for n in a.files:
         p = r / n
         text = p.read_text(encoding="utf-8-sig", errors="replace") if p.is_file() else ""
-        if a.qa:
+        record = p.name.startswith("record-") and text
+        if a.qa or record:  # card 912: one check, so the builder sees what QA would
             probs += qa_start_problems(r, n, text)
-        if p.name.startswith("record-") and text:
+        if record:
             parts = sections(text)
             owed = owed_problems(r, parts, text)
             probs += owed or full_check_problems(r, n, parts["Result"], text)
@@ -2940,7 +2941,7 @@ def handoff_selftest() -> None:
 
         def handoff_of(result: str, qa: str = "", brief: str = "") -> tuple:
             (r / ".handoff" / "t1" / "record-P1.md").write_text(
-                "# Record P1\n\n## Brief\nCOMMIT: 1234abc\n" + brief + "\n## Result\n" + result + "\n## QA\n" + qa, encoding="utf-8")
+                "# Record P1\n\n## Owner words\nMake it red.\n\n## Brief\nSCREENS: none: a script\nCOMMIT: 1234abc\n" + brief + "\n## Result\n" + result + "\n## QA\n" + qa, encoding="utf-8")
             p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P1.md"], cwd=r,
                                capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             return p.returncode, p.stdout + p.stderr
@@ -2950,13 +2951,14 @@ def handoff_selftest() -> None:
         verify = f'VERIFY: check -> exit 0 on {sha}: "3 passed"\n'
         after = f"VERIFY: check -> exit 0 on {later}\n"
         red = f'RED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
+        full = f'VERIFY: full check on {later} -> exit 0, "ALL PASSED of 15"\n'
         for result in (one + verify + red,
                        one + f"VERIFY:\n- on {sha}: every selftest, EXIT 0\n\n" + red,
                        one + f'VERIFY: check -> exit code 0 on {sha}: "10 passed, 0 failed", "# fail 0", 0 errors\n' + red,
                        two + verify + after + red):
-            code, said = handoff_of(result + "CLEAN-UP: none\n")
+            code, said = handoff_of(result + full + "CLEAN-UP: none\n")
             assert code == 0 and "hand-off ok" in said and "it runs no check" in said, (result, code, said)
-        ready = one + verify + red
+        ready = one + verify + full + red
         copy = "FILES: a.py, work copy D:/made up/copies/wt-one.\n"
         code, said = handoff_of(ready + copy)
         assert code == 5 and "no CLEAN-UP line" in said and "work copy wt-one" in said, (code, said)
@@ -2967,28 +2969,29 @@ def handoff_selftest() -> None:
         # card 855: a QA PASS is refused while the record still owes a full selftest run on its last commit
         passed, owed = f"QA: PASS {sha}\n", "NOT DONE: the full hub selftest on the newest commit: the caller's run covers it.\n"
         ran = 'VERIFY: full selftest of the tip on {} -> exit 0, "ALL PASSED of 15"\n'.format
-        base = ready + "CLEAN-UP: none\n"
+        base, bare = ready + "CLEAN-UP: none\n", one + verify + red + "CLEAN-UP: none\n"
         for result, qa, due in (
-                (base + owed, "", False),
-                (base + owed, f"QA: FAIL {sha}\n", False),
-                (base + "NOT DONE: nothing; the full selftest ran.\n", passed, False),
-                (base + "NOT DONE: `team.py git selftest` (no git command changed)\n", passed, False),
-                (base + owed + ran(later), passed, False),  # one combined run on a later commit that holds this one (PS94)
-                (base + owed, passed + ran(sha), False),
-                (base + owed, passed, True),
-                (base + owed, f"QA: FAIL {sha}\nRE-TEST {sha}: PASS\n", True),
-                (base + "NOT RUN:\n- full team.py, gateway.py and hub selftests\n", passed, True),
-                (base + "FULL SELFTEST: OWED on the joined tip\n", passed, True),
-                (base + owed + f"VERIFY: push_selftest alone on {sha} -> exit 0\n", passed, True),
-                (base + owed + f'VERIFY: full check of the changed script (its selftest) on {sha} -> exit 0, "ALL PASSED of 15"\n', passed, True),
-                (base + owed + f'VERIFY: not the full selftest, x only, on {sha} -> exit 0, "ALL PASSED of 15"\n', passed, True),
-                (base + owed + f'VERIFY: full selftest skipped, x alone -> exit 0 on {sha}, "ALL PASSED of 15"\n', passed, True),
+                (bare + owed, "", False),
+                (bare + owed, f"QA: FAIL {sha}\n", False),
+                (bare + "NOT DONE: nothing; the full selftest ran.\n", passed, False),
+                (bare + "NOT DONE: `team.py git selftest` (no git command changed)\n", passed, False),
+                (bare + owed + ran(later), passed, False),  # one combined run on a later commit that holds this one (PS94)
+                (bare + owed, passed + ran(sha), False),
+                (bare + owed, passed, True),
+                (bare + owed, f"QA: FAIL {sha}\nRE-TEST {sha}: PASS\n", True),
+                (bare + "NOT RUN:\n- full team.py, gateway.py and hub selftests\n", passed, True),
+                (bare + "FULL SELFTEST: OWED on the joined tip\n", passed, True),
+                (bare + owed + f"VERIFY: push_selftest alone on {sha} -> exit 0\n", passed, True),
+                (bare + owed + f'VERIFY: full check of the changed script (its selftest) on {sha} -> exit 0, "ALL PASSED of 15"\n', passed, True),
+                (bare + owed + f'VERIFY: not the full selftest, x only, on {sha} -> exit 0, "ALL PASSED of 15"\n', passed, True),
+                (bare + owed + f'VERIFY: full selftest skipped, x alone -> exit 0 on {sha}, "ALL PASSED of 15"\n', passed, True),
                 (two + verify + after + red + "CLEAN-UP: none\n" + owed + ran(sha), passed, True)):  # run on an older commit
             code, said = handoff_of(result, qa)
-            assert (code, "full selftest run is still owed" in said) == ((5, True) if due else (0, False)), (result, qa, code, said)
+            assert ("full selftest run is still owed" in said) == due, (result, qa, code, said)
+            assert code == (0 if not due and "full selftest of the tip" in result else 5), (result, qa, code, said)  # no full check, no QA
         # card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" says what the script returns, not a run
         for case in ("  missing parts named, exit 1 -> qa_sheet selftest\n", "  missing parts named, exit 1 -> x_selftest\n"):
-            code, said = handoff_of(one + verify + case + red + "CLEAN-UP: none\n")
+            code, said = handoff_of(one + verify + case + full + red + "CLEAN-UP: none\n")
             assert code == 0, (case, code, said)
         # card 866: a command in backticks on a brief's VERIFY line is shown as run, or listed as not run
         asks = "VERIFY: `python x/team.py records selftest` on a `git archive` copy, then `team.py git commit-team`.\n"
@@ -3183,7 +3186,6 @@ def handoff_selftest() -> None:
             code, said = handoff_of(only + extra)
             assert (code, "no full-check line" in said) == ((5, True) if named else (0, False)), (extra, code, said)
         # card 842: testing starts only with all of it on record; `sha` and `later` change no plugin file, and no ## QA yet
-        full = f'VERIFY: full check on {later} -> exit 0, "ALL PASSED of 15"\n'
         complete = dict(words="Make it red.", screens="SCREENS:\n- sign-in\n- home\n", check=full, proof=red)
 
         def gate(qa: bool = True, **change) -> tuple:
@@ -3199,8 +3201,9 @@ def handoff_selftest() -> None:
                        {"check": f'VERIFY: full selftest of the release 6 tip on {later} -> exit 0, "all passed {later}"\n'}):
             code, said = gate(**change)
             assert code == 0, (change, code, said)
-        code, said = gate(qa=False, words="", screens="", check="")
-        assert code == 0, (code, said)
+        for change in ({}, {"words": "", "screens": "", "check": ""}, {"proof": ""}):  # card 912: with or without --qa, one check
+            assert gate(qa=False, **change) == gate(**change), change
+        assert gate(qa=False, words="", screens="", check="")[0] == 5, "a record QA would refuse was handed on"
         unchecked, unlisted = "no clean full check", "no screen list"
         for change, want in (
                 ({"check": ""}, unchecked),
@@ -6685,7 +6688,7 @@ def main() -> None:
     c.set_defaults(fn=rec_check_commit)
     h = rc.add_parser("handoff", help="name the proof lines a result still misses or gets wrong before it is handed on (form only)")
     h.add_argument("files", nargs="+")
-    h.add_argument("--qa", action="store_true", help="also require what testing needs before it starts: a full check, owner words, SCREENS")
+    h.add_argument("--qa", action="store_true", help="for a record file, the same check with or without it (card 912)")
     h.set_defaults(fn=rec_handoff)
     rc.add_parser("selftest").set_defaults(fn=rec_selftest)
 
