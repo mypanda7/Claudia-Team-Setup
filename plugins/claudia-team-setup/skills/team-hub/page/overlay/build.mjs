@@ -1,6 +1,6 @@
 // Builds Claudia's page for one project, into the folder that hub.py serves that project's page from.
 //   node overlay/build.mjs --project <folder> [--hub <hub.py's folder>]     TEAM_HUB_STATE_DIR: another state folder
-//   node overlay/build.mjs --ship     builds the page that ships with the plugin (../page-dist), for any project; commit it
+//   node overlay/build.mjs --ship     builds the page that ships with the plugin (../page-dist), for any project, from committed files; commit it
 import { execFileSync, execSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
@@ -17,6 +17,7 @@ if (ship === Boolean(values.project)) {
   process.exit(2);
 }
 const git = (...args) => execFileSync('git', ['-C', page, ...args], { encoding: 'utf8' }).trim();
+const tree = ship && git('rev-parse', 'HEAD:./');
 if (ship) { // what ships is built from committed files alone, and page-dist/source.txt names them
   if (git('status', '--porcelain', '--', '.')) {
     console.error('page build refused, page/ has uncommitted changes');
@@ -73,24 +74,37 @@ if (existsSync(plugin) && manifest.pluginVersion && older(JSON.parse(readFileSyn
 
 mkdirSync(work, { recursive: true });
 plain(work);
+// What ships is read from the commit, through a throwaway index: page/ can hold files git does not show.
+const from = ship ? join(work, 'committed') : page;
+if (ship) {
+  rmSync(from, { recursive: true, force: true });
+  mkdirSync(from);
+  const env = { ...process.env, GIT_INDEX_FILE: join(from, '.index') };
+  const top = ['-C', git('rev-parse', '--show-toplevel'), '-c', 'core.autocrlf=false', '-c', 'core.eol=lf'];
+  execFileSync('git', [...top, 'read-tree', tree], { env });
+  execFileSync('git', [...top, 'checkout-index', '-a', `--prefix=${from.replaceAll('\\', '/')}/`], { env });
+}
 for (const dir of ['app', 'shared']) {
   rmSync(join(work, dir), { recursive: true, force: true });
-  cpSync(join(page, dir), join(work, dir), { recursive: true });
+  cpSync(join(from, dir), join(work, dir), { recursive: true });
 }
-cpSync(join(page, 'overlay', 'app'), join(work, 'app'), { recursive: true });
-cpSync(join(page, 'overlay', 'vite.config.ts'), join(work, 'vite.config.ts'));
+cpSync(join(from, 'overlay', 'app'), join(work, 'app'), { recursive: true });
+cpSync(join(from, 'overlay', 'vite.config.ts'), join(work, 'vite.config.ts'));
 
 // What is built here is published, so what goes into it is fixed by the shipped lockfile.
 const files = ['package.json', 'package-lock.json'];
-const same = (f) => existsSync(join(work, f)) && readFileSync(join(work, f), 'utf8') === readFileSync(join(page, 'overlay', f), 'utf8');
+const same = (f) => existsSync(join(work, f)) && readFileSync(join(work, f), 'utf8') === readFileSync(join(from, 'overlay', f), 'utf8');
 if (!existsSync(join(work, 'node_modules', '.installed')) || !files.every(same)) {
-  for (const f of files) cpSync(join(page, 'overlay', f), join(work, f));
+  for (const f of files) cpSync(join(from, 'overlay', f), join(work, f));
   execSync('npm ci --no-audit --no-fund', { cwd: work, stdio: 'inherit' });
   writeFileSync(join(work, 'node_modules', '.installed'), '');
 }
 
 console.log(`Claudia page -> ${out}`);
-const run = (...args) => execFileSync(process.execPath, args, { cwd: work, stdio: 'inherit', env: { ...process.env, HUB_OUT: out, HUB_PROJECT: name } });
+// What ships must not take a value from this shell: Vite puts VITE_* variables into the page.
+const needed = ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR'];
+const base = ship ? Object.fromEntries(needed.filter((k) => process.env[k]).map((k) => [k, process.env[k]])) : process.env;
+const run = (...args) => execFileSync(process.execPath, args, { cwd: work, stdio: 'inherit', env: { ...base, HUB_OUT: out, HUB_PROJECT: name } });
 try {
   run(join(work, 'node_modules', 'vite', 'bin', 'vite.js'), 'build', '--config', 'vite.config.ts', '--mode', 'hub');
   run(join(work, 'app', 'scripts', 'check-mobile.mjs'), out);
@@ -120,7 +134,7 @@ function publish() {
     const to = join(out, 'licenses', path.replace(/^node_modules\//, '').replaceAll('/', '_'));
     for (const f of found) cpSync(join(work, path, f), join(to, f));
   }
-  writeFileSync(join(out, 'source.txt'), `${git('rev-parse', 'HEAD:./')}\n`);
+  writeFileSync(join(out, 'source.txt'), `${tree}\n`);
   // hub.py checks this list before it switches to the page; hub.html comes last, so a cut list shows
   const sums = [...readdirSync(join(out, 'assets')).sort().map((f) => `assets/${f}`), 'hub.html'];
   writeFileSync(join(out, 'sha256.txt'), sums.map((f) => `${createHash('sha256').update(readFileSync(join(out, f))).digest('hex')}  ${f}\n`).join(''));

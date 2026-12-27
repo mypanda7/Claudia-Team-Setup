@@ -155,7 +155,7 @@ After a passing dry run, in this order (card 887): the card's Stage names its co
 The one standing exception: in a project whose CLAUDE.md has `Setup changes: automatic, straight to
 main`, a setup-change commit in the team repo clone it names (`TEAM REPO CLONE:`) that passed QA
 and the audit (privacy check included) is pushed to that repo's `main` with no per-change 1, setup changes together, at most one push a day (P190):
-`team.py git push-team <sha> --repo <clone> --words <private-words file> --project <project>` (fast-forward check, private words, exact commit, ls-remote, plugin update), then one line to the owner with the commit link. A pull that
+`team.py git push-team <sha> --repo <clone> --words <private-words file> --project <project>` (fast-forward check, private words, secret shapes in every outgoing commit (card 871), exact commit, ls-remote, plugin update), then one line to the owner with the commit link. A pull that
 is not a fast-forward stops it. Never a force-push, and nothing else rides on this exception. When
 the project's CLAUDE.md has `Pushes: only on the owner's command`, the exception is off: every push (any repo) waits for the owner's own push word,
 typed to you or quoted verbatim by a main session.
@@ -168,7 +168,7 @@ card you leave out (P205). The session itself posts a card note with the message
 never a sub-agent (a sub-agent never runs a Team Hub note command; the answered gate hook no longer watches shell calls, PS22): run as one, push only
 once the session that ran you has posted it (P205).
 
-When the commit changes `skills/team-hub/page/`, first run `node <clone>/plugins/claudia-team-setup/skills/team-hub/page/overlay/build.mjs --ship` and commit `page-dist/`: once for each push, never in the sync hook; `push-team` refuses a page not built from the page it pushes (card 723).
+When the commit changes `skills/team-hub/page/`, first run `node <clone>/plugins/claudia-team-setup/skills/team-hub/page/overlay/build.mjs --ship` and commit `page-dist/`: once for each push, never in the sync hook; `push-team` refuses a page not built from the page it pushes (card 723). Both push commands stop on a secret shape in any outgoing commit, also one a later commit takes out: push nothing and report the commit and file it names (card 871).
 Push safety, every push: run it as a script (`team.py git push-team` for the team repo, `team.py git
 push-project <sha> --words <file>` for the project; by hand only where no script fits, with a one-line
 reason: `git push origin <sha>:refs/heads/<branch>`); the exact commit id, never the moving tip; fast-forward only, never a force-push; never pull or reset over another session's

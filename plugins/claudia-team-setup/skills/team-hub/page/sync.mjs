@@ -109,6 +109,9 @@ const RULES = [
   ['outside address', /https?:\/\/(?!(?:[\w-]+\.)*example\.com(?![\w.-])|www\.w3\.org\/(?:2000\/svg|1999\/xlink|1999\/xhtml)(?![\w/-]))[\w-]+\.[\w.-]+/i],
 ];
 
+// Package metadata links that the overlay's lock file cannot do without: these whole hosts, in that file only.
+const LOCK_HOSTS = /https?:\/\/(?:registry\.npmjs\.org|opencollective\.com|github\.com|tidelift\.com)(?=[\/?#"]|$)/g;
+
 function userNames() {
   const names = [userInfo().username, userInfo().username.replace(/\s+/g, '')];
   for (const key of ['user.name', 'user.email']) {
@@ -127,7 +130,11 @@ export function findHits(files, words, names = userNames()) {
     if (lows.some((w) => text.includes(w) || path.includes(w))) hits.push(`${rel}: private word`);
     if (names.some((n) => text.includes(n))) hits.push(`${rel}: user or email name`);
     if (rel === 'sync.mjs' || /\.(mp3|woff2?|png)$/.test(rel)) continue;
-    for (const [name, re] of RULES) if (re.test(data.toString('utf8'))) hits.push(`${rel}: ${name}`);
+    const source = data.toString('utf8');
+    for (const [name, re] of RULES) {
+      const seen = name === 'outside address' && rel === 'overlay/package-lock.json' ? source.replace(LOCK_HOSTS, ' ') : source;
+      if (re.test(seen)) hits.push(`${rel}: ${name}`);
+    }
   }
   return hits;
 }
@@ -427,6 +434,19 @@ async function selftest(from) {
   assert.deepEqual(findHits([['app/a.ts', Buffer.from('a zOrP b')]], ['Zorp'], []), ['app/a.ts: private word']);
   assert.equal(findHits([['app/a.ts', Buffer.from('http://www.w3.org/2000/svg https://example.com/x x@example.com')]], [], []).length, 0);
   assert.equal(findHits([['app/a.ts', Buffer.from('https://other.net a@other.net')]], [], []).length, 2);
+  const outside = (rel, text) => findHits([[rel, Buffer.from(text)]], [], []).includes(`${rel}: outside address`);
+  const lock = 'overlay/package-lock.json';
+  for (const host of ['registry.npmjs.org', 'opencollective.com', 'github.com', 'tidelift.com']) {
+    const url = `"https://${host}/x"`;
+    assert.equal(outside(lock, url), false, `${host} in the lock file`);
+    for (const rel of ['app/a.ts', `app/${lock}`]) assert.equal(outside(rel, url), true, `${host} in ${rel}`);
+    for (const bad of [`${host}.other.net/`, `${host}@other.net/`, `${host}:8080/`, `${host}munity/`, `not${host}/`, `x.${host}/`]) {
+      assert.equal(outside(lock, `"https://${bad}"`), true, bad);
+    }
+  }
+  assert.equal(outside(lock, '"https://other.net/x"'), true);
+  assert.equal(outside(lock, '"https://github.com/x" "https://other.net/x"'), true);
+  assert.equal(outside(lock, '"https://github.com/https://other.net/x"'), true);
 
   const repo = mkdtempSync(join(tmpdir(), 'claudia-repo-'));
   try {

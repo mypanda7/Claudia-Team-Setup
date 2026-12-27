@@ -15,13 +15,16 @@
   place of each secret shape in the named `.handoff/` records, and of any settings value or key format on the same line (P124), and prints the count, never the value.
   `team.py git push-team <sha> --repo
   <team repo> --words <private-words file> --project <dir>` pushes the team repo only after the
-  owner's push word (fast-forward, private words, QA and audit ("Check, QA, audit", item 3), ls-remote, plugin update; it also stops a Claudia page copy older than the project's HEAD). `team.py chain
+  owner's push word (fast-forward, private words, secret shapes in every outgoing commit (below), QA and audit ("Check, QA, audit", item 3), ls-remote, plugin update; it also stops a Claudia page copy older than the project's HEAD). `team.py chain
   setup-change --text ... --evidence ...` does the memory entry, the exclude fix and the selftests; `records selftest` runs only when the plugin's
   scripts or hooks changed since its last pass, and always where the project has no git folder (P208).
   The session still decides when each runs and reads its one-line result.
   All other git work runs as scripts too (owner): `team.py git commit-team <files> --repo <repo>
   [--words <file>] -m <msg> [--bump]` (`--words` is needed where `page-dist/` is committed, below; one local commit in any repo, the team repo or the project: given files only, patch bump,
-  private words and secret shapes checked; a commit in a project's own repo skips that project's own list,
+  private words and secret shapes checked. The secret check of both commit checks reads every file as text, one with a
+  NUL byte or in UTF-16 too; a file type git has a converter for (`.pdf` and `.docx` with Git for Windows) is read only
+  as the converter shows it, not as its own bytes. A lone carriage return ends a line for it; in a picture
+  file a long hex run alone passes, as a screenshot's colour profile id is one (card 871). A commit in a project's own repo skips that project's own list,
   `.handoff/private-words.txt`, never in the team repo (owner, 2026-12-09, P121). The team repo is told by its
   marketplace file, so any repo holding one checks the list too). In both commit checks, this rule lets a 40-character commit id pass only when it is a middle part of a web
   link's path, and a token after `?`, `#` or `=` is still stopped (owner, 2026-12-12, P158); a real 40-character
@@ -29,9 +32,13 @@
   a plain host without a port or `user@`, plain characters in the path up to the id, at least one more part after
   the id, and no `?`, `#` or `=` earlier in the same unbroken word, so `href="` or `url=` written against a link
   stops it too. The host and path limits are checked on the link that ends just before the id, not on one around
-  it, and only one id per unbroken word passes. An id on a line that talks about git (such as one with the word
-  `commit`) passes as before, wherever it stands (P158). Neither commit id rule holds in the built page's packed
-  script (below): an id of 40 or more hex characters there stops, on a git line and inside a link too (card 723). A value written as code is no secret shape (P120):
+  it, and only one id per unbroken word passes. Anywhere else a full id (exactly 40 lowercase hex)
+  passes only when git proves it is a commit of the repo being checked, of the project, or of the `TEAM REPO CLONE:` its
+  CLAUDE.md names (owner, 2026-12-26, M0793). No word on the line counts, and an id of a tree, blob or tag, or of a commit
+  this machine does not hold, stops (card 871). Only the id is excused: a commit id written as the value of a password or token still stops (card 871). A records
+  commit keeps a proven id and puts its placeholder on any other one; `commit-team` and the pushes only stop (card 871).
+  Write short ids (7 to 12 characters) in records: they are no secret shape (card 871). Neither commit id rule holds in the built
+  page's packed script (below): an id of 40 or more hex characters there stops, inside a link too (card 723). A value written as code is no secret shape (P120):
   one `${...}` of a name or one call that closes a template string (more `&x=` parameters may come first), or a
   dotted call chain closed on its line. Key shapes inside it are still caught. Nothing else typed is told apart
   there: not a value spelled like a name or method in the code, not up to 5 characters in an `&x=` parameter,
@@ -58,7 +65,8 @@
   as before (P124; the built page's packed script differs, above). Here a test file is `*.test.*` or
   `*.spec.*` (JavaScript, TypeScript), `test_*.py`, `*_test.py` or `*_test.go`; notes are the `.md` files in a task
   folder `.handoff/<date>-<time>-.../`, except `answers.md` and `record-*.md` (P197); the settings files are the untracked `.env`, `.env.*`,
-  `settings.local.json` and `.private/` files. Read from them, at 6 or more characters: `name=value` and
+  `settings.local.json` and `.private/` files. A value read from them stops in its URL-encoded and base64 forms too, also
+  as part of a longer base64 text; not when it is encoded twice or cut over two lines (card 871). Read from them, at 6 or more characters: `name=value` and
   `name: value` lines, quoted strings, a URL's password, and a bare value (the file's only line, or a line with a
   digit and no space); anything else in them is not recognised. A database address, user or name is not read (owner, 2026-12-26, M0760): only an upper-case DB_ or DATABASE_ HOST, USER, USERNAME or NAME setting, with or without a prefix (APP_DB_HOST), alone on its line (a trailing comma or a spaced # comment is fine), with "=" or ": " and a plain value (no space, quote, backtick or @ ; , = #); every other line is read as before (M0760). The check cannot tell
   made-up from real: there, a typed value with no key format that is not one of the values read passes (P124).
@@ -67,7 +75,10 @@
   plain `git commit` (owner, 2026-12-09, P126). That is `team.py git commit-team` or, for a project's notes and
   records, `team.py git records-commit`, and never `git add` by hand; each brief names the exact command (P126).
   `team.py git push-project [sha] [--branch b] [--words
-  <file>] [--dry-run]` (only after the owner's push word for that project; it checks QA and audit the same way (PS57); a push of a project's own repo skips
+  <file>] [--dry-run]` (only after the owner's push word for that project; it checks QA and audit the same way (PS57), and both push commands
+  run the secret check of `commit-team` on each outgoing commit, so a value taken out again by a later commit still stops, and
+  "ship anyway" does not skip it (card 871); a merge commit is read only for lines none of its parents has, and the built
+  page's exceptions are read from the commit itself and need the same `--words` or the push's project (card 871); a push of a project's own repo skips
   that project's own list too, never in the team repo (owner, 2026-12-09, P122)); `team.py git status
   [--repo]` (one line: branch, ahead/behind, changed); `team.py git sync [--repo]` (fast-forward
   only, never merge, rebase, stash or switch). A session runs git by hand only where no script fits,
