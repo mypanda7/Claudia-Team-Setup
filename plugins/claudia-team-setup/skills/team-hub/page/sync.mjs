@@ -109,7 +109,8 @@ const RULES = [
   ['outside address', /https?:\/\/(?!(?:[\w-]+\.)*example\.com(?![\w.-])|www\.w3\.org\/(?:2000\/svg|1999\/xlink|1999\/xhtml)(?![\w/-]))[\w-]+\.[\w.-]+/i],
 ];
 
-// Package metadata links that the overlay's lock file cannot do without: these whole hosts, in that file only. (owner, 2026-12-27, card 723)
+// Package metadata links that the overlay's lock file cannot do without.
+// These whole hosts, in that file only (owner, 2026-12-27, card 723).
 const LOCK_HOSTS = /https?:\/\/(?:registry\.npmjs\.org|opencollective\.com|github\.com|tidelift\.com)(?=[\/?#"]|$)/g;
 
 function userNames() {
