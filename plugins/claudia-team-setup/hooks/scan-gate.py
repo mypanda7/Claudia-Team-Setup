@@ -1,16 +1,34 @@
 """Scan gate: a shell command that walks a whole drive (C:, D:, any letter) is refused (card 839).
 The `marshal` sub-agent is also held to a list of read commands (card 850, `reads_only` below).
+A sub-agent's call that goes to a secret is refused (card 911, `secret` below).
+A package install through a linked package folder is refused, for every session (card 916, `installs` below).
 
-PreToolUse on Bash and PowerShell. Fails open: unreadable input or a crash lets the command run.
+PreToolUse on Bash, PowerShell, Read and Grep. Fails open: unreadable input or a crash lets the command run.
 It reads the command's text only, so a scan inside another script, behind a variable or in a
 quoted `$(...)` slips past.
 
 Marshal: only its own calls (the input's `agent_id` with `agent_type` marshal) are judged. There, anything
 not on the list is refused, also when the gate cannot read it. The hook only denies or says nothing.
+
+Secrets: a sub-agent's call (the input has `agent_id`) may not name the hub's data folder (.claude/team-hub),
+private-words.txt, claudia-copy-map.json (it holds the same words), .env or .private: the path of a Read or Grep, or a
+path in a shell command or in inline code. The plugin's own hub.py and gateway.py stay allowed, and so is
+private-words.txt as the --words value of its `team.py git commit-team`, `push-team` and `push-project` and of its page
+sync, sync.mjs, whose --map value may be claudia-copy-map.json: the tool reads that file and says only how many matches
+there are or where, the agent does not open it. Main sessions are not covered. Only the call's text is read, so a path hidden in a
+script file or a variable, or built from pieces, slips past, as does a search or a relative path from a folder above the
+secret.
+
+Installs: npm, yarn and pnpm commands that install are refused where the package folder they would fill (node_modules, or
+a workspace's, or a folder on the way to it inside the work copy) is a link or junction. The gate looks before the command
+runs, so removing the link and installing in one command is refused too. An install started by a script, by another
+program or in a folder the text does not give away slips past, and so do uninstall, prune and rebuild.
 """
 import json
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 SAY = ("Scan gate: a whole-drive scan is refused. For free space use one quick call (`df -h /d/` or "
@@ -78,8 +96,11 @@ def strip_prefix(words: list) -> list:
                 i += 2 if words[i] in ("-k", "-s", "--signal", "--kill-after") else 1
             i += 1  # the duration
         elif (re.match(r"[A-Za-z_]\w*=", word) or word.startswith("$") or
-              word in ("=", "env", "nohup", "nice", "time", "sudo", "winpty", "exec", "call", "then", "do", "else", "if", "!")):
+              word in ("=", "env", "nohup", "nice", "time", "sudo", "winpty", "exec", "call", "then", "do", "else", "if", "!",
+                       "elif", "while", "until", "stdbuf")):
             i += 1
+            while word in ("env", "nice", "sudo", "stdbuf") and i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] == "-u" or (word, words[i]) == ("nice", "-n") else 1
         else:
             break
     return words[i:]
@@ -90,8 +111,8 @@ def is_root(word: str) -> bool:
     return bool(ROOT.fullmatch(re.sub(r"^--?[\w-]+[=:](?=.)", "", word)))
 
 
-def walks(command: str, ps: bool) -> bool:
-    """True when the command text walks a whole drive. `ps`: the text is PowerShell."""
+def set_aside(command: str, ps: bool):
+    """The command with its heredocs and here-strings swapped for a mark, and those texts: (command, texts)."""
     bodies = []
 
     def keep(body: str) -> str:
@@ -101,7 +122,16 @@ def walks(command: str, ps: bool) -> bool:
     command = command.replace("\r\n", "\n")
     command = command.replace("`\n" if ps else "\\\n", " ")
     command = HERESTRING.sub(lambda m: "'" + keep(m.group(2)) + "'", command)
-    command = HEREDOC.sub(lambda m: "<<" + keep(m.group(4)) + " " + m.group(3), command)
+    return HEREDOC.sub(lambda m: "<<" + keep(m.group(4)) + " " + m.group(3), command), bodies
+
+
+def heredoc_of(words: list, bodies: list) -> str:
+    return "".join(bodies[int(n)] for n in re.findall(r"\x00(\d+)", " ".join(words)))
+
+
+def walks(command: str, ps: bool) -> bool:
+    """True when the command text walks a whole drive. `ps`: the text is PowerShell."""
+    command, bodies = set_aside(command, ps)
     if ps and any(m.group(1) for m in DOTNET.finditer(command)):
         return True
     at_root = False  # an earlier `cd` in this command went to a drive root (card 839)
@@ -112,7 +142,7 @@ def walks(command: str, ps: bool) -> bool:
         name = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe")
         args = words[1:]
         low = [a.lower() for a in args]
-        heredoc = "".join(bodies[int(n)] for n in re.findall(r"\x00(\d+)", " ".join(words)))
+        heredoc = heredoc_of(words, bodies)
         if name in ("cd", "pushd", "chdir", "set-location", "sl"):
             to = [a for a in args if a.lower() not in ("-path", "-literalpath")]
             if len(to) > 1 and to[0].lower() == "/d":  # cmd's switch
@@ -393,19 +423,432 @@ def reads_only(command: str) -> bool:
     return found is not None and all(reads(words) for words in found)
 
 
+SECRET_SAY = ("Secret guard: refused, this call names %s; use the hub's read-only commands or ask the session that "
+              "sent you.")
+# the plugin's own scripts that open these themselves, in any installed or cloned copy
+OWN = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/"
+                 r"(?:team-hub/scripts/hub|team-workflow/scripts/gateway)\.py\Z")
+
+
+PROGRAM = {"sed": "efl", "awk": "fFv", "gawk": "fFv", "jq": "f"}  # their first word is a program; letters as in VALUED
+TEAM_TOOL = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/team-workflow/scripts/team\.py\Z")
+SYNC_TOOL = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/team-hub/page/sync\.mjs\Z")
+PYTHON = re.compile(r"(?:.*[\\/])?(?:python[\d.]*|py)(?:\.exe)?", re.I)
+MESSAGED = ("commit", "tag", "merge", "notes", "stash")  # git commands whose -m is a text; `git show -m x` opens x
+LEFT_OUT = re.compile(r":(?:[/!^]*[!^]|\([^)]*\bexclude\b[^)]*\)).*", re.S)  # git's ways to leave a path out
+# inline code, its letter bundled with others or not: `-Bc x`, `-pe x`, `-cx`, `--eval=x`
+PYTHON_CODE = re.compile(r"-[bBdEiIOPqRsSuvx]*c(.*)", re.S)
+NODE_CODE = re.compile(r"(?:-[a-zA-Z]*[ep]|--(?:eval|print))(?:=(.*))?", re.S)
+
+
+def apart(command: str, ps: bool) -> str:
+    """The text with every unquoted redirect sign as a marked word of its own, so `x<y` is `x`, the sign, `y`."""
+    sign = re.compile(("" if ps else r"(?<!(?<!\\)\\)") + r"((?:(?<!\S)(?:\d+|\*))?(?:<<?<?|<>|>>?))")
+    out, parts = [], list(PART.finditer(command))
+    for i, part in enumerate(parts):
+        text = part.group()
+        if part.lastgroup == "plain":
+            text = sign.sub(" \x03\\1 ", text)
+        elif part.lastgroup == "end":
+            if text[0] in "&|" and out and re.search(r"\x03\S+ $", out[-1]):  # `2>&1`, `>|x`
+                text = text[1:]
+            elif text == "&" and "".join(p.group() for p in parts[i + 1:i + 2]).startswith(">"):  # `&>x`
+                text = " "
+        out.append(text)
+    return "".join(out)
+
+
+def redirects(words: list):
+    """The words without their redirects, and the files those go to or come from: (words, files)."""
+    kept, files, sign = [], [], False
+    for word in words:
+        if not word.startswith("\x03"):
+            (files if sign else kept).append(word)
+        sign = word.startswith("\x03")
+    return kept, files
+
+
+def without(args: list, option: str, value: str = ".*") -> list:
+    """The words less `option value` and `option=value`: both go, or the next word would pass for the value."""
+    kept, i = [], 0
+    while i < len(args):
+        if re.fullmatch(option, args[i]) and re.fullmatch(value, "".join(args[i + 1:i + 2]), re.S):
+            i += 1
+        elif not re.fullmatch(f"(?:{option})={value}", args[i], re.S):
+            kept.append(args[i])
+        i += 1
+    return kept
+
+
+def code_flag(name: str, args: list):
+    """Where a shell's own `-c` stands, or None; bash also takes letters after it (`-ce`)."""
+    flag = r"-[a-z]*c[a-z]*" if name in ("bash", "sh") else r"(?i)-[a-z]*c|-command|//?[ck]"
+    return next((i for i, a in enumerate(args) if re.fullmatch(flag, a)), None)
+
+
+def script_at(args: list) -> int:
+    """Where python's own options end and the script starts."""
+    i = 0
+    while i < len(args) and re.fullmatch(r"-[IBuEsSOq]+|-3[\d.]*|-[XW].*", args[i]):
+        i += 2 if args[i] in ("-X", "-W") else 1
+    return i
+
+
+def unwrap(words: list) -> list:
+    """The command behind the queue: `python heavy.py run <command>` (also `check`, `check --commit <id>`)."""
+    rest = words
+    if words and PYTHON.fullmatch(words[0]):
+        rest = words[1 + script_at(words[1:]):]
+    if len(rest) > 2 and re.split(r"[\\/]", rest[0])[-1] == "heavy.py" and rest[1] in ("run", "check"):
+        return unwrap(strip_prefix(rest[4:] if rest[2] == "--commit" else rest[2:]))
+    return words
+
+
+def secret_named(word: str):
+    """The guarded name a path goes to, or None. Whole path parts, so .env.example is not .env."""
+    for path in re.split(r"[=<>@,:]+", word):  # `--file=x`, `<x`, `rev:x`, `a,x`
+        parts = [p.lower().rstrip("*`") for p in re.split(r"[\\/]+", path) if p not in ("", ".")]
+        if parts and parts[-1] in (".env", "private-words.txt", "claudia-copy-map.json"):
+            return parts[-1]
+        if ".private" in parts:
+            return ".private"
+        if (".claude", "team-hub") in zip(parts, parts[1:]):
+            return "the hub's data folder"
+    return None
+
+
+def shell_secret(command: str, ps: bool):
+    """The guarded name a shell command's text goes to, or None. Texts it only writes or searches for are no paths."""
+    command, bodies = set_aside(command, ps)
+    # `"$(cat x)"` runs inside double quotes too; in single quotes it is text
+    live = "".join("''" if m.lastgroup in ("single", "comment") else m.group() for m in PART.finditer(command))
+    for run in re.findall(r"(?<!\\)\$\(([^()]*)\)", live) + ([] if ps else re.findall(r"(?<!\\)`([^`]*)`", live)):
+        hit = shell_secret(re.sub(r"<<\x00\d+", "", run), ps)
+        if hit:
+            return hit
+    parts = list(segments(apart(command, ps)))
+    for n, words in enumerate(parts):
+        heredoc = heredoc_of(words, bodies)
+        words, files = redirects(words)
+        words = unwrap(strip_prefix(words)) or [""]
+        name = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe")
+        args, inner, before, git, verb = words[1:], [], [], name == "git", ""
+        if name == "xargs":  # the names it opens come in as text
+            inner = heredoc.split()
+        if name in ("git", "xargs"):  # `git grep` and `xargs grep` search like grep
+            at = next((i for i, a in enumerate(args)
+                       if not a.startswith("-") and not (i and args[i - 1] in ("-C", "-c"))), None)
+            verb = "" if at is None else args[at]
+            if verb in (("grep",) if name == "git" else ("grep", "egrep", "fgrep", "rg")):
+                name, before, args = args[at], args[:at], args[at + 1:]
+        python = PYTHON.fullmatch(name)
+        at = script_at(args) if python else -1
+        script = ("".join(args[at:at + 1]) if python else words[0]).replace("\\", "/")
+        if OWN.search(script):
+            continue
+        told = verb in MESSAGED if git else re.search(r"(?:^|/)team\.py\Z", script)  # its -m is a message
+        verb = args[at + 1:at + 3]
+        reads = {}  # the file our own tool reads itself, by its option: only that value goes unjudged
+        if python and TEAM_TOOL.search(script) and verb[:1] == ["git"] and (
+                verb[1:] in (["commit-team"], ["push-team"], ["push-project"])):
+            reads = {"--words": "private-words.txt"}
+        elif name == "node" and SYNC_TOOL.search("".join(args[:1]).replace("\\", "/")):
+            reads = {"--words": "private-words.txt", "--map": "claudia-copy-map.json"}
+        args = [a for i, a in enumerate(args) if not any(
+            (a.startswith(o + "=") or i and args[i - 1] == o) and secret_named(a) == file for o, file in reads.items())]
+        args = without(args, "--exclude|--exclude-dir" + ("|(?i:-exclude)" if ps else ""))  # what is left out is not opened
+        if name == "rg":
+            args = without([a for a in args if not a.startswith("-g!")], f"-[^-{VALUED['rg']}]*g|--i?glob", "!.*")
+        elif name in ("fd", "fdfind"):
+            args = without(args, "-E")
+        if name == "find":
+            args = [a for i, a in enumerate(args) if not (i and args[i - 1] in ("-name", "-path", "-iname", "-ipath") and (
+                args[i - 2:i - 1] in (["!"], ["-not"]) or (
+                    args[i + 1:i + 2] == ["-prune"] and args[i + 2:i + 3] in (["-o"], ["-or"]))))]
+        if python or name in ("git", "gh"):  # a commit message and a log search are text
+            args = [a for i, a in enumerate(args) if not a.startswith(("--message=", "--trailer=", "--grep=")) and
+                    not (i and re.fullmatch(r"--message|--trailer|--grep" + (r"|-[a-zA-Z]*m" if told else ""), args[i - 1]))]
+        if python or name == "node":
+            # every flag counts (`-p -e x`), and the code stays judged as a word too: `node -c .env` opens the file
+            flags = [(i, (PYTHON_CODE if python else NODE_CODE).fullmatch(a)) for i, a in enumerate(args)]
+            code = "\n".join([heredoc, *(m.group(1) or "".join(args[i + 1:i + 2]) for i, m in flags if m)])
+            inner = [a or b for a, b in re.findall(r"'([^'\n]*)'|\"([^\"\n]*)\"", code)]  # the strings in inline code
+        elif name in ("bash", "sh", "cmd", "powershell", "pwsh", "eval"):
+            flag = code_flag(name, args)
+            if name == "eval":
+                args, flag = ["-c", *args], 0
+            run = heredoc if flag is None else " ".join(args[flag + 1:])
+            hit = shell_secret(run, name in ("powershell", "pwsh"))
+            if hit:
+                return hit
+            args = args if flag is None else args[:flag]
+        elif name in ("echo", "printf", "write-output", "write-host"):  # a text, unless xargs gets it as names
+            args = re.split(r"\s+|\\[nrt0]", " ".join(args)) if "xargs" in sum(parts[n + 1:n + 2], []) else []
+        elif name in ("grep", "egrep", "fgrep", "rg", "select-string", "sls", *PROGRAM):  # a pattern or program is no path
+            v = PROGRAM.get(name) or VALUED["rg" if name == "rg" else "grep"]
+            sls = name in ("select-string", "sls")
+            own = "(?i:-pattern)" if sls else f"-[^-{v}]*e|--regexp|--expression"  # the option whose value is the pattern
+            named = own if sls else f"-[^-{v}]*[ef].*|--(regexp|expression|file)(=.*)?"  # then no bare word is the pattern
+            pattern = "--files" not in args and not any(re.fullmatch(named, a) for a in args)
+            kept = []
+            for i, a in enumerate(args):
+                last = args[i - 1] if i else ""
+                if re.fullmatch(own, last) or a.startswith(("--regexp=", "--expression=")):
+                    continue
+                if pattern and not a.startswith("-") and not (
+                        last.lower() in LONG + ("-path", "-literalpath") or re.fullmatch(f"-[^-{v}]*[{v}]", last)):
+                    pattern = False
+                    continue
+                kept.append(a)
+            args = kept
+        for word in [words[0], *before, *args, *inner, *files]:
+            if git and LEFT_OUT.fullmatch(word):
+                continue
+            hit = secret_named(word) or (None if ps else secret_named(word.replace("\\", "")))  # bash reads `.e\nv` as .env
+            if hit:
+                return hit
+    return None
+
+
+def secret(tool, given: dict):
+    """The guarded name a sub-agent's call goes to, or None. Grep's pattern is searched for, not opened."""
+    if tool in ("Bash", "PowerShell"):
+        command = given.get("command")
+        return shell_secret(command, tool == "PowerShell") if isinstance(command, str) else None
+    paths = [str(given.get(k) or "") for k in {"Read": ("file_path",), "Grep": ("path",)}.get(tool, ())]
+    glob = str(given.get("glob") or "") if tool == "Grep" else ""
+    if not glob.startswith("!"):  # an exclusion opens nothing
+        paths += re.split(r"[\s,{}]+", glob)  # a glob can list several: `{a,b}`, `a b`
+    return next(filter(None, map(secret_named, paths)), None)
+
+
+INSTALL_SAY = ("Install guard: refused, %s is a link to %s, and an install here would empty or change the packages in that "
+               "folder. The packages are already here through the link, so most work needs no install. If this copy must "
+               "have its own, first remove the link alone, in a call of its own (Windows: cmd /c rmdir on the link; Mac or "
+               "Linux: rm on it, with no slash at the end; never a recursive delete), then install.")
+# npm's own names for the commands that install, its short forms and typing slips included
+NPM = set("ci clean-install ic install-clean isntall-clean install add i in ins inst insta instal isnt isnta isntal "
+          "isntall install-test it install-ci-test cit clean-install-test sit update u up upgrade udpate dedupe ddp link "
+          "ln".split())
+INSTALLS = {"npm": NPM, "pnpm": NPM | {"fetch"}, "yarn": {"install", "add", "up", "upgrade", "upgrade-interactive", "dedupe"}}
+INTO = ("--prefix", "--cwd", "--dir", "-C")  # the options that name the folder
+TAKES = INTO + ("--loglevel", "--registry", "--cache", "--cache-folder", "--store-dir", "--userconfig", "--omit",
+                "--include", "--location", "--filter", "-F", "--workspace", "--mutex", "--network-timeout",
+                "--network-concurrency", "--modules-folder", "--preferred-cache-folder", "--global-folder", "--link-folder",
+                "--use-yarnrc", "--proxy", "--https-proxy", "--otp")
+# npm's and pnpm's commands that install nothing; any other word right after an option is that option's value
+OTHER = set("run run-script rum urn test t tst start stop restart exec x dlx create init innit view v info show ls list la ll "
+            "why explain audit outdated pack publish unpublish help help-search config c get set cache store whoami version "
+            "prune rebuild rb uninstall un unlink remove rm r doctor docs home bugs issues repo search find s ping prefix root "
+            "bin fund token login logout adduser add-user team star stars unstar owner author dist-tag dist-tags deprecate "
+            "diff query sbom shrinkwrap completion edit explore hook org profile access pkg env setup patch deploy".split())
+# with these the tool puts nothing in the project's package folder
+NO_FILL = {"npm": re.compile(r"-g|--global|--location=global|--dry-run|--package-lock-only|-v|--version|-h|--help"),
+           "pnpm": re.compile(r"-g|--global|--lockfile-only|-v|--version|-h|--help"),
+           "yarn": re.compile(r"-v|--version|-h|--help")}
+# npm's clean installs empty the folder first, with --package-lock-only too
+CLEAN = ("ci", "clean-install", "ic", "install-clean", "isntall-clean", "install-ci-test", "cit", "clean-install-test", "sit")
+LOOP = re.compile(r"\bfor\s+(\w+)\s+in\s+([^;\n]+)[;\n]\s*do\b(.*?)\bdone\b", re.S)
+
+
+def link_to(path):
+    """Where a link or junction goes, or None for anything else."""
+    try:
+        return os.readlink(path).removeprefix("\\\\?\\")
+    except (OSError, ValueError):
+        return None
+
+
+def workspaces(top: Path) -> list:
+    """The package folders a project's own list names."""
+    names = []
+    try:
+        named = json.loads((top / "package.json").read_text(encoding="utf-8-sig")).get("workspaces") or []
+        names += named.get("packages") or [] if isinstance(named, dict) else named
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        names += re.findall(r"(?m)^\s*-\s*['\"]?([^'\"#\s]+)", (top / "pnpm-workspace.yaml").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        pass
+    found = []
+    for name in names:
+        # shortcut: `**` is read as one level, so a big tree is never walked; go deeper if a project nests its packages
+        name = str(name).replace("**", "*").removeprefix("./").strip("/")
+        if name and not name.startswith(("!", "..")) and not Path(name).is_absolute():
+            found += [p for p in top.glob(name) if p.is_dir()]
+    return found
+
+
+def linked(here: Path):
+    """(link, its target) when an install run in this folder would go through a link, else None."""
+    root = next((p for p in (here, *here.parents) if (p / "package.json").is_file() or os.path.lexists(p / "node_modules")),
+                here)  # npm's own rule for the folder it fills
+    root = next((p for p in root.parents if root in workspaces(p)), root)
+    copy = next((p for p in (root, *root.parents) if (p / ".git").exists()), root)
+    for folder in (root, *workspaces(root)):
+        for path in (folder / "node_modules", folder, *folder.parents):
+            if copy in path.parents and link_to(path):
+                return str(path), link_to(path)
+    return None
+
+
+def going(here, to: str):
+    """The folder a `cd` lands in; None when the text does not tell or it is not there yet."""
+    to = os.path.expanduser(to)
+    if os.name == "nt":  # Git Bash paths
+        to = re.sub(r"^/tmp(?=/|$)", lambda m: tempfile.gettempdir(), to)
+        to = re.sub(r"^(?:/cygdrive)?/([A-Za-z])(?=/|$)", r"\1:/", to)
+    if "$" in to or not (here or os.path.isabs(to)):
+        return None
+    to = Path(os.path.normpath(os.path.join(here or "", to)))
+    return to if to.is_dir() else None
+
+
+def fills(words: list):
+    """The folder an install command names ("" for the current one), or None when it installs nothing here."""
+    while words:
+        name = re.sub(r"\.(cmd|exe|ps1)$", "", re.split(r"[\\/]", words[0])[-1].lower())
+        if name == "command" and re.fullmatch(r"-p*[vV][pvV]*", "".join(words[1:2])):
+            return None  # it only says where the tool is
+        if name in ("npx", "corepack", "xargs", "command", "node"):  # `npx npm@10 ci`, `node npm-cli.js ci`
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                words = words[1:]
+            if name != "node" or not re.search(r"(?:^|[\\/])(?:npm-cli|yarn|pnpm)\.c?js$", "".join(words[:1])):
+                if name == "node":
+                    return None
+                continue
+            words = [re.sub(r"(-cli)?\.c?js$", "", words[0]), *words[1:]]
+            continue
+        break
+    tool = name.split("@")[0] if words else ""
+    if tool not in INSTALLS:
+        return None
+
+    def installing(word: str) -> bool:  # npm also takes a name cut short (`upd`, `install-t`)
+        return word in INSTALLS[tool] or tool == "npm" and len(word) > 2 and any(n.startswith(word) for n in NPM)
+
+    into, bare, options, args, loose = "", [], [], iter(words[1:]), False
+    for a in args:
+        if a == "--":
+            break
+        if not a.startswith("-"):
+            a = a.lower()
+            if bare or not loose or a not in ("true", "false") and (tool == "yarn" or a in OTHER or installing(a)):
+                bare.append(a)
+            loose = False  # an option takes one word
+            continue
+        option, given, value = a.partition("=")
+        if option in TAKES or (option == "-w" and tool == "npm"):
+            value = value if given else next(args, "")
+            into = value if option in INTO else into
+            options.append(f"{option}={value}")
+            loose = False
+        else:
+            options.append(a)
+            loose = not given
+    if tool == "npm" and bare and bare[0] not in NPM - set(CLEAN) and any(n.startswith(bare[0]) for n in CLEAN):
+        options = [o for o in options if o != "--package-lock-only"]
+    if any(NO_FILL[tool].fullmatch(o) for o in options):
+        return None
+    if tool == "yarn" and bare[:1] == ["workspace"]:
+        bare = bare[2:]
+    elif tool == "yarn" and bare[:2] == ["workspaces", "focus"]:
+        bare = ["install"]
+    if not bare:
+        return into if tool == "yarn" else None  # `yarn` alone installs
+    return into if installing(bare[0]) or (tool == "npm" and bare[:2] == ["audit", "fix"]) else None
+
+
+def installs(command: str, ps: bool, here):
+    """(link, its target) when the command text installs packages through a link, else None."""
+    command, bodies = set_aside(command, ps)
+    command = LOOP.sub(lambda m: "\n".join(f"{m.group(1)}={v}\n{m.group(3)}" for v in m.group(2).split()), command)
+    command = re.sub(r"\$\(git rev-parse --show-toplevel\)", "$GIT_TOP", command)
+    command = re.sub(r"\$\(pwd\)", "$PWD", re.sub(r"\$\{(\w+)\}", r"$\1", command))
+    # brackets start and end a shell of their own, and a `cd` inside them ends with it
+    command = "".join(re.sub(r"[()]", lambda b: ";\x01;" if b.group() == "(" else ";\x02;", m.group())
+                      if m.lastgroup == "end" else m.group() for m in PART.finditer(command))
+    known, outer, pushed, last = dict(os.environ), [], [], None  # last: the folder before this one, for `cd -`
+
+    def value(word: str) -> str:
+        return re.sub(r"\$(?:env:)?(\w+)", lambda m: known.get(m.group(1), m.group()), word)
+
+    for words in segments(apart(command, ps)):
+        if words == ["\x01"]:
+            outer.append((here, last))
+            continue
+        if words == ["\x02"]:
+            here, last = outer.pop() if outer else (here, last)
+            continue
+        heredoc = heredoc_of(words, bodies)
+        words = redirects(words)[0]
+        if not words:
+            continue
+        known["PWD"], known["OLDPWD"] = str(here or "$"), str(last or "$")
+        known["GIT_TOP"] = str(next((p for p in (Path(here), *Path(here).parents) if (p / ".git").exists()), "$") if here else "$")
+        words = words[1:] if words[0] == "export" and words[1:] else words
+        if words[1:2] == ["="]:  # PowerShell's `$x = 1`
+            words = [words[0] + "=" + " ".join(words[2:])]
+        given = re.fullmatch(r"\$?(?:env:)?(\w+)=(.*)", words[0], re.S)
+        if given and len(words) == 1:
+            known[given.group(1)] = value(given.group(2))
+            continue
+        queued = strip_prefix([value(w) for w in words])
+        words = unwrap(queued)
+        if not words:
+            continue
+        # `heavy.py check --commit <id>` runs its command in a fresh clone, not here
+        there = None if words != queued and "\0check\0--commit\0" in "\0".join(queued[:-len(words)]) + "\0" else here
+        name, args = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe"), words[1:]
+        if name in ("cd", "chdir", "pushd", "set-location", "sl", "push-location"):
+            if name.startswith("push"):
+                pushed.append(here)
+            to = [a for a in args if a == "-" or not a.startswith("-") and a.lower() != "/d"]
+            here, last = last if to[:1] == ["-"] else going(here, to[0] if to else "~"), here
+            continue
+        if name in ("popd", "pop-location"):
+            here, last = pushed.pop() if pushed else here, here
+            continue
+        if name in ("bash", "sh", "cmd", "powershell", "pwsh", "eval"):
+            flag = code_flag(name, args)
+            if flag is None and name not in ("bash", "sh") and not heredoc:  # `eval 'x'`, `powershell "x"`
+                flag = -1 if name == "eval" else len(args) - 2
+            run = heredoc if flag is None else " ".join(args[flag + 1:])
+            hit = installs(run, name in ("powershell", "pwsh"), there)
+            if hit:
+                return hit
+            continue
+        into = fills(words)
+        at = None if into is None else going(there, into) if into else there
+        hit = at and linked(Path(at))
+        if hit:
+            return hit
+    return None
+
+
 def decide(payload: dict):
     """The deny reason for this call, or None to let it through."""
     tool = payload.get("tool_name")
     given = payload.get("tool_input")
     command = given.get("command") if isinstance(given, dict) else None
     marshal = bool(payload.get("agent_id")) and payload.get("agent_type") in MARSHAL + OLD_MARSHAL
+    sub = bool(payload.get("agent_id")) and isinstance(given, dict)
     if tool not in ("Bash", "PowerShell"):
-        return None
+        hit = sub and secret(tool, given)
+        return SECRET_SAY % hit if hit else None
     if not isinstance(command, str):
         return MARSHAL_SAY if marshal else None
     try:
         if walks(command, tool == "PowerShell"):
             return SAY
+        hit = sub and secret(tool, given)
+        if hit:
+            return SECRET_SAY % hit
+        hit = installs(command, tool == "PowerShell", payload.get("cwd") or os.getcwd())
+        if hit:
+            return INSTALL_SAY % hit
         return MARSHAL_SAY if marshal and (tool != "Bash" or not reads_only(command)) else None
     except Exception:
         if marshal:
@@ -534,8 +977,246 @@ def marshal_selftest(hook) -> None:
                             "agent_type": "marshal"}).encode()) == b"", "a read is silent, never an allow"
 
 
+def secret_selftest(hook) -> None:
+    """A sub-agent's way to a secret is shut, a main session's and look-alikes are not (card 911)."""
+    plug = "C:/x/claudia-team-setup/skills/"
+    hub, gate = plug + "team-hub/scripts/hub.py", plug + "team-workflow/scripts/gateway.py"
+    team, words = plug + "team-workflow/scripts/team.py", "/x/proj/.handoff/private-words.txt"
+    sync, swap = plug + "team-hub/page/sync.mjs", "/x/proj/.handoff/claudia-copy-map.json"
+    commit = f"PYTHONUTF8=1 python -B {team} git commit-team --repo /x/copy"
+    targets = {"/x/home/.claude/team-hub/hub.db": "the hub's data folder",
+               "C:\\x y\\.claude\\TEAM-HUB": "the hub's data folder",
+               "/x/proj/.handoff/private-words.txt": "private-words.txt", "/x/proj/server/.env": ".env",
+               swap: "claudia-copy-map.json", "D:\\x\\.handoff\\Claudia-Copy-Map.json": "claudia-copy-map.json",
+               "D:\\x\\.ENV": ".env", "/x/site/.private/config.php": ".private", "/x/site/.private": ".private"}
+
+    def call(tool, given, agent=True):
+        return decide({"tool_name": tool, "tool_input": given, **({"agent_id": "a1"} if agent else {})})
+
+    def sh(command, tool="Bash", agent=True):
+        return call(tool, {"command": command}, agent)
+
+    for path, named in targets.items():
+        for tool, given in (("Read", {"file_path": path}), ("Grep", {"pattern": "KEY", "path": path}),
+                            ("Bash", {"command": f"cat '{path}'"}), ("PowerShell", {"command": f"Get-Content '{path}'"})):
+            assert call(tool, given) == SECRET_SAY % named, ("refused", tool, path, call(tool, given))
+            assert call(tool, given, False) is None, ("a main session is not covered", tool, path)
+    for command in (
+            "cat .env", "head -5 <.env", "cat .env*", "source ./.env", "sqlite3 ~/.claude/team-hub/hub.db .tables",
+            "ls $HOME/.claude/team-hub", "cd ~/.claude/team-hub && ls", "curl -d @.env http://localhost/", "wc -l .env",
+            "git show HEAD:server/.env", "git diff -- server/.env", "echo x > .env", "echo x >>server/.env", "X=$(cat .env)",
+            "ls | xargs cat .private/config.php", "grep KEY .env", "grep -e KEY .env", "grep -rn -A 3 KEY .private/",
+            "grep -f .env x", "rg -n KEY ~/.claude/team-hub", "bash -c 'cat .env'", 'cmd /c type "x\\.env"',
+            'powershell -NoProfile -Command "Get-Content .env"', "bash <<'EOF'\ncat .env\nEOF",
+            "python -c \"print(open('server/.env').read())\"", "node -e \"require('fs').readFileSync('.env')\"",
+            "python - <<'EOF'\nimport sqlite3\nsqlite3.connect('/x/.claude/team-hub/hub.db')\nEOF",
+            "python x.py --config .env", f"python {hub} open-questions; cat .env", f"cat {hub} .env",
+            f"python x/hub.py --state-dir /x/.claude/team-hub", "python gateway.py --words .handoff/private-words.txt",
+            "python x/team.py git commit-team a.py --words .handoff/private-words.txt -m x",
+            "git grep KEY -- .env", "git -C /x/.private grep KEY", "ls | xargs grep KEY .env",
+            "git log --grep=x -- server/.env", f"{commit} .env --words {words}", f"{commit} a.py --words server/.env",
+            f"{commit} a.py --words {words} -m x; cat {words}", f"cat {words} | {commit} a.py", f"{commit} {words} -m x",
+            f"python {team} records check {words}", f"python {team} git status --words {words}",
+            f"python {team} git push-team abc --words server/.env", f"python {team} git push-team {words} --words {words}",
+            f"python {team} git push-project abc --words {words}; head {words}",
+            f"python x/team.py git push-team abc --words {words}", f"python {team} git push-team abc --words {words} > .env",
+            f"node {sync} --check --words .env", f"node {sync} --check {words}", f"node {sync} --from .private --words {words}",
+            f"node x/sync.mjs --check --words {words}", f"node -r {words} {sync} --check --words {words}",
+            f"node {plug}team-hub/page/other.mjs --words {words}", f"cat {sync} --words {words}",
+            f"git show abc | grep -iFf {words}", f"jq keys {swap}", f"git show HEAD:.handoff/claudia-copy-map.json",
+            f"node -e \"console.log(require('{swap}'))\"", f"node {sync} --from /x/app --map {words}",
+            f"node {sync} --check --words {swap}", f"node {sync} {swap}", f"node x/sync.mjs --from /x/app --map {swap}",
+            f"node {sync} --from /x/app --map {swap}; cat {swap}", f"{commit} a.py --map {swap}", f"{commit} a.py --words {swap}",
+            f"python {plug}team-workflow/scripts/heavy.py run cat .env", f"python -B heavy.py check --commit abc cat {words}",
+            'X="$(cat .env)"', 'echo "$(cat "server/.env")"', 'echo "`cat .env`"', "X=`cat .env`", "sed -n 1p .env",
+            "sed -i -e s/a/b/ .env", "awk -F = '{print $1}' server/.env", "jq . .private/a.json",
+            "find . -name .env", "eval 'cat .env'", "python -X utf8 x.py .env", "tar -c --exclude-from=.env .", "find . -not -name a -path ./.private"):
+        assert sh(command), ("refused", command)
+    for command in (  # card 911's QA: B1 to B3, what it named beside them, and their neighbours
+            "grep KEY<server/.env", "sed -n p<server/.env", "rg KEY<.env", "jq .<.handoff/claudia-copy-map.json", "cat<.env",
+            "grep <.env KEY", "grep 2>/dev/null KEY .env", "grep KEY 0<.env", "grep '>' a .env", "cat a>.env", "sort a &>.env",
+            "echo x>|.env", "X=$(grep KEY<.env)", f"python {team} git status>.env",
+            "git show -m HEAD:.handoff/private-words.txt", "git log -p -m .handoff/private-words.txt", "git diff -m .env",
+            "git -C /x show -m HEAD:.env", "git diff-tree -p -m HEAD .env", "python x.py -m .env",
+            "node -pe \"require('fs').readFileSync('server/.env','utf8')\"", "python -Bc \"print(open('server/.env').read())\"",
+            "python -Ic \"print(open('server/.env').read())\"", "python -IBc \"open('.env')\"", "python -c\"open('.env')\"",
+            "node -p -e \"require('fs').readFileSync('.env')\"", "node --eval=\"require('fs').readFileSync('.env')\"",
+            "node -c .env", "python x.py -c .env", "bash -ce 'cat .env'",
+            "echo server/.env | xargs cat", "printf 'a\\nserver/.env\\n' | xargs -n1 cat", "xargs cat <<'EOF'\n.env\nEOF",
+            "find . -name .env -exec cat {} +", "find . -name .env -prune -exec cat {} +", "cat .e\\nv", "cat server/\\.env",
+            "git diff -- . ':!a' server/.env", "git grep ':!x' -- .env", "git show ':server/.env'", "rg -g '!x' KEY .env",
+            "rg KEY -g '**/.env'", "grep -r --exclude x KEY .env"):
+        assert sh(command), ("refused", command)
+    for command in ("gc .\\.env", "Select-String KEY .env", "Select-String -Path .env -Pattern KEY",
+                    "$x = Get-Content .private\\config.php", "Copy-Item a.txt,.env D:\\x", "gci x>.env", "Get-Content x 2>&1 >server\\.env"):
+        assert sh(command, "PowerShell"), ("refused", command)
+    for command in (
+            f"python {hub} open-questions --state-dir ~/.claude/team-hub",
+            f"python -I -B {gate} launch --brief b.txt --terms .handoff/private-words.txt",
+            f"{hub} note 1 --state-dir /x/.claude/team-hub",
+            "cat .env.example", "ls .envrc x.private my-private-words.txt",
+            "cat skills/team-hub/scripts/hub.py .handoff/team-hub-ui/a.html", ".env/Scripts/python x.py",
+            'git commit -m "move the keys to server/.env"', 'git commit -am "keep .env out"', "git log --grep=.environment",
+            'echo ".env" >> .gitignore', 'echo "read server/.env"', 'grep -rn "private-words.txt" skills',
+            "grep -rn 'process\\.env' src", "grep -n -e .env doc.md", "grep -rn KEY . --exclude=.env",
+            "rg -g '!.env' KEY", "cat > doc.md <<'EOF'\nput it in server/.env\nEOF", "git diff -- . ':!.env'",
+            "python -c \"print('the .env file is ignored')\"", "bash -c 'ls'", "du -sh /d/Work",
+            'git grep -n "private-words.txt" skills', "git -C /d/x grep -e .env -- docs", "git log --grep=.env",
+            "git log --grep .env --oneline", "git ls-files | xargs grep -n private-words.txt",
+            f'{commit} -m "keep .env out" --words {words} --trailer "x" a.py b.py', f"{commit} a.py --words={words}",
+            f"python -B {team} git push-team abc --repo /x/copy --words {words} --project /x/proj --dry-run",
+            f"python {team} git push-project abc --words={words}", f"python heavy.py run python {team} git push-team abc --words {words}",
+            f"node {sync} --check --words {words}", f"node {sync} --from /x/app --map /x/m.json --words={words}",
+            f"node {sync} --from /x/proj", f"node {sync} --from /x/app --map {swap} --words {words}",
+            f"node {sync} --from /x/app --map={swap}", "cat /x/claudia-copy-map.md", "grep -rn claudia-copy-map.json skills",
+            f"python {plug}team-workflow/scripts/heavy.py run python -B {team} git commit-team a.py --words {words} -m x",
+            f'python "C:/x y/cache/claudia-team-setup/claudia-team-setup/1.2.3/skills/team-workflow/scripts/team.py" '
+            f"git commit-team a.py --words .handoff/private-words.txt -m x",
+            f"python -X utf8 -B {hub} open-questions --state-dir /x/.claude/team-hub", "eval 'ls src'",
+            "python heavy.py run grep -rn private-words.txt skills", "echo '$(cat .env)'", 'git commit -m "$(cat <<\'EOF\'\nserver/.env\nEOF\n)"',
+            "tar -czf a.tgz --exclude=.env --exclude .private src", "find . -not -path ./.private -name '*.py'",
+            "find . -path ./.private -prune -o -name '*.py' -print", "sed -i 's/x/.env/' a.md", "awk '/.env/' a.md",
+            "sed -n '/private-words.txt/,/x/p' a.md", "jq .env package.json"):
+        assert sh(command) is None, ("allowed", command, sh(command))
+    for command in (  # B6: what is left out is not opened; and a sign in quotes is no redirect
+            "git diff -- . ':!server/.env'", "git diff -- . ':^server/.env'", "git log -p -- ':(exclude)server/.env'",
+            "git grep KEY -- ':(top,exclude)server/.env'", "rg TODO -g '!**/.env'", "rg TODO -g'!**/.env' src",
+            "rg --glob '!**/.env' TODO", "rg --iglob='!server/.env' TODO", "grep -rn --exclude-dir .private KEY src",
+            "fd -E .env conf", "git commit -m 'x' -m server/.env", "git tag -a v1 -m server/.env", "grep '<server/.env' a.md",
+            "echo 'a > .env'", "echo .env; ls | xargs cat", "npm test>log.txt 2>&1", "git show -m HEAD:a.md>out.txt",
+            "node -pe \"process.env.HOME\"", "python -Bc \"print('the .env file')\""):
+        assert sh(command) is None, ("allowed", command, sh(command))
+    for command in ("git log | Select-String '\\.env'", "Select-String -Quiet '\\.env' a.txt",
+                    "Select-String -Path a.txt -Pattern '.env'"):
+        assert sh(command, "PowerShell") is None, ("a pattern is no path", command)
+    assert sh(f"node '{sync}' --check --words '{words}'", "PowerShell") is None, "the page sync from PowerShell"
+    for tool, given in (("Read", {"file_path": "/x/.env.example"}), ("Read", {"file_path": "/x/docs/private-words.md"}),
+                        ("Grep", {"pattern": "\\.env", "path": "/x/src"}), ("Grep", {"pattern": "private-words.txt"}),
+                        ("Grep", {"pattern": "KEY", "glob": "!{.env,.env.local}"}),
+                        ("Grep", {"pattern": "KEY", "glob": "*.{ts,tsx}"}), ("Write", {"file_path": "/x/.env"})):
+        assert call(tool, given) is None, ("allowed", tool, given)
+    for glob in ("**/.env", "{.env,.env.local}", "*.ts .env", "a.txt,private-words.txt"):
+        assert call("Grep", {"pattern": "KEY", "glob": glob}), ("a glob that picks the file", glob)
+    assert decide({"tool_name": "Read", "tool_input": {"file_path": ".env"}, "agent_type": "qa"}) is None, "no agent_id"
+    assert sh("cat .env", agent=False) is None and sh("du -sh D:/") == SAY, "the drive scan is still refused"
+    said = json.loads(hook(json.dumps({"tool_name": "Read", "tool_input": {"file_path": "/x/.env"},
+                                       "agent_id": "a1"}).encode()))["hookSpecificOutput"]
+    assert said["permissionDecision"] == "deny" and said["permissionDecisionReason"] == SECRET_SAY % ".env", said
+    wired = json.loads((Path(__file__).resolve().parent / "hooks.json").read_text(encoding="utf-8"))
+    matched = [m["matcher"].split("|") for m in wired["hooks"]["PreToolUse"]
+               if any("scan-gate.sh" in h["command"] for h in m["hooks"])]
+    assert matched == [["Bash", "PowerShell", "Read", "Grep"]], ("the gate's hook entry", matched)
+
+
+def install_selftest(hook) -> None:
+    """An install through a linked package folder is refused, any other is not (card 916). Nothing is ever installed."""
+    import subprocess
+    with tempfile.TemporaryDirectory() as made:
+        top = Path(os.path.realpath(made))
+        copy, main, flat = top / "copy", top / "main", top / "flat"
+        for folder in (main / "node_modules" / "left", main / "app" / "node_modules", main / "whole", copy / "app" / "src",
+                       copy / "server" / "node_modules", copy / "alone" / "node_modules", copy / ".git",
+                       flat / ".git", flat / "app" / "node_modules", flat / "node_modules" / "@x"):
+            folder.mkdir(parents=True)
+        (main / "node_modules" / "left" / "mark.txt").write_text("here", encoding="utf-8")
+        for folder in (copy, flat):
+            (folder / "package.json").write_text('{"workspaces": ["app", "server"]}', encoding="utf-8")
+        for folder in (copy / "app", copy / "server", copy / "alone", flat / "app", main / "whole"):
+            (folder / "package.json").write_text("{}", encoding="utf-8")
+        links = []
+
+        def link(at, to):
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(to)], check=True, capture_output=True)
+            else:
+                os.symlink(to, at)
+            links.append(at)
+
+        def unlink(at):
+            subprocess.run(["cmd", "/c", "rmdir", str(at)], check=True, capture_output=True) if os.name == "nt" else os.unlink(at)
+            links.remove(at)
+
+        def ask(command, where=copy, tool="Bash", **who):
+            return decide({"tool_name": tool, "tool_input": {"command": command}, "cwd": str(where), **who})
+
+        try:
+            link(copy / "node_modules", main / "node_modules")
+            link(flat / "node_modules" / "app", flat / "app")  # what npm itself makes for a workspace
+            c, f = copy.as_posix(), flat.as_posix()
+            bashed = re.sub(r"^([A-Za-z]):", lambda m: "/" + m.group(1).lower(), c)
+            installing = [
+                "npm ci --package-lock-only", "npm clean-install --package-lock-only", "npm install-ci --package-lock-only",
+                "yarn install --dry-run", "yarn add x -g", "pnpm i --dry-run",
+                "npm ci", "npm install", "npm i", "npm i -D left", "npm add left", "npm install-test", "npm cit", "npm clean-install",
+                "npm upd", "npm update", "npm dedupe", "npm audit fix", "npm --loglevel error ci", "npm -w app install x",
+                "npm install -w app", "npm.cmd ci", "NODE_ENV=production npm ci", "npm ci --omit=dev 2>&1 | tail -5",
+                "npm install && npm run build", "npm run build || npm ci", "time npm ci", "timeout 600 npm ci", "npx npm@10 ci",
+                "npx -y pnpm install", "corepack yarn install", "echo x | xargs npm install", "node /x/npm/bin/npm-cli.js ci",
+                "yarn", "yarn --frozen-lockfile", "yarn install", "yarn add x", "yarn workspace app add x", "pnpm i", "pnpm -w add x",
+                "pnpm install --frozen-lockfile", "pnpm --filter app add x", "bash -c 'npm ci'", "bash <<'EOF'\nnpm ci\nEOF",
+                'cmd /c "npm ci"', 'powershell -NoProfile -Command "npm ci"', "python -B heavy.py run npm ci", "(npm ci)",
+                "python heavy.py run bash -c 'npm ci'", "if true; then npm ci; fi", "cd app && npm install", "cd app/src; npm i x",
+                "for d in server app; do (cd $d && npm ci); done", "npm ci # fresh", "X=$(npm ci)", "npm ci &", "while ! npm ci; do sleep 1; done",
+                "env -i A=1 npm ci", "nice -n 10 npm ci", "sudo -E npm ci", "eval 'npm ci'", 'powershell -NoProfile "npm ci"',
+                'cd app; cd "$(git rev-parse --show-toplevel)" && npm ci', "python -X utf8 heavy.py run npm ci",
+                # card 916's QA: B4 and B5, and their neighbours
+                "npm ci>log.txt 2>&1", "npm install>log.txt", "yarn > log.txt", "yarn 2>&1 | tail -5", "yarn>log.txt", "yarn 2>&1",
+                "yarn &>log.txt", ">log.txt npm ci", "npm 2>&1 ci", "npm>log.txt ci", "cd app>x.txt && npm ci", "yarn 2>/dev/null",
+                "npm --fetch-retries 5 ci", "npm --cpu x64 install", "npm --no-audit --tag next i x", "npm --offline false ci",
+                "yarn --network-timeout 100000", "yarn --network-timeout 100000 install", "pnpm --reporter silent i",
+                "npm --silent ci", "npm --silent audit fix", "cd app && cd - && npm ci", 'cd app; cd "$OLDPWD"; npm ci', "cd -P app && npm ci",
+                "pushd app; cd src; popd; npm ci", "(cd app; cd ..); npm ci", "bash -ce 'npm ci'", "command npm ci",
+                "command -p npm ci", "command -v yarn && yarn", "python heavy.py check npm ci",
+                "python heavy.py check --commit abc npm test; npm ci"]
+            for command in installing:
+                for tool in ("Bash", "PowerShell")[:1 if re.search("heredoc|<<|for d|then|&>", command) else 2]:
+                    assert ask(command, tool=tool), ("refused", tool, command)
+                assert ask(command, flat) is None, ("a normal folder installs", command, ask(command, flat))
+            for command in (f'cd "{c}" && npm ci', f"cd '{c}/app' && npm ci", f'npm --prefix "{c}" ci', f'npm ci --prefix="{c}/app"',
+                            f'yarn --cwd "{c}" install', f'pnpm -C "{c}" i', f'pnpm --dir="{c}" i', f'W="{c}"; cd "$W/app" && npm ci',
+                            f'export W="{c}"\ncd "${{W}}" && npm ci', f'(cd "{f}" && npm ci); cd "{c}"; npm ci',
+                            f'pushd "{f}"; popd; cd "{c}"; npm ci', f'cmd /c "cd /d \\"{c}\\" && npm ci"', f'cd "{bashed}" && npm ci',
+                            f'cd "{f}"; cd ../copy; npm ci', f'python heavy.py run npm --prefix "{c}" ci',
+                            f'cd "{c}"; cd "{f}"; cd - && npm ci', f'python heavy.py check --commit abc npm --prefix "{c}" ci',
+                            f'npm --cpu x64 --prefix "{c}" ci', f'npm --prefix "{c}" ci>log.txt'):
+                assert ask(command, flat), ("refused from elsewhere", command)
+            for command in (f"$w = '{c}'; Set-Location $w; npm ci", f"Set-Location -Path '{c}'; npm install", f"& npm ci --prefix '{c}'"):
+                assert ask(command, flat, "PowerShell"), ("refused in PowerShell", command)
+            for command in ("npm run build -w app", "npm test", "npm run ci", "npm run install:check", "npm t -- install", "npm ls",
+                            "npm audit", "npm outdated", "npm view left version", "npm -v", "npm --version", "npm help install",
+                            "npm config get prefix", "npm pack", "npm exec tsc", "npx tsc -b", "npx vitest run install", "npm start",
+                            "npm install -g x", "npm i --location=global x", "npm ci --dry-run", "npm i --package-lock-only",
+                            "npm update x --package-lock-only", "pnpm i --lockfile-only", "pnpm add -g x", "yarn global add x",
+                            "yarn build", "yarn run install:check", "yarn --version", "yarn why x", "pnpm", "pnpm run build", "pnpm test",
+                            "echo npm ci", 'git commit -m "run npm ci"', "grep -rn 'npm ci' .", "node install.js", "pip install x",
+                            f'cd "{f}" && npm ci', f'npm --prefix "{f}" ci', f'cd "{f}/app" && npm install', "cd alone && npm ci",
+                            f'(cd app; ls); (cd "{f}"; npm ci)', "cd $(mktemp -d) && npm ci", "cd $UNKNOWN_X && npm ci",
+                            "python heavy.py check --commit abc npm test", "python -B heavy.py check --commit abc npm ci",
+                            "python heavy.py check --commit abc bash -c 'cd app && npm ci'", "command -v yarn", "command -V yarn",
+                            "command -v yarn >/dev/null 2>&1", "npm --silent run ci", "npm --silent test install", "npm --cpu x64 run ci",
+                            "yarn --silent build", "pnpm --silent build", "npm run build>log.txt 2>&1", "echo 'x>y' npm ci",
+                            f'cd "{f}"; cd app; cd - && npm ci', "npm --fetch-retries 5 ls",
+                            "cat > x.md <<'EOF'\nnpm ci\nEOF"):
+                assert ask(command) is None, ("allowed", command, ask(command))
+            said = json.loads(hook(json.dumps({"tool_name": "Bash", "tool_input": {"command": "npm ci"},
+                                               "cwd": str(copy)}).encode()))["hookSpecificOutput"]
+            assert said["permissionDecision"] == "deny" and "rmdir" in said["permissionDecisionReason"], said
+            assert str(copy / "node_modules") in said["permissionDecisionReason"], said
+            unlink(copy / "node_modules")
+            assert ask("npm ci") is None, "no link, no refusal"
+            link(copy / "app" / "node_modules", main / "app" / "node_modules")
+            assert ask("npm ci") and ask("npm i", copy / "server"), "a workspace's own folder is a link"
+            assert ask("npm ci", copy / "alone") is None, "a folder outside the list has its own packages"
+            link(copy / "whole", main / "whole")
+            assert ask("npm ci", copy / "whole"), "the package folder itself is a link"
+            assert (main / "node_modules" / "left" / "mark.txt").is_file(), "the link's target is untouched"
+        finally:
+            for at in list(links):
+                unlink(at)
+        assert (main / "node_modules" / "left" / "mark.txt").is_file(), "removing a link leaves its target"
+
+
 def selftest() -> None:
-    import os
     import subprocess
     both = [  # refused from either tool
         "timeout 590 python -I -B dsize.py D:/", "python dsize.py D:\\", "py -3 dsize.py 'C:\\'", 'node size.js "D:"',
@@ -594,6 +1275,8 @@ def selftest() -> None:
     for bad in (b"not json", b"[]", b'{"tool_name": "Bash", "tool_input": "x"}', b""):
         assert hook(bad) == b"", ("unreadable input lets the command run", bad)
     marshal_selftest(hook)
+    secret_selftest(hook)
+    install_selftest(hook)
     print("scan-gate selftest ok")
 
 
