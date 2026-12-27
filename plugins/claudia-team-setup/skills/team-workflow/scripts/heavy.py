@@ -12,7 +12,8 @@
 A job is a numbered ticket file that its own process keeps locked. The lowest locked ticket has the turn (first come,
 first served, except `quick`), and the lock goes when the process ends, however it ends (PS90).
 A `quick` job takes a free number below the waiting jobs, so older copies of this script see it as ahead too. It never
-starts beside a running job that can still save a pass. A `check` that repeats one already queued or running (the same
+starts beside a running job that started alone, as that one may still save a pass (a `run` never does, but the ticket
+mark does not say which it is). A `check` that repeats one already queued or running (the same
 commit, command and environment) is turned away with exit 2 (card 905).
 shortcut: "quick" is the caller's word, and a stream of quick jobs delays the others; a repeated `run`, and a check that a
 run on a newer commit already covers, are not caught (card 905).
@@ -443,8 +444,9 @@ def run(command: list, job=subprocess.call, quick: bool = False) -> int:
     with gate(folder):
         queue = live(folder, "~")  # sorts after every ticket
         if log and any(f"\nsame {log.stem}" in text for _, text in queue):
-            print("heavy: refused: this check is already queued or running. Not run: run it again when that one ends, and "
-                  "a saved pass is shown:", next(text for _, text in queue if f"\nsame {log.stem}" in text).splitlines()[0],
+            print("heavy: refused: this check is already queued or running. Not run: run it again when that one ends; it "
+                  "shows the saved pass if there is one, else it runs:",
+                  next(text for _, text in queue if f"\nsame {log.stem}" in text).splitlines()[0],
                   file=sys.stderr, flush=True)
             return 2
         number = quick_number(queue) if quick else None

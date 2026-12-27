@@ -71,6 +71,7 @@ disagrees with this list, the list wins (PS54).
     clean tree, when it ran and now (card 845). Nobody judges that by eye: run the check as `heavy.py check <command>` ("Safe
     parallel work") at the top of a git work tree checked out at the commit (a `git archive` copy has no commit to prove).
     It prints the saved output of a matching pass, else runs it; a failed or interrupted run is never reused (card 845).
+    Except: a `check` that repeats one already queued or running is turned away with exit 2 (card 905).
     A pass is saved only when it ran on the normal temp folder with no other job of the queue beside it from start to end,
     and not inside another job, so a check that shared the machine runs again next time (M0759). The script does not see a
     change made and undone during the run by something outside the queue, nor changes in ignored folders, databases and
