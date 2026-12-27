@@ -1181,9 +1181,8 @@ def staged_problems(r: Path) -> list:
         elif BLOCKED_STAGED.search(n):
             out.append(f"blocked name: {n}{owner_hint(r, n)}")
     diff = run_git(r, "diff", "--cached", "-U0", check=False)
-    for fname, line in added_pieces(r, "--cached", "-U0"):
-        if shaped_secret(line, fname, r):
-            out.append(f"secret shape in {fname}{owner_hint(r, fname)}")  # the value itself is never printed
+    for fname, at in shaped_lines(r, 0, "-U0").items():
+        out.append(f"secret shape in {fname}{owner_hint(r, fname)}: {at}")  # the value itself is never printed
     names = [n for n in names if n]
     stops, soft = [], record_problems(r, names)
     soft += layout_problems(r, names) + red_problems(r, names) + left_out_problems(r) + audit_brief_problems(r, names)
@@ -2333,25 +2332,34 @@ def unreviewed(code: str, repo, at: str = "") -> list:
 
 
 def added_by_file(diff: str):
-    """(file, added line) pairs of a git diff. A "+++" line names a file only before that file's first hunk, so an
+    """(file, added line) pairs of a git diff, as numbered_added."""
+    return ((name, line) for name, _, line in numbered_added(diff))
+
+
+def numbered_added(diff: str):
+    """(file, line number, added line) of a git diff. A "+++" line names a file only before that file's first hunk, so an
     added line cannot pass itself off as another file."""
-    name, header = "", True
+    name, header, number = "", True, 0
     for line in diff.split("\n"):
         if line.startswith("diff --git "):
             name, header = "", True
         elif line.startswith("@@"):
             header = False
+            at = re.search(r"\+(\d+)", line)
+            number = int(at[1]) if at else 0
         elif header and line.startswith("+++ "):
             name = (line[6:] if line.startswith("+++ b/") else line[4:]).rstrip("\t\r")
-        elif not header and line.startswith("+"):
-            yield name, line
+        elif not header and line.startswith(("+", " ")):
+            if line.startswith("+"):
+                yield name, number, line
+            number += 1
 
 
 LONG_HEX = re.compile(r"\b[A-Fa-f0-9]{40,}\b")
 
 
-def added_pieces(repo, *args, at: str = ""):
-    """added_by_file of `git diff <args>` for the secret check (card 871): every file is read as text, one with a NUL
+def numbered_pieces(repo, *args, at: str = ""):
+    """numbered_added of `git diff <args>` for the secret check (card 871): every file is read as text, one with a NUL
     byte too (as its text where git has a converter for the file type, not as its own bytes), and a lone carriage return ends a line. A piece with NUL bytes comes a second time without them, as a
     UTF-16 file has one in each character. `at` is the commit the diff ends in, or the index.
     A browser screenshot carries a long hex id of its colour profile, so in a picture, told by its header and only where
@@ -2359,13 +2367,18 @@ def added_pieces(repo, *args, at: str = ""):
     out = subprocess.run([*PLAIN_GIT, "-C", str(repo), "diff", "--text", "--no-ext-diff", *args], capture_output=True)
     if out.returncode:
         raise SystemExit(f"STOP: git diff failed, so nothing was checked: {out.stderr.decode('utf-8', 'replace').strip()[:200]}")
-    for name, line in added_by_file(out.stdout.decode("utf-8", errors="replace")):
+    for name, number, line in numbered_added(out.stdout.decode("utf-8", errors="replace")):
         for piece in line[1:].split("\r"):
             if LONG_HEX.search(piece) and is_picture(raw := staged_bytes(repo, name, at)) and b"\0" in raw[:8000]:
                 piece = LONG_HEX.sub(" ", piece)
-            yield name, "+" + piece
+            yield name, number, "+" + piece
             if "\0" in piece:
-                yield name, "+" + piece.replace("\0", "")
+                yield name, number, "+" + piece.replace("\0", "")
+
+
+def added_pieces(repo, *args, at: str = ""):
+    """(file, added piece) pairs, as numbered_pieces: a merge's parents number the same line differently."""
+    return ((name, piece) for name, _, piece in numbered_pieces(repo, *args, at=at))
 
 
 def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: list = None, at: str = "") -> bool:
@@ -2418,6 +2431,16 @@ def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: lis
     if repo is None or not MADE_UP_OK.search(path):
         return True
     return bool(KEY_FORMAT.search(line)) or any(v in line for v in settings_values(str(repo)))
+
+
+def shaped_lines(repo, cut: int, *args, project=None, notes=None) -> dict:
+    """{file: "line 2, 4"} of the refused lines of the staged diff, every line read, for the notes. `cut` is what the caller's
+    check drops from a diff line (0: nothing, 1: the "+")."""
+    found = {}
+    for name, number, line in numbered_pieces(repo, "--cached", *args):
+        if shaped_secret(line[cut:], name, repo, project, notes):
+            found.setdefault(name, {})[str(number)] = True  # a line can come in several pieces
+    return {n: "line " + ", ".join(x) for n, x in found.items()}
 
 
 def stop_line(probs: list) -> str:
@@ -3388,7 +3411,7 @@ def rec_git_selftest() -> None:
         assert "blocked name: .handoff/gateway/maps/m.json" in probs, probs
         assert all(f"blocked name: .handoff/{f}" in probs for f in kept), probs
         assert "outside .handoff/: out.txt" in probs, probs
-        assert "secret shape in .handoff/b.md" in probs, probs
+        assert "secret shape in .handoff/b.md: line 1" in probs, probs
         assert not any("zqvalsecret" in x for x in probs)
         sha = hashlib.sha1(b"zq-made-up").hexdigest()
         real = run_git(r, "rev-parse", "HEAD").strip()
@@ -3398,10 +3421,10 @@ def rec_git_selftest() -> None:
         (r / ".handoff" / "h.md").write_text(f"commit token = {sha}\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         probs = commit_problems(r)
-        assert "secret shape in .handoff/e.md" not in probs, "a commit of this repo passes with no git word (card 871)"
-        assert "secret shape in .handoff/f.md" in probs, "an id nothing proves stops on a git line too (card 871)"
-        assert "secret shape in .handoff/g.md" in probs, "a bare 40-hex that is no commit still counts"
-        assert "secret shape in .handoff/h.md" in probs, "token = <value> still counts on a git line"
+        assert not any(p.startswith("secret shape in .handoff/e.md") for p in probs), "a commit of this repo passes with no git word (card 871)"
+        assert "secret shape in .handoff/f.md: line 1" in probs, "an id nothing proves stops on a git line too (card 871)"
+        assert "secret shape in .handoff/g.md: line 1" in probs, "a bare 40-hex that is no commit still counts"
+        assert "secret shape in .handoff/h.md: line 1" in probs, "an assigned token still counts on a git line"
         (r / ".handoff" / "checkpoints").mkdir(exist_ok=True)  # PS34: the stop says whose file it is, when that is knowable
         (r / ".handoff" / "checkpoints" / "dev.md").write_text("working in t9\n", encoding="utf-8")
         assert owner_hint(r, ".handoff/t9/k.md") == " (named in checkpoint: dev)", owner_hint(r, ".handoff/t9/k.md")
@@ -3412,8 +3435,8 @@ def rec_git_selftest() -> None:
         (r / ".handoff" / "j.md").write_text(f"    {kw}: process.env.DB_PASSWORD || 'zq-typed',\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         probs = commit_problems(r)
-        assert "secret shape in .handoff/i.md" not in probs, ("P116", probs)
-        assert "secret shape in .handoff/j.md" in probs, ("P116: a typed fallback still counts", probs)
+        assert not any(p.startswith("secret shape in .handoff/i.md") for p in probs), ("P116", probs)
+        assert "secret shape in .handoff/j.md: line 1" in probs, ("P116: a typed fallback still counts", probs)
         # Owner, 2026-11-27: FILES vs commit, MEMORY committed, FIX re-tested, owner quotes on record.
         subprocess.run(git + ["reset", "-q"], check=True)
         for f in ("b.md", "e.md", "f.md", "g.md", "h.md"):
@@ -5035,12 +5058,13 @@ def git_commit_team(a) -> None:
     hits = 0 if own_list(repo, a.words) else word_hits(added_lines(diff) + "\n" + msg, a.words)
     project = words_project(a.words)
     notes = []
-    shaped = [shaped_secret(l[1:], n, repo, project, notes) for n, l in added_pieces(repo, "--cached")]  # every line, for the notes
-    shaped = any(shaped)
+    shaped = shaped_lines(repo, 1, project=project, notes=notes)
     if blocked or hits or shaped:
         why = [x for x in (blocked and "blocked name", hits and f"{hits} private-word hit(s)", shaped and "secret shape") if x]
         run_git(repo, "reset", "-q", "--", *files, check=False)
         print("STOP: " + "; ".join(why) + "; nothing committed, files unstaged")
+        for f, at in shaped.items():
+            print(f"{f}: {at}")
         for note in notes:
             print(f"unreviewed match: {note} (look at it, then add the short hash to {PAGE}-reviewed.txt)")
         sys.exit(5)
@@ -5826,8 +5850,78 @@ def watched_selftest() -> None:
         assert stops("app/a.ts", good), "M0872: an unknown source commit"
 
 
+def secret_line_selftest() -> None:
+    """Card 889: a secret-shape stop names the file and line numbers, and carries no repair and no line content."""
+    import contextlib
+    import io
+    import tempfile
+    kw, read = "pass" + "word", "process.env.DB_PASSWORD"  # built here, so no line of this file is a shape
+    typed, mark, key = "zq-typed-1", "zqMarker", "S" + "K_" + "A" * 20
+    shared = f"const {mark} = connect({{ host: process.env.DB_HOST, {kw}: {read}, x: true }});"
+    lines = (shared, f"{kw}: {read} || '{typed}',", f"{kw}: {read} ?? '{typed}';", f"{kw} = '{typed}';",
+             f"const pw = '{typed}', {kw} = {read};", f"{kw}: {read}, {kw}: '{typed}',", f"{kw}: {typed}, {kw}: {read},",
+             f"{kw}: {read}, x, // {mark}", f"{'tok' + 'en'}: {read}, {mark}", f"{kw}: process.env.{key}, {mark}: 1",
+             f"+  {kw}: {read}, {mark}", *(f"db({{ {v}, {kw}: {read} }});" for v in (f"user: {mark}", f"...{mark}", mark)))
+    with tempfile.TemporaryDirectory() as tmp:
+        r = Path(tmp)
+        g = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(g + ["init", "-q"], check=True)
+        (r / "c.mts").write_text("const a = 1;\n" * 5, encoding="utf-8")
+        subprocess.run(g + ["add", "."], check=True)
+        subprocess.run(g + ["commit", "-qm", "init"], check=True)
+        words = r / ".git" / "w.txt"
+        words.write_text("zqbrand\n", encoding="utf-8")
+
+        def clean(said: str) -> str:
+            assert not any(w in said for w in (mark, typed, read, key)), "line printed"
+            return said
+
+        def commit(text, name="s.mts") -> str:
+            (r / name).write_text(text, encoding="utf-8")
+            said = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(said):
+                    git_commit_team(argparse.Namespace(repo=tmp, files=[name], message="m", bump=False,
+                                                       words=str(words), trailer=""))
+            except SystemExit:
+                return clean(said.getvalue())
+            raise AssertionError("a refused line was committed")
+
+        def saved(text, name="check.mjs", *extra) -> list:
+            f = r / ".handoff" / "t" / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text, encoding="utf-8")
+            subprocess.run(g + ["add", "-f", f".handoff/t/{name}", *extra], check=True)
+            probs = commit_problems(r)
+            subprocess.run(g + ["reset", "-q"], check=True)
+            f.unlink()
+            clean("\n".join(probs))
+            return probs
+
+        stop = "STOP: secret shape; nothing committed, files unstaged\n"
+        for n, line in enumerate(lines):
+            text = f"const a = 1;\n{line}\n"
+            out = commit(text)
+            assert out == stop + "s.mts: line 2\n", (n, "the commit stop is the file and line number only", out)
+            for name in ("check.mjs", "note.md"):
+                probs = saved(text, name)
+                assert probs == [f"secret shape in .handoff/t/{name}: line 2"], (n, "a records stop", probs)
+                assert stop_line(probs) == "STOP: do not commit; tell the owner", (n, "plain stop line")
+        two = f"a\n{shared}\nb\n{lines[1]}\n"
+        assert commit(two) == stop + "s.mts: line 2, 4\n", "every line is named"
+        assert saved(two) == ["secret shape in .handoff/t/check.mjs: line 2, 4"], "every line is named"
+        added = "const a = 1;\n" * 3 + shared + "\n" + "const a = 1;\n" * 2
+        assert commit(added, "c.mts") == stop + "c.mts: line 4\n", "the number is the file's own line"
+        out = commit(f"{shared}\n// zqbrand\n")
+        assert out == "STOP: 1 private-word hit(s); secret shape; nothing committed, files unstaged\ns.mts: line 1\n", out
+        (r / "out.txt").write_text("x\n", encoding="utf-8")
+        probs = saved(shared + "\n", "check.mjs", "out.txt")
+        assert probs == ["outside .handoff/: out.txt", "secret shape in .handoff/t/check.mjs: line 1"], probs
+
+
 def git_selftest() -> None:
     watched_selftest()
+    secret_line_selftest()
     import contextlib
     import io
     import tempfile
