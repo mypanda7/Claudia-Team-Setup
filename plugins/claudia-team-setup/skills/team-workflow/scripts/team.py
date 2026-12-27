@@ -2510,7 +2510,7 @@ def cleanup_problems(n: str, text: str) -> list:
 
 
 def no_commit(result: str) -> bool:
-    """The piece's only COMMIT line is `COMMIT: not applicable: <why>`: no full check and no run on a commit is owed (card 912)."""
+    """The piece's only COMMIT line is `COMMIT: not applicable: <why>`: its runs are held to no commit (card 912)."""
     commits = [v for _, v in red_values(result, re.compile(r"()COMMIT:(.*)"))]
     return len(commits) == 1 and bool(re.match(r"not applicable:\s*\w", commits[0], re.I))
 
@@ -2535,7 +2535,7 @@ def handoff_problems(r: Path, n: str, text: str) -> tuple:
         if not built[-1]:
             out.append(f"COMMIT line does not start with a commit here in {n}: {v[:50]}")
     values = [f"{label} {v}".strip() for label, v in red_values(text, VERIFY_HEAD)]
-    if not values and not no_commit(text):
+    if not values:
         out.append(f"no VERIFY line in {n}: {RUN_IT}")
     last = built[-1] if built else ""
     newest = [v for v in values if last and any(full(x) == last for x in re.findall(r"\b[0-9a-f]{7,40}\b", v))]
@@ -2561,12 +2561,17 @@ FULL_RUN_LINE = re.compile(
 FULL_RUN_FORM = 'its line with `team.py records full-line <log> <record>`, from the log `team.py records run` saved (card 912)'
 
 
+def is_release(n: str) -> bool:
+    """A release's record owes the full check itself, not only its own selftests (card 912)."""
+    return Path(n).name.startswith("record-REL-")
+
+
 def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
     """PS83: a team-tool record (its newest commit changes a plugin file) that shows only focused checks is named: the
     full run comes before QA, and no brief waives it (violation 54)."""
     built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", result)
     repo = commit_repo(r, built[-1]) if built else None
-    if not repo or full_run_on(text, repo, built[-1]):
+    if not repo or full_run_on(text, repo, built[-1], part=not is_release(n)):
         return []
     names = run_git(repo, "diff", "--name-only", built[-1] + "^1", built[-1], check=False).splitlines()
     if not any(x.startswith("plugins/") for x in names):
@@ -2611,7 +2616,7 @@ def qa_start_problems(r: Path, n: str, text: str) -> list:
     built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", parts["Result"])
     repo = commit_repo(r, built[-1]) if built else None
     out = []
-    if not no_commit(parts["Result"]) and not (repo and full_run_on(parts["Result"], repo, built[-1])):
+    if not (repo and full_run_on(parts["Result"], repo, built[-1], part=not is_release(n))):
         out.append(f"QA cannot start: no clean full check on the newest commit in {n}: run it, then write {FULL_RUN_FORM}")
     return out + brief_problems(n, parts)
 
@@ -3170,10 +3175,10 @@ def handoff_selftest() -> None:
 
         sha, later = commit("a.test.ts", "expect(1)\n"), commit("b.txt", "a fix\n")
 
-        def handoff_of(result: str, qa: str = "", brief: str = "") -> tuple:
-            (r / ".handoff" / "t1" / "record-P1.md").write_text(
+        def handoff_of(result: str, qa: str = "", brief: str = "", name: str = "P1") -> tuple:
+            (r / ".handoff" / "t1" / f"record-{name}.md").write_text(
                 "# Record P1\n\n## Owner words\nMake it red.\n\n## Brief\nSCREENS: none: a script\nCOMMIT: 1234abc\n" + brief + "\n## Result\n" + result + "\n## QA\n" + qa, encoding="utf-8")
-            p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P1.md"], cwd=r,
+            p = subprocess.run([sys.executable, __file__, "records", "handoff", f".handoff/t1/record-{name}.md"], cwd=r,
                                capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             return p.returncode, p.stdout + p.stderr
 
@@ -3452,6 +3457,11 @@ def handoff_selftest() -> None:
                              (ran(holds, "full check"), False), (ran(holds, "own selftests"), False)):
             code, said = handoff_of(only + extra)
             assert (code, "no full-check line" in said) == ((5, True) if named else (0, False)), (extra, code, said)
+        for name, due in (("P6", False), ("REL-1", True)):  # card 912: a release owes the full check itself
+            code, said = handoff_of(f"COMMIT: {tool} a tool\n" + ran(tool, "x selftest", name) + ran(holds, "own selftests", name)
+                                    + f'RED WITHOUT FIX: {tool}: "AssertionError"\nCLEAN-UP: none\n', name=name)
+            assert (code, "no clean full check" in said, "no full-check line" in said) == ((5, True, True) if due else (0, False, False)), (
+                f"own selftests on record-{name}", code, said)
         # card 842: testing starts only with all of it on record; `sha` and `later` change no plugin file, and no ## QA yet
         complete = dict(words="Make it red.", screens="SCREENS:\n- sign-in\n- home\n", check=ran(later, "full check", "P2"), proof=red)
         shown = ran(sha, name="P2")
@@ -3979,18 +3989,21 @@ def tool_lines_selftest() -> None:
         fix = lambda text: text.replace(head, head + f"COMMIT: {newer} a fix\n")
         handoff("record-good.md", 0, case="B4 before the fix is named")
         variant("B4 an older commit", fix, "not on the newest commit")
-        variant("B4 no commit", lambda text: text.replace(head, "COMMIT: not applicable: nothing built\n"), "hand-off ok", 0)  # nothing to be on
-        # a piece with no commit owes no full check and no run; every other line, and a commit named beside it, is still judged
+        variant("B4 no commit", lambda text: text.replace(head, "COMMIT: not applicable: nothing built\n"), "no clean full check")
+        # a piece with no commit owes every line, the full check and a VERIFY line too; its run is only not held to a commit
         none = "COMMIT: not applicable: a study, nothing built\n"
         write("record-none.md", none + "RED WITHOUT FIX: not applicable: nothing built\nCLEAN-UP: none\n")
-        handoff("record-none.md", 0, "hand-off ok", "no commit at all")
+        for want in ("no clean full check", "no VERIFY line"):
+            handoff("record-none.md", 5, want, f"no commit at all, {want}")
         for case, change, want in (("a commit beside it", lambda text: text.replace(none, none + head), "no clean full check"),
                                    ("no red line", lambda text: re.sub("RED WITHOUT FIX.*", "", text), "no RED WITHOUT FIX line"),
                                    ("no owner words", lambda text: text.replace("Make it red.", ""), "record-none.md"),
                                    ("a typed VERIFY line", under(cmd + " -> exit 0"), wrote)):
             variant(f"no commit, {case}", change, want, name="record-none.md")
         code, said = run("record-none.md", py, "check.py", "none", "state", str(state))
-        handoff("record-none.md", 0, "hand-off ok", "no commit, a run that passed")
+        handoff("record-none.md", 5, "no clean full check", "no commit, a run that passed")
+        said_so = tool("handoff", ".handoff/t1/record-none.md")[1]
+        expect("no commit, its run counts as the VERIFY line", "VERIFY line" not in said_so, said_so)
         variant("no commit, its line edited", lambda text: text.replace("-> exit 0", "-> exit 0."), wrote, name="record-none.md")
         held = Path(log_of(said)).read_bytes()
         Path(log_of(said)).write_bytes(held + b"x")

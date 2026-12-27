@@ -148,7 +148,8 @@ MODEL: <the model that did the work> (<Name> session)<from attempt 2 add: , atte
   attempt ran on>; a fix is attempt 2 or later; `team-workflow` skill, "Failure, retry, higher model" (P200)>
 COMMIT: <hash> <subject>
 FILES: <path — what changed; for a fix, every file the fix touched (card 842)>
-VERIFY: <never typed: `team.py records run` writes one line per check, and `team.py records full-line` the full check's or your own selftests' (card 912): the commit id it ran on and the saved output's path (PS54), with the output's own result or exit line quoted (owner, 2026-12-25, PS88) where that is one line of a full or part run>
+VERIFY: <never typed: `team.py records run` writes one line per check, and `team.py records full-line` the full check's or your own selftests' (card 912): the commit id it ran on and the saved output's path (PS54)>
+OUTPUT: <typed by you right under each VERIFY line: the output's own result or exit line quoted (owner, 2026-12-25, PS88), for example `OUTPUT: "12 passed"`; it is never read as proof (card 912)>
 ACCEPTANCE: <each acceptance point or fix of the brief -> the test that covers it | none: a one-line reason why none can> (PS69)
 TIMES: ready <time>, check start <time>, check end <time> (card 842)
 RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert or check, quoted,
@@ -206,8 +207,8 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    every record, one already open too: at its next hand-over it runs its checks once more and its typed VERIFY lines come out. A `warning:` line stops nothing (card 912): a withdrawn run, or a CLEAN-UP line that is missing or
    does not name each work copy whose path (drive or scratchpad) stands right after the words "work copy" or "worktree" in
    the result (of a list of paths only the first is read, M0763). Run the full check through `records run` too, then `team.py records full-line <its log> <record>...` writes the
-   full-check line into each record whose newest commit is the one it ran on or is held by it, when that run passed and so did every full-run line in its log (card 912). A piece with no
-   commit writes `COMMIT: not applicable: <why>` (PS88); as the only COMMIT line it owes no full check and no VERIFY line, every other line still (card 912). It also wants each command in backticks on a VERIFY line of the record's `## Brief` in a
+   full-check line into each record whose newest commit is the one it ran on or is held by it, when that run passed and so did every full-run line in its log (card 912). The one other COMMIT form that passes is
+   `COMMIT: not applicable: <why>`, for a piece with no commit (PS88). It also wants each command in backticks on a VERIFY line of the record's `## Brief` in a
    VERIFY line of `## Result`, or under NOT DONE, NOT RUN or NOT PROVEN, and each `OWNER ANSWERS` entry that declares a
    change to carry the answer's id (owner, 2026-12-26, card 866). Its ok is about what the lines say: it runs no check (PS88).
    Then run the records check before handing the piece over (owner, 2026-12-14, P191): `team.py records check-commit
