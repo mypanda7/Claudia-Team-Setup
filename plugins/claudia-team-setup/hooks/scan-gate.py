@@ -10,10 +10,11 @@ Marshal: only its own calls (the input's `agent_id` with `agent_type` marshal) a
 not on the list is refused, also when the gate cannot read it. The hook only denies or says nothing.
 
 Secrets: a sub-agent's call (the input has `agent_id`) may not name the hub's data folder (.claude/team-hub),
-private-words.txt, .env or .private: the path of a Read or Grep, or a path in a shell command or in inline code. The
-plugin's own hub.py and gateway.py stay allowed, and so is private-words.txt as the --words value of its `team.py git
-commit-team`, `push-team` and `push-project` and of its page sync, sync.mjs: the tool reads that file and says only how
-many matches there are or where, the agent does not open it. Main sessions are not covered. Only the call's text is read, so a path hidden in a
+private-words.txt, claudia-copy-map.json (it holds the same words), .env or .private: the path of a Read or Grep, or a
+path in a shell command or in inline code. The plugin's own hub.py and gateway.py stay allowed, and so is
+private-words.txt as the --words value of its `team.py git commit-team`, `push-team` and `push-project` and of its page
+sync, sync.mjs, whose --map value may be claudia-copy-map.json: the tool reads that file and says only how many matches
+there are or where, the agent does not open it. Main sessions are not covered. Only the call's text is read, so a path hidden in a
 script file or a variable, or built from pieces, slips past, as does a search or a relative path from a folder above the
 secret.
 """
@@ -446,7 +447,7 @@ def secret_named(word: str):
     """The guarded name a path goes to, or None. Whole path parts, so .env.example is not .env."""
     for path in re.split(r"[=<>@,:]+", word):  # `--file=x`, `<x`, `rev:x`, `a,x`
         parts = [p.lower().rstrip("*`") for p in re.split(r"[\\/]+", path) if p not in ("", ".")]
-        if parts and parts[-1] in (".env", "private-words.txt"):
+        if parts and parts[-1] in (".env", "private-words.txt", "claudia-copy-map.json"):
             return parts[-1]
         if ".private" in parts:
             return ".private"
@@ -482,12 +483,14 @@ def shell_secret(command: str, ps: bool):
         if OWN.search(script):
             continue
         verb = args[at + 1:at + 3]
-        if (python and TEAM_TOOL.search(script) and verb[:1] == ["git"] and
-                verb[1:] in (["commit-team"], ["push-team"], ["push-project"])) or (
-                name == "node" and SYNC_TOOL.search("".join(args[:1]).replace("\\", "/"))):
-            # the tool reads the words file itself: only that value of --words goes unjudged
-            args = [a for i, a in enumerate(args) if not (
-                a.startswith("--words=") or i and args[i - 1] == "--words") or secret_named(a) != "private-words.txt"]
+        reads = {}  # the file our own tool reads itself, by its option: only that value goes unjudged
+        if python and TEAM_TOOL.search(script) and verb[:1] == ["git"] and (
+                verb[1:] in (["commit-team"], ["push-team"], ["push-project"])):
+            reads = {"--words": "private-words.txt"}
+        elif name == "node" and SYNC_TOOL.search("".join(args[:1]).replace("\\", "/")):
+            reads = {"--words": "private-words.txt", "--map": "claudia-copy-map.json"}
+        args = [a for i, a in enumerate(args) if not any(
+            (a.startswith(o + "=") or i and args[i - 1] == o) and secret_named(a) == file for o, file in reads.items())]
         args = [a for i, a in enumerate(args) if not (  # what is left out is not opened
             a.startswith(("--exclude=", "--exclude-dir=")) or i and args[i - 1] == "--exclude")]
         if name == "find":
@@ -701,11 +704,12 @@ def secret_selftest(hook) -> None:
     plug = "C:/x/claudia-team-setup/skills/"
     hub, gate = plug + "team-hub/scripts/hub.py", plug + "team-workflow/scripts/gateway.py"
     team, words = plug + "team-workflow/scripts/team.py", "/x/proj/.handoff/private-words.txt"
-    sync = plug + "team-hub/page/sync.mjs"
+    sync, swap = plug + "team-hub/page/sync.mjs", "/x/proj/.handoff/claudia-copy-map.json"
     commit = f"PYTHONUTF8=1 python -B {team} git commit-team --repo /x/copy"
     targets = {"/x/home/.claude/team-hub/hub.db": "the hub's data folder",
                "C:\\x y\\.claude\\TEAM-HUB": "the hub's data folder",
                "/x/proj/.handoff/private-words.txt": "private-words.txt", "/x/proj/server/.env": ".env",
+               swap: "claudia-copy-map.json", "D:\\x\\.handoff\\Claudia-Copy-Map.json": "claudia-copy-map.json",
                "D:\\x\\.ENV": ".env", "/x/site/.private/config.php": ".private", "/x/site/.private": ".private"}
 
     def call(tool, given, agent=True):
@@ -741,7 +745,10 @@ def secret_selftest(hook) -> None:
             f"node {sync} --check --words .env", f"node {sync} --check {words}", f"node {sync} --from .private --words {words}",
             f"node x/sync.mjs --check --words {words}", f"node -r {words} {sync} --check --words {words}",
             f"node {plug}team-hub/page/other.mjs --words {words}", f"cat {sync} --words {words}",
-            f"git show abc | grep -iFf {words}",
+            f"git show abc | grep -iFf {words}", f"jq keys {swap}", f"git show HEAD:.handoff/claudia-copy-map.json",
+            f"node -e \"console.log(require('{swap}'))\"", f"node {sync} --from /x/app --map {words}",
+            f"node {sync} --check --words {swap}", f"node {sync} {swap}", f"node x/sync.mjs --from /x/app --map {swap}",
+            f"node {sync} --from /x/app --map {swap}; cat {swap}", f"{commit} a.py --map {swap}", f"{commit} a.py --words {swap}",
             f"python {plug}team-workflow/scripts/heavy.py run cat .env", f"python -B heavy.py check --commit abc cat {words}",
             'X="$(cat .env)"', 'echo "$(cat "server/.env")"', 'echo "`cat .env`"', "X=`cat .env`", "sed -n 1p .env",
             "sed -i -e s/a/b/ .env", "awk -F = '{print $1}' server/.env", "jq . .private/a.json",
@@ -767,6 +774,8 @@ def secret_selftest(hook) -> None:
             f"python -B {team} git push-team abc --repo /x/copy --words {words} --project /x/proj --dry-run",
             f"python {team} git push-project abc --words={words}", f"python heavy.py run python {team} git push-team abc --words {words}",
             f"node {sync} --check --words {words}", f"node {sync} --from /x/app --map /x/m.json --words={words}",
+            f"node {sync} --from /x/proj", f"node {sync} --from /x/app --map {swap} --words {words}",
+            f"node {sync} --from /x/app --map={swap}", "cat /x/claudia-copy-map.md", "grep -rn claudia-copy-map.json skills",
             f"python {plug}team-workflow/scripts/heavy.py run python -B {team} git commit-team a.py --words {words} -m x",
             f'python "C:/x y/cache/claudia-team-setup/claudia-team-setup/1.2.3/skills/team-workflow/scripts/team.py" '
             f"git commit-team a.py --words .handoff/private-words.txt -m x",
