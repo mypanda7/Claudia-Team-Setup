@@ -435,6 +435,8 @@ def selftest() -> None:
     assert sh("python \"C:\\Users\\A B\\hub.py\" ask <<'EOF'\nBuild it?\nEOF") == BUILD_DENY, "a path with a space is read"
     assert sh(hub + "ask <<-'EOF'\nWhich?\n\tEOF") is None, "<<- with a tab before the closer passes"
     assert sh(q, agent_id="a1", agent_type="executor") == HUB_AGENT_DENY, "sub-agent ask denied"
+    typed = hub + "ask --card 3 <<'EOF'\nPush it live?\n1. Yes\n0. Not yet\nTyped yes: needed\nEOF"
+    assert sh(typed) is None and sh(typed, agent_id="a1") == HUB_AGENT_DENY, "card 915: the marked ask is the session's alone"
     assert sh(hub + "note 3 <<'EOF'\nmoved\nEOF", agent_id="a1") == HUB_AGENT_DENY, "sub-agent note denied"
     assert sh(hub + "note 3 <<'EOF'\nmoved\nEOF") is None, "session note passes"
     assert "Exit 5 (no open card) and exit 7 " in BOX_DENY and " are no such reason" in BOX_DENY, "card 887: exit 7 is no reason to ask here"
