@@ -18,7 +18,7 @@ Usage:
   team.py learn decide <id> 1|0
   team.py learn apply <id> --repo <clone of the team repository>
   team.py loadout inventory [--json] | plan --needs a,b | on|off <plugin> [--approved] [--by W] | selftest
-  team.py records index | find <words...> [--kind K] [--last N] | check-commit [files...] | handoff <files...> |
+  team.py records index | find <words...> [--kind K] [--last N] | check-commit [files...] | handoff [--brief] <files...> |
                   full-line <log> <records...> | selftest
   team.py conversations build | selftest
   team.py board archive [--repo R] [--write] | next [--repo R] | selftest
@@ -2749,6 +2749,17 @@ def full_run_on(text: str, repo: Path, sha: str) -> bool:
 SCREENS = re.compile(CLEAN_UP.pattern.replace("CLEAN-UP", "SCREENS"))
 
 
+def brief_problems(n: str, parts: dict) -> list:
+    """The part of qa_start_problems a brief can answer before the build: owner words and screens (card 912)."""
+    out = []
+    if not parts["Owner words"]:
+        out.append(f"QA cannot start: ## Owner words is empty in {n}")
+    screens = " ".join(" ".join(SCREENS.findall(parts["Brief"] + "\n" + parts["Result"])).split())
+    if re.fullmatch(r"(?i)\W*(?:(?:none|nothing|not applicable|n/a)\W*)?", screens):
+        out.append(f"QA cannot start: no screen list in {n}: write SCREENS: <the screens to check> or SCREENS: none: <why>")
+    return out
+
+
 def qa_start_problems(r: Path, n: str, text: str) -> list:
     """card 842 step 3: testing starts only with a clean full check on the newest commit, the owner's words and the
     screens to check on record. rec_handoff judges the proof lines. It reads the record and looks up no saved run."""
@@ -2758,12 +2769,7 @@ def qa_start_problems(r: Path, n: str, text: str) -> list:
     out = []
     if not (repo and full_run_on(parts["Result"], repo, built[-1])):
         out.append(f"QA cannot start: no clean full check on the newest commit in {n}: run it, then write {FULL_RUN_FORM}")
-    if not parts["Owner words"]:
-        out.append(f"QA cannot start: ## Owner words is empty in {n}")
-    screens = " ".join(" ".join(SCREENS.findall(parts["Brief"] + "\n" + parts["Result"])).split())
-    if re.fullmatch(r"(?i)\W*(?:(?:none|nothing|not applicable|n/a)\W*)?", screens):
-        out.append(f"QA cannot start: no screen list in {n}: write SCREENS: <the screens to check> or SCREENS: none: <why>")
-    return out
+    return out + brief_problems(n, parts)
 
 
 def owed_problems(r: Path, parts: dict, text: str) -> list:
@@ -2883,6 +2889,9 @@ def rec_handoff(a) -> None:
     for n in a.files:
         p = r / n
         text = p.read_text(encoding="utf-8-sig", errors="replace") if p.is_file() else ""
+        if a.brief:
+            probs += brief_problems(n, sections(text)) if text.strip() else [f"nothing to check in {n}: no file or an empty one"]
+            continue
         record = p.name.startswith("record-") and text
         if a.qa or record:  # card 912: one check, so the builder sees what QA would
             probs += qa_start_problems(r, n, text)
@@ -2899,8 +2908,11 @@ def rec_handoff(a) -> None:
     for x in [f"warning: {x}" for x in notes] + probs:
         print(x)
     if probs:
-        print("NOT ready to hand on: add what is named above and run again")
+        print(f"NOT ready to {'build' if a.brief else 'hand on'}: add what is named above and run again")
         sys.exit(5)
+    if a.brief:
+        print(f"brief ok: {len(a.files)} record(s) with owner words and a SCREENS line; nothing else was checked")
+        return
     print(f"hand-off ok: {len(a.files)} record(s), proof lines present and no failure written in them (it runs no check)")
 
 
@@ -3299,12 +3311,12 @@ def handoff_selftest() -> None:
         # card 842: testing starts only with all of it on record; `sha` and `later` change no plugin file, and no ## QA yet
         complete = dict(words="Make it red.", screens="SCREENS:\n- sign-in\n- home\n", check=full, proof=red)
 
-        def gate(qa: bool = True, **change) -> tuple:
+        def gate(qa: bool = True, brief: bool = False, **change) -> tuple:
             x = dict(complete, **change)
             (r / ".handoff" / "t1" / "record-P2.md").write_text(
                 f"## Owner words\n{x['words']}\n\n## Brief\n{x['screens']}\n## Result\n{one}{verify}{x['check']}"
                 f"{x['proof']}CLEAN-UP: none\n", encoding="utf-8")
-            p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P2.md"] + ["--qa"] * qa,
+            p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P2.md"] + ["--qa"] * qa + ["--brief"] * brief,
                                cwd=r, capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             return p.returncode, p.stdout + p.stderr
 
@@ -3332,6 +3344,14 @@ def handoff_selftest() -> None:
                 ({"screens": "SCREENSHOTS: `a.png`\n"}, unlisted)):
             code, said = gate(**change)
             assert code == 5 and want in said, (change, want, code, said)
+            # card 912: before the build only the owner words and the screens are asked, in the same words
+            code, said = gate(qa=False, brief=True, **change)
+            assert (code, want in said, "brief ok" in said) == ((0, False, True) if {"check", "proof"} & set(change) else (5, True, False)), (change, code, said)
+        (r / ".handoff" / "t1" / "record-P5.md").write_text("\n", encoding="utf-8")
+        for name in ("record-P5.md", "record-gone.md"):
+            p = subprocess.run([sys.executable, __file__, "records", "handoff", "--brief", ".handoff/t1/" + name], cwd=r,
+                               capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
+            assert p.returncode == 5 and "nothing to check" in p.stdout and "ok" not in p.stdout, (name, p.stdout, p.stderr)
 
         # card 842: refused while an open point of the builder is not marked settled or put to the owner, PASS or not (card 912)
         audit = "\n## Audit\nVERDICT: PASS\n"
@@ -6863,6 +6883,7 @@ def main() -> None:
     h = rc.add_parser("handoff", help="name the proof lines a result still misses or gets wrong before it is handed on (form only)")
     h.add_argument("files", nargs="+")
     h.add_argument("--qa", action="store_true", help="for a record file, the same check with or without it (card 912)")
+    h.add_argument("--brief", action="store_true", help="before the build: only the owner words and the SCREENS line (card 912)")
     h.set_defaults(fn=rec_handoff)
     fl = rc.add_parser("full-line", help="write the full-check line into each record from a full run's saved log, or into none and say why")
     fl.add_argument("log", help='a saved log with the whole line "FULL <commit>: ALL PASSED of <n>" or "all passed <commit>"')
