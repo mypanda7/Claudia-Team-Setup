@@ -67,6 +67,7 @@ export interface Me {
   isStaff: boolean;
   email: string | null;
   familyAsks?: number;
+  familyAskKeys?: string[];
   aiMembers: boolean;
   stars?: StarsState;
   age?: { lockedUntil: string | null; ask: 'waiting' | 'declined' | null };
@@ -97,9 +98,10 @@ export interface RoomActivity {
   at: string;
   count?: number;
   actions?: number;
+  acts?: string[];
 }
 
-export const TERMS_VERSION = 'v7-2026-12';
+export const TERMS_VERSION = 'v8-2026-12';
 export const ROOM_CONSENT_VERSION = 'r3-2026-12';
 export const REGION_TERMS_VERSIONS: string[] = [];
 
@@ -174,8 +176,12 @@ export interface DirectSummary {
   emailInvite?: true;
   family?: number;
   familyAsk?: number;
+  familyKey?: string;
   askOnly?: true;
   asks?: number;
+  acts?: string[];
+  actsCounted?: number;
+  actsOnly?: true;
   id: number;
   other: { id: number | null; handle: string | null; avatar: string | null; avatarUrl: string | null; status: UserStatus | null; seeded?: boolean; stars?: number; shoutOut: string | null; shortIntro: string | null };
   state: DirectState;
@@ -432,11 +438,13 @@ export interface AdsState {
   mode: AdsMode;
   load: boolean;
   ask: boolean;
-  choices: 'cookie' | 'privacy';
+  choices: 'cookie' | 'privacy' | 'none';
   choice: 'yes' | 'no' | null;
   gpc: boolean;
+  held?: 'yes' | 'no';
 }
-export const ADS_CONSENT_COUNTRIES: readonly string[] = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH'.split(' ');
+export const ADS_CONSENT_COUNTRIES: readonly string[] = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH RE GP MQ GF YT MF AX'.split(' ');
+export const ADS_OPTOUT_COUNTRIES: readonly string[] = ['US', 'PR', 'GU', 'VI', 'AS', 'MP'];
 export const ADS_OPTOUT_DAYS = 365;
 
 export const STAR_ONCE = [

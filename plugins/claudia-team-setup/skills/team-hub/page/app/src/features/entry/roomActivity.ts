@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore, type RefObject } from 'react';
 import { useLocation } from 'react-router';
 import type { RoomActivity } from '@app/shared';
 import { api } from '../../lib/api';
 import { useSession } from '../../lib/sessionContext';
 import { chime } from '../../lib/sound';
+import { markSeen, onSeen, seenKeys, unseenRooms } from '../../lib/seen';
 import { diffActivity } from './activityDiff';
 import { bounceSet } from './bounces';
 
@@ -55,6 +56,28 @@ function setActions(rooms: RoomActivity[]) {
   if (next.size !== actions.size || [...next].some(([id, n]) => actions.get(id) !== n)) actions = next;
 }
 
+export function useCardSeen(card: RefObject<Element | null>, what: string) {
+  useEffect(() => {
+    if (!card.current) return;
+    let inView = false;
+    const tell = () => void (inView && !document.hidden && account != null && markSeen(account, [what]));
+    const watcher = new IntersectionObserver((e) => ((inView = e.at(-1)!.intersectionRatio > 0.2), tell()), { threshold: 0.25 });
+    watcher.observe(card.current);
+    document.addEventListener('visibilitychange', tell);
+    return () => (watcher.disconnect(), document.removeEventListener('visibilitychange', tell));
+  }, [card, what]);
+}
+
+let lastRooms: RoomActivity[] = [];
+function apply() {
+  if (account == null) return;
+  const rooms = unseenRooms(lastRooms, seenKeys(account));
+  setActions(rooms);
+  setUnread(rooms.map((x) => [x.id, x.at]));
+}
+onSeen(() => (apply(), listeners.forEach((f) => f())));
+const readRoom = (id: number) => void (lastRooms = lastRooms.map((r) => (r.id === id ? { ...r, latest: 0 } : r)));
+
 function setAsks(ids: number[] = []) {
   const next = [...ids].sort((a, b) => a - b).join();
   if (next !== asks) (version++, (asks = next));
@@ -68,7 +91,7 @@ function poll(): Promise<void> {
       const r = await api.get<{ rooms: RoomActivity[]; asks?: number[] }>(`/api/groups/mine/activity?active=${active}`);
       const d = diffActivity(primed ? latest : null, r.rooms, openId);
       latest = d.next;
-      if (who === account) (setActions(r.rooms), setUnread(r.rooms.map((x) => [x.id, x.at])), setCounts(r.rooms), setAsks(r.asks));
+      if (who === account) ((lastRooms = r.rooms), apply(), setCounts(r.rooms), setAsks(r.asks));
       d.pulsed.forEach(bounces.start);
       if (d.pulsed.length) (chime(), dispatchEvent(new Event('pc-news')));
       primed = listeners.size > 0;
@@ -85,7 +108,7 @@ function poll(): Promise<void> {
 }
 
 function subscribe(f: () => void, user: number) {
-  if (account !== user) (account = user), (unread = NONE), (counts = NO_COUNTS), (actions = NO_COUNTS), (asks = '');
+  if (account !== user) (account = user), (unread = NONE), (counts = NO_COUNTS), (actions = NO_COUNTS), (asks = ''), (lastRooms = []);
   if (!listeners.size) (lastInput = Date.now()), watch(true);
   listeners.add(f);
   return () => {
@@ -149,9 +172,11 @@ export function useOpenRoom(id: number | null) {
     if (id == null) return;
     openId = id;
     top = null;
+    readRoom(id);
     if (counts.has(id)) (counts = new Map(counts)).delete(id);
+    apply();
     setUnread(unread);
     listeners.forEach((f) => f());
-    return () => void (openId === id && (openId = null));
+    return () => (readRoom(id), void (openId === id && (openId = null)));
   }, [id]);
 }

@@ -3,7 +3,7 @@ import { ApiError } from '../lib/api';
 import { toast } from '../components/ui';
 import { bubbles, chats, hasOlder, isOpen, keep, kept, loadMedia, marks, newestPage, olderPage, options, react, read, quoteOf, removeMessage, send, showing, shownText, take, type Chats } from './chat';
 import { publish, sendFailed, sendHeld } from './Line';
-import { isHeld } from './Confirm';
+import { isHeld, untilUnlocked } from './Confirm';
 import { hubGet } from './link';
 import { face, picture, type Picture } from './picture';
 import { ROOMS, roomId, salesBelowTech } from './rooms';
@@ -103,8 +103,9 @@ async function conversation(id: string, visit = false) {
   const chat = await chats();
   const conv = chat.convs[who.key] ?? [];
   showing(who.id, conv);
-  const last = conv.at(-1);
   const wake = chat.held?.[who.key];
+  const newest = conv.at(-1);
+  const last = ((wake?.standin || (wake?.lost && who.key === 'devops' && !(newest?.from === 'me' && newest.state === 'queued'))) && conv.find((m) => m.id === wake.id)) || newest;
   publish(who.id, { name: who.other.handle!, status: who.session, row: who.key, link: who.link, canStart: who.canStart, attach: who.attach, readable: chat.readable, last, history: chat.history, restoreFailed: chat.restoreFailed, wake: wake?.id === last?.id ? wake : undefined, tellsHeld: !!chat.held, unconfirmed: chat.push?.confirm });
   await loadMedia(who.key, conv);
   const said = (m: (typeof conv)[number]) => {
@@ -197,6 +198,7 @@ async function answer(method: string, path: string, body?: unknown): Promise<unk
       return sent;
     } catch (e) {
       sendHeld(id, isHeld(e));
+      if (isHeld(e) && await untilUnlocked(id)) return answer(method, path, body);
       sendFailed(id, !isHeld(e) && !!draft.body);
       throw e;
     }

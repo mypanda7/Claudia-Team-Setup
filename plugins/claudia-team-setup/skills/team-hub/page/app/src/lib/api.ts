@@ -13,12 +13,15 @@ export class ApiError extends Error {
 }
 
 import { accepted, isAction } from './held.ts';
-import { API_BASE, apiUrl, nativeUrls } from './native.ts';
+import { adUrls, API_BASE, apiUrl, nativeUrls } from './native.ts';
 
 export { API_BASE, apiUrl };
 
+let adPage = false;
+const adHeader = (): Record<string, string> => (adPage ? { 'x-pc-ads': '1' } : {});
+
 async function request<T>(method: string, path: string, body?: unknown, again = false): Promise<T> {
-  const init: RequestInit = { method, credentials: API_BASE ? 'include' : 'same-origin', headers: {} };
+  const init: RequestInit = { method, credentials: API_BASE ? 'include' : 'same-origin', headers: adHeader() };
   if (body instanceof FormData) init.body = body;
   else if (body !== undefined) {
     init.body = JSON.stringify(body);
@@ -33,10 +36,15 @@ async function request<T>(method: string, path: string, body?: unknown, again = 
     throw new ApiError(0, 'network');
   }
   const text = await res.text();
-  const data = text ? (JSON.parse(text, API_BASE ? nativeUrls(API_BASE) : undefined) as unknown) : null;
+  const data = text ? (JSON.parse(text, API_BASE ? nativeUrls(API_BASE) : adPage ? adUrls : undefined) as unknown) : null;
   if (res.status === 403 && (data as { error?: string } | null)?.error === 'not_while_acting') dispatchEvent(new Event('pc-not-while-acting'));
   if (res.headers.get('x-act-consent')) dispatchEvent(new Event('pc-act-consent'));
   const code = (data as { error?: string } | null)?.error;
+  if ((data as { ads?: { load?: boolean } } | null)?.ads?.load) adPage = true;
+  if (res.status === 409 && code === 'ads_reload') {
+    location.reload();
+    return new Promise<T>(() => undefined);
+  }
   if (!again && isAction(method, path) && (await accepted(res.status, code))) return request(method, path, body, true);
   if (!res.ok) throw new ApiError(res.status, code ?? 'server', data);
   if (method !== 'GET') globalThis.dispatchEvent?.(new CustomEvent('pc-did', { detail: `${method} ${path}` }));

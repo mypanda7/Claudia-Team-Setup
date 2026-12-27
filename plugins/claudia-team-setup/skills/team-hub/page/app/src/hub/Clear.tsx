@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Sheet, toast } from '../components/ui';
 import { reloadBoard } from './Board';
 import { hubPost } from './link';
@@ -14,37 +14,60 @@ export const clearAfter = (status: number, n: number) =>
       : { close: false, toast: '', stay: true };
 export const clearBody = (count: number, rev: string) => ({ count, rev });
 
-export function Clear({ count, rev, wide }: { count: number; rev: string; wide: boolean }) {
-  const [asking, setAsking] = useState<{ n: number; rev: string }>();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const now = clearState(count);
-  const close = () => (setAsking(undefined), setFailed(false));
-  const send = async () => {
-    if (busy || !asking) return;
-    setBusy(true);
-    setFailed(false);
-    let status = 0;
-    try {
-      status = (await hubPost('/api/board/clear', clearBody(asking.n, asking.rev))).status;
-    } catch {
-    }
-    setBusy(false);
-    const after = clearAfter(status, asking.n);
-    if (after.close) close();
-    if (after.toast) toast(after.toast);
-    if (after.stay) setFailed(true);
+type Asked = { n: number; rev: string };
+type Run = { busy: boolean; failed?: Asked };
+let run: Run = { busy: false };
+const watchers = new Set<() => void>();
+const set = (next: Run) => {
+  run = next;
+  watchers.forEach((f) => f());
+};
+const watch = (f: () => void) => (watchers.add(f), () => void watchers.delete(f));
+export const clearRunning = () => run;
+
+export async function sendClear(asked: Asked) {
+  if (run.busy) return;
+  set({ busy: true });
+  let status = 0;
+  try {
+    status = (await hubPost('/api/board/clear', clearBody(asked.n, asked.rev))).status;
+  } catch {
+  }
+  const after = clearAfter(status, asked.n);
+  if (after.toast) toast(after.toast);
+  if (after.stay) {
+    if (!watchers.size) toast(FAILED);
+    set({ busy: false, failed: asked });
     void reloadBoard();
+    return;
+  }
+  await reloadBoard();
+  set({ busy: false });
+}
+
+export function Clear({ count, rev, wide }: { count: number; rev: string; wide: boolean }) {
+  const [asking, setAsking] = useState<Asked>();
+  const { busy, failed } = useSyncExternalStore(watch, clearRunning, clearRunning);
+  const shown = asking ?? failed;
+  const now = clearState(count);
+  const close = () => {
+    setAsking(undefined);
+    if (failed) set({ busy, failed: undefined });
   };
-  const words = clearWords(asking?.n ?? count);
+  const send = () => {
+    if (!shown) return;
+    setAsking(undefined);
+    void sendClear(shown);
+  };
+  const words = clearWords(shown?.n ?? count);
   return (
     <>
-      <button type="button" className="btn ghost small" disabled={!now.enabled} onClick={() => setAsking({ n: count, rev })}>{now.label}</button>
-      <Sheet open={!!asking} onClose={close} title={words.title} variant={wide ? 'side' : 'bottom'} focusSelf>
+      <button type="button" className="btn ghost small" disabled={!now.enabled || busy} onClick={() => setAsking({ n: count, rev })}>{now.label}</button>
+      <Sheet open={!!shown} onClose={close} title={words.title} variant={wide ? 'side' : 'bottom'} focusSelf>
         <p>{words.body}</p>
         <p className="note">The board is saved first. You can&apos;t undo this.</p>
-        {failed && <p className="msg err" role="alert">{FAILED}</p>}
-        <button type="button" className="btn ghost block pc-danger" disabled={busy} aria-busy={busy} onClick={() => void send()}>{words.button}</button>
+        {!!failed && <p className="msg err" role="alert">{FAILED}</p>}
+        <button type="button" className="btn ghost block pc-danger" onClick={send}>{words.button}</button>
         <button type="button" className="btn ghost block" onClick={close}>Cancel</button>
       </Sheet>
     </>

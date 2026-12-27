@@ -11,7 +11,7 @@ import { AppHeader, Rail, ChatExpand } from '../entry/Shell';
 import { Centered, renderItems } from './ChatScreen';
 import { groupSends } from './bubbles';
 import { MessageBubble, SendBubble } from './parts';
-import { ReportSheet } from './sheets';
+import { ReportSheet, type ReportTarget } from './sheets';
 import { MediaViewer, type ViewerOpen } from './MediaViewer';
 import { RevealContext, useRevealState } from './reveal';
 import { mergeItems, type Item } from './useChat';
@@ -22,11 +22,12 @@ import { AnonProfileSheet } from './AnonProfileSheet';
 import { AskSheet } from '../entry/AskSheet';
 import { IncognitoIcon } from '../../components/icons';
 import { useHeaderVar } from '../../lib/useHeaderVar';
+import { Frost } from './Frost';
 import { blockedCls, blockedProps, useBlocked } from './Decide';
 import './chat.css';
 
-type Invite = { groupId?: number; groupName: string; member?: boolean; ageNeeded?: boolean; rules?: string; removed?: boolean; retryAt?: string; confidential?: boolean; waiting?: boolean; forAnon?: boolean };
-type Page = { messages: MessageInfo[]; muted: number[] };
+type Invite = { groupId?: number; groupName: string; member?: boolean; ageNeeded?: boolean; rules?: string; removed?: boolean; retryAt?: string; confidential?: boolean; waiting?: boolean; forAnon?: boolean; peek?: boolean };
+type Page = { messages: MessageInfo[]; muted: number[]; view?: 'room' | 'glass' };
 
 const toItems = (ms: MessageInfo[]): Item[] => ms.map((m) => ({ kind: 'message', m }));
 const none = () => undefined;
@@ -45,6 +46,7 @@ export function InviteScreen() {
   const asked = useRef(false);
   const wasIn = useRef(false);
   const [askAs, setAskAs] = useState<boolean | null>(null);
+  const [report, setReport] = useState<ReportTarget | null>(null);
   const ready = Boolean(acting || (me?.accepted && me.ageAsked));
 
   useEffect(() => {
@@ -58,6 +60,7 @@ export function InviteScreen() {
     void (async () => {
       const i = await api.get<Invite>(`/api/invites/${code}`);
       if (!on) return;
+      if (!me && i.peek) return setRoom(i);
       if (!ready) {
         if (asked.current) return;
         asked.current = true;
@@ -68,7 +71,7 @@ export function InviteScreen() {
       asked.current = false;
       if (i.ageNeeded) setDead(true);
       else if (i.member || i.waiting) navigate(`/g/${i.groupId}`, { replace: true });
-      else setRoom(i);
+      else setRoom({ ...i, peek: false });
     })().catch(() => on && setDead(true));
     return () => void (on = false);
   }, [code, loading, me?.id, ready, me?.emailUnconfirmed, again]);
@@ -83,7 +86,30 @@ export function InviteScreen() {
   };
 
   if (dead) return <Centered title={copy.teen.inviteDead} action={<Link className="btn" to="/">{copy.inactive.find}</Link>} />;
-  if (!ready || !room) return <AppHeader />;
+  if (!room || Boolean(room.peek) === ready) return <AppHeader />;
+  if (room.peek) {
+    const enter = async () => {
+      asked.current = true;
+      const m = await ensure({ title: fill(copy.signIn.join, { group: room.groupName }), next: `/invite/${code}`, guestFirst: true });
+      asked.current = false;
+      if (m) return;
+      if (wasIn.current) navigate('/', { replace: true });
+      else setAgain((n) => n + 1);
+    };
+    const card = (
+      <section className="card pc-invite-card pc-peek-card">
+        <button type="button" className="btn block" onClick={() => void enter()}>{copy.teen.joinChat}</button>
+        <button type="button" className="btn ghost block" onClick={() => setReport({ inviteCode: code })}>{copy.chat.reportRoom}</button>
+      </section>
+    );
+    const closed = () => (setDead(true), void refresh().catch(() => undefined));
+    return (
+      <>
+        <RoomReader key={code} name={room.groupName} groupId={room.groupId ?? 0} messages={`/api/invites/${code}/peek`} peek card={card} onGone={closed} />
+        <ReportSheet target={report} onClose={() => setReport(null)} />
+      </>
+    );
+  }
   if (room.retryAt) return <InviteWait name={room.groupName} retryAt={room.retryAt} />;
   if (room.confidential || askAs !== null) {
     const again = () => setAgain((n) => n + 1);
@@ -157,11 +183,12 @@ function InviteWait({ name, retryAt }: { name: string; retryAt: string }) {
   );
 }
 
-export function RoomReader({ name, groupId, messages, rules, title, short, join, joinAnon, onGone, head, card, look }: {
+export function RoomReader({ name, groupId, messages, peek, rules, title, short, join, joinAnon, onGone, head, card, look }: {
   name: string;
   look?: { emoji: string; pictureUrl: string | null; description: string; topicLabel: string };
   groupId: number;
   messages: string;
+  peek?: boolean;
   rules?: string;
   title?: string;
   short?: boolean;
@@ -178,6 +205,7 @@ export function RoomReader({ name, groupId, messages, rules, title, short, join,
   const navigate = useNavigate();
   const [items, setItems] = useState<Item[] | null>(null);
   const [muted, setMuted] = useState<ReadonlySet<number>>(new Set());
+  const [glass, setGlass] = useState(false);
   const [failed, setFailed] = useState(false);
   const [fresh, setFresh] = useState(false);
   const shownId = useRef(0);
@@ -219,6 +247,8 @@ export function RoomReader({ name, groupId, messages, rules, title, short, join,
       try {
         const p = await api.get<Page>(messages);
         if (visit.current !== at) return;
+        setGlass(p.view === 'glass');
+        if (p.view === 'glass') return setItems(null);
         setMuted(new Set(p.muted));
         setItems((prev) => {
           if (prev && !(p.messages.length === 50 && p.messages[0]!.id > lastId(prev))) return mergeItems(prev, p.messages, hasOlder.current);
@@ -277,7 +307,7 @@ export function RoomReader({ name, groupId, messages, rules, title, short, join,
     } else if (el.scrollTop < lastTop.current) stick.current = false;
     lastTop.current = el.scrollTop;
     const first = items?.[0];
-    if (el.scrollTop >= 60 || !hasOlder.current || loadingOlder.current || first?.kind !== 'message') return;
+    if (peek || el.scrollTop >= 60 || !hasOlder.current || loadingOlder.current || first?.kind !== 'message') return;
     loadingOlder.current = true;
     const at = visit.current;
     api.get<Page>(`${messages}?before=${first.m.id}`).then(
@@ -346,6 +376,7 @@ export function RoomReader({ name, groupId, messages, rules, title, short, join,
       <MessageBubble
         {...shared}
         readOnly
+        peek={peek}
         holdPhotos={Boolean(head) && me?.ageBand !== 'teen'}
         m={m}
         mine={isMine(me, m.userId)}
@@ -378,9 +409,10 @@ export function RoomReader({ name, groupId, messages, rules, title, short, join,
             </div>
           </div>
         </header>}
-        <div className="pc-list" ref={listRef} onScroll={onScroll}>
+        <div className={`pc-list${glass ? ' pc-peek-frost' : ''}`} aria-hidden={glass || undefined} ref={listRef} onScroll={onScroll}>
           <div className="pc-list-inner" role="log" aria-label={name}>
-            {failed && !items && <p className="msg err" role="status">{copy.errors.generic}</p>}
+            {glass && <Frost />}
+            {failed && !items && !glass && <p className="msg err" role="status">{copy.errors.generic}</p>}
             {items?.length === 0 && <><span className="pc-panda" aria-hidden="true">🐼</span><p className="pc-system">{copy.chat.empty}</p></>}
             {groups.map((rows) => {
               const { item, first } = rows[0]!;
@@ -396,6 +428,7 @@ export function RoomReader({ name, groupId, messages, rules, title, short, join,
                   last={rows.at(-1)!.last}
                   showTime={rows.at(-1)!.showTime}
                   readOnly
+                  peek={peek}
                   status={null}
                   onJumpTo={jumpTo}
                   part={(i, quoted) => bubble(rows[i]!, { part: true, quoted })}
@@ -405,6 +438,7 @@ export function RoomReader({ name, groupId, messages, rules, title, short, join,
             })}
           </div>
         </div>
+        {glass && <p className="pc-peek-say">{copy.teen.membersOnly}</p>}
         {card ?? <section className="card pc-invite-card">
           {fresh && (
             <button className="pc-new-pill" aria-label={copy.chat.jump} onClick={() => (listRef.current?.scrollTo({ top: listRef.current.scrollHeight }), (stick.current = true), setFresh(false))}>

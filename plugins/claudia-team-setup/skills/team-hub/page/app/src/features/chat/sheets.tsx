@@ -253,12 +253,12 @@ export function DeleteSheet({ target, onClose, onDeleted }: { target: MessageInf
 
 const REASONS: ReportReason[] = ['child_safety', 'threats', 'sexual', 'illegal', 'spam', 'other'];
 
-export type ReportTarget = { messageId?: number; userId?: number; groupId?: number; child?: boolean; background?: boolean; editId?: number; familyInviteId?: number; join?: { part: 'message' | 'question' | 'answer'; id: number } };
+export type ReportTarget = { messageId?: number; userId?: number; groupId?: number; child?: boolean; background?: boolean; editId?: number; familyInviteId?: number; inviteCode?: string; join?: { part: 'message' | 'question' | 'answer'; id: number } };
 
 export function ReportSheet({ target, onClose }: { target: ReportTarget | null; onClose: () => void }) {
   const [reason, setReason] = useState<ReportReason | null>(target?.child ? 'child_safety' : null);
   const [note, setNote] = useState('');
-  const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
+  const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed' | 'slow'>('idle');
   useEffect(() => {
     setReason(target?.child ? 'child_safety' : null);
     setState('idle');
@@ -270,10 +270,11 @@ export function ReportSheet({ target, onClose }: { target: ReportTarget | null; 
     if (!reason) return;
     setState('busy');
     try {
-      await api.post('/api/reports', { reason, groupId: target.groupId, messageId: target.messageId, userId: target.userId, join: target.join, background: target.background, editId: target.editId, familyInviteId: target.familyInviteId, note: note || undefined });
+      if (target.inviteCode) await api.post(`/api/invites/${target.inviteCode}/report`, { reason, note: note || undefined });
+      else await api.post('/api/reports', { reason, groupId: target.groupId, messageId: target.messageId, userId: target.userId, join: target.join, background: target.background, editId: target.editId, familyInviteId: target.familyInviteId, note: note || undefined });
       setState('done');
     } catch (e) {
-      setState(refusedWhileActing(e) ? 'idle' : 'failed');
+      setState(refusedWhileActing(e) ? 'idle' : e instanceof ApiError && e.status === 429 ? 'slow' : 'failed');
     }
   };
   return (
@@ -300,7 +301,7 @@ export function ReportSheet({ target, onClose }: { target: ReportTarget | null; 
           <FormField id="report-note" label={copy.report.note}>
             <textarea id="report-note" value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
           </FormField>
-          {state === 'failed' && <p className="msg err" role="status">{copy.report.failed}</p>}
+          {(state === 'failed' || state === 'slow') && <p className="msg err" role="status">{state === 'slow' ? copy.ads.slow : copy.report.failed}</p>}
           <button className="btn block" disabled={!reason || state === 'busy'} aria-busy={state === 'busy'}>{copy.report.send}</button>
         </form>
       )}
@@ -677,7 +678,7 @@ export function MemberPop({ who, gone, groupId, meId, status, muted, blocked, on
         <button className="btn block" onClick={() => (setConfirming(false), void onBlock(who, true))}>{copy.direct.block}</button>
         <button className="btn ghost block" onClick={() => setConfirming(false)}>{copy.direct.cancel}</button>
       </Sheet>
-      <ImageViewer src={viewing && url ? `${url}/full` : null} fallback={url ?? undefined} alt={fill(copy.direct.viewPicture, { name })} onClose={() => setViewing(false)} />
+      <ImageViewer src={viewing && url ? url.replace(/\?|$/, '/full$&') : null} fallback={url ?? undefined} alt={fill(copy.direct.viewPicture, { name })} onClose={() => setViewing(false)} />
     </>
   );
 }

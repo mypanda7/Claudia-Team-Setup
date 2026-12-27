@@ -14,6 +14,7 @@ import { Tiles, type TileProps } from './Tiles';
 import { LinkCard, linked, type TagAt } from './LinkCard';
 import { HubBody } from '../../hub/links';
 import type { Upload } from './uploads';
+import { useCardSeen } from '../entry/roomActivity';
 import { VideoPlayer } from './VideoPlayer';
 import { AskQuestionSheet } from './AskQuestionSheet';
 import { useBlocked } from './Decide';
@@ -83,20 +84,21 @@ function RunAvatar({ m, status, onProfile, avatarHover }: { m: MessageInfo } & A
   );
 }
 
-export function SendBubble({ ms, mine, first, last, showTime, readOnly, onJumpTo, part, tiles, children, ...avatar }: {
+export function SendBubble({ ms, mine, first, last, showTime, readOnly, peek, onJumpTo, part, tiles, children, ...avatar }: {
   ms: MessageInfo[];
   mine: boolean;
   first: boolean;
   last: boolean;
   showTime: boolean;
   readOnly?: boolean;
+  peek?: boolean;
   onJumpTo: (id: number) => void;
   part: (i: number, quoted: number | undefined) => React.ReactNode;
   tiles: Omit<TileProps, 'items' | 'mine'>;
   children?: React.ReactNode;
 } & AvatarProps) {
   const head = ms[0]!;
-  const grid = gridItems(ms);
+  const grid = peek ? [] : gridItems(ms);
   const tail = ms.at(-1)!;
   const quote = ms.find((m) => !m.deleted && m.replyTo)?.replyTo;
   const editedPart = ms.find((m) => m.editedAt && !m.deleted) ?? null;
@@ -197,6 +199,7 @@ export function MessageBubble(props: {
   avatarHover?: React.HTMLAttributes<HTMLDivElement>;
   pops?: Record<string, number>;
   readOnly?: boolean;
+  peek?: boolean;
   holdPhotos?: boolean;
   part?: boolean;
   quoted?: number;
@@ -228,7 +231,7 @@ export function MessageBubble(props: {
   const collapsed = props.muted && !showMuted && !mine;
   const video = m.media?.kind === 'video';
   const file = m.media?.kind === 'file';
-  const { look, show } = useItemLook(m, { teen: props.teenViewer, mine, hold: Boolean(props.holdPhotos) }, collapsed);
+  const { look, show } = useItemLook(m, { teen: props.teenViewer, mine, hold: Boolean(props.holdPhotos) }, collapsed || props.peek);
   if (collapsed) {
     return (
       <div className="pc-row">
@@ -240,6 +243,7 @@ export function MessageBubble(props: {
     );
   }
   const alt = m.media?.alt || fill(video ? copy.chat.videoFrom : copy.chat.photoFrom, { handle });
+  const peekAlt = m.media?.kind === 'gif' ? copy.chat.menuGif : file ? copy.chat.menuFiles : alt;
   const ok = Boolean(m.media) && look === 'ok';
   const mediaUrl = m.media ? shownUrl(m.media.url, Boolean(props.holdPhotos)) : '';
   const empty = !props.onReact && looking && !m.body && !canDownload(m, look, false);
@@ -302,29 +306,33 @@ export function MessageBubble(props: {
       ) : (
         <>
           {m.replyTo && m.replyTo.id !== props.quoted && <Quote of={m.replyTo} onJumpTo={props.onJumpTo} />}
-          {(m.mediaHidden || (m.media && look !== 'ok')) && (
-            <Covered
-              m={m}
-              look={m.mediaHidden ? 'hidden' : look}
-              onShow={show}
-              onReport={(child) => props.onReport(m, child)}
-              onAccept={props.readOnly ? undefined : props.onAccept}
-            />
-          )}
-          {m.media && file && (
-            <div className="pc-media-hidden">
-              <p><bdi>{m.media.name}</bdi> ({formatBytes(m.media.bytes ?? 0)})</p>
-              <p className="note">{copy.chat.fileWarning}</p>
-              <div className="row wrap-row">
-                <a className="btn ghost small" href={mediaUrl} download={m.media.name}>{copy.chat.download}</a>
-              </div>
-            </div>
-          )}
-          {m.media && ok && video && <VideoPlayer url={mediaUrl} label={alt} poster={m.media.posterUrl && shownUrl(m.media.posterUrl, Boolean(props.holdPhotos))} />}
-          {m.media && ok && !file && !video && (
-            <button className="pc-media" onClick={() => props.onOpenMedia(m.id, alt)}>
-              <img src={mediaUrl} alt={alt} loading="lazy" />
-            </button>
+          {props.peek ? (m.media || m.mediaHidden) && <div className="pc-media-hidden pc-peek-media" role="img" aria-label={peekAlt} /> : (
+            <>
+              {(m.mediaHidden || (m.media && look !== 'ok')) && (
+                <Covered
+                  m={m}
+                  look={m.mediaHidden ? 'hidden' : look}
+                  onShow={show}
+                  onReport={(child) => props.onReport(m, child)}
+                  onAccept={props.readOnly ? undefined : props.onAccept}
+                />
+              )}
+              {m.media && file && (
+                <div className="pc-media-hidden">
+                  <p><bdi>{m.media.name}</bdi> ({formatBytes(m.media.bytes ?? 0)})</p>
+                  <p className="note">{copy.chat.fileWarning}</p>
+                  <div className="row wrap-row">
+                    <a className="btn ghost small" href={mediaUrl} download={m.media.name}>{copy.chat.download}</a>
+                  </div>
+                </div>
+              )}
+              {m.media && ok && video && <VideoPlayer url={mediaUrl} label={alt} poster={m.media.posterUrl && shownUrl(m.media.posterUrl, Boolean(props.holdPhotos))} />}
+              {m.media && ok && !file && !video && (
+                <button className="pc-media" onClick={() => props.onOpenMedia(m.id, alt)}>
+                  <img src={mediaUrl} alt={alt} loading="lazy" />
+                </button>
+              )}
+            </>
           )}
           {m.body && (__HUB__ ? <HubBody n={m.id} text={m.body} /> : <p className="pc-text">{linked(m.body, props.tags)}</p>)}
           {!__HUB__ && m.preview && <LinkCard preview={m.preview} check={props.teenViewer && !mine} />}
@@ -485,6 +493,7 @@ export function VoteCard({ vote, isTarget, onChanged, onReply, drop, tally }: { 
   };
   const total = Math.max(vote.needed, 1);
   const card = useCardHandover();
+  useCardSeen(card, `vote:${vote.id}`);
   return (
     <section ref={card} className={drop ? 'pc-vote pc-drop' : 'pc-vote'} id="vote-card" aria-labelledby="vote-title" tabIndex={-1}>
       <h2 id="vote-title">{isTarget ? copy.vote.targetTitle : fill(copy.vote.cardTitle, { handle: vote.targetHandle })}</h2>
@@ -570,6 +579,7 @@ export function EditVoteCard({ edit, picture, onChanged, drop, tally }: { edit: 
   };
   const c = edit.changes;
   const card = useCardHandover();
+  useCardSeen(card, `edit:${edit.id}`);
   const join = { public: copy.create.public, invite: copy.create.private, hidden: copy.create.hidden, confidential: copy.create.confidential };
   const rows: [string, ReactNode, ReactNode][] = [];
   if (c.name) rows.push([copy.create.name, c.name.from, c.name.to]);
@@ -644,6 +654,8 @@ export function RejoinCard({ r, onChanged, drop, tally, myHandle, onReport }: { 
   const [asking, setAsking] = useState(false);
   const blocked = useBlocked();
   const ai = r.kind === 'ai_invite';
+  const card = useRef<HTMLElement>(null);
+  useCardSeen(card, `ask:${r.id}`);
   const title = fill(r.kind === 'rejoin' ? copy.rejoin.asks : r.kind === 'ask_to_join' ? copy.rejoin.asksJoin : ai ? copy.rejoin.asksAi : copy.rejoin.asksInvite, { handle: r.handle, owner: r.proposer ?? '' });
   const toggle = async (side: 'yes' | 'no' = 'yes') => {
     setBusy(true);
@@ -655,7 +667,7 @@ export function RejoinCard({ r, onChanged, drop, tally, myHandle, onReport }: { 
   if (!ai) {
     const mine = <span className="pc-yourvote"> · {copy.vote.yourVote}</span>;
     return (
-      <section className={drop ? 'pc-vote pc-drop' : 'pc-vote'} aria-label={title}>
+      <section ref={card} className={drop ? 'pc-vote pc-drop' : 'pc-vote'} aria-label={title}>
         <h2>{title}</h2>
         {r.message !== null && (
           <div className="pc-join-msg">
@@ -699,7 +711,7 @@ export function RejoinCard({ r, onChanged, drop, tally, myHandle, onReport }: { 
     );
   }
   return (
-    <section className={drop ? 'pc-vote pc-drop' : 'pc-vote'} aria-label={title}>
+    <section ref={card} className={drop ? 'pc-vote pc-drop' : 'pc-vote'} aria-label={title}>
       <h2>{title}</h2>
       <p>{fillBumps(copy.rejoin.said, { x: r.yes }, tally)}</p>
       <p className="note">{fill(copy.rejoin.needed, { z: r.needed })}</p>

@@ -2,8 +2,12 @@ import { useEffect } from 'react';
 import { copy } from '../copy';
 
 const up: { page: string }[] = [];
+let partner = false;
+export const hasPartnerCode = () => partner;
+export const partnerCodeRuns = () => ((partner = true), show());
+
 const show = () => {
-  const top = up[up.length - 1];
+  const top = partner ? undefined : up[up.length - 1];
   document.title = top ? `${top.page} · ${copy.app.title}` : copy.app.title;
 };
 

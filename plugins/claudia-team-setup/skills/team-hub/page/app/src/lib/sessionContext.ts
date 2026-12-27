@@ -31,6 +31,8 @@ export interface SessionValue {
   acting: ActingInfo | null;
   ageBand: AgeBand | null;
   ads: AdsState | null;
+  setAds: (ads: AdsState | null) => void;
+  adsLine?: boolean;
   accepted: boolean;
   setAccepted: (v: boolean) => void;
   loading: boolean;

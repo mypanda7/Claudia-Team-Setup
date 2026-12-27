@@ -128,6 +128,14 @@ span.pc-at { cursor: inherit; }
 .pc-media { border: 0; padding: 0; background: none; cursor: zoom-in; display: block; border-radius: 12px; width: fit-content; max-width: 100%; }
 .pc-media img { border-radius: 12px; max-height: 320px; width: auto; }
 .pc-media-hidden { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 8px; color: var(--muted); display: grid; gap: 8px; font-size: .85rem; }
+.pc-peek-media { width: min(280px, 66vw); max-width: 100%; aspect-ratio: 4 / 3; background: radial-gradient(circle at 30% 30%, var(--tint), transparent 65%), radial-gradient(circle at 75% 75%, color-mix(in srgb, var(--accent) 25%, var(--card)), transparent 60%), var(--card); }
+.pc-peek-frost { overflow: clip; min-height: 0; }
+.pc-peek-frost .pc-list-inner { filter: blur(2px) brightness(var(--frost-lift)); opacity: .15; }
+.pc-peek-frost .pc-avatar { width: 32px; height: 32px; font-size: 22px; }
+.pc-peek-pic { display: block; width: 200px; height: 140px; border-radius: 14px; }
+.pc-peek-react { display: flex; gap: 4px; }
+.pc-peek-react span { padding: 1px 8px; border-radius: 999px; font-size: 13px; background: var(--card); border: 1px solid var(--line); }
+.pc-peek-say { position: absolute; inset: 42% 24px auto; max-width: 480px; margin: 0 auto; padding: 14px 18px; text-align: center; font-weight: 600; color: var(--fg); background: color-mix(in srgb, var(--card) 55%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border: 1px solid var(--glass-line); border-radius: 16px; box-shadow: var(--shadow); }
 .pc-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: min(280px, 66vw); border-radius: 14px; overflow: hidden; box-shadow: var(--bubble-glow); }
 .pc-tiles.pc-three { grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; aspect-ratio: 3 / 2; }
 .pc-tiles.pc-three > :first-child { grid-row: span 2; }
@@ -491,6 +499,10 @@ span.pc-reaction { display: grid; place-items: center; cursor: default; }
   .pc-chat:has(> .pc-invite-card) > .pc-chat-header { grid-area: 1 / 1; }
   .pc-chat:has(> .pc-invite-card) > .pc-list { grid-area: 2 / 1; }
   .pc-chat:has(> .pc-invite-card) > .pc-composer { grid-area: 3 / 1; }
+}
+@media (min-width: 768px) {
+  .pc-chat:has(> .pc-peek-card) { display: flex; }
+  .pc-peek-card { margin-bottom: 12px; }
 }
 .pc-invite-card .pc-new-pill { bottom: calc(100% + 8px); white-space: nowrap; }
 @media (min-width: 768px) { .pc-invite-card .pc-new-pill { bottom: calc(76px + env(safe-area-inset-bottom)); } }

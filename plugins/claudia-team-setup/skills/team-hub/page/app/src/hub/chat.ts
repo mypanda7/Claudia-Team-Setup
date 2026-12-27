@@ -27,11 +27,12 @@ export interface Chats {
     on?: boolean; listening: boolean; confirm?: boolean; state: 'waiting' | 'waking' | 'asked' | 'expired' | 'unanswered' | 'pushing' | null;
     direct?: boolean; blocked?: boolean; unlock?: { left: number }; release?: PushRelease | null;
   };
-  held?: Record<string, { id: string; state?: string; restored?: true; unconfirmed?: true; skipped?: true }>;
+  held?: Record<string, { id: string; state?: string; restored?: true; unconfirmed?: true; skipped?: true; limit?: true; standin?: true; lost?: true }>;
   history?: 'aside' | 'blocked' | 'full' | 'write_failed';
   restoreFailed?: true;
   password?: boolean;
   noPassword?: boolean;
+  update?: { state: null | 'running' | 'updated' | 'latest' | 'failed' | 'page'; version: string };
 }
 
 export interface PushRelease { digest: string; cards: string[]; repos: Partial<Record<PushRepo, string>>; view?: string; view_detail?: PushDetail }
@@ -304,9 +305,10 @@ function gone(n: number) {
 }
 
 function target(q: HubMessage, conv: HubMessage[]) {
-  const all = conv.filter((x) => x.preview);
   const name = previewName(q.text);
-  return all.findLast((x) => x.preview!.name === name) ?? all.at(-1);
+  if (name) return conv.findLast((x) => x.preview?.name === name);
+  const settled = conv.findLastIndex((x) => x.ask && !isOpen(x, conv));
+  return conv.slice(settled + 1).findLast((x) => x.preview);
 }
 
 export function marks(row: string, conv: HubMessage[]) {
@@ -362,6 +364,8 @@ async function pushPost(path: string, data: object) {
 export const askPush = (rows: string[], rev: string, release?: { digest: string; view: string }) =>
   pushPost('/api/board/push', release ? { rows, rev, release, pin: '' } : { rows, rev });
 export const confirmAddress = (view: string) => pushPost('/api/board/push/confirm', { view });
+export { hubVersion } from './link';
+export const askUpdate = () => pushPost('/api/update', {});
 export const dismiss = (q: string) => act('/api/chat/drop', { q });
 export const discard = async (id: string) => (await act('/api/chat/discard', { id }), gone(num(id)));
 export const retry = (id: string) => act('/api/chat/retry', { id });
