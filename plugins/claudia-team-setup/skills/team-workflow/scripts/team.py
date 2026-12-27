@@ -2008,7 +2008,6 @@ ATTEMPT_LINE = re.compile(r"(?m)^\W*MODEL\**\s*:(.*?)\b((?i:attempt)\b.*?)\s*$")
 ATTEMPT_FORM = "MODEL: <model> (<Name> session), attempt <n> after <model the failed attempt ran on>"
 # P200: QA's verdict lines, "QA: FAIL" or "RE-TEST <commit>: PASS"; attempts_due counts runs from them (P204)
 QA_ROUND = re.compile(r"(?m)^[ \t*#>-]*(?:QA|RE-TEST\b[^\n:]*):[ \t*]*(PASS|FAIL)\b")
-AUDIT_PASS = re.compile(r"(?m)^[ \t*#>-]*(?:AUDIT[ \t:*]*)?VERDICT\b[ \t:*]*PASS\b")
 
 
 def rank(s: str):
@@ -2770,11 +2769,9 @@ PUT_TO_OWNER = re.compile(r"(?i)(?<!not )(?<!yet )(?<!to )(?<!be )(?<!never )(?<
 
 
 def unsettled_problems(n: str, parts: dict) -> list:
-    """card 842: the record holds a QA or audit PASS while an open point in ## Result is not marked. An answer is not
+    """card 842: an open point in ## Result is not marked, looked at before any PASS too (card 912). An answer is not
     required. A marked label line covers its block; else each bullet under it is judged, and the label's own text too
     unless it ends with a colon."""
-    if "PASS" not in QA_ROUND.findall(parts["QA"]) and not AUDIT_PASS.search(parts["Audit"]):
-        return []
     bullet = r"(?:[-*]|\d+[.)]) "
     result = re.sub(rf"\n(?:[ \t]*\n)+(?=[ \t]*{bullet})", "\n", parts["Result"])  # a blank line ends no list
     for m in OPEN_POINT.finditer(result):
@@ -2792,7 +2789,7 @@ def unsettled_problems(n: str, parts: dict) -> list:
                 items.insert(0, head)
         for item in [x for x in items if x.strip()] or [""]:
             if not (re.match(r"\W*(?:none|nothing)\b", item, re.I) or PUT_TO_OWNER.search(" ".join(item.split()))):
-                return [f"PASS on record while an open point is not marked in {n}: {' '.join(m.group(0).split())[:60]}; "
+                return [f"an open point is not marked in {n}: {' '.join(m.group(0).split())[:60]}; "
                         "put it to the owner and mark it `settled` under ## Result"]
     return []
 
@@ -3222,15 +3219,16 @@ def handoff_selftest() -> None:
             code, said = gate(**change)
             assert code == 5 and want in said, (change, want, code, said)
 
-        # card 842: a PASS on record is refused while an open point of the builder is not marked settled or put to the owner
+        # card 842: refused while an open point of the builder is not marked settled or put to the owner, PASS or not (card 912)
         audit = "\n## Audit\nVERDICT: PASS\n"
         for point, qa, due in (
                 ("OPEN LIMITS (P190):\n- ASK PENDING: one question, later.\n", passed, True),
                 ("NEW LIMITS: a long name is cut.\n", f"QA: FAIL\nRE-TEST {sha}: PASS\n", True),
                 ("PENDING: owner 1/0 on the copy, not yet put to the owner.\n", audit, True),
                 ("OPEN LIMITS:\n- one: SETTLED, \"1\".\n- two is open.\n", passed, True),
-                ("NEW LIMITS: a long name is cut.\n", f"QA: FAIL {sha}\n", False),
-                ("NEW LIMITS: a long name is cut.\n", "", False),
+                ("NEW LIMITS: a long name is cut.\n", f"QA: FAIL {sha}\n", True),
+                ("NEW LIMITS: a long name is cut.\n", "", True),
+                ("NEW LIMITS: a long name is cut; settled.\n", "", False),
                 ("PENDING: none (nothing to ship).\n", passed, False),
                 ("NEW LIMITS: PUT TO THE OWNER in Claudia, answer not in yet.\n", passed, False),
                 ("OPEN LIMITS (P190): all SETTLED by the owner:\n- one.\n- two.\n", audit, False),
