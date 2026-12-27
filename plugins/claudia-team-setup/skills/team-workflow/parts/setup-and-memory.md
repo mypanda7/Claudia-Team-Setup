@@ -112,6 +112,7 @@ through the setup-change route (QA, audit, the owner's push word) and, between u
 Flow, per change:
 1. **Record.** The Tech Lead (or AI Team Optimization, with `--source optimization`) records it: `team.py memory add --kind setup-change --source tech-lead
    --evidence <turn> --text "<owner's words> -> <the generic rule>"`.
+   A `setup-change` text with nothing in double quotes is refused (card 902): quote the words or the answer inside it.
    Whichever session hears an owner's rule records it, without asking them again (owner, 2026-12-08).
    Then the session that recorded it sends every standing session in `.handoff/team-sessions.json`
    (except itself) a short notice with `SendMessage`: first line `[claudia-team-setup:<name>]`, second

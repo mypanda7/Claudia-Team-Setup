@@ -156,6 +156,9 @@ def mem_add(a) -> None:
         sys.exit("refused: --evidence (a path, a command or a turn id) is required for this kind.")
     if a.kind == "owner-answer" and a.source not in ("main", "tech-lead"):
         sys.exit("refused: only main or tech-lead may record an owner answer.")
+    # card 902: it cannot tell whose words are quoted; any quote counts, as an answer can be "1"
+    if a.kind == "setup-change" and not any(q.strip() for pair in re.findall(r'"([^"]*)"|\u201c([^\u201d]*)\u201d', a.text) for q in pair):
+        sys.exit('refused: a setup-change note quotes the owner: put their words or their answer in double quotes.')
     rows = read(mem_path())
     row = {"id": next_id(rows, "M"), "date": now(), "kind": a.kind, "source": a.source, "text": a.text}
     for k, v in (("turn", a.turn), ("evidence", a.evidence), ("for", getattr(a, "for")), ("tags", a.tags)):
@@ -654,6 +657,28 @@ def rec_find(a) -> None:
         sys.exit(4)
 
 
+def memory_selftest() -> None:
+    """Card 902: a setup-change note with no quoted words of the owner is refused and nothing is written."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        notes = Path(tmp) / ".handoff" / "memory" / "agent-memory.jsonl"
+
+        def add(text: str, kind: str = "setup-change") -> tuple:
+            p = subprocess.run([sys.executable, __file__, "memory", "add", "--kind", kind, "--evidence", "x", "--text", text],
+                               cwd=tmp, capture_output=True, text=True)  # root() goes by the current folder
+            return p.returncode, p.stdout + p.stderr
+
+        # saved notes first: they prove `notes` is the file written, so the refusals' count below can fail
+        for n, text in enumerate(('The owner answered "1".', "The owner typed \u201ckeep it\u201d."), 1):
+            code, said = add(text)
+            assert (code, len(read(notes))) == (0, n), (text, code, said, "saved in the temporary folder", len(read(notes)))
+        for text in ("The owner wants it.", "The owner's own rule.", 'An empty "" quote, a blank " " one.', "A `code` span."):
+            code, said = add(text)
+            assert code != 0 and "quotes" in said and len(read(notes)) == 2, (text, code, said, len(read(notes)))
+        code, said = add("No quote here.", "fact")
+        assert (code, len(read(notes))) == (0, 3), (code, said, len(read(notes)))
+
+
 def rec_selftest(_a) -> None:
     import os as _os
     import tempfile
@@ -728,13 +753,13 @@ def rec_selftest(_a) -> None:
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle, src/Foo.java.\n", "n") == []
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle.\n", "n") == [f"FILES misses src/Foo.java (in {sha}) in n"]
     parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest", "handoff_selftest",
-             "onefile_selftest")
+             "onefile_selftest", "memory_selftest")
     only = os.environ.get("TEAM_SELFTEST_PART")  # a child run of the parent below (P227)
     if only:
         assert only in parts, only
         globals()[only]()
     else:
-        # The five parts share nothing, and each waits mostly on git: run them side by side (P227).
+        # The parts share nothing, and each waits mostly on git: run them side by side (P227).
         kids = [(p, subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "records", "selftest"],
                                      env={**os.environ, "TEAM_SELFTEST_PART": p}, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True)) for p in parts]
@@ -868,6 +893,16 @@ def onefile_selftest() -> None:
         warns(write(good + "FIX: B1.\n", qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
         for head in ("## QA fix", "## Audit fix T1"):  # a builder's own heading under ## Result stays part of it
             warns(write(f"{good}\n{head}\n\nFIX: B1.\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+        # card 902: a FIX line with no COMMIT above it under its own heading is re-tested on the COMMIT below it
+        under = f"{good}\n## Result (audit fix T1)\nFIX: T1\nDEVIATIONS: none\nCOMMIT: {fixb}\n"
+        got = [x for x in write(under, qa=f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x]
+        assert not got, ("card 902: the re-test names the fix commit", got)
+        warns(write(under, qa=f"RE-TEST {sha}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
+        warns(write(under, qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
+        newer = under + "COMMIT: 5e6f7a8\n"  # of two below, the newest is last
+        warns(write(newer, qa=f"RE-TEST {fixb}: PASS\n"), "has no RE-TEST 5e6f7a8: PASS")
+        own = f"{good}\n### Fix\nCOMMIT: {fixb}\nFIX: B1.\nCOMMIT: 5e6f7a8\n"  # one above under the heading wins
+        warns(write(own, qa="RE-TEST 5e6f7a8: PASS\n"), f"has no RE-TEST {fixb}: PASS")
         # PS19: a FAIL superseded by a later fix commit that passed counts as re-tested; nothing less does
         sup = f"QA: FAIL\nRE-TEST {sha}: FAIL\nSUPERSEDED {sha}: fixed by {fixb}\n"
         gone = f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS"
@@ -878,6 +913,13 @@ def onefile_selftest() -> None:
         warns(write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: FAIL\n"), gone)
         warns(write(fixa, qa=sup), gone)
         warns(write(entry2.lstrip() + fixa, qa=sup + f"RE-TEST {fixb}: PASS\n"), gone)  # the passing commit is the earlier one
+        # card 888: a cited file that is neither in the record's folder nor tracked is named, and it stops nothing
+        inside, kept = t / "shot.png", r / "x" / "a.py"
+        lost = ["D:/nowhere/run.log", "D:/no where/shot one.png", "/tmp/x/dump.txt"]
+        probs = write(good + f"VERIFY: check -> exit 0 ({lost[0]}), `{lost[1]}` and {lost[2]}\n")
+        warns(probs, "cites a file outside its record folder", *lost)
+        fine = f"VERIFY: `{inside.as_posix()}` `{inside}` `{kept.as_posix()}` https://a.example/b.png x/a.py `python tool.py`\n"
+        assert not [x for x in write(good + fine) if "cites a file outside" in x], ("card 888", found(r))
         said = 'OWNER ANSWERS: "Use red now."\n'
         warns(write(good + said, brief=said), "owner answer not in")
         assert not write(good + said, words='- "Use red now."\n'), ("P197: ## Owner words", found(r))
@@ -1092,6 +1134,40 @@ def recommit_problems(r: Path, names: list) -> list:
     return out
 
 
+# Card 888: a file a record cites by an absolute path, outside its own folder and not tracked, can vanish with the proof.
+# shortcut: relative paths are not read, and an unquoted path with a space in it is missed.
+ABS_START = r"(?:[A-Za-z]:[\\/]|/[a-z]/|/tmp/|~[\\/])"
+CITED = re.compile(rf"(?<![\w/\\])(?:(?<=[`\"]){ABS_START}[^`\"\n*?<>|]*?\.\w{{1,8}}(?=[`\"])"
+                   rf"|{ABS_START}[^\s`\"'<>|()*?,;]*\.\w{{1,8}}(?![\w\\/]))")
+
+
+def outside_problems(r: Path, diff: str) -> list:
+    """Each record whose added lines cite such a file, with the files named; a warning, never a stop (card 888)."""
+    cited = {}
+    for name, line in added_by_file(diff):
+        if RECORD_NAME.match(name):
+            cited.setdefault(name, []).extend(CITED.findall(line))
+
+    def kept(cite: str, folder: Path) -> bool:
+        if os.name == "nt":
+            cite = re.sub(r"^/([a-z])/", r"\1:/", cite)
+        path = Path(os.path.expanduser(cite)).resolve()
+        if path.is_relative_to(folder):
+            return True
+        return any(path.is_relative_to(top) and tracked(top, str(path.relative_to(top)))
+                   for top in (repo.resolve() for repo in repos(r)))
+
+    out = []
+    for name, paths in cited.items():
+        folder = (r / name).parent.resolve()
+        lost = [x for x in dict.fromkeys(paths) if not kept(x, folder)]
+        if lost:
+            more = f" and {len(lost) - 3} more" if len(lost) > 3 else ""
+            out.append(f"{name} cites a file outside its record folder: {', '.join(lost[:3])}{more}; keep the proof "
+                       "beside the record, or write what it showed (card 888)")
+    return out
+
+
 def staged_problems(r: Path) -> list:
     """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes,
     and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76).
@@ -1105,14 +1181,13 @@ def staged_problems(r: Path) -> list:
         elif BLOCKED_STAGED.search(n):
             out.append(f"blocked name: {n}{owner_hint(r, n)}")
     diff = run_git(r, "diff", "--cached", "-U0", check=False)
-    for fname, line in added_pieces(r, "--cached", "-U0"):
-        if shaped_secret(line, fname, r):
-            out.append(f"secret shape in {fname}{owner_hint(r, fname)}")  # the value itself is never printed
+    for fname, at in shaped_lines(r, 0, "-U0").items():
+        out.append(f"secret shape in {fname}{owner_hint(r, fname)}: {at}")  # the value itself is never printed
     names = [n for n in names if n]
     stops, soft = [], record_problems(r, names)
     soft += layout_problems(r, names) + red_problems(r, names) + left_out_problems(r) + audit_brief_problems(r, names)
     soft += browser_check_problems(r, names) + board_open_problems(r, diff)
-    soft += unnamed_commit_problems(r) + recommit_problems(r, names)
+    soft += unnamed_commit_problems(r) + recommit_problems(r, names) + outside_problems(r, diff)
     for n in filter(BOARD_FILE.match, names):
         old, new = (run_git(r, "show", f"{at}:{n}", check=False) for at in ("HEAD", ""))
         held, unchecked = board_hold_problems(r, old, new)
@@ -1919,12 +1994,20 @@ def record_problems(r: Path, names: list) -> list:
         for mid in re.findall(r"\bM\d{3,}\b", field(text, "MEMORY")):
             if f'"id": "{mid}"' not in memory:
                 out.append(f"MEMORY {mid} not in the committed memory file ({n}); stage .handoff/memory/agent-memory.jsonl")
-        # PS10: each FIX line is checked against the commit of its own entry: the nearest COMMIT: line above it (the first when none)
+        # PS10: each FIX line is checked against the commit of its own entry: the nearest COMMIT: line above it (the first when
+        # none), or the one below it under its own heading (card 902)
         commits = [(c.start(), re.search(r"\b[0-9a-f]{7,40}\b", c.group(1))) for c in re.finditer(r"(?m)^COMMIT:\s*(.*)$", text)]
         fixed = {}  # 7-char commit id -> True, one per commit a FIX line belongs to
+        heads = [h.start() for h in re.finditer(r"(?m)^#{2,}[ \t]", text)]
         for f in re.finditer(r"(?m)^FIX\b", text):
             above = [s for p, s in commits if p < f.start()]
             own = above[-1] if above else (commits[0][1] if commits else None)
+            # card 902: with no COMMIT above the FIX under its own heading, the newest one below it there is the fix
+            start = max((h for h in heads if h < f.start()), default=0)
+            end = min((h for h in heads if h > f.start()), default=len(text))
+            below = [s for p, s in commits if f.start() < p < end and s]
+            if below and not any(start <= p < f.start() for p, _ in commits):
+                own = below[-1]
             if own:
                 fixed[own.group(0)[:7]] = True
         qa = parts["QA"] if record else staged_text(r, f"{folder}qa-{piece}.md")
@@ -2249,25 +2332,34 @@ def unreviewed(code: str, repo, at: str = "") -> list:
 
 
 def added_by_file(diff: str):
-    """(file, added line) pairs of a git diff. A "+++" line names a file only before that file's first hunk, so an
+    """(file, added line) pairs of a git diff, as numbered_added."""
+    return ((name, line) for name, _, line in numbered_added(diff))
+
+
+def numbered_added(diff: str):
+    """(file, line number, added line) of a git diff. A "+++" line names a file only before that file's first hunk, so an
     added line cannot pass itself off as another file."""
-    name, header = "", True
+    name, header, number = "", True, 0
     for line in diff.split("\n"):
         if line.startswith("diff --git "):
             name, header = "", True
         elif line.startswith("@@"):
             header = False
+            at = re.search(r"\+(\d+)", line)
+            number = int(at[1]) if at else 0
         elif header and line.startswith("+++ "):
             name = (line[6:] if line.startswith("+++ b/") else line[4:]).rstrip("\t\r")
-        elif not header and line.startswith("+"):
-            yield name, line
+        elif not header and line.startswith(("+", " ")):
+            if line.startswith("+"):
+                yield name, number, line
+            number += 1
 
 
 LONG_HEX = re.compile(r"\b[A-Fa-f0-9]{40,}\b")
 
 
-def added_pieces(repo, *args, at: str = ""):
-    """added_by_file of `git diff <args>` for the secret check (card 871): every file is read as text, one with a NUL
+def numbered_pieces(repo, *args, at: str = ""):
+    """numbered_added of `git diff <args>` for the secret check (card 871): every file is read as text, one with a NUL
     byte too (as its text where git has a converter for the file type, not as its own bytes), and a lone carriage return ends a line. A piece with NUL bytes comes a second time without them, as a
     UTF-16 file has one in each character. `at` is the commit the diff ends in, or the index.
     A browser screenshot carries a long hex id of its colour profile, so in a picture, told by its header and only where
@@ -2275,13 +2367,18 @@ def added_pieces(repo, *args, at: str = ""):
     out = subprocess.run([*PLAIN_GIT, "-C", str(repo), "diff", "--text", "--no-ext-diff", *args], capture_output=True)
     if out.returncode:
         raise SystemExit(f"STOP: git diff failed, so nothing was checked: {out.stderr.decode('utf-8', 'replace').strip()[:200]}")
-    for name, line in added_by_file(out.stdout.decode("utf-8", errors="replace")):
+    for name, number, line in numbered_added(out.stdout.decode("utf-8", errors="replace")):
         for piece in line[1:].split("\r"):
             if LONG_HEX.search(piece) and is_picture(raw := staged_bytes(repo, name, at)) and b"\0" in raw[:8000]:
                 piece = LONG_HEX.sub(" ", piece)
-            yield name, "+" + piece
+            yield name, number, "+" + piece
             if "\0" in piece:
-                yield name, "+" + piece.replace("\0", "")
+                yield name, number, "+" + piece.replace("\0", "")
+
+
+def added_pieces(repo, *args, at: str = ""):
+    """(file, added piece) pairs, as numbered_pieces: a merge's parents number the same line differently."""
+    return ((name, piece) for name, _, piece in numbered_pieces(repo, *args, at=at))
 
 
 def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: list = None, at: str = "") -> bool:
@@ -2334,6 +2431,16 @@ def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: lis
     if repo is None or not MADE_UP_OK.search(path):
         return True
     return bool(KEY_FORMAT.search(line)) or any(v in line for v in settings_values(str(repo)))
+
+
+def shaped_lines(repo, cut: int, *args, project=None, notes=None) -> dict:
+    """{file: "line 2, 4"} of the refused lines of the staged diff, every line read, for the notes. `cut` is what the caller's
+    check drops from a diff line (0: nothing, 1: the "+")."""
+    found = {}
+    for name, number, line in numbered_pieces(repo, "--cached", *args):
+        if shaped_secret(line[cut:], name, repo, project, notes):
+            found.setdefault(name, {})[str(number)] = True  # a line can come in several pieces
+    return {n: "line " + ", ".join(x) for n, x in found.items()}
 
 
 def stop_line(probs: list) -> str:
@@ -3304,7 +3411,7 @@ def rec_git_selftest() -> None:
         assert "blocked name: .handoff/gateway/maps/m.json" in probs, probs
         assert all(f"blocked name: .handoff/{f}" in probs for f in kept), probs
         assert "outside .handoff/: out.txt" in probs, probs
-        assert "secret shape in .handoff/b.md" in probs, probs
+        assert "secret shape in .handoff/b.md: line 1" in probs, probs
         assert not any("zqvalsecret" in x for x in probs)
         sha = hashlib.sha1(b"zq-made-up").hexdigest()
         real = run_git(r, "rev-parse", "HEAD").strip()
@@ -3314,10 +3421,10 @@ def rec_git_selftest() -> None:
         (r / ".handoff" / "h.md").write_text(f"commit token = {sha}\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         probs = commit_problems(r)
-        assert "secret shape in .handoff/e.md" not in probs, "a commit of this repo passes with no git word (card 871)"
-        assert "secret shape in .handoff/f.md" in probs, "an id nothing proves stops on a git line too (card 871)"
-        assert "secret shape in .handoff/g.md" in probs, "a bare 40-hex that is no commit still counts"
-        assert "secret shape in .handoff/h.md" in probs, "token = <value> still counts on a git line"
+        assert not any(p.startswith("secret shape in .handoff/e.md") for p in probs), "a commit of this repo passes with no git word (card 871)"
+        assert "secret shape in .handoff/f.md: line 1" in probs, "an id nothing proves stops on a git line too (card 871)"
+        assert "secret shape in .handoff/g.md: line 1" in probs, "a bare 40-hex that is no commit still counts"
+        assert "secret shape in .handoff/h.md: line 1" in probs, "an assigned token still counts on a git line"
         (r / ".handoff" / "checkpoints").mkdir(exist_ok=True)  # PS34: the stop says whose file it is, when that is knowable
         (r / ".handoff" / "checkpoints" / "dev.md").write_text("working in t9\n", encoding="utf-8")
         assert owner_hint(r, ".handoff/t9/k.md") == " (named in checkpoint: dev)", owner_hint(r, ".handoff/t9/k.md")
@@ -3328,8 +3435,8 @@ def rec_git_selftest() -> None:
         (r / ".handoff" / "j.md").write_text(f"    {kw}: process.env.DB_PASSWORD || 'zq-typed',\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         probs = commit_problems(r)
-        assert "secret shape in .handoff/i.md" not in probs, ("P116", probs)
-        assert "secret shape in .handoff/j.md" in probs, ("P116: a typed fallback still counts", probs)
+        assert not any(p.startswith("secret shape in .handoff/i.md") for p in probs), ("P116", probs)
+        assert "secret shape in .handoff/j.md: line 1" in probs, ("P116: a typed fallback still counts", probs)
         # Owner, 2026-11-27: FILES vs commit, MEMORY committed, FIX re-tested, owner quotes on record.
         subprocess.run(git + ["reset", "-q"], check=True)
         for f in ("b.md", "e.md", "f.md", "g.md", "h.md"):
@@ -4542,7 +4649,41 @@ def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool, p
     if remote != [sha]:
         raise SystemExit(f"STOP: ls-remote {branch} does not show the pushed commit")
     print(f"pushed {sha[:7]} ({n} commit(s)) to {branch}; ls-remote {sha}")
+    try:
+        if branch == "main":  # a side branch makes nothing live
+            live_copies(repo, base, sha, Path(project) if project else repo_top(repo)[0])
+    except (Exception, SystemExit) as e:  # the push is done: a failing list must not hide that
+        print(f"note: could not list work copies ({type(e).__name__}); the push above stands")
     return sha
+
+
+def live_copies(repo: Path, base: str, sha: str, project: Path) -> None:
+    """Card 888: list the clean work copies whose HEAD this push made live, each with the record that names it and that
+    record's MODEL line. It lists only and removes nothing."""
+    new = set(run_git(repo, "rev-list", f"{base}..{sha}").split())
+    listed = run_git(repo, "worktree", "list", "--porcelain").splitlines()
+    records, found = None, False
+    for path in [x[len("worktree "):] for x in listed if x.startswith("worktree ")][1:]:  # the first is the main one
+        head = run_git(path, "rev-parse", "HEAD", check=False).strip()  # "" for a folder that is gone
+        if head not in new:
+            continue
+        try:
+            if run_git(path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal").strip():
+                continue
+        except SystemExit:  # no answer is not "clean"; the other copies are still listed
+            print(f"work copy not checked: {path} ({head[:7]}); its git status failed, so it may hold unsaved work")
+            continue
+        if records is None:
+            records = [(f, f.read_text(encoding="utf-8", errors="replace")) for f in project.glob(".handoff/*/record-*.md")]
+        here = re.compile(re.escape(Path(path).name) + r"(?![\w-])", re.I)
+        named = ([x for x in records if any(head.startswith(c) for c in claims(x[1]))]
+                 or [x for x in records if here.search(x[1])])
+        who = "; ".join(f"{f.name}: {', '.join(re.findall(r'(?m)^MODEL:[ \t]*(.+?)[ \t\r]*$', text)) or 'no MODEL line'}"
+                        for f, text in named[:3])
+        print(f"work copy now live: {path} ({head[:7]}); {who or 'maker not found'}")
+        found = True
+    if found:
+        print("each had no unsaved change; check it is not in use before removing it (nothing was removed)")
 
 
 def plugin_update(project) -> None:
@@ -4917,12 +5058,13 @@ def git_commit_team(a) -> None:
     hits = 0 if own_list(repo, a.words) else word_hits(added_lines(diff) + "\n" + msg, a.words)
     project = words_project(a.words)
     notes = []
-    shaped = [shaped_secret(l[1:], n, repo, project, notes) for n, l in added_pieces(repo, "--cached")]  # every line, for the notes
-    shaped = any(shaped)
+    shaped = shaped_lines(repo, 1, project=project, notes=notes)
     if blocked or hits or shaped:
         why = [x for x in (blocked and "blocked name", hits and f"{hits} private-word hit(s)", shaped and "secret shape") if x]
         run_git(repo, "reset", "-q", "--", *files, check=False)
         print("STOP: " + "; ".join(why) + "; nothing committed, files unstaged")
+        for f, at in shaped.items():
+            print(f"{f}: {at}")
         for note in notes:
             print(f"unreviewed match: {note} (look at it, then add the short hash to {PAGE}-reviewed.txt)")
         sys.exit(5)
@@ -5017,6 +5159,98 @@ def chain_setup_change(a) -> None:
             print("next: send the RULE: notice to " + ", ".join(names))
     if bad:
         sys.exit(6)
+
+
+def live_copies_selftest() -> None:
+    """Card 888: a real push lists the clean work copies whose commits it made live, with who made them; all stay."""
+    import contextlib
+    import io
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        origin, repo = t / "origin.git", t / "repo"
+
+        def g(at: Path, *args) -> str:
+            return run_git(at, "-c", "user.name=t", "-c", "user.email=t@t", *args).strip()
+
+        def commit(at: Path, name: str) -> str:
+            (at / name).write_text(name, encoding="utf-8")
+            g(at, "add", name)
+            g(at, "commit", "-qm", name)
+            return g(at, "rev-parse", "HEAD")
+
+        def copy(name: str, own: bool = True) -> Path:
+            at = t / name
+            g(repo, "worktree", "add", "-q", "-b", name, str(at), "main")
+            if own:
+                commit(at, name + ".txt")
+            return at
+
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        (repo / ".gitignore").write_text(".handoff/\n", encoding="utf-8")
+        g(repo, "add", ".gitignore")
+        commit(repo, "base.txt")
+        g(repo, "remote", "add", "origin", str(origin))
+        g(repo, "push", "-q", "origin", "main")
+        fresh = copy("wc-fresh", own=False)
+        done, lone, dirty, held = copy("wc-done"), copy("wc-lone"), copy("wc-dirty"), copy("wc-held")
+        (dirty / "unsaved.txt").write_text("x", encoding="utf-8")
+        g(repo, "config", "status.showUntrackedFiles", "no")  # hides wc-dirty's only change from a plain git status
+        broken = copy("wc-broken")
+        (broken / "unsaved.txt").write_text("x", encoding="utf-8")
+        Path(g(broken, "rev-parse", "--absolute-git-dir"), "index").write_bytes(b"damaged")  # git status fails here
+        for name in ("wc-done", "wc-lone", "wc-dirty", "wc-broken"):
+            g(repo, "merge", "-q", "--no-ff", "-m", name, name)
+        sha = g(repo, "rev-parse", "HEAD")
+        (repo / ".handoff" / "t1").mkdir(parents=True)
+        (repo / ".handoff" / "t1" / "record-P1.md").write_text(
+            f"## Result\nMODEL: m1 (Developer session)\nCOMMIT: {g(done, 'rev-parse', '--short', 'HEAD')} x\n",
+            encoding="utf-8")
+
+        def push(dry: bool, branch: str = "main") -> str:
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                push_checked(repo, sha, branch, None, dry, anyway="selftest")
+            return said.getvalue()
+
+        assert "work copy" not in push(True), "card 888: a dry run lists nothing"
+        said = push(False)
+        rows = {Path(m[1]).name: m[2] for m in re.finditer(r"(?m)^work copy now live: (.+) \([0-9a-f]{7}\); (.*)$", said)}
+        assert "wc-dirty" not in rows, "card 888: new, unsaved files count even where git is set to hide them"
+        assert "wc-broken" not in rows, "card 888: a copy whose git status fails is not called clean"
+        assert re.search(r"(?m)^work copy not checked: .*wc-broken ", said), "card 888: a copy that is not checked is named"
+        assert set(rows) == {"wc-done", "wc-lone"}, ("card 888: the copies listed", said)
+        assert "record-P1.md" in rows["wc-done"] and "m1 (Developer session)" in rows["wc-done"], said
+        assert rows["wc-lone"] == "maker not found" and "nothing was removed" in said, said
+        assert all(x.is_dir() for x in (fresh, done, lone, dirty, held, broken)), "card 888: nothing is removed"
+        g(repo, "push", "-q", "origin", "wc-fresh:refs/heads/side")
+        sha = g(held, "rev-parse", "HEAD")
+        said = push(False, "side")
+        assert "pushed " in said and "work copy" not in said, "card 888: a push to a side branch makes no copy live"
+        sha, real = commit(repo, "list.txt"), run_git
+
+        def no_list(at, *args, **kw) -> str:
+            if args[:2] == ("worktree", "list"):
+                raise SystemExit("git worktree list failed")
+            return real(at, *args, **kw)
+
+        globals()["run_git"] = no_list
+        try:
+            said = push(False)
+        except SystemExit:
+            said = ""
+        finally:
+            globals()["run_git"] = real
+        assert run_git(origin, "rev-parse", "main").strip() == sha, "card 888: the push itself is done"
+        assert "note: could not list work copies" in said, "card 888: a failing git list must not make a push look failed"
+        (repo / ".handoff" / "t1" / "record-P2.md").mkdir()  # a record that cannot be read
+        sha = commit(repo, "more.txt")
+        g(repo, "merge", "-q", "--no-ff", "-m", "held", "wc-held")
+        sha = g(repo, "rev-parse", "HEAD")
+        said = push(False)
+        assert "pushed " in said and "note: could not list work copies" in said, ("card 888: a push stays a push", said)
+    print("live copies selftest ok")
 
 
 def push_gate_selftest() -> None:
@@ -5616,8 +5850,78 @@ def watched_selftest() -> None:
         assert stops("app/a.ts", good), "M0872: an unknown source commit"
 
 
+def secret_line_selftest() -> None:
+    """Card 889: a secret-shape stop names the file and line numbers, and carries no repair and no line content."""
+    import contextlib
+    import io
+    import tempfile
+    kw, read = "pass" + "word", "process.env.DB_PASSWORD"  # built here, so no line of this file is a shape
+    typed, mark, key = "zq-typed-1", "zqMarker", "S" + "K_" + "A" * 20
+    shared = f"const {mark} = connect({{ host: process.env.DB_HOST, {kw}: {read}, x: true }});"
+    lines = (shared, f"{kw}: {read} || '{typed}',", f"{kw}: {read} ?? '{typed}';", f"{kw} = '{typed}';",
+             f"const pw = '{typed}', {kw} = {read};", f"{kw}: {read}, {kw}: '{typed}',", f"{kw}: {typed}, {kw}: {read},",
+             f"{kw}: {read}, x, // {mark}", f"{'tok' + 'en'}: {read}, {mark}", f"{kw}: process.env.{key}, {mark}: 1",
+             f"+  {kw}: {read}, {mark}", *(f"db({{ {v}, {kw}: {read} }});" for v in (f"user: {mark}", f"...{mark}", mark)))
+    with tempfile.TemporaryDirectory() as tmp:
+        r = Path(tmp)
+        g = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(g + ["init", "-q"], check=True)
+        (r / "c.mts").write_text("const a = 1;\n" * 5, encoding="utf-8")
+        subprocess.run(g + ["add", "."], check=True)
+        subprocess.run(g + ["commit", "-qm", "init"], check=True)
+        words = r / ".git" / "w.txt"
+        words.write_text("zqbrand\n", encoding="utf-8")
+
+        def clean(said: str) -> str:
+            assert not any(w in said for w in (mark, typed, read, key)), "line printed"
+            return said
+
+        def commit(text, name="s.mts") -> str:
+            (r / name).write_text(text, encoding="utf-8")
+            said = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(said):
+                    git_commit_team(argparse.Namespace(repo=tmp, files=[name], message="m", bump=False,
+                                                       words=str(words), trailer=""))
+            except SystemExit:
+                return clean(said.getvalue())
+            raise AssertionError("a refused line was committed")
+
+        def saved(text, name="check.mjs", *extra) -> list:
+            f = r / ".handoff" / "t" / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text, encoding="utf-8")
+            subprocess.run(g + ["add", "-f", f".handoff/t/{name}", *extra], check=True)
+            probs = commit_problems(r)
+            subprocess.run(g + ["reset", "-q"], check=True)
+            f.unlink()
+            clean("\n".join(probs))
+            return probs
+
+        stop = "STOP: secret shape; nothing committed, files unstaged\n"
+        for n, line in enumerate(lines):
+            text = f"const a = 1;\n{line}\n"
+            out = commit(text)
+            assert out == stop + "s.mts: line 2\n", (n, "the commit stop is the file and line number only", out)
+            for name in ("check.mjs", "note.md"):
+                probs = saved(text, name)
+                assert probs == [f"secret shape in .handoff/t/{name}: line 2"], (n, "a records stop", probs)
+                assert stop_line(probs) == "STOP: do not commit; tell the owner", (n, "plain stop line")
+        two = f"a\n{shared}\nb\n{lines[1]}\n"
+        assert commit(two) == stop + "s.mts: line 2, 4\n", "every line is named"
+        assert saved(two) == ["secret shape in .handoff/t/check.mjs: line 2, 4"], "every line is named"
+        added = "const a = 1;\n" * 3 + shared + "\n" + "const a = 1;\n" * 2
+        assert commit(added, "c.mts") == stop + "c.mts: line 4\n", "the number is the file's own line"
+        out = commit(f"{shared}\n// zqbrand\n")
+        assert out == "STOP: 1 private-word hit(s); secret shape; nothing committed, files unstaged\ns.mts: line 1\n", out
+        (r / "out.txt").write_text("x\n", encoding="utf-8")
+        probs = saved(shared + "\n", "check.mjs", "out.txt")
+        assert probs == ["outside .handoff/: out.txt", "secret shape in .handoff/t/check.mjs: line 1"], probs
+
+
 def git_selftest() -> None:
     watched_selftest()
+    secret_line_selftest()
     import contextlib
     import io
     import tempfile
@@ -6510,7 +6814,7 @@ def main() -> None:
     gy = g.add_parser("sync", help="fast-forward the branch to origin, nothing else")
     gy.add_argument("--repo")
     gy.set_defaults(fn=git_sync)
-    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), ready_selftest(), board_hold_selftest(), records_only_selftest(),
+    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), live_copies_selftest(), ready_selftest(), board_hold_selftest(), records_only_selftest(),
                                                   print("git selftest ok")))
 
     bo = sub.add_parser("board").add_subparsers(dest="cmd", required=True)
