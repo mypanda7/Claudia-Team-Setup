@@ -46,7 +46,10 @@
   TypeScript files, is no secret shape either (owner, 2026-12-14): one of `string`, `number`, `boolean`, `unknown`
   or `CryptoKey`, with at most one `| null` or `| undefined`, then only `;`, `,`, `}`, `)` or the line end (P201). In the
   Team Hub page's `sync-manifest.json`, and in no other file, a line that is only a `source` or `clean` file hash (64
-  lowercase hex) or a `sourceCommit` id (40), with or without its comma, is no secret shape (PS63).
+  lowercase hex) or a `sourceCommit` id (40), with or without its comma, is no secret shape (PS63). A `watched` line there
+  (`"<app file>": "<hash>"`) passes too, but a file fingerprint passes only if it matches the real file, only in that
+  one list file (owner, 2026-12-27, M0872): the check computes it from that app file at the manifest's `sourceCommit`,
+  in the project the commit is made for (`--words`), and with no such proof the line stops.
   The built Team Hub page (`skills/team-hub/page-dist/`) has its own narrow exceptions in `commit-team` (card 723).
   In its `sha256.txt` the fingerprint that opens a line passes only when it is that of the staged file the line names;
   the rest of the line is checked as usual. In its `source.txt` a line that is only one 40-character id passes only
