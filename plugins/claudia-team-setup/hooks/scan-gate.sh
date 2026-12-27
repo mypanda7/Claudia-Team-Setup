@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse hook: a whole-drive scan is refused (see scan-gate.py) (card 839),
-# and marshal's shell takes only reads (card 850).
+# marshal's shell takes only reads (card 850), and a sub-agent's way to a secret is shut (card 911).
 # Finds a Python and hands over to scan-gate.py. Always exits 0; a missing Python lets the call through.
 dir="$(cd "$(dirname "$0")" && pwd)"
 for py in python python3 py; do

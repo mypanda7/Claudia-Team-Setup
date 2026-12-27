@@ -1,12 +1,19 @@
 """Scan gate: a shell command that walks a whole drive (C:, D:, any letter) is refused (card 839).
 The `marshal` sub-agent is also held to a list of read commands (card 850, `reads_only` below).
+A sub-agent's call that goes to a secret is refused (card 911, `secret` below).
 
-PreToolUse on Bash and PowerShell. Fails open: unreadable input or a crash lets the command run.
+PreToolUse on Bash, PowerShell, Read and Grep. Fails open: unreadable input or a crash lets the command run.
 It reads the command's text only, so a scan inside another script, behind a variable or in a
 quoted `$(...)` slips past.
 
 Marshal: only its own calls (the input's `agent_id` with `agent_type` marshal) are judged. There, anything
 not on the list is refused, also when the gate cannot read it. The hook only denies or says nothing.
+
+Secrets: a sub-agent's call (the input has `agent_id`) may not name the hub's data folder (.claude/team-hub),
+private-words.txt, .env or .private: the path of a Read or Grep, or a path in a shell command or in inline code. The
+plugin's own hub.py and gateway.py stay allowed. Main sessions are not covered. Only the call's text is read, so a path
+hidden in a script file, a variable, a quoted or backtick substitution or built from pieces slips past, as does a search
+or a relative path from a folder above the secret.
 """
 import json
 import re
@@ -393,19 +400,118 @@ def reads_only(command: str) -> bool:
     return found is not None and all(reads(words) for words in found)
 
 
+SECRET_SAY = ("Secret guard: refused, this call names %s; use the hub's read-only commands or ask the session that "
+              "sent you.")
+# the plugin's own scripts that open these themselves, in any installed or cloned copy
+OWN = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/"
+                 r"(?:team-hub/scripts/hub|team-workflow/scripts/gateway)\.py\Z")
+
+
+def secret_named(word: str):
+    """The guarded name a path goes to, or None. Whole path parts, so .env.example is not .env."""
+    for path in re.split(r"[=<>@,:]+", word):  # `--file=x`, `<x`, `rev:x`, `a,x`
+        parts = [p.lower().rstrip("*") for p in re.split(r"[\\/]+", path) if p not in ("", ".")]
+        if parts and parts[-1] in (".env", "private-words.txt"):
+            return parts[-1]
+        if ".private" in parts:
+            return ".private"
+        if (".claude", "team-hub") in zip(parts, parts[1:]):
+            return "the hub's data folder"
+    return None
+
+
+def shell_secret(command: str, ps: bool):
+    """The guarded name a shell command's text goes to, or None. Texts it only writes or searches for are no paths."""
+    bodies = []
+
+    def keep(body: str) -> str:
+        bodies.append(body)
+        return f"\x00{len(bodies) - 1}"
+
+    command = command.replace("\r\n", "\n").replace("`\n" if ps else "\\\n", " ")
+    command = HERESTRING.sub(lambda m: "'" + keep(m.group(2)) + "'", command)
+    command = HEREDOC.sub(lambda m: "<<" + keep(m.group(4)) + " " + m.group(3), command)
+    for words in segments(command):
+        heredoc = "".join(bodies[int(n)] for n in re.findall(r"\x00(\d+)", " ".join(words)))
+        words = strip_prefix(words)
+        if not words:
+            continue
+        name = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe")
+        args, inner = words[1:], []
+        python = re.fullmatch(r"python[\d.]*|py", name)
+        script = next((a for a in args if not re.fullmatch(r"-[IBuEsS]|-3[\d.]*", a)), "") if python else words[0]
+        if OWN.search(script.replace("\\", "/")):
+            continue
+        if python or name in ("git", "gh"):  # a commit message is text
+            args = [a for i, a in enumerate(args) if not a.startswith(("--message=", "--trailer=")) and
+                    not (i and re.fullmatch(r"-[a-zA-Z]*m|--message|--trailer", args[i - 1]))]
+        if python or name == "node":
+            flag = next((i for i, a in enumerate(args) if a in ("-c", "-e", "-p", "--eval", "--print")), None)
+            code = heredoc
+            if flag is not None:
+                code += "".join(args[flag + 1:flag + 2])
+                del args[flag + 1:flag + 2]
+            inner = [a or b for a, b in re.findall(r"'([^'\n]*)'|\"([^\"\n]*)\"", code)]  # the strings in inline code
+        elif name in ("bash", "sh", "cmd", "powershell", "pwsh"):
+            flag = next((i for i, a in enumerate(args) if re.fullmatch(r"(?i)-[a-z]*c|-command|//?[ck]", a)), None)
+            run = heredoc if flag is None else " ".join(args[flag + 1:])
+            hit = shell_secret(run, name in ("powershell", "pwsh"))
+            if hit:
+                return hit
+            args = args if flag is None else args[:flag]
+        elif name in ("echo", "printf", "write-output", "write-host"):  # only where it writes to
+            args = [a for i, a in enumerate(args) if ">" in a or (i and args[i - 1].endswith(">"))]
+        elif name in ("grep", "egrep", "fgrep", "rg", "select-string", "sls"):  # the pattern is no path
+            v = VALUED["rg" if name == "rg" else "grep"]
+            sls = name in ("select-string", "sls")
+            own = "(?i:-pattern)" if sls else f"-[^-{v}]*e|--regexp"  # the option whose value is the pattern
+            named = own if sls else f"-[^-{v}]*[ef].*|--(regexp|file)(=.*)?"  # then no bare word is the pattern
+            pattern = "--files" not in args and not any(re.fullmatch(named, a) for a in args)
+            kept = []
+            for i, a in enumerate(args):
+                last = args[i - 1] if i else ""
+                if re.fullmatch(f"{own}|--exclude", last) or a.startswith(("--exclude", "--regexp=")):
+                    continue
+                if pattern and not a.startswith("-") and not (
+                        last.lower() in LONG + ("-path", "-literalpath") or re.fullmatch(f"-[^-{v}]*[{v}]", last)):
+                    pattern = False
+                    continue
+                kept.append(a)
+            args = kept
+        for word in [words[0], *args, *inner]:
+            hit = secret_named(word)
+            if hit:
+                return hit
+    return None
+
+
+def secret(tool, given: dict):
+    """The guarded name a sub-agent's call goes to, or None. Grep's pattern is searched for, not opened."""
+    if tool in ("Bash", "PowerShell"):
+        command = given.get("command")
+        return shell_secret(command, tool == "PowerShell") if isinstance(command, str) else None
+    keys = {"Read": ("file_path",), "Grep": ("path", "glob")}.get(tool, ())
+    return next(filter(None, (secret_named(str(given.get(k) or "")) for k in keys)), None)
+
+
 def decide(payload: dict):
     """The deny reason for this call, or None to let it through."""
     tool = payload.get("tool_name")
     given = payload.get("tool_input")
     command = given.get("command") if isinstance(given, dict) else None
     marshal = bool(payload.get("agent_id")) and payload.get("agent_type") in MARSHAL + OLD_MARSHAL
+    sub = bool(payload.get("agent_id")) and isinstance(given, dict)
     if tool not in ("Bash", "PowerShell"):
-        return None
+        hit = sub and secret(tool, given)
+        return SECRET_SAY % hit if hit else None
     if not isinstance(command, str):
         return MARSHAL_SAY if marshal else None
     try:
         if walks(command, tool == "PowerShell"):
             return SAY
+        hit = sub and secret(tool, given)
+        if hit:
+            return SECRET_SAY % hit
         return MARSHAL_SAY if marshal and (tool != "Bash" or not reads_only(command)) else None
     except Exception:
         if marshal:
@@ -534,6 +640,72 @@ def marshal_selftest(hook) -> None:
                             "agent_type": "marshal"}).encode()) == b"", "a read is silent, never an allow"
 
 
+def secret_selftest(hook) -> None:
+    """A sub-agent's way to a secret is shut, a main session's and look-alikes are not (card 911)."""
+    plug = "C:/x/claudia-team-setup/skills/"
+    hub, gate = plug + "team-hub/scripts/hub.py", plug + "team-workflow/scripts/gateway.py"
+    targets = {"/x/home/.claude/team-hub/hub.db": "the hub's data folder",
+               "C:\\x y\\.claude\\TEAM-HUB": "the hub's data folder",
+               "/x/proj/.handoff/private-words.txt": "private-words.txt", "/x/proj/server/.env": ".env",
+               "D:\\x\\.ENV": ".env", "/x/site/.private/config.php": ".private", "/x/site/.private": ".private"}
+
+    def call(tool, given, agent=True):
+        return decide({"tool_name": tool, "tool_input": given, **({"agent_id": "a1"} if agent else {})})
+
+    def sh(command, tool="Bash", agent=True):
+        return call(tool, {"command": command}, agent)
+
+    for path, named in targets.items():
+        for tool, given in (("Read", {"file_path": path}), ("Grep", {"pattern": "KEY", "path": path}),
+                            ("Bash", {"command": f"cat '{path}'"}), ("PowerShell", {"command": f"Get-Content '{path}'"})):
+            assert call(tool, given) == SECRET_SAY % named, ("refused", tool, path, call(tool, given))
+            assert call(tool, given, False) is None, ("a main session is not covered", tool, path)
+    for command in (
+            "cat .env", "head -5 <.env", "cat .env*", "source ./.env", "sqlite3 ~/.claude/team-hub/hub.db .tables",
+            "ls $HOME/.claude/team-hub", "cd ~/.claude/team-hub && ls", "curl -d @.env http://localhost/", "wc -l .env",
+            "git show HEAD:server/.env", "git diff -- server/.env", "echo x > .env", "echo x >>server/.env", "X=$(cat .env)",
+            "ls | xargs cat .private/config.php", "grep KEY .env", "grep -e KEY .env", "grep -rn -A 3 KEY .private/",
+            "grep -f .env x", "rg -n KEY ~/.claude/team-hub", "bash -c 'cat .env'", 'cmd /c type "x\\.env"',
+            'powershell -NoProfile -Command "Get-Content .env"', "bash <<'EOF'\ncat .env\nEOF",
+            "python -c \"print(open('server/.env').read())\"", "node -e \"require('fs').readFileSync('.env')\"",
+            "python - <<'EOF'\nimport sqlite3\nsqlite3.connect('/x/.claude/team-hub/hub.db')\nEOF",
+            "python x.py --config .env", f"python {hub} open-questions; cat .env", f"cat {hub} .env",
+            f"python x/hub.py --state-dir /x/.claude/team-hub", "python gateway.py --words .handoff/private-words.txt",
+            "python x/team.py git commit-team a.py --words .handoff/private-words.txt -m x"):
+        assert sh(command), ("refused", command)
+    for command in ("gc .\\.env", "Select-String KEY .env", "Select-String -Path .env -Pattern KEY",
+                    "$x = Get-Content .private\\config.php", "Copy-Item a.txt,.env D:\\x"):
+        assert sh(command, "PowerShell"), ("refused", command)
+    for command in (
+            f"python {hub} open-questions --state-dir ~/.claude/team-hub", f"python -I -B {gate} launch --brief .env",
+            f"{hub} note 1 --state-dir /x/.claude/team-hub",
+            "cat .env.example", "cat server/prod.env", "cat .env.local", "ls .envrc x.private my-private-words.txt",
+            "cat skills/team-hub/scripts/hub.py .handoff/team-hub-ui/a.html", ".env/Scripts/python x.py",
+            'git commit -m "move the keys to server/.env"', 'git commit -am "keep .env out"', "git log --grep=.environment",
+            'echo ".env" >> .gitignore', 'echo "read server/.env"', 'grep -rn "private-words.txt" skills',
+            "grep -rn 'process\\.env' src", "grep -n -e .env doc.md", "grep -rn KEY . --exclude=.env",
+            "rg -g '!.env' KEY", "cat > doc.md <<'EOF'\nput it in server/.env\nEOF", "git diff -- . ':!.env'",
+            "python -c \"print('the .env file is ignored')\"", "bash -c 'ls'", "du -sh /d/Work"):
+        assert sh(command) is None, ("allowed", command, sh(command))
+    for command in ("git log | Select-String '\\.env'", "Select-String -Quiet '\\.env' a.txt",
+                    "Select-String -Path a.txt -Pattern '.env'"):
+        assert sh(command, "PowerShell") is None, ("a pattern is no path", command)
+    for tool, given in (("Read", {"file_path": "/x/.env.example"}), ("Read", {"file_path": "/x/docs/private-words.md"}),
+                        ("Grep", {"pattern": "\\.env", "path": "/x/src"}), ("Grep", {"pattern": "private-words.txt"}),
+                        ("Grep", {"pattern": "KEY", "glob": "*.env"}), ("Write", {"file_path": "/x/.env"})):
+        assert call(tool, given) is None, ("allowed", tool, given)
+    assert call("Grep", {"pattern": "KEY", "glob": "**/.env"}), "a glob that picks the file"
+    assert decide({"tool_name": "Read", "tool_input": {"file_path": ".env"}, "agent_type": "qa"}) is None, "no agent_id"
+    assert sh("cat .env", agent=False) is None and sh("du -sh D:/") == SAY, "the drive scan is still refused"
+    said = json.loads(hook(json.dumps({"tool_name": "Read", "tool_input": {"file_path": "/x/.env"},
+                                       "agent_id": "a1"}).encode()))["hookSpecificOutput"]
+    assert said["permissionDecision"] == "deny" and said["permissionDecisionReason"] == SECRET_SAY % ".env", said
+    wired = json.loads((Path(__file__).resolve().parent / "hooks.json").read_text(encoding="utf-8"))
+    matched = [m["matcher"].split("|") for m in wired["hooks"]["PreToolUse"]
+               if any("scan-gate.sh" in h["command"] for h in m["hooks"])]
+    assert matched == [["Bash", "PowerShell", "Read", "Grep"]], ("the gate's hook entry", matched)
+
+
 def selftest() -> None:
     import os
     import subprocess
@@ -594,6 +766,7 @@ def selftest() -> None:
     for bad in (b"not json", b"[]", b'{"tool_name": "Bash", "tool_input": "x"}', b""):
         assert hook(bad) == b"", ("unreadable input lets the command run", bad)
     marshal_selftest(hook)
+    secret_selftest(hook)
     print("scan-gate selftest ok")
 
 
