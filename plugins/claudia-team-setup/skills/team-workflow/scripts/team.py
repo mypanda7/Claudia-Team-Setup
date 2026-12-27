@@ -2596,6 +2596,21 @@ VERIFY_BAD = re.compile(
     r"|->\s*fail|\bnot (?:yet )?run\b|\bqueued\b|\bstill running\b|\btimed out\b)"
     r"|\bFAIL(?:ED)?\b")
 
+# card 912: a VERIFY line that says what was checked and nothing about how it went. It is read by its structure: no arrow,
+# quote, bracket or second clause outside backticks, and no word of a failed or unrun check anywhere. Unsure is a stop.
+OUTCOME = re.compile(r"->|=>|\u2192|[,;:.!?](?:\s|$)|[\"\u201c\u201d()]|\s[-\u2013\u2014]+\s")
+WENT_WRONG = re.compile(
+    r"(?i)\b(?:fail\w*|br(?:eak|oke)\w*|error\w*|crash\w*|hung|hang\w*|stuck|tim(?:ed?|es|ing)[ -]?out\w*|abort\w*|cancel\w*"
+    r"|postpon\w*|skip\w*|stop\w*|halt\w*|kill\w*|died|dead|interrupt\w*|drop\w*|incomplete|partial\w*|partly|half\w*"
+    r"|un(?:run|done|finished|tested|checked)|never|nothing|none|did|todo|to do|tbd|refus\w*|reject\w*|denied|block\w*"
+    r"|miss\w*|wait\w*|queued?|running|soon|next|tomorrow|red|bad|wrong|problems?|exit\w*|rc|return\w*|resched\w*|delay\w*)\b")
+
+
+def no_result(v: str) -> bool:
+    said = re.sub(r"`[^`]*`", " ", v)
+    return not (OUTCOME.search(said) or SKIP_WORD.search(said) or WENT_WRONG.search(v))
+
+
 # card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" names what the script is meant to return. Only
 # that exit is set aside; anything after the test name, a commit id or a selftest before the arrow keeps the line read,
 # and so does a case that says failed, broke, owed, skipped, not run or the like anywhere before the exit (card 829).
@@ -2628,14 +2643,15 @@ def cleanup_problems(n: str, text: str) -> list:
                   for c in copies if not re.search(rf"(?i)(?<![\w-]){re.escape(c)}(?![\w-])", clean)]
 
 
-def handoff_problems(r: Path, n: str, text: str) -> list:
-    """The proof lines a builder's result still misses or gets wrong before it is handed on: COMMIT (the newest line
-    last), VERIFY, RED WITHOUT FIX and CLEAN-UP. It reads what the lines say and runs no check (PS88)."""
+def handoff_problems(r: Path, n: str, text: str) -> tuple:
+    """(stops, notes): the proof lines a builder's result still misses or gets wrong before it is handed on: COMMIT (the
+    newest line last), VERIFY and RED WITHOUT FIX. Only two things are notes (card 912): the CLEAN-UP line, and a VERIFY
+    line with no_result beside one that passes and names the newest commit. It runs no check (PS88)."""
     def full(s: str) -> str:
         repo = commit_repo(r, s)
         return run_git(repo, "rev-parse", s + "^{commit}").strip() if repo else ""
 
-    out, built = [], []
+    out, notes, built = [], [], []
     commits = [v for _, v in red_values(text, re.compile(r"()COMMIT:(.*)"))]
     if not commits:
         out.append(f"no COMMIT line in {n}: write COMMIT: <id> <subject>")
@@ -2649,15 +2665,19 @@ def handoff_problems(r: Path, n: str, text: str) -> list:
     values = [f"{label} {v}".strip() for label, v in verify_values(text)]
     if not values:
         out.append(f"no VERIFY line in {n}: write each check and what it printed")
+    last = built[-1] if built else ""
+    newest = [v for v in values if last and any(full(x) == last for x in re.findall(r"\b[0-9a-f]{7,40}\b", v))]
+    proven = any(VERIFY_PASS.search(v) and not VERIFY_BAD.search(v) for v in newest)
     for v in values:
         if VERIFY_BAD.search(v):
             out.append(f"VERIFY writes a failed or unrun check in {n}: {v[:60]}; a check not run goes under NOT DONE")
+        elif not VERIFY_PASS.search(v) and proven and no_result(v):
+            notes.append(f"a VERIFY line has no result in {n}: {v[:60] or '(empty)'}; write what it printed")
         elif not VERIFY_PASS.search(v):
             out.append(f"VERIFY does not say exit 0 in {n}: {v[:60]}")
-    last = built[-1] if built else ""
-    if values and last and not any(full(x) == last for v in values for x in re.findall(r"\b[0-9a-f]{7,40}\b", v)):
+    if values and last and not newest:
         out.append(f"no VERIFY line names the last COMMIT in {n}: run the check on {last[:9]} and write its line")
-    return out + red_line_problems(r, n, text) + cleanup_problems(n, text)
+    return out + red_line_problems(r, n, text), notes + cleanup_problems(n, text)
 
 
 # card 855: the NOT DONE / NOT RUN block, read as CLEAN_UP's is
@@ -2858,7 +2878,7 @@ def answer_id_problems(n: str, result: str) -> list:
 
 def rec_handoff(a) -> None:
     """Read from disk, so it sees an unstaged record and one in a git-ignored .handoff/ (PS88)."""
-    r, probs = root(), []
+    r, probs, notes = root(), [], []
     for n in a.files:
         p = r / n
         text = p.read_text(encoding="utf-8-sig", errors="replace") if p.is_file() else ""
@@ -2872,8 +2892,10 @@ def rec_handoff(a) -> None:
             probs += unsettled_problems(n, parts)
             probs += brief_command_problems(n, parts["Brief"], parts["Result"]) + answer_id_problems(n, parts["Result"])
             text = parts["Result"]
-        probs += handoff_problems(r, n, text) if text.strip() else [f"nothing to check in {n}: no file or an empty ## Result"]
-    for x in probs:
+        stops, soft = handoff_problems(r, n, text) if text.strip() else ([f"nothing to check in {n}: no file or an empty ## Result"], [])
+        probs += stops
+        notes += soft
+    for x in [f"warning: {x}" for x in notes] + probs:
         print(x)
     if probs:
         print("NOT ready to hand on: add what is named above and run again")
@@ -2958,11 +2980,27 @@ def handoff_selftest() -> None:
         ready = one + verify + full + red
         copy = "FILES: a.py, work copy D:/made up/copies/wt-one.\n"
         code, said = handoff_of(ready + copy)
-        assert code == 5 and "no CLEAN-UP line" in said and "work copy wt-one" in said, (code, said)
+        assert code == 0 and "warning: no CLEAN-UP line in" in said and "warning: no CLEAN-UP line names work copy wt-one" in said, (code, said)
         for result in (ready + "CLEAN-UP: none\n",
                        ready + copy + "CLEAN-UP (step 2): temporary files removed.\nLeft: wt-one, for the session that made it.\n"):
             code, said = handoff_of(result)
-            assert code == 0, (result, code, said)
+            assert code == 0 and "warning:" not in said, (result, code, said)
+        # card 912: no CLEAN-UP line and a VERIFY line with no result are notes; a failed or unrun check is not, in any words
+        for line in ("`npm run lint`", "npm run lint", "", f"lint on {sha}"):
+            code, said = handoff_of(ready + f"VERIFY: {line}\n")
+            assert code == 0 and said.count("warning: ") == 2 and "warning: a VERIFY line has no result" in said, (line, code, said)
+        for line in ("lint {}", "lint -> {}", "lint, {}", "lint ({})", "`npm run lint` {}", "LINT {}.", "npm run lint\n  {}"):
+            for word in ("crashed", "skipped", "OWED", "postponed", "was cancelled", "never ran", "didn't run", "broke halfway",
+                         "exit 1", "not run", "rc 1", "to come"):
+                stops, _ = handoff_problems(r, "n", ready + f"VERIFY: {line.format(word)}\n")
+                assert len(stops) == 1, (line, word, stops)
+        for line in ('lint -> "3 passed"', "lint -> pass", 'lint "2 warnings"', "lint; then it blew up"):  # an outcome with no exit 0
+            code, said = handoff_of(ready + f"VERIFY: {line}\n")
+            assert code == 5 and "does not say exit 0" in said, (line, code, said)
+        for result in (one + 'VERIFY: check -> exit 0: "3 passed"\n' + full + red,  # nothing passes on the newest commit
+                       one + f"VERIFY: check on {sha}\n" + full + red):
+            code, said = handoff_of(result + "VERIFY: `npm run lint`\n")
+            assert code == 5 and "does not say exit 0" in said, (result, code, said)
         # card 855: a QA PASS is refused while the record still owes a full selftest run on its last commit
         passed, owed = f"QA: PASS {sha}\n", "NOT DONE: the full hub selftest on the newest commit: the caller's run covers it.\n"
         ran = 'VERIFY: full selftest of the tip on {} -> exit 0, "ALL PASSED of 15"\n'.format
@@ -3066,7 +3104,8 @@ def handoff_selftest() -> None:
                 (one + verify, "no RED WITHOUT FIX line"),
                 (one + verify + "RED WITHOUT FIX: not applicable: none written\n", "adds tests")):
             code, said = handoff_of(result)
-            assert code == 5 and want in said and "NOT ready" in said, (want, result, code, said)
+            assert any(want in x for x in said.splitlines() if not x.startswith("warning: ")), (want, result, said)  # a stop (card 912)
+            assert code == 5 and "NOT ready" in said, (want, result, code, said)
         # PS83, violation 54: a team-tool record with only focused checks is named; a full run on a commit that holds it passes
         (r / "plugins").mkdir()
         tool, holds = commit("plugins/x.py", "x = 1\n"), commit("c.txt", "more\n")
