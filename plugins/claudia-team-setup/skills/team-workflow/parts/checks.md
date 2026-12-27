@@ -120,7 +120,7 @@ disagrees with this list, the list wins (PS54).
       for f in .handoff/*/record-*.md; do
         for id in $(grep -owE '[0-9a-f]{7,40}' "$f" | sort -u); do
           for repo in . "$C"; do
-            if git -C "$repo" cat-file -e "$id^{commit}" 2>/dev/null && [ -z "$(git -C "$repo" branch -r --contains "$id")" ]; then
+            if git -C "$repo" cat-file -e "$id^{commit}" 2>/dev/null && [ -z "$(git -C "$repo" branch -r --contains "$id^{commit}")" ]; then
               echo "== $f"; python -B "$T" records handoff "$f"; continue 3
             fi
           done
