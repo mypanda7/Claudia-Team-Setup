@@ -1819,8 +1819,19 @@ RED_END = re.compile(r"\s*$|#|(?:\s*(?:[-*]|\d+[.)])\s+)?[A-Z]{2,}\b[^:\n]{0,40}
 RED_ITEM = re.compile(r"(?:[-*]|\d+[.)])\s")
 # A line that starts with fix or commit(s), any case, bulleted or bold too; it runs on the way a RED line does (P178).
 ID_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**((?i:fix|commits?)\b)(.*)")
+# The id a record's COMMIT line starts with: that record claims the commit (card 896).
+CLAIM = re.compile(r"(?m)^[ \t]*(?:[-*][ \t]+)?\**COMMIT:\**[ \t]*(?:(?:team|plugin)[ \t]+)?`?([0-9a-f]{7,40})\b")
 # "on top of <commit>" or "on top of origin/main <commit>" names the commit the work started from (P178).
 BASE = re.compile(r"\bon top of (?:[\w.-]+/[\w./-]+ )?([0-9a-f]{7,40})\b")
+
+
+def claims(text: str) -> list:
+    """The ids a record's ## Result sections claim (card 896). A fenced block is quoted text, and
+    any other # or ## heading ends the section, so what is unclear claims nothing."""
+    text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)", "", text)
+    parts = re.split(r"(?m)^([ \t]*#{1,2}(?!#).*)$", text)
+    return [s for head, body in zip(parts[1::2], parts[2::2])
+            if re.fullmatch(r"##[ \t]+Result[ \t\r]*", head) for s in CLAIM.findall(body)]
 
 
 def red_values(text: str, head=RED_HEAD) -> list:
@@ -1919,7 +1930,8 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
     proof is a RED_PROOF line naming the commit (P178), or a NONE_PROOF line naming it (P182) where none_ok allows it.
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
-    in the file whose commit is on no remote (P178). An id after "on top of" is a base and is not asked, only when,
+    in the file whose commit is on no remote (P178). One is left out only when a COMMIT line in another record's ## Result claims it
+    and no FIX or COMMIT line here names it (card 896): that record owes its proof. An id after "on top of" is a base and is not asked, only when,
     where its ids are read from (the whole file for a commit on no remote, the FIX and COMMIT lines for a pushed one),
     every mention of it is one and it is an ancestor of another commit named there. That hides no more than leaving the id out does
     (P178)."""
@@ -1937,16 +1949,18 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     lined = mentions(" ".join(v for _, v in red_values(text, ID_HEAD)))
     every = mentions(text)
     found = {s: commit_repo(r, s) for s in every[0]}
+    theirs = {s[:7] for p in r.glob(".handoff/*/record-*.md") if p.resolve() != (r / n).resolve()
+              for s in claims(p.read_text(encoding="utf-8", errors="replace"))} - set(lined[0])
     out = []
     for sha, repo in found.items():
-        if not repo or sha in proven:
+        if not repo or sha in proven or sha in theirs:
             continue
         pushed = run_git(repo, "branch", "-r", "--contains", sha, check=False).strip()
         if pushed and sha not in lined[0]:
             continue  # prose about an older commit (P178)
         ids, bases = lined if pushed else every
         if ids.count(sha) == bases.count(sha) and any(
-                o not in bases and found[o] == repo and subprocess.run(
+                o not in bases and o not in theirs and found[o] == repo and subprocess.run(
                     ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, o], capture_output=True).returncode == 0
                 for o in ids):
             continue
@@ -3620,6 +3634,46 @@ def rec_git_selftest() -> None:
                  f"COMMIT: team {tests}.\n{ok}\nDEVIATION: see {more}.\n")
         for body in loose:
             assert any("no proof for the" in x for x in red_line_problems(r, n, body)), body
+        # card 896: a commit is left out only when another record claims it and this one's COMMIT and FIX lines do not
+        env = {**os.environ, "GIT_INDEX_FILE": str(r / ".git" / "side-index")}
+        def plumb(*args, text=None):
+            return subprocess.run(git + list(args), input=text, env=env, capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        def dangling(body, *parents):
+            plumb("read-tree", "HEAD")
+            blob = plumb("hash-object", "-w", "--stdin", text=body)
+            plumb("update-index", "--add", "--cacheinfo", f"100644,{blob},x/side_test.py")
+            tree = plumb("write-tree")
+            return plumb("commit-tree", tree, *[a for x in parents for a in ("-p", x)], "-m", "side")[:7]
+        side = dangling("s.assertEqual(1, 2)\n", "HEAD")
+        joined = dangling("s.assertEqual(3, 4)\n", "HEAD", side)  # differs from both parents, so it shows a diff
+        other = t / "record-other.md"
+        other.write_text(f"## QA\n\n## Result\nCOMMIT: {side} another piece\nCOMMIT: team {joined}\n"
+                         f"DEVIATION: see {more}.\n", encoding="utf-8")
+        mine, own_later = f"COMMIT: team {tests}.\n{ok}\n", f"\n\n- B1: fixed in {more}\n"
+        rows896 = [(mine + f"DEVIATION: {side} is another piece's.\n", side, False),
+                   (mine + f"FIX: {side} answers B1.\n", side, True),  # on its own FIX line
+                   (mine + f"COMMIT: team {side}\n", side, True),  # claimed by both
+                   # a claimed combined commit excuses no base
+                   (f"COMMIT: team {more} (on top of {side}).\n{okm}\nVERIFY: full check on {joined} -> exit 0\n", side, True)]
+        # QA B1-B3: a commit no other record claims stays asked, in any layout
+        rows896 += [(mine + text, more, True) for text in (
+            f"DEVIATION: tests added in {more}.\n", f"Follow-up commit: {more}\n",
+            f"COMMITS (second round):\n\n- {more} more tests\n", "FIX answers QA B1" + own_later,
+            "Fix: answers QA B1." + own_later, f"FIX: QA finding on {tests}.\n\n- fixed in {more}\n")]
+        bad = [i for i, (body, sha, asked) in enumerate(rows896)
+               if any(f"commit {sha} adds tests" in x for x in red_line_problems(r, n, body)) != asked]
+        assert not bad, ("card 896 rows", bad)
+        claims, excused = other.read_text(encoding="utf-8"), []
+        for where in ("## Brief\n", "## QA\n", "## Audit\n", "## Brief\n```\n## Result\n", "## Result (QA fix)\n"):  # or a quoted or unread one
+            other.write_text(f"## Result\n\n{where}COMMIT: {side} another piece\n", encoding="utf-8")
+            if not any(f"commit {side} adds tests" in x for x in red_line_problems(r, n, rows896[0][0])):
+                excused.append(where)
+        assert not excused, ("card 896: claimed outside ## Result", excused)
+        other.write_text(claims, encoding="utf-8")
+        own_record = other.relative_to(r).as_posix()  # a record's own claim leaves nothing out
+        assert any(f"commit {side} adds tests" in x for x in red_line_problems(r, own_record, rows896[0][0])), "card 896 self"
+        other.unlink()
         subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
         # QA B17 (P178): a pushed commit between "Commit" or "Fix" and the colon, and a base under a commit only in prose.
         na_line = "RED WITHOUT FIX: not applicable: rule text only\n"
@@ -4061,12 +4115,21 @@ VERDICT = re.compile(r"[ \t*#>-]*(?:(QA|VERDICT|AUDIT[ \t:*]*VERDICT)\b[ \t:*]*|
 PREFIXED_FAIL = re.compile(r"(?<![\w-])(?:(QA|VERDICT)[ \t*]*|RE-TEST\b[^:\n]*):[ \t*]*FAIL\b")
 
 
+def fail_ids(rest: str) -> list:
+    """The ids that open the text after a FAIL, all of them: a list with only spaces, / or & between its ids is read as
+    one with commas, as lead_ids would drop every id after the first and lift its veto. [] when anything else opens it."""
+    rest = re.sub(r"[*`]", "", rest).lstrip(" \t:")
+    if not COMMIT_ID.match(rest):  # an id in opening brackets too, which lead_ids would drop
+        return []
+    return lead_ids(":" + re.sub(rf"(?:[\s,;+/&]|\band\b)+(?={COMMIT_ID.pattern})", ", ", rest))
+
+
 def record_verdicts(text: str, name: str):
     """(qa|audit, PASS|FAIL, ids) of each verdict line of a record, in file order (PS57). A PASS counts for the first id
     of its line's first sentence, else for the one id of its heading; a bare PASS, first under a QA heading, for that one
-    id only. A FAIL counts for every id of its line and heading; ids None, a FAIL that names none or has words before it,
-    fails any. A FAIL with words before it, and a RE-TEST FAIL, is given once more with the ids of its line and heading,
-    if any."""
+    id only. A FAIL counts for the ids it opens with (fail_ids), every id of its line when it opens with none, and the ids
+    of its heading; ids None, a FAIL that names none or has words before it, fails any. A FAIL with words before it is
+    given once more with its ids, if any, and a RE-TEST FAIL with every id of its line and heading."""
     ids_in = lambda t: COMMIT_ID.findall(RANGE_BASE.sub(" ", t))
     kind = "qa" if name.startswith("qa-") else "audit" if name.startswith("audit") else None
     fixed, top, under, first, run = kind is not None, [], [], False, None
@@ -4089,8 +4152,10 @@ def record_verdicts(text: str, name: str):
         first = bool(head)  # a heading line leaves the next one the opening line
         word, retest, named, verdict = m.groups() if m else (None,) * 4
         read = bool(m and (word or retest or opening)) and kind == ("audit" if word and word != "QA" else "qa")
-        late = any(kind == ("audit" if w == "VERDICT" else "qa")  # RE-TEST gives "", a QA line
-                   for w in PREFIXED_FAIL.findall(QUOTED.sub(" ", line[m.end():] if read else line)))
+        at = m.end() if read else 0
+        late = [fail_ids(line[at + f.end():]) if f[1] else []  # a RE-TEST names its id before the FAIL: the whole line
+                for f in PREFIXED_FAIL.finditer(QUOTED.sub(lambda q: " " * len(q[0]), line[at:]))
+                if kind == ("audit" if f[1] == "VERDICT" else "qa")]
         # a passing re-test line inside a failed run is no pass
         if read and not (retest and run == "FAIL" and verdict == "PASS"):
             one = under if len(set(under)) == 1 else []
@@ -4099,7 +4164,7 @@ def record_verdicts(text: str, name: str):
             else:
                 run, rest = verdict, line[m.end():]
                 if verdict == "FAIL":
-                    ids = ids_in(rest) + under
+                    ids = (fail_ids(rest) or ids_in(rest)) + under
                 elif word:
                     ids = ids_in(re.split(r"\.(?:\s|$)|;", rest)[0])[:1] or one
                 else:
@@ -4108,8 +4173,10 @@ def record_verdicts(text: str, name: str):
         if late:
             run = "FAIL"
             yield kind, "FAIL", None  # it cancels every earlier PASS of this kind in the record, this line's too
-        if (late or read and retest and verdict == "FAIL") and ids_in(line) + under:
-            yield kind, "FAIL", ids_in(line) + under  # the commit it names, which review_gate stops for
+        if late or read and retest and verdict == "FAIL":
+            ids = (sum(late, []) if all(late) and not (read and retest and verdict == "FAIL") else ids_in(line)) + under
+            if ids:
+                yield kind, "FAIL", ids  # the commit it names, which review_gate stops for
 
 
 def records_only(repo: Path, sha: str, team: bool) -> bool:
@@ -4349,17 +4416,21 @@ def git_blob(repo, spec: str):
 
 
 def page_stale(page_dir_sha: str, top: Path, project) -> list:
-    """Paths whose sha256 in the page's sync-manifest differs from the project's HEAD commit (same bytes the sync reads);
-    a path missing there counts only when it is a copied file, not a watched one. Names only."""
+    """Paths whose sha256 in the page's sync-manifest differs from the project's origin/main, the live app, fetched now; a
+    fetch that fails stops here, never read from an older origin/main. No checkout is touched. A path missing there counts
+    only when it is a copied file, not a watched one. Names only."""
     raw = git_blob(top, f"{page_dir_sha}:{PAGE}/sync-manifest.json")
     if not project or raw is None:
         return []
+    # the refspec is written out, as a clone may be set to fetch other branches only
+    run_git(project, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    live = run_git(project, "rev-parse", "--verify", "refs/remotes/origin/main^{commit}").strip()  # once: it may move
     manifest = json.loads(raw.decode("utf-8"))
     want = {p: f["source"] for p, f in manifest.get("files", {}).items()}
     want.update({p: h for p, h in manifest.get("watched", {}).items() if p not in want})
     stale = []
     for path, digest in sorted(want.items()):
-        blob = git_blob(project, f"HEAD:{path}")
+        blob = git_blob(project, f"{live}:{path}")
         if (blob is None and path in manifest.get("files", {})) or (blob is not None and hashlib.sha256(blob).hexdigest() != digest):
             stale.append(path)
     return stale
@@ -4369,7 +4440,7 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
     """Claudia's copied page (card 663) goes out only when its last sync did not stop, which the sync marks with a file
     beside the words list, every copied file has a `<blob id> <path>` line, naming the content that was audited, in the
     repo's own untracked list (page-approved.txt), and, with a
-    project, the copy matches that project's HEAD (the post-commit hook does not run on rebase, merge or pull)."""
+    project, the copy matches that project's live app (page_stale)."""
     if words_file and (Path(words_file).parent / "claudia-sync-failed.txt").is_file():
         raise SystemExit("STOP: the Claudia page sync stopped (claudia-sync-failed.txt beside the words file); nothing pushed")
     top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
@@ -4469,15 +4540,19 @@ def page_gate_selftest() -> None:
         assert "sync stopped" in stop(), "a stopped sync holds the push"
         words.with_name("claudia-sync-failed.txt").unlink()
 
-        # stale check: a manifest in the team repo against a temp project repo's HEAD
-        pr = Path(tmp) / "proj"
+        # stale check: a manifest in the team repo against the origin/main of a temp project repo
+        pr, live = Path(tmp) / "proj", Path(tmp) / "live.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(live)], check=True)
         (pr / "app").mkdir(parents=True)
         pgit = ["git", "-C", str(pr), "-c", "user.name=t", "-c", "user.email=t@t"]
         subprocess.run(pgit + ["init", "-q"], check=True)
+        subprocess.run(pgit + ["remote", "add", "origin", str(live)], check=True)
 
-        def pcommit() -> None:
+        def pcommit(push=True) -> None:
             subprocess.run(pgit + ["add", "-A"], capture_output=True, check=True)
             subprocess.run(pgit + ["commit", "-q", "--allow-empty", "-m", "c"], check=True)
+            if push:
+                subprocess.run(pgit + ["push", "-q", "origin", "HEAD:refs/heads/main"], check=True)
 
         def digest(name: str) -> str:
             return hashlib.sha256(git_blob(pr, f"HEAD:{name}")).hexdigest()  # the committed bytes, as the sync reads them
@@ -4501,6 +4576,40 @@ def page_gate_selftest() -> None:
         pcommit()
         assert "stale for 1 file(s) (first: app/s.ts)" in stale(pr), "a changed source file holds the push"
         assert stale(None) == "", "no project, no check"
+
+        # the live app is origin/main as it is now: not the checkout, and not the origin/main of an earlier fetch
+        pgit_out = lambda *a: run_git(pr, *a).strip()
+        shipped = pgit_out("rev-parse", "HEAD")
+        ref = "refs/remotes/origin/main"
+        bad = []
+
+        def row(name: str, ok) -> None:
+            if not ok:
+                bad.append(name)
+
+        (pr / "app" / "s.ts").write_bytes(b"one\r\ntwo\n")
+        pcommit(push=False)  # the checkout has the copied bytes again, the live app has not
+        row("an unpushed local commit hides a stale copy", "stale for 1 file(s)" in stale(pr))
+        subprocess.run(pgit + ["push", "-q", "origin", "HEAD:refs/heads/main"], check=True)
+        (pr / "app" / "s.ts").write_bytes(b"local only")
+        pcommit(push=False)
+        row("an unpushed local commit makes a copy of the live app stale", stale(pr) == "")
+        subprocess.run(pgit + ["update-ref", ref, shipped], check=True)  # as an earlier fetch left it
+        subprocess.run(pgit + ["config", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other"], check=True)
+        (pr / "app" / "w.json").write_bytes(b"dirty")
+        state = lambda: (pgit_out("rev-parse", "HEAD"), pgit_out("symbolic-ref", "HEAD"), pgit_out("status", "--porcelain"),
+                         pgit_out("for-each-ref", "refs/heads"), (pr / "app" / "s.ts").read_bytes(), (pr / "app" / "w.json").read_bytes())
+        was = state()
+        row("an old origin/main is read, not the live app", stale(pr) == "" and pgit_out("rev-parse", ref) != shipped)
+        row("the check changed the checkout", state() == was)
+        subprocess.run(pgit + ["remote", "set-url", "origin", str(Path(tmp) / "gone.git")], check=True)
+        got = stale(pr)  # the origin/main of the last fetch still matches the copy
+        row("a fetch that fails falls back to the last origin/main", got.startswith("git fetch ") and " failed: " in got)
+        assert not bad, ("the page check against the live app", bad)
+        subprocess.run(pgit + ["remote", "set-url", "origin", str(live)], check=True)
+        pcommit()  # live now: the copy is stale for app/s.ts, and for the watched app/w.json until it is put back
+        (pr / "app" / "w.json").write_bytes(b"{}")
+        pcommit()
 
         # PS45: with origin/main a ref, a stale copy stops only a push that carries the page
         import contextlib, io
@@ -4847,6 +4956,27 @@ def push_gate_selftest() -> None:
                         rec(f"Round 2: QA: FAIL {sha}\nQA: PASS {sha}", f"VERDICT: FAIL {sha}\nVERDICT: PASS {sha}")):
             records(c, record_p=good, record_q=cleared)
             assert ready(push()), ("PS57: a later PASS in the failing record, or a FAIL of another commit, still stops", cleared)
+
+        # a FAIL counts for every id it opens with, and for its whole line when it opens with none; one it only mentions is not failed
+        a1, b1, c1 = "aaaaaa1", "bbbbbb2", "cccccc3"
+        rows = [(f"QA: FAIL {x}", want) for x, want in (
+            (f"{a1} (compared with {b1})", {a1}), (f"{a1}. Same tree as {b1}.", {a1}), (f"`{a1}`, not {b1}", {a1}),
+            (f"{a1} and {b1}", {a1, b1}), (f"{a1}, {b1} and {c1}: two bugs", {a1, b1, c1}), (f"`{a1}` and `{b1}`", {a1, b1}),
+            (f"{a1} {b1}", {a1, b1}), (f"{a1} / {b1}", {a1, b1}), (f"{a1} & {b1}", {a1, b1}), (f"{a1} (server) {b1} (app)", {a1, b1}),
+            (f"({a1}) {b1}", {a1, b1}), (f"on {a1}, after {b1}", {a1, b1}), (f"team {a1} and {b1}", {a1, b1}))]
+        rows += [(f"### Round 2 at {c1}\nQA: FAIL {a1}, not {b1}", {a1, c1}),
+                 (f"NOTE (after QA: FAIL {a1}): {b1} is dropped", {a1}), (f"Round 2: QA: FAIL {a1} and {b1}, not {c1}", {a1, b1}),
+                 (f"Round 2: QA: FAIL `{a1}` {b1}", {a1, b1}), (f"Round 2 at {a1}: QA: FAIL, see {b1}", {a1, b1}),
+                 (f"QA: PASS {a1}, but then QA: FAIL", {a1}), (f"QA: FAIL {a1}, then QA: FAIL on {b1}", {a1, b1}),
+                 (f"RE-TEST {a1}: FAIL {b1}", {a1, b1}), (f"Then RE-TEST {a1}: FAIL {b1}", {a1, b1})]
+        got = [{i for _, verdict, ids in record_verdicts(line, "qa-p.md") if verdict == "FAIL" for i in ids or ()} for line, _ in rows]
+        bad = [(line, sorted(ids)) for (line, want), ids in zip(rows, got) if ids != want]
+        assert not bad, ("the ids a FAIL counts for", bad)
+        for line, stop in ((f"QA: FAIL {old} (compared with {sha})", False), (f"NOTE (after QA: FAIL {old}): {sha} is dropped", False),
+                           (f"QA: FAIL {old} and {sha}", True), (f"QA: FAIL compared with {sha}", True)):
+            records(c, record_p=good, record_q=rec(line, ""))
+            got = push()
+            assert stops(got) if stop else ready(got), ("a FAIL in another record that names the commit, or only mentions it", line, got)
 
         records(c, record_p=good)
         commit("design/d.md")
