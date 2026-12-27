@@ -2291,6 +2291,20 @@ TYPE_ONLY = re.compile(r"(?i:password|passwd|secret|token|api[_-]?key)\s*:\s*(?=
                        r"CryptoKey)(?:\s*\|\s*(?:null|undefined))?\s*(?:[;,})]|$))")
 # A file hash line of the page's sync manifest is no secret shape, in that one file only (PS63).
 MANIFEST_HASH = re.compile(r'\+?\s*"(?:(?:source|clean)": "[0-9a-f]{64}|sourceCommit": "[0-9a-f]{40})",?\s*')
+# Card 723, the built page (PAGE + "-dist"), as the owner approved it (owner, 2026-12-26): the file fingerprint lines
+# of its two list files (sha256.txt, source.txt) pass, each only when it matches its real file; its packed page code is
+# not stopped just for the words password, secret or token, where only reviewed matches get through and any new one
+# stops; real key formats and the passwords in the secret settings files still stop.
+# The builder's limits, not the owner's (card 723): the fingerprint that opens a sha256.txt line must be that of the
+# staged file the line names, the lone id in source.txt the staged page's tree. The packed code is assets/*.js. passwd
+# goes with those three words. A reviewed match is a short hash in the staged PAGE + "-reviewed.txt" (32 hex a line,
+# "#" comments). api key guesses and the other SECRET shapes still stop it. The settings values are the repo's and
+# those of the project the commit is made for. With no repo given, or no project known, no loose match passes.
+BUILT_HASH = re.compile(r"(\+?)([0-9a-f]{64})  (\S+)\s*")
+BUILT_ID = re.compile(r"\+?([0-9a-f]{40})\s*")
+# every start of a loose match, so one that runs past a reviewed match is seen too
+BUILT_LOOSE = re.compile(r"""(?=((?:password|passwd|secret|token)(?:\s*[:=]\s*\S{6,}|["']\s*[:=]\s*["'](?![{<$%*]|x{4}|your_|string["'])\S{6,})))""", re.I)
+BUILT_GUESS = re.compile(SECRET.pattern.replace("password|passwd|secret|token|api", "api"), re.I)
 
 
 # Card 620: a database host, user or name alone on its line is no secret; a line with "@", ";" or a second field is read.
@@ -2317,10 +2331,29 @@ def setting_values(text: str) -> set:
     return {v for v in out if len(v) >= 6}
 
 
+# Card 723: the names whose values are compared from the project's own settings files.
+KEY_NAMES = re.compile(r"(?i)pass|pwd|(?<![a-z])pw(?![a-z])|secret|token|key|salt")
+
+
+def project_values(text: str) -> set:
+    """setting_values less what only a harmless name holds: values of KEY_NAMES names, passwords inside web
+    addresses and values with no name stay."""
+    # shortcut: a secret under a name KEY_NAMES does not list is not compared; add the name there (card 723).
+    pairs = re.findall(r"""(?m)^[ \t]*(?:export[ \t]+|-[ \t]+)?["']?([A-Za-z_][\w.\-]*)["']?[ \t]*(?:=|:(?=[ \t]))[ \t]*(.*)$""", text)
+    pairs += [(m[1], m[3]) for m in re.findall(r"""(["'])([\w.\-]+)\1\s*(?::|=>)\s*(["'])((?:\\.|(?!\3)[^\\\n])*)\3""", text)]
+    named, other = set(), set()
+    for name, v in pairs:
+        v = v.strip()
+        bare = re.split(r"\s+#", v)[0].rstrip(" \t,;")
+        (named if KEY_NAMES.search(name) else other).update((v, bare, bare.strip("\"'")))
+    named |= {p for v in other | named for p in re.findall(r"://[^/\s:@]*:([^/\s@]+)@", v)}
+    return {v for v in (setting_values(text) - (other - named)) | named if len(v) >= 6}
+
+
 @functools.lru_cache(maxsize=None)
-def settings_values(repo: str) -> frozenset:
+def settings_values(repo: str, read=setting_values) -> frozenset:
     """The values in the repo's secret settings files: its untracked or ignored SETTINGS_FILES, in this checkout
-    and in the main one behind a worktree. Only ever used to stop a line; never printed."""
+    and in the main one behind a worktree, each file read by `read`. Only ever used to stop a line; never printed."""
     top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
     common = Path(run_git(top, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
     found = set()
@@ -2330,8 +2363,28 @@ def settings_values(repo: str) -> frozenset:
         for n in filter(None, names.split("\0")):
             raw = (base / n).read_bytes()
             utf16 = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
-            found |= setting_values(raw.decode("utf-16" if utf16 else "utf-8-sig", errors="replace"))
+            found |= read(raw.decode("utf-16" if utf16 else "utf-8-sig", errors="replace"))
     return frozenset(found)
+
+
+def staged_bytes(repo, path: str) -> bytes:
+    """A file as the index of `repo` holds it, empty when it holds none."""
+    return subprocess.run(["git", "-C", str(repo), "cat-file", "blob", ":" + path], capture_output=True).stdout
+
+
+def unreviewed(code: str, repo) -> list:
+    """Short hashes of the loose matches in one packed line that the staged list does not hold. A match wholly inside
+    a reviewed one is covered by it."""
+    listed = staged_bytes(repo, PAGE + "-reviewed.txt").decode("utf-8", errors="replace")
+    seen = {row.split()[0] for row in listed.splitlines() if row.split()}
+    new, end = [], 0
+    for m in BUILT_LOOSE.finditer(code):
+        if m.end(1) > end:
+            end = m.end(1)
+            short = hashlib.sha256(m[1].encode()).hexdigest()[:32]
+            if short not in seen:
+                new.append(short)
+    return new
 
 
 def added_by_file(diff: str):
@@ -2349,15 +2402,30 @@ def added_by_file(diff: str):
             yield name, line
 
 
-def shaped_secret(line: str, path: str = "", repo=None) -> bool:
+def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: list = None) -> bool:
     """A secret shape in one added line, as both commit guards read it: a full git id on a git line is not one,
     nor is a line that only reads a password from the environment (owner, 2026-12-09), nor a value written as
     code (P120, limits above CODE_VALUE). Where a made-up value may stand, such a line is one only if it holds
     a real key format or a value from the repo's secret settings files (owner, 2026-12-09, P124). Those places
     are the MADE_UP_OK paths, and only with the repo given (P124). A commit id in a web link's path is not one
-    either (URL_SHA, P158). Nor is a bare literal or a quote-free call (P196, above LITERAL)."""
+    either (URL_SHA, P158). Nor is a bare literal or a quote-free call (P196, above LITERAL). The built page has
+    its own narrow exceptions (card 723, above BUILT_HASH)."""
     if path == PAGE + "/sync-manifest.json" and MANIFEST_HASH.fullmatch(line):
         return False
+    packed = False
+    if repo is not None and path.startswith(PAGE + "-dist/"):
+        name = path[len(PAGE + "-dist/"):]
+        if name == "source.txt":
+            m = BUILT_ID.fullmatch(line)
+            if m and m[1] == run_git(repo, "write-tree", f"--prefix={PAGE}/", check=False).strip():
+                return False
+        if name == "sha256.txt":
+            m = BUILT_HASH.fullmatch(line)
+            if m and not {".", ".."} & set(m[3].split("/")) \
+                    and m[2] == hashlib.sha256(staged_bytes(repo, f"{PAGE}-dist/{m[3]}")).hexdigest():
+                line = f"{m[1]}  {m[3]}"
+        packed = re.fullmatch(r"assets/[^/]+\.js", name)
+    raw = line
     line = URL_SHA.sub(r"\1gitsha", line)
     if GIT_WORD.search(line):
         line = GIT_SHA.sub("gitsha", line)
@@ -2368,7 +2436,19 @@ def shaped_secret(line: str, path: str = "", repo=None) -> bool:
         code = (CALL_IN_PY if py else CALL_VALUE).sub(r"\1 ", code)
     if path.endswith((".ts", ".tsx")):
         code = TYPE_ONLY.sub(" ", code)
-    if not SECRET.search(CODE_VALUE.sub(" ", code)):
+    code = CODE_VALUE.sub(" ", code)
+    if packed:  # raw: one packed line holds enough words to pass for a git line or a commit link
+        values = settings_values(str(repo))
+        if project is not None:
+            values |= settings_values(str(project), project_values)
+        guess = BUILT_GUESS if project is not None else SECRET
+        if guess.search(code) or KEY_FORMAT.search(raw) or any(v in raw for v in values):
+            return True
+        new = unreviewed(code, repo) if project is not None else []
+        if notes is not None:  # a short hash and the file, never the match: what a reviewer adds to the list
+            notes += [f"{path} {short}" for short in new]
+        return bool(new)
+    if not SECRET.search(code):
         return False
     if repo is None or not MADE_UP_OK.search(path):
         return True
@@ -4608,7 +4688,8 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
     """Claudia's copied page (card 663) goes out only when its last sync did not stop, which the sync marks with a file
     beside the words list, every copied file has a `<blob id> <path>` line, naming the content that was audited, in the
     repo's own untracked list (page-approved.txt), and, with a
-    project, the copy matches that project's live app (page_stale)."""
+    project, the copy matches that project's live app (page_stale). A page that can be built also ships
+    built (page-dist), from exactly this page."""
     if words_file and (Path(words_file).parent / "claudia-sync-failed.txt").is_file():
         raise SystemExit("STOP: the Claudia page sync stopped (claudia-sync-failed.txt beside the words file); nothing pushed")
     top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
@@ -4638,6 +4719,11 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
     elif stale:
         raise SystemExit(f"STOP: the Claudia page copy is stale for {len(stale)} file(s) (first: {stale[0]}); "
                          "run the page sync (sync.mjs) and commit it; nothing pushed")
+    has = lambda path: run_git(top, "ls-tree", "--name-only", sha, "--", path, check=False).strip()
+    if has(f"{PAGE}/overlay/build.mjs") and not (has(f"{PAGE}-dist/hub.html") and has(f"{PAGE}-dist/sha256.txt") and
+            run_git(top, "show", f"{sha}:{PAGE}-dist/source.txt", check=False).strip() == run_git(top, "rev-parse", f"{sha}:{PAGE}").strip()):
+        raise SystemExit("STOP: the shipped Claudia page is not built from this page; run build.mjs --ship and commit page-dist; "
+                         "nothing pushed")
 
 
 def page_gate_selftest() -> None:
@@ -4707,6 +4793,30 @@ def page_gate_selftest() -> None:
         words.with_name("claudia-sync-failed.txt").write_text("x", encoding="utf-8")
         assert "sync stopped" in stop(), "a stopped sync holds the push"
         words.with_name("claudia-sync-failed.txt").unlink()
+
+        # a page that can be built must ship built from exactly this source
+        (r / PAGE / "overlay").mkdir(exist_ok=True)
+        (r / PAGE / "overlay" / "build.mjs").write_text("b", encoding="utf-8")
+        commit()
+        assert "shipped Claudia page is not built" in stop(), "a page with no shipped build was let out"
+        built = r / (PAGE + "-dist")
+        built.mkdir()
+        (built / "source.txt").write_text(run_git(r, "rev-parse", f"HEAD:{PAGE}"), encoding="utf-8")
+        commit()
+        assert "shipped Claudia page is not built" in stop(), "a stamp with no page was let out"
+        (built / "hub.html").write_text("<html>", encoding="utf-8")
+        commit()
+        assert "shipped Claudia page is not built" in stop(), "a page with no file list, which every hub refuses, was let out"
+        (built / "sha256.txt").write_text("x", encoding="utf-8")
+        commit()
+        assert stop() == "", "a page built from this source was held"
+        (r / PAGE / "overlay" / "build.mjs").write_text("b2", encoding="utf-8")
+        commit()
+        assert "shipped Claudia page is not built" in stop(), "a stale build was let out"
+        (r / PAGE / "overlay" / "build.mjs").unlink()
+        (r / PAGE / "overlay").rmdir()
+        subprocess.run(git + ["add", "-A", "--", "plugins"], check=True)
+        commit()
 
         # stale check: a manifest in the team repo against the origin/main of a temp project repo
         pr, live = Path(tmp) / "proj", Path(tmp) / "live.git"
@@ -4907,11 +5017,18 @@ def git_commit_team(a) -> None:
     blocked = [n for n in staged if BLOCKED_STAGED.search(n)]
     diff = run_git(repo, "diff", "--cached")
     hits = 0 if own_list(repo, a.words) else word_hits(added_lines(diff) + "\n" + msg, a.words)
-    shaped = any(shaped_secret(l[1:], n, repo) for n, l in added_by_file(diff))
+    # card 723: the project the commit is made for is the folder whose .handoff holds the words file
+    words = Path(a.words).resolve() if a.words else None
+    project = words.parent.parent if words and words.parent.name == ".handoff" else None
+    notes = []
+    shaped = [shaped_secret(l[1:], n, repo, project, notes) for n, l in added_by_file(diff)]  # every line, for the notes
+    shaped = any(shaped)
     if blocked or hits or shaped:
         why = [x for x in (blocked and "blocked name", hits and f"{hits} private-word hit(s)", shaped and "secret shape") if x]
         run_git(repo, "reset", "-q", "--", *files, check=False)
         print("STOP: " + "; ".join(why) + "; nothing committed, files unstaged")
+        for note in notes:
+            print(f"unreviewed match: {note} (look at it, then add the short hash to {PAGE}-reviewed.txt)")
         sys.exit(5)
     name = run_git(repo, "log", "-1", "--format=%an").strip()
     mail = run_git(repo, "log", "-1", "--format=%ae").strip()
@@ -5772,6 +5889,108 @@ def git_selftest() -> None:
             assert shaped_secret(f"{kw}: '{key}',", "a.test.ts", c), "P124: a key format stops"
         assert [n for n, _ in added_by_file("diff --git a/x b/x\n+++ b/x\n@@ -0 +1 @@\n+++ b/a.test.ts\n+v\n")] == ["x", "x"], \
             "P124: an added line cannot name a file"
+
+        # card 723: the built page's two list files and packed script; messages give a case number, never the line
+        dist = PAGE + "-dist/"
+        js, sums, src = dist + "assets/hub-a.js", dist + "sha256.txt", dist + "source.txt"
+        h64, h40, made = "ab12" * 16, "cd34" * 10, "zq-made-up-1"
+        pr = Path(tmp) / "pr"
+        (pr / ".handoff").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(pr)], check=True)
+        short = lambda span: hashlib.sha256(span.encode()).hexdigest()[:32]
+        listed, reviewed = c / (PAGE + "-reviewed.txt"), []
+
+        def review(*spans: str) -> None:  # the list counts only as staged, so the test commits it
+            reviewed.extend(short(x) for x in spans)
+            listed.write_text("# reviewed\n" + "".join(f"{h}  # note\n" for h in reviewed), encoding="utf-8")
+            subprocess.run(["git", "-C", str(c), "add", "--", str(listed)], check=True)
+            subprocess.run(["git", "-C", str(c), "-c", "user.name=t", "-c", "user.email=t", "commit", "-qm", "list", "--allow-empty"], check=True)
+
+        for rel, body in ((PAGE + "/a.ts", "export {};\n"), (dist + "assets/hub-a.js", "x=1\n")):
+            (c / rel).parent.mkdir(parents=True, exist_ok=True)
+            (c / rel).write_bytes(body.encode())
+            subprocess.run(["git", "-C", str(c), "add", "--", rel], check=True)
+        review()
+        h40 = run_git(c, "rev-parse", "HEAD:" + PAGE).strip()
+        good = hashlib.sha256(b"x=1\n").hexdigest()
+        passing = [(f"{good}  assets/hub-a.js", sums), (h40, src)]
+        for word in (kw, "pass" + "wd", "sec" + "ret", tk):
+            passing += [(f"{word}:{made},", js), (f'{{"{word}":"{made}"}}', js)]
+            review(f"{word}:{made},", f'{word}":"{made}"}}')
+        for n, (ok, path) in enumerate(passing):
+            for line in (ok, "+" + ok, "+" + ok + "\r"):
+                assert not shaped_secret(line, path, c, pr), ("723 passes", n)
+            assert shaped_secret("+" + ok, path), ("723 stops with no repo", n)
+            others = {js: (PAGE + "/assets/hub-a.js", dist + "hub.html", dist + "assets/sub/x.js", dist + "assets/x.css", "x/" + js),
+                      sums: (PAGE + "/sha256.txt", dist + "other.txt", dist + "sub/sha256.txt", "x/" + sums),
+                      src: (PAGE + "/source.txt", dist + "other.txt", dist + "sha256.txt", "x/" + src)}
+            for m, other in enumerate(others[path]):
+                assert shaped_secret("+" + ok, other, c, pr), ("723 stops at a neighbouring path", n, m)
+            if path == js:
+                assert shaped_secret("+" + ok, path, c), ("723 stops with no project", n)
+        api = "api" + "_key"
+        shapes = keys + ("AI" + "za" + "a1" * 18, "GOC" + "SPX-" + "a1" * 10, "-----BEGIN " + "RSA PRIVATE KEY-----",
+                         "AK" + "IA" + "A1" * 8, "ey" + "J" + "a1" * 6 + "." + "a1" * 6 + ".", "Bear" + "er " + "a1" * 10,
+                         "https://u:" + "zq-link-6" + "@h/", h64, real, inurl)
+        inside = [f'{w}:"{shape}",' for shape in shapes for w in (kw, tk)] + [f"x='{shape}';" for shape in shapes]
+        inside += [f"{api}:{made},", f'"{api}":"{made}"', f'{tk}:{api}={made}', f'{kw}:x,git="{h40}",',
+                   f'{tk}:x,u="https://h/c/{h40}",']
+        for bad in inside:  # even a reviewed match leaves every other check on
+            review(*(m[1] for m in BUILT_LOOSE.finditer(bad)))
+        for n, bad in enumerate(inside):
+            notes = []  # empty: another check stopped the line, not a match missing from the list
+            assert shaped_secret("+" + bad, js, c, pr, notes) and not notes, ("723 still stops", n)
+        for key in keys:
+            (c / dist / "assets" / key).write_bytes(b"x=1\n")  # the fingerprint is true, only the name stops
+            subprocess.run(["git", "-C", str(c), "add", "--", dist + "assets/" + key], check=True)
+        review()
+        for n, key in enumerate(keys):  # the rest of that line is checked as any line
+            assert shaped_secret(f"+{good}  assets/{key}", sums, c, pr), ("723 a key in the path part", n)
+        for n, bad in enumerate((f"{h64} assets/a.js", f"{h64.upper()}  assets/a.js", f"{h64}a  assets/a.js",
+                                 f"x {h64}  assets/a.js", f"{h64}  {h64}")):
+            assert shaped_secret("+" + bad, sums, c, pr), ("723 not a fingerprint line", n)
+        for n, bad in enumerate((h40 + " x", "x " + h40, h40.upper(), h40 + "a", h64)):
+            assert shaped_secret("+" + bad, src, c, pr), ("723 not a lone id", n)
+        # a fingerprint is its staged file's, the source id the staged page's, and a loose match a reviewed one
+        for n, bad in enumerate((("0" if good[0] != "0" else "1") + good[1:] + "  assets/hub-a.js", good + "  assets/none.js",
+                                 good + "  assets/../assets/hub-a.js")):
+            assert shaped_secret("+" + bad, sums, c, pr), ("723 a changed fingerprint line", n)
+        assert shaped_secret("+" + ("0" if h40[0] != "0" else "1") + h40[1:], src, c, pr), "723 a wrong source id"
+        late = f"{kw}:zq-late-match-2,"
+        notes = []
+        assert shaped_secret("+" + late, js, c, pr, notes) and notes == [f"{js} {short(late)}"], "723 an unreviewed match"
+        listed.write_text(listed.read_text(encoding="utf-8") + short(late) + "\n", encoding="utf-8")
+        assert shaped_secret("+" + late, js, c, pr), "723 a list entry that is not staged does not count"
+        subprocess.run(["git", "-C", str(c), "checkout", "-q", "--", str(listed)], check=True)
+        head = f"{kw}:{made},{tk}:"  # a reviewed match that ends at a second word, its value after the space
+        review(head)
+        assert shaped_secret(f"+{head} zq-tail-value-3", js, c, pr), "723 a value behind a reviewed match"
+
+        # the project's settings: secret-named keys, web-address passwords and unnamed values stop, other values do not
+        stop = [f"zq-proj-{i}-v" for i in range(8)]
+        fine = ["zq-mode-word-1", "zq-host-name-2", "zq-other-value-3"]
+        upper = (kw.upper(), "SEC" + "RET", "TOK" + "EN", "SALT")
+        (pr / ".env").write_text(
+            f"DB_{upper[0]}={stop[0]}\nAPP_{upper[1]}='{stop[1]}'  # local\nAPI_{upper[2]}={stop[2]}\nIP_{upper[3]}={stop[3]}\n"
+            f"SIGN_KEY={stop[4]}\nLINK=db://u:{stop[5]}@h/d\nDB_PASS={stop[6]}\nMODE={fine[0]}\nSITE: \"{fine[1]}\",\n",
+            encoding="utf-8")
+        (pr / "settings.local.json").write_text(f'{{"allow": ["{stop[7]}"], "mode": "{fine[2]}"}}', encoding="utf-8")
+        settings_values.cache_clear()
+        for n, value in enumerate(stop):
+            assert shaped_secret(f"+x=`{value}`;", js, c, pr), ("723 a project value stops", n)
+        for n, value in enumerate(fine):
+            assert not shaped_secret(f"+x=`{value}`;", js, c, pr), ("723 a harmless project value passes", n)
+        (pr / ".handoff" / "private-words.txt").write_text("zqbrand\n", encoding="utf-8")
+        built = c / (dist + "assets")
+        for n, (value, refused) in enumerate(((stop[0], True), (fine[0], False))):
+            (built / f"hub-{n}.js").write_text(f"x=`{value}`;{kw}:{made},\n", encoding="utf-8")
+            try:
+                git_commit_team(argparse.Namespace(repo=str(c), files=[f"{dist}assets/hub-{n}.js"], message="page", bump=False,
+                                                   words=str(pr / ".handoff" / "private-words.txt"), trailer=""))
+                got = False
+            except SystemExit:
+                got = True
+            assert got == refused, ("723 the commit tool reads the project's settings", n)
 
         # card 620: a database host, user or name line is not read; passwords, two fields and URLs still are
         word, url = kw.upper(), "zq-db-url-6"

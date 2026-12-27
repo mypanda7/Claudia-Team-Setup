@@ -1,0 +1,14 @@
+# Card 723: the loose word matches of the built page's packed script that were looked at and found to be code or labels.
+# One short hash a line (32 hex), then a note. team.py stops any match not listed here. After a rebuild, commit-team
+# names the file and short hash of each new one: look at it in the file, and add its line only when it is code or a label.
+# Looked at in build bbc906b, assets/hub-CkYFA6S2.js.
+7a5e2fa7c760f07c5e40062f5b30c66c  React DOM's table of input types
+4f648e4db650cc3ff0a9ec8e272c69c0  interface label, app/src/copy.ts
+e78c04107909cce2e40f589f6bc681c7  interface label, app/src/copy.ts
+3af1f5769e3e47a8aae27ee92e42f664  device unlock request, app/src/hub/link.ts
+5db384dae7ad89528afb7263a4907313  type check of a server answer, app/src/hub/link.ts
+2e1d5684bbacb326d73d518a3dec13a3  the same check, second place
+7765727b5ce35ff68369172213b76fbd  set-PIN request, app/src/hub/link.ts
+88fc675e055915439258ab02de4e2658  phone push registration, app/src/lib/pushNative.ts
+42e5e551b7c1b0d4735f45ab8e6093a3  the hub's stand-in session object, app/src/hub/session.ts
+c7d8c42b77a77b510d796499c499ade4  a yes or no check, app/src/hub/Switches.tsx
