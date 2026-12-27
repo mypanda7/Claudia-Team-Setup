@@ -221,9 +221,9 @@ answers are never sent. Without that section nothing here changes.
   `GATEWAY: <launch id> <job> pass|fail, ...` for each part sent, or `GATEWAY: none: <why it stayed here>`. A `none:` line names its exception
   ("Skipping it" above) (card 882); the tool (PS22) has no list of allowed reasons, no ledger or lateness rule and no count of slips; only a missing line warns. Size or speed is still not a reason to skip the gateway.
   `team.py records check-commit` stops a records commit only on a leak (a secret shape in the staged diff, a staged name outside
-  `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (PS22), and on the three board save stops ("Task board", PS59, PS76).
-  Everything else only prints a `warning:` line, and the commit goes through (PS22): a result with no MODEL line (P187), a repeat
-  attempt that did not go up a model or does not say its attempt ("Failure, retry, higher model", P200), a FILES line and COMMIT that disagree, a MEMORY id not in the
+  `.handoff/`, a gateway map, `.private`, `.env` or a local settings file; private words are checked by `team.py git commit-team` and the pushes) and on the three board save stops ("Task board", PS59, PS76).
+  Everything else only prints a `warning:` line, and the commit goes through (PS22): a FIX commit with no `RE-TEST <commit>: PASS` in the QA record (card 917; the push
+  check still stops the fix itself), a result with no MODEL line (P187), a FILES line and COMMIT that disagree, a MEMORY id not in the
   staged memory, an OWNER quote missing from `## Owner words` (or `answers.md`), setup-change memory entries that do not between them quote each owner line on the
   OWNER ANSWERS line, a record missing a heading or with text above the first (P197), and a RED WITHOUT FIX line in the wrong form.
   A result carries a `RED WITHOUT FIX:` line (owner, 2026-12-12, P152). A bug fix (a FIX line) needs proof its test failed without the fix (owner, 2026-12-12, P149),

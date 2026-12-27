@@ -67,17 +67,17 @@ Each point is written down in `team-workflow` or the plugin's hooks and checks.
   carries. A slip in a reason line or a title only warns (PS22; `team-workflow`, "Step 12, records commit").
 - The route is brief, build, QA, audit, records commit, the owner's push word, plugin update. Setup changes waiting at the
   same time go in one push. A push word typed here covers the team repository only.
-- A fix commit is not done until `## QA` holds `RE-TEST <fix commit>: PASS`; the records check enforces it (P204).
+- A fix commit is not done until `## QA` holds `RE-TEST <fix commit>: PASS`; the records check warns and the push check stops (card 917).
 - Each setup change has a memory entry, and the build brief names it with a `MEMORY: M####` line so the record cites it.
 - An owner mark in rule text goes only right after what the owner said or answered, quoted exactly. A detail a builder
   or an audit adds carries no owner mark and names its own source instead (`team-workflow`, "Setup changes", step 2).
-- A message to a session in the registry is refused by `hooks/clear-gate.py` unless the target was cleared, sent
+- A message to a session in the registry gets a reminder from `hooks/clear-gate.py` unless the target was cleared, sent
   `RESET:`, or the message has a `CLEAR: skipped <what is pending>` line naming real pending work. A consult to The
   Council needs none of these (PS71).
 - One writer per worktree of the team clone, as many worktrees as independent pieces (PS74): two writers never share files
   (P78). Send the Tech Lead the `HEADS-UP:` line first, so two pieces never change the same files at once.
 - Keep rule text edits small; rule files hold only what makes the setup more efficient (session brief, "Focus"). Before
-  you write an exception to a rule, read the hook or check that enforces it (for example `hooks/clear-gate.py`,
+  you write an exception to a rule, read the hook or check behind it (for example `hooks/clear-gate.py`,
   `hooks/answered-gate.py`, `team.py records check-commit`), so the exception does not contradict what the code does.
 - Send the free-model review of a rule piece before its first commit, so no second commit is needed for a late
   review (P220).

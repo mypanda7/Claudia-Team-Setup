@@ -156,14 +156,14 @@ def main():
 
         for name in (NEW, OLD):
             assert send(f"[{name}:designer] WAKE", name) == "", ("clear-gate prefix", name)
-        assert send("task", "s1"), "uncleared task let through"
+        assert send("task", "s1"), "uncleared task not reminded"
         assert send("task", "s2", old("CLEAR_GATE_OFF")) == "", "CLEAR_GATE_OFF not read"
         assert send(f"[{NEW}:designer] RESET: before new task from x", "s3") == ""
         os.rename(os.path.join(t, NEW + "-hooks"), os.path.join(t, OLD + "-hooks"))
         assert send("task", "s3") == "", "a clear recorded before the rename is forgotten"
 
         ask = {"tool_name": "SendMessage", "tool_input": {"message": "Ask owner: which?"}}
-        assert run("answered-gate.py", ask), "relayed question let through"
+        assert run("answered-gate.py", ask), "relayed question not reminded"
         assert run("answered-gate.py", ask, env=old("ANSWERED_GATE_OFF")) == "", "ANSWERED_GATE_OFF not read"
 
         host = {"CLAUDE_CODE_HOST_SESSION_ID": "local_abc"}

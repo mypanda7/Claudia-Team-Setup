@@ -515,7 +515,7 @@ function NoticeBar() {
   const [items, setItems] = useState<{ id: number; kind: string; payload: Record<string, string> }[]>([]);
   const { pathname } = useLocation();
   const direct = useDirect();
-  const inviting = pathname.startsWith('/invite/');
+  const inviting = pathname.startsWith('/invite/') || pathname.startsWith('/r/');
   const loaded = useRef(false);
   useEffect(() => {
     if (!loaded.current) return;

@@ -160,6 +160,9 @@ def mem_add(a) -> None:
         sys.exit("refused: --evidence (a path, a command or a turn id) is required for this kind.")
     if a.kind == "owner-answer" and a.source not in ("main", "tech-lead"):
         sys.exit("refused: only main or tech-lead may record an owner answer.")
+    # card 902: it cannot tell whose words are quoted; any quote counts, as an answer can be "1"
+    if a.kind == "setup-change" and not any(q.strip() for pair in re.findall(r'"([^"]*)"|\u201c([^\u201d]*)\u201d', a.text) for q in pair):
+        sys.exit('refused: a setup-change note quotes the owner: put their words or their answer in double quotes.')
     rows = read(mem_path())
     row = {"id": next_id(rows, "M"), "date": now(), "kind": a.kind, "source": a.source, "text": a.text}
     for k, v in (("turn", a.turn), ("evidence", a.evidence), ("for", getattr(a, "for")), ("tags", a.tags)):
@@ -658,6 +661,28 @@ def rec_find(a) -> None:
         sys.exit(4)
 
 
+def memory_selftest() -> None:
+    """Card 902: a setup-change note with no quoted words of the owner is refused and nothing is written."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        notes = Path(tmp) / ".handoff" / "memory" / "agent-memory.jsonl"
+
+        def add(text: str, kind: str = "setup-change") -> tuple:
+            p = subprocess.run([sys.executable, __file__, "memory", "add", "--kind", kind, "--evidence", "x", "--text", text],
+                               cwd=tmp, capture_output=True, encoding="utf-8", errors="replace")  # root() goes by the current folder
+            return p.returncode, p.stdout + p.stderr
+
+        # saved notes first: they prove `notes` is the file written, so the refusals' count below can fail
+        for n, text in enumerate(('The owner answered "1".', "The owner typed \u201ckeep it\u201d."), 1):
+            code, said = add(text)
+            assert (code, len(read(notes))) == (0, n), (text, code, said, "saved in the temporary folder", len(read(notes)))
+        for text in ("The owner wants it.", "The owner's own rule.", 'An empty "" quote, a blank " " one.', "A `code` span."):
+            code, said = add(text)
+            assert code != 0 and "quotes" in said and len(read(notes)) == 2, (text, code, said, len(read(notes)))
+        code, said = add("No quote here.", "fact")
+        assert (code, len(read(notes))) == (0, 3), (code, said, len(read(notes)))
+
+
 def rec_selftest(_a) -> None:
     import os as _os
     import tempfile
@@ -731,14 +756,14 @@ def rec_selftest(_a) -> None:
         sha = subprocess.run(g + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle, src/Foo.java.\n", "n") == []
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle.\n", "n") == [f"FILES misses src/Foo.java (in {sha}) in n"]
-    parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest", "log_verdict_selftest", "handoff_selftest",
-             "tool_lines_selftest", "onefile_selftest")
+    parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest", "log_verdict_selftest",
+             "handoff_selftest", "tool_lines_selftest", "onefile_selftest", "memory_selftest")
     only = os.environ.get("TEAM_SELFTEST_PART")  # a child run of the parent below (P227)
     if only:
         assert only in parts, only
         globals()[only]()
     else:
-        # The five parts share nothing, and each waits mostly on git: run them side by side (P227).
+        # The parts share nothing, and each waits mostly on git: run them side by side (P227).
         kids = [(p, subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "records", "selftest"],
                                      env={**os.environ, "TEAM_SELFTEST_PART": p}, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True)) for p in parts]
@@ -845,10 +870,6 @@ def onefile_selftest() -> None:
             g("add", "-f", n)
             return found(r)
 
-        def stops(probs: list, *want: str) -> None:
-            for w in want:
-                assert any(w in x and not x.startswith("warning: ") for x in probs), ("P197: not stopped", w, probs)
-
         def warns(probs: list, *want: str) -> None:  # PS22: said, and never a stop
             for w in want:
                 assert any(w in x for x in probs), ("P197: not said", w, probs)
@@ -863,112 +884,46 @@ def onefile_selftest() -> None:
         warns(write(good + "MEMORY: M0002\n"), "MEMORY M0002")
         warns(write(head + na.replace("not applicable: rule text only", "two tests failed.")), "quotes no failing test")
         warns(write(head), "no RED WITHOUT FIX line")
-        fix = head.replace("x (Developer session)", "sonnet (Developer session), attempt 2 after sonnet") + \
-            f'FIX: B1.\nRED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
-        stops(write(fix, brief=f"RE-TEST {sha}: PASS\n"), "has no RE-TEST")
+        fix = head + f'FIX: B1.\nRED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
+        warns(write(fix, brief=f"RE-TEST {sha}: PASS\n"), "has no RE-TEST")
         assert not write(fix, qa=f"RE-TEST {sha}: PASS\n"), ("P197: re-test in ## QA", found(r))
         # PS10: a FIX line is checked against the commit of its own entry (the nearest COMMIT: line above it), so a
         # first build that failed QA on purpose does not need a passing RE-TEST when a later fix entry passed
         fixb = "1a2b3c4"
         entry2 = f'\n### Fix entry\nCOMMIT: {fixb}\nMODEL: x (Developer session)\nFIX: B1.\nRED WITHOUT FIX: {fixb}: "AssertionError: 1 != 2"\n'
         assert not [x for x in write(good + entry2, qa=f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x], ("PS10: own commit passed", found(r))
-        stops(write(good + entry2, qa=f"RE-TEST {sha}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
-        stops(write(fix + entry2, qa=f"RE-TEST {fixb}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
-        stops(write(good + "FIX: B1.\n", qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+        warns(write(good + entry2, qa=f"RE-TEST {sha}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
+        warns(write(fix + entry2, qa=f"RE-TEST {fixb}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+        warns(write(good + "FIX: B1.\n", qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
         for head in ("## QA fix", "## Audit fix T1"):  # a builder's own heading under ## Result stays part of it
-            stops(write(f"{good}\n{head}\n\nFIX: B1.\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+            warns(write(f"{good}\n{head}\n\nFIX: B1.\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+        # card 902: a FIX line with no COMMIT above it under its own heading is re-tested on the COMMIT below it
+        under = f"{good}\n## Result (audit fix T1)\nFIX: T1\nDEVIATIONS: none\nCOMMIT: {fixb}\n"
+        got = [x for x in write(under, qa=f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x]
+        assert not got, ("card 902: the re-test names the fix commit", got)
+        warns(write(under, qa=f"RE-TEST {sha}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
+        warns(write(under, qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
+        newer = under + "COMMIT: 5e6f7a8\n"  # of two below, the newest is last
+        warns(write(newer, qa=f"RE-TEST {fixb}: PASS\n"), "has no RE-TEST 5e6f7a8: PASS")
+        own = f"{good}\n### Fix\nCOMMIT: {fixb}\nFIX: B1.\nCOMMIT: 5e6f7a8\n"  # one above under the heading wins
+        warns(write(own, qa="RE-TEST 5e6f7a8: PASS\n"), f"has no RE-TEST {fixb}: PASS")
         # PS19: a FAIL superseded by a later fix commit that passed counts as re-tested; nothing less does
         sup = f"QA: FAIL\nRE-TEST {sha}: FAIL\nSUPERSEDED {sha}: fixed by {fixb}\n"
         gone = f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS"
         fixa = good + "FIX: B1.\n"
         assert not [x for x in write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x], ("PS19: superseded", found(r))
-        stops(write(fixa + entry2, qa=f"QA: FAIL\nSUPERSEDED {sha}: x\nRE-TEST {fixb}: PASS\n"), gone)
-        stops(write(fixa + entry2, qa=sup), gone)
-        stops(write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: FAIL\n"), gone)
-        stops(write(fixa, qa=sup), gone)
-        stops(write(entry2.lstrip() + fixa, qa=sup + f"RE-TEST {fixb}: PASS\n"), gone)  # the passing commit is the earlier one
-        # P200: a repeat attempt says so on its MODEL line, and from attempt 3 it ran higher than the failed one
-        def ran(model: str, more: str = "") -> list:
-            return write(good.replace("x (Developer session)", model) + more)
-
-        for model, want in (("sonnet (Developer session), attempt 3 after sonnet", "did not go up"),
-                            ("sonnet (Developer session), attempt 3 after opus", "did not go up"),
-                            ("fable high (Developer session), attempt 4 after fable high", "did not go up"),
-                            ("fable (Developer session), attempt 4 after fable", "did not go up"),
-                            ("sonnet (Developer session), attempt 3", "cannot read the attempt"),
-                            ("x (Developer session), attempt 3 after sonnet", "on each side"),
-                            ("sonnet, advisor opus (Developer session), attempt 3 after sonnet", "on each side")):
-            warns(ran(model), want)
-        warns(ran("opus (Developer session)", "ATTEMPT: 3 after sonnet\n"), "on the MODEL line")
-        # failed rounds are counted from QA's verdict lines, not FIX lines (qa-P200 B1)
-        # P204: a failed run is its QA: FAIL line, so each re-test here has its own: one, two and a passing run
-        once, two = f"QA: FAIL\n", f"QA: FAIL\n\n### Re-test at {sha}\nQA: FAIL\n"
-        passed = f"\n### Re-test at {sha}\nQA: PASS\nRE-TEST {sha}: PASS\n"
-        # P204: one QA run counts once, however many verdict lines it writes (the shapes of real records)
-        ids = "1a2b3c4", "5d6e7f8", "9a0b1c2"
-        run1 = f"QA: FAIL\n\nB1 open.\n\nRE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: FAIL\n"
-        run2 = f"\n### Re-test at {ids[2]} (third build)\n\nQA: FAIL\n"
-        run3 = f"\n### Re-test at {ids[2]}\n\nQA: PASS\nRE-TEST {ids[0]}: PASS\nRE-TEST {ids[2]}: PASS\n"
-        for text, want in ((run1, 1), (run1 + run2, 2), ("QA: FAIL\n" + run2 + run3, 3),
-                           (f"RE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: FAIL\n", 1), ("QA: FAIL\nQA: FAIL\n", 2),
-                           (run1 + f"\n### Re-test\nRE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: PASS\n", 2)):
-            assert attempts_due(text) == want, ("P204: one round per QA run", want, attempts_due(text), text)
-        warns(write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed), "needs attempt 2")
-        assert not write(fix, qa=once + passed), ("P200: a first fix on the same model", found(r))
-        warns(write(fix, qa=two + passed), "needs attempt 3")
-        body = "QA: FAIL\nMODEL: x\n\nCASES:\n- C1 (positive) works - FAIL\n"
-        assert attempts_due(body + f"\nRE-TEST {sha}: PASS\n") == 2, "P204: a fail, then a passing re-test"
-        # P204 fix 3: the shapes of three real records count their runs, with no guess at where a run ends
-        assert attempts_due(run1 + run2 + run2) == 3, "P204: a re-test line is no run, a QA: FAIL line is"
-        assert attempts_due(f"QA: FAIL\n\n### Re-test\n\nQA: FAIL\n\nRE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: FAIL\n" + run3) == 3
-        assert attempts_due(f"QA: FAIL\nRE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: PASS\n", True) == 3, "P204: qa-<piece>.md by line"
-        rejudged = f"QA: FAIL\n\nQA: FAIL\nRE-TEST {ids[0]}: FAIL\n\nQA: PASS\nRE-TEST {ids[0]}: PASS\n"
-        assert attempts_due(rejudged) == 2, ("PS7: a re-judged build adds no attempt", attempts_due(rejudged))
-        assert attempts_due(rejudged.replace(f"{ids[0]}: PASS", f"{ids[1]}: PASS")) == 3, "PS7: a pass on a new build counts"
-        assert attempts_due(rejudged.replace(f"{ids[0]}: PASS", f"{ids[0]} then {ids[1]}: PASS")) == 3, "PS7: every id on a line"
-        # qa-P204 B1, B4: a later run that writes only a failed RE-TEST line, whatever its shape and whatever the run
-        # above it holds (list items, re-test lines, prose only), warns: it adds no QA: FAIL line
-        top = run_git(r, "rev-parse", "HEAD").strip()
-        for first in (body, run1, "QA: FAIL\n\nThe second case fails as before.\n"):
-            write(fix, qa=first)
-            g("commit", "-qm", n, "-o", n, env=env)
-            for later in (f"\nRE-TEST {sha}: FAIL\n", f"\n### RE-TEST {sha}: FAIL\n", f"\n**RE-TEST {sha}: FAIL**\n",
-                          f"\n**Re-test at {sha}**\n\nRE-TEST {sha}: FAIL\n"):
-                warns(write(fix, qa=first + later), "with no new QA: FAIL line")
-            # qa-P204 B4: with its QA: FAIL line the second run is committed, and the developer's next commit is attempt 3
-            again = first + f"\n### Re-test at {sha}\n\nQA: FAIL\nRE-TEST {sha}: FAIL\n"
-            assert not [x for x in write(fix, qa=again) if "QA: FAIL line" in x], ("P204: a run with its QA line", found(r))
-            g("commit", "-qm", n, "-o", n, env=env)
-            more = fix + f"FIX: B2, in {ids[1]}\n"
-            warns(write(more, qa=again), "needs attempt 3")
-            # and it stays attempt 3 when the same commit also changes ## QA or brings a passing re-test line (P204)
-            warns(write(more, qa=again + "\nNote for the auditor.\n"), "needs attempt 3")
-            warns(write(more, qa=again + f"\nRE-TEST {ids[1]}: PASS\n"), "needs attempt 3")
-            g("update-ref", "HEAD", top)
-        # qa-P204 B5: QA's second failed run and the build made after it, staged in one records commit, whatever HEAD
-        # holds (nothing, build one and run one, or both builds and run one): that third build is attempt 3
-        one = good + f"COMMIT: {ids[0]}\nMODEL: sonnet (Developer session), attempt 2 after sonnet\n"
-        both = once + f"\n### Re-test at {ids[0]}\n\nQA: FAIL\nRE-TEST {ids[0]}: FAIL\n"
-        for held in ("", good, one):
-            if held:
-                write(held, qa=once)
-                g("commit", "-qm", n, "-o", n, env=env)
-            for third in (f"COMMIT: {ids[1]}\n", f"FIX: B2 in {ids[1]}\n"):
-                warns(write(one + third, qa=both), "needs attempt 3")
-            # no third build (P204): the second one as QA failed it, the commit it started from, a third one gone up
-            for built in (one, one.replace(ids[0], f"{ids[0]} (on top of {ids[2]})"),
-                          one + f"COMMIT: {ids[1]}\nMODEL: opus (Developer session), attempt 3 after sonnet\n"):
-                assert not [x for x in write(built, qa=both) if "attempt" in x], ("P204: no attempt owed", held, built)
-            g("update-ref", "HEAD", top)
-        # the same after one failed run (P204): a build written below the commit QA failed is attempt 2
-        warns(write(good + f"COMMIT: {ids[0]}\n", qa=once + f"Tested at {sha}.\n"), "needs attempt 2")
-        assert not [x for x in write(fix, qa=two) if "attempt" in x], ("P200: the second FAIL is recorded", found(r))
-        up = fix.replace("sonnet (Developer session), attempt 2 after sonnet", "opus (Developer session), attempt 3 after sonnet")
-        assert not write(up, qa=two + passed), ("P200: a second fix one rung up", found(r))
-        for model in ("claude-opus-5 (Developer session), attempt 3 after claude-sonnet-5-5.",
-                      "sonnet (Developer session), attempt 2 after sonnet",
-                      "fable xhigh (Developer session), attempt 4 after fable high"):
-            assert not ran(model), ("P200: passes", model, found(r))
+        warns(write(fixa + entry2, qa=f"QA: FAIL\nSUPERSEDED {sha}: x\nRE-TEST {fixb}: PASS\n"), gone)
+        warns(write(fixa + entry2, qa=sup), gone)
+        warns(write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: FAIL\n"), gone)
+        warns(write(fixa, qa=sup), gone)
+        warns(write(entry2.lstrip() + fixa, qa=sup + f"RE-TEST {fixb}: PASS\n"), gone)  # the passing commit is the earlier one
+        # card 888: a cited file that is neither in the record's folder nor tracked is named, and it stops nothing
+        inside, kept = t / "shot.png", r / "x" / "a.py"
+        lost = ["D:/nowhere/run.log", "D:/no where/shot one.png", "/tmp/x/dump.txt"]
+        probs = write(good + f"VERIFY: check -> exit 0 ({lost[0]}), `{lost[1]}` and {lost[2]}\n")
+        warns(probs, "cites a file outside its record folder", *lost)
+        fine = f"VERIFY: `{inside.as_posix()}` `{inside}` `{kept.as_posix()}` https://a.example/b.png x/a.py `python tool.py`\n"
+        assert not [x for x in write(good + fine) if "cites a file outside" in x], ("card 888", found(r))
         said = 'OWNER ANSWERS: "Use red now."\n'
         warns(write(good + said, brief=said), "owner answer not in")
         assert not write(good + said, words='- "Use red now."\n'), ("P197: ## Owner words", found(r))
@@ -989,15 +944,6 @@ def onefile_selftest() -> None:
         rec.write_text(RECORD_SKELETON, encoding="utf-8")
         g("add", "-f", n)
         assert not [x for x in found(r) if n in x], ("P197: a new record", found(r))
-        # P200: a FIX record already committed with no attempt on its MODEL line stays valid
-        write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed)
-        g("commit", "-qm", "old record", env=env)
-        got = write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed + "more\n")
-        assert not any("attempt" in x for x in got), ("P200: an old record", got)
-        # the second fix warns at hand-over too, before QA re-tests it (qa-P200 B1)
-        write(fix, qa=two)
-        g("commit", "-qm", "two rounds", env=env)
-        warns(write(fix.replace("FIX: B1.", f"FIX: B1; {rule} answers B2."), qa=two), "needs attempt 3")
         # a QA section that cites an uncommitted browser pass (P197)
         (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\n", encoding="utf-8")
         warns(write(good, qa="See browser-pass.md.\n"), "which has uncommitted changes")
@@ -1192,9 +1138,43 @@ def recommit_problems(r: Path, names: list) -> list:
     return out
 
 
+# Card 888: a file a record cites by an absolute path, outside its own folder and not tracked, can vanish with the proof.
+# shortcut: relative paths are not read, and an unquoted path with a space in it is missed.
+ABS_START = r"(?:[A-Za-z]:[\\/]|/[a-z]/|/tmp/|~[\\/])"
+CITED = re.compile(rf"(?<![\w/\\])(?:(?<=[`\"]){ABS_START}[^`\"\n*?<>|]*?\.\w{{1,8}}(?=[`\"])"
+                   rf"|{ABS_START}[^\s`\"'<>|()*?,;]*\.\w{{1,8}}(?![\w\\/]))")
+
+
+def outside_problems(r: Path, diff: str) -> list:
+    """Each record whose added lines cite such a file, with the files named; a warning, never a stop (card 888)."""
+    cited = {}
+    for name, line in added_by_file(diff):
+        if RECORD_NAME.match(name):
+            cited.setdefault(name, []).extend(CITED.findall(line))
+
+    def kept(cite: str, folder: Path) -> bool:
+        if os.name == "nt":
+            cite = re.sub(r"^/([a-z])/", r"\1:/", cite)
+        path = Path(os.path.expanduser(cite)).resolve()
+        if path.is_relative_to(folder):
+            return True
+        return any(path.is_relative_to(top) and tracked(top, str(path.relative_to(top)))
+                   for top in (repo.resolve() for repo in repos(r)))
+
+    out = []
+    for name, paths in cited.items():
+        folder = (r / name).parent.resolve()
+        lost = [x for x in dict.fromkeys(paths) if not kept(x, folder)]
+        if lost:
+            more = f" and {len(lost) - 3} more" if len(lost) > 3 else ""
+            out.append(f"{name} cites a file outside its record folder: {', '.join(lost[:3])}{more}; keep the proof "
+                       "beside the record, or write what it showed (card 888)")
+    return out
+
+
 def staged_problems(r: Path) -> list:
     """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes,
-    a FIX with no passing RE-TEST, and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76).
+    and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76).
     Every other rule goes to WARNINGS, which are printed and stop nothing."""
     git = ["git", "-C", str(r)]
     names = subprocess.run(git + ["diff", "--cached", "--name-only"], capture_output=True, text=True).stdout.splitlines()
@@ -1205,14 +1185,13 @@ def staged_problems(r: Path) -> list:
         elif BLOCKED_STAGED.search(n):
             out.append(f"blocked name: {n}{owner_hint(r, n)}")
     diff = run_git(r, "diff", "--cached", "-U0", check=False)
-    for fname, line in added_pieces(r, "--cached", "-U0"):
-        if shaped_secret(line, fname, r):
-            out.append(f"secret shape in {fname}{owner_hint(r, fname)}")  # the value itself is never printed
+    for fname, at in shaped_lines(r, 0, "-U0").items():
+        out.append(f"secret shape in {fname}{owner_hint(r, fname)}: {at}")  # the value itself is never printed
     names = [n for n in names if n]
-    stops, soft = record_problems(r, names)
+    stops, soft = [], record_problems(r, names)
     soft += layout_problems(r, names) + red_problems(r, names) + left_out_problems(r) + audit_brief_problems(r, names)
-    soft += browser_check_problems(r, names) + board_open_problems(r, diff) + checkpoint_next_problems(diff)
-    soft += unnamed_commit_problems(r) + recommit_problems(r, names)
+    soft += browser_check_problems(r, names) + board_open_problems(r, diff)
+    soft += unnamed_commit_problems(r) + recommit_problems(r, names) + outside_problems(r, diff)
     for n in filter(BOARD_FILE.match, names):
         old, new = (run_git(r, "show", f"{at}:{n}", check=False) for at in ("HEAD", ""))
         held, unchecked = board_hold_problems(r, old, new)
@@ -1220,26 +1199,6 @@ def staged_problems(r: Path) -> list:
     WARNINGS.extend(f"warning: {x}" for x in sorted(set(soft)))
     out += stops
     return sorted(set(out))
-
-
-# P140: a checkpoint line "records commit ... next" goes stale once the commit lands; `;` or `.` ends the phrase, a sha
-# right after "records commit" means it is done (P140)
-CHECKPOINT_NEXT = re.compile(r"records commit(?! [0-9a-f]{7,40}\b)[^;.\n]*\bnext\b", re.I)
-
-
-def checkpoint_next_problems(diff: str) -> list:
-    """P140: a staged checkpoint line that says records commit ... next (owner, 2026-12-09, P140 answer) warns (PS22)."""
-    removed, name = set(), ""  # P140: a line removed and added again in the same file is old, not new
-    for x in diff.split("\n"):
-        if x.startswith("diff --git "):
-            name = x.rsplit(" b/", 1)[-1]
-        elif x.startswith("-") and not x.startswith("---"):
-            removed.add((name, x[1:]))
-    return sorted({f"{f} has a line saying records commit ... next, which goes stale once committed: say what is done, "
-                   "then what is open, in two parts split by a semicolon"
-                   for f, line in added_by_file(diff)
-                   if re.match(r"\.handoff/checkpoints/[^/]+\.md$", f) and CHECKPOINT_NEXT.search(line)
-                   and (f, line[1:]) not in removed})
 
 
 STATE = r"(?:open|pending|queued)\b"
@@ -2005,100 +1964,14 @@ def left_out_problems(r: Path) -> list:
     return out
 
 
-# P200: the ladder of P151, and the one form a repeat attempt takes, on its MODEL line
-LADDER = ("haiku", "sonnet", "opus", "fable")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
-ATTEMPT_LINE = re.compile(r"(?m)^\W*MODEL\**\s*:(.*?)\b((?i:attempt)\b.*?)\s*$")
-ATTEMPT_FORM = "MODEL: <model> (<Name> session), attempt <n> after <model the failed attempt ran on>"
-# P200: QA's verdict lines, "QA: FAIL" or "RE-TEST <commit>: PASS"; attempts_due counts runs from them (P204)
+# P200: QA's verdict lines, "QA: FAIL" or "RE-TEST <commit>: PASS"
 QA_ROUND = re.compile(r"(?m)^[ \t*#>-]*(?:QA|RE-TEST\b[^\n:]*):[ \t*]*(PASS|FAIL)\b")
 
 
-def rank(s: str):
-    """(rung, effort) of the one ladder model `s` names, effort -1 where unnamed; None for no model or two (P200)."""
-    words = re.findall(r"[a-z]+", s.lower())
-    rungs = {LADDER.index(w) for w in words if w in LADDER}
-    if len(rungs) != 1:
-        return None
-    return rungs.pop(), max((EFFORTS.index(w) for w in words if w in EFFORTS), default=-1)
-
-
-def attempts_due(qa: str, lines: bool = False) -> int:
-    """How many attempts QA has judged (P200): one failed round per QA run (owner, 2026-12-14). A failed run is a
-    `QA: FAIL` line; `RE-TEST` lines add nothing, but a text with no `QA:` line and a failed `RE-TEST` line is one
-    failed run. A last verdict line that is a PASS, of either kind, adds the attempt it judged, unless it re-judged
-    a failed build: the last `QA:` line is a PASS and every passing `RE-TEST` line below it names only commits that
-    `RE-TEST` lines above it failed, every id on a line counted. `lines`, for the old two-file `qa-<piece>.md`, counts every FAIL line as it
-    always did, never lower (P204)."""
-    found = [("RE-TEST" in m[0], m[1], re.findall(r"\b[0-9a-f]{7}", m[0]) or [""]) for m in QA_ROUND.finditer(qa)]
-    every, own = [v for _, v, _ in found], [v for retest, v, _ in found if not retest]
-    fails = every.count("FAIL") if lines else own.count("FAIL") if own else int("FAIL" in every)
-    passed = every[-1:] == ["PASS"]
-    if passed and own[-1:] == ["PASS"] and not lines:
-        k = max(i for i, (retest, _, _) in enumerate(found) if not retest)
-        failed = {s for retest, v, ids in found[:k] if retest and v == "FAIL" for s in ids if s}
-        again = [s for _, v, ids in found[k + 1:] if v == "PASS" for s in ids]
-        passed = not (again and set(again) <= failed)
-    return fails + passed
-
-
-def retest_problems(qa: str, old_qa: str, n: str) -> list:
-    """P204: a records commit that adds a failed RE-TEST line to ## QA adds a `QA: FAIL` line too, as RE-TEST lines
-    add nothing under an earlier run's `QA:` line. It asks one for the commit, not one per run: a second failed run
-    added in the same commit as a RE-TEST line alone passes, and counts as nothing (qa-P204 B6)."""
-    fails = lambda t, retest: collections.Counter(m[0].strip() for m in QA_ROUND.finditer(t)
-                                                  if m[1] == "FAIL" and ("RE-TEST" in m[0]) == retest)
-    if fails(qa, True) - fails(old_qa, True) and sum(fails(qa, False).values()) <= sum(fails(old_qa, False).values()):
-        return [f"{n} adds a RE-TEST <commit>: FAIL line under ## QA with no new QA: FAIL line: "
-                f"a failed QA run writes one QA: FAIL line (P204)"]
-    return []
-
-
-def attempt_problems(text: str, before: str, qa: str, old_qa: str, n: str, lines: bool = False) -> list:
-    """P200: from attempt 3 the model is higher than the failed one (P151; on fable, more effort), and the MODEL
-    lines reach the attempt QA's verdicts show, from attempt 2. `before` and `old_qa` are the text at HEAD: a
-    record with no new verdict round and no new COMMIT or FIX id is not asked, so old records pass. `lines` is
-    attempts_due's (P204)."""
-    out, numbers = [], []
-    if re.search(r"(?mi)^\W*ATTEMPT\**\s*:", text):
-        out.append(f"the attempt goes on the MODEL line in {n}: {ATTEMPT_FORM}")
-    for model, said in ATTEMPT_LINE.findall(text):
-        m = re.fullmatch(r"attempt (\d+) after ([^;()]+)", said.rstrip("."), re.I)
-        if not m:
-            out.append(f"cannot read the attempt in {n}: {said[:40]}; write {ATTEMPT_FORM}")
-            continue
-        numbers.append(int(m[1]))
-        now, was = rank(model), rank(m[2])
-        if not now or not was:
-            out.append(f"name one of {', '.join(LADDER)} on each side of the attempt in {n}: {said[:40]}")
-        elif int(m[1]) >= 3 and not (now[0] > was[0] or now[0] == was[0] == 3 and -1 < was[1] < now[1]):
-            out.append(f"the model did not go up in {n}: attempt {m[1]} after {m[2][:30]} runs one rung higher, "
-                       f"on fable with more effort, both named (P151)")
-    hexes = lambda t: re.findall(r"\b[0-9a-f]{7,40}\b", t)
-    rows = lambda t: re.findall(r"(?m)^(?:COMMIT|FIX)\b.*$", t)
-    ids = lambda t: set(hexes(" ".join(rows(t))))
-    due, was = attempts_due(qa, lines), attempts_due(old_qa, lines)
-    new, runs = due > was, max(due, was)
-    # a new commit after a committed FAIL is the next attempt, whatever QA wrote since (P204)
-    if QA_ROUND.findall(old_qa)[-1:] == ["FAIL"] and ids(text) - ids(before):
-        due, new = max(due, was + 1), True
-    # qa-P204 B5: so is a new commit first written on a COMMIT or FIX line below the last commit ## QA names, when
-    # the last verdict line is a FAIL: it was built after every run there, staged or at HEAD, whatever this commit
-    # holds. An id beside a named one on its line (the commit it started from) is not below it.
-    first = {s: k for k, row in reversed(list(enumerate(rows(text)))) for s in hexes(row)}  # each id's first line
-    seen = {s[:7] for s in hexes(qa + old_qa)}
-    judged = [k for s, k in first.items() if s[:7] in seen]
-    if QA_ROUND.findall(qa)[-1:] == ["FAIL"] and judged and {s for s in first if first[s] > max(judged)} - ids(before):
-        due, new = runs + 1, True
-    if new and due >= 2 and max(numbers, default=0) < due:
-        out.append(f"{n} needs attempt {due} or later on a MODEL line, as QA's verdicts show: {ATTEMPT_FORM}")
-    return out
-
-
-def record_problems(r: Path, names: list) -> tuple:
-    """Checks on staged result files (owner, 2026-11-27), as (stops, warnings): a FIX not re-tested by QA stops; FILES vs
-    the commit, MEMORY ids committed and quoted owner answers on record warn (PS22)."""
-    stops, out = [], []
+def record_problems(r: Path, names: list) -> list:
+    """Checks on staged result files (owner, 2026-11-27), all warnings (PS22): a FIX not re-tested by QA (owner,
+    2026-12-27, card 917: the push check stops the fix itself), FILES vs the commit, MEMORY ids committed, owner answers on record."""
+    out = []
     memory = staged_text(r, ".handoff/memory/agent-memory.jsonl")
     for n in names:
         m = re.match(r"(\.handoff/.+/)(result|record)-([^/]+)\.md$", n)
@@ -2124,19 +1997,23 @@ def record_problems(r: Path, names: list) -> tuple:
         for mid in re.findall(r"\bM\d{3,}\b", field(text, "MEMORY")):
             if f'"id": "{mid}"' not in memory:
                 out.append(f"MEMORY {mid} not in the committed memory file ({n}); stage .handoff/memory/agent-memory.jsonl")
-        # PS10: each FIX line is checked against the commit of its own entry: the nearest COMMIT: line above it (the first when none)
+        # PS10: each FIX line is checked against the commit of its own entry: the nearest COMMIT: line above it (the first when
+        # none), or the one below it under its own heading (card 902)
         commits = [(c.start(), re.search(r"\b[0-9a-f]{7,40}\b", c.group(1))) for c in re.finditer(r"(?m)^COMMIT:\s*(.*)$", text)]
         fixed = {}  # 7-char commit id -> True, one per commit a FIX line belongs to
+        heads = [h.start() for h in re.finditer(r"(?m)^#{2,}[ \t]", text)]
         for f in re.finditer(r"(?m)^FIX\b", text):
             above = [s for p, s in commits if p < f.start()]
             own = above[-1] if above else (commits[0][1] if commits else None)
+            # card 902: with no COMMIT above the FIX under its own heading, the newest one below it there is the fix
+            start = max((h for h in heads if h < f.start()), default=0)
+            end = min((h for h in heads if h > f.start()), default=len(text))
+            below = [s for p, s in commits if f.start() < p < end and s]
+            if below and not any(start <= p < f.start() for p, _ in commits):
+                own = below[-1]
             if own:
                 fixed[own.group(0)[:7]] = True
         qa = parts["QA"] if record else staged_text(r, f"{folder}qa-{piece}.md")
-        old = run_git(r, "show", f"HEAD:{n}", check=False)
-        old_qa = sections(old)["QA"] if record else run_git(r, "show", f"HEAD:{folder}qa-{piece}.md", check=False)
-        out += attempt_problems(text, sections(old)["Result"] if record else old, qa, old_qa, n, not record)
-        out += retest_problems(qa, old_qa, n) if record else []
         for k, short in enumerate(fixed):
             passes = lambda s: re.search(rf"RE-TEST\s+{s}[0-9a-f]*:\s*PASS\b", qa)
             # PS19: a re-test that really failed is superseded by a later fix commit of this record that passed
@@ -2145,7 +2022,7 @@ def record_problems(r: Path, names: list) -> tuple:
                           and any(passes(later) for later in list(fixed)[k + 1:]))
             if not passes(short) and not superseded:
                 where = "its ## QA section" if record else f"qa-{piece}.md"
-                stops.append(f"FIX in {n} but {where} has no RE-TEST {short}: PASS{owner_hint(r, n)}")
+                out.append(f"FIX in {n} but {where} has no RE-TEST {short}: PASS{owner_hint(r, n)}")
         answers = quote_norm(staged_text(r, f"{folder}answers.md") + "\n" + parts.get("Owner words", ""))
         owner = field(text, "OWNER ANSWERS") or field(text, "OWNER")
         for q in owner_quotes(owner):
@@ -2154,7 +2031,7 @@ def record_problems(r: Path, names: list) -> tuple:
                 out.append(f"owner answer not in {where} ({n}): {q[:50]}")
         out += memory_quote_problems(memory, re.findall(r"\bM\d{3,}\b", field(text, "MEMORY")),
                                      owner_quotes(owner), n, quote_norm)
-    return stops, out
+    return out
 
 
 QUOTED = re.compile(r'"[^"\n]{3,}"|`[^`\n]{3,}`|\u201c[^\u201d\n]{3,}\u201d')
@@ -2458,25 +2335,34 @@ def unreviewed(code: str, repo, at: str = "") -> list:
 
 
 def added_by_file(diff: str):
-    """(file, added line) pairs of a git diff. A "+++" line names a file only before that file's first hunk, so an
+    """(file, added line) pairs of a git diff, as numbered_added."""
+    return ((name, line) for name, _, line in numbered_added(diff))
+
+
+def numbered_added(diff: str):
+    """(file, line number, added line) of a git diff. A "+++" line names a file only before that file's first hunk, so an
     added line cannot pass itself off as another file."""
-    name, header = "", True
+    name, header, number = "", True, 0
     for line in diff.split("\n"):
         if line.startswith("diff --git "):
             name, header = "", True
         elif line.startswith("@@"):
             header = False
+            at = re.search(r"\+(\d+)", line)
+            number = int(at[1]) if at else 0
         elif header and line.startswith("+++ "):
             name = (line[6:] if line.startswith("+++ b/") else line[4:]).rstrip("\t\r")
-        elif not header and line.startswith("+"):
-            yield name, line
+        elif not header and line.startswith(("+", " ")):
+            if line.startswith("+"):
+                yield name, number, line
+            number += 1
 
 
 LONG_HEX = re.compile(r"\b[A-Fa-f0-9]{40,}\b")
 
 
-def added_pieces(repo, *args, at: str = ""):
-    """added_by_file of `git diff <args>` for the secret check (card 871): every file is read as text, one with a NUL
+def numbered_pieces(repo, *args, at: str = ""):
+    """numbered_added of `git diff <args>` for the secret check (card 871): every file is read as text, one with a NUL
     byte too (as its text where git has a converter for the file type, not as its own bytes), and a lone carriage return ends a line. A piece with NUL bytes comes a second time without them, as a
     UTF-16 file has one in each character. `at` is the commit the diff ends in, or the index.
     A browser screenshot carries a long hex id of its colour profile, so in a picture, told by its header and only where
@@ -2484,13 +2370,18 @@ def added_pieces(repo, *args, at: str = ""):
     out = subprocess.run([*PLAIN_GIT, "-C", str(repo), "diff", "--text", "--no-ext-diff", *args], capture_output=True)
     if out.returncode:
         raise SystemExit(f"STOP: git diff failed, so nothing was checked: {out.stderr.decode('utf-8', 'replace').strip()[:200]}")
-    for name, line in added_by_file(out.stdout.decode("utf-8", errors="replace")):
+    for name, number, line in numbered_added(out.stdout.decode("utf-8", errors="replace")):
         for piece in line[1:].split("\r"):
             if LONG_HEX.search(piece) and is_picture(raw := staged_bytes(repo, name, at)) and b"\0" in raw[:8000]:
                 piece = LONG_HEX.sub(" ", piece)
-            yield name, "+" + piece
+            yield name, number, "+" + piece
             if "\0" in piece:
-                yield name, "+" + piece.replace("\0", "")
+                yield name, number, "+" + piece.replace("\0", "")
+
+
+def added_pieces(repo, *args, at: str = ""):
+    """(file, added piece) pairs, as numbered_pieces: a merge's parents number the same line differently."""
+    return ((name, piece) for name, _, piece in numbered_pieces(repo, *args, at=at))
 
 
 def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: list = None, at: str = "") -> bool:
@@ -2545,12 +2436,20 @@ def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: lis
     return bool(KEY_FORMAT.search(line)) or any(v in line for v in settings_values(str(repo)))
 
 
+def shaped_lines(repo, cut: int, *args, project=None, notes=None) -> dict:
+    """{file: "line 2, 4"} of the refused lines of the staged diff, every line read, for the notes. `cut` is what the caller's
+    check drops from a diff line (0: nothing, 1: the "+")."""
+    found = {}
+    for name, number, line in numbered_pieces(repo, "--cached", *args):
+        if shaped_secret(line[cut:], name, repo, project, notes):
+            found.setdefault(name, {})[str(number)] = True  # a line can come in several pieces
+    return {n: "line " + ", ".join(x) for n, x in found.items()}
+
+
 def stop_line(probs: list) -> str:
-    """Only a leak goes to the owner; a FIX waits for QA's passing RE-TEST (PS22), and a board row is fixed by its writer (PS59)."""
-    if all(p.startswith(("FIX in ", "board row ")) for p in probs) and any(p.startswith("board row ") for p in probs):
+    """Only a leak goes to the owner; a board row is fixed by its writer (PS59)."""
+    if all(p.startswith("board row ") for p in probs):
         return "STOP: do not commit yet; fix each board row named above and run again with its tasks.md among the files (no need to ask the owner)"
-    if all(p.startswith("FIX in ") for p in probs):
-        return "STOP: do not commit yet; a FIX needs its passing RE-TEST first (no need to ask the owner)"
     return "STOP: do not commit; tell the owner"
 
 
@@ -2653,10 +2552,11 @@ FULL_SELFTEST = re.compile(r"(?i)\b(?:full|every)\b(?:(?!\. )[^;\n]){0,60}?\bsel
 
 # card 842: a list of words leaked, so a full-run line is read by its structure: the whole VERIFY line is this and nothing else.
 # "own selftests" is a run of some of the steps (its log ends PART, never FULL) and proves only those (card 912).
+# card 829: <redacted-fixture> is what the records save writes over the quote's commit id
 FULL_RUN_LINE = re.compile(
     r"(?:full check|own selftests|full selftest(?: of the (?:release [0-9]+ )?tip)?|(every selftest that reads a changed file),?)"
     r" on ([0-9a-f]{7,40}) -> exit 0, "
-    r'"(?:(?:FULL ([0-9a-f]{7,40}): )?ALL PASSED of [1-9][0-9]*|all passed ([0-9a-f]{7,40})|(?(1)selftest ok|(?!)))"'
+    r'"(?:(?:FULL (?:([0-9a-f]{7,40})|<redacted-fixture>): )?ALL PASSED of [1-9][0-9]*|all passed ([0-9a-f]{7,40})|(?(1)selftest ok|(?!)))"'
     r"(?: \((?:[A-Za-z]:)?[\w.~*-]*(?:[\\/][\w.~*-]+)+\.(?:log|txt)\))?")
 FULL_RUN_FORM = 'its line with `team.py records full-line <log> <record>`, from the log `team.py records run` saved (card 912)'
 
@@ -3187,7 +3087,7 @@ def rec_run(a) -> None:
 
 
 def lean_selftest() -> None:
-    """PS22, through the real command: a paperwork slip is printed and committed; a leak or an untested fix is not."""
+    """PS22, through the real command: a paperwork slip or an untested fix is printed and committed; a leak is not (card 917)."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         r = Path(tmp)
@@ -3220,7 +3120,8 @@ def lean_selftest() -> None:
         assert (code, made) == (5, False) and "tell the owner" in said, said
         (t / "result-P1.md").write_text("COMMIT: 1a2b3c4\nFIX: B1.\n", encoding="utf-8")
         code, made, said = commit(".handoff/t1/result-P1.md")
-        assert (code, made) == (5, False) and "has no RE-TEST 1a2b3c4: PASS" in said and "no need to ask" in said, said
+        assert (code, made) == (0, True), f"card 917: a FIX not re-tested stopped the save: exit {code}, {said}"
+        assert any(x.startswith("warning: ") and "has no RE-TEST 1a2b3c4: PASS" in x for x in said.splitlines()), said
 
 
 def log_verdict_selftest() -> None:
@@ -3460,6 +3361,12 @@ def handoff_selftest() -> None:
                 f'full check on {later} -> exit 0, "ALL PASSED of 15" (stands for <c>)',
                 'full check on 1234abc -> exit 0, "all passed 1234abc"',
                 'full check on <c> -> exit 0, "selftest ok"',
+                # card 829: only the placeholder the records save writes, in that one spot
+                'full check on <c> -> exit 0, "FULL <redacted>: ALL PASSED of 15"',
+                'full check on <c> -> exit 0, "FULL <redacted-fixture> not: ALL PASSED of 15"',
+                'full check on <c> -> exit 0, "FULL <redacted-fixture>: ALL PASSED of 15, ran half"',
+                'full check on <c> -> exit 0, "all passed <redacted-fixture>"',
+                f'full check on {later} -> exit 0, "FULL <redacted-fixture>: ALL PASSED of 15"',
                 'every selftest that reads a changed file, on <c> -> exit 0, "dropped selftest ok"'):
             line = line.replace("<c>", holds)
             assert not full_run_on(f"VERIFY: {line}\n", r, tool), line
@@ -3492,6 +3399,7 @@ def handoff_selftest() -> None:
                                  'full selftest of the release 6 tip on <c> -> exit 0, "ALL PASSED of 18" (D:/x/full-run.log)',
                                  'full check on <c> -> exit 0, "FULL <c>: ALL PASSED of 15" (checks/a.log)',
                                  f'full check on <c> -> exit 0, "FULL {whole}: ALL PASSED of 18"',
+                                 'full check on <c> -> exit 0, "FULL <redacted-fixture>: ALL PASSED of 15" (checks/a.log)',
                                  f'full check on {whole} -> exit 0, "all passed <c>"',
                                  'full check on <c> -> exit 0, "ALL PASSED of 15"\nNOTE: lint was skipped',
                                  'every selftest that reads a changed file on <c> -> exit 0, "ALL PASSED of 15"',
@@ -4381,7 +4289,7 @@ def rec_git_selftest() -> None:
         assert "blocked name: .handoff/gateway/maps/m.json" in probs, probs
         assert all(f"blocked name: .handoff/{f}" in probs for f in kept), probs
         assert "outside .handoff/: out.txt" in probs, probs
-        assert "secret shape in .handoff/b.md" in probs, probs
+        assert "secret shape in .handoff/b.md: line 1" in probs, probs
         assert not any("zqvalsecret" in x for x in probs)
         sha = hashlib.sha1(b"zq-made-up").hexdigest()
         real = run_git(r, "rev-parse", "HEAD").strip()
@@ -4391,10 +4299,10 @@ def rec_git_selftest() -> None:
         (r / ".handoff" / "h.md").write_text(f"commit token = {sha}\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         probs = commit_problems(r)
-        assert "secret shape in .handoff/e.md" not in probs, "a commit of this repo passes with no git word (card 871)"
-        assert "secret shape in .handoff/f.md" in probs, "an id nothing proves stops on a git line too (card 871)"
-        assert "secret shape in .handoff/g.md" in probs, "a bare 40-hex that is no commit still counts"
-        assert "secret shape in .handoff/h.md" in probs, "token = <value> still counts on a git line"
+        assert not any(p.startswith("secret shape in .handoff/e.md") for p in probs), "a commit of this repo passes with no git word (card 871)"
+        assert "secret shape in .handoff/f.md: line 1" in probs, "an id nothing proves stops on a git line too (card 871)"
+        assert "secret shape in .handoff/g.md: line 1" in probs, "a bare 40-hex that is no commit still counts"
+        assert "secret shape in .handoff/h.md: line 1" in probs, "an assigned token still counts on a git line"
         (r / ".handoff" / "checkpoints").mkdir(exist_ok=True)  # PS34: the stop says whose file it is, when that is knowable
         (r / ".handoff" / "checkpoints" / "dev.md").write_text("working in t9\n", encoding="utf-8")
         assert owner_hint(r, ".handoff/t9/k.md") == " (named in checkpoint: dev)", owner_hint(r, ".handoff/t9/k.md")
@@ -4405,8 +4313,8 @@ def rec_git_selftest() -> None:
         (r / ".handoff" / "j.md").write_text(f"    {kw}: process.env.DB_PASSWORD || 'zq-typed',\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         probs = commit_problems(r)
-        assert "secret shape in .handoff/i.md" not in probs, ("P116", probs)
-        assert "secret shape in .handoff/j.md" in probs, ("P116: a typed fallback still counts", probs)
+        assert not any(p.startswith("secret shape in .handoff/i.md") for p in probs), ("P116", probs)
+        assert "secret shape in .handoff/j.md: line 1" in probs, ("P116: a typed fallback still counts", probs)
         # Owner, 2026-11-27: FILES vs commit, MEMORY committed, FIX re-tested, owner quotes on record.
         subprocess.run(git + ["reset", "-q"], check=True)
         for f in ("b.md", "e.md", "f.md", "g.md", "h.md"):
@@ -4434,7 +4342,7 @@ def rec_git_selftest() -> None:
         assert f"warning: FILES names x/b.py, not in {sha}, in {n}" in probs, probs
         assert not any("zz.py" in x or "x/a.py" in x for x in probs), "parenthesised names and matches pass"
         assert any("MEMORY M0002" in x for x in probs) and not any("MEMORY M0001" in x for x in probs), probs
-        assert f"FIX in {n} but qa-P1.md has no RE-TEST {sha[:7]}: PASS" in probs, probs
+        assert f"warning: FIX in {n} but qa-P1.md has no RE-TEST {sha[:7]}: PASS" in probs, probs
         assert any("owner answer not in answers.md" in x and "Use red." in x for x in probs), probs
         assert not any("Keep the panel" in x for x in probs), probs
         mem = r / ".handoff" / "memory" / "agent-memory.jsonl"
@@ -4448,7 +4356,7 @@ def rec_git_selftest() -> None:
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         (t / "qa-P1.md").write_text(f"QA: FAIL B1\n## RE-TEST {sha}\nRE-TEST {sha}: FAIL\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        assert any("RE-TEST" in x for x in commit_problems(r)), "a FAIL re-test is not done (audit W T3)"
+        assert any("RE-TEST" in x for x in found(r)), "a FAIL re-test is not done (audit W T3)"
         (t / "qa-P1.md").write_text(f"QA: FAIL B1\n## RE-TEST {sha}\nRE-TEST {sha}: PASS\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         assert not any("RE-TEST" in x for x in found(r))
@@ -4486,30 +4394,6 @@ def rec_git_selftest() -> None:
             assert bool(got) == refused, ("P187", body, got)
         (t / "result-P1.md").write_text(keep137, encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        # P140: a staged checkpoint line "records commit ... next" warns; a sha or a semicolon before next passes.
-        cp = r / ".handoff" / "checkpoints"
-        cp.mkdir(parents=True, exist_ok=True)
-        for line, refused in (("audit done, records commit next.", True), ("Re-test passed, then records commit, audit next", True),
-                              (f"records commit {sha[:7]} done; audit next.", False), ("records commit done; audit next.", False),
-                              ("the audit comes next, no commit yet", False),
-                              ("records commit decaffeinated, audit next", True)):
-            (cp / "optimization.md").write_text(f"2026-12-09: {line}\n", encoding="utf-8")
-            subprocess.run(git + ["add", "-f", ".handoff/checkpoints/optimization.md"], check=True)
-            got = [x for x in found(r) if "records commit ... next" in x]
-            assert bool(got) == refused, (line, got)
-            subprocess.run(git + ["rm", "-qf", "--cached", ".handoff/checkpoints/optimization.md"], check=True)
-            (cp / "optimization.md").unlink()
-        # P140: an old stale line committed with no final newline is re-added by git; it is not new
-        cpf = ".handoff/checkpoints/optimization.md"
-        (cp / "optimization.md").write_text("2026-12-09: audit done, records commit next.", encoding="utf-8")
-        subprocess.run(git + ["add", "-f", cpf], check=True)
-        subprocess.run(git + ["commit", "-qm", "cp", "-o", cpf], check=True)
-        with open(cp / "optimization.md", "a", encoding="utf-8") as fh:
-            fh.write("\nunrelated\n")
-        subprocess.run(git + ["add", cpf], check=True)
-        assert not any("records commit ... next" in x for x in found(r)), "an old line is not refused"
-        subprocess.run(git + ["rm", "-qf", cpf], check=True)
-        subprocess.run(git + ["commit", "-qm", "cp-rm", "-o", cpf], check=True)
         # P139: adding a QA or result file warns while the board row still shows it open.
         board = t / "tasks.md"
         for row, fname, refused in (("| 7 | piece P7 | QA open |", "qa-P7.md", True),
@@ -4559,9 +4443,9 @@ def rec_git_selftest() -> None:
         probs = found(r)
         assert f"warning: FILES misses x/c.py (in {sha2}) in {n}" in probs and not any("x/y.md" in x for x in probs), probs
         (t / "result-P1.md").write_text(f"COMMIT: team {sha} (fix {sha2}).\nFILES: x/a.py, x/y.md, x/c.py.\nFIX: B1.\n", encoding="utf-8")
-        (t / "qa-P1.md").unlink()  # QA W B3: a FIX with no QA record at all stops too
+        (t / "qa-P1.md").unlink()  # QA W B3: a FIX with no QA record at all warns too
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        assert any(f"has no RE-TEST {sha[:7]}" in x for x in commit_problems(r))
+        assert any(f"has no RE-TEST {sha[:7]}" in x for x in found(r))
         # Owner, 2026-11-30 (audit-W4 W1): with a FIX line, each RED WITHOUT FIX line names its commit.
         for red, refused in ((f"the selftest fails on {sha2}", False), ("the selftest fails (scratchpad copy)", True),
                              ("the selftest fails on 20261130", True), ("the selftest fails on deadbeef", True),
@@ -5643,7 +5527,41 @@ def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool, p
     if remote != [sha]:
         raise SystemExit(f"STOP: ls-remote {branch} does not show the pushed commit")
     print(f"pushed {sha[:7]} ({n} commit(s)) to {branch}; ls-remote {sha}")
+    try:
+        if branch == "main":  # a side branch makes nothing live
+            live_copies(repo, base, sha, Path(project) if project else repo_top(repo)[0])
+    except (Exception, SystemExit) as e:  # the push is done: a failing list must not hide that
+        print(f"note: could not list work copies ({type(e).__name__}); the push above stands")
     return sha
+
+
+def live_copies(repo: Path, base: str, sha: str, project: Path) -> None:
+    """Card 888: list the clean work copies whose HEAD this push made live, each with the record that names it and that
+    record's MODEL line. It lists only and removes nothing."""
+    new = set(run_git(repo, "rev-list", f"{base}..{sha}").split())
+    listed = run_git(repo, "worktree", "list", "--porcelain").splitlines()
+    records, found = None, False
+    for path in [x[len("worktree "):] for x in listed if x.startswith("worktree ")][1:]:  # the first is the main one
+        head = run_git(path, "rev-parse", "HEAD", check=False).strip()  # "" for a folder that is gone
+        if head not in new:
+            continue
+        try:
+            if run_git(path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal").strip():
+                continue
+        except SystemExit:  # no answer is not "clean"; the other copies are still listed
+            print(f"work copy not checked: {path} ({head[:7]}); its git status failed, so it may hold unsaved work")
+            continue
+        if records is None:
+            records = [(f, f.read_text(encoding="utf-8", errors="replace")) for f in project.glob(".handoff/*/record-*.md")]
+        here = re.compile(re.escape(Path(path).name) + r"(?![\w-])", re.I)
+        named = ([x for x in records if any(head.startswith(c) for c in claims(x[1]))]
+                 or [x for x in records if here.search(x[1])])
+        who = "; ".join(f"{f.name}: {', '.join(re.findall(r'(?m)^MODEL:[ \t]*(.+?)[ \t\r]*$', text)) or 'no MODEL line'}"
+                        for f, text in named[:3])
+        print(f"work copy now live: {path} ({head[:7]}); {who or 'maker not found'}")
+        found = True
+    if found:
+        print("each had no unsaved change; check it is not in use before removing it (nothing was removed)")
 
 
 def plugin_update(project) -> None:
@@ -6018,12 +5936,13 @@ def git_commit_team(a) -> None:
     hits = 0 if own_list(repo, a.words) else word_hits(added_lines(diff) + "\n" + msg, a.words)
     project = words_project(a.words)
     notes = []
-    shaped = [shaped_secret(l[1:], n, repo, project, notes) for n, l in added_pieces(repo, "--cached")]  # every line, for the notes
-    shaped = any(shaped)
+    shaped = shaped_lines(repo, 1, project=project, notes=notes)
     if blocked or hits or shaped:
         why = [x for x in (blocked and "blocked name", hits and f"{hits} private-word hit(s)", shaped and "secret shape") if x]
         run_git(repo, "reset", "-q", "--", *files, check=False)
         print("STOP: " + "; ".join(why) + "; nothing committed, files unstaged")
+        for f, at in shaped.items():
+            print(f"{f}: {at}")
         for note in notes:
             print(f"unreviewed match: {note} (look at it, then add the short hash to {PAGE}-reviewed.txt)")
         sys.exit(5)
@@ -6120,6 +6039,98 @@ def chain_setup_change(a) -> None:
         sys.exit(6)
 
 
+def live_copies_selftest() -> None:
+    """Card 888: a real push lists the clean work copies whose commits it made live, with who made them; all stay."""
+    import contextlib
+    import io
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        origin, repo = t / "origin.git", t / "repo"
+
+        def g(at: Path, *args) -> str:
+            return run_git(at, "-c", "user.name=t", "-c", "user.email=t@t", *args).strip()
+
+        def commit(at: Path, name: str) -> str:
+            (at / name).write_text(name, encoding="utf-8")
+            g(at, "add", name)
+            g(at, "commit", "-qm", name)
+            return g(at, "rev-parse", "HEAD")
+
+        def copy(name: str, own: bool = True) -> Path:
+            at = t / name
+            g(repo, "worktree", "add", "-q", "-b", name, str(at), "main")
+            if own:
+                commit(at, name + ".txt")
+            return at
+
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        (repo / ".gitignore").write_text(".handoff/\n", encoding="utf-8")
+        g(repo, "add", ".gitignore")
+        commit(repo, "base.txt")
+        g(repo, "remote", "add", "origin", str(origin))
+        g(repo, "push", "-q", "origin", "main")
+        fresh = copy("wc-fresh", own=False)
+        done, lone, dirty, held = copy("wc-done"), copy("wc-lone"), copy("wc-dirty"), copy("wc-held")
+        (dirty / "unsaved.txt").write_text("x", encoding="utf-8")
+        g(repo, "config", "status.showUntrackedFiles", "no")  # hides wc-dirty's only change from a plain git status
+        broken = copy("wc-broken")
+        (broken / "unsaved.txt").write_text("x", encoding="utf-8")
+        Path(g(broken, "rev-parse", "--absolute-git-dir"), "index").write_bytes(b"damaged")  # git status fails here
+        for name in ("wc-done", "wc-lone", "wc-dirty", "wc-broken"):
+            g(repo, "merge", "-q", "--no-ff", "-m", name, name)
+        sha = g(repo, "rev-parse", "HEAD")
+        (repo / ".handoff" / "t1").mkdir(parents=True)
+        (repo / ".handoff" / "t1" / "record-P1.md").write_text(
+            f"## Result\nMODEL: m1 (Developer session)\nCOMMIT: {g(done, 'rev-parse', '--short', 'HEAD')} x\n",
+            encoding="utf-8")
+
+        def push(dry: bool, branch: str = "main") -> str:
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                push_checked(repo, sha, branch, None, dry, anyway="selftest")
+            return said.getvalue()
+
+        assert "work copy" not in push(True), "card 888: a dry run lists nothing"
+        said = push(False)
+        rows = {Path(m[1]).name: m[2] for m in re.finditer(r"(?m)^work copy now live: (.+) \([0-9a-f]{7}\); (.*)$", said)}
+        assert "wc-dirty" not in rows, "card 888: new, unsaved files count even where git is set to hide them"
+        assert "wc-broken" not in rows, "card 888: a copy whose git status fails is not called clean"
+        assert re.search(r"(?m)^work copy not checked: .*wc-broken ", said), "card 888: a copy that is not checked is named"
+        assert set(rows) == {"wc-done", "wc-lone"}, ("card 888: the copies listed", said)
+        assert "record-P1.md" in rows["wc-done"] and "m1 (Developer session)" in rows["wc-done"], said
+        assert rows["wc-lone"] == "maker not found" and "nothing was removed" in said, said
+        assert all(x.is_dir() for x in (fresh, done, lone, dirty, held, broken)), "card 888: nothing is removed"
+        g(repo, "push", "-q", "origin", "wc-fresh:refs/heads/side")
+        sha = g(held, "rev-parse", "HEAD")
+        said = push(False, "side")
+        assert "pushed " in said and "work copy" not in said, "card 888: a push to a side branch makes no copy live"
+        sha, real = commit(repo, "list.txt"), run_git
+
+        def no_list(at, *args, **kw) -> str:
+            if args[:2] == ("worktree", "list"):
+                raise SystemExit("git worktree list failed")
+            return real(at, *args, **kw)
+
+        globals()["run_git"] = no_list
+        try:
+            said = push(False)
+        except SystemExit:
+            said = ""
+        finally:
+            globals()["run_git"] = real
+        assert run_git(origin, "rev-parse", "main").strip() == sha, "card 888: the push itself is done"
+        assert "note: could not list work copies" in said, "card 888: a failing git list must not make a push look failed"
+        (repo / ".handoff" / "t1" / "record-P2.md").mkdir()  # a record that cannot be read
+        sha = commit(repo, "more.txt")
+        g(repo, "merge", "-q", "--no-ff", "-m", "held", "wc-held")
+        sha = g(repo, "rev-parse", "HEAD")
+        said = push(False)
+        assert "pushed " in said and "note: could not list work copies" in said, ("card 888: a push stays a push", said)
+    print("live copies selftest ok")
+
+
 def push_gate_selftest() -> None:
     """PS57: the push stops unless the records pass QA and audit for the commit it ships."""
     import contextlib
@@ -6190,6 +6201,11 @@ def push_gate_selftest() -> None:
             assert ready(push()), ("PS57: a verdict form the records use", passing)
         records(c, qa_p=f"QA: PASS {sha}\n", audit=f"VERDICT: PASS {sha}\n")
         assert ready(push()), "PS57: the older two-file records count"
+        # card 917: saving a note no longer stops a FIX with no passed re-test, so the push must
+        for qa in (f"QA: FAIL {old}", f"QA: PASS {old}", f"QA: FAIL {old}\n\n### Re-test at {sha}\nQA: FAIL\nRE-TEST {sha}: FAIL"):
+            records(c, record_p=rec(qa, f"VERDICT: PASS {sha}").replace("## Result\n", f"## Result\n\nCOMMIT: {sha}\nFIX: B1.\n"))
+            got = push(dry=False)
+            assert stops(got, "STOP: no QA PASS") and run_git(o, "rev-parse", "main").strip()[:9] == old, ("card 917: pushed", qa, got)
         for failing in (rec(f"QA: PASS {sha}\nQA: FAIL {sha}", f"VERDICT: PASS {sha}"),
                         rec(f"QA: PASS {sha}", f"VERDICT: PASS {sha}\nVERDICT: FAIL {sha}"),
                         rec(f"QA: PASS {sha}\nQA: FAIL", f"VERDICT: PASS {sha}"),
@@ -6712,8 +6728,78 @@ def watched_selftest() -> None:
         assert stops("app/a.ts", good), "M0872: an unknown source commit"
 
 
+def secret_line_selftest() -> None:
+    """Card 889: a secret-shape stop names the file and line numbers, and carries no repair and no line content."""
+    import contextlib
+    import io
+    import tempfile
+    kw, read = "pass" + "word", "process.env.DB_PASSWORD"  # built here, so no line of this file is a shape
+    typed, mark, key = "zq-typed-1", "zqMarker", "S" + "K_" + "A" * 20
+    shared = f"const {mark} = connect({{ host: process.env.DB_HOST, {kw}: {read}, x: true }});"
+    lines = (shared, f"{kw}: {read} || '{typed}',", f"{kw}: {read} ?? '{typed}';", f"{kw} = '{typed}';",
+             f"const pw = '{typed}', {kw} = {read};", f"{kw}: {read}, {kw}: '{typed}',", f"{kw}: {typed}, {kw}: {read},",
+             f"{kw}: {read}, x, // {mark}", f"{'tok' + 'en'}: {read}, {mark}", f"{kw}: process.env.{key}, {mark}: 1",
+             f"+  {kw}: {read}, {mark}", *(f"db({{ {v}, {kw}: {read} }});" for v in (f"user: {mark}", f"...{mark}", mark)))
+    with tempfile.TemporaryDirectory() as tmp:
+        r = Path(tmp)
+        g = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(g + ["init", "-q"], check=True)
+        (r / "c.mts").write_text("const a = 1;\n" * 5, encoding="utf-8")
+        subprocess.run(g + ["add", "."], check=True)
+        subprocess.run(g + ["commit", "-qm", "init"], check=True)
+        words = r / ".git" / "w.txt"
+        words.write_text("zqbrand\n", encoding="utf-8")
+
+        def clean(said: str) -> str:
+            assert not any(w in said for w in (mark, typed, read, key)), "line printed"
+            return said
+
+        def commit(text, name="s.mts") -> str:
+            (r / name).write_text(text, encoding="utf-8")
+            said = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(said):
+                    git_commit_team(argparse.Namespace(repo=tmp, files=[name], message="m", bump=False,
+                                                       words=str(words), trailer=""))
+            except SystemExit:
+                return clean(said.getvalue())
+            raise AssertionError("a refused line was committed")
+
+        def saved(text, name="check.mjs", *extra) -> list:
+            f = r / ".handoff" / "t" / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text, encoding="utf-8")
+            subprocess.run(g + ["add", "-f", f".handoff/t/{name}", *extra], check=True)
+            probs = commit_problems(r)
+            subprocess.run(g + ["reset", "-q"], check=True)
+            f.unlink()
+            clean("\n".join(probs))
+            return probs
+
+        stop = "STOP: secret shape; nothing committed, files unstaged\n"
+        for n, line in enumerate(lines):
+            text = f"const a = 1;\n{line}\n"
+            out = commit(text)
+            assert out == stop + "s.mts: line 2\n", (n, "the commit stop is the file and line number only", out)
+            for name in ("check.mjs", "note.md"):
+                probs = saved(text, name)
+                assert probs == [f"secret shape in .handoff/t/{name}: line 2"], (n, "a records stop", probs)
+                assert stop_line(probs) == "STOP: do not commit; tell the owner", (n, "plain stop line")
+        two = f"a\n{shared}\nb\n{lines[1]}\n"
+        assert commit(two) == stop + "s.mts: line 2, 4\n", "every line is named"
+        assert saved(two) == ["secret shape in .handoff/t/check.mjs: line 2, 4"], "every line is named"
+        added = "const a = 1;\n" * 3 + shared + "\n" + "const a = 1;\n" * 2
+        assert commit(added, "c.mts") == stop + "c.mts: line 4\n", "the number is the file's own line"
+        out = commit(f"{shared}\n// zqbrand\n")
+        assert out == "STOP: 1 private-word hit(s); secret shape; nothing committed, files unstaged\ns.mts: line 1\n", out
+        (r / "out.txt").write_text("x\n", encoding="utf-8")
+        probs = saved(shared + "\n", "check.mjs", "out.txt")
+        assert probs == ["outside .handoff/: out.txt", "secret shape in .handoff/t/check.mjs: line 1"], probs
+
+
 def git_selftest() -> None:
     watched_selftest()
+    secret_line_selftest()
     import contextlib
     import io
     import tempfile
@@ -7334,14 +7420,15 @@ def guard_selftest(only=None) -> None:
                 if not push().startswith("STOP: secret shape"):
                     missed.append("key at push")
                 subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
-                note = c / ".handoff" / "checkpoints" / "n.md"
+                note = c / ".handoff" / "t" / "result-P1.md"
                 note.parent.mkdir(parents=True, exist_ok=True)
-                note.write_text(f"records commit next\n{key}\n", encoding="utf-8")
+                note.write_text(f"## QA\n{key}\n", encoding="utf-8")
+                (note.parent / "tasks.md").write_text("| 1 | P1 | QA open |\n", encoding="utf-8")
                 subprocess.run(g + ["add", "-f", "--", ".handoff"], check=True, capture_output=True)
                 had = len(WARNINGS)
                 if not any("secret shape" in x for x in staged_problems(c)):
                     missed.append("key in records")
-                if not any("records commit ... next" in x for x in WARNINGS[had:]):
+                if not any("still shows it open" in x for x in WARNINGS[had:]):
                     missed.append("records warning")
                 del WARNINGS[had:]
                 subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
@@ -7614,7 +7701,7 @@ def main() -> None:
     gy = g.add_parser("sync", help="fast-forward the branch to origin, nothing else")
     gy.add_argument("--repo")
     gy.set_defaults(fn=git_sync)
-    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), ready_selftest(), board_hold_selftest(), records_only_selftest(),
+    g.add_parser("selftest").set_defaults(fn=lambda _a: (git_selftest(), page_gate_selftest(), push_gate_selftest(), live_copies_selftest(), ready_selftest(), board_hold_selftest(), records_only_selftest(),
                                                   print("git selftest ok")))
 
     bo = sub.add_parser("board").add_subparsers(dest="cmd", required=True)

@@ -877,8 +877,8 @@ export function InviteLinkRow({ groupId }: { groupId: number }) {
   const [linkErr, setLinkErr] = useState<'refused' | 'failed' | null>(null);
 
   useEffect(() => {
-    api.post<{ code: string }>(`/api/groups/${groupId}/invites`, {})
-      .then(({ code }) => setLink(`${publicBase()}${APP_BASE}/invite/${code}`))
+    api.post<{ path: string }>(`/api/groups/${groupId}/invites`, {})
+      .then(({ path }) => setLink(`${publicBase()}${APP_BASE}${path}`))
       .catch((e) => setLinkErr(refusedWhileActing(e) ? 'refused' : 'failed'));
   }, [groupId]);
 

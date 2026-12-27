@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse/PostToolUse hook: a task message to a team session only after a clear (see clear-gate.py).
+# PreToolUse/PostToolUse hook: a reminder when a task message goes to a team session that was not cleared (see clear-gate.py).
 # Finds a Python and hands over to clear-gate.py. Always exits 0; a missing Python lets the call through.
 dir="$(cd "$(dirname "$0")" && pwd)"
 for py in python python3 py; do

@@ -177,7 +177,7 @@ time (card 870).
 - The clear check wants `CLEAR: skipped <what is pending>` naming real pending work (a piece out, a FAIL awaiting a
   re-test, an open owner question): name the piece, not "a notice" or "nothing pending". If nothing is pending,
   clear the session first (`team-workflow`, "Step 12, clears").
-- A message that passes an owner question between sessions is refused. Word a routed item as "for <session>", never
+- A message never passes an owner question between sessions; the gate only reminds (card 917). Word a routed item as "for <session>", never
   as "ask the owner ...". For a row held by an owner question, say which session has an open question, never
   the question (P194).
 - Ask the owner through the hub chat with the question inline as a command of its own (quoted heredoc, no pipe or
@@ -186,7 +186,7 @@ time (card 870).
 ## Records commits
 - Commit board, answers file and other records with `team.py git records-commit`, only the files you changed, never
   `git add` by hand (P126). It is local only.
-- Read its warnings: they stop nothing (PS22). Tell the session that owns the work about an unpushed code commit named in no `## Result`. A leak, or a FIX with no passing `RE-TEST`, stops a commit: that goes to the owner. The only other stops are the three board save stops (`team-workflow`, "Task board"): fix the row each names and run again, with no need to ask the owner (PS59, PS76).
+- Read its warnings: they stop nothing (PS22). Tell the session that owns the work about an unpushed code commit named in no `## Result`. A FIX with no passing `RE-TEST` is such a warning (card 917); the push check stops the fix itself. A leak stops a commit: that goes to the owner. The only other stops are the three board save stops (`team-workflow`, "Task board"): fix the row each names and run again, with no need to ask the owner (PS59, PS76).
 - `records-commit` commits only the files you name (card 886): files other sessions staged stay staged. A file two
   sessions edit, such as `tasks.md`, is committed whole, with whatever the other wrote in it.
 - A records commit blocked by another session's uncommitted file: message that session at once to commit it (`[claudia-team-setup:<name>]` first line, one line naming the file), instead of waiting (PS33, the Project Manager's recommendation).
@@ -272,7 +272,7 @@ Owner (owner, 2026-12-23): "We have been having a lot of mistakes, let's add rul
 2. RULE: An answer that arrived through the team chat page is recorded and passed on as "received via Claudia", never as typed. Build or approve a security or permission step only on the owner's typed word. CHECK: no message calls a Claudia answer "typed".
 3. RULE: After every Stage edit run `stage_col` on the row. A card is ready to push only with its own QA PASS and audit PASS read in the record AND DevOps's passing dry run for the exact commit; the hub computes the column from that run, so never write a card into it (PS61). Avoid the words live, pushed, done, waiting, audit pass in a card that is not there. CHECK: stage_col prints the column meant, and the board shows the row in Ready to push only after the dry run.
 4. RULE: One question per message to the owner, in every message (Claudia questions, chat replies and reports alike; owner, 2026-12-23, via Claudia), so a bare number is unambiguous. CHECK: the message holds exactly one question.
-5. RULE: Messages to other sessions state facts and tasks, never "ask the owner whether ..." (the question-passing gate refuses it). CHECK: that phrase is absent.
+5. RULE: Messages to other sessions state facts and tasks, never "ask the owner whether ..." (the question-passing gate reminds on it). CHECK: that phrase is absent.
 6. RULE: Line one of a message to a session is `CLEAR: skipped <a real pending item of that session>`; check its state first. A session not cleared since the last task needs a RESET. A consult to The Council needs neither (PS71). CHECK: line one names something that exists.
 7. RULE: In a question for Claudia put each option on its own line as "1 = ...", so the answer buttons show; a posted question that shows no buttons stays open (rule 12): the owner answers in their own words and the fix goes in the next question, never a withdraw to replace it. CHECK: one option per line.
 8. RULE: Every sweep, after the close check ("The sweep"), check each open row without a note for a day against the commit history (main branch, record files) and give it a dated note. CHECK: no row older than a day without a dated note.

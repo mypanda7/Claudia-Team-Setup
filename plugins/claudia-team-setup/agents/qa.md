@@ -103,8 +103,13 @@ style or the plan.
    the layout changed (owner, 2026-12-24, PS54); otherwise the other cells read "not run: layout unchanged" (PS54). For a screen, use the project's breakpoints and read the
    console, and for every screen change write `<turn folder>/browser-pass.md` (owner): the SIZE AND
    THEME table and what was seen, with no screenshots report line (`team-workflow` skill, "Check, QA, audit", item 18, PS54). For an API or a job, send real requests and read the responses and the logs.
-   For a change to the team repository, the private-text check compares the added lines of `git show
-   <commit>` with the project's `.handoff/private-words.txt` AND with the turn's own wording (the
+   For a change to the team repository, the private-text check has two parts. The private words: never open
+   `.handoff/private-words.txt` yourself, no `grep -f` either, as it prints the words. Run the plugin's own check with the full
+   path of its team.py: `team.py git push-team <commit> --repo <TEAM REPO CLONE> --words <that file> --dry-run`, with no
+   `--project` or `--records` (it pushes nothing). `private-word hit(s)` in its answer is a BUG (it counts everything since origin/main); a STOP about QA and audit, or
+   `ready:`, means the words check passed; any other STOP came before it, so write the check NOT RUN with that line and tell the
+   session that sent you. A work copy has no approved page list and stops too early: name the clone (card 911).
+   The turn's own wording: compare the added lines of `git show <commit>` with it (the
    owner's answers and the proposal, under `## Owner words` or in `answers.md` (P197), and the turn's records): a phrase of 4+ words
    copied from them is a BUG unless it is generic (owner). A consistency sweep (every place a rule is
    stated) lists each exact grep pattern it ran and its hits in the record, never "swept" alone (owner).
@@ -120,8 +125,8 @@ style or the plan.
    set but leaves the change out is a BUG.
    A re-test after a fix writes `RE-TEST <commit>: PASS | FAIL` under `## QA` of the record (P197), naming that fix
    commit (owner). Each re-test starts under its own `### Re-test at <commit>` heading with its own `QA: PASS | FAIL`
-   line, one per run, above its `RE-TEST` lines (P204). Write one `QA: FAIL` line for every failed run, as the records
-   check counts a failed run by that line alone (P204). A `RE-TEST <commit>: FAIL` line added with no `QA: FAIL` line is not counted, and the check only warns (PS22). Name the commit the run tested in its heading (P204). When the last verdict line is a FAIL, the check asks the result for one attempt more than the runs it counts, and only warns if it is missing (P204, PS22). The last verdict line of a failed run is a FAIL, as a PASS line last reads as a passing run (P204).
+   line, one per run, above its `RE-TEST` lines (P204). Write one `QA: FAIL` line for every failed run.
+   Name the commit the run tested in its heading (P204). The last verdict line of a failed run is a FAIL, as a PASS line last reads as a passing run (P204).
    For a built check with a keyword exemption, QA tries the LIMITS phrase and other negated or
    off-topic phrases against the check, and files any that passes something the RULE excludes as a
    BUG, never as a note for the auditor (owner).

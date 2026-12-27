@@ -472,6 +472,15 @@ export const copy = {
     pending: 'This room was voted to be deleted. Write something within 7 days to keep it.',
     limit: 'That’s 3 tries today. Try again tomorrow.',
   },
+  newLink: {
+    body: 'Everyone gets a vote. If it passes, the old link stops working. Everyone already in stays.',
+    start: 'Start vote',
+    cardTitle: '[handle] wants a new invite link for this room',
+    someone: 'Someone wants a new invite link for this room',
+    cardBody: 'If it passes, the old link stops working. Everyone already in stays.',
+    yes: 'Sure, do it',
+    no: 'Nah, keep it',
+  },
   background: {
     cancelRequest: 'Cancel request',
     pick: 'Background Picture',

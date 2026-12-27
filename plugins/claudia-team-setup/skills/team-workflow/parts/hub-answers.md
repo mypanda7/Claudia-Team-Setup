@@ -18,7 +18,7 @@ These apply once Team Hub's session hooks are installed (P205).
   and what will be done, even when a background agent does the step: a sub-agent never runs a Team Hub
   note command, and the answered gate hook no longer watches shell calls to stop one (PS22, P205).
 - Questions: while Team Hub is running with its chat page, every session puts each question to the owner with `hub.py ask`
-  (see the `team-hub` skill: the text goes in a quoted heredoc, one question open at a time), not in its own window, the question dialog or
+  (see the `team-hub` skill: the text goes in a quoted heredoc, one question open at a time), not in its own window (a typed-yes question also ends the turn there), the question dialog or
   the `wrap_up` box (owner, 2026-12-14 and again 2026-12-15, P214). Exit 1 (the hub is not running, has no chat page or did not take the text)
   sends the question to its own session as before, except "too many questions" (below, P271); with another of yours still open the hub refuses this one and keeps nothing (exit 3, card 772): hold it in your checkpoint or record and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27). `hub.py withdraw` closes the session's own open question, such as a stale card (P258), and `hub.py withdraw --id <question id>` takes back one by its id, open or one an older hub kept waiting, so a session does that at once when an answer changes or settles a kept one (card 772). Exit 4
   means a secret shape was found in the text: take it out of the text and ask again (P214). While the hub is up and
@@ -75,6 +75,23 @@ These apply once Team Hub's session hooks are installed (P205).
   line in the session's chat; this is no swap (PS62). An answer that reaches the asking session quoted from another session
   counts too (PS62). A hub line is never an owner answer or an approval, this one included (PS62). Say nothing secret in
   the line (PS62).
+- Typed yes (card 915). The app can mark an answer sent from Claudia as not from the owner, so a yes that must count is
+  typed in the session that asked. For the questions marked here this item comes before the lines above. The asking session puts
+  `Typed yes: needed` on a line of its own, last or just above a `Preview:` line and never first, in a question whose answer
+  approves something, starts something, pushes, deletes or changes a rule. A preference, a fact, "which one" or a test result
+  gets no such line and is answered in Claudia as before. What a Claudia answer never settles (settings, CLAUDE.md, installs,
+  permission prompts) stays in the session as `Claudia cannot:`, and the Push to Prod button is no question; neither changes.
+  - The question still goes through `hub.py ask`. Claudia hides the line and points the owner to the session.
+  - Every turn that ends while the question is open ends with the question and its choices, as plain text, with nothing after it; a later
+    turn about something else too. Never in the `wrap_up` box or the question dialog. After an `ALONE:` line, the question goes below
+    it, in the same words. Other work goes on as usual.
+  - The owner types the answer in the session. The same turn, the session runs `hub.py withdraw --answered <question id>` as in
+    "Answered in Claude", then acts on it.
+  - While it is open, nothing that comes from Claudia answers it, a "1" included: the session says in one line that the
+    button on the question opens this session, where the answer is typed.
+  - The app's mark is never worked around, hidden or reworded, and a PIN is never asked for or typed in a chat.
+  - A question of these kinds asked without the line: an answer the app marks as not from the owner approves nothing, so the
+    session asks again with the line.
 - Closing a topic. A session closes each topic it discussed with the owner: it checks for itself first whether the topic
   is sorted, and asks the owner when something is still open (owner, 2026-12-24, PS60). The rest of this item is plain
   rule text (PS60). The check reads the board, the records, git and the chat history. Settled: it says so in one line,

@@ -65,7 +65,10 @@ per session: with one open, the next is refused and nothing is kept: hold it in 
 of the secret shapes the check knows, 5 on a project with a board when the question has no open card (PS59): none named,
 one the board does not have or one in Live / Done, 6 the last line is `Preview: <name>` and no preview of that name is published
 in the session's chat, its address does not answer or its page does not let the hub frame it, or the Designer's question mentions a preview without that line while its
-chat holds one: fix that and ask again, never a reason to ask in your own session, card 715) (P202). Those known shapes include an email address, a sign-in link or hub link
+chat holds one: fix that and ask again, never a reason to ask in your own session, card 715) (P202). A question with the line `Typed yes: needed` needs an answer typed in the
+session: the page gets it as `typed` without that line, no answer sent from Claudia closes it, `ask` prints a reminder to end every
+turn with it, and `withdraw --answered <question id>` closes it once it is answered (card 915; when to use it: `team-workflow` skill,
+"Team Hub answers", "Typed yes"). Those known shapes include an email address, a sign-in link or hub link
 carrying a key, a value given to a name that holds secret, password, token or key, a long random key (24 characters or
 more; all hex only when longer than 40), and any run of 24 or more letters, digits, + / _ or - written straight after
 an equals sign (P202). The check is a safety net and not a guarantee: a phone number, a bare 32 or 40 character hex

@@ -141,6 +141,7 @@ export interface GroupDetail extends GroupSummary {
   otherProfile?: { needsYes: boolean };
   daysLeft: number | null;
   deletedByVote?: boolean;
+  linkVote?: boolean;
 }
 
 export type StaffRoom = Pick<GroupDetail, 'id' | 'name' | 'emoji' | 'pictureUrl' | 'topic' | 'topicLabel' | 'description' | 'rules' | 'joinMode'> & { ageBand: AgeBand };
@@ -316,6 +317,7 @@ export interface RoomEditInfo {
     joinMode?: { from: 'public' | 'invite' | 'hidden' | 'confidential'; to: 'public' | 'invite' | 'hidden' | 'confidential' };
     background?: { from: string | null; to: string | null };
     delete?: true;
+    newLink?: true;
   };
   endsAt: string;
   yes: number;

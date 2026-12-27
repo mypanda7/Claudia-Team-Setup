@@ -96,6 +96,8 @@ Subcommands:
                                            (exit 0 queued, 1 not queued, 3 another question of yours is open) (P258)
                                            with one of yours open a second is refused and nothing is kept: hold it and
                                            ask it after that answer is read (card 772)
+                                           a line `Typed yes: needed` in it: no answer sent from Claudia closes it; the owner types
+                                           it in the session, which then runs withdraw --answered; the line is not shown (card 915)
                                            (exit 5, on a project with a board: no card, an unknown one or one in Live / Done) (PS59)
                                            ask and note: exit 4, nothing sent, when the text holds an email or a (P202)
                                            secret shape the check knows; it is a safety net, other shapes pass (P202)
@@ -274,8 +276,16 @@ RUNS = {
 CHECK_MAX = REPLY_GRACE - 2  # seconds one check may take: the reply hook's limit less its start and its two calls (P202)
 # what the reply hook sends in place of an answer whose check ran out of time: fixed, with nothing of the answer in it (P206)
 REPLY_NOTE = "Reply too long, see the session chat."
-# (PS73) the line hooks/split-ask.py asks for at a held turn end, matched against a whole message
+# (PS73) the line Marshal's reminder asks for, matched against a whole message
 ALONE_LINE = re.compile(r"[ \t*_`>-]*ALONE:.*")
+TYPED_YES = re.compile(r"(?im)^[ \t]*Typed yes:[ \t]*needed[ \t]*\r?(?:\n|\Z)")  # (card 915) the owner answers it in the session
+
+
+def untyped(text):
+    """(card 915) A question's text without its `Typed yes: needed` line."""
+    return TYPED_YES.sub("", text or "").strip() or text  # None: a text clean_text refused
+
+
 _SHAPES = []  # loaded once: the shapes, or None when gateway.py could not be loaded (P202)
 OWED_HOLD = 1800  # the answer to a delivered message is taken this long; later turns are about something else
 POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair-code", "/api/chat/pair", "/api/chat/send", "/api/chat/revoke", "/api/board",
@@ -6691,14 +6701,16 @@ class ChatStore:
             self.questions.append({"q": q["q"], "row": q["row"], "text": q["text"], "state": "open", "at": utc(), "waited": True})
             if q["n"]:
                 self.cards[q["q"]] = q["n"]
-                self.opened.append((q["row"], q["n"], q["text"]))
+                self.opened.append((q["row"], q["n"], untyped(q["text"])))
         for q in self.questions:
             if q["state"] != "open":
                 continue
             q["state"] = "shown"
             conv = self.convs.setdefault(q["row"], [])
-            conv.append({"id": secrets.token_hex(8), "from": "them", "text": q["text"], "at": utc(), "state": "sent",
+            conv.append({"id": secrets.token_hex(8), "from": "them", "text": untyped(q["text"]), "at": utc(), "state": "sent",
                          "files": [], "ask": q["q"]})
+            if TYPED_YES.search(q["text"]):
+                conv[-1]["typed"] = True  # (card 915) the page sends the owner to the session that asked
             if q.get("restored"):
                 conv[-1]["restored"] = True
             if q.get("restored") or q.get("waited"):
@@ -6710,7 +6722,7 @@ class ChatStore:
         """[(row key, text)] of the open questions, oldest first, for the board's red cards."""
         with self.lock:
             self._expire()
-            return [(q["row"], q["text"]) for q in self.questions]
+            return [(q["row"], untyped(q["text"])) for q in self.questions]
 
     def opened_cards(self):
         """(card 772) [(row, card, text)] of the waiting questions that opened since the last call: the caller writes their card lines."""
@@ -7670,7 +7682,7 @@ class ChatStore:
             if self.devices and self.devices.gen is None:
                 doc["noPassword"] = True
             for q in self.behind:  # (card 772) to read only, never in `convs`: the page must not offer an answer
-                doc.setdefault("next", {}).setdefault(q["row"], []).append({k: q[k] for k in ("q", "text", "at")})
+                doc.setdefault("next", {}).setdefault(q["row"], []).append({"q": q["q"], "text": untyped(q["text"]), "at": q["at"]})
             if self.restore_failed:
                 doc["restoreFailed"] = True
             if self.hist_note:
@@ -7816,8 +7828,9 @@ class ChatStore:
                 m["quote"] = quote
             if card:  # typed in that card's comment box (the handler checked the number); not kept over a restart
                 m["card"] = card
-            # an answer only when the page named a question open on this row; the others stay open (P247)
-            answered = next((x for x in self.questions if not un and (x["q"], x["row"]) == (q, row)), None)
+            # an answer only when the page named a question open on this row; the others stay open (P247), as does one that needs
+            # the owner's yes typed in the session (card 915)
+            answered = next((x for x in self.questions if not un and (x["q"], x["row"]) == (q, row) and not TYPED_YES.search(x["text"])), None)
             if answered:
                 self.questions.remove(answered)
                 answered["state"], m["answers"] = "answered", q
@@ -8416,6 +8429,17 @@ NOT_PROVEN = "NOT proven posted: no proven answer from Team Hub; look in the cha
 REPLY_NONE = (1, "Nothing was posted: reply sends only the answer this session owes to an owner message. For a rule notice use hub.py violation.\n")
 
 
+def alone_end(text, project, state_dir):
+    """Whether a message is an `ALONE:` line alone (PS73), or one with an open typed-yes question below it and nothing else (card 915).
+    The words are compared, not the marks around them; any other text below the line is an answer."""
+    line, _, rest = text.strip().partition("\n")
+    if not ALONE_LINE.fullmatch(line):
+        return False
+    words = lambda t: re.findall(r"\w+", t)
+    return not rest or any(TYPED_YES.search(q["text"]) and words(untyped(q["text"])) == words(rest)
+                           for q in (read_queue(state_dir, project) or ((), ()))[1])
+
+
 def reply_hook(data, host, project, state_dir):
     """Send the turn's last message, but only after the proven hub said this session owes an answer and has read the message (PS70).
     (exit code, stderr text) for a run by hand; the Stop hook says neither. As the Stop hook it saves the checked answer first: when it is
@@ -8423,8 +8447,8 @@ def reply_hook(data, host, project, state_dir):
     kept = {"at": "%.3f" % time.time()}
     host = hook_host(data.get("session_id"), host, project, state_dir)
     sid, text = hook_session(data, host, project), data.get("last_assistant_message")
-    # (PS73) a held turn's closing `ALONE:` line is no answer: it is not sent, and what is owed stays owed
-    alone = data.get("stop_hook_active") is True and isinstance(text, str) and ALONE_LINE.fullmatch(text.strip())
+    # (PS73) a closing `ALONE:` line is no answer: it is not sent, and what is owed stays owed
+    alone = data.get("stop_hook_active") is True and isinstance(text, str) and alone_end(text, project, state_dir)
     st = sid and isinstance(text, str) and not alone and _read_state(client_state(state_dir, project))
     if not st or secret_shapes() is None:  # no shapes: nothing is sent (P202)
         return REPLY_NONE
@@ -8524,7 +8548,9 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
         return 0, "question %s kept, %d ahead: it opens by itself when that closes (hub.py withdraw --id %s takes it back)" % (d["q"], d["ahead"], d["q"])
     idle = d["ownerIdleMin"]
     seen = "owner not active since Team Hub started" if idle is None else "owner last active %d min ago" % idle
-    return 0, "question %s queued, %d ahead; %s" % (d["q"], d["ahead"], seen)
+    typed = ("\nTyped yes: end every turn with this question and its choices until it is answered here, then run "
+             "hub.py withdraw --answered %s." % d["q"]) if TYPED_YES.search(text) else ""  # (card 915)
+    return 0, "question %s queued, %d ahead; %s%s" % (d["q"], d["ahead"], seen, typed)
 
 
 def read_queue(state_dir, project):
@@ -10367,10 +10393,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 no_card = board and not any(n and r["n"] == n and r["col"] != "done" for r in doc["rows"])  # (PS59)
                 with hub.chat.lock:  # copied: the address is tried with no lock held (card 715)
                     said = list(hub.chat.convs.get(found[0], []))
-                no_show = preview_problem(found[0], said, clean_text(op["text"], CHAT_MAXT), port)
+                no_show = preview_problem(found[0], said, untyped(clean_text(op["text"], CHAT_MAXT)), port)
                 code, body = hub.chat.ask(found[0], op["text"], n, op["sid"], no_card, no_show)
                 if code == 200 and n:
-                    card_copy(hub.project, "=", found[0], n, clean_text(op["text"], CHAT_MAXT))
+                    card_copy(hub.project, "=", found[0], n, untyped(clean_text(op["text"], CHAT_MAXT)))
                 return self.js(code, body)
             if path == "/api/board/note":  # who is the hub's own reading of the bound row, never sent
                 who = ((load_registry(hub.project) or {}).get(found[0]) or {}).get("title") or found[0]
@@ -16266,6 +16292,19 @@ def next_question_selftest(tmp):
     assert "next" not in cs.view(None)[1] and "next" not in json.loads(queue_ids(sd, pj)[1])
     k = keep_behind(cs, "developer", "zebra 6?", "7", "s")
     assert cs.withdraw("developer", "s", k, "Answered in Claude: yes") == (200, {"q": k}) and is_open(cs) == ["zebra 5?"] and behind(cs) == []
+    # (card 915) a restart keeps the mark of an open question, and only the stripped text of a closed one
+    cs.withdraw("developer", "s")
+    k = cs.ask("developer", "zebra typed?\nTyped yes: needed", "7", "s")[1]["q"]
+    for closed in (False, True):
+        if closed:
+            assert cs.withdraw("developer", "s", k, "Answered in Claude: yes")[1]["q"] == k
+        cs.close()
+        cs = start()
+        w = cs.pair(cs.new_code("n")[1]["code"])[1]["pair"]
+        m = next(m for m in cs.view(None)[1]["convs"]["developer"] if m.get("ask") == k)
+        assert (m["text"], m.get("typed")) == ("zebra typed?", None if closed else True), ("after a restart", closed, m)
+        if not closed:
+            assert "answers" not in cs.send("developer", "1", WDB_ROWS, w, q=k)[1]["msg"] and is_open(cs) == ["zebra typed?\nTyped yes: needed"]
     # with the old file as the store nothing would survive a restart: refused as before
     old = ChatStore()
     old.restore(os.path.join(sd, "file-waiting.json"), {"developer"})
@@ -24691,6 +24730,70 @@ def question_selftest(hub, port, req, proj, tmp):
     hub.chat.claudia["s-second"] = now[0]  # (row 625) a session Claudia started on the same row cannot close the first one's
     q = hub.chat.ask("tech-lead", "Mine?", sid="s-lead")[1]["q"]
     assert hub.chat.withdraw("tech-lead", "s-second", q, "x") == (200, {"q": None}) and [x["q"] for x in hub.chat.questions] == [q]
+
+    # (card 915) a question marked `Typed yes: needed`: the line is shown nowhere, no Claudia answer closes it, its own session does
+    now[0] += 61
+    hub.chat = ChatStore(lambda: now[0])
+    hub.chat.lease = float("inf")
+    pairing = hub.chat.pair(hub.chat.new_code("t1")[1]["code"])[1]
+    bare = "Ship it for real?\n1. Yes\n0. Not yet"
+    marked = bare + "\nTyped yes: needed"
+    shown = lambda: next(m for m in reversed(signed("GET", "/api/chat")[1]["convs"]["tech-lead"]) if "ask" in m)
+    q = ask(marked)[1]["q"]
+    assert (shown()["ask"], shown().get("typed"), shown()["text"]) == (q, True, bare), ("the page is not told", shown())
+    assert ask(marked)[1]["q"] == q, "the same words did not get the same question back"
+    with open(updates_path(proj), "rb") as f:
+        copied = f.read().decode("utf-8").splitlines()[-1]
+    assert "Ship it for real?" in copied and "Typed yes" not in copied, ("the line is on the card", copied)
+    assert hub.chat.open_asks() == [("tech-lead", bare)], ("the line is on the red card", hub.chat.open_asks())
+    m = say("1", q=q)[1]["msg"]
+    assert "answers" not in m and [x["q"] for x in hub.chat.questions] == [q], ("a 1 from Claudia closed it", m)
+    assert hub.chat.listen("tech-lead", "s-lead", "a" * 32, set())
+    got = hub.chat.claim("tech-lead", "a" * 32, True)[1]
+    assert got["id"] == m["id"] and "ask" not in got and hub.chat.awaiting["tech-lead"][1] == m["id"], ("no reply is owed", got)
+    # an `ALONE:` line with that question below it is no answer either; any other text below one still goes out
+    write_state(waiting_file(sd, proj), {"v": 1, "messages": [], "questions": [
+        {k: x[k] for k in ("q", "row", "text", "at")} for x in hub.chat.questions]})
+    ends = lambda text: reply_hook({"session_id": "s-lead", "cwd": proj, "stop_hook_active": True, "last_assistant_message": text}, lead, proj, sd)
+    count = len(said())
+    for held in ("ALONE: one file\n\n" + bare, "**ALONE:** one file\n\n**Ship it for real?**\n- 1. Yes\n- 0. Not yet\n"):
+        assert ends(held) == REPLY_NONE and len(said()) == count and "tech-lead" in hub.chat.awaiting, ("the question went out as the answer", said()[-1])
+    assert ends("ALONE: one file\nThe answer.\n1. Yes\n0. Not yet") == (0, "") and said()[-1]["text"].endswith("0. Not yet"), "an owed answer was lost"
+    os.remove(waiting_file(sd, proj))
+    hub.chat.claudia["s-second"] = now[0]
+    for sid, host in (("s-dev", dev), ("s-second", lead)):  # another row's session, and one Claudia started on this row
+        row = "developer" if sid == "s-dev" else "tech-lead"
+        assert hub.chat.withdraw(row, sid, q, "x") == (200, {"q": None}) and [x["q"] for x in hub.chat.questions] == [q], sid
+    assert cli("Answered in Claude: yes", "--answered", q) == (0, "question %s withdrawn" % q) and not hub.chat.questions
+    assert shown()["dropped"] is True and said()[-1]["text"] == "Answered in Claude: yes"
+    # one an older hub kept behind another: the line is hidden while it waits, on its card and once it opens
+    one = ask("First?")[1]["q"]
+    keep_behind(hub.chat, "tech-lead", marked, card_n, "s-lead")
+    assert signed("GET", "/api/chat")[1]["next"]["tech-lead"][0]["text"] == bare, "the line shows on a waiting question"
+    assert hub.chat.withdraw("tech-lead", "s-lead", which=one)[1]["q"] == one
+    assert hub.chat.opened_cards() == [("tech-lead", card_n, bare)] and shown()["typed"] is True and shown()["text"] == bare
+    hub.chat.withdraw("tech-lead", "s-lead")
+    # the marker is that one line, wherever it stands; anything near it is an ordinary question, as before
+    for text, want in ((bare + "\r\n  typed YES:\tNeeded  \r\nSee below.", bare + "\nSee below."), ("Typed yes: needed", "Typed yes: needed")):
+        assert ask(text)[0] == 200 and shown()["typed"] is True and shown()["text"] == want, shown()
+        hub.chat.withdraw("tech-lead", "s-lead")
+    got = ask(bare + "\nPreview: demo\nTyped yes: needed")  # card 715 still reads the preview line above the marker
+    assert got[1] == {"error": "no_preview"}, got
+    for line in ("", "Typed yes: not needed", "Typed yes: needed.", "Typed yes needed", "**Typed yes: needed**", "Is `Typed yes: needed` right?", "Typed yes:\nneeded"):
+        now[0] += 61
+        text = (bare + "\n" + line).strip()
+        q = ask(text)[1]["q"]
+        assert "typed" not in shown() and shown()["text"] == text, ("an ordinary question is marked", line)
+        assert say("1", q=q)[1]["msg"].get("answers") == q and not hub.chat.questions, ("a 1 no longer closes an ordinary question", line)
+    now[0] += 61
+    code, out = run(marked)
+    q = hub.chat.questions[0]["q"]
+    tail = ("\nTyped yes: end every turn with this question and its choices until it is answered here, then run "
+            "hub.py withdraw --answered %s." % q)
+    assert code == 0 and out.startswith("question %s queued" % q) and out.endswith(tail) and run(marked) == (code, out), ("no reminder", out)
+    assert run("other")[0] == 3 and "Typed yes" not in run("other")[1], "a refused question got the reminder"
+    hub.chat.withdraw("tech-lead", "s-lead")
+    assert "Typed yes" not in run(bare)[1], "an ordinary question got the reminder"
 
     # a retry after a lost answer: the same clientId gets the first message back, and uses nothing again
     now[0] += 61

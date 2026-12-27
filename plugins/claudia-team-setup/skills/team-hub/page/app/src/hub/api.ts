@@ -117,7 +117,7 @@ async function conversation(id: string, visit = false) {
   const shownAs = (m: (typeof conv)[number]) => ({ ...m, text: shownText(m, [m]) });
   const sender = await senders(who);
   const messages = conv.flatMap((m) => bubbles(who.key, said(m), sender(m)));
-  marks(who.key, conv);
+  marks(who.key, conv, { name: who.other.handle!, link: who.link });
   let more = false;
   if (visit && chat.readable) {
     if (conv.length) more = await hasOlder(who.key, conv[0]!.id);

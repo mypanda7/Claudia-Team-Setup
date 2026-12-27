@@ -36,8 +36,10 @@ const lastId = (items: Item[]) => {
   return x?.kind === 'message' ? x.m.id : 0;
 };
 
-export function InviteScreen() {
-  const { code } = useParams();
+export function InviteScreen({ address }: { address?: string } = {}) {
+  const params = useParams();
+  const code = address ?? params.code;
+  const back = address ? `/g/${address}` : `/invite/${code}`;
   const { me, acting, loading, ensure, refresh } = useSession();
   const navigate = useNavigate();
   const [room, setRoom] = useState<Invite | null>(null);
@@ -65,7 +67,7 @@ export function InviteScreen() {
         if (asked.current) return;
         asked.current = true;
         const title = i.ageNeeded ? copy.signIn.heading : fill(copy.signIn.join, { group: i.groupName });
-        if (!(await ensure({ title, next: `/invite/${code}`, guestFirst: true }))) navigate('/', { replace: true });
+        if (!(await ensure({ title, next: back, guestFirst: true }))) navigate('/', { replace: true });
         return;
       }
       asked.current = false;
@@ -90,7 +92,7 @@ export function InviteScreen() {
   if (room.peek) {
     const enter = async () => {
       asked.current = true;
-      const m = await ensure({ title: fill(copy.signIn.join, { group: room.groupName }), next: `/invite/${code}`, guestFirst: true });
+      const m = await ensure({ title: fill(copy.signIn.join, { group: room.groupName }), next: back, guestFirst: true });
       asked.current = false;
       if (m) return;
       if (wasIn.current) navigate('/', { replace: true });

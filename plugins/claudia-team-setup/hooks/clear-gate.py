@@ -1,27 +1,28 @@
-"""Clear gate: a task message to a team session goes out only after that session was cleared.
+"""Clear gate: reminds the sender when a task message goes to a team session that was not cleared. It stops no message
+(owner, 2026-12-27, card 917).
 
 PreToolUse on SendMessage / send_message / clear_session, PostToolUse on clear_session.
-- A message to a session in .handoff/team-sessions.json is allowed when, since the sender's last
+- A message to a session in .handoff/team-sessions.json gets no reminder when, since the sender's last
   task message to it, the sender cleared it (clear_session) or sent it `RESET:`; or when the
   message has a line `CLEAR: skipped <reason>` (something is pending there, or `Remote Control on, owner away`, P195; a reason naming Remote Control passes only
-  as that form, alone, qa-P195 B4; one with the word `remote` or `RC` in it is taken as naming it, qa-P195 B6). Otherwise it is
-  denied once with the steps, and the sender clears or states the reason and resends.
-- `CLEAR: skipped,` (or `:` / `;`) passes only as one closed sentence such as `cards 1 and 2 are pending with you`;
+  as that form, alone, qa-P195 B4; one with the word `remote` or `RC` in it is taken as naming it, qa-P195 B6). Otherwise it
+  goes out with one reminder of the steps to take before the next task (card 917).
+- `CLEAR: skipped,` (or `:` / `;`) counts only as one closed sentence such as `cards 1 and 2 are pending with you`;
   every skip line in a message is judged, and an empty one names nothing (PS89).
-- The exact one-line `RESET: before new task|threshold from <name>` and `WAKE` always pass. A `RULE:`
-  notice is gated like a task (owner: clear before every message that starts a turn).
-- One `INFO: ...?` line, a question for information, passes uncleared (card 789). It opens with a question word, has no
+- The exact one-line `RESET: before new task|threshold from <name>` and `WAKE` never get one. A `RULE:`
+  notice is read like a task (owner: clear before every message that starts a turn).
+- One `INFO: ...?` line, a question for information, needs no clear (card 789). It opens with a question word, has no
   comma, no `ok` or approval word, no `can you` or `please`, and names the owner only to ask whether he was asked or
   has an open question (card 789). The answer goes back with
   `CLEAR: skipped your question is waiting on this` (card 789).
 - A skip reason that names nothing pending ("notice only", "not known", "none", "not a task")
-  is denied: check the target with get_session and RESET it instead (owner, 2026-11-25).
+  gets the reminder: check the target with get_session and RESET it instead (owner, 2026-11-25).
   Targets outside the registry, and the main sessions (tech-lead, project-manager, optimization, advisor; P198), always pass,
   and so does a developer sub session's message up to the Lead Developer (P153).
 - A message to The Council passes from any session (owner, 2026-12-25, PS71), and so do The Council's own messages,
-  its answers. A `RULE:` notice stays gated both ways: a line that starts with it anywhere in the message (PS71, PS73).
+  its answers. A `RULE:` notice is reminded both ways: a line that starts with it anywhere in the message (PS71, PS73).
 - One message runs the hook twice (SendMessage to a desktop session, then send_message): the same
-  text to the same session within 60 s passes as that one message.
+  text to the same session within 60 s is that one message, reminded once.
 - CLAUDIA_TEAM_SETUP_CLEAR_GATE_OFF=1 turns it off. Any error lets the call through.
 Python 3.9+, standard library only.
 """
@@ -37,7 +38,7 @@ SEND_TOOLS = ("SendMessage", "mcp__ccd_session_mgmt__send_message")
 CLEAR_TOOL = "mcp__ccd_session_mgmt__clear_session"
 PREFIX = re.compile(r"^\s*\[(?:claudia-team-setup|startup-team):[^\]]*\]\s*")  # old name
 SKIPPED = re.compile(r"(?m)^\s*CLEAR: skipped[ \t]*[,:;]?[ \t]+\S")
-# Only the exact one-line forms pass, so no task rides in on them.
+# Only the exact one-line forms are left out, so no task rides in on them.
 RESET = re.compile(r"RESET: (before new task|threshold) from [^\n]{1,80}\s*$")
 WAKE = re.compile(r"WAKE\s*$")
 RULE = re.compile(r"(?m)^\s*RULE:")  # any line of the message (PS73)
@@ -137,8 +138,11 @@ def save(path: str, data: dict) -> None:
         json.dump(data, handle)
 
 
+SENT = "Clear gate, a reminder only: this message goes out, so do not send it again."  # (card 917)
+
+
 def decide(payload: dict):
-    """The deny reason for this call, or None to let it through. Updates the state file."""
+    """The reminder for this call, or None. Updates the state file."""
     tool = payload.get("tool_name", "")
     event = payload.get("hook_event_name", "PreToolUse")
     args = payload.get("tool_input") or {}
@@ -193,24 +197,25 @@ def decide(payload: dict):
     used = str(state.get(sid, "")).split(":")
     if len(used) == 3 and used[0] == "used" and used[1] == digest and time.time() - float(used[2] or 0) < 60:
         return None
-    if state.get(sid) != "ready" and vague_skip(text):
-        return (f"Clear gate: `CLEAR: skipped` must name what is pending in {name} (a piece out, a FAIL "
+    ready = state.get(sid) == "ready"
+    state[sid] = f"used:{digest}:{int(time.time())}"  # the message goes out, reminded or not (card 917)
+    save(path, state)
+    if not ready and vague_skip(text):
+        return (f"{SENT} `CLEAR: skipped` must name what is pending in {name} (a piece out, a FAIL "
                 f"awaiting a re-test, an open question). A notice, or not knowing, is no reason, and Remote "
                 f"Control counts only as `Remote Control on, owner away`: check it "
                 f"with get_session (after a comma or colon only a sentence like `cards 1 and 2 are pending with you` "
-                f"passes, so write another reason after a plain space); idle -> send `[claudia-team-setup:{name}] RESET: before new task from "
+                f"counts, so write another reason after a plain space). Before the next task: idle -> send `[claudia-team-setup:{name}] RESET: before new task from "
                 f"<your name>` (Remote Control on: it is switched off, cleared and on again, team-workflow "
-                f"Step 12), wait for its turn to end, then resend.")
-    if state.get(sid) == "ready" or SKIPPED.search(text):
-        state[sid] = f"used:{digest}:{int(time.time())}"
-        save(path, state)
+                f"Step 12) and wait for its turn to end.")
+    if ready or SKIPPED.search(text):
         return None
-    return (f"Clear gate: {name} was not cleared since your last task message to it. If nothing is "
+    return (f"{SENT} {name} was not cleared since your last task message to it. Before the next task, if nothing is "
             f"pending there, clear it first, Remote Control on or off (on: switch it off, clear, on again "
             f"after its next turn; team-workflow Step 12): clear_session for a session you started (read its `label` "
             f"with get_session and pass it as `session`, or the call is refused, P209), otherwise send "
             f"`[claudia-team-setup:{name}] RESET: before new task from <your name>` and wait until its turn "
-            f"has ended), then resend. If something is pending there, resend with a first line "
+            f"has ended. If something is pending there, the message starts with a line "
             f"`CLEAR: skipped <what is pending>`. A question for information needs no clear: one line "
             f"`INFO: ...?` that opens with a question word and has no comma, `ok`, approval word or request "
             f"(team-workflow step 3; card 789).")
@@ -234,25 +239,27 @@ def selftest() -> None:
         os.environ.pop("CLAUDE_PROJECT_DIR", None)
         os.environ.pop("CLAUDE_CODE_HOST_SESSION_ID", None)
         assert call("SendMessage", to="main", message="hi") is None, "non-team target passes"
-        assert call("SendMessage", to="local_abc", message="[claudia-team-setup:designer] brief") is not None, "uncleared denied"
+        assert call("SendMessage", to="local_abc", message="[claudia-team-setup:designer] brief") is not None, "uncleared: reminded"
         assert call("SendMessage", to="Designer", message="task") is not None, "title matches too"
         assert call("SendMessage", to="local_abc", message="[claudia-team-setup:designer] WAKE") is None, "WAKE passes"
         assert call("SendMessage", to="local_abc", message="[claudia-team-setup:designer] RESET: before new task from x") is None
         assert call("SendMessage", to="local_abc", message="task after reset") is None, "after RESET passes"
         assert call("mcp__ccd_session_mgmt__send_message", session_id="local_abc",
                     message="[claudia-team-setup:designer] task after reset") is None, "same message, second hook run (P68)"
-        assert call("SendMessage", to="local_abc", message="another task") is not None, "a new text is still gated (P68)"
+        assert call("SendMessage", to="local_abc", message="another task") is not None, "a new text is still read (P68)"
+        assert call("mcp__ccd_session_mgmt__send_message", session_id="local_abc", message="another task") is None, "card 917: one message, one reminder"
         st = load(state_path(root, sender))
         st["local_abc"] = st["local_abc"].rsplit(":", 1)[0] + ":" + str(int(time.time()) - 61)
         save(state_path(root, sender), st)
-        assert call("SendMessage", to="local_abc", message="task after reset") is not None, "same text after 60 s is gated (P68)"
+        assert call("SendMessage", to="local_abc", message="another task") is not None, "same text after 60 s is a new task (P68)"
         assert call("SendMessage", to="local_tl", message="[claudia-team-setup:tech-lead] QA done") is None, "reports up pass"
         assert call("SendMessage", to="local_adv", message="[claudia-team-setup:advisor] legal answer done") is None, "advisor is a main session (P45)"
         assert call("SendMessage", to="local_pm", message="[claudia-team-setup:project-manager] QA done") is None, "project manager is a main session (P198)"
         assert call("SendMessage", to="local_legal", message="[claudia-team-setup:legal] LEGAL: terms check") is not None, "legal task gated until cleared (P45)"
         for bad in ("x", "CLEAR: skipped none\nx"):
             said = call("SendMessage", to="local_qa", message=bad)
-            assert "on again" in said and "skipped Remote Control" not in said, "denial: off, clear, on again (P195)"
+            assert "on again" in said and "skipped Remote Control" not in said, "the reminder: off, clear, on again (P195)"
+            assert "do not send it again" in said and "resend" not in said, "card 917: the message is out"
         assert call("SendMessage", to="", message="x") is None, "empty target passes"
         # PS89: the program reads the hook's bytes as UTF-8: as cp1252, a dash glued a letter to the vague word
         env = dict(os.environ, PYTHONIOENCODING="cp1252", TMP=root, TEMP=root, TMPDIR=root)
@@ -260,8 +267,10 @@ def selftest() -> None:
         env.pop("STARTUP_TEAM_CLEAR_GATE_OFF", None)
         raw = json.dumps({"tool_name": "SendMessage", "cwd": root, "session_id": sender, "tool_input":
                           {"to": "local_qa", "message": "CLEAR: skipped none\u2014sending it"}}, ensure_ascii=False)
-        assert subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], input=raw.encode("utf-8"), env=env,
-                              capture_output=True, check=True).stdout, "PS89 a vague reason with a dash is refused"
+        out = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], input=raw.encode("utf-8"), env=env,
+                             capture_output=True, check=True).stdout
+        assert out, "PS89 a vague reason with a dash is seen"
+        assert set(json.loads(out)["hookSpecificOutput"]) == {"hookEventName", "additionalContext"}, "card 917: the gate decides something"
         assert call("SendMessage", to="local_qa", message="RESET: now build Y\nmore") is not None, "smuggled RESET"
         assert call("SendMessage", to="local_qa", message="WAKEUP do Z") is not None, "smuggled WAKE"
         assert call("SendMessage", to="local_qa", message="[claudia-team-setup:qa]\nRULE: never re-ask") is not None, "RULE gated"
@@ -274,7 +283,7 @@ def selftest() -> None:
         assert call("SendMessage", to="local_abc", message="second task") is not None, "used up"
         assert call("SendMessage", to="local_abc", message="CLEAR: skipped piece P3 out\ntask") is None, "stated skip passes"
         assert call("SendMessage", to="local_abc", message="[claudia-team-setup:designer]\nCLEAR: skipped Remote Control on, owner away\ntask") is None, "owner away skip passes (P195)"
-        assert call("SendMessage", to="local_abc", message="CLEAR: skipped\ntask") is not None, "empty reason denied"
+        assert call("SendMessage", to="local_abc", message="CLEAR: skipped\ntask") is not None, "empty reason: reminded"
         for bad in ("Remote Control on", "Remote Control on, owner at computer", "Remote Control off"):
             said = call("SendMessage", to="local_qa", message=f"CLEAR: skipped {bad}\nx")
             assert said is not None, ("only the owner-away reason names Remote Control (qa-P195 B1)", bad)
@@ -302,7 +311,7 @@ def selftest() -> None:
                     ", Remote Control on", ": Remote Control on, piece P3 out", ", Remote Control on, owner away"):
             said = call("SendMessage", to="local_qa", message=f"CLEAR: skipped{bad}\ntask")
             assert said and "must name what is pending" in said, ("PS89 names nothing pending", bad)
-        assert "a plain space" in said, "PS89 the refusal says how to write another reason"
+        assert "a plain space" in said, "PS89 the reminder says how to write another reason"
         for hidden in ("CLEAR: skipped\nCLEAR: skipped, nothing pending", "CLEAR: skipped\nCLEAR: skipped none",
                        "CLEAR: skipped piece P3 out\nCLEAR: skipped, no idea"):
             said = call("SendMessage", to="local_qa", message=hidden + "\ntask")
@@ -387,8 +396,8 @@ def main() -> None:
     except Exception:
         return
     if reason:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                 "permissionDecisionReason": reason}}))
+        # context only: no permissionDecision, so the message and its permission check go on as before (card 917)
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": reason}}))
 
 
 if __name__ == "__main__":

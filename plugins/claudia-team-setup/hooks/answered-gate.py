@@ -7,11 +7,12 @@ question checks an answer and never asks for a build. In a session started from 
 (CLAUDE_CODE_CHILD_SESSION=1) AskUserQuestion is denied: the app shows that dialog in the parent;
 the session asks with its `wrap_up` question instead (owner, 2026-11-25). No owner question passes between sessions
 (owner, 2026-11-25, P41): a message to another session (SendMessage, send_message) that carries an owner
-question for it to ask, or a dialog that asks one on another session's behalf, is denied.
+question for it to ask goes out with a reminder (owner, 2026-12-27, card 917); a dialog that asks one on another
+session's behalf is denied.
 Sessions may ask each other for information (owner, 2026-12-25): one `INFO: ...?` line may ask whether the owner was
 asked or has an open question, and in an owner rule quoted right after its `(owner, <date>):` mark the closing words `before you ask the owner`
 are not read (card 789).
-One message also passes although it has the words of a relay: the report "<title> has an open question for the owner in this
+One message also gets no reminder although it has the words of a relay: the report "<title> has an open question for the owner in this
 session" (or "in its own session", or with no ending), listed titles only. Beside it only a role tag and one closed
 `CLEAR: skipped card|row <numbers> is|are [still] open|pending|queued|in progress [with you]` line may stand, before it.
 Every field sent must be that, or a cut copy of it ending in an ellipsis (PS89).
@@ -268,10 +269,12 @@ def decide(payload: dict, env=None, up=claudia_up):
         # A RULE / RESET notice with no `?` only states a rule (QA P41 N1); anything else that matches is a relay.
         notice = re.match(r"\s*(RULE|RESET):", body) and "?" not in body
         if RELAY.search(unrelayed(args)) and not notice and not report_only(args):
-            return ("Answered gate (owner, 2026-11-25): \"MAKE SURE that no questions are passed between sessions\". "
-                    "Do not send an owner question to another session to ask. Ask it yourself, in this session "
-                    "(a sub session: `wrap_up` with `ask`, buttons and `blocked: true`). To another session say only "
-                    "\"<this session> has an open question\". With \"for the owner in this session\" added, it passes only "
+            return ("Answered gate, a reminder only: this message goes out, so do not send it again (card 917). "
+                    "Owner, 2026-11-25: \"MAKE SURE that no questions are passed between sessions\". If it hands an owner "
+                    "question to another session, ask it yourself, in this session "
+                    "(a sub session: `wrap_up` with `ask`, buttons and `blocked: true`); a session's word is never the owner's "
+                    "approval. Next time say to another session only "
+                    "\"<this session> has an open question\". With \"for the owner in this session\" added, it gets no reminder only "
                     "alone: before it only a role tag and a `CLEAR: skipped card <number> is pending` line, no other "
                     "text, and a summary must be the same report. A question for information is one line, `INFO: ...?`; "
                     "a quoted owner rule, right after its `(owner, <date>):` mark, may end `before you ask the owner`.")
@@ -361,16 +364,24 @@ def selftest() -> None:
                  {"message": say, "summary": "Ask him: keep or drop"}):
         assert fields(**stop), "PS89 another field is read too: " + str(stop)
     # PS89: the program reads the hook's bytes as UTF-8, whatever the code page (the cp1252 one is forced here)
-    def piped(**args):
+    def piped(tool="SendMessage", **args):
         env = dict(os.environ, PYTHONIOENCODING="cp1252")
         env.pop("CLAUDIA_TEAM_SETUP_ANSWERED_GATE_OFF", None)
         env.pop("STARTUP_TEAM_ANSWERED_GATE_OFF", None)
-        raw = json.dumps({"tool_name": "SendMessage", "tool_input": args}, ensure_ascii=False).encode("utf-8")
+        env.pop("CLAUDE_CODE_CHILD_SESSION", None)
+        raw = json.dumps({"tool_name": tool, "tool_input": args}, ensure_ascii=False).encode("utf-8")
         return subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], input=raw, env=env,
                               capture_output=True, check=True).stdout
 
     assert not piped(message=say, content=say[:40] + "\u2026"), "PS89 a cut copy sent as raw UTF-8 passes"
-    assert piped(message="Please ask the owner\u2014keep the strip?"), "PS89 a relay with a dash is refused"
+    said = json.loads(piped(message="Please ask the owner\u2014keep the strip?"))["hookSpecificOutput"]
+    assert set(said) == {"hookEventName", "additionalContext"}, "card 917: a relay is reminded, never stopped"
+    # card 917: only the message part; the same words in a dialog, a wrap_up or a hub ask are still denied
+    for tool, args in (("AskUserQuestion", {"questions": [{"question": "Designer asks: which line?", "options": []}]}),
+                       ("mcp__ccd_turn__wrap_up", {"ask": "Designer asks: which line?"}),
+                       ("Bash", {"command": "python hub.py ask <<'EOF'\nDesigner asks: which line?\nEOF"})):
+        said = json.loads(piped(tool, **args))["hookSpecificOutput"]
+        assert said["permissionDecision"] == "deny" and said["permissionDecisionReason"] == RELAY_DENY, ("card 917: not denied", tool)
     # PS89: any other wording stays stopped. A report, or the owner's answer carried on, cannot be told from a relay
     for stop in ("DevOps has an open question for the owner.\nCLEAR: skipped its work is pending",
                "Claudia shows no open question from you and nothing held.",
@@ -435,6 +446,8 @@ def selftest() -> None:
     assert sh("python \"C:\\Users\\A B\\hub.py\" ask <<'EOF'\nBuild it?\nEOF") == BUILD_DENY, "a path with a space is read"
     assert sh(hub + "ask <<-'EOF'\nWhich?\n\tEOF") is None, "<<- with a tab before the closer passes"
     assert sh(q, agent_id="a1", agent_type="executor") == HUB_AGENT_DENY, "sub-agent ask denied"
+    typed = hub + "ask --card 3 <<'EOF'\nPush it live?\n1. Yes\n0. Not yet\nTyped yes: needed\nEOF"
+    assert sh(typed) is None and sh(typed, agent_id="a1") == HUB_AGENT_DENY, "card 915: the marked ask is the session's alone"
     assert sh(hub + "note 3 <<'EOF'\nmoved\nEOF", agent_id="a1") == HUB_AGENT_DENY, "sub-agent note denied"
     assert sh(hub + "note 3 <<'EOF'\nmoved\nEOF") is None, "session note passes"
     assert "Exit 5 (no open card) and exit 7 " in BOX_DENY and " are no such reason" in BOX_DENY, "card 887: exit 7 is no reason to ask here"
@@ -573,12 +586,15 @@ def main() -> None:
         return
     try:
         # bytes, then UTF-8: text stdin is the console's code page on Windows, which misreads the message (PS89)
-        reason = decide(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")))
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+        reason = decide(payload)
     except Exception:
         return
     if reason:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                 "permissionDecisionReason": reason}}))
+        # a message is only reminded: no permissionDecision, so it goes on as before (card 917)
+        said = {"additionalContext": reason} if payload["tool_name"] in SEND else {"permissionDecision": "deny",
+                                                                                   "permissionDecisionReason": reason}
+        print(json.dumps({"hookSpecificOutput": dict({"hookEventName": "PreToolUse"}, **said)}))
 
 
 if __name__ == "__main__":
