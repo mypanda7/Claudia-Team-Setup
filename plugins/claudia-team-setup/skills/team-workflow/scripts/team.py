@@ -728,7 +728,7 @@ def rec_selftest(_a) -> None:
         sha = subprocess.run(g + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle, src/Foo.java.\n", "n") == []
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle.\n", "n") == [f"FILES misses src/Foo.java (in {sha}) in n"]
-    parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest", "handoff_selftest",
+    parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest", "log_verdict_selftest", "handoff_selftest",
              "onefile_selftest")
     only = os.environ.get("TEAM_SELFTEST_PART")  # a child run of the parent below (P227)
     if only:
@@ -2926,15 +2926,21 @@ def rec_handoff(a) -> None:
     print(f"hand-off ok: {len(a.files)} record(s), proof lines present and no failure written in them (it runs no check)")
 
 
-# card 912: the runner's own last line, whole, with the commit it ran on, and a step or run that ended badly
+# card 912: the runner's own last line, whole, with the commit it ran on; and every line a passing run prints: heavy.py's
+# own, the temp folder, steps with exit 0, the wall time. A log with any other line (a trace, "exit code: 1", "exit
+# timeout", an indented FULL line) is refused. A Python warning with the one call it quotes is set aside first.
 LOG_PASS = re.compile(r"FULL ([0-9a-f]{7,40}): (ALL PASSED of [1-9][0-9]*)|all passed ([0-9a-f]{7,40})")
-LOG_BAD = re.compile(r"(?m)^(?:[\w.-]+ ){0,2}exit (?:code )?-?0*[1-9]")
+LOG_LINE = re.compile(r"heavy: (?:waiting, .*|start [0-9:]+|exit 0|commit [0-9a-f]{7,40} exit 0|check of commit [0-9a-f]{7,40}, started .*"
+                      r"|(?:saved output|output, shown when it ends|not saved for reuse|reused a saved pass, not run again; saved output): .*)"
+                      r"|step\w* exit 0\s+[0-9]+s .*|ok +\S.*|wall [0-9]+s|exit 0|verify [0-9a-f]{7,40}|(?:temp |TEMP=|log: ).*")
+LOG_WARNING = re.compile(r"(?m)^\S.*\.py:[0-9]+: \w+Warning: .*\n[ \t]+[\w.]+\(.*\)$")
 
 
 def log_verdict(raw: bytes) -> tuple:
     """(commit, quote) of the one full run a saved log shows as passed; an unclear log is refused (card 912)."""
     text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
-    said = [x.rstrip() for x in text.splitlines() if re.match(r"FULL\b|all passed [0-9a-f]{7}", x)]
+    lines = LOG_WARNING.sub("", "\n".join(x.rstrip() for x in text.splitlines())).split("\n")
+    said = [x for x in lines if re.match(r"FULL\b|all passed [0-9a-f]{7}", x)]
     runs = [LOG_PASS.fullmatch(x) for x in said]
     if not said:
         raise ValueError('no line "FULL <commit>: ALL PASSED of <n>" or "all passed <commit>"')
@@ -2942,9 +2948,9 @@ def log_verdict(raw: bytes) -> tuple:
         raise ValueError(f"a full run did not pass: {said[runs.index(None)][:60]}")
     if len({m[1] or m[3] for m in runs}) > 1:
         raise ValueError("it holds full runs of more than one commit")
-    bad = LOG_BAD.search(text)
+    bad = [x for x in lines if x and not LOG_PASS.fullmatch(x) and not LOG_LINE.fullmatch(x)]
     if bad:
-        raise ValueError(f"a step ended badly: {text[bad.start():].splitlines()[0][:60]}")
+        raise ValueError(f"a step ended badly, or a line no passing run prints: {bad[0].strip()[:60]}")
     m = runs[-1]
     return (m[1], m[2]) if m[1] else (m[3], f"all passed {m[3][:7]}")
 
@@ -3035,6 +3041,30 @@ def lean_selftest() -> None:
         (t / "result-P1.md").write_text("COMMIT: 1a2b3c4\nFIX: B1.\n", encoding="utf-8")
         code, made, said = commit(".handoff/t1/result-P1.md")
         assert (code, made) == (5, False) and "has no RE-TEST 1a2b3c4: PASS" in said and "no need to ask" in said, said
+
+
+def log_verdict_selftest() -> None:
+    """card 912: a saved log is a pass only when every line in it is one a passing run prints."""
+    end = "wall 9s\nFULL 1234abc: ALL PASSED of 18\n"
+    steps = "step15 exit 0    823s hub.py selftest\nstep01 exit 0      1s version-sync.py --selftest\n"
+    top = ("heavy: waiting, 3 ahead, running: process 1 since 21:54:43 in C:\\x (to stop it: taskkill -PID 1 -T -F)\nheavy: start 22:24:53\n"
+           "D:\\x\\full.py:48: DeprecationWarning: Python 3.14 will filter archives.\n  tarfile.open(fileobj=io.BytesIO(data)).extractall(tree)\n"
+           "temp C:\\Users\\A B\\Temp\\sq6\n")
+    app = "verify 1234abc\nok   unpack\nok   app check copy.check.ts\n\nall passed 1234abc\nlog: C:\\x.log\n\nheavy: exit 0\n"
+    for log, quote in ((top + steps + end, "ALL PASSED of 18"), (steps + end + "exit 0\n", "ALL PASSED of 18"), (app, "all passed 1234abc")):
+        assert log_verdict(log.encode("utf-8")) == ("1234abc", quote), log
+    slipped = []
+    for line in ("exit code: 1", "step05 exit timeout", "Traceback (most recent call last):", "  FULL 1234abc: FAILED 1 of 18",
+                 "step05 exit None    2s x selftest", "step05 exit 0", "STEP05 EXIT 1", "  exit 1", "heavy: exit 1", "heavy: stopped: timeout",
+                 "FAIL app check", "AssertionError: 1 != 2", "x.py:4: UserWarning: old\n  FULL 1234abc: FAILED 1 of 18"):
+        for log in (f"{top}{line}\n{steps}{end}", f"{top}{steps}{line}\n{end}", f"{top}{steps}{end}{line}\n"):
+            try:
+                log_verdict(log.encode("utf-8"))
+            except ValueError:
+                continue
+            if line not in slipped:
+                slipped.append(line)
+    assert not slipped, "read as a pass, with this line in the log: " + "; ".join(" ".join(x.split()) for x in slipped)
 
 
 def handoff_selftest() -> None:

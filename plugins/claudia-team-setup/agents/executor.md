@@ -200,7 +200,7 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    the result (of a list of paths only the first is read, M0763), and a VERIFY line that is one command in backticks, with
    or without `on <commit>`, and nothing else on it or under it before the next field of this template or `##` heading, where another
    one passes and names the newest commit. Anything else without `exit 0` stops. `team.py records full-line <saved log> <record>...` writes the
-   full-check line for you when the log shows a pass on the newest commit or a later one that holds it (card 912). A piece with no
+   full-check line for you when the log shows a pass on the newest commit or a later one that holds it, and no line a passing run does not print (card 912). A piece with no
    commit writes `COMMIT: not applicable: <why>` (PS88); the check still stops there, as no full check can name a commit (card 912). It also wants each command in backticks on a VERIFY line of the record's `## Brief` in a
    VERIFY line of `## Result`, or under NOT DONE, NOT RUN or NOT PROVEN, and each `OWNER ANSWERS` entry that declares a
    change to carry the answer's id (owner, 2026-12-26, card 866). Its ok is about what the lines say: it runs no check (PS88).
