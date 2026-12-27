@@ -198,13 +198,14 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    A VERIFY line counts only as the tool wrote it (card 912): `team.py records run --record <record> [--repo <work copy>] -- <program> <args>`
    runs one check from the top of a clean work copy on the commit to check, without a shell (no `bash -c`, `cmd /c` or `powershell -Command`), keeps
    its log and a receipt in `~/.claude/claudia-team-setup/runs`, and writes the line. A typed, edited or copied line stops. Of the same command only the
-   newest run counts, and it must have passed on the newest commit, so after a fix run each check again. Keep the logs until the release is out: a line
-   whose log is gone stops. A run that is meant to fail (RED WITHOUT FIX) never goes through it: that line stays typed. A record that git held before
-   2026-12-29 keeps the older rule: each VERIFY line says `exit 0` and writes no failed or unrun check. A `warning:` line stops nothing, for one gap only (card 912): a CLEAN-UP line that is missing or
+   newest run counts, and it must have passed on the newest commit, so after a fix run each check again; one record per repository. A run you will not
+   repeat (a mistyped command) leaves the stops with `RUN WITHDRAWN: runs/<log>: <reason>` under `## Result`: a note, never a pass, and never for a command
+   the brief names. No clean-up touches that folder until the piece is live: a line whose log is gone stops. A run that is meant to fail (RED WITHOUT FIX) never goes through it: that line stays typed. A record that git held before
+   2026-12-29 keeps the older rule: each VERIFY line says `exit 0` and writes no failed or unrun check. A `warning:` line stops nothing (card 912): a withdrawn run, or a CLEAN-UP line that is missing or
    does not name each work copy whose path (drive or scratchpad) stands right after the words "work copy" or "worktree" in
    the result (of a list of paths only the first is read, M0763). Run the full check through `records run` too, then `team.py records full-line <its log> <record>...` writes the
-   full-check line into each record whose newest commit is the one it ran on or is held by it, when the log shows a pass and no line a passing run does not print (card 912). A piece with no
-   commit writes `COMMIT: not applicable: <why>` (PS88); the check still stops there, as no full check can name a commit (card 912). It also wants each command in backticks on a VERIFY line of the record's `## Brief` in a
+   full-check line into each record whose newest commit is the one it ran on or is held by it, when that run passed and so did every full-run line in its log (card 912). A piece with no
+   commit writes `COMMIT: not applicable: <why>` (PS88); as the only COMMIT line it owes no full check and no VERIFY line, every other line still (card 912). It also wants each command in backticks on a VERIFY line of the record's `## Brief` in a
    VERIFY line of `## Result`, or under NOT DONE, NOT RUN or NOT PROVEN, and each `OWNER ANSWERS` entry that declares a
    change to carry the answer's id (owner, 2026-12-26, card 866). Its ok is about what the lines say: it runs no check (PS88).
    Then run the records check before handing the piece over (owner, 2026-12-14, P191): `team.py records check-commit

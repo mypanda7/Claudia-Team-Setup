@@ -58,8 +58,8 @@
    It also checks the brief's commands and the owner answers' ids (`agents/executor.md`, step 7; card 866).
    It also refuses a COMMIT line that does
    not start with a commit, and a record where no VERIFY line names the newest COMMIT line's commit, so the newest COMMIT
-   line stays last (PS88). A piece with no commit writes `COMMIT: not applicable: <why>` (PS88), and the check still stops
-   there, as no full check can name a commit (card 912). Its ok is about what the lines say: it runs no check, and QA still reads the check command's own run
+   line stays last (PS88). A piece with no commit writes `COMMIT: not applicable: <why>` (PS88); as the only
+   COMMIT line it owes no full check and no VERIFY line, every other line still (card 912). Its ok is about what the lines say: it runs no check, and QA still reads the check command's own run
    (PS88).
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
    project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with no screenshots report line
