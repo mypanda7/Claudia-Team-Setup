@@ -11,8 +11,9 @@ not on the list is refused, also when the gate cannot read it. The hook only den
 
 Secrets: a sub-agent's call (the input has `agent_id`) may not name the hub's data folder (.claude/team-hub),
 private-words.txt, .env or .private: the path of a Read or Grep, or a path in a shell command or in inline code. The
-plugin's own hub.py and gateway.py stay allowed, and so is the --words file of its `team.py git commit-team`: the tool
-reads that file, the agent does not. Main sessions are not covered. Only the call's text is read, so a path hidden in a
+plugin's own hub.py and gateway.py stay allowed, and so is private-words.txt as the --words value of its `team.py git
+commit-team`, `push-team` and `push-project` and of its page sync, sync.mjs: the tool reads that file and says only how
+many matches there are or where, the agent does not open it. Main sessions are not covered. Only the call's text is read, so a path hidden in a
 script file or a variable, or built from pieces, slips past, as does a search or a relative path from a folder above the
 secret.
 """
@@ -418,7 +419,8 @@ OWN = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/"
 
 
 PROGRAM = {"sed": "efl", "awk": "fFv", "gawk": "fFv", "jq": "f"}  # their first word is a program; letters as in VALUED
-COMMIT_TOOL = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/team-workflow/scripts/team\.py\Z")
+TEAM_TOOL = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/team-workflow/scripts/team\.py\Z")
+SYNC_TOOL = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/team-hub/page/sync\.mjs\Z")
 PYTHON = re.compile(r"(?:.*[\\/])?(?:python[\d.]*|py)(?:\.exe)?", re.I)
 
 
@@ -479,7 +481,10 @@ def shell_secret(command: str, ps: bool):
         script = ("".join(args[at:at + 1]) if python else words[0]).replace("\\", "/")
         if OWN.search(script):
             continue
-        if COMMIT_TOOL.search(script) and args[at + 1:at + 3] == ["git", "commit-team"]:
+        verb = args[at + 1:at + 3]
+        if (python and TEAM_TOOL.search(script) and verb[:1] == ["git"] and
+                verb[1:] in (["commit-team"], ["push-team"], ["push-project"])) or (
+                name == "node" and SYNC_TOOL.search("".join(args[:1]).replace("\\", "/"))):
             # the tool reads the words file itself: only that value of --words goes unjudged
             args = [a for i, a in enumerate(args) if not (
                 a.startswith("--words=") or i and args[i - 1] == "--words") or secret_named(a) != "private-words.txt"]
@@ -696,6 +701,7 @@ def secret_selftest(hook) -> None:
     plug = "C:/x/claudia-team-setup/skills/"
     hub, gate = plug + "team-hub/scripts/hub.py", plug + "team-workflow/scripts/gateway.py"
     team, words = plug + "team-workflow/scripts/team.py", "/x/proj/.handoff/private-words.txt"
+    sync = plug + "team-hub/page/sync.mjs"
     commit = f"PYTHONUTF8=1 python -B {team} git commit-team --repo /x/copy"
     targets = {"/x/home/.claude/team-hub/hub.db": "the hub's data folder",
                "C:\\x y\\.claude\\TEAM-HUB": "the hub's data folder",
@@ -728,7 +734,14 @@ def secret_selftest(hook) -> None:
             "git grep KEY -- .env", "git -C /x/.private grep KEY", "ls | xargs grep KEY .env",
             "git log --grep=x -- server/.env", f"{commit} .env --words {words}", f"{commit} a.py --words server/.env",
             f"{commit} a.py --words {words} -m x; cat {words}", f"cat {words} | {commit} a.py", f"{commit} {words} -m x",
-            f"python {team} git push-team abc --words {words}", f"python {team} records check {words}",
+            f"python {team} records check {words}", f"python {team} git status --words {words}",
+            f"python {team} git push-team abc --words server/.env", f"python {team} git push-team {words} --words {words}",
+            f"python {team} git push-project abc --words {words}; head {words}",
+            f"python x/team.py git push-team abc --words {words}", f"python {team} git push-team abc --words {words} > .env",
+            f"node {sync} --check --words .env", f"node {sync} --check {words}", f"node {sync} --from .private --words {words}",
+            f"node x/sync.mjs --check --words {words}", f"node -r {words} {sync} --check --words {words}",
+            f"node {plug}team-hub/page/other.mjs --words {words}", f"cat {sync} --words {words}",
+            f"git show abc | grep -iFf {words}",
             f"python {plug}team-workflow/scripts/heavy.py run cat .env", f"python -B heavy.py check --commit abc cat {words}",
             'X="$(cat .env)"', 'echo "$(cat "server/.env")"', 'echo "`cat .env`"', "X=`cat .env`", "sed -n 1p .env",
             "sed -i -e s/a/b/ .env", "awk -F = '{print $1}' server/.env", "jq . .private/a.json",
@@ -751,6 +764,9 @@ def secret_selftest(hook) -> None:
             'git grep -n "private-words.txt" skills', "git -C /d/x grep -e .env -- docs", "git log --grep=.env",
             "git log --grep .env --oneline", "git ls-files | xargs grep -n private-words.txt",
             f'{commit} -m "keep .env out" --words {words} --trailer "x" a.py b.py', f"{commit} a.py --words={words}",
+            f"python -B {team} git push-team abc --repo /x/copy --words {words} --project /x/proj --dry-run",
+            f"python {team} git push-project abc --words={words}", f"python heavy.py run python {team} git push-team abc --words {words}",
+            f"node {sync} --check --words {words}", f"node {sync} --from /x/app --map /x/m.json --words={words}",
             f"python {plug}team-workflow/scripts/heavy.py run python -B {team} git commit-team a.py --words {words} -m x",
             f'python "C:/x y/cache/claudia-team-setup/claudia-team-setup/1.2.3/skills/team-workflow/scripts/team.py" '
             f"git commit-team a.py --words .handoff/private-words.txt -m x",
@@ -763,6 +779,7 @@ def secret_selftest(hook) -> None:
     for command in ("git log | Select-String '\\.env'", "Select-String -Quiet '\\.env' a.txt",
                     "Select-String -Path a.txt -Pattern '.env'"):
         assert sh(command, "PowerShell") is None, ("a pattern is no path", command)
+    assert sh(f"node '{sync}' --check --words '{words}'", "PowerShell") is None, "the page sync from PowerShell"
     for tool, given in (("Read", {"file_path": "/x/.env.example"}), ("Read", {"file_path": "/x/docs/private-words.md"}),
                         ("Grep", {"pattern": "\\.env", "path": "/x/src"}), ("Grep", {"pattern": "private-words.txt"}),
                         ("Grep", {"pattern": "KEY", "glob": "!{.env,.env.local}"}),

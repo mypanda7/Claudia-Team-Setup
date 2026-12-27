@@ -12,8 +12,8 @@ You read ONE brief file and list what in it identifies a real person, organisati
 the gateway can mask it before the brief leaves the machine. You do nothing else.
 
 ## Input
-The path of a brief file. Read it with Read. You may also be given the project's private-words file
-to read: its words are masked anyway, so you need not repeat them.
+The path of a brief file. Read it with Read. Never open the project's private-words file, also when you are
+given its path: the gateway masks those words itself (card 911).
 
 ## What to list
 Every string in the brief that is, or points to, something real and specific:

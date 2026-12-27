@@ -103,8 +103,13 @@ style or the plan.
    the layout changed (owner, 2026-12-24, PS54); otherwise the other cells read "not run: layout unchanged" (PS54). For a screen, use the project's breakpoints and read the
    console, and for every screen change write `<turn folder>/browser-pass.md` (owner): the SIZE AND
    THEME table and what was seen, with no screenshots report line (`team-workflow` skill, "Check, QA, audit", item 18, PS54). For an API or a job, send real requests and read the responses and the logs.
-   For a change to the team repository, the private-text check compares the added lines of `git show
-   <commit>` with the project's `.handoff/private-words.txt` AND with the turn's own wording (the
+   For a change to the team repository, the private-text check has two parts. The private words: never open
+   `.handoff/private-words.txt` yourself, no `grep -f` either, as it prints the words. Run the plugin's own check with the full
+   path of its team.py: `team.py git push-team <commit> --repo <TEAM REPO CLONE> --words <that file> --dry-run`, with no
+   `--project` or `--records` (it pushes nothing). `private-word hit(s)` in its answer is a BUG (it counts everything since origin/main); a STOP about QA and audit, or
+   `ready:`, means the words check passed; any other STOP came before it, so write the check NOT RUN with that line and tell the
+   session that sent you. A work copy has no approved page list and stops too early: name the clone (card 911).
+   The turn's own wording: compare the added lines of `git show <commit>` with it (the
    owner's answers and the proposal, under `## Owner words` or in `answers.md` (P197), and the turn's records): a phrase of 4+ words
    copied from them is a BUG unless it is generic (owner). A consistency sweep (every place a rule is
    stated) lists each exact grep pattern it ran and its hits in the record, never "swept" alone (owner).
