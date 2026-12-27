@@ -20,7 +20,7 @@
   scripts or hooks changed since its last pass, and always where the project has no git folder (P208).
   The session still decides when each runs and reads its one-line result.
   All other git work runs as scripts too (owner): `team.py git commit-team <files> --repo <repo>
-  [--words <file>] -m <msg> [--bump]` (one local commit in any repo, the team repo or the project: given files only, patch bump,
+  [--words <file>] -m <msg> [--bump]` (`--words` is needed where `page-dist/` is committed, below; one local commit in any repo, the team repo or the project: given files only, patch bump,
   private words and secret shapes checked; a commit in a project's own repo skips that project's own list,
   `.handoff/private-words.txt`, never in the team repo (owner, 2026-12-09, P121). The team repo is told by its
   marketplace file, so any repo holding one checks the list too). In both commit checks, this rule lets a 40-character commit id pass only when it is a middle part of a web
@@ -30,7 +30,8 @@
   the id, and no `?`, `#` or `=` earlier in the same unbroken word, so `href="` or `url=` written against a link
   stops it too. The host and path limits are checked on the link that ends just before the id, not on one around
   it, and only one id per unbroken word passes. An id on a line that talks about git (such as one with the word
-  `commit`) passes as before, wherever it stands (P158). A value written as code is no secret shape (P120):
+  `commit`) passes as before, wherever it stands (P158). Neither commit id rule holds in the built page's packed
+  script (below): an id of 40 or more hex characters there stops, on a git line and inside a link too (card 723). A value written as code is no secret shape (P120):
   one `${...}` of a name or one call that closes a template string (more `&x=` parameters may come first), or a
   dotted call chain closed on its line. Key shapes inside it are still caught. Nothing else typed is told apart
   there: not a value spelled like a name or method in the code, not up to 5 characters in an `&x=` parameter,
@@ -38,13 +39,23 @@
   TypeScript files, is no secret shape either (owner, 2026-12-14): one of `string`, `number`, `boolean`, `unknown`
   or `CryptoKey`, with at most one `| null` or `| undefined`, then only `;`, `,`, `}`, `)` or the line end (P201). In the
   Team Hub page's `sync-manifest.json`, and in no other file, a line that is only a `source` or `clean` file hash (64
-  lowercase hex) or a `sourceCommit` id (40), with or without its comma, is no secret shape (PS63). A line
+  lowercase hex) or a `sourceCommit` id (40), with or without its comma, is no secret shape (PS63).
+  The built Team Hub page (`skills/team-hub/page-dist/`) has its own narrow exceptions in `commit-team` (card 723).
+  In its `sha256.txt` the fingerprint that opens a line passes only when it is that of the staged file the line names;
+  the rest of the line is checked as usual. In its `source.txt` a line that is only one 40-character id passes only
+  when it is the staged `page/` tree id. In its packed script (`assets/*.js`, no deeper) a loose word and value match
+  for password, passwd, secret or token passes only when its short hash is in the staged
+  `skills/team-hub/page-reviewed.txt`, and any other one stops, printing the file and short hash, never the match.
+  That needs the project the commit is made for: `--words <project>/.handoff/private-words.txt`; without it no loose
+  match passes. API key guesses, the other secret shapes and the real key formats still stop there, and so does any
+  value from the secret settings files, on any line of the script: the repo's values as read below, and from the
+  project's files the values under secret-like names, web address passwords and unnamed values (card 723). A line
   that only reads a password from the environment is no secret shape, and a typed-in value is still
   stopped (owner, 2026-12-09). Such a line is just the name, the read and its closing comma or semicolon.
   In test files and notes, made-up values pass, while real key formats and any value from the project's secret
   settings files still stop (owner, 2026-12-09, P124). Both commit checks do this (P124). "Still" means a line the check
   already stopped: a value on a line with no password-like word and no earlier key shape is not looked for there,
-  as before (P124). Here a test file is `*.test.*` or
+  as before (P124; the built page's packed script differs, above). Here a test file is `*.test.*` or
   `*.spec.*` (JavaScript, TypeScript), `test_*.py`, `*_test.py` or `*_test.go`; notes are the `.md` files in a task
   folder `.handoff/<date>-<time>-.../`, except `answers.md` and `record-*.md` (P197); the settings files are the untracked `.env`, `.env.*`,
   `settings.local.json` and `.private/` files. Read from them, at 6 or more characters: `name=value` and

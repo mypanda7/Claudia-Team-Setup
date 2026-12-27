@@ -23,7 +23,8 @@ const hubApi: Plugin = {
 // build.mjs gives the folder and the project.
 export default defineConfig(() => {
   const { HUB_OUT, HUB_PROJECT } = process.env;
-  if (!HUB_OUT || !HUB_PROJECT) throw new Error('Run the build with: node overlay/build.mjs --project <folder>');
+  // an empty project is the shipped build: the hub writes the project into the page as it serves it
+  if (!HUB_OUT || HUB_PROJECT === undefined) throw new Error('Run the build with: node overlay/build.mjs --project <folder>');
   return {
     root: at('./app'),
     base: '/',
