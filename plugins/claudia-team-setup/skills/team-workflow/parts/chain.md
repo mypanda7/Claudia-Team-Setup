@@ -43,8 +43,8 @@
    `commit-team` uses the previous commit's author. Never write git config.
    Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53). How (PS53, PS54): after the
    commit the builder runs the check command ("Check, QA, audit", item 1) on a clean copy of that exact commit (`heavy.py check --commit <id> <command>` makes it, PS53), with no
-   hand-made backup copies for red checks (through the project's test queue where it has one), saves the output and
-   names the commit id on the record's VERIFY line. A red is not handed to QA (PS53).
+   hand-made backup copies for red checks (through the project's test queue where it has one), through
+   `team.py records run`, which saves the output and writes the record's VERIFY line with the commit id (card 912). A red is not handed to QA (PS53).
    The builder reports the commit id before its long tests (owner, 2026-12-25, PS88): right after the commit it writes
    the `COMMIT:` line under the record's `## Result` and, where the piece has a security check and it has a message tool,
    sends the id in one line to whoever briefed it (PS88). An `executor` run has no such tool, so a session that runs one
@@ -53,9 +53,10 @@
    finish; a later fix commit is reported and checked again, and QA still waits for the check command's clean run (PS88).
    Before a piece is handed on, the builder runs `team.py records handoff <record>` (owner, 2026-12-25, PS88): it
    names each missing proof line (COMMIT, VERIFY, RED WITHOUT FIX, the full-check line, the owner's words, SCREENS) and exits non-zero until none is missing (PS88, card 912).
-   A CLEAN-UP gap (M0763), or a VERIFY line that is only a command in backticks (`on <commit>` may follow), with nothing under it, beside one that passes on the newest commit, is a `warning:` that stops nothing (card 912).
+   A VERIFY line counts only as `team.py records run` or `records full-line` wrote it, from the newest run of that command, passed on the newest commit; a typed one stops, except in a
+   record git held before 2026-12-29 (`agents/executor.md`, step 7; card 912). A CLEAN-UP gap (M0763) is a `warning:` that stops nothing (card 912).
    It also checks the brief's commands and the owner answers' ids (`agents/executor.md`, step 7; card 866).
-   It also refuses a VERIFY line that does not say `exit 0` or that writes a failed or unrun check, a COMMIT line that does
+   It also refuses a COMMIT line that does
    not start with a commit, and a record where no VERIFY line names the newest COMMIT line's commit, so the newest COMMIT
    line stays last (PS88). A piece with no commit writes `COMMIT: not applicable: <why>` (PS88), and the check still stops
    there, as no full check can name a commit (card 912). Its ok is about what the lines say: it runs no check, and QA still reads the check command's own run

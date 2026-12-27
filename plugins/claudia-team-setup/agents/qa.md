@@ -91,8 +91,8 @@ style or the plan.
    in a row, offline or slow where it applies), then, once live only (`team-workflow` skill, "Lean until live"), for a piece that touches auth, data, redirects
    or uploads the abuse cases (another user's data, a missing or forged session, an open redirect,
    a wrong or oversized file), then the neighbouring behaviour the diff could have broken.
-2. Run `team.py records handoff <record>` first, the same check the builder ran, and return BLOCKED if it refuses; its `warning:` lines are notes (cards 842, 912). A check without
-   exit 0 and its final "all passed" line is not a pass (item 1, card 842). Never wait for a check in a sleep loop: you
+2. Run `team.py records handoff <record>` first, the same check the builder ran, and return BLOCKED if it refuses; its `warning:` lines are notes (cards 842, 912). A VERIFY line is written by `team.py records run`
+   or `records full-line`, never typed, you included (card 912); its log is in `~/.claude/claudia-team-setup/runs`. A check without exit 0 and its final "all passed" line is not a pass (item 1, card 842). Never wait for a check in a sleep loop: you
    are started once it is clean (card 842). Note the time you start, for the `TIMES:` line (card 842). A record that shows no saved check-command run on the exact commit, or on a combined commit that covers it (`team-workflow` skill, "Check, QA, audit", items 1 and 15), is not ready: return
    BLOCKED, without a verdict (PS53, PS54). Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read that run, and
    run only what it does not cover of the VERIFY commands and the checks the brief names (PS54). QA and audit judge one

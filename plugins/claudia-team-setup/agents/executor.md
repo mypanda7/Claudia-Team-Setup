@@ -125,7 +125,8 @@ brief names.
    before committing, unless you build in a worktree of your own (PS74). No commit while a check is red or a point is open.
    Right after the commit and before any long test, report its id (owner, 2026-12-25, PS88): write the
    `COMMIT: <hash> <subject>` line under the record's `## Result` (PS88). List your open points there at the same time, before
-   the check command starts, so they can be settled while it runs (card 842). Where the piece has a security check and you have
+   the check command starts, so they can be settled while it runs (card 842). Then run each VERIFY command on that commit through
+   `team.py records run` (step 7), which writes its line; the runs of step 3 are not proof (card 912). Where the piece has a security check and you have
    a message tool, also send the id in one line to whoever briefed you, so that check can start (PS88). QA still waits for
    the check command's clean run (PS53).
    Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53): after the commit, run the check
@@ -135,7 +136,7 @@ brief names.
    (owner, 2026-12-24, PS54); with none named in the project's CLAUDE.md, run compile and the full suite, or the
    selftests of a rule-text repo (PS54; a heavy one only where a file it loads or reads changed, and every one on the release commit before a push, PS83, card 850). Save its output for QA, the audit and DevOps (PS54). A red there is not handed
    to QA: return BLOCKED or FAILED with the output (PS53). Nor is an acceptance point or fix with neither a test nor a
-   reason on the `VERIFY:` line (step 7, PS69).
+   reason on the `ACCEPTANCE:` line (step 7, PS69).
 7. Write the `## Result` section of `<turn folder>/record-<piece>.md` (P197; replaces `result-<piece>.md`; keep the other
    sections and headings as they are, and never overwrite another piece's or commit's record):
 
@@ -145,8 +146,8 @@ MODEL: <the model that did the work> (<Name> session)<from attempt 2 add: , atte
   attempt ran on>; a fix is attempt 2 or later; `team-workflow` skill, "Failure, retry, higher model" (P200)>
 COMMIT: <hash> <subject>
 FILES: <path — what changed; for a fix, every file the fix touched (card 842)>
-VERIFY: <command> -> exit <code> (and the failing lines, if any), with the output's own result or exit line quoted (owner, 2026-12-25, PS88); the check command's run, the commit id it ran on and the saved output's path (PS54);
-  then each acceptance point or fix of the brief -> <the test that covers it | none: a one-line reason why none can> (PS69)
+VERIFY: <never typed: `team.py records run` writes one line per check, and `team.py records full-line` the full check's (card 912). Only a record that git held before 2026-12-29 may have typed ones: <command> -> exit <code>, with the output's own result or exit line quoted (owner, 2026-12-25, PS88), the commit id it ran on and the saved output's path (PS54)>
+ACCEPTANCE: <each acceptance point or fix of the brief -> the test that covers it | none: a one-line reason why none can> (PS69)
 TIMES: ready <time>, check start <time>, check end <time> (card 842)
 RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert or check, quoted,
   and the commit it ran on (owner); for each commit that adds tests (every one on a FIX or COMMIT line, and every one not pushed yet written anywhere in the result, except one that a `COMMIT:` line under another record's exact `## Result` heading claims and no FIX or COMMIT line of yours names (card 896); a commit you started from needs none when, where its ids are read from (anywhere in the result for a commit on no remote, the FIX and COMMIT lines for a pushed one), it is named only as `on top of <commit>` and your own commit built on it, never written that way itself, is named there too) (P178), where a line added to a `*.check.*` or `*.test.*` JavaScript or TypeScript file counts as adding tests (P183), one line of exactly `RED WITHOUT FIX: <commit>: "<what the failed run printed>"` (nothing between `FIX` and the colon, double quotes or backticks, nothing after it: the line ends at a blank line or an upper-case `FIELD:` line, and text right under it can be read as part of it, and then the line is read as malformed), the quote opening with `AssertionError` (or another `<Name>Error` or `<Name>Exception`, with a colon, ` [` or the closing quote right after the name), `FAIL`, `--- FAIL`, `not ok`, `Traceback`, `thread '<name>' panicked`, `Test Case '<name>' failed` or `XCTAssert<Name> failed`; any other line but the `none` one next proves nothing to the records check (P178), and to QA and the audit a badly written line that shows the failed run is a note (PS53) | <commit>: none: <why>, for a test of something that already worked (owner, 2026-12-13, P182), which the auditor judges, never for a commit a FIX line names, nor when a FIX line names no commit (P182) | not applicable: <why>, never for a commit that adds tests (P178)>
@@ -193,14 +194,16 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    First run `team.py records handoff <turn folder>/record-<piece>.md` before you report the piece
    (owner, 2026-12-25, PS88). It is the one check QA starts with (card 912). It takes the path from the project root, names each missing proof line (COMMIT, VERIFY, RED
    WITHOUT FIX, the full-check line, the owner's words and SCREENS), reads the file on disk, so it also works where git ignores `.handoff/`, and exits non-zero until none is
-   missing; fix what it names (PS88). It also refuses a VERIFY line that does not say `exit 0` or that writes a failed or
-   unrun check (one line per check; a check not run goes under NOT DONE), and wants the newest COMMIT line last and named
-   by a VERIFY line (PS88). A `warning:` line there stops nothing, for two gaps only (card 912): a CLEAN-UP line that is missing or
+   missing; fix what it names (PS88). It wants the newest COMMIT line last and named by a VERIFY line (PS88); a check not run goes under NOT DONE.
+   A VERIFY line counts only as the tool wrote it (card 912): `team.py records run --record <record> [--repo <work copy>] -- <program> <args>`
+   runs one check from the top of a clean work copy on the commit to check, without a shell (no `bash -c`, `cmd /c` or `powershell -Command`), keeps
+   its log and a receipt in `~/.claude/claudia-team-setup/runs`, and writes the line. A typed, edited or copied line stops. Of the same command only the
+   newest run counts, and it must have passed on the newest commit, so after a fix run each check again. Keep the logs until the release is out: a line
+   whose log is gone stops. A run that is meant to fail (RED WITHOUT FIX) never goes through it: that line stays typed. A record that git held before
+   2026-12-29 keeps the older rule: each VERIFY line says `exit 0` and writes no failed or unrun check. A `warning:` line stops nothing, for one gap only (card 912): a CLEAN-UP line that is missing or
    does not name each work copy whose path (drive or scratchpad) stands right after the words "work copy" or "worktree" in
-   the result (of a list of paths only the first is read, M0763), and a VERIFY line that is one command in backticks, with
-   or without `on <commit>`, and nothing else on it or under it before the next field of this template or `##` heading, where another
-   one passes and names the newest commit. Anything else without `exit 0` stops. `team.py records full-line <saved log> <record>...` writes the
-   full-check line for you when the log shows a pass on the newest commit or a later one that holds it, and no line a passing run does not print (card 912). A piece with no
+   the result (of a list of paths only the first is read, M0763). Run the full check through `records run` too, then `team.py records full-line <its log> <record>...` writes the
+   full-check line into each record whose newest commit is the one it ran on or is held by it, when the log shows a pass and no line a passing run does not print (card 912). A piece with no
    commit writes `COMMIT: not applicable: <why>` (PS88); the check still stops there, as no full check can name a commit (card 912). It also wants each command in backticks on a VERIFY line of the record's `## Brief` in a
    VERIFY line of `## Result`, or under NOT DONE, NOT RUN or NOT PROVEN, and each `OWNER ANSWERS` entry that declares a
    change to carry the answer's id (owner, 2026-12-26, card 866). Its ok is about what the lines say: it runs no check (PS88).

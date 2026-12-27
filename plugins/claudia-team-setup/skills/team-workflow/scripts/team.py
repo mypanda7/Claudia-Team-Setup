@@ -19,7 +19,7 @@ Usage:
   team.py learn apply <id> --repo <clone of the team repository>
   team.py loadout inventory [--json] | plan --needs a,b | on|off <plugin> [--approved] [--by W] | selftest
   team.py records index | find <words...> [--kind K] [--last N] | check-commit [files...] | handoff [--brief] <files...> |
-                  full-line <log> <records...> | selftest
+                  run --record <record> [--repo <work copy>] -- <program> <args...> | full-line <log> <records...> | selftest
   team.py conversations build | selftest
   team.py board archive [--repo R] [--write] | next [--repo R] | selftest
 """
@@ -33,8 +33,11 @@ import importlib.util
 import json
 import os
 import re
+import secrets
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -729,7 +732,7 @@ def rec_selftest(_a) -> None:
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle, src/Foo.java.\n", "n") == []
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle.\n", "n") == [f"FILES misses src/Foo.java (in {sha}) in n"]
     parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest", "log_verdict_selftest", "handoff_selftest",
-             "onefile_selftest")
+             "tool_lines_selftest", "onefile_selftest")
     only = os.environ.get("TEAM_SELFTEST_PART")  # a child run of the parent below (P227)
     if only:
         assert only in parts, only
@@ -2597,29 +2600,6 @@ VERIFY_BAD = re.compile(
     r"|->\s*fail|\bnot (?:yet )?run\b|\bqueued\b|\bstill running\b|\btimed out\b)"
     r"|\bFAIL(?:ED)?\b")
 
-# card 912: a VERIFY line with no result, read by its shape: one command in backticks (plain characters, no arrow or
-# second clause), "on <commit>" or not, and nothing under it before the next known field, heading or the end. WENT_WRONG
-# only reads inside the backticks, where the shape cannot tell. Unsure is a stop.
-COMMAND_ALONE = re.compile(r"`(?![^`]*(?:[-=]>|[,;:]\s|\s#))[ -_a-~]+`(?: on `?[0-9a-f]{7,40}`?)?")
-WENT_WRONG = re.compile(
-    r"(?i)\b(?:fail\w*|br(?:eak|oke)\w*|error\w*|crash\w*|hung|hang\w*|stuck|tim(?:ed?|es|ing)[ -]?out\w*|abort\w*|cancel\w*"
-    r"|postpon\w*|skip\w*|stop\w*|halt\w*|kill\w*|died|dead|interrupt\w*|drop\w*|incomplete|partial\w*|partly|half\w*"
-    r"|un(?:run|done|finished|tested|checked)|never|nothing|none|did|todo|to do|tbd|refus\w*|reject\w*|denied|block\w*"
-    r"|miss\w*|wait\w*|queued?|running|soon|next|tomorrow|red|bad|wrong|problems?|exit\w*|rc|return\w*|resched\w*|delay\w*)\b")
-# The fields of agents/executor.md's ## Result, and a ## heading: a line "# fail 2" is a test runner's own output. OUTPUT,
-# RESULT, NOTE and NOT RUN are left out, as they can say how the check above them went.
-NEXT_FIELD = re.compile(
-    r"\s*#{2,6}\s|\s*(?:(?:[-*]|\d+[.)])\s+)?\**(?:PIECE|MODEL|GATEWAY|COMMIT|FILES|VERIFY|TIMES|RED WITHOUT FIX|FIX|OLD WORDING"
-    r"|OWNER POINTS|NOT PROVEN HERE|LIMITS|BROWSER PASS|SIZE AND THEME|NOT DONE|OWNER ANSWERS|DEVIATIONS|NEIGHBOURING FINDINGS"
-    r"|Parity|AFTER MERGE|CLEAN-UP|NOTES FOR THE AUDITOR)\**(?: \([^)\n]*\))?\**:")
-
-
-def no_result(v: str, under: list) -> bool:
-    """`under`: the lines after the VERIFY line."""
-    nxt = next((x for x in under if x.strip()), None)
-    return bool(COMMAND_ALONE.fullmatch(v)) and not WENT_WRONG.search(v) and (nxt is None or bool(NEXT_FIELD.match(nxt)))
-
-
 # card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" names what the script is meant to return. Only
 # that exit is set aside; anything after the test name, a commit id or a selftest before the arrow keeps the line read,
 # and so does a case that says failed, broke, owed, skipped, not run or the like anywhere before the exit (card 829).
@@ -2652,15 +2632,15 @@ def cleanup_problems(n: str, text: str) -> list:
                   for c in copies if not re.search(rf"(?i)(?<![\w-]){re.escape(c)}(?![\w-])", clean)]
 
 
-def handoff_problems(r: Path, n: str, text: str) -> tuple:
+def handoff_problems(r: Path, n: str, text: str, typed: bool = True) -> tuple:
     """(stops, notes): the proof lines a builder's result still misses or gets wrong before it is handed on: COMMIT (the
-    newest line last), VERIFY and RED WITHOUT FIX. Only two things are notes (card 912): the CLEAN-UP line, and a VERIFY
-    line that is a command alone (no_result) beside one that passes and names the newest commit. It runs no check (PS88)."""
+    newest line last), VERIFY and RED WITHOUT FIX. Only a CLEAN-UP gap is a note (card 912). `typed` is False when
+    tool_lines has judged the VERIFY lines. It runs no check (PS88)."""
     def full(s: str) -> str:
         repo = commit_repo(r, s)
         return run_git(repo, "rev-parse", s + "^{commit}").strip() if repo else ""
 
-    out, notes, built = [], [], []
+    out, built = [], []
     commits = [v for _, v in red_values(text, re.compile(r"()COMMIT:(.*)"))]
     if not commits:
         out.append(f"no COMMIT line in {n}: write COMMIT: <id> <subject>")
@@ -2673,22 +2653,17 @@ def handoff_problems(r: Path, n: str, text: str) -> tuple:
             out.append(f"COMMIT line does not start with a commit here in {n}: {v[:50]}")
     values = [f"{label} {v}".strip() for label, v in verify_values(text)]
     if not values:
-        out.append(f"no VERIFY line in {n}: write each check and what it printed")
+        out.append(f"no VERIFY line in {n}: " + ("write each check and what it printed" if typed else RUN_IT))
     last = built[-1] if built else ""
     newest = [v for v in values if last and any(full(x) == last for x in re.findall(r"\b[0-9a-f]{7,40}\b", v))]
-    proven = any(VERIFY_PASS.search(v) and not VERIFY_BAD.search(v) for v in newest)
-    lines = text.splitlines()
-    under = [lines[i + 1:] for i, x in enumerate(lines) if VERIFY_HEAD.match(x)]  # one for each value, in its order
-    for v, rest in zip(values, under):
+    for v in values if typed else ():
         if VERIFY_BAD.search(v):
             out.append(f"VERIFY writes a failed or unrun check in {n}: {v[:60]}; a check not run goes under NOT DONE")
-        elif not VERIFY_PASS.search(v) and proven and no_result(v, rest):
-            notes.append(f"a VERIFY line has no result in {n}: {v[:60]}; write what it printed")
         elif not VERIFY_PASS.search(v):
             out.append(f"VERIFY does not say exit 0 in {n}: {v[:60]}")
     if values and last and not newest:
-        out.append(f"no VERIFY line names the last COMMIT in {n}: run the check on {last[:9]} and write its line")
-    return out + red_line_problems(r, n, text), notes + cleanup_problems(n, text)
+        out.append(f"no VERIFY line names the last COMMIT in {n}: {RUN_IT if not typed else f'run the check on {last[:9]} and write its line'}")
+    return out + red_line_problems(r, n, text), cleanup_problems(n, text)
 
 
 # card 855: the NOT DONE / NOT RUN block, read as CLEAN_UP's is
@@ -2708,11 +2683,9 @@ FULL_RUN_LINE = re.compile(
     r" on ([0-9a-f]{7,40}) -> exit 0, "
     r'"(?:(?:FULL ([0-9a-f]{7,40}): )?ALL PASSED of [1-9][0-9]*|all passed ([0-9a-f]{7,40})|(?(1)selftest ok|(?!)))"'
     r"(?: \((?:[A-Za-z]:)?[\w.~*-]*(?:[\\/][\w.~*-]+)+\.(?:log|txt)\))?")
-FULL_RUN_FORM = ('VERIFY: full check on <that commit or a later one> -> exit 0, "ALL PASSED of <n>" (<log path>). It is the '
-                 'whole line, with nothing else on it or wrapped under it. It may also start "full selftest of the tip", '
-                 '"full selftest of the release <n> tip" or "every selftest that reads a changed file"; quote "FULL <same '
-                 'commit>: ALL PASSED of <n>", "all passed <same commit>" or, for "every selftest" only, "selftest ok"; '
-                 'and leave out the log path, which has no spaces. Remarks go on a NOTE: line')
+FULL_RUN_FORM = ('its line with `team.py records full-line <log> <record>`, from the log `team.py records run` saved. Only a record '
+                 'opened before that command may still have it typed: VERIFY: full check on <that commit or a later one> -> exit 0, '
+                 '"ALL PASSED of <n>" (<log path>), the whole line, with nothing else on it or wrapped under it (card 912)')
 
 
 def run_heads(value: str):
@@ -2847,8 +2820,9 @@ def command_words(text: str) -> list:
 def brief_command_problems(n: str, brief: str, result: str) -> list:
     """card 866: each such command is in a VERIFY line of the result, or under NOT DONE / NOT RUN / NOT PROVEN.
     shortcut: the words are matched in any order, and prose without backticks is not read."""
-    runs = [f"{label} {v}" for label, v in red_values(result, VERIFY_HEAD)]
-    heads = [head for x in runs for _, _, head in run_heads(x)]  # card 842
+    runs = [(RUN_LINE.fullmatch(v), f"{label} {v}") for label, v in red_values(result, VERIFY_HEAD)]
+    # card 842; the command `records run` wrote is taken whole, whatever stands in it (card 912)
+    heads = [head for m, x in runs for head in ([m[1]] if m else [h for _, _, h in run_heads(x)])]
     shown = [set(command_words(x)) for x in heads + NOT_SHOWN.findall(result)]
     # only these words run each selftest: "full hub selftest" is one script's
     every = any(re.search(r"(?i)(?<!no )\bevery self-?test\b", x) for x in heads)
@@ -2860,7 +2834,7 @@ def brief_command_problems(n: str, brief: str, result: str) -> list:
                     or "commit-team" in words or words[:2] == ["git", "archive"] or every and "selftest" in words):
                 continue
             if not any(set(words) <= have for have in shown):
-                out.append(f"the brief's VERIFY command `{command}` is not in {n}: write its VERIFY line, "
+                out.append(f"the brief's VERIFY command `{command}` is not in {n}: run it and have its VERIFY line, "
                            f"or list it under NOT DONE, NOT RUN or NOT PROVEN" + NAMED_FIRST)
     return out
 
@@ -2893,6 +2867,112 @@ def answer_id_problems(n: str, result: str) -> list:
     return out
 
 
+# card 912: a check's result is written by the command that ran it, never typed. A file whose path git first held before this
+# time keeps the older rule. That is asked of git, never of the file's name, date or text.
+TYPED_UNTIL = "2026-12-29T00:00:00+08:00"
+RUNS_DIR = "TEAM_RUNS_DIR"  # another folder for the logs and receipts, for a selftest
+RUN_IT = "run it with `team.py records run --record <record> -- <command>`, which writes the line"
+RUN_LINE = re.compile(r"`([^`]+)` on [0-9a-f]{7} -> exit 0 \(runs/\w+\.log\)")
+COMMIT_ID = re.compile(r"\b[0-9a-f]{7,40}\b")
+
+
+def runs_dir() -> Path:
+    return Path(os.environ.get(RUNS_DIR) or Path.home() / ".claude" / "claudia-team-setup" / "runs")
+
+
+def record_place(p: Path) -> tuple:
+    """(work tree, path in it, the repo's first commit) of a record: the same from every drive and work copy (card 912)."""
+    p = Path(os.path.realpath(p))
+    top = run_git(p.parent, "rev-parse", "--show-toplevel", check=False).strip()
+    if not top:
+        return p.parent, p.name, ""
+    first = run_git(top, "rev-list", "--max-parents=0", "HEAD", check=False).split()
+    return Path(top), p.relative_to(os.path.realpath(top)).as_posix(), first[-1] if first else ""
+
+
+def typed_lines_allowed(place: tuple) -> bool:
+    top, rel, _ = place
+    added = run_git(top, "-c", "log.follow=false", "log", "--no-show-signature", "--full-history", "--no-renames", "--diff-filter=A",
+                    "--format=%ct", "--", f":(top,literal){rel}", check=False).split()
+    return bool(added) and min(map(int, added)) < datetime.datetime.fromisoformat(TYPED_UNTIL).timestamp()
+
+
+def receipt_tag(place: tuple) -> str:
+    return hashlib.sha256(f"{place[2]}\n{place[1]}".encode()).hexdigest()[:16]
+
+
+def save_receipt(name: str, receipt: dict) -> None:
+    part = runs_dir() / f"{name}.tmp"
+    part.write_text(json.dumps(receipt), encoding="utf-8")
+    os.replace(part, runs_dir() / f"{name}.json")  # never half a file
+
+
+def run_receipts(names: str) -> list:
+    return [json.loads(f.read_text(encoding="utf-8")) for f in runs_dir().glob(names)]
+
+
+def run_key(x: dict) -> tuple:
+    """What makes two runs the same check: the command, with the commit it ran on left open."""
+    return tuple(COMMIT_ID.sub(lambda m: "<commit>" if x["commit"].startswith(m[0]) else m[0], arg) for arg in x["argv"])
+
+
+def tool_lines(r: Path, n: str, text: str) -> tuple:
+    """card 912: (stops, the text with only the VERIFY lines that count), or (None, the text) for a record that keeps the
+    older rule. A line counts when it equals its receipt's, is the newest run of its command for this record, passed on the
+    newest commit (a full run also on a later one that holds it, PS94) and its log is unchanged. No text near it is read."""
+    place = record_place(r / n)
+    if typed_lines_allowed(place):
+        return None, text
+    try:
+        runs = run_receipts(receipt_tag(place) + "-*.json")
+        newest = {}
+        for x in runs:
+            newest[run_key(x)] = max(newest.get(run_key(x), 0), x["order"])
+        by_line = {x["line"]: x for x in runs}
+        full_logs = {x["log"] for x in runs if x["full"]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        return [f"a run receipt cannot be read for {n}: {e!r}"], text
+    whole = Path(n).name.startswith("record-")
+    result = sections(text)["Result"] if whole else text
+    built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", result)
+    repo = commit_repo(r, built[-1]) if built else None
+    last = run_git(repo, "rev-parse", built[-1] + "^{commit}").strip() if repo else ""
+
+    def why_not(x: dict) -> str:
+        holds = x["commit"] == last or x["log"] in full_logs and repo and subprocess.run(
+            ["git", "-C", str(repo), "merge-base", "--is-ancestor", last, x["commit"]], capture_output=True).returncode == 0
+        if not holds:
+            return f"ran on {x['commit'][:9]}, not on the newest commit {last[:9] or '(none)'}: run it again there"
+        log = runs_dir() / (x["log"] + ".log")
+        if not log.is_file() or hashlib.sha256(log.read_bytes()).hexdigest() != x["sha256"]:
+            return f"has no log as it was saved, runs/{x['log']}.log: run it again"
+        return ""
+
+    stops, out, host, later = [], [], None, None
+    for x in runs:
+        if x["order"] == newest[run_key(x)] and not x["ok"]:  # also when its line was taken out
+            stops.append(f"the newest run of `{subprocess.list2cmdline(x['argv'])[:60]}` in {n} "
+                         + ("did not pass" if x["line"] else "has not ended, or was stopped") + ": fix it and run it again")
+    for line in text.splitlines():
+        if BLOCK_START.match(line):
+            exact, later = SECTION_HEAD.match(line), LATER_HEAD.match(line)
+            host = exact[1] if exact else host
+        if not VERIFY_HEAD.match(line) or host in ("Owner words", "Brief") and not later:
+            out.append(line)
+            continue
+        x, judged = by_line.get(line), not whole or host == "Result" or later and later[1] == "Result"
+        why = ""
+        if not x:
+            why = f"a VERIFY line in {n} is not one the tool wrote for it: {line.strip()[:60]}; {RUN_IT}"
+        elif x["ok"] and x["order"] == newest[run_key(x)] and (why := why_not(x)):
+            why = f"a VERIFY line in {n} {why}"
+        if why and judged:
+            stops.append(why)
+        counts = x and x["ok"] and x["order"] == newest[run_key(x)] and not why
+        out += [line if counts else "", ""]
+    return stops, "\n".join(out)
+
+
 def rec_handoff(a) -> None:
     """Read from disk, so it sees an unstaged record and one in a git-ignored .handoff/ (PS88)."""
     r, probs, notes = root(), [], []
@@ -2902,6 +2982,9 @@ def rec_handoff(a) -> None:
         if a.brief:
             probs += brief_problems(n, sections(text)) if text.strip() else [f"nothing to check in {n}: no file or an empty one"]
             continue
+        stops, text = tool_lines(r, n, text) if text.strip() else (None, text)
+        typed = stops is None
+        probs += stops or []
         record = p.name.startswith("record-") and text
         if a.qa or record:  # card 912: one check, so the builder sees what QA would
             probs += qa_start_problems(r, n, text)
@@ -2912,7 +2995,7 @@ def rec_handoff(a) -> None:
             probs += unsettled_problems(n, parts)
             probs += brief_command_problems(n, parts["Brief"], parts["Result"]) + answer_id_problems(n, parts["Result"])
             text = parts["Result"]
-        stops, soft = handoff_problems(r, n, text) if text.strip() else ([f"nothing to check in {n}: no file or an empty ## Result"], [])
+        stops, soft = handoff_problems(r, n, text, typed) if text.strip() else ([f"nothing to check in {n}: no file or an empty ## Result"], [])
         probs += stops
         notes += soft
     for x in [f"warning: {x}" for x in notes] + probs:
@@ -2955,37 +3038,56 @@ def log_verdict(raw: bytes) -> tuple:
     return (m[1], m[2]) if m[1] else (m[3], f"all passed {m[3][:7]}")
 
 
-def with_full_line(r: Path, n: str, raw: bytes, log: str, sha: str, quote: str) -> bytes:
-    """The record's bytes with its full-check line under the bare ## Result, the same bytes when it has one (card 912)."""
+def put_line(raw: bytes, line: str) -> bytes:
+    """The record's bytes with `line` at the end of the bare ## Result (card 912)."""
     text = raw.decode("utf-8")  # a record in another encoding is refused, not rewritten
-    result = sections(text.lstrip("\ufeff"))["Result"]
+    eol = "\r\n" if "\r\n" in text else "\n"
+    at = next((m.end() for m in SECTION_HEAD.finditer(text) if m[1] == "Result"), None)
+    if at is None:
+        raise ValueError("no bare ## Result heading")
+    end = BLOCK_START.search(text, at)
+    head, tail = text[:end.start() if end else len(text)], text[end.start():] if end else ""
+    return (head.rstrip() + eol * 2 + line + eol + (eol + tail if tail else "")).encode("utf-8")
+
+
+def with_full_line(r: Path, n: str, raw: bytes, log: str, sha: str, quote: str) -> tuple:
+    """(the record's bytes with its full-check line, that line), or (the same bytes, "") when it has one (card 912)."""
+    text = raw.decode("utf-8").lstrip("\ufeff")
+    result = sections(tool_lines(r, n, text)[1])["Result"]
     built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", result)
     repo = commit_repo(r, built[-1]) if built else None
     if not repo:
         raise ValueError("no COMMIT line that starts with a commit here under ## Result")
     if full_run_on(result, repo, built[-1]):
-        return raw
+        return raw, ""
     # the full id is judged, the short one written: the save guard reads a 40-character id as a secret
     if not full_run_on(f'VERIFY: full check on {sha} -> exit 0, "ALL PASSED of 1"', repo, built[-1]):
         raise ValueError(f"the log's run is on {sha[:9]}, which is not the newest commit {built[-1][:9]} or a later one that holds it")
-    line = f'full check on {sha[:7]} -> exit 0, "{quote}"'
-    if FULL_RUN_LINE.fullmatch(f"{line} ({log})"):
-        line += f" ({log})"
-    eol = "\r\n" if "\r\n" in text else "\n"
-    at = next(m.end() for m in SECTION_HEAD.finditer(text) if m[1] == "Result")
-    end = BLOCK_START.search(text, at)
-    head, tail = text[:end.start() if end else len(text)], text[end.start():] if end else ""
-    new = head.rstrip() + eol * 2 + "VERIFY: " + line + eol + (eol + tail if tail else "")
-    if not full_run_on(sections(new.lstrip("\ufeff"))["Result"], repo, built[-1]):
+    line = f'VERIFY: full check on {sha[:7]} -> exit 0, "{quote}" (runs/{log}.log)'
+    new = put_line(raw, line)
+    if not full_run_on(sections(new.decode("utf-8").lstrip("\ufeff"))["Result"], repo, built[-1]):
         raise ValueError("its layout does not take the line")
-    return new.encode("utf-8")
+    return new, line
+
+
+def passed_run(log: Path, raw: bytes, sha: str) -> dict:
+    """The receipt of the run that saved this log, passed on `sha` with no newer failure of it there (card 912)."""
+    for f in runs_dir().glob(f"*-{log.stem}.json") if re.fullmatch(r"\w+", log.stem) else ():
+        x = json.loads(f.read_text(encoding="utf-8"))
+        if x["ok"] and x["sha256"] == hashlib.sha256(raw).hexdigest() and x["commit"].startswith(sha):
+            if any(y["order"] > x["order"] and not y["ok"] and (y["commit"], run_key(y)) == (x["commit"], run_key(x))
+                   for y in run_receipts(f.name.split("-")[0] + "-*.json")):
+                raise ValueError("a newer run of the same check on that commit did not pass")
+            return x
+    raise ValueError(f"{log} is not the log of a passing `team.py records run` on {sha[:9]}")
 
 
 def rec_full_line(a) -> None:
-    """card 912: write the full-check line from a saved log into each record, or into none and say why."""
+    """card 912: write the full-check line from a full run's saved log into each record, or into none and say why."""
     r, bad, new = root(), [], {}
     try:
-        sha, quote = log_verdict(Path(a.log).read_bytes())
+        saved = Path(a.log).read_bytes()
+        sha, quote = log_verdict(saved)
     except (OSError, ValueError) as e:
         print(f"not proven by {a.log}: {e}\nnothing written")
         sys.exit(5)
@@ -2994,16 +3096,129 @@ def rec_full_line(a) -> None:
             if not Path(n).name.startswith("record-"):
                 raise ValueError("not a record-<piece>.md file")
             raw = (r / n).read_bytes()
-            new[n] = (raw, with_full_line(r, n, raw, Path(a.log).as_posix(), sha, quote))
-        except (OSError, ValueError, StopIteration) as e:
-            bad.append(f"{n}: {str(e) or 'no bare ## Result heading'}")
+            new[n] = (raw, *with_full_line(r, n, raw, Path(a.log).stem, sha, quote))
+        except (OSError, ValueError) as e:
+            bad.append(f"{n}: {e}")
+    try:
+        ran = passed_run(Path(a.log), saved, sha)
+    except (OSError, ValueError, KeyError) as e:
+        bad.append(f"not proven: {e}")
     if bad:
         print("\n".join(bad + ["nothing written"]))
         sys.exit(5)
-    for n, (raw, text) in new.items():
-        if text != raw:
+    for n, (raw, text, line) in new.items():
+        if line:  # the run's own order and command stay, so a newer run of it still wins
+            save_receipt(f"{receipt_tag(record_place(r / n))}-{ran['log']}-full", {**ran, "line": line, "full": True, "record": record_place(r / n)[1]})
             (r / n).write_bytes(text)
-        print(f"{n}: " + (f"full-check line written for {sha[:7]}" if text != raw else "has a full-check line already, not changed"))
+        print(f"{n}: " + (f"full-check line written for {sha[:7]}" if line else "has a full-check line already, not changed"))
+
+
+def inline_shell(argv: list) -> str:
+    """The shell in argv that is given its commands as text, behind heavy.py or env too, or "". Its exit code can be
+    another program's than the one the line names (card 912)."""
+    for i, arg in enumerate(argv):
+        name, rest = re.sub(r"\.(?:exe|cmd|bat)$", "", re.split(r"[\\/]", arg.lower())[-1]), argv[i + 1:]
+        if name == "cmd" and any(re.match(r"(?i)/{1,2}[ckr]", x) for x in rest):
+            return name
+        if name in ("powershell", "pwsh") and rest:
+            flags = [x[1:].lower() for x in rest if re.match(r"[-/]\w", x)]
+            first = next((x for x in flags if x in ("ec", "cwa") or any(w.startswith(x) for w in ("file", "encodedcommand", "commandwithargs"))), "")
+            if not first.startswith("f"):
+                return name
+        if name in ("bash", "sh", "dash", "zsh", "ksh", "fish", "ash"):
+            for before, x in zip(["", *rest], rest):
+                if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*|--command(?:=.*)?", x):
+                    return name
+                if not x.startswith(("-", "+")) and not re.fullmatch(r"[-+]\w*[oO]|--rcfile|--init-file", before):
+                    break  # a script file: what follows is its own
+    return ""
+
+
+def changed_files(top: str, untracked: str) -> list:
+    """What differs from HEAD in a work copy, .handoff/ aside, with the files git is told not to look at (card 912)."""
+    mine = ("--", ":/", ":(top,exclude).handoff")
+    return run_git(top, "status", "--porcelain", f"--untracked-files={untracked}", "--ignore-submodules=none", *mine).splitlines() + [
+        x for x in run_git(top, "ls-files", "-v", *mine).splitlines() if x[0] == "S" or x[0].islower()]
+
+
+def rec_run(a) -> None:
+    """card 912: run one check without a shell and write its VERIFY line, so no result is typed. The log and the receipt go
+    to runs_dir(). The receipt is there from the start: a run that is stopped halfway leaves no older pass standing.
+    shortcut: two runs ending in the same moment can write over each other's line; add a lock if that is seen."""
+    def refuse(why: str):
+        print(f"refused: {why}\nnothing written")
+        sys.exit(5)
+
+    argv, record = a.argv, Path(os.path.realpath(root() / a.record))
+    if not argv:
+        refuse("no command: team.py records run --record <record> [--repo <work copy>] -- <program> <args...>")
+    said = subprocess.list2cmdline(argv)
+    if "`" in said or not said.isprintable():
+        refuse("a backtick, new line or control character in the command: put it in a script file")
+    if SHAPES.search(said):
+        refuse("the command holds something shaped like a secret, or a whole 40-character commit id: use the short id, never a secret")
+    if inline_shell(argv):
+        refuse(f"{inline_shell(argv)} with its commands as text can hide an exit code: name the program itself, or a script file")
+    try:
+        if not record.name.startswith("record-"):
+            raise ValueError("not a record-<piece>.md file")
+        put_line(record.read_bytes(), "")
+    except (OSError, ValueError) as e:
+        refuse(f"{a.record}: {e}")
+    top = run_git(a.repo or ".", "rev-parse", "--show-toplevel", check=False).strip()
+    head = run_git(top, "rev-parse", "--verify", "HEAD", check=False).strip() if top else ""
+    if not head:
+        refuse(f"{a.repo or 'this folder'} is not a git work copy with a commit")
+    dirty = changed_files(top, "normal")
+    if dirty:
+        refuse(f"{len(dirty)} change(s) in {top} that are not in {head[:7]}, such as {dirty[0].strip()}: commit first, or use a clean work copy")
+    others = [x for x in argv if COMMIT_ID.fullmatch(x) and not head.startswith(x)
+              and run_git(top, "rev-parse", "--verify", "-q", x + "^{commit}", check=False).strip()]
+    if others and not re.search(r"(?i)(?:^|[\\/])git(?:\.exe)?$", argv[0]):
+        refuse(f"the command names {others[0]}, but {top} is on {head[:7]}: use a work copy on the commit to check")
+    os.chdir(top)
+    program = shutil.which(argv[0])  # npm is npm.cmd on Windows
+    if not program:
+        refuse(f"no program {argv[0]}")
+    if os.name == "nt" and program.rstrip(". ").lower().endswith((".cmd", ".bat")):
+        spec = importlib.util.spec_from_file_location("heavy", Path(__file__).with_name("heavy.py"))
+        heavy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(heavy)
+        if any(heavy.CMD_UNSAFE & set(x) for x in argv[1:]):
+            refuse('cmd.exe would change & | < > ^ % " in an argument of a .cmd or .bat file, and can run a second command: leave them out')
+    place, folder = record_place(record), runs_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    log = f"run_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(4)}"
+    name, part, code = f"{receipt_tag(place)}-{log}", folder / f"{log}.part", None
+    receipt = {"record": place[1], "root": place[2], "argv": argv, "commit": head, "order": time.time_ns(), "log": log,
+               "exit": None, "ok": False, "sha256": "", "line": "", "full": False}
+    save_receipt(name, receipt)
+    print(f"running on {head[:7]} in {top}; output: {part}", flush=True)
+    try:
+        with open(part, "wb") as out:
+            code = subprocess.call([program, *argv[1:]], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+    except OSError as e:
+        (folder / f"{name}.json").unlink()
+        part.unlink(missing_ok=True)
+        refuse(f"{argv[0]} did not start: {e}")
+    raw = part.read_bytes()  # a copy, as a program left running in the background can still write to the other
+    (folder / f"{log}.log").write_bytes(raw)
+    try:
+        part.unlink()
+    except OSError:
+        pass
+    changed = run_git(top, "rev-parse", "HEAD").strip() != head or bool(changed_files(top, "no"))
+    ok = code == 0 and not changed
+    result = f"exit 0 (runs/{log}.log)" if ok else f"FAILED, exit {code}{', and the work copy changed while it ran' if changed else ''} (runs/{log})"
+    line = f"VERIFY: `{said}` on {head[:7]} -> {result}"
+    save_receipt(name, {**receipt, "exit": code, "ok": ok, "sha256": hashlib.sha256(raw).hexdigest(), "line": line})
+    print(f"{line}\nlog: {folder / (log + '.log')}")
+    try:
+        record.write_bytes(put_line(record.read_bytes(), line))  # read again: a run can take 40 minutes
+    except (OSError, ValueError) as e:
+        print(f"not written into {a.record}: {e}; put the VERIFY line above under ## Result as it is")
+        sys.exit(5)
+    sys.exit(0 if ok else 1)
 
 
 def lean_selftest() -> None:
@@ -3075,6 +3290,13 @@ def handoff_selftest() -> None:
         git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t"]
         subprocess.run(git + ["init", "-q"], check=True)
         (r / ".gitignore").write_text(".handoff/\n", encoding="utf-8")
+        os.environ[RUNS_DIR] = str(r / ".handoff" / "runs")
+        # card 912: these records were in git before TYPED_UNTIL, so their typed lines keep the older rule
+        (r / ".handoff" / "t1").mkdir(parents=True)
+        for name in ("P1", "P2", "P3", "P4", "P9"):
+            (r / ".handoff" / "t1" / f"record-{name}.md").write_text("## Result\n", encoding="utf-8")
+        subprocess.run(git + ["add", "-f", ".handoff"], check=True)
+        subprocess.run(git + ["commit", "-qm", "records"], check=True, env=dict(os.environ, GIT_COMMITTER_DATE="2026-12-28T23:59:59+08:00"))
 
         def commit(name: str, text: str) -> str:
             (r / name).write_text(text, encoding="utf-8")
@@ -3083,7 +3305,6 @@ def handoff_selftest() -> None:
             return run_git(r, "rev-parse", "HEAD").strip()[:9]
 
         sha, later = commit("a.test.ts", "expect(1)\n"), commit("b.txt", "a fix\n")
-        (r / ".handoff" / "t1").mkdir(parents=True)
 
         def handoff_of(result: str, qa: str = "", brief: str = "") -> tuple:
             (r / ".handoff" / "t1" / "record-P1.md").write_text(
@@ -3112,8 +3333,7 @@ def handoff_selftest() -> None:
                        ready + copy + "CLEAN-UP (step 2): temporary files removed.\nLeft: wt-one, for the session that made it.\n"):
             code, said = handoff_of(result)
             assert code == 0 and "warning:" not in said, (result, code, said)
-        # card 912: no CLEAN-UP line and a VERIFY line with no result are notes; a failed or unrun check is not, in any words
-        # QA FAIL a873b74: read by shape, so whatever is said on the line or under it stops
+        # card 912: a typed VERIFY line with no result stops, whatever is said on the line or under it (QA FAIL a873b74)
         cmd, slipped = f"VERIFY: `npm test` on {sha}", []
         for name, extra in {
                 "next line FAILED": "\nFAILED: 2 tests", "next line Exit code": "\nExit code: 1", "next line Result": "\nResult: 2 failed",
@@ -3127,21 +3347,21 @@ def handoff_selftest() -> None:
                 "no backticks": "\nVERIFY: npm run lint", "no backticks, commit": f"\nVERIFY: lint on {sha}", "empty": "\nVERIFY:"}.items():
             for end in ("", "\n\nLIMITS: none"):
                 stops, _ = handoff_problems(r, "n", ready + cmd + extra + end + "\n")
-                if len(stops) != 1 and name not in slipped:
+                if not stops and name not in slipped:
                     slipped.append(name)
         assert not slipped, "a failed or unclear check is only a note: " + "; ".join(slipped)
         for end in ("", "\n\n", "\nLIMITS: none\n", "\n\n- **LIMITS (what it misses):** none\n", "\n\n### Part b\n", "\n" + verify):
-            stops, soft = handoff_problems(r, "n", ready + cmd + end)
-            assert not stops and sum("has no result" in x for x in soft) == 1, (end, stops, soft)
+            stops, _ = handoff_problems(r, "n", ready + cmd + end)
+            assert len(stops) == 1 and "does not say exit 0" in stops[0], (end, stops)
         for line in ("`npm run lint`", f"`npm run lint` on {sha}", f"`npm run lint` on `{sha}`"):
             code, said = handoff_of(ready + f"VERIFY: {line}\n")
-            assert code == 0 and said.count("warning: ") == 2 and "warning: a VERIFY line has no result" in said, (line, code, said)
+            assert code == 5 and "does not say exit 0" in said, (line, code, said)
         for line in ("lint {}", "lint -> {}", "lint, {}", "lint ({})", "`npm run lint` {}", "LINT {}.", "npm run lint\n  {}"):
             for word in ("crashed", "skipped", "OWED", "postponed", "was cancelled", "never ran", "didn't run", "broke halfway",
                          "exit 1", "not run", "rc 1", "to come"):
                 stops, _ = handoff_problems(r, "n", ready + f"VERIFY: {line.format(word)}\n")
                 assert len(stops) == 1, (line, word, stops)
-        for line in ('lint -> "3 passed"', "lint -> pass", 'lint "2 warnings"', "lint; then it blew up", "npm run lint", ""):  # no exit 0, and no command alone
+        for line in ('lint -> "3 passed"', "lint -> pass", 'lint "2 warnings"', "lint; then it blew up", "npm run lint", ""):  # no exit 0
             code, said = handoff_of(ready + f"VERIFY: {line}\n")
             assert code == 5 and "does not say exit 0" in said, (line, code, said)
         for result in (one + 'VERIFY: check -> exit 0: "3 passed"\n' + full + red,  # nothing passes on the newest commit
@@ -3441,18 +3661,25 @@ def handoff_selftest() -> None:
             assert (code, "open point is not marked" in said) == ((5, True) if due else (0, False)), (point, qa, code, said)
 
         # card 912: the full-check line is written from a saved log of a passed run on the newest commit or a later one
-        rec, log = r / ".handoff" / "t1" / "record-P3.md", r / "run.log"
+        rec, src, at = r / ".handoff" / "t1" / "record-P3.md", r / ".handoff" / "said.log", r / ".handoff" / "copy"
+        subprocess.run(git + ["worktree", "add", "-q", "--detach", str(at)], check=True)
         whole, newer = run_git(r, "rev-parse", later).strip(), two + verify + after + red
 
         def fill(said, record, *more) -> tuple:
-            """(exit code, output, the record before, after) of the real command on a log that holds `said`."""
+            """(exit code, output, the record before, after) of the real command on the log of a passing run that prints `said`."""
             before = record if isinstance(record, bytes) else (
                 "## Owner words\nMake it red.\n\n## Brief\nSCREENS: none: a script\n\n## Result\n" + record + "\n## QA\n").encode("utf-8")
             rec.write_bytes(before)
+            src.write_bytes(said if isinstance(said, bytes) else (said or "").encode("utf-8"))
+            on = next((x for x in (sha, later) if x in str(said)), later)
+            subprocess.run(["git", "-C", str(at), "checkout", "-q", "--detach", on], check=True)
+            p = subprocess.run([sys.executable, __file__, "records", "run", "--record", ".handoff/t1/record-P9.md", "--repo", str(at), "--",
+                                sys.executable, "-c", "import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read())", str(src)],
+                               cwd=r, capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
+            assert p.returncode == 0, p.stdout + p.stderr
+            log = Path(p.stdout.split("log: ")[1].strip())
             if said is None:
-                log.unlink(missing_ok=True)
-            else:
-                log.write_bytes(said if isinstance(said, bytes) else said.encode("utf-8"))
+                log.unlink()
             p = subprocess.run([sys.executable, __file__, "records", "full-line", log.as_posix(), ".handoff/t1/record-P3.md", *more],
                                cwd=r, capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             return p.returncode, p.stdout + p.stderr, before, rec.read_bytes()
@@ -3501,6 +3728,351 @@ def handoff_selftest() -> None:
                 (good, one, (".handoff/t1/answers.md",), "not a record")):
             code, out, before, now = fill(said, record, *more)
             assert code == 5 and want in out and "nothing written" in out and before == now, (said, record, want, code, out)
+
+
+def tool_lines_selftest() -> None:
+    """card 912: in a new record only a line `records run` wrote is proof. QA's cases A1-A23, B1-B12 and C1-C4, by the real commands."""
+    import tempfile
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        r, runs, copy, bad = Path(tmp) / "a b", Path(tmp) / "runs é", Path(tmp) / "copy", []
+        r.mkdir()
+        env = dict(os.environ, HOME=tmp, USERPROFILE=tmp, CLAUDE_PROJECT_DIR=str(r), **{RUNS_DIR: str(runs)})
+        for key in [x for x in env if x.startswith("CLAUDIA_HEAVY_")]:
+            del env[key]  # a job of its own queue, not of the one that runs this
+        here = r / ".handoff" / "t1"
+        here.mkdir(parents=True)
+
+        def git(*args, at=r, when=None) -> str:
+            return subprocess.run(["git", "-C", str(at), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True,
+                                  text=True, env=dict(env, GIT_COMMITTER_DATE=when) if when else env).stdout.strip()
+
+        def commit(name: str, text: str) -> str:
+            (r / name).parent.mkdir(exist_ok=True)
+            (r / name).write_text(text, encoding="utf-8")
+            git("add", "--", name)
+            git("commit", "-qm", name)
+            return git("rev-parse", "HEAD")[:9]
+
+        def tool(*args, cwd=r, **more) -> tuple:
+            p = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "records", *args], cwd=cwd, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", env=env, **more)
+            return p.returncode, p.stdout + p.stderr
+
+        def expect(case: str, ok, *seen) -> None:
+            if not ok:
+                bad.append(f"{case}: {' | '.join(' '.join(str(x).split())[:300] for x in seen)}")
+
+        def handoff(name: str, code: int, want: str = "", case: str = "") -> None:
+            kids = [subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "records", "handoff", f".handoff/t1/{name}", *more], cwd=r, env=env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace") for more in ((), ("--qa",))]
+            for kid in kids:
+                said, got = kid.communicate()[0], kid.returncode
+                expect(case or name, got == code and want in said, got, said)
+
+        def write(name: str, result: str, brief: str = "", extra: str = "") -> Path:
+            text = f"## Owner words\nMake it red.\n\n## Brief\nSCREENS: none: a script\n{brief}\n## Result\n{result}\n\n## QA\n{extra}\n\n## Audit\n"
+            (here / name).write_text(text, encoding="utf-8", newline="\n")
+            return here / name
+
+        def result_of(name: str) -> str:
+            return sections((here / name).read_text(encoding="utf-8"))["Result"]
+
+        def lines(name: str) -> list:
+            return [x for x in result_of(name).splitlines() if x.startswith("VERIFY:")]
+
+        git("init", "-q", ".")
+        (r / ".gitattributes").write_text("* -text\n", encoding="utf-8")
+        git("add", ".gitattributes")
+        git("commit", "-qm", "start")
+        # check.py <text or @file> [exit]: prints it, then ends the way it is told; full.py prints a full run's last line
+        old = commit("check.py", "import os, sys\ntext = sys.argv[1]\n"
+                     "sys.stdout.buffer.write(open(text[1:], 'rb').read() if text[0] == '@' else text.encode())\nend = sys.argv[2:] or ['0']\n"
+                     "if end[0] == 'kill':\n    os.kill(os.getpid(), 9)\nif end[0] == 'state':\n"
+                     "    sys.exit(int(open(end[1]).read()))\nif end[0] == 'edit':\n    open('check.py', 'a').write('# x\\n')\n    sys.exit(0)\n"
+                     "sys.exit(int(end[0]))\n")
+        commit("full.py", "import subprocess, sys\nid = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout[:7]\n"
+               "print('step1 exit 0  5s x selftest\\nFULL ' + id + ': ALL PASSED of 18')\nsys.exit(int(open(sys.argv[1]).read()))\n")
+        sha = commit("a.test.ts", "expect(1)\n")
+        py, state = sys.executable, Path(tmp) / "state"
+        state.write_text("0", encoding="utf-8")
+        head = f"COMMIT: {sha} a test\n"
+        red = f'RED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\nCLEAN-UP: none\n'
+        # A23, first: a new record whose lines are all typed, exit 0 and all. The check before this card took it as proof
+        typed = f'VERIFY: `npm test` on {sha} -> exit 0, "3 passed"\nVERIFY: full check on {sha} -> exit 0, "ALL PASSED of 18"\n'
+        write("record-typed.md", head + typed + red)
+        handoff("record-typed.md", 5, "is not one the tool wrote", "A23")
+        assert not bad, "typed lines are taken as proof in a new record: " + "; ".join(bad)
+
+        def run(name: str, *argv, at=None, cwd=r) -> tuple:
+            return tool("run", "--record", str(here / name), *(("--repo", str(at)) if at else ()), "--", *argv, cwd=cwd)
+
+        def log_of(said: str) -> str:
+            return said.split("log: ")[1].split("\n")[0].strip()
+
+        # B1: a passing run with a whole app log, then the full check, and the hand-off says ok. The brief's command is read in it
+        app = "ok 1\nFAILED: 0\n2 failed, retried\nexit code: 1 expected\nVERIFY: `x` on 1234abc -> exit 0 (runs/run_x.log)\ncaf\u00e9 \u2713 Traceback\n"
+        ask = "VERIFY: `python check.py`\n"
+        write("record-good.md", head + red, ask)
+        (Path(tmp) / "app.txt").write_text(app * 400, encoding="utf-8")
+        code, said = run("record-good.md", py, "check.py", f"@{Path(tmp) / 'app.txt'}")
+        expect("B1 run", code == 0 and "exit 0 (runs/run_" in said, code, said)
+        code, said = run("record-good.md", py, "full.py", str(state))
+        expect("B1 full run", code == 0, code, said)
+        full_log = log_of(said) if code == 0 else "gone.log"
+        code, said = tool("full-line", full_log, ".handoff/t1/record-good.md")
+        expect("B1 full-line", code == 0 and "written" in said, code, said)
+        handoff("record-good.md", 0, "hand-off ok", "B1")
+        good = result_of("record-good.md")
+        base = here / "record-good.md"
+
+        def variant(case: str, change, want: str = "", code: int = 5, name: str = "record-good.md") -> None:
+            """The hand-off of the good record with its text changed, then the record as it was."""
+            path, before = here / name, (here / name).read_bytes()
+            text = change(before.decode("utf-8"))
+            expect(case, text != before.decode("utf-8"), "nothing changed")
+            path.write_bytes(text.encode("utf-8"))
+            handoff(name, code, want, case)
+            path.write_bytes(before)
+
+        under = lambda extra: lambda text: text.replace("\n\n## QA", f"\n\n{extra}\n\n## QA")
+        cmd, wrote = f"VERIFY: `npm test` on {sha}", "is not one the tool wrote"
+        for case, extra in {
+                "A1": "\nFAILED: 2", "A2": "\nExit code: 1", "A3": "\nResult: 2 failed", "A4": "\nOUTPUT: 2 failed", "A5": "\n\n```\n2 failed\n```",
+                "A6": "\n\nexit 1", "A7": " 14 of 15 passed", "A8": " AssertionError", "A9": " Traceback", "A10": " unsuccessful", "A11": " \u274c",
+                "A12": " not-run", "A13": " blew up", "A14": "\n### Result: 2 failed", "A15": "\n### Output\n2 failed", "A16": "\n#### out\nexit 1",
+                "A17": "\nNOT DONE: the test failed", "A18": "\nLIMITS: the test failed", "A19": "\nNOTES FOR THE AUDITOR: the test failed",
+                "A20": "\nDEVIATIONS: the test failed", "A21": "\nTIMES: the test failed", "A23 beside a pass": " -> exit 0"}.items():
+            variant(case, under(cmd + extra), wrote)
+        for word in ("14 of 15 passed", "not-run", "Traceback", "AssertionError", "unsuccessful", "owed", "(pending)"):
+            variant(f"A22 {word}", under(f"VERIFY: `npm test {word}` on {sha}"), wrote)
+        for case, line in (("bullet", "- " + cmd), ("bold", f"**VERIFY:** `npm test` on {sha} -> exit 0"), ("label", f"VERIFY (again): x on {sha} -> exit 0")):
+            variant("A23 " + case, under(line), wrote)
+        variant("A23 later block", lambda text: text + f"\n## Result (follow-up)\n{cmd} -> exit 0\n", wrote)
+
+        # B6: one character of each part of a tool line; B7: a line of another record; B8: the log
+        first = next((x for x in good.splitlines() if x.startswith("VERIFY: `")), cmd)
+        for case, a, b in (("exit code", "-> exit 0", "-> exit 1"), ("result", "-> exit 0", "-> exit 0."), ("commit", f"on {sha[:7]}", f"on {old[:7]}"),
+                           ("command", "check.py", "chick.py"), ("log", "runs/run_2", "runs/run_3"), ("space", "VERIFY: ", "VERIFY:  "), ("end", ".log)", ".log) ")):
+            changed_line = b.join(first.rsplit(a, 1))
+            variant(f"B6 {case}", lambda text: text.replace(first, changed_line), wrote)
+        variant("B6 full line", lambda text: text.replace("ALL PASSED of 18", "ALL PASSED of 19"), wrote)
+        variant("B6 word added under it", lambda text: text.replace(first, first + "\n  1 failed"), "hand-off ok", 0)  # no text near it is read
+        write("record-copied.md", good)
+        handoff("record-copied.md", 5, wrote, "B7 another record")
+        other = Path(tmp) / "other"
+        (other / ".handoff" / "t1").mkdir(parents=True)
+        git("init", "-q", ".", at=other)
+        git("commit", "-qm", "another start", "--allow-empty", at=other)
+        git("fetch", "-q", str(r), "HEAD", at=other)  # it even holds the commit
+        shutil.copy(base, other / ".handoff" / "t1")
+        code, said = tool("handoff", ".handoff/t1/record-good.md", cwd=other)
+        expect("B7 another repository", code == 5 and wrote in said, code, said)
+        git("worktree", "add", "-q", "--detach", str(copy))
+        (copy / ".handoff" / "t1").mkdir(parents=True)
+        shutil.copy(base, copy / ".handoff" / "t1")
+        code, said = tool("handoff", ".handoff/t1/record-good.md", cwd=copy)
+        expect("B7 the same project in another folder", code == 0, code, said)
+        ran = runs / (re.search(r"run_\w+", first) or ["none"])[0]
+        ran = ran.with_suffix(".log")
+        held = ran.read_bytes() if ran.is_file() else b""
+        for case, now_holds in (("missing", None), ("emptied", b""), ("cut short", held[:-1]), ("changed", held.replace(b"ok 1", b"ok 2"))):
+            ran.unlink(missing_ok=True) if now_holds is None else ran.write_bytes(now_holds)
+            handoff("record-good.md", 5, "no log as it was saved", f"B8 {case}")
+        ran.write_bytes(held)
+        handoff("record-good.md", 0, case="B8 put back")
+
+        # B2, B3, B9, B10: a run that did not pass
+        def fresh(name: str) -> None:
+            """A new record that passes: its own run and the full check."""
+            write(name, head + red)
+            for got in (run(name, py, "check.py", "fine", "state", str(state)), tool("full-line", full_log, f".handoff/t1/{name}")):
+                expect(f"{name} start", got[0] == 0, *got)
+        fresh("record-state.md")
+        handoff("record-state.md", 0, case="one full run serves several records")
+        state.write_text("1", encoding="utf-8")
+        code, said = run("record-state.md", py, "check.py", "exit 0", "state", str(state))
+        expect("B2", code == 1 and "-> FAILED, exit 1" in said and len(lines("record-state.md")) == 3, code, said)
+        handoff("record-state.md", 5, "did not pass", "B2 and B3, pass then fail")
+        variant("B3 the failed line taken out", lambda text: "\n".join(x for x in text.split("\n") if "-> FAILED" not in x), "did not pass", name="record-state.md")
+        variant("B3 the failed line moved up", lambda text: text.replace(lines("record-state.md")[-1], "").replace(head, head + lines("record-state.md")[-1] + "\n\n"),
+                "did not pass", name="record-state.md")
+        state.write_text("0", encoding="utf-8")
+        run("record-state.md", py, "check.py", "exit 0", "state", str(state))
+        run("record-state.md", py, "check.py", "fine", "state", str(state))
+        handoff("record-state.md", 0, case="B3, fail then pass")
+        # a kill of the check, and of the tool itself with an older pass on record
+        fresh("record-kill.md")
+        code, said = run("record-kill.md", py, "check.py", "exit 0", "kill")
+        expect("B9 killed", code == 1 and "-> FAILED" in said, code, said)
+        handoff("record-kill.md", 5, "did not pass", "B9 killed")
+        code, said = run("record-kill.md", py, "-c", "import subprocess, sys; subprocess.run([sys.executable, '-c', 'import time; time.sleep(30)'], timeout=1)")
+        expect("B9 timed out", code == 1 and "-> FAILED" in said, code, said)
+        fresh("record-stop.md")
+        slow, go = Path(tmp) / "slow.py", Path(tmp) / "go"
+        slow.write_text("import os, sys, time\nopen(sys.argv[1] + '.on', 'w').close()\nend = time.time() + 60\n"
+                        "while not os.path.exists(sys.argv[1]) and time.time() < end:\n    time.sleep(.05)\n", encoding="utf-8")
+        go.write_text("", encoding="utf-8")
+        code, said = run("record-stop.md", py, str(slow), str(go))
+        expect("B9 slow, passed", code == 0, code, said)
+        go.unlink()
+        Path(f"{go}.on").unlink()
+        kid = subprocess.Popen([py, "-I", os.path.abspath(__file__), "records", "run", "--record", str(here / "record-stop.md"), "--", py, str(slow), str(go)],
+                               cwd=r, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until = time.time() + 30
+        while not Path(f"{go}.on").exists() and time.time() < until:
+            time.sleep(.05)
+        handoff("record-stop.md", 5, "has not ended", "B9 still running")
+        kid.kill()
+        kid.wait()
+        go.write_text("", encoding="utf-8")
+        handoff("record-stop.md", 5, "or was stopped", "B9 the tool was stopped")
+        fresh("record-refused.md")
+        before, had = (here / "record-refused.md").read_bytes(), len(list(runs.iterdir()))
+        whole = git("rev-parse", "HEAD")
+        for case, argv in {
+                "B9 never started": ["no-such-program"], "no command": [], "B10 bash": ["bash", "-c", f"{py} check.py x 1 | tail"],
+                "B10 bash, joined flags": ["bash", "-lc", "false; true"], "B10 bash, an option first": ["bash", "-o", "pipefail", "-c", "false || true"],
+                "B10 sh behind heavy.py": [py, "heavy.py", "run", "sh", "-c", "false || true"], "B10 cmd": ["cmd", "/c", "exit 1 || exit 0"],
+                "B10 cmd, capitals": ["CMD.EXE", "/S", "/C", "x"], "B10 powershell": ["powershell", "-Command", "x; exit 0"],
+                "B10 powershell, bare": ["powershell", "-NoProfile", "x; exit 0"], "B10 pwsh": ["pwsh", "-c", "x"],
+                "B10 pwsh, encoded": ["pwsh", "-EncodedCommand", "eAA="], "B10 pwsh, short": ["pwsh", "-e", "eAA="],
+                "backtick": [py, "-c", "'`'"], "new line": [py, "-c", "1\n2"], "a secret": [py, "x.py", "--token=" + "a1b2c3d4e5"],
+                "a whole id": [py, "x.py", whole], "B4 another commit's check": [py, "heavy.py", "check", "--commit", old, "npm", "test"]}.items():
+            code, said = run("record-refused.md", *argv)
+            expect(case, code == 5 and "nothing written" in said, code, said)
+        if os.name == "nt":
+            (Path(tmp) / "t.cmd").write_text("@exit /b 1\n", encoding="utf-8")
+            code, said = run("record-refused.md", str(Path(tmp) / "t.cmd"), "&", "exit", "0")
+            expect("B10 a second command behind a .cmd file", code == 5 and "cmd.exe" in said, code, said)
+        # B5: changes in the tree, new, staged or hidden from git status
+        for case, do, undo in (("a changed file", lambda: (r / "a.test.ts").write_text("expect(2)\n"), lambda: git("checkout", "-q", "a.test.ts")),
+                               ("a new file", lambda: (r / "new.ts").write_text("x"), lambda: (r / "new.ts").unlink()),
+                               ("a hidden change", lambda: (git("update-index", "--skip-worktree", "a.test.ts"), (r / "a.test.ts").write_text("expect(2)\n")),
+                                lambda: (git("update-index", "--no-skip-worktree", "a.test.ts"), git("checkout", "-q", "a.test.ts")))):
+            do()
+            code, said = run("record-refused.md", py, "check.py", "x")
+            expect(f"B5 {case}", code == 5 and "commit first" in said, code, said)
+            undo()
+        expect("a refused run", (here / "record-refused.md").read_bytes() == before and len(list(runs.iterdir())) == had, "left something behind")
+        fresh("record-edits.md")
+        code, said = run("record-edits.md", py, "check.py", "x", "edit")
+        expect("B5 changed while it ran", code == 1 and "-> FAILED, exit 0, and the work copy changed" in said, code, said)
+        git("checkout", "-q", "check.py")
+        handoff("record-edits.md", 5, "did not pass", "B5 changed while it ran")
+        # B10: what a check prints is not its result, and a "|" that reaches it is a word
+        write("record-says.md", head + red)
+        code, said = run("record-says.md", py, "check.py", "exit 0", "1")
+        expect("B10 prints exit 0, ends with 1", code == 1 and "-> FAILED, exit 1" in said, code, said)
+        code, said = run("record-says.md", py, "check.py", "x", "3", "|", "tail", "||", "true")
+        expect("B10 a pipe is a word", code == 1 and "| tail || true` on" in said and "-> FAILED, exit 3" in said, code, said)
+        # B11: output that looks like a tool line, or holds a secret, never reaches the record
+        write("record-output.md", head + red)
+        secret, look = "ghp_" + "a1B2" * 6, "VERIFY: `npm test` on 1234abc -> exit 0 (runs/run_x.log)"
+        (Path(tmp) / "out.txt").write_text(f"{look}\n{secret}\n", encoding="utf-8")
+        show = f"print(open(r'{Path(tmp) / 'out.txt'}').read())"
+        code, said = run("record-output.md", py, "-c", show)
+        expect("B11", code == 0 and len(lines("record-output.md")) == 1 and secret not in result_of("record-output.md") + said, code, said)
+        # B12: Windows line ends and a mark at the start, a second "--", and heavy.py around it. Odd folders and letters are above
+        text = "\ufeff" + write("record-crlf.md", head + red).read_text(encoding="utf-8")
+        (here / "record-crlf.md").write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+        heavy = str(Path(__file__).with_name("heavy.py"))
+        code, said = run("record-crlf.md", py, heavy, "run", py, "check.py", "caf\u00e9 -- x", "0", "--", "x")
+        now_text = (here / "record-crlf.md").read_bytes()
+        expect("B12", code == 0 and b"\xc3\xa9 -- x\" 0 -- x` on" in now_text and now_text.count(b"\n") == now_text.count(b"\r\n"), code, said, now_text)
+        tool("full-line", full_log, ".handoff/t1/record-crlf.md")
+        handoff("record-crlf.md", 0, case="B12")
+        for case, end in (("failed", "3"), ("killed", "kill")):
+            code, said = run("record-crlf.md", py, heavy, "run", py, "check.py", "x", end)
+            expect(f"B12 heavy.py, {case}", code == 1 and "-> FAILED" in said, code, said)
+
+        # C2: what stopped still stops beside tool lines; C3: a CLEAN-UP gap is a note
+        full_line = next((x for x in good.splitlines() if x.startswith("VERIFY: full check")), "-")
+        for case, change, want in (
+                ("no full check", lambda text: text.replace(full_line, ""), "no clean full check"),
+                ("a typed full check", lambda text: text.replace(full_line, f'VERIFY: full check on {sha} -> exit 0, "ALL PASSED of 18"'), "no clean full check"),
+                ("no red line", lambda text: re.sub("RED WITHOUT FIX.*", "", text), "no RED WITHOUT FIX line"),
+                ("a brief command not run", lambda text: text.replace(ask, ask + "VERIFY: `npm run lint`\n"), "brief's VERIFY command `npm run lint`"),
+                ("an owed full run", lambda text: text.replace(full_line, "NOT DONE: the full selftest run").replace("## QA\n", f'## QA\nQA: PASS {sha}\nVERIFY: full check on {sha} -> exit 0, "ALL PASSED of 18"\n'), "still owed"),
+                ("an open point", under("OPEN LIMITS: a long name is cut."), "open point is not marked")):
+            variant(f"C2 {case}", change, want)
+        variant("C3", lambda text: text.replace("CLEAN-UP: none\n", ""), "warning: no CLEAN-UP line", 0)
+        variant("a check not run, said so", lambda text: text.replace(ask, ask + "VERIFY: `npm run lint`\n").replace("\n\n## QA", "\n\nNOT RUN: npm run lint\n\n## QA"), "", 0)
+        # C4: the log of a run that passed and also shows a failure, and one no run saved
+        for case, line in (("exit code", "exit code: 1"), ("timeout", "step05 exit timeout"), ("Traceback", "Traceback (most recent call last):"), ("indented", f"  FULL {sha[:7]}: FAILED 1 of 18")):
+            (Path(tmp) / "out.txt").write_text(f"step1 exit 0  5s x selftest\n{line}\nFULL {sha[:7]}: ALL PASSED of 18\n", encoding="utf-8")
+            code, said = run("record-says.md", py, "-c", show)
+            expect(f"C4 {case}, the run", code == 0, code, said)
+            code, said = tool("full-line", log_of(said), ".handoff/t1/record-says.md")
+            expect(f"C4 {case}", code == 5 and "a step ended badly" in said and "nothing written" in said, code, said)
+        clean = f"step1 exit 0  5s x selftest\nFULL {sha[:7]}: ALL PASSED of 18\n"
+        (Path(tmp) / "made.log").write_text(clean, encoding="utf-8")
+        Path(full_log).with_name("run_made.log").write_text(clean, encoding="utf-8")
+        for made in (Path(tmp) / "made.log", Path(full_log).with_name("run_made.log")):
+            code, said = tool("full-line", str(made), ".handoff/t1/record-says.md")
+            expect("a handmade log", code == 5 and "is not the log of a passing" in said, code, said)
+        state.write_text("1", encoding="utf-8")
+        code, said = run("record-good.md", py, "full.py", str(state))
+        expect("a full run that failed", code == 1, code, said)
+        for name in (log_of(said), full_log):  # the failed one's own log says ALL PASSED; and the older pass no longer stands
+            code, said = tool("full-line", name, ".handoff/t1/record-says.md")
+            expect("a full run that failed", code == 5 and "nothing written" in said, code, said)
+        handoff("record-good.md", 5, "did not pass", "a full run that failed")
+        state.write_text("0", encoding="utf-8")
+        code, said = run("record-good.md", py, "full.py", str(state))
+        tool("full-line", log_of(said), ".handoff/t1/record-good.md")
+
+        # C1: git had the path before TYPED_UNTIL or not; the file's date, name and text say nothing
+        for name, when in (("record-open.md", "2026-12-28T23:59:59+08:00"), ("record-late.md", "2026-12-29T00:00:00+08:00"), ("record-moved.md", "2026-12-28T12:00:00+08:00")):
+            write(name, head + typed + red)
+            git("add", "-f", f".handoff/t1/{name}")
+            git("commit", "-qm", name, when=when)
+        git("config", "log.follow", "true")
+        handoff("record-open.md", 0, case="C1 open")
+        variant("C1 open, no result", under(cmd), "does not say exit 0", name="record-open.md")
+        variant("C1 open, a failure", under(cmd + " -> exit 1"), "failed or unrun", name="record-open.md")
+        variant("C1 open, a new title and date", lambda text: "# 2027-01-05 a new card\n" + text, "", 0, "record-open.md")
+        git("mv", ".handoff/t1/record-moved.md", ".handoff/t1/record-20260101.md")
+        git("commit", "-qm", "moved", when="2026-12-29T00:00:00+08:00")
+        os.utime(here / "record-20260101.md", (1, 1))
+        for name in ("record-late.md", "record-20260101.md"):
+            handoff(name, 5, wrote, f"C1 {name}")
+
+        # B4: after a new commit every line is one of an older commit; a side commit; a full run on a later one that holds it
+        newer = commit("b.txt", "a fix\n")
+        fix = lambda text: text.replace(head, head + f"COMMIT: {newer} a fix\n")
+        handoff("record-good.md", 0, case="B4 before the fix is named")
+        variant("B4 an older commit", fix, "not on the newest commit")
+        variant("B4 no commit", lambda text: text.replace(head, "COMMIT: not applicable: nothing built\n"), "not on the newest commit (none)")
+        write("record-side.md", head + red)
+        git("checkout", "-q", "--detach", old, at=copy)
+        (copy / "side.txt").write_text("x", encoding="utf-8")
+        git("add", "side.txt", at=copy)
+        git("commit", "-qm", "side", at=copy)
+        code, said = run("record-side.md", py, "check.py", "x", at=copy)
+        expect("B4 side run", code == 0, code, said)
+        handoff("record-side.md", 5, "not on the newest commit", "B4 a side commit")
+        write("record-joined.md", head + red)
+        run("record-joined.md", py, "check.py", "x")
+        handoff("record-joined.md", 5, "not on the newest commit", "B4 a later commit, not a full run")
+        git("checkout", "-q", "--detach", sha, at=copy)
+        run("record-joined.md", py, "check.py", "x", at=copy)
+        code, said = run("record-joined.md", py, "full.py", str(state))
+        code, said = tool("full-line", log_of(said), ".handoff/t1/record-joined.md")
+        expect("a full run on a later commit", code == 0, code, said)
+        handoff("record-joined.md", 0, case="a full run on a later commit that holds it")
+        # after a fix the same command, its commit named in it, is run again: the older line stops nothing
+        write("record-fix.md", head + red)
+        run("record-fix.md", py, "check.py", f"--commit={sha}", at=copy)
+        text = (here / "record-fix.md").read_text(encoding="utf-8")
+        (here / "record-fix.md").write_text(fix(text), encoding="utf-8", newline="\n")
+        run("record-fix.md", py, "check.py", f"--commit={newer}")
+        code, said = run("record-fix.md", py, "full.py", str(state))
+        tool("full-line", log_of(said), ".handoff/t1/record-fix.md")
+        handoff("record-fix.md", 0, case="run again after a fix")
+        broken = runs / f"{receipt_tag(record_place(here / 'record-fix.md'))}-x.json"
+        broken.write_text("{", encoding="utf-8")
+        handoff("record-fix.md", 5, "cannot be read", "a broken receipt")
+        assert not bad, f"{len(bad)} case(s):\n" + "\n".join(bad)
 
 
 def board_hold_selftest() -> None:
@@ -6945,8 +7517,12 @@ def main() -> None:
     h.add_argument("--qa", action="store_true", help="for a record file, the same check with or without it (card 912)")
     h.add_argument("--brief", action="store_true", help="before the build: only the owner words and the SCREENS line (card 912)")
     h.set_defaults(fn=rec_handoff)
+    rr = rc.add_parser("run", help="run one check at the top of a clean work copy, without a shell, and write its VERIFY line into the record")
+    rr.add_argument("--record", required=True, help="the record-<piece>.md, from the project root")
+    rr.add_argument("--repo", help="the work copy on the commit to check; the one here when left out")
+    rr.set_defaults(fn=rec_run, argv=[])
     fl = rc.add_parser("full-line", help="write the full-check line into each record from a full run's saved log, or into none and say why")
-    fl.add_argument("log", help='a saved log with the whole line "FULL <commit>: ALL PASSED of <n>" or "all passed <commit>"')
+    fl.add_argument("log", help='the log `records run` saved, with the whole line "FULL <commit>: ALL PASSED of <n>" or "all passed <commit>"')
     fl.add_argument("files", nargs="+", metavar="record")
     fl.set_defaults(fn=rec_full_line)
     rc.add_parser("selftest").set_defaults(fn=rec_selftest)
@@ -7013,7 +7589,14 @@ def main() -> None:
     cv.add_parser("build").set_defaults(fn=conv_build)
     cv.add_parser("selftest").set_defaults(fn=conv_selftest)
 
-    a = p.parse_args()
+    args, cut = sys.argv[1:], len(sys.argv)
+    if args[:2] == ["records", "run"] and "--" in args:
+        cut = args.index("--")  # what follows is the command's own, a second "--" too
+    a = p.parse_args(args[:cut])
+    if a.area == "records":
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # a command or a record can hold what the console's own set cannot
+    if args[cut + 1:]:
+        a.argv = args[cut + 1:]
     a.fn(a)
 
 
