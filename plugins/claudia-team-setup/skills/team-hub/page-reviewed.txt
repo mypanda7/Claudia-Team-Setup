@@ -12,3 +12,10 @@ e78c04107909cce2e40f589f6bc681c7  interface label, app/src/copy.ts
 88fc675e055915439258ab02de4e2658  phone push registration, app/src/lib/pushNative.ts
 42e5e551b7c1b0d4735f45ab8e6093a3  the hub's stand-in session object, app/src/hub/session.ts
 c7d8c42b77a77b510d796499c499ade4  a yes or no check, app/src/hub/Switches.tsx
+# Looked at again for source 05a33d6, assets/hub-OcccPh3I.js.
+082a7c52a942689b5e1dae69f28253f3  device password request, app/src/hub/link.ts
+7edcd297cf1e77f44f190a2e509bc3bf  type check of a server answer, app/src/hub/link.ts
+6983b38885fc7e24ab7dcc15b1f975a9  the same check, second place, app/src/hub/link.ts
+453a445d4714534c76e5f748e9afc691  phone push registration, app/src/lib/pushNative.ts
+d13782f986625110a9431a73ffdbc9df  yes or no field of the hub's stand-in session object, app/src/hub/session.ts
+5656ed8787679d468039bcc97b933f99  a yes or no check, app/src/hub/Switches.tsx
