@@ -4416,17 +4416,21 @@ def git_blob(repo, spec: str):
 
 
 def page_stale(page_dir_sha: str, top: Path, project) -> list:
-    """Paths whose sha256 in the page's sync-manifest differs from the project's HEAD commit (same bytes the sync reads);
-    a path missing there counts only when it is a copied file, not a watched one. Names only."""
+    """Paths whose sha256 in the page's sync-manifest differs from the project's origin/main, the live app, fetched now; a
+    fetch that fails stops here, never read from an older origin/main. No checkout is touched. A path missing there counts
+    only when it is a copied file, not a watched one. Names only."""
     raw = git_blob(top, f"{page_dir_sha}:{PAGE}/sync-manifest.json")
     if not project or raw is None:
         return []
+    # the refspec is written out, as a clone may be set to fetch other branches only
+    run_git(project, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    live = run_git(project, "rev-parse", "--verify", "refs/remotes/origin/main^{commit}").strip()  # once: it may move
     manifest = json.loads(raw.decode("utf-8"))
     want = {p: f["source"] for p, f in manifest.get("files", {}).items()}
     want.update({p: h for p, h in manifest.get("watched", {}).items() if p not in want})
     stale = []
     for path, digest in sorted(want.items()):
-        blob = git_blob(project, f"HEAD:{path}")
+        blob = git_blob(project, f"{live}:{path}")
         if (blob is None and path in manifest.get("files", {})) or (blob is not None and hashlib.sha256(blob).hexdigest() != digest):
             stale.append(path)
     return stale
@@ -4436,7 +4440,7 @@ def page_gate(repo: Path, sha: str, words_file, project=None) -> None:
     """Claudia's copied page (card 663) goes out only when its last sync did not stop, which the sync marks with a file
     beside the words list, every copied file has a `<blob id> <path>` line, naming the content that was audited, in the
     repo's own untracked list (page-approved.txt), and, with a
-    project, the copy matches that project's HEAD (the post-commit hook does not run on rebase, merge or pull)."""
+    project, the copy matches that project's live app (page_stale)."""
     if words_file and (Path(words_file).parent / "claudia-sync-failed.txt").is_file():
         raise SystemExit("STOP: the Claudia page sync stopped (claudia-sync-failed.txt beside the words file); nothing pushed")
     top = Path(run_git(repo, "rev-parse", "--show-toplevel").strip())
@@ -4536,15 +4540,19 @@ def page_gate_selftest() -> None:
         assert "sync stopped" in stop(), "a stopped sync holds the push"
         words.with_name("claudia-sync-failed.txt").unlink()
 
-        # stale check: a manifest in the team repo against a temp project repo's HEAD
-        pr = Path(tmp) / "proj"
+        # stale check: a manifest in the team repo against the origin/main of a temp project repo
+        pr, live = Path(tmp) / "proj", Path(tmp) / "live.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(live)], check=True)
         (pr / "app").mkdir(parents=True)
         pgit = ["git", "-C", str(pr), "-c", "user.name=t", "-c", "user.email=t@t"]
         subprocess.run(pgit + ["init", "-q"], check=True)
+        subprocess.run(pgit + ["remote", "add", "origin", str(live)], check=True)
 
-        def pcommit() -> None:
+        def pcommit(push=True) -> None:
             subprocess.run(pgit + ["add", "-A"], capture_output=True, check=True)
             subprocess.run(pgit + ["commit", "-q", "--allow-empty", "-m", "c"], check=True)
+            if push:
+                subprocess.run(pgit + ["push", "-q", "origin", "HEAD:refs/heads/main"], check=True)
 
         def digest(name: str) -> str:
             return hashlib.sha256(git_blob(pr, f"HEAD:{name}")).hexdigest()  # the committed bytes, as the sync reads them
@@ -4568,6 +4576,40 @@ def page_gate_selftest() -> None:
         pcommit()
         assert "stale for 1 file(s) (first: app/s.ts)" in stale(pr), "a changed source file holds the push"
         assert stale(None) == "", "no project, no check"
+
+        # the live app is origin/main as it is now: not the checkout, and not the origin/main of an earlier fetch
+        pgit_out = lambda *a: run_git(pr, *a).strip()
+        shipped = pgit_out("rev-parse", "HEAD")
+        ref = "refs/remotes/origin/main"
+        bad = []
+
+        def row(name: str, ok) -> None:
+            if not ok:
+                bad.append(name)
+
+        (pr / "app" / "s.ts").write_bytes(b"one\r\ntwo\n")
+        pcommit(push=False)  # the checkout has the copied bytes again, the live app has not
+        row("an unpushed local commit hides a stale copy", "stale for 1 file(s)" in stale(pr))
+        subprocess.run(pgit + ["push", "-q", "origin", "HEAD:refs/heads/main"], check=True)
+        (pr / "app" / "s.ts").write_bytes(b"local only")
+        pcommit(push=False)
+        row("an unpushed local commit makes a copy of the live app stale", stale(pr) == "")
+        subprocess.run(pgit + ["update-ref", ref, shipped], check=True)  # as an earlier fetch left it
+        subprocess.run(pgit + ["config", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other"], check=True)
+        (pr / "app" / "w.json").write_bytes(b"dirty")
+        state = lambda: (pgit_out("rev-parse", "HEAD"), pgit_out("symbolic-ref", "HEAD"), pgit_out("status", "--porcelain"),
+                         pgit_out("for-each-ref", "refs/heads"), (pr / "app" / "s.ts").read_bytes(), (pr / "app" / "w.json").read_bytes())
+        was = state()
+        row("an old origin/main is read, not the live app", stale(pr) == "" and pgit_out("rev-parse", ref) != shipped)
+        row("the check changed the checkout", state() == was)
+        subprocess.run(pgit + ["remote", "set-url", "origin", str(Path(tmp) / "gone.git")], check=True)
+        got = stale(pr)  # the origin/main of the last fetch still matches the copy
+        row("a fetch that fails falls back to the last origin/main", got.startswith("git fetch ") and " failed: " in got)
+        assert not bad, ("the page check against the live app", bad)
+        subprocess.run(pgit + ["remote", "set-url", "origin", str(live)], check=True)
+        pcommit()  # live now: the copy is stale for app/s.ts, and for the watched app/w.json until it is put back
+        (pr / "app" / "w.json").write_bytes(b"{}")
+        pcommit()
 
         # PS45: with origin/main a ref, a stale copy stops only a push that carries the page
         import contextlib, io
