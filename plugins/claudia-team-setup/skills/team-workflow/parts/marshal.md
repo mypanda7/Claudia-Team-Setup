@@ -41,6 +41,10 @@ Council never posts it. In this order, in the same turn, also when the miss is i
    again. Exit 1: a printed line starting `NOT proven posted` means it may be in the chat, so look before trying again;
    seen there, it is posted. Not there and still exit 1, whatever the cause: say "not posted" in the closing message
    instead, give the line the command printed, and note both in the log entry of step 3 (PS82).
+   Exception: when that line says `Team Hub does not know this session`, hand the text to a session the registry lists
+   (never The Council), by session id, which posts it in its own chat by this step and sends back the line the command
+   printed; with none to take it, `not posted` as above. This lets no session post as another, answer a question or
+   send a push word (card 888).
 3. Add it to that log, at the end: date, rule with file and line, who missed it, what happened, the fix, who raised it.
    Log only a text that passed the command's check (PS65): words the command stopped with exit 4, or could not check,
    never go into the log; with no text that passed, the entry holds the rule, who missed it and `not posted`.
