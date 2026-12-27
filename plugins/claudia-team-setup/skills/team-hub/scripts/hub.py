@@ -21,7 +21,8 @@ link or the owner's password (row 650) confirmed, is confirmed. The password is 
 opened and in no other; a change removes every other remembered browser, cuts every other window and changes the hub key. The rest of this paragraph is about confirmed and remembered windows.
 Chat (memory, but for what is waiting and for attached files): the page pairs once with a single-use code (that link also remembers the
 browser until it has been idle 15 minutes, P241, row 650) and then signs its requests; a
-reload goes on with the same pairing, which lapses after some minutes without a signed request. A signed message, typed in chat or in a card's comment box, goes to the
+reload goes on with the same pairing, which lapses after some minutes without a signed request, or BYE_GRACE seconds after its tab
+is closed when its browser is remembered (card 901). A signed message, typed in chat or in a card's comment box, goes to the
 session bound to its row, and only that session's direct answer to it comes back (a comment's answer is also copied onto the card).
 A session can also queue a question for the owner (`ask`), only while a built page is served (the built-in one has no chat (P202)
 view). Every open question shows in its own chat, one per session (P249); the owner's signed
@@ -197,6 +198,8 @@ TOP = ["tech-lead", "sales-manager", "advisor", "optimization", "project-manager
 CHAT_MAXT, CHAT_MAXBODY, CHAT_KEEP, CHAT_PER_MIN = 4000, 65536, 200, 30
 ROOM_PER_MIN, ROOM_PER_HOUR = 4, 40  # room sends a minute and an hour, each once whatever the member count
 MAXPAIR, CODE_TTL = 5, 60
+# (card 901) a closing tab's goodbye cuts its window's lease to BYE_GRACE seconds: a reload says goodbye too, and goes on inside them
+BYE_GRACE = 15
 # a window unheard from for LEASE seconds gives up its slot; MAXMADE link pairings at most are made in one run (a remembered
 # browser's sign-in is no part of that, P241)
 LEASE, MAXMADE = 240, 20
@@ -285,7 +288,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
          "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices", "/api/chat/violation", "/api/chat/retry",
-         "/api/board/push/confirm", "/api/action")
+         "/api/board/push/confirm", "/api/action", "/api/chat/bye")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -4540,7 +4543,8 @@ def board_rows(project):
 # unconfirmed messages by naming the page's own Origin; no key is needed for that. It is shown as unconfirmed, not listed.
 # only shown: every pairing is listed with its time in GET /api/chat and can be revoked, MAXPAIR slots are open at
 # a time (links only: a remembered browser's sign-in has its own pool of DEVWIN a browser, P251) and a run makes at most MAXMADE link pairings (a sign-in makes none of those, P241). A pairing with no signed request for LEASE seconds lapses: it can
-# never sign again and its slot is free, but what it queued stays, until the owner removes it.
+# never sign again and its slot is free, but what it queued stays, until the owner removes it. A closing tab's goodbye cuts that
+# to BYE_GRACE seconds (card 901): it needs the pairing's own secret and can only shorten that window's lease.
 # A revoked pairing can still read that list (GET /api/chat/windows), so a window cut off by another one sees it.
 # (row 650) The password route asks for a browser's headers, which any local program can forge: the password, a 4-digit PIN
 # (owner, 2026-12-21), is the whole boundary. Wrong tries are slowed, never locked (row 679, P9a): at most one try every 3 s hub-wide,
@@ -7461,14 +7465,32 @@ class ChatStore:
             if not hmac.compare_digest(sig.encode("utf-8"), want.encode("ascii")) or int(seq) <= p["seq"]:
                 return None
             p["seq"], p["seen"] = int(seq), self.clock()
+            if p.get("bye") and p["seq"] > p["bye"][0]:  # (card 901) sent after the goodbye: the page went on
+                p["bye"] = None
             if p.get("device") and self.devices:
                 self.devices.touch(p["device"])
             return p["secret"]
 
+    def bye(self, port, pid, last, nonce, sig):
+        """(card 901) A closing tab's goodbye: its window has BYE_GRACE seconds left, unless a request numbered above `last`, the last
+        number the page used, comes in. True when taken. sig is made at the pairing, as signing may not finish while a tab closes, so it
+        holds seq 0, which verify never takes, and `last` is outside it and never becomes the pairing's own number: a changed
+        or repeated goodbye can only close this window or leave it its normal lease. Only a window with a remembered browser, which can sign in again."""
+        with self.lock:
+            self._lapse()
+            p = self.pairs.get(pid)
+            if (not p or p["revoked"] or p["closed"] or not p.get("device") or not re.fullmatch(r"0|[1-9][0-9]{0,14}", last)
+                    or not hmac.compare_digest(sig.encode("utf-8"), sign_request(
+                        p["secret"], "POST", "/api/chat/bye", port, pid, "0", nonce, b"").encode("ascii"))):
+                return False
+            if int(last) >= p["seq"] and not p.get("bye"):  # below it the page has gone on since
+                p["bye"] = (int(last), self.clock())
+            return True
+
     def _lapse(self):  # lock held. For good: the slot may be taken by now. Nothing it queued or is owed is touched
         now = self.clock()
         for p in self.pairs.values():
-            if not p["revoked"] and now - p["seen"] > self.lease:
+            if not p["revoked"] and (now - p["seen"] > self.lease or p.get("bye") and now - p["bye"][1] > BYE_GRACE):
                 p["closed"] = True
         for i in [i for i, p in self.pairs.items() if p["closed"] and p.get("via") == "device"]:
             del self.pairs[i]  # a sign-in makes one on each tab open: they do not pile up (P241)
@@ -9702,6 +9724,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.device_login(hub, port, nonce)
         if path == "/api/device/password":
             return self.device_password(hub, port, nonce)
+        if path == "/api/chat/bye":  # before window_seen: a page that closes is no page heard (card 901)
+            if (self.headers.get("Origin") != "http://" + self.headers.get("Host") or self.headers.get("Sec-Fetch-Site") != "same-origin"
+                    or not HEX32.fullmatch(nonce)):
+                return self.refuse(403)
+            if self.read_body(0) is None:
+                return
+            ok = hub.chat.bye(port, self.headers.get("X-Hub-Pair") or "", self.headers.get("X-Hub-Seq") or "", nonce, self.headers.get("X-Hub-Sig") or "")
+            return self.js(200, {}) if ok else self.refuse(403)
         if path in SESSION_ROUTES:
             return self.session(hub, path, nonce, given)
         digest = ""  # set for a page request: its proof is checked before any body is read
@@ -17291,6 +17321,7 @@ def run_selftest():
             lease_selftest(tmp)
             window_selftest(hub, port, req, proj, tmp)
             start_wait_selftest(hub, port, req, proj, tmp)
+            bye_selftest(hub, port, req, tmp)
             device_selftest(hub, port, req, proj, tmp)
             password_selftest(hub, port, req, proj, tmp)
             device_store_selftest(tmp)
@@ -18952,6 +18983,66 @@ def lease_selftest(tmp):
     assert pairing()[0] == 409 and cs.new_code(secrets.token_hex(16))[0] == 409, "past the run cap"
     view = cs.view(None)[1]["pairings"]
     assert view["made"] == view["max"] == MAXPAIR, view
+
+
+def bye_selftest(hub, port, req, tmp):
+    """(card 901) The goodbye of a closing tab: its window stops counting BYE_GRACE seconds later, unless it goes on after it."""
+    was, now = hub.chat, [500.0]
+    path, own = "/api/chat/bye", {"Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"}
+
+    def fresh(devices=True):
+        hub.chat = ChatStore(lambda: now[0])
+        if devices:
+            hub.chat.devices = Devices(os.path.join(tmp, "bye-%s.json" % secrets.token_hex(4)))
+        return hub.chat.pair(hub.chat.new_code(secrets.token_hex(16))[1]["code"])[1]
+
+    def ok(p, seq):
+        n = secrets.token_hex(16)
+        sig = sign_request(bytes.fromhex(p["seal"]), "GET", "/api/chat", port, p["pair"], str(seq), n, b"")
+        return hub.chat.verify("GET", "/api/chat", port, p["pair"], str(seq), n, b"", sig) is not None
+
+    def bye(p, seq, seal=None, heads=own):
+        n = secrets.token_hex(16)
+        sig = sign_request(bytes.fromhex(seal or p["seal"]), "POST", path, port, p["pair"], "0", n, b"")
+        return req("POST", path, dict(heads, **{"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Pair": p["pair"],
+                                                "X-Hub-Seq": str(seq), "X-Hub-Sig": sig}), b"")[0]
+
+    live = lambda: hub.chat.view(None)[1]["pairings"]["count"]
+    try:
+        # closed: counted for the grace, then gone for good; the goodbye itself is no sign of an open page
+        p = fresh()
+        assert ok(p, 5) and bye(p, 5) == 200 and hub.chat.window_at is None, "the goodbye was not taken"
+        now[0] += BYE_GRACE
+        assert live() == 1, "closed before the grace was over"
+        now[0] += 1
+        assert live() == 0 and not ok(p, 6), "a closed tab is still counted, or still signs"
+
+        # a reload goes on: only a number above the goodbye's brings the lease back, and an older goodbye than the last request is too late
+        p = fresh()
+        assert ok(p, 5) and bye(p, 6) == 200 and ok(p, 6), "a request sent before the goodbye is still served"
+        now[0] += BYE_GRACE + 1
+        assert live() == 0, "a late request brought the lease back"
+        p = fresh()
+        assert ok(p, 5) and bye(p, 6) == 200
+        now[0] += 5
+        assert ok(p, 7) and bye(p, 6) == 200
+        now[0] += BYE_GRACE + 1
+        assert live() == 1 and ok(p, 8), "the window that went on was closed"
+
+        # refused, and nothing moves: another secret, no browser, a number that is none, a window with no remembered browser
+        for got in (bye(p, 8, seal=secrets.token_hex(32)), bye(p, 8, heads={}), bye(p, 8, heads=dict(own, Origin="http://a.test")),
+                    bye({"pair": secrets.token_hex(8), "seal": p["seal"]}, 8), *(bye(p, x) for x in ("", "-1", "8.0", "x", "1" * 16))):
+            assert got == 403, got
+        now[0] += BYE_GRACE + 1
+        assert live() == 1 and ok(p, 9), "a refused goodbye closed the window"
+        hub.chat.revoke(p["pair"], None)
+        assert bye(p, 9) == 403, "a removed window's goodbye was taken"
+        p = fresh(False)
+        assert ok(p, 1) and bye(p, 1) == 403, "a window that can't sign itself in again said goodbye"
+        now[0] += BYE_GRACE + 1
+        assert live() == 1 and ok(p, 2), "a window that can't sign itself in again was cut short"
+    finally:
+        hub.chat = was
 
 
 def media_selftest(hub, port, req, proj, tmp):
