@@ -156,6 +156,9 @@ def mem_add(a) -> None:
         sys.exit("refused: --evidence (a path, a command or a turn id) is required for this kind.")
     if a.kind == "owner-answer" and a.source not in ("main", "tech-lead"):
         sys.exit("refused: only main or tech-lead may record an owner answer.")
+    # card 902: it cannot tell whose words are quoted; any quote counts, as an answer can be "1"
+    if a.kind == "setup-change" and not any(q.strip() for pair in re.findall(r'"([^"]*)"|\u201c([^\u201d]*)\u201d', a.text) for q in pair):
+        sys.exit('refused: a setup-change note quotes the owner: put their words or their answer in double quotes.')
     rows = read(mem_path())
     row = {"id": next_id(rows, "M"), "date": now(), "kind": a.kind, "source": a.source, "text": a.text}
     for k, v in (("turn", a.turn), ("evidence", a.evidence), ("for", getattr(a, "for")), ("tags", a.tags)):
@@ -654,6 +657,27 @@ def rec_find(a) -> None:
         sys.exit(4)
 
 
+def memory_selftest() -> None:
+    """Card 902: a setup-change note with no quoted words of the owner is refused and nothing is written."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        notes = Path(tmp) / ".handoff" / "memory" / "agent-memory.jsonl"
+
+        def add(text: str, kind: str = "setup-change") -> tuple:
+            p = subprocess.run([sys.executable, __file__, "memory", "add", "--kind", kind, "--evidence", "x", "--text", text],
+                               capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
+            return p.returncode, p.stdout + p.stderr
+
+        for text in ("The owner wants it.", "The owner's own rule.", 'An empty "" quote, a blank " " one.', "A `code` span."):
+            code, said = add(text)
+            assert code != 0 and "quotes" in said and not notes.exists(), (text, code, said)
+        for text in ('The owner answered "1".', "The owner typed \u201ckeep it\u201d."):
+            code, said = add(text)
+            assert code == 0, (text, code, said)
+        code, said = add("No quote here.", "fact")
+        assert code == 0, (code, said)
+
+
 def rec_selftest(_a) -> None:
     import os as _os
     import tempfile
@@ -728,13 +752,13 @@ def rec_selftest(_a) -> None:
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle, src/Foo.java.\n", "n") == []
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle.\n", "n") == [f"FILES misses src/Foo.java (in {sha}) in n"]
     parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest", "handoff_selftest",
-             "onefile_selftest")
+             "onefile_selftest", "memory_selftest")
     only = os.environ.get("TEAM_SELFTEST_PART")  # a child run of the parent below (P227)
     if only:
         assert only in parts, only
         globals()[only]()
     else:
-        # The five parts share nothing, and each waits mostly on git: run them side by side (P227).
+        # The parts share nothing, and each waits mostly on git: run them side by side (P227).
         kids = [(p, subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "records", "selftest"],
                                      env={**os.environ, "TEAM_SELFTEST_PART": p}, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True)) for p in parts]
@@ -868,6 +892,16 @@ def onefile_selftest() -> None:
         warns(write(good + "FIX: B1.\n", qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
         for head in ("## QA fix", "## Audit fix T1"):  # a builder's own heading under ## Result stays part of it
             warns(write(f"{good}\n{head}\n\nFIX: B1.\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+        # card 902: a FIX line with no COMMIT above it under its own heading is re-tested on the COMMIT below it
+        under = f"{good}\n## Result (audit fix T1)\nFIX: T1\nDEVIATIONS: none\nCOMMIT: {fixb}\n"
+        got = [x for x in write(under, qa=f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x]
+        assert not got, ("card 902: the re-test names the fix commit", got)
+        warns(write(under, qa=f"RE-TEST {sha}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
+        warns(write(under, qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
+        newer = under + "COMMIT: 5e6f7a8\n"  # of two below, the newest is last
+        warns(write(newer, qa=f"RE-TEST {fixb}: PASS\n"), "has no RE-TEST 5e6f7a8: PASS")
+        own = f"{good}\n### Fix\nCOMMIT: {fixb}\nFIX: B1.\nCOMMIT: 5e6f7a8\n"  # one above under the heading wins
+        warns(write(own, qa="RE-TEST 5e6f7a8: PASS\n"), f"has no RE-TEST {fixb}: PASS")
         # PS19: a FAIL superseded by a later fix commit that passed counts as re-tested; nothing less does
         sup = f"QA: FAIL\nRE-TEST {sha}: FAIL\nSUPERSEDED {sha}: fixed by {fixb}\n"
         gone = f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS"
@@ -1919,12 +1953,20 @@ def record_problems(r: Path, names: list) -> list:
         for mid in re.findall(r"\bM\d{3,}\b", field(text, "MEMORY")):
             if f'"id": "{mid}"' not in memory:
                 out.append(f"MEMORY {mid} not in the committed memory file ({n}); stage .handoff/memory/agent-memory.jsonl")
-        # PS10: each FIX line is checked against the commit of its own entry: the nearest COMMIT: line above it (the first when none)
+        # PS10: each FIX line is checked against the commit of its own entry: the nearest COMMIT: line above it (the first when
+        # none), or the one below it under its own heading (card 902)
         commits = [(c.start(), re.search(r"\b[0-9a-f]{7,40}\b", c.group(1))) for c in re.finditer(r"(?m)^COMMIT:\s*(.*)$", text)]
         fixed = {}  # 7-char commit id -> True, one per commit a FIX line belongs to
+        heads = [h.start() for h in re.finditer(r"(?m)^#{2,}[ \t]", text)]
         for f in re.finditer(r"(?m)^FIX\b", text):
             above = [s for p, s in commits if p < f.start()]
             own = above[-1] if above else (commits[0][1] if commits else None)
+            # card 902: with no COMMIT above the FIX under its own heading, the newest one below it there is the fix
+            start = max((h for h in heads if h < f.start()), default=0)
+            end = min((h for h in heads if h > f.start()), default=len(text))
+            below = [s for p, s in commits if f.start() < p < end and s]
+            if below and not any(start <= p < f.start() for p, _ in commits):
+                own = below[-1]
             if own:
                 fixed[own.group(0)[:7]] = True
         qa = parts["QA"] if record else staged_text(r, f"{folder}qa-{piece}.md")
