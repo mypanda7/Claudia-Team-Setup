@@ -665,17 +665,18 @@ def memory_selftest() -> None:
 
         def add(text: str, kind: str = "setup-change") -> tuple:
             p = subprocess.run([sys.executable, __file__, "memory", "add", "--kind", kind, "--evidence", "x", "--text", text],
-                               capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
+                               cwd=tmp, capture_output=True, text=True)  # root() goes by the current folder
             return p.returncode, p.stdout + p.stderr
 
+        # saved notes first: they prove `notes` is the file written, so the refusals' count below can fail
+        for n, text in enumerate(('The owner answered "1".', "The owner typed \u201ckeep it\u201d."), 1):
+            code, said = add(text)
+            assert (code, len(read(notes))) == (0, n), (text, code, said, "saved in the temporary folder", len(read(notes)))
         for text in ("The owner wants it.", "The owner's own rule.", 'An empty "" quote, a blank " " one.', "A `code` span."):
             code, said = add(text)
-            assert code != 0 and "quotes" in said and not notes.exists(), (text, code, said)
-        for text in ('The owner answered "1".', "The owner typed \u201ckeep it\u201d."):
-            code, said = add(text)
-            assert code == 0, (text, code, said)
+            assert code != 0 and "quotes" in said and len(read(notes)) == 2, (text, code, said, len(read(notes)))
         code, said = add("No quote here.", "fact")
-        assert code == 0, (code, said)
+        assert (code, len(read(notes))) == (0, 3), (code, said, len(read(notes)))
 
 
 def rec_selftest(_a) -> None:
