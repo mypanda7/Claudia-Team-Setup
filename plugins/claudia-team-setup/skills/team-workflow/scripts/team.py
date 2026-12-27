@@ -2677,7 +2677,7 @@ def rec_handoff(a) -> None:
 
 
 def lean_selftest() -> None:
-    """PS22, through the real command: a paperwork slip is printed and committed; a leak or an untested fix is not."""
+    """PS22, through the real command: a paperwork slip or an untested fix is printed and committed; a leak is not (card 917)."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         r = Path(tmp)
