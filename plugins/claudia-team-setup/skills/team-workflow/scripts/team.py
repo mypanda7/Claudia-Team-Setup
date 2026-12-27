@@ -2320,6 +2320,29 @@ TYPE_ONLY = re.compile(r"(?i:password|passwd|secret|token|api[_-]?key)\s*:\s*(?=
                        r"CryptoKey)(?:\s*\|\s*(?:null|undefined))?\s*(?:[;,})]|$))")
 # A file hash line of the page's sync manifest is no secret shape, in that one file only (PS63).
 MANIFEST_HASH = re.compile(r'\+?\s*"(?:(?:source|clean)": "[0-9a-f]{64}|sourceCommit": "[0-9a-f]{40})",?\s*')
+# A `watched` line of that manifest, `"<app file>": "<sha256>"`: a file fingerprint passes only if it matches the real
+# file, only in that one list file (owner, 2026-12-27, M0872). The builder's limits: the manifest as staged (or of commit
+# `at`) holds that very entry, and the app file at its sourceCommit, in the project the commit is made for, has that
+# sha256. Anything that cannot be proven stays a secret shape.
+WATCHED_HASH = re.compile(r'\+?\s*"([\w./-]+)": "([0-9a-f]{64})",?\s*')
+
+
+def proven_watched(line: str, repo, project, at: str = "") -> bool:
+    m = WATCHED_HASH.fullmatch(line)
+    if not (m and repo is not None and project):
+        return False
+    try:
+        manifest = json.loads(staged_bytes(repo, PAGE + "/sync-manifest.json", at))
+        commit = manifest["sourceCommit"]
+        if manifest["watched"].get(m[1]) != m[2] or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            return False
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+    out = subprocess.run(["git", "--no-replace-objects", "--no-lazy-fetch", "-C", str(project), "cat-file", "blob",
+                          f"{commit}:{m[1]}"], capture_output=True)
+    return out.returncode == 0 and hashlib.sha256(out.stdout).hexdigest() == m[2]
+
+
 # Card 723, the built page (PAGE + "-dist"), as the owner approved it (owner, 2026-12-26): the file fingerprint lines
 # of its two list files (sha256.txt, source.txt) pass, each only when it matches its real file; its packed page code is
 # not stopped just for the words password, secret or token, where only reviewed matches get through and any new one
@@ -2475,7 +2498,7 @@ def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: lis
     are the MADE_UP_OK paths, and only with the repo given (P124). A commit id in a web link's path is not one
     either (URL_SHA, P158). Nor is a bare literal or a quote-free call (P196, above LITERAL). The built page has
     its own narrow exceptions (card 723, above BUILT_HASH), read from the index or from the commit `at` (card 871)."""
-    if path == PAGE + "/sync-manifest.json" and MANIFEST_HASH.fullmatch(line):
+    if path == PAGE + "/sync-manifest.json" and (MANIFEST_HASH.fullmatch(line) or proven_watched(line, repo, project, at)):
         return False
     packed = False
     if repo is not None and path.startswith(PAGE + "-dist/"):
@@ -5697,7 +5720,46 @@ def ready_selftest(only=None) -> None:
                 case(w)
 
 
+def watched_selftest() -> None:
+    """A watched fingerprint of the page's sync manifest passes only when proven (M0872)."""
+    import secrets
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        app, team = Path(tmp) / "app-repo", Path(tmp) / "team"
+        for r in (app, team):
+            subprocess.run(["git", "init", "-q", str(r)], check=True)
+        git = ["git", "-C", str(app), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false"]
+        (app / "app").mkdir()
+        body = f"export const v = '{secrets.token_hex(8)}';\n".encode()
+        (app / "app/a.ts").write_bytes(body)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-qm", "a"], check=True)
+        commit, good = run_git(app, "rev-parse", "HEAD").strip(), hashlib.sha256(body).hexdigest()
+        man = PAGE + "/sync-manifest.json"
+
+        def stage(watched: dict, source: str = commit) -> None:
+            (team / man).parent.mkdir(parents=True, exist_ok=True)
+            (team / man).write_text(json.dumps({"sourceCommit": source, "watched": watched}, indent=1), encoding="utf-8")
+            subprocess.run(["git", "-C", str(team), "add", "-A"], check=True)
+
+        def stops(name: str, value: str, path: str = man, repo=team, project=app, at: str = "") -> bool:
+            return shaped_secret(f'+  "{name}": "{value}",', path, repo, project, at=at)
+
+        stage({"app/a.ts": good})
+        assert not stops("app/a.ts", good), "M0872: the true line passes"
+        wrong, key = secrets.token_hex(32), "AKIA" + secrets.token_hex(8).upper()
+        assert stops("app/a.ts", good, PAGE + "/other.json"), "M0872: the same line in another file"
+        assert stops("app/a.ts", good, project=None) and stops("app/a.ts", good, repo=None), "M0872: no app repo"
+        assert stops("app/a.ts", wrong), "M0872: a value the manifest does not hold"
+        for name, value in (("app/a.ts", wrong), ("app/none.ts", wrong), ("app/a.ts", key)):
+            stage({name: value})
+            assert stops(name, value), ("M0872: stops", name)
+        stage({"app/a.ts": good}, secrets.token_hex(20))
+        assert stops("app/a.ts", good), "M0872: an unknown source commit"
+
+
 def git_selftest() -> None:
+    watched_selftest()
     import contextlib
     import io
     import tempfile
