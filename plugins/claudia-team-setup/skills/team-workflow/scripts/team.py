@@ -2597,19 +2597,27 @@ VERIFY_BAD = re.compile(
     r"|->\s*fail|\bnot (?:yet )?run\b|\bqueued\b|\bstill running\b|\btimed out\b)"
     r"|\bFAIL(?:ED)?\b")
 
-# card 912: a VERIFY line that says what was checked and nothing about how it went. It is read by its structure: no arrow,
-# quote, bracket or second clause outside backticks, and no word of a failed or unrun check anywhere. Unsure is a stop.
-OUTCOME = re.compile(r"->|=>|\u2192|[,;:.!?](?:\s|$)|[\"\u201c\u201d()]|\s[-\u2013\u2014]+\s")
+# card 912: a VERIFY line with no result, read by its shape: one command in backticks (plain characters, no arrow or
+# second clause), "on <commit>" or not, and nothing under it before the next known field, heading or the end. WENT_WRONG
+# only reads inside the backticks, where the shape cannot tell. Unsure is a stop.
+COMMAND_ALONE = re.compile(r"`(?![^`]*(?:[-=]>|[,;:]\s|\s#))[ -_a-~]+`(?: on `?[0-9a-f]{7,40}`?)?")
 WENT_WRONG = re.compile(
     r"(?i)\b(?:fail\w*|br(?:eak|oke)\w*|error\w*|crash\w*|hung|hang\w*|stuck|tim(?:ed?|es|ing)[ -]?out\w*|abort\w*|cancel\w*"
     r"|postpon\w*|skip\w*|stop\w*|halt\w*|kill\w*|died|dead|interrupt\w*|drop\w*|incomplete|partial\w*|partly|half\w*"
     r"|un(?:run|done|finished|tested|checked)|never|nothing|none|did|todo|to do|tbd|refus\w*|reject\w*|denied|block\w*"
     r"|miss\w*|wait\w*|queued?|running|soon|next|tomorrow|red|bad|wrong|problems?|exit\w*|rc|return\w*|resched\w*|delay\w*)\b")
+# The fields of agents/executor.md's ## Result, and a ## heading: a line "# fail 2" is a test runner's own output. OUTPUT,
+# RESULT, NOTE and NOT RUN are left out, as they can say how the check above them went.
+NEXT_FIELD = re.compile(
+    r"\s*#{2,6}\s|\s*(?:(?:[-*]|\d+[.)])\s+)?\**(?:PIECE|MODEL|GATEWAY|COMMIT|FILES|VERIFY|TIMES|RED WITHOUT FIX|FIX|OLD WORDING"
+    r"|OWNER POINTS|NOT PROVEN HERE|LIMITS|BROWSER PASS|SIZE AND THEME|NOT DONE|OWNER ANSWERS|DEVIATIONS|NEIGHBOURING FINDINGS"
+    r"|Parity|AFTER MERGE|CLEAN-UP|NOTES FOR THE AUDITOR)\**(?: \([^)\n]*\))?\**:")
 
 
-def no_result(v: str) -> bool:
-    said = re.sub(r"`[^`]*`", " ", v)
-    return not (OUTCOME.search(said) or SKIP_WORD.search(said) or WENT_WRONG.search(v))
+def no_result(v: str, under: list) -> bool:
+    """`under`: the lines after the VERIFY line."""
+    nxt = next((x for x in under if x.strip()), None)
+    return bool(COMMAND_ALONE.fullmatch(v)) and not WENT_WRONG.search(v) and (nxt is None or bool(NEXT_FIELD.match(nxt)))
 
 
 # card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" names what the script is meant to return. Only
@@ -2647,7 +2655,7 @@ def cleanup_problems(n: str, text: str) -> list:
 def handoff_problems(r: Path, n: str, text: str) -> tuple:
     """(stops, notes): the proof lines a builder's result still misses or gets wrong before it is handed on: COMMIT (the
     newest line last), VERIFY and RED WITHOUT FIX. Only two things are notes (card 912): the CLEAN-UP line, and a VERIFY
-    line with no_result beside one that passes and names the newest commit. It runs no check (PS88)."""
+    line that is a command alone (no_result) beside one that passes and names the newest commit. It runs no check (PS88)."""
     def full(s: str) -> str:
         repo = commit_repo(r, s)
         return run_git(repo, "rev-parse", s + "^{commit}").strip() if repo else ""
@@ -2669,11 +2677,13 @@ def handoff_problems(r: Path, n: str, text: str) -> tuple:
     last = built[-1] if built else ""
     newest = [v for v in values if last and any(full(x) == last for x in re.findall(r"\b[0-9a-f]{7,40}\b", v))]
     proven = any(VERIFY_PASS.search(v) and not VERIFY_BAD.search(v) for v in newest)
-    for v in values:
+    lines = text.splitlines()
+    under = [lines[i + 1:] for i, x in enumerate(lines) if VERIFY_HEAD.match(x)]  # one for each value, in its order
+    for v, rest in zip(values, under):
         if VERIFY_BAD.search(v):
             out.append(f"VERIFY writes a failed or unrun check in {n}: {v[:60]}; a check not run goes under NOT DONE")
-        elif not VERIFY_PASS.search(v) and proven and no_result(v):
-            notes.append(f"a VERIFY line has no result in {n}: {v[:60] or '(empty)'}; write what it printed")
+        elif not VERIFY_PASS.search(v) and proven and no_result(v, rest):
+            notes.append(f"a VERIFY line has no result in {n}: {v[:60]}; write what it printed")
         elif not VERIFY_PASS.search(v):
             out.append(f"VERIFY does not say exit 0 in {n}: {v[:60]}")
     if values and last and not newest:
@@ -3073,7 +3083,27 @@ def handoff_selftest() -> None:
             code, said = handoff_of(result)
             assert code == 0 and "warning:" not in said, (result, code, said)
         # card 912: no CLEAN-UP line and a VERIFY line with no result are notes; a failed or unrun check is not, in any words
-        for line in ("`npm run lint`", "npm run lint", "", f"lint on {sha}"):
+        # QA FAIL a873b74: read by shape, so whatever is said on the line or under it stops
+        cmd, slipped = f"VERIFY: `npm test` on {sha}", []
+        for name, extra in {
+                "next line FAILED": "\nFAILED: 2 tests", "next line Exit code": "\nExit code: 1", "next line Result": "\nResult: 2 failed",
+                "fence after a blank line": "\n\n```\nTests: 2 failed, 3 passed\n```", "text after a blank line": "\n\nexit 1",
+                "OUTPUT field": "\nOUTPUT: 2 failed", "14 of 15 passed": " 14 of 15 passed", "AssertionError": " AssertionError",
+                "Traceback": " Traceback", "not-run": " not-run", "unsuccessful": " unsuccessful", "cross mark": " \u274c",
+                "blew up": " blew up", "runner comment": "\n\n# fail 2", "bullet under it": "\n- 2 failed", "NOT RUN field": "\nNOT RUN: machine busy",
+                "NOTE field": "\n\nNOTE: it went red", "same line twice": f"\n\n{cmd}\n\n2 failed", "second command": " `2 of 3`",
+                "result in the backticks": "\nVERIFY: `npm test -> 14 of 15 passed`", "mark in the backticks": "\nVERIFY: `npm test \u2717`",
+                "word in the backticks": "\nVERIFY: `npm test crashed`", "label": "\nVERIFY (unsuccessful): `npm test`",
+                "no backticks": "\nVERIFY: npm run lint", "no backticks, commit": f"\nVERIFY: lint on {sha}", "empty": "\nVERIFY:"}.items():
+            for end in ("", "\n\nLIMITS: none"):
+                stops, _ = handoff_problems(r, "n", ready + cmd + extra + end + "\n")
+                if len(stops) != 1 and name not in slipped:
+                    slipped.append(name)
+        assert not slipped, "a failed or unclear check is only a note: " + "; ".join(slipped)
+        for end in ("", "\n\n", "\nLIMITS: none\n", "\n\n- **LIMITS (what it misses):** none\n", "\n\n### Part b\n", "\n" + verify):
+            stops, soft = handoff_problems(r, "n", ready + cmd + end)
+            assert not stops and sum("has no result" in x for x in soft) == 1, (end, stops, soft)
+        for line in ("`npm run lint`", f"`npm run lint` on {sha}", f"`npm run lint` on `{sha}`"):
             code, said = handoff_of(ready + f"VERIFY: {line}\n")
             assert code == 0 and said.count("warning: ") == 2 and "warning: a VERIFY line has no result" in said, (line, code, said)
         for line in ("lint {}", "lint -> {}", "lint, {}", "lint ({})", "`npm run lint` {}", "LINT {}.", "npm run lint\n  {}"):
@@ -3081,7 +3111,7 @@ def handoff_selftest() -> None:
                          "exit 1", "not run", "rc 1", "to come"):
                 stops, _ = handoff_problems(r, "n", ready + f"VERIFY: {line.format(word)}\n")
                 assert len(stops) == 1, (line, word, stops)
-        for line in ('lint -> "3 passed"', "lint -> pass", 'lint "2 warnings"', "lint; then it blew up"):  # an outcome with no exit 0
+        for line in ('lint -> "3 passed"', "lint -> pass", 'lint "2 warnings"', "lint; then it blew up", "npm run lint", ""):  # no exit 0, and no command alone
             code, said = handoff_of(ready + f"VERIFY: {line}\n")
             assert code == 5 and "does not say exit 0" in said, (line, code, said)
         for result in (one + 'VERIFY: check -> exit 0: "3 passed"\n' + full + red,  # nothing passes on the newest commit
