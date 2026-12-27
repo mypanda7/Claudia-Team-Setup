@@ -4645,7 +4645,7 @@ def live_copies(repo: Path, base: str, sha: str, project: Path) -> None:
         if head not in new:
             continue
         try:
-            if run_git(path, "--no-optional-locks", "status", "--porcelain").strip():
+            if run_git(path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal").strip():
                 continue
         except SystemExit:  # no answer is not "clean"; the other copies are still listed
             print(f"work copy not checked: {path} ({head[:7]}); its git status failed, so it may hold unsaved work")
@@ -5172,6 +5172,7 @@ def live_copies_selftest() -> None:
         fresh = copy("wc-fresh", own=False)
         done, lone, dirty, held = copy("wc-done"), copy("wc-lone"), copy("wc-dirty"), copy("wc-held")
         (dirty / "unsaved.txt").write_text("x", encoding="utf-8")
+        g(repo, "config", "status.showUntrackedFiles", "no")  # hides wc-dirty's only change from a plain git status
         broken = copy("wc-broken")
         (broken / "unsaved.txt").write_text("x", encoding="utf-8")
         Path(g(broken, "rev-parse", "--absolute-git-dir"), "index").write_bytes(b"damaged")  # git status fails here
@@ -5192,6 +5193,7 @@ def live_copies_selftest() -> None:
         assert "work copy" not in push(True), "card 888: a dry run lists nothing"
         said = push(False)
         rows = {Path(m[1]).name: m[2] for m in re.finditer(r"(?m)^work copy now live: (.+) \([0-9a-f]{7}\); (.*)$", said)}
+        assert "wc-dirty" not in rows, "card 888: new, unsaved files count even where git is set to hide them"
         assert "wc-broken" not in rows, "card 888: a copy whose git status fails is not called clean"
         assert re.search(r"(?m)^work copy not checked: .*wc-broken ", said), "card 888: a copy that is not checked is named"
         assert set(rows) == {"wc-done", "wc-lone"}, ("card 888: the copies listed", said)
