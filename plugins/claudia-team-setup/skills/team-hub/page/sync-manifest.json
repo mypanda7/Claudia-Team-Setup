@@ -1,6 +1,6 @@
 {
- "sourceCommit": "631be46541933b6cf8ded0a039c8d846c17cf0d4",
- "pluginVersion": "0.11.808",
+ "sourceCommit": "4da522429885e60bc5903b05083ac2ff5035735c",
+ "pluginVersion": "0.11.811",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "db9d778c41d20218647f2cb726489f7b1e46d311eb64c6d2ae87d0b0e24444a6",
   "app/src/features/chat/nudity.ts": "4a6803203ef55da09770e1f3e16c845ac92961030f205f0d3c6f17cbbfe22a56",
@@ -43,8 +43,8 @@
    "clean": "f9a6198f045f866b1694b622349212c21162a5ad2a5f21289efe13a6cf064d7c"
   },
   "app/src/copy.ts": {
-   "source": "240b4351ec243e68a923ce38365138be016e26428c9ba00185b7595d78d08a3b",
-   "clean": "37e3986950f8657222316e3da6b71a22aec39d32556b10430ea67234b08ab450"
+   "source": "286f640d0ee20d79079fb8bcd66805e47f4443ac9cdb6fa762fd3d18034c2fab",
+   "clean": "269b96b7456447e8ce1bb1af663b538213fc7959f4202a3bde59248232c4b9fa"
   },
   "app/src/features/admin/RemoveSheet.tsx": {
    "source": "58f94800ae468e3819f10d25400a581f5611d35255434881b56d7701e2def05f",
@@ -79,8 +79,8 @@
    "clean": "22b27c3809b03641d9fe7d4f603a2135f21e0b573a344344b4c170aae8f19795"
   },
   "app/src/features/chat/ChatScreen.tsx": {
-   "source": "a28043d78ad974ce41809048d947f3d5942beadbf129aed410fc54e234441645",
-   "clean": "6ab634a63059dea6db0dd8bcbe1d1c1bcef4c532e7690910b6bc0602804d7d4c"
+   "source": "a966868425fe47e87f5ae775e29042d21e5cb8a3870d6fa9f4785ce4a9d7ed42",
+   "clean": "5736a4d988c235ff797f22ec1717e74dda212b597eee1905d4441329d237be61"
   },
   "app/src/features/chat/Decide.tsx": {
    "source": "a1f39aeb82ca7510dda312144661e3daa5b4664b1d99de6b38fa6bbb95e8a3b5",
@@ -95,8 +95,8 @@
    "clean": "6f797cfd0c7354832556a2d69ca41a9034e84449fd24c406f30371bec49a892f"
   },
   "app/src/features/chat/InviteRoom.tsx": {
-   "source": "58e4dc5a372e945090dcca1482015ea5fcabd19d707a1380f9ddcc0fe5046995",
-   "clean": "3601260b337d6dd20217b26cb88d9ead9f419a9beec3dc46a33fe91c3a786eae"
+   "source": "b015772037a59925bcc613ff848d33fc50388edc25cb5642e774bf8e8cdbbbd6",
+   "clean": "3e02bcde686c672500d9fd087347e18acffb5af662a2acacbcf9b1e55c3ae439"
   },
   "app/src/features/chat/LinkCard.tsx": {
    "source": "fa7a7204efd517434a48927d06701babcc48a27577cc849edbb764e6e82b0a0a",
@@ -161,8 +161,8 @@
    "clean": "3b0034ae0d9c5b6afd9e3f9bfe18bb7031d11781fa111cf5daeaf388c4f29039"
   },
   "app/src/features/chat/parts.tsx": {
-   "source": "7b6cf81f7f90fbcf686e9a2e58f990d94a0dc92655a7f1fc39f4bae985f2d41e",
-   "clean": "d976346245b782d54a9f10a77cf1cc102c2074b6de3ff69cd430bf332bd13493"
+   "source": "6e5f3f523b0034fd0c19d686502543df5e79d86cb9a43d726c7fbced08f6635c",
+   "clean": "b534934828a46a7d728b106339a54dc63e94b7030410aa025cdfa07dcb246982"
   },
   "app/src/features/chat/photoSave.ts": {
    "source": "467fd89f3fae5b2c64afa3c4bce77d16ea594e322ba1959ce6478302fa7fd257",
@@ -189,8 +189,8 @@
    "clean": "b048157cfd1580129ccaa7a3f6f6e2344316a264e794f1a41b95c1b9b29bc8c6"
   },
   "app/src/features/chat/sheets.tsx": {
-   "source": "f16aa73b4680f0a29ce20688008fd613fd950f3929f08473638276efaad23ac6",
-   "clean": "35eadd877b0e7a8abdda45aa2b62704a35743dd42114ca1f73e610344a606b1c"
+   "source": "3be889d41e9d53042889de11ffd029801e04dd96f20ce6b210e46f27c05c51c8",
+   "clean": "bc990aabf109bf99a3a278bd0a325d9d0832b4062404466c62733a4b23c4154c"
   },
   "app/src/features/chat/shrink.ts": {
    "source": "8455b1d759d9f216444dbdbdfacc919b6012d08a060ca687813ae9842fbf23d3",
@@ -260,12 +260,12 @@
    "clean": "19211b3ba280bd7854487866966b861e90dfda8b91e6c1ae0cedd4f442a52171"
   },
   "app/src/features/entry/RoomForm.tsx": {
-   "source": "fdec1b3931035dac10a62eec0061fb76e634662273329f139850c4f4102c56cf",
-   "clean": "b772bff63076bc8e48555eebe6c1a484b4ddfbd8b9ad2dfe5911201780c173ce"
+   "source": "13ef759ae519ba04b5de84a730de1ac536978e071477fe2a1f6f2860f48a97b1",
+   "clean": "f56271d74eac6f7f446db0615f37a467a27ddad06f1570307abea6e39c343df1"
   },
   "app/src/features/entry/Shell.tsx": {
-   "source": "a8d0c8809935ef99d2b9c2a517c6e341cc91af6272a284092ee51fc3e9f92339",
-   "clean": "293026ec189d8dc7d7557efbaa104121a694a57d0186f7ebc6cc332791dac42d"
+   "source": "a9484a2118c829ef2838eeaae998345af87cd9fbd2fffc0627fe45e83d4a750b",
+   "clean": "0623de41d4b7e0aa63da22289aa1f2de91312306536c8b1fbedef388b2d89750"
   },
   "app/src/features/entry/ShoutOut.tsx": {
    "source": "d34c9d212babe1e285c9b653ebcb94a89d0b99058a9d529e35b8efbb18dac0fa",
@@ -682,8 +682,8 @@
    "clean": "524b8f5b900310ee55411ac7970860116785e8f7404a3c239a349681fdfc290e"
   },
   "shared/src/index.ts": {
-   "source": "810bc3213591548cc12783fd638bee20a96a66d24bb57166848fb3c831f8d3c1",
-   "clean": "8aef43901089f4633cf134261cb58d6dd05ce62427feda4672a67498247e69f0"
+   "source": "68e4639f65b06b2839ff4679dae055d012e85dd561a5ec5eb797ec30c86e19ea",
+   "clean": "aec559fe37e367c0bcbd0b5af80aedae81d13ff93faac1e0c0493f123b06c7f3"
   }
  }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { AVATAR_NAMES, GROUP_DESC_MAX, GROUP_NAME_MAX, GROUP_NAME_MIN, GROUP_RULES_MAX, ROOM_CONSENT_VERSION, type AgeBand, type Interest, type StaffRoom } from '@app/shared';
+import { AVATAR_NAMES, GROUP_DESC_MAX, GROUP_NAME_MAX, GROUP_NAME_MIN, GROUP_RULES_MAX, ROOM_CONSENT_VERSION, type AgeBand, type GroupDetail, type Interest, type StaffRoom } from '@app/shared';
 import { AvatarButton, AvatarPicker, FormField, PolicyText, Sheet, toAvatarJpeg, toast } from '../../components/ui';
 import { api, ApiError, APP_BASE } from '../../lib/api';
 import { useSession } from '../../lib/sessionContext';
@@ -46,6 +46,7 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
   const oldPicture = room?.pictureUrl ? { url: room.pictureUrl } : null;
   const [picture, setPicture] = useState<{ blob?: Blob; url: string } | null>(oldPicture);
   const [renewing, setRenewing] = useState(false);
+  const [linkVote, setLinkVote] = useState(true);
   const [renewBusy, setRenewBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -187,16 +188,33 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
     }
   };
 
+  const askNewLink = async () => {
+    try {
+      setLinkVote((await api.get<GroupDetail>(`/api/groups/${room!.id}`)).linkVote !== false);
+      setRenewing(true);
+    } catch {
+      toast(copy.errors.generic);
+    }
+  };
+
   const renewLink = async () => {
     setRenewBusy(true);
     try {
-      const r = await api.post<{ code: string }>(`/api/groups/${room!.id}/invite-link/new`, {});
-      await navigator.clipboard.writeText(`${publicBase()}${APP_BASE}/invite/${r.code}`).catch(() => undefined);
+      const r = await api.post<{ applied: boolean }>(`/api/groups/${room!.id}/new-link`, { as });
+      if (!r.applied) return void (props.onSaved?.(), goBack());
       setRenewing(false);
       setLinkKey((k) => k + 1);
+      const { path } = await api.post<{ path: string }>(`/api/groups/${room!.id}/invites`, {});
+      await navigator.clipboard.writeText(`${publicBase()}${APP_BASE}${path}`).catch(() => undefined);
       toast(copy.chat.newLinkCopied);
     } catch (e) {
-      toast(e instanceof ApiError && e.status === 429 ? copy.chat.newLinkTooMany : copy.errors.generic);
+      const code = e instanceof ApiError ? e.code : '';
+      toast(
+        code === 'vote_already_open' ? copy.edit.alreadyOpen
+        : code === 'edit_wait' ? copy.edit.wait
+        : e instanceof ApiError && e.status === 429 ? copy.chat.newLinkTooMany
+        : copy.errors.generic,
+      );
     } finally {
       setRenewBusy(false);
     }
@@ -274,7 +292,7 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
           {room && !staffBand && (
             <div className="stack">
               <InviteLinkRow key={linkKey} groupId={room.id} />
-              <button type="button" className="btn ghost block" onClick={() => setRenewing(true)}>{copy.chat.newInviteLink}</button>
+              <button type="button" className="btn ghost block" onClick={() => void askNewLink()}>{copy.chat.newInviteLink}</button>
             </div>
           )}
           {errors.form && <p className="msg err" role="status">{errors.form}</p>}
@@ -323,8 +341,8 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
         <button type="button" className="btn ghost block" ref={keepRef} onClick={() => setDeleting(false)}>{copy.deleteRoom.cancel}</button>
       </Sheet>
       <Sheet open={renewing} onClose={() => setRenewing(false)} title={copy.chat.newLinkTitle}>
-        <p>{copy.chat.newLinkBody}</p>
-        <button type="button" className="btn block" disabled={renewBusy} onClick={() => void renewLink()}>{copy.chat.newLinkConfirm}</button>
+        <p>{linkVote ? copy.newLink.body : copy.chat.newLinkBody}</p>
+        <button type="button" className="btn block" disabled={renewBusy} onClick={() => void renewLink()}>{linkVote ? copy.newLink.start : copy.chat.newLinkConfirm}</button>
         <button type="button" className="btn ghost block" onClick={() => setRenewing(false)}>{copy.chat.newLinkCancel}</button>
       </Sheet>
     </>

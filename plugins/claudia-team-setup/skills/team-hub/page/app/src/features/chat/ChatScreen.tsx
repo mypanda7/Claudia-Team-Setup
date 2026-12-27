@@ -42,7 +42,7 @@ import { AttachMenu } from './AttachMenu';
 import { useFileDrop } from './fileDrop';
 import { HeldFiles } from './HeldFiles';
 import { DeleteSheet, EmojiPanel, FilePickers, GifSheet, InviteSheet, MemberActions, MemberHoverCard, MemberPop, MembersList, MessageMenu, ReportSheet, type ReportTarget, type Pickers, type ProfileWho, StartVoteSheet, useMemberHover } from './sheets';
-import { NameOnly, RoomReader } from './InviteRoom';
+import { InviteScreen, NameOnly, RoomReader } from './InviteRoom';
 import { videoPlaying } from './VideoPlayer';
 import { dropUpload, MAX_PICK, retryText, startFile, startUpload, startVideo, uploads, watchUploads } from './uploads';
 import { MediaViewer, type ViewerOpen } from './MediaViewer';
@@ -70,16 +70,21 @@ export function ChatScreen({ groupId: fixedId }: { groupId?: number } = {}) {
 }
 
 function ByAddress({ address, onFound }: { address: string; onFound: () => void }) {
-  const { me, ensure, loading } = useSession();
+  const { me, acting, ensure, loading } = useSession();
   const navigate = useNavigate();
-  const [state, setState] = useState<'wait' | 'gone' | 'found'>('wait');
+  const [state, setState] = useState<'wait' | 'peek' | 'gone' | 'found'>('wait');
+  const peeking = state === 'peek' && !acting && !(me?.accepted && me.ageAsked);
   useEffect(() => {
-    if (loading) return;
-    if (!me) {
-      void ensure({ title: copy.signIn.heading, next: `/g/${address}`, guestFirst: true }).then((m) => !m && navigate('/', { replace: true }));
-      return;
-    }
+    if (loading || peeking) return;
     let live = true;
+    if (!me) {
+      const signIn = () => void ensure({ title: copy.signIn.heading, next: `/g/${address}`, guestFirst: true }).then((m) => !m && navigate('/', { replace: true }));
+      api.get<{ peek?: boolean }>(`/api/invites/${address}`).then(
+        (i) => live && (i.peek ? setState('peek') : signIn()),
+        () => live && signIn(),
+      );
+      return () => void (live = false);
+    }
     let timer: ReturnType<typeof setTimeout>;
     const look = () =>
       api.get<GroupDetail>(`/api/groups/${address}`).then(
@@ -92,7 +97,8 @@ function ByAddress({ address, onFound }: { address: string; onFound: () => void 
       );
     void look();
     return () => { live = false; clearTimeout(timer); };
-  }, [loading, me?.id, address]);
+  }, [loading, me?.id, address, peeking]);
+  if (peeking) return <InviteScreen address={address} />;
   return state === 'gone' ? <NoRoom /> : <AppHeader />;
 }
 

@@ -546,8 +546,10 @@ export function VoteCard({ vote, isTarget, onChanged, onReply, drop, tally }: { 
   );
 }
 
+const editCopy = (c: RoomEditInfo['changes']) => (c.delete ? copy.deleteRoom : c.newLink ? copy.newLink : copy.edit);
+
 export const editTitle = (e: RoomEditInfo) => {
-  const t = e.changes.delete ? copy.deleteRoom : copy.edit;
+  const t = editCopy(e.changes);
   return e.byHandle == null ? t.someone : fill(t.cardTitle, { handle: e.byHandle });
 };
 
@@ -592,23 +594,27 @@ export function EditVoteCard({ edit, picture, onChanged, drop, tally }: { edit: 
     <section ref={card} className={drop ? 'pc-vote pc-drop' : 'pc-vote'} id="edit-card" aria-labelledby="edit-title" tabIndex={-1}>
       <h2 id="edit-title">{editTitle(edit)}</h2>
       {c.delete && <p>{copy.deleteRoom.cardBody}</p>}
-      <dl className="pc-edit-changes">
-        {rows.map(([label, from, to]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>
-              <del><bdi>{from}</bdi></del> → <ins><bdi>{to}</bdi></ins>
-            </dd>
-          </div>
-        ))}
-      </dl>
+      {c.newLink ? (
+        <p>{copy.newLink.cardBody}</p>
+      ) : (
+        <dl className="pc-edit-changes">
+          {rows.map(([label, from, to]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>
+                <del><bdi>{from}</bdi></del> → <ins><bdi>{to}</bdi></ins>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {picture}
       <EditCount edit={edit} tally={tally} />
       {edit.canVote && (
         <div className="row">
           {(['yes', 'no'] as const).map((choice) => (
             <button key={choice} type="button" className={`btn ${edit.myChoice === choice ? '' : 'ghost'} pc-vote-btn${blocked ? ' pc-blocked' : ''}`} aria-pressed={edit.myChoice === choice} aria-disabled={blocked ? true : undefined} disabled={busy} onClick={blocked ?? (() => void cast(choice))}>
-              {(c.delete ? copy.deleteRoom : copy.edit)[choice]}
+              {editCopy(c)[choice]}
             </button>
           ))}
         </div>
