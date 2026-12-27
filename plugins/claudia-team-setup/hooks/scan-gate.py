@@ -434,6 +434,56 @@ PROGRAM = {"sed": "efl", "awk": "fFv", "gawk": "fFv", "jq": "f"}  # their first 
 TEAM_TOOL = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/team-workflow/scripts/team\.py\Z")
 SYNC_TOOL = re.compile(r"/claudia-team-setup/(?:\d+\.\d+\.\d+/)?skills/team-hub/page/sync\.mjs\Z")
 PYTHON = re.compile(r"(?:.*[\\/])?(?:python[\d.]*|py)(?:\.exe)?", re.I)
+MESSAGED = ("commit", "commit-tree", "tag", "merge", "notes", "stash")  # git commands whose -m is a text; `git show -m x` opens x
+LEFT_OUT = re.compile(r":(?:[/!^]*[!^]|\([^)]*\bexclude\b[^)]*\)).*", re.S)  # git's ways to leave a path out
+# inline code, its letter bundled with others or not: `-Bc x`, `-pe x`, `-cx`, `--eval=x`
+PYTHON_CODE = re.compile(r"-[bBdEiIOPqRsSuvx]*c(.*)", re.S)
+NODE_CODE = re.compile(r"(?:-[a-zA-Z]*[ep]|--(?:eval|print))(?:=(.*))?", re.S)
+
+
+def apart(command: str, ps: bool) -> str:
+    """The text with every unquoted redirect sign as a marked word of its own, so `x<y` is `x`, the sign, `y`."""
+    sign = re.compile(("" if ps else r"(?<!(?<!\\)\\)") + r"((?:(?<!\S)(?:\d+|\*))?(?:<<?<?|<>|>>?))")
+    out, parts = [], list(PART.finditer(command))
+    for i, part in enumerate(parts):
+        text = part.group()
+        if part.lastgroup == "plain":
+            text = sign.sub(" \x03\\1 ", text)
+        elif part.lastgroup == "end":
+            if text[0] in "&|" and out and re.search(r"\x03\S+ $", out[-1]):  # `2>&1`, `>|x`
+                text = text[1:]
+            elif text == "&" and "".join(p.group() for p in parts[i + 1:i + 2]).startswith(">"):  # `&>x`
+                text = " "
+        out.append(text)
+    return "".join(out)
+
+
+def redirects(words: list):
+    """The words without their redirects, and the files those go to or come from: (words, files)."""
+    kept, files, sign = [], [], False
+    for word in words:
+        if not word.startswith("\x03"):
+            (files if sign else kept).append(word)
+        sign = word.startswith("\x03")
+    return kept, files
+
+
+def without(args: list, option: str, value: str = ".*") -> list:
+    """The words less `option value` and `option=value`: both go, or the next word would pass for the value."""
+    kept, i = [], 0
+    while i < len(args):
+        if re.fullmatch(option, args[i]) and re.fullmatch(value, "".join(args[i + 1:i + 2]), re.S):
+            i += 1
+        elif not re.fullmatch(f"(?:{option})={value}", args[i], re.S):
+            kept.append(args[i])
+        i += 1
+    return kept
+
+
+def code_flag(name: str, args: list):
+    """Where a shell's own `-c` stands, or None; bash also takes letters after it (`-ce`)."""
+    flag = r"-[a-z]*c[a-z]*" if name in ("bash", "sh") else r"(?i)-[a-z]*c|-command|//?[ck]"
+    return next((i for i, a in enumerate(args) if re.fullmatch(flag, a)), None)
 
 
 def script_at(args: list) -> int:
@@ -476,23 +526,27 @@ def shell_secret(command: str, ps: bool):
         hit = shell_secret(re.sub(r"<<\x00\d+", "", run), ps)
         if hit:
             return hit
-    for words in segments(command):
+    parts = list(segments(apart(command, ps)))
+    for n, words in enumerate(parts):
         heredoc = heredoc_of(words, bodies)
-        words = unwrap(strip_prefix(words))
-        if not words:
-            continue
+        words, files = redirects(words)
+        words = unwrap(strip_prefix(words)) or [""]
         name = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe")
-        args, inner, before = words[1:], [], []
+        args, inner, before, git, verb = words[1:], [], [], name == "git", ""
+        if name == "xargs":  # the names it opens come in as text
+            inner = heredoc.split()
         if name in ("git", "xargs"):  # `git grep` and `xargs grep` search like grep
             at = next((i for i, a in enumerate(args)
                        if not a.startswith("-") and not (i and args[i - 1] in ("-C", "-c"))), None)
-            if at is not None and args[at] in (("grep",) if name == "git" else ("grep", "egrep", "fgrep", "rg")):
+            verb = "" if at is None else args[at]
+            if verb in (("grep",) if name == "git" else ("grep", "egrep", "fgrep", "rg")):
                 name, before, args = args[at], args[:at], args[at + 1:]
         python = PYTHON.fullmatch(name)
         at = script_at(args) if python else -1
         script = ("".join(args[at:at + 1]) if python else words[0]).replace("\\", "/")
         if OWN.search(script):
             continue
+        told = verb in MESSAGED if git else re.search(r"(?:^|/)team\.py\Z", script)  # its -m is a message
         verb = args[at + 1:at + 3]
         reads = {}  # the file our own tool reads itself, by its option: only that value goes unjudged
         if python and TEAM_TOOL.search(script) and verb[:1] == ["git"] and (
@@ -502,23 +556,25 @@ def shell_secret(command: str, ps: bool):
             reads = {"--words": "private-words.txt", "--map": "claudia-copy-map.json"}
         args = [a for i, a in enumerate(args) if not any(
             (a.startswith(o + "=") or i and args[i - 1] == o) and secret_named(a) == file for o, file in reads.items())]
-        args = [a for i, a in enumerate(args) if not (  # what is left out is not opened
-            a.startswith(("--exclude=", "--exclude-dir=")) or i and args[i - 1] == "--exclude")]
+        args = without(args, "--exclude|--exclude-dir" + ("|(?i:-exclude)" if ps else ""))  # what is left out is not opened
+        if name == "rg":
+            args = without([a for a in args if not a.startswith("-g!")], f"-[^-{VALUED['rg']}]*g|--i?glob", "!.*")
+        elif name in ("fd", "fdfind"):
+            args = without(args, "-E")
         if name == "find":
             args = [a for i, a in enumerate(args) if not (i and args[i - 1] in ("-name", "-path", "-iname", "-ipath") and (
-                args[i - 2:i - 1] in (["!"], ["-not"]) or args[i + 1:i + 2] == ["-prune"]))]
+                args[i - 2:i - 1] in (["!"], ["-not"]) or (
+                    args[i + 1:i + 2] == ["-prune"] and args[i + 2:i + 3] in (["-o"], ["-or"]))))]
         if python or name in ("git", "gh"):  # a commit message and a log search are text
             args = [a for i, a in enumerate(args) if not a.startswith(("--message=", "--trailer=", "--grep=")) and
-                    not (i and re.fullmatch(r"-[a-zA-Z]*m|--message|--trailer|--grep", args[i - 1]))]
+                    not (i and re.fullmatch(r"--message|--trailer|--grep" + (r"|-[a-zA-Z]*m" if told else ""), args[i - 1]))]
         if python or name == "node":
-            flag = next((i for i, a in enumerate(args) if a in ("-c", "-e", "-p", "--eval", "--print")), None)
-            code = heredoc
-            if flag is not None:
-                code += "".join(args[flag + 1:flag + 2])
-                del args[flag + 1:flag + 2]
+            # every flag counts (`-p -e x`), and the code stays judged as a word too: `node -c .env` opens the file
+            flags = [(i, (PYTHON_CODE if python else NODE_CODE).fullmatch(a)) for i, a in enumerate(args)]
+            code = "\n".join([heredoc, *(m.group(1) or "".join(args[i + 1:i + 2]) for i, m in flags if m)])
             inner = [a or b for a, b in re.findall(r"'([^'\n]*)'|\"([^\"\n]*)\"", code)]  # the strings in inline code
         elif name in ("bash", "sh", "cmd", "powershell", "pwsh", "eval"):
-            flag = next((i for i, a in enumerate(args) if re.fullmatch(r"(?i)-[a-z]*c|-command|//?[ck]", a)), None)
+            flag = code_flag(name, args)
             if name == "eval":
                 args, flag = ["-c", *args], 0
             run = heredoc if flag is None else " ".join(args[flag + 1:])
@@ -526,8 +582,8 @@ def shell_secret(command: str, ps: bool):
             if hit:
                 return hit
             args = args if flag is None else args[:flag]
-        elif name in ("echo", "printf", "write-output", "write-host"):  # only where it writes to
-            args = [a for i, a in enumerate(args) if ">" in a or (i and args[i - 1].endswith(">"))]
+        elif name in ("echo", "printf", "write-output", "write-host"):  # a text, unless xargs gets it as names
+            args = re.split(r"\s+|\\[nrt0]", " ".join(args)) if "xargs" in sum(parts[n + 1:n + 2], []) else []
         elif name in ("grep", "egrep", "fgrep", "rg", "select-string", "sls", *PROGRAM):  # a pattern or program is no path
             v = PROGRAM.get(name) or VALUED["rg" if name == "rg" else "grep"]
             sls = name in ("select-string", "sls")
@@ -545,8 +601,10 @@ def shell_secret(command: str, ps: bool):
                     continue
                 kept.append(a)
             args = kept
-        for word in [words[0], *before, *args, *inner]:
-            hit = secret_named(word)
+        for word in [words[0], *before, *args, *inner, *files]:
+            if git and LEFT_OUT.fullmatch(word):
+                continue
+            hit = secret_named(word) or (None if ps else secret_named(word.replace("\\", "")))  # bash reads `.e\nv` as .env
             if hit:
                 return hit
     return None
@@ -951,8 +1009,23 @@ def secret_selftest(hook) -> None:
             "sed -i -e s/a/b/ .env", "awk -F = '{print $1}' server/.env", "jq . .private/a.json",
             "find . -name .env", "eval 'cat .env'", "python -X utf8 x.py .env", "tar -c --exclude-from=.env .", "find . -not -name a -path ./.private"):
         assert sh(command), ("refused", command)
+    for command in (  # card 911's QA: B1 to B3, what it named beside them, and their neighbours
+            "grep KEY<server/.env", "sed -n p<server/.env", "rg KEY<.env", "jq .<.handoff/claudia-copy-map.json", "cat<.env",
+            "grep <.env KEY", "grep 2>/dev/null KEY .env", "grep KEY 0<.env", "grep '>' a .env", "cat a>.env", "sort a &>.env",
+            "echo x>|.env", "X=$(grep KEY<.env)", f"python {team} git status>.env",
+            "git show -m HEAD:.handoff/private-words.txt", "git log -p -m .handoff/private-words.txt", "git diff -m .env",
+            "git -C /x show -m HEAD:.env", "git diff-tree -p -m HEAD .env", "python x.py -m .env",
+            "node -pe \"require('fs').readFileSync('server/.env','utf8')\"", "python -Bc \"print(open('server/.env').read())\"",
+            "python -Ic \"print(open('server/.env').read())\"", "python -IBc \"open('.env')\"", "python -c\"open('.env')\"",
+            "node -p -e \"require('fs').readFileSync('.env')\"", "node --eval=\"require('fs').readFileSync('.env')\"",
+            "node -c .env", "python x.py -c .env", "bash -ce 'cat .env'",
+            "echo server/.env | xargs cat", "printf 'a\\nserver/.env\\n' | xargs -n1 cat", "xargs cat <<'EOF'\n.env\nEOF",
+            "find . -name .env -exec cat {} +", "find . -name .env -prune -exec cat {} +", "cat .e\\nv", "cat server/\\.env",
+            "git diff -- . ':!a' server/.env", "git grep ':!x' -- .env", "git show ':server/.env'", "rg -g '!x' KEY .env",
+            "rg KEY -g '**/.env'", "grep -r --exclude x KEY .env"):
+        assert sh(command), ("refused", command)
     for command in ("gc .\\.env", "Select-String KEY .env", "Select-String -Path .env -Pattern KEY",
-                    "$x = Get-Content .private\\config.php", "Copy-Item a.txt,.env D:\\x"):
+                    "$x = Get-Content .private\\config.php", "Copy-Item a.txt,.env D:\\x", "gci x>.env", "Get-Content x 2>&1 >server\\.env"):
         assert sh(command, "PowerShell"), ("refused", command)
     for command in (
             f"python {hub} open-questions --state-dir ~/.claude/team-hub",
@@ -981,6 +1054,14 @@ def secret_selftest(hook) -> None:
             "tar -czf a.tgz --exclude=.env --exclude .private src", "find . -not -path ./.private -name '*.py'",
             "find . -path ./.private -prune -o -name '*.py' -print", "sed -i 's/x/.env/' a.md", "awk '/.env/' a.md",
             "sed -n '/private-words.txt/,/x/p' a.md", "jq .env package.json"):
+        assert sh(command) is None, ("allowed", command, sh(command))
+    for command in (  # B6: what is left out is not opened; and a sign in quotes is no redirect
+            "git diff -- . ':!server/.env'", "git diff -- . ':^server/.env'", "git log -p -- ':(exclude)server/.env'",
+            "git grep KEY -- ':(top,exclude)server/.env'", "rg TODO -g '!**/.env'", "rg TODO -g'!**/.env' src",
+            "rg --glob '!**/.env' TODO", "rg --iglob='!server/.env' TODO", "grep -rn --exclude-dir .private KEY src",
+            "fd -E .env conf", "git commit -m 'x' -m server/.env", "git tag -a v1 -m server/.env", "grep '<server/.env' a.md",
+            "echo 'a > .env'", "echo .env; ls | xargs cat", "npm test>log.txt 2>&1", "git show -m HEAD:a.md>out.txt",
+            "node -pe \"process.env.HOME\"", "python -Bc \"print('the .env file')\""):
         assert sh(command) is None, ("allowed", command, sh(command))
     for command in ("git log | Select-String '\\.env'", "Select-String -Quiet '\\.env' a.txt",
                     "Select-String -Path a.txt -Pattern '.env'"):
