@@ -41,14 +41,14 @@
        send the task.
   - One `INFO: ...?` line, a question for information that opens with a question word and has no comma, `ok`,
     approval word or request, needs no check and no clear (card 789; step 3).
-  - The clear gate (`hooks/clear-gate.py`) enforces this: a message to a session in the registry is
-    refused unless, since your last task message to it, you cleared it or sent it `RESET:`, or the
-    message has a line `CLEAR: skipped <what is pending>` naming real pending work, or `Remote Control on, owner away` (P195; a reason naming Remote Control passes only as
+  - The clear gate (`hooks/clear-gate.py`) only reminds you of this and stops no message (owner, 2026-12-27, card 917): a
+    message to a session in the registry goes out with one reminder unless, since your last task message to it, you cleared it or sent it `RESET:`, or the
+    message has a line `CLEAR: skipped <what is pending>` naming real pending work, or `Remote Control on, owner away` (P195; a reason naming Remote Control counts only as
     that form, alone, qa-P195 B4; a reason with the word `remote` or `RC` in it is taken as naming it, qa-P195 B6; a notice, "none" or
-    "not known" is refused: check with `get_session` and `RESET:` it). On a refusal, clear it or state the reason,
-    then resend. Only the exact one-line `RESET: before new task|threshold from <name>` and `WAKE`
-    pass on their own; a line `CLEAR: skipped,` (or `:` / `;`) passes only as one closed sentence such as `cards 1 and 2
-    are pending with you`, and every skip line in a message is judged (PS89); messages to the main sessions (reports going up) are not gated, nor are a consult to The
+    "not known" gets the reminder: check with `get_session` and `RESET:` it). After a reminder do not send the message
+    again: clear or state the reason before the next task. Only the exact one-line `RESET: before new task|threshold from <name>` and `WAKE`
+    need neither; a line `CLEAR: skipped,` (or `:` / `;`) counts only as one closed sentence such as `cards 1 and 2
+    are pending with you`, and every skip line in a message is judged (PS89); messages to the main sessions (reports going up) get no reminder, nor do a consult to The
     Council and its answers, except a `RULE:` notice (PS71). Off switch: `CLAUDIA_TEAM_SETUP_CLEAR_GATE_OFF=1`.
   - On `RESET: before new task from <name>` or `RESET: threshold from <name>` (never triaged, never
     a piece): first the check before any clear, above. Anything ongoing: skip the clear and say so

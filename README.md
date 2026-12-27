@@ -149,7 +149,7 @@ claude plugin update claudia-team-setup@claudia-team-setup
 | `tech-lead-gate` | every prompt | Reminds the session to triage first: the full text once per session, two lines after. |
 | `operating-rules` | every prompt | Prints the project's own non-negotiable rules and points at the most relevant project note. |
 | `notes` | session start, first prompt, stop, before a helper starts | Points at the project's notes index, and reminds the session to update notes when code changed and no note did. Shows the owner's temporary orders in `.handoff/orders.md` again after every start, clear and summary, and warns, without stopping it, when a helper is started with no model named; a fork gets no warning. |
-| `split-ask` | after each batch of tool calls, stop | In a team session: at 30 tool calls in a turn without a helper, reminds it to split the work; from 40, holds that turn's end once and asks it to start helpers for what is left or to write `ALONE: <reason>`. A turn that a background hook woke, every turn a Team Hub message starts among them, is only reminded, never held. |
+| `split-ask` | after each batch of tool calls, stop | In a team session: at 30 tool calls in a turn without a helper, reminds it to split the work. It holds no turn end; at a stop it only removes its own old files. |
 | `status-gate` | stop, before Team Hub posts the answer | In the Project Manager's session: a status answer from a turn that did not run the three hub reads (or `pm_status.py`) is held back once, so the session looks first and answers again. |
 
 No hook ever blocks a prompt. They need Python on the PATH; without one they do nothing.

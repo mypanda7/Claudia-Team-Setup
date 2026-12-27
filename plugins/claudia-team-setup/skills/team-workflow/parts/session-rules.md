@@ -60,7 +60,8 @@ Held questions (owner, 2026-12-24, PS60): keep a held question posted and visibl
   (`actions`) and `blocked: true`, which stays in its own session; the numbered options also go in your message,
   with `wrap_up` or without. Sessions may ask each other for information (owner, 2026-12-25; `team-workflow` skill, step 3). No owner question passes between sessions (owner, 2026-11-25): never send an owner
   question to another session to ask, never ask one for another session; to another session say only
-  "<this session> has an open question". The answered gate hook enforces this.
+  "<this session> has an open question". The answered gate hook refuses such a dialog
+  or Claudia question and reminds on such a message (card 917).
 
 ## Section 9
 

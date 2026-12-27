@@ -200,8 +200,8 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    change to carry the answer's id (owner, 2026-12-26, card 866). Its ok is about what the lines say: it runs no check (PS88).
    Then run the records check before handing the piece over (owner, 2026-12-14, P191): `team.py records check-commit
    <turn folder>/record-<piece>.md <your other record files>`, paths from the project root; it stages nothing (P191, P197).
-   Fix what your own files cause and run it again (a `warning:` line stops nothing, PS22); report anything else it lists, such as the missing QA re-test of
-   a fix not yet through QA (P191). Where git ignores `.handoff/` there is nothing to check (P191).
+   Fix what your own files cause and run it again (a `warning:` line stops nothing, PS22); report anything else it lists. The missing QA re-test of
+   a fix not yet through QA is such a warning (card 917). Where git ignores `.handoff/` there is nothing to check (P191).
 8. Return six lines and nothing else:
 
 ```

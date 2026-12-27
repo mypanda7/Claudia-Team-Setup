@@ -276,7 +276,7 @@ RUNS = {
 CHECK_MAX = REPLY_GRACE - 2  # seconds one check may take: the reply hook's limit less its start and its two calls (P202)
 # what the reply hook sends in place of an answer whose check ran out of time: fixed, with nothing of the answer in it (P206)
 REPLY_NOTE = "Reply too long, see the session chat."
-# (PS73) the line hooks/split-ask.py asks for at a held turn end, matched against a whole message
+# (PS73) the line Marshal's reminder asks for, matched against a whole message
 ALONE_LINE = re.compile(r"[ \t*_`>-]*ALONE:.*")
 TYPED_YES = re.compile(r"(?im)^[ \t]*Typed yes:[ \t]*needed[ \t]*\r?(?:\n|\Z)")  # (card 915) the owner answers it in the session
 
@@ -8447,7 +8447,7 @@ def reply_hook(data, host, project, state_dir):
     kept = {"at": "%.3f" % time.time()}
     host = hook_host(data.get("session_id"), host, project, state_dir)
     sid, text = hook_session(data, host, project), data.get("last_assistant_message")
-    # (PS73) a held turn's closing `ALONE:` line is no answer: it is not sent, and what is owed stays owed
+    # (PS73) a closing `ALONE:` line is no answer: it is not sent, and what is owed stays owed
     alone = data.get("stop_hook_active") is True and isinstance(text, str) and alone_end(text, project, state_dir)
     st = sid and isinstance(text, str) and not alone and _read_state(client_state(state_dir, project))
     if not st or secret_shapes() is None:  # no shapes: nothing is sent (P202)
@@ -24751,7 +24751,7 @@ def question_selftest(hub, port, req, proj, tmp):
     assert hub.chat.listen("tech-lead", "s-lead", "a" * 32, set())
     got = hub.chat.claim("tech-lead", "a" * 32, True)[1]
     assert got["id"] == m["id"] and "ask" not in got and hub.chat.awaiting["tech-lead"][1] == m["id"], ("no reply is owed", got)
-    # a held turn's `ALONE:` line with that question below it is no answer either; any other text below one still goes out
+    # an `ALONE:` line with that question below it is no answer either; any other text below one still goes out
     write_state(waiting_file(sd, proj), {"v": 1, "messages": [], "questions": [
         {k: x[k] for k in ("q", "row", "text", "at")} for x in hub.chat.questions]})
     ends = lambda text: reply_hook({"session_id": "s-lead", "cwd": proj, "stop_hook_active": True, "last_assistant_message": text}, lead, proj, sd)

@@ -61,15 +61,6 @@ highest model (owner, 2026-12-12, P151).
 - From attempt 2 the result says so on its `MODEL:` line: `MODEL: <model> (<Name> session), attempt <n> after
   <model the failed attempt ran on>`, each model one of haiku, sonnet, opus, fable, with the effort after each
   `fable`, such as `fable xhigh` (P200).
-- The records check only warns (PS22) on an attempt 3 or later whose model is not higher on the ladder (on fable, not at
-  a higher effort), an attempt it cannot read, and a result whose attempt numbers are lower than QA's verdict lines
-  show. It counts one failed round per QA run, not per verdict line (owner, 2026-12-14). A failed run is a `QA: FAIL`
-  line under `## QA`: `RE-TEST` lines add nothing, but a section with no `QA:` line and a failed `RE-TEST` line is
-  one failed run, and a last verdict line that is a PASS, of either kind, adds the attempt it judged (P204), except
-  that passing the same build after a brief change adds no try (owner, 2026-12-22). The PASS adds nothing when the
-  last `QA:` line is a PASS and every passing `RE-TEST` line below it names only commits that `RE-TEST` lines above
-  it failed; a `RE-TEST` line naming two or more commits counts every one of them (PS7). The old two-file
-  `qa-<piece>.md` counts every FAIL line (P204). After the second failed run the next attempt is 3 or later (P204).
 - Permanent level changes are apart from the attempt count and the one-task ladder above, which are unchanged
   (P207). An agent that makes 3 mistakes in a row, its work failed by QA or the audit or called wrong by the
   owner, is raised for good (owner, 2026-12-14, P207).

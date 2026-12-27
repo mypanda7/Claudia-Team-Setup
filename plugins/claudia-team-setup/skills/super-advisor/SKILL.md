@@ -97,9 +97,9 @@ Owner: "We have been having a lot of mistakes, let's add rules in the skills fil
 happen again."
 
 1. RULE: A task message to a sub session starts with `CLEAR: skipped <real pending item>`, or the session is cleared
-   first (a consult to The Council needs neither, PS71); "a notice" or "not known" is refused. Name the item from that
+   first (a consult to The Council needs neither, PS71); "a notice" or "not known" is no reason. Name the item from that
    session's own last report.
-   CHECK: the send is not refused by the clear gate.
+   CHECK: the send gets no reminder from the clear gate.
 2. RULE: Edit the memory index and other files from the raw text, never from a display copy; the "> " line prefix is
    added only on display. CHECK: re-read the file, copy the line without the prefix, and the one Edit succeeds first
    time.

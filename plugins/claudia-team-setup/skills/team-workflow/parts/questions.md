@@ -22,7 +22,7 @@
    the owner (owner, 2026-12-25), and check the records too (card 789). Send such a question as one line, `INFO: <question>?`, which needs
    no clear when it opens with a question word and holds no comma, approval or `ok` word or request (card 789); the answer goes back with a first line `CLEAR: skipped your question is waiting on this` (card 789).
    In a quoted owner rule only the closing words `before you ask the owner`, right after its `(owner, <date>):` mark,
-   get past the gate (card 789). A session's answer is its report, never the
+   get no reminder from the gate (card 789). A session's answer is its report, never the
    owner's approval (card 789), and an owner question or an approval still never passes through a session (card 789).
    No owner question travels out of the session that owns it. A session with an open owner question asks
    it in its own session (a sub session, started from another session, with its `wrap_up` question
@@ -112,8 +112,8 @@
    has none), not in the question dialog, a top-level session too, whatever another line says; with Team Hub running
    the question goes through `hub.py ask` (P160, P214). A refusal by the owner or the permission system, or a step that
    needs a permission the session does not have, is held: never retried, reworded or worked around (P160). A message
-   hook that refuses a send and states the next step (`clear-gate.py`, `answered-gate.py`) is not such a refusal: take
-   that step, except that a question for the owner waits as above (P160). Waiting for another session is a hold too
+   hook's reminder (`clear-gate.py`, `answered-gate.py`) is no refusal: the message went out, so take the step it names
+   and do not send it again (card 917). Waiting for another session is a hold too
    (P160).
    Needs you (owner, 2026-12-22, PS25; words as relayed by the Project Manager: "call out my attention for things that
    needs my attention ... this is stuck because no one knows what needs to be done next, including me because I was not

@@ -841,10 +841,6 @@ def onefile_selftest() -> None:
             g("add", "-f", n)
             return found(r)
 
-        def stops(probs: list, *want: str) -> None:
-            for w in want:
-                assert any(w in x and not x.startswith("warning: ") for x in probs), ("P197: not stopped", w, probs)
-
         def warns(probs: list, *want: str) -> None:  # PS22: said, and never a stop
             for w in want:
                 assert any(w in x for x in probs), ("P197: not said", w, probs)
@@ -859,112 +855,29 @@ def onefile_selftest() -> None:
         warns(write(good + "MEMORY: M0002\n"), "MEMORY M0002")
         warns(write(head + na.replace("not applicable: rule text only", "two tests failed.")), "quotes no failing test")
         warns(write(head), "no RED WITHOUT FIX line")
-        fix = head.replace("x (Developer session)", "sonnet (Developer session), attempt 2 after sonnet") + \
-            f'FIX: B1.\nRED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
-        stops(write(fix, brief=f"RE-TEST {sha}: PASS\n"), "has no RE-TEST")
+        fix = head + f'FIX: B1.\nRED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
+        warns(write(fix, brief=f"RE-TEST {sha}: PASS\n"), "has no RE-TEST")
         assert not write(fix, qa=f"RE-TEST {sha}: PASS\n"), ("P197: re-test in ## QA", found(r))
         # PS10: a FIX line is checked against the commit of its own entry (the nearest COMMIT: line above it), so a
         # first build that failed QA on purpose does not need a passing RE-TEST when a later fix entry passed
         fixb = "1a2b3c4"
         entry2 = f'\n### Fix entry\nCOMMIT: {fixb}\nMODEL: x (Developer session)\nFIX: B1.\nRED WITHOUT FIX: {fixb}: "AssertionError: 1 != 2"\n'
         assert not [x for x in write(good + entry2, qa=f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x], ("PS10: own commit passed", found(r))
-        stops(write(good + entry2, qa=f"RE-TEST {sha}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
-        stops(write(fix + entry2, qa=f"RE-TEST {fixb}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
-        stops(write(good + "FIX: B1.\n", qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+        warns(write(good + entry2, qa=f"RE-TEST {sha}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {fixb}: PASS")
+        warns(write(fix + entry2, qa=f"RE-TEST {fixb}: PASS\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+        warns(write(good + "FIX: B1.\n", qa=""), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
         for head in ("## QA fix", "## Audit fix T1"):  # a builder's own heading under ## Result stays part of it
-            stops(write(f"{good}\n{head}\n\nFIX: B1.\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
+            warns(write(f"{good}\n{head}\n\nFIX: B1.\n"), f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS")
         # PS19: a FAIL superseded by a later fix commit that passed counts as re-tested; nothing less does
         sup = f"QA: FAIL\nRE-TEST {sha}: FAIL\nSUPERSEDED {sha}: fixed by {fixb}\n"
         gone = f"FIX in {n} but its ## QA section has no RE-TEST {sha[:7]}: PASS"
         fixa = good + "FIX: B1.\n"
         assert not [x for x in write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: PASS\n") if "has no RE-TEST" in x], ("PS19: superseded", found(r))
-        stops(write(fixa + entry2, qa=f"QA: FAIL\nSUPERSEDED {sha}: x\nRE-TEST {fixb}: PASS\n"), gone)
-        stops(write(fixa + entry2, qa=sup), gone)
-        stops(write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: FAIL\n"), gone)
-        stops(write(fixa, qa=sup), gone)
-        stops(write(entry2.lstrip() + fixa, qa=sup + f"RE-TEST {fixb}: PASS\n"), gone)  # the passing commit is the earlier one
-        # P200: a repeat attempt says so on its MODEL line, and from attempt 3 it ran higher than the failed one
-        def ran(model: str, more: str = "") -> list:
-            return write(good.replace("x (Developer session)", model) + more)
-
-        for model, want in (("sonnet (Developer session), attempt 3 after sonnet", "did not go up"),
-                            ("sonnet (Developer session), attempt 3 after opus", "did not go up"),
-                            ("fable high (Developer session), attempt 4 after fable high", "did not go up"),
-                            ("fable (Developer session), attempt 4 after fable", "did not go up"),
-                            ("sonnet (Developer session), attempt 3", "cannot read the attempt"),
-                            ("x (Developer session), attempt 3 after sonnet", "on each side"),
-                            ("sonnet, advisor opus (Developer session), attempt 3 after sonnet", "on each side")):
-            warns(ran(model), want)
-        warns(ran("opus (Developer session)", "ATTEMPT: 3 after sonnet\n"), "on the MODEL line")
-        # failed rounds are counted from QA's verdict lines, not FIX lines (qa-P200 B1)
-        # P204: a failed run is its QA: FAIL line, so each re-test here has its own: one, two and a passing run
-        once, two = f"QA: FAIL\n", f"QA: FAIL\n\n### Re-test at {sha}\nQA: FAIL\n"
-        passed = f"\n### Re-test at {sha}\nQA: PASS\nRE-TEST {sha}: PASS\n"
-        # P204: one QA run counts once, however many verdict lines it writes (the shapes of real records)
-        ids = "1a2b3c4", "5d6e7f8", "9a0b1c2"
-        run1 = f"QA: FAIL\n\nB1 open.\n\nRE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: FAIL\n"
-        run2 = f"\n### Re-test at {ids[2]} (third build)\n\nQA: FAIL\n"
-        run3 = f"\n### Re-test at {ids[2]}\n\nQA: PASS\nRE-TEST {ids[0]}: PASS\nRE-TEST {ids[2]}: PASS\n"
-        for text, want in ((run1, 1), (run1 + run2, 2), ("QA: FAIL\n" + run2 + run3, 3),
-                           (f"RE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: FAIL\n", 1), ("QA: FAIL\nQA: FAIL\n", 2),
-                           (run1 + f"\n### Re-test\nRE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: PASS\n", 2)):
-            assert attempts_due(text) == want, ("P204: one round per QA run", want, attempts_due(text), text)
-        warns(write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed), "needs attempt 2")
-        assert not write(fix, qa=once + passed), ("P200: a first fix on the same model", found(r))
-        warns(write(fix, qa=two + passed), "needs attempt 3")
-        body = "QA: FAIL\nMODEL: x\n\nCASES:\n- C1 (positive) works - FAIL\n"
-        assert attempts_due(body + f"\nRE-TEST {sha}: PASS\n") == 2, "P204: a fail, then a passing re-test"
-        # P204 fix 3: the shapes of three real records count their runs, with no guess at where a run ends
-        assert attempts_due(run1 + run2 + run2) == 3, "P204: a re-test line is no run, a QA: FAIL line is"
-        assert attempts_due(f"QA: FAIL\n\n### Re-test\n\nQA: FAIL\n\nRE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: FAIL\n" + run3) == 3
-        assert attempts_due(f"QA: FAIL\nRE-TEST {ids[0]}: FAIL\nRE-TEST {ids[1]}: PASS\n", True) == 3, "P204: qa-<piece>.md by line"
-        rejudged = f"QA: FAIL\n\nQA: FAIL\nRE-TEST {ids[0]}: FAIL\n\nQA: PASS\nRE-TEST {ids[0]}: PASS\n"
-        assert attempts_due(rejudged) == 2, ("PS7: a re-judged build adds no attempt", attempts_due(rejudged))
-        assert attempts_due(rejudged.replace(f"{ids[0]}: PASS", f"{ids[1]}: PASS")) == 3, "PS7: a pass on a new build counts"
-        assert attempts_due(rejudged.replace(f"{ids[0]}: PASS", f"{ids[0]} then {ids[1]}: PASS")) == 3, "PS7: every id on a line"
-        # qa-P204 B1, B4: a later run that writes only a failed RE-TEST line, whatever its shape and whatever the run
-        # above it holds (list items, re-test lines, prose only), warns: it adds no QA: FAIL line
-        top = run_git(r, "rev-parse", "HEAD").strip()
-        for first in (body, run1, "QA: FAIL\n\nThe second case fails as before.\n"):
-            write(fix, qa=first)
-            g("commit", "-qm", n, "-o", n, env=env)
-            for later in (f"\nRE-TEST {sha}: FAIL\n", f"\n### RE-TEST {sha}: FAIL\n", f"\n**RE-TEST {sha}: FAIL**\n",
-                          f"\n**Re-test at {sha}**\n\nRE-TEST {sha}: FAIL\n"):
-                warns(write(fix, qa=first + later), "with no new QA: FAIL line")
-            # qa-P204 B4: with its QA: FAIL line the second run is committed, and the developer's next commit is attempt 3
-            again = first + f"\n### Re-test at {sha}\n\nQA: FAIL\nRE-TEST {sha}: FAIL\n"
-            assert not [x for x in write(fix, qa=again) if "QA: FAIL line" in x], ("P204: a run with its QA line", found(r))
-            g("commit", "-qm", n, "-o", n, env=env)
-            more = fix + f"FIX: B2, in {ids[1]}\n"
-            warns(write(more, qa=again), "needs attempt 3")
-            # and it stays attempt 3 when the same commit also changes ## QA or brings a passing re-test line (P204)
-            warns(write(more, qa=again + "\nNote for the auditor.\n"), "needs attempt 3")
-            warns(write(more, qa=again + f"\nRE-TEST {ids[1]}: PASS\n"), "needs attempt 3")
-            g("update-ref", "HEAD", top)
-        # qa-P204 B5: QA's second failed run and the build made after it, staged in one records commit, whatever HEAD
-        # holds (nothing, build one and run one, or both builds and run one): that third build is attempt 3
-        one = good + f"COMMIT: {ids[0]}\nMODEL: sonnet (Developer session), attempt 2 after sonnet\n"
-        both = once + f"\n### Re-test at {ids[0]}\n\nQA: FAIL\nRE-TEST {ids[0]}: FAIL\n"
-        for held in ("", good, one):
-            if held:
-                write(held, qa=once)
-                g("commit", "-qm", n, "-o", n, env=env)
-            for third in (f"COMMIT: {ids[1]}\n", f"FIX: B2 in {ids[1]}\n"):
-                warns(write(one + third, qa=both), "needs attempt 3")
-            # no third build (P204): the second one as QA failed it, the commit it started from, a third one gone up
-            for built in (one, one.replace(ids[0], f"{ids[0]} (on top of {ids[2]})"),
-                          one + f"COMMIT: {ids[1]}\nMODEL: opus (Developer session), attempt 3 after sonnet\n"):
-                assert not [x for x in write(built, qa=both) if "attempt" in x], ("P204: no attempt owed", held, built)
-            g("update-ref", "HEAD", top)
-        # the same after one failed run (P204): a build written below the commit QA failed is attempt 2
-        warns(write(good + f"COMMIT: {ids[0]}\n", qa=once + f"Tested at {sha}.\n"), "needs attempt 2")
-        assert not [x for x in write(fix, qa=two) if "attempt" in x], ("P200: the second FAIL is recorded", found(r))
-        up = fix.replace("sonnet (Developer session), attempt 2 after sonnet", "opus (Developer session), attempt 3 after sonnet")
-        assert not write(up, qa=two + passed), ("P200: a second fix one rung up", found(r))
-        for model in ("claude-opus-5 (Developer session), attempt 3 after claude-sonnet-5-5.",
-                      "sonnet (Developer session), attempt 2 after sonnet",
-                      "fable xhigh (Developer session), attempt 4 after fable high"):
-            assert not ran(model), ("P200: passes", model, found(r))
+        warns(write(fixa + entry2, qa=f"QA: FAIL\nSUPERSEDED {sha}: x\nRE-TEST {fixb}: PASS\n"), gone)
+        warns(write(fixa + entry2, qa=sup), gone)
+        warns(write(fixa + entry2, qa=sup + f"RE-TEST {fixb}: FAIL\n"), gone)
+        warns(write(fixa, qa=sup), gone)
+        warns(write(entry2.lstrip() + fixa, qa=sup + f"RE-TEST {fixb}: PASS\n"), gone)  # the passing commit is the earlier one
         said = 'OWNER ANSWERS: "Use red now."\n'
         warns(write(good + said, brief=said), "owner answer not in")
         assert not write(good + said, words='- "Use red now."\n'), ("P197: ## Owner words", found(r))
@@ -985,15 +898,6 @@ def onefile_selftest() -> None:
         rec.write_text(RECORD_SKELETON, encoding="utf-8")
         g("add", "-f", n)
         assert not [x for x in found(r) if n in x], ("P197: a new record", found(r))
-        # P200: a FIX record already committed with no attempt on its MODEL line stays valid
-        write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed)
-        g("commit", "-qm", "old record", env=env)
-        got = write(fix.replace(", attempt 2 after sonnet", ""), qa=once + passed + "more\n")
-        assert not any("attempt" in x for x in got), ("P200: an old record", got)
-        # the second fix warns at hand-over too, before QA re-tests it (qa-P200 B1)
-        write(fix, qa=two)
-        g("commit", "-qm", "two rounds", env=env)
-        warns(write(fix.replace("FIX: B1.", f"FIX: B1; {rule} answers B2."), qa=two), "needs attempt 3")
         # a QA section that cites an uncommitted browser pass (P197)
         (t / "browser-pass.md").write_text("SCREENSHOTS: `a.png`\n", encoding="utf-8")
         warns(write(good, qa="See browser-pass.md.\n"), "which has uncommitted changes")
@@ -1190,7 +1094,7 @@ def recommit_problems(r: Path, names: list) -> list:
 
 def staged_problems(r: Path) -> list:
     """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes,
-    a FIX with no passing RE-TEST, and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76).
+    and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76).
     Every other rule goes to WARNINGS, which are printed and stop nothing."""
     git = ["git", "-C", str(r)]
     names = subprocess.run(git + ["diff", "--cached", "--name-only"], capture_output=True, text=True).stdout.splitlines()
@@ -1205,9 +1109,9 @@ def staged_problems(r: Path) -> list:
         if shaped_secret(line, fname, r):
             out.append(f"secret shape in {fname}{owner_hint(r, fname)}")  # the value itself is never printed
     names = [n for n in names if n]
-    stops, soft = record_problems(r, names)
+    stops, soft = [], record_problems(r, names)
     soft += layout_problems(r, names) + red_problems(r, names) + left_out_problems(r) + audit_brief_problems(r, names)
-    soft += browser_check_problems(r, names) + board_open_problems(r, diff) + checkpoint_next_problems(diff)
+    soft += browser_check_problems(r, names) + board_open_problems(r, diff)
     soft += unnamed_commit_problems(r) + recommit_problems(r, names)
     for n in filter(BOARD_FILE.match, names):
         old, new = (run_git(r, "show", f"{at}:{n}", check=False) for at in ("HEAD", ""))
@@ -1216,26 +1120,6 @@ def staged_problems(r: Path) -> list:
     WARNINGS.extend(f"warning: {x}" for x in sorted(set(soft)))
     out += stops
     return sorted(set(out))
-
-
-# P140: a checkpoint line "records commit ... next" goes stale once the commit lands; `;` or `.` ends the phrase, a sha
-# right after "records commit" means it is done (P140)
-CHECKPOINT_NEXT = re.compile(r"records commit(?! [0-9a-f]{7,40}\b)[^;.\n]*\bnext\b", re.I)
-
-
-def checkpoint_next_problems(diff: str) -> list:
-    """P140: a staged checkpoint line that says records commit ... next (owner, 2026-12-09, P140 answer) warns (PS22)."""
-    removed, name = set(), ""  # P140: a line removed and added again in the same file is old, not new
-    for x in diff.split("\n"):
-        if x.startswith("diff --git "):
-            name = x.rsplit(" b/", 1)[-1]
-        elif x.startswith("-") and not x.startswith("---"):
-            removed.add((name, x[1:]))
-    return sorted({f"{f} has a line saying records commit ... next, which goes stale once committed: say what is done, "
-                   "then what is open, in two parts split by a semicolon"
-                   for f, line in added_by_file(diff)
-                   if re.match(r"\.handoff/checkpoints/[^/]+\.md$", f) and CHECKPOINT_NEXT.search(line)
-                   and (f, line[1:]) not in removed})
 
 
 STATE = r"(?:open|pending|queued)\b"
@@ -2001,101 +1885,15 @@ def left_out_problems(r: Path) -> list:
     return out
 
 
-# P200: the ladder of P151, and the one form a repeat attempt takes, on its MODEL line
-LADDER = ("haiku", "sonnet", "opus", "fable")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
-ATTEMPT_LINE = re.compile(r"(?m)^\W*MODEL\**\s*:(.*?)\b((?i:attempt)\b.*?)\s*$")
-ATTEMPT_FORM = "MODEL: <model> (<Name> session), attempt <n> after <model the failed attempt ran on>"
-# P200: QA's verdict lines, "QA: FAIL" or "RE-TEST <commit>: PASS"; attempts_due counts runs from them (P204)
+# P200: QA's verdict lines, "QA: FAIL" or "RE-TEST <commit>: PASS"
 QA_ROUND = re.compile(r"(?m)^[ \t*#>-]*(?:QA|RE-TEST\b[^\n:]*):[ \t*]*(PASS|FAIL)\b")
 AUDIT_PASS = re.compile(r"(?m)^[ \t*#>-]*(?:AUDIT[ \t:*]*)?VERDICT\b[ \t:*]*PASS\b")
 
 
-def rank(s: str):
-    """(rung, effort) of the one ladder model `s` names, effort -1 where unnamed; None for no model or two (P200)."""
-    words = re.findall(r"[a-z]+", s.lower())
-    rungs = {LADDER.index(w) for w in words if w in LADDER}
-    if len(rungs) != 1:
-        return None
-    return rungs.pop(), max((EFFORTS.index(w) for w in words if w in EFFORTS), default=-1)
-
-
-def attempts_due(qa: str, lines: bool = False) -> int:
-    """How many attempts QA has judged (P200): one failed round per QA run (owner, 2026-12-14). A failed run is a
-    `QA: FAIL` line; `RE-TEST` lines add nothing, but a text with no `QA:` line and a failed `RE-TEST` line is one
-    failed run. A last verdict line that is a PASS, of either kind, adds the attempt it judged, unless it re-judged
-    a failed build: the last `QA:` line is a PASS and every passing `RE-TEST` line below it names only commits that
-    `RE-TEST` lines above it failed, every id on a line counted. `lines`, for the old two-file `qa-<piece>.md`, counts every FAIL line as it
-    always did, never lower (P204)."""
-    found = [("RE-TEST" in m[0], m[1], re.findall(r"\b[0-9a-f]{7}", m[0]) or [""]) for m in QA_ROUND.finditer(qa)]
-    every, own = [v for _, v, _ in found], [v for retest, v, _ in found if not retest]
-    fails = every.count("FAIL") if lines else own.count("FAIL") if own else int("FAIL" in every)
-    passed = every[-1:] == ["PASS"]
-    if passed and own[-1:] == ["PASS"] and not lines:
-        k = max(i for i, (retest, _, _) in enumerate(found) if not retest)
-        failed = {s for retest, v, ids in found[:k] if retest and v == "FAIL" for s in ids if s}
-        again = [s for _, v, ids in found[k + 1:] if v == "PASS" for s in ids]
-        passed = not (again and set(again) <= failed)
-    return fails + passed
-
-
-def retest_problems(qa: str, old_qa: str, n: str) -> list:
-    """P204: a records commit that adds a failed RE-TEST line to ## QA adds a `QA: FAIL` line too, as RE-TEST lines
-    add nothing under an earlier run's `QA:` line. It asks one for the commit, not one per run: a second failed run
-    added in the same commit as a RE-TEST line alone passes, and counts as nothing (qa-P204 B6)."""
-    fails = lambda t, retest: collections.Counter(m[0].strip() for m in QA_ROUND.finditer(t)
-                                                  if m[1] == "FAIL" and ("RE-TEST" in m[0]) == retest)
-    if fails(qa, True) - fails(old_qa, True) and sum(fails(qa, False).values()) <= sum(fails(old_qa, False).values()):
-        return [f"{n} adds a RE-TEST <commit>: FAIL line under ## QA with no new QA: FAIL line: "
-                f"a failed QA run writes one QA: FAIL line (P204)"]
-    return []
-
-
-def attempt_problems(text: str, before: str, qa: str, old_qa: str, n: str, lines: bool = False) -> list:
-    """P200: from attempt 3 the model is higher than the failed one (P151; on fable, more effort), and the MODEL
-    lines reach the attempt QA's verdicts show, from attempt 2. `before` and `old_qa` are the text at HEAD: a
-    record with no new verdict round and no new COMMIT or FIX id is not asked, so old records pass. `lines` is
-    attempts_due's (P204)."""
-    out, numbers = [], []
-    if re.search(r"(?mi)^\W*ATTEMPT\**\s*:", text):
-        out.append(f"the attempt goes on the MODEL line in {n}: {ATTEMPT_FORM}")
-    for model, said in ATTEMPT_LINE.findall(text):
-        m = re.fullmatch(r"attempt (\d+) after ([^;()]+)", said.rstrip("."), re.I)
-        if not m:
-            out.append(f"cannot read the attempt in {n}: {said[:40]}; write {ATTEMPT_FORM}")
-            continue
-        numbers.append(int(m[1]))
-        now, was = rank(model), rank(m[2])
-        if not now or not was:
-            out.append(f"name one of {', '.join(LADDER)} on each side of the attempt in {n}: {said[:40]}")
-        elif int(m[1]) >= 3 and not (now[0] > was[0] or now[0] == was[0] == 3 and -1 < was[1] < now[1]):
-            out.append(f"the model did not go up in {n}: attempt {m[1]} after {m[2][:30]} runs one rung higher, "
-                       f"on fable with more effort, both named (P151)")
-    hexes = lambda t: re.findall(r"\b[0-9a-f]{7,40}\b", t)
-    rows = lambda t: re.findall(r"(?m)^(?:COMMIT|FIX)\b.*$", t)
-    ids = lambda t: set(hexes(" ".join(rows(t))))
-    due, was = attempts_due(qa, lines), attempts_due(old_qa, lines)
-    new, runs = due > was, max(due, was)
-    # a new commit after a committed FAIL is the next attempt, whatever QA wrote since (P204)
-    if QA_ROUND.findall(old_qa)[-1:] == ["FAIL"] and ids(text) - ids(before):
-        due, new = max(due, was + 1), True
-    # qa-P204 B5: so is a new commit first written on a COMMIT or FIX line below the last commit ## QA names, when
-    # the last verdict line is a FAIL: it was built after every run there, staged or at HEAD, whatever this commit
-    # holds. An id beside a named one on its line (the commit it started from) is not below it.
-    first = {s: k for k, row in reversed(list(enumerate(rows(text)))) for s in hexes(row)}  # each id's first line
-    seen = {s[:7] for s in hexes(qa + old_qa)}
-    judged = [k for s, k in first.items() if s[:7] in seen]
-    if QA_ROUND.findall(qa)[-1:] == ["FAIL"] and judged and {s for s in first if first[s] > max(judged)} - ids(before):
-        due, new = runs + 1, True
-    if new and due >= 2 and max(numbers, default=0) < due:
-        out.append(f"{n} needs attempt {due} or later on a MODEL line, as QA's verdicts show: {ATTEMPT_FORM}")
-    return out
-
-
-def record_problems(r: Path, names: list) -> tuple:
-    """Checks on staged result files (owner, 2026-11-27), as (stops, warnings): a FIX not re-tested by QA stops; FILES vs
-    the commit, MEMORY ids committed and quoted owner answers on record warn (PS22)."""
-    stops, out = [], []
+def record_problems(r: Path, names: list) -> list:
+    """Checks on staged result files (owner, 2026-11-27), all warnings (PS22): a FIX not re-tested by QA (owner,
+    2026-12-27, card 917: the push check stops the fix itself), FILES vs the commit, MEMORY ids committed, owner answers on record."""
+    out = []
     memory = staged_text(r, ".handoff/memory/agent-memory.jsonl")
     for n in names:
         m = re.match(r"(\.handoff/.+/)(result|record)-([^/]+)\.md$", n)
@@ -2130,10 +1928,6 @@ def record_problems(r: Path, names: list) -> tuple:
             if own:
                 fixed[own.group(0)[:7]] = True
         qa = parts["QA"] if record else staged_text(r, f"{folder}qa-{piece}.md")
-        old = run_git(r, "show", f"HEAD:{n}", check=False)
-        old_qa = sections(old)["QA"] if record else run_git(r, "show", f"HEAD:{folder}qa-{piece}.md", check=False)
-        out += attempt_problems(text, sections(old)["Result"] if record else old, qa, old_qa, n, not record)
-        out += retest_problems(qa, old_qa, n) if record else []
         for k, short in enumerate(fixed):
             passes = lambda s: re.search(rf"RE-TEST\s+{s}[0-9a-f]*:\s*PASS\b", qa)
             # PS19: a re-test that really failed is superseded by a later fix commit of this record that passed
@@ -2142,7 +1936,7 @@ def record_problems(r: Path, names: list) -> tuple:
                           and any(passes(later) for later in list(fixed)[k + 1:]))
             if not passes(short) and not superseded:
                 where = "its ## QA section" if record else f"qa-{piece}.md"
-                stops.append(f"FIX in {n} but {where} has no RE-TEST {short}: PASS{owner_hint(r, n)}")
+                out.append(f"FIX in {n} but {where} has no RE-TEST {short}: PASS{owner_hint(r, n)}")
         answers = quote_norm(staged_text(r, f"{folder}answers.md") + "\n" + parts.get("Owner words", ""))
         owner = field(text, "OWNER ANSWERS") or field(text, "OWNER")
         for q in owner_quotes(owner):
@@ -2151,7 +1945,7 @@ def record_problems(r: Path, names: list) -> tuple:
                 out.append(f"owner answer not in {where} ({n}): {q[:50]}")
         out += memory_quote_problems(memory, re.findall(r"\bM\d{3,}\b", field(text, "MEMORY")),
                                      owner_quotes(owner), n, quote_norm)
-    return stops, out
+    return out
 
 
 QUOTED = re.compile(r'"[^"\n]{3,}"|`[^`\n]{3,}`|\u201c[^\u201d\n]{3,}\u201d')
@@ -2543,11 +2337,9 @@ def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: lis
 
 
 def stop_line(probs: list) -> str:
-    """Only a leak goes to the owner; a FIX waits for QA's passing RE-TEST (PS22), and a board row is fixed by its writer (PS59)."""
-    if all(p.startswith(("FIX in ", "board row ")) for p in probs) and any(p.startswith("board row ") for p in probs):
+    """Only a leak goes to the owner; a board row is fixed by its writer (PS59)."""
+    if all(p.startswith("board row ") for p in probs):
         return "STOP: do not commit yet; fix each board row named above and run again with its tasks.md among the files (no need to ask the owner)"
-    if all(p.startswith("FIX in ") for p in probs):
-        return "STOP: do not commit yet; a FIX needs its passing RE-TEST first (no need to ask the owner)"
     return "STOP: do not commit; tell the owner"
 
 
@@ -2918,7 +2710,8 @@ def lean_selftest() -> None:
         assert (code, made) == (5, False) and "tell the owner" in said, said
         (t / "result-P1.md").write_text("COMMIT: 1a2b3c4\nFIX: B1.\n", encoding="utf-8")
         code, made, said = commit(".handoff/t1/result-P1.md")
-        assert (code, made) == (5, False) and "has no RE-TEST 1a2b3c4: PASS" in said and "no need to ask" in said, said
+        assert (code, made) == (0, True), f"card 917: a FIX not re-tested stopped the save: exit {code}, {said}"
+        assert any(x.startswith("warning: ") and "has no RE-TEST 1a2b3c4: PASS" in x for x in said.splitlines()), said
 
 
 def handoff_selftest() -> None:
@@ -3564,7 +3357,7 @@ def rec_git_selftest() -> None:
         assert f"warning: FILES names x/b.py, not in {sha}, in {n}" in probs, probs
         assert not any("zz.py" in x or "x/a.py" in x for x in probs), "parenthesised names and matches pass"
         assert any("MEMORY M0002" in x for x in probs) and not any("MEMORY M0001" in x for x in probs), probs
-        assert f"FIX in {n} but qa-P1.md has no RE-TEST {sha[:7]}: PASS" in probs, probs
+        assert f"warning: FIX in {n} but qa-P1.md has no RE-TEST {sha[:7]}: PASS" in probs, probs
         assert any("owner answer not in answers.md" in x and "Use red." in x for x in probs), probs
         assert not any("Keep the panel" in x for x in probs), probs
         mem = r / ".handoff" / "memory" / "agent-memory.jsonl"
@@ -3578,7 +3371,7 @@ def rec_git_selftest() -> None:
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         (t / "qa-P1.md").write_text(f"QA: FAIL B1\n## RE-TEST {sha}\nRE-TEST {sha}: FAIL\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        assert any("RE-TEST" in x for x in commit_problems(r)), "a FAIL re-test is not done (audit W T3)"
+        assert any("RE-TEST" in x for x in found(r)), "a FAIL re-test is not done (audit W T3)"
         (t / "qa-P1.md").write_text(f"QA: FAIL B1\n## RE-TEST {sha}\nRE-TEST {sha}: PASS\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
         assert not any("RE-TEST" in x for x in found(r))
@@ -3616,30 +3409,6 @@ def rec_git_selftest() -> None:
             assert bool(got) == refused, ("P187", body, got)
         (t / "result-P1.md").write_text(keep137, encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        # P140: a staged checkpoint line "records commit ... next" warns; a sha or a semicolon before next passes.
-        cp = r / ".handoff" / "checkpoints"
-        cp.mkdir(parents=True, exist_ok=True)
-        for line, refused in (("audit done, records commit next.", True), ("Re-test passed, then records commit, audit next", True),
-                              (f"records commit {sha[:7]} done; audit next.", False), ("records commit done; audit next.", False),
-                              ("the audit comes next, no commit yet", False),
-                              ("records commit decaffeinated, audit next", True)):
-            (cp / "optimization.md").write_text(f"2026-12-09: {line}\n", encoding="utf-8")
-            subprocess.run(git + ["add", "-f", ".handoff/checkpoints/optimization.md"], check=True)
-            got = [x for x in found(r) if "records commit ... next" in x]
-            assert bool(got) == refused, (line, got)
-            subprocess.run(git + ["rm", "-qf", "--cached", ".handoff/checkpoints/optimization.md"], check=True)
-            (cp / "optimization.md").unlink()
-        # P140: an old stale line committed with no final newline is re-added by git; it is not new
-        cpf = ".handoff/checkpoints/optimization.md"
-        (cp / "optimization.md").write_text("2026-12-09: audit done, records commit next.", encoding="utf-8")
-        subprocess.run(git + ["add", "-f", cpf], check=True)
-        subprocess.run(git + ["commit", "-qm", "cp", "-o", cpf], check=True)
-        with open(cp / "optimization.md", "a", encoding="utf-8") as fh:
-            fh.write("\nunrelated\n")
-        subprocess.run(git + ["add", cpf], check=True)
-        assert not any("records commit ... next" in x for x in found(r)), "an old line is not refused"
-        subprocess.run(git + ["rm", "-qf", cpf], check=True)
-        subprocess.run(git + ["commit", "-qm", "cp-rm", "-o", cpf], check=True)
         # P139: adding a QA or result file warns while the board row still shows it open.
         board = t / "tasks.md"
         for row, fname, refused in (("| 7 | piece P7 | QA open |", "qa-P7.md", True),
@@ -3689,9 +3458,9 @@ def rec_git_selftest() -> None:
         probs = found(r)
         assert f"warning: FILES misses x/c.py (in {sha2}) in {n}" in probs and not any("x/y.md" in x for x in probs), probs
         (t / "result-P1.md").write_text(f"COMMIT: team {sha} (fix {sha2}).\nFILES: x/a.py, x/y.md, x/c.py.\nFIX: B1.\n", encoding="utf-8")
-        (t / "qa-P1.md").unlink()  # QA W B3: a FIX with no QA record at all stops too
+        (t / "qa-P1.md").unlink()  # QA W B3: a FIX with no QA record at all warns too
         subprocess.run(git + ["add", "-A", "-f", ".handoff"], check=True)
-        assert any(f"has no RE-TEST {sha[:7]}" in x for x in commit_problems(r))
+        assert any(f"has no RE-TEST {sha[:7]}" in x for x in found(r))
         # Owner, 2026-11-30 (audit-W4 W1): with a FIX line, each RED WITHOUT FIX line names its commit.
         for red, refused in ((f"the selftest fails on {sha2}", False), ("the selftest fails (scratchpad copy)", True),
                              ("the selftest fails on 20261130", True), ("the selftest fails on deadbeef", True),
@@ -5320,6 +5089,11 @@ def push_gate_selftest() -> None:
             assert ready(push()), ("PS57: a verdict form the records use", passing)
         records(c, qa_p=f"QA: PASS {sha}\n", audit=f"VERDICT: PASS {sha}\n")
         assert ready(push()), "PS57: the older two-file records count"
+        # card 917: saving a note no longer stops a FIX with no passed re-test, so the push must
+        for qa in (f"QA: FAIL {old}", f"QA: PASS {old}", f"QA: FAIL {old}\n\n### Re-test at {sha}\nQA: FAIL\nRE-TEST {sha}: FAIL"):
+            records(c, record_p=rec(qa, f"VERDICT: PASS {sha}").replace("## Result\n", f"## Result\n\nCOMMIT: {sha}\nFIX: B1.\n"))
+            got = push(dry=False)
+            assert stops(got, "STOP: no QA PASS") and run_git(o, "rev-parse", "main").strip()[:9] == old, ("card 917: pushed", qa, got)
         for failing in (rec(f"QA: PASS {sha}\nQA: FAIL {sha}", f"VERDICT: PASS {sha}"),
                         rec(f"QA: PASS {sha}", f"VERDICT: PASS {sha}\nVERDICT: FAIL {sha}"),
                         rec(f"QA: PASS {sha}\nQA: FAIL", f"VERDICT: PASS {sha}"),
@@ -6464,14 +6238,15 @@ def guard_selftest(only=None) -> None:
                 if not push().startswith("STOP: secret shape"):
                     missed.append("key at push")
                 subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
-                note = c / ".handoff" / "checkpoints" / "n.md"
+                note = c / ".handoff" / "t" / "result-P1.md"
                 note.parent.mkdir(parents=True, exist_ok=True)
-                note.write_text(f"records commit next\n{key}\n", encoding="utf-8")
+                note.write_text(f"## QA\n{key}\n", encoding="utf-8")
+                (note.parent / "tasks.md").write_text("| 1 | P1 | QA open |\n", encoding="utf-8")
                 subprocess.run(g + ["add", "-f", "--", ".handoff"], check=True, capture_output=True)
                 had = len(WARNINGS)
                 if not any("secret shape" in x for x in staged_problems(c)):
                     missed.append("key in records")
-                if not any("records commit ... next" in x for x in WARNINGS[had:]):
+                if not any("still shows it open" in x for x in WARNINGS[had:]):
                     missed.append("records warning")
                 del WARNINGS[had:]
                 subprocess.run(g + ["reset", "-q", "--hard", first], check=True)

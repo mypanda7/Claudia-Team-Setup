@@ -45,7 +45,7 @@ every finding and recommendation in it to the Tech Lead session, in a message wh
 `[claudia-team-setup:tech-lead]` and second line `SECURITY QUEUE`, so it queues them; without a Tech Lead
 session, add them to the task board yourself (`team-workflow` skill, "Task board").
 Word each item as a task (severity, title, file:line, the proposed fix), never as a question or an
-owner decision: the team's answered gate refuses a message that reads like one ("needs the owner's
+owner decision: the team's answered gate reminds on a message that reads like one ("needs the owner's
 1", "ask the owner").
 
 Background (owner): your check runs in the background and never stops development. Nothing waits

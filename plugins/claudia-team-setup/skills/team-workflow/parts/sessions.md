@@ -44,7 +44,7 @@ Ads Manager
 the Sales Manager's brief, "Sales limits". The team chain (triage, build, QA, audit) stays with the AI Tech Lead.
 **Research**: the Researcher does research for the team (owner, 2026-12-13, P175). Any session may send it a task by its registry id
 (`researcher`): first line `[claudia-team-setup:researcher]`, second line `RESEARCH: <question, with its context>`,
-with no clear and no `RESET` (the clear gate lets it through; only the Advisor sends it a `RESET`). It
+with no clear and no `RESET` (the clear gate gives no reminder; only the Advisor sends it a `RESET`). It
 replies to the sender with a first line `RESEARCH:`, and no work waits for the answer that can go on without
 it. No Researcher yet: tell the owner in one line that the Advisor starts it, and research meanwhile (P175).
 **Legal questions** (owner, 2026-11-30): legal is Legal Team's job. Every session, sub session,
