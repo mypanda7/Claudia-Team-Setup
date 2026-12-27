@@ -12,8 +12,8 @@
 A job is a numbered ticket file that its own process keeps locked. The lowest locked ticket has the turn (first come,
 first served, except `quick`), and the lock goes when the process ends, however it ends (PS90).
 A `quick` job takes a free number below the waiting jobs, so older copies of this script see it as ahead too. It never
-starts beside a running job that started alone, as that one may still save a pass (a `run` never does, but the ticket
-mark does not say which it is). A `check` that repeats one already queued or running (the same
+starts beside a job that can still save its pass: one that started alone and has had no company (a `run` counts too, as
+the ticket mark does not say which it is). A `check` that repeats one already queued or running (the same
 commit, command and environment) is turned away with exit 2 (card 905).
 shortcut: "quick" is the caller's word, and a stream of quick jobs delays the others; a repeated `run`, and a check that a
 run on a newer commit already covers, are not caught (card 905).
@@ -450,7 +450,7 @@ def run(command: list, job=subprocess.call, quick: bool = False) -> int:
                   file=sys.stderr, flush=True)
             return 2
         number = quick_number(queue) if quick else None
-        number = number or max((int(p.stem) for p in tickets(folder)), default=1 - STEP) + STEP
+        number = number or max((int(p.stem) for p in tickets(folder)), default=0) + STEP  # never 1: a quick job needs room below
         while (folder / f"{number:012d}.job").exists():  # such as a folder of that name
             number += 1
         mine = folder / f"{number:012d}.job"
@@ -886,6 +886,15 @@ def quick_selftest(home: Path, me: str, until) -> None:
         return (home / "order").read_text() if (home / "order").exists() else ""
 
     try:
+        (queue / "paused").touch()  # on an empty queue there must still be room ahead of the first ticket
+        for name in "xy":
+            (home / ("go-" + name)).touch()
+        empty = job("run", "x", [60, *FINE[1:]]), job("quick", "y")
+        (queue / "paused").unlink()
+        assert [p.wait(30) for p in empty] == [0, 0]
+        assert [word for word in order().split() if "." not in word] == ["y", "x"], \
+            f"a quick job did not go ahead of the first one queued: {order()!r}"
+        (home / "order").unlink()
         holder = job("run", "a")
         until(lambda: "a" in order(), "the holder did not start")
         (queue / "paused").touch()  # so the long one only waits, whatever room there is
@@ -894,7 +903,7 @@ def quick_selftest(home: Path, me: str, until) -> None:
         (queue / "paused").unlink()
         time.sleep(3 * POLL)
         assert order() == "a ", f"a job started beside a run that can still save its pass: {order()!r}"
-        assert (queue / "alone").read_text() == "000000000001.job", "the holder can no longer save its pass"
+        assert (queue / "alone").read_text() == f"{STEP:012d}.job", "the holder can no longer save its pass"
         for name in "aqrb":
             (home / ("go-" + name)).touch()
         assert [p.wait(30) for p in (holder, quick, second, long)] == [0, 0, 0, 0]
@@ -1053,7 +1062,7 @@ heavy.main()
 
 def lock_selftest(home: Path, me: str) -> None:
     """A lock error that is not "busy" stops with a message: the gate, a job's own ticket, another's (card 850)."""
-    for case, target in (("gate", "gate"), ("own", "000000000001.job"), ("other", "000000000001.job")):
+    for case, target in (("gate", "gate"), ("own", f"{STEP:012d}.job"), ("other", "000000000001.job")):
         env, queue = own_home(home, "lock-" + case)
         if case == "other":
             (queue / target).write_text("process 1")
