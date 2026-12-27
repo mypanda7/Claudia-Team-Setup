@@ -1819,8 +1819,19 @@ RED_END = re.compile(r"\s*$|#|(?:\s*(?:[-*]|\d+[.)])\s+)?[A-Z]{2,}\b[^:\n]{0,40}
 RED_ITEM = re.compile(r"(?:[-*]|\d+[.)])\s")
 # A line that starts with fix or commit(s), any case, bulleted or bold too; it runs on the way a RED line does (P178).
 ID_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**((?i:fix|commits?)\b)(.*)")
+# The id a record's COMMIT line starts with: that record claims the commit (card 896).
+CLAIM = re.compile(r"(?m)^[ \t]*(?:[-*][ \t]+)?\**COMMIT:\**[ \t]*(?:(?:team|plugin)[ \t]+)?`?([0-9a-f]{7,40})\b")
 # "on top of <commit>" or "on top of origin/main <commit>" names the commit the work started from (P178).
 BASE = re.compile(r"\bon top of (?:[\w.-]+/[\w./-]+ )?([0-9a-f]{7,40})\b")
+
+
+def claims(text: str) -> list:
+    """The ids a record's ## Result sections claim (card 896). A fenced block is quoted text, and
+    any other # or ## heading ends the section, so what is unclear claims nothing."""
+    text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)", "", text)
+    parts = re.split(r"(?m)^([ \t]*#{1,2}(?!#).*)$", text)
+    return [s for head, body in zip(parts[1::2], parts[2::2])
+            if re.fullmatch(r"##[ \t]+Result[ \t\r]*", head) for s in CLAIM.findall(body)]
 
 
 def red_values(text: str, head=RED_HEAD) -> list:
@@ -1919,7 +1930,8 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
     proof is a RED_PROOF line naming the commit (P178), or a NONE_PROOF line naming it (P182) where none_ok allows it.
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
-    in the file whose commit is on no remote (P178). An id after "on top of" is a base and is not asked, only when,
+    in the file whose commit is on no remote (P178). One is left out only when a COMMIT line in another record's ## Result claims it
+    and no FIX or COMMIT line here names it (card 896): that record owes its proof. An id after "on top of" is a base and is not asked, only when,
     where its ids are read from (the whole file for a commit on no remote, the FIX and COMMIT lines for a pushed one),
     every mention of it is one and it is an ancestor of another commit named there. That hides no more than leaving the id out does
     (P178)."""
@@ -1937,16 +1949,18 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     lined = mentions(" ".join(v for _, v in red_values(text, ID_HEAD)))
     every = mentions(text)
     found = {s: commit_repo(r, s) for s in every[0]}
+    theirs = {s[:7] for p in r.glob(".handoff/*/record-*.md") if p.resolve() != (r / n).resolve()
+              for s in claims(p.read_text(encoding="utf-8", errors="replace"))} - set(lined[0])
     out = []
     for sha, repo in found.items():
-        if not repo or sha in proven:
+        if not repo or sha in proven or sha in theirs:
             continue
         pushed = run_git(repo, "branch", "-r", "--contains", sha, check=False).strip()
         if pushed and sha not in lined[0]:
             continue  # prose about an older commit (P178)
         ids, bases = lined if pushed else every
         if ids.count(sha) == bases.count(sha) and any(
-                o not in bases and found[o] == repo and subprocess.run(
+                o not in bases and o not in theirs and found[o] == repo and subprocess.run(
                     ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, o], capture_output=True).returncode == 0
                 for o in ids):
             continue
@@ -3620,6 +3634,46 @@ def rec_git_selftest() -> None:
                  f"COMMIT: team {tests}.\n{ok}\nDEVIATION: see {more}.\n")
         for body in loose:
             assert any("no proof for the" in x for x in red_line_problems(r, n, body)), body
+        # card 896: a commit is left out only when another record claims it and this one's COMMIT and FIX lines do not
+        env = {**os.environ, "GIT_INDEX_FILE": str(r / ".git" / "side-index")}
+        def plumb(*args, text=None):
+            return subprocess.run(git + list(args), input=text, env=env, capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        def dangling(body, *parents):
+            plumb("read-tree", "HEAD")
+            blob = plumb("hash-object", "-w", "--stdin", text=body)
+            plumb("update-index", "--add", "--cacheinfo", f"100644,{blob},x/side_test.py")
+            tree = plumb("write-tree")
+            return plumb("commit-tree", tree, *[a for x in parents for a in ("-p", x)], "-m", "side")[:7]
+        side = dangling("s.assertEqual(1, 2)\n", "HEAD")
+        joined = dangling("s.assertEqual(3, 4)\n", "HEAD", side)  # differs from both parents, so it shows a diff
+        other = t / "record-other.md"
+        other.write_text(f"## QA\n\n## Result\nCOMMIT: {side} another piece\nCOMMIT: team {joined}\n"
+                         f"DEVIATION: see {more}.\n", encoding="utf-8")
+        mine, own_later = f"COMMIT: team {tests}.\n{ok}\n", f"\n\n- B1: fixed in {more}\n"
+        rows896 = [(mine + f"DEVIATION: {side} is another piece's.\n", side, False),
+                   (mine + f"FIX: {side} answers B1.\n", side, True),  # on its own FIX line
+                   (mine + f"COMMIT: team {side}\n", side, True),  # claimed by both
+                   # a claimed combined commit excuses no base
+                   (f"COMMIT: team {more} (on top of {side}).\n{okm}\nVERIFY: full check on {joined} -> exit 0\n", side, True)]
+        # QA B1-B3: a commit no other record claims stays asked, in any layout
+        rows896 += [(mine + text, more, True) for text in (
+            f"DEVIATION: tests added in {more}.\n", f"Follow-up commit: {more}\n",
+            f"COMMITS (second round):\n\n- {more} more tests\n", "FIX answers QA B1" + own_later,
+            "Fix: answers QA B1." + own_later, f"FIX: QA finding on {tests}.\n\n- fixed in {more}\n")]
+        bad = [i for i, (body, sha, asked) in enumerate(rows896)
+               if any(f"commit {sha} adds tests" in x for x in red_line_problems(r, n, body)) != asked]
+        assert not bad, ("card 896 rows", bad)
+        claims, excused = other.read_text(encoding="utf-8"), []
+        for where in ("## Brief\n", "## QA\n", "## Audit\n", "## Brief\n```\n## Result\n", "## Result (QA fix)\n"):  # or a quoted or unread one
+            other.write_text(f"## Result\n\n{where}COMMIT: {side} another piece\n", encoding="utf-8")
+            if not any(f"commit {side} adds tests" in x for x in red_line_problems(r, n, rows896[0][0])):
+                excused.append(where)
+        assert not excused, ("card 896: claimed outside ## Result", excused)
+        other.write_text(claims, encoding="utf-8")
+        own_record = other.relative_to(r).as_posix()  # a record's own claim leaves nothing out
+        assert any(f"commit {side} adds tests" in x for x in red_line_problems(r, own_record, rows896[0][0])), "card 896 self"
+        other.unlink()
         subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
         # QA B17 (P178): a pushed commit between "Commit" or "Fix" and the colon, and a base under a commit only in prose.
         na_line = "RED WITHOUT FIX: not applicable: rule text only\n"
