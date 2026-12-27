@@ -264,10 +264,11 @@ def last_calls(rows: list) -> dict:
             and (r.get("status") != "refused" or "--model" in str(r.get("error") or ""))}
 
 
-def resting_models(rows: list, now: float) -> set:
+def resting_models(rows: list, now: float, skipped: set = frozenset()) -> set:
     """A free model that fails 3 times in a row rests for an hour while the others keep working (owner, 2026-12-27).
     Card 904: a success resets the count; a launch that reached no model (guard, gateway-down, auth) and a 429 that
-    names its reset (P108) don't count; with no other model answering in that hour, none rests."""
+    names its reset (P108) don't count; none rests unless a model that answered in that hour is still in use (not
+    resting and not in `skipped`)."""
     streak, answered = {}, []  # streak: model -> (failures in a row, time of the last)
     for r in rows:
         if r.get("kind"):
@@ -283,7 +284,7 @@ def resting_models(rows: list, now: float) -> set:
             streak[m] = (streak.get(m, (0, 0))[0] + 1, epoch(r.get("time")) or 0)
     rest = {m for m, (n, at) in streak.items()
             if m and not m.startswith("auto") and n >= REST_AFTER and now - at < REST_HOURS * 3600}
-    return rest if set(answered) - rest else set()
+    return rest if set(answered) - rest - skipped else set()
 
 
 def down_models(rows: list, now: float = None) -> set:
@@ -291,11 +292,12 @@ def down_models(rows: list, now: float = None) -> set:
     --model value), named models whose last call got a 429 naming a reset that has not passed (P108), and resting
     models (card 904)."""
     now = time.time() if now is None else now
-    return resting_models(rows, now) | {
+    out = {
         m for m, r in last_calls(rows).items()
             if (r.get("status") == "failed" and r.get("error_class") == "model" and NO_KEY not in str(r.get("error")))
             or (not m.startswith("auto") and (epoch(r.get("reset_at")) or 0) > now)
             or (r.get("status") == "refused" and "--model" in str(r.get("error") or ""))}
+    return out | resting_models(rows, now, out)
 
 
 def model_refused(project: Path, model: str) -> bool:
@@ -2190,6 +2192,9 @@ def selftest() -> int:
                      {"error_class": "rate-limit", "reset_at": "2026-01-02 09:31:00"}):
             assert down_models(bad[:2] + [F("dead", **skip), ok], t0) == set(), skip
         assert down_models([F("auto:smart")] * 3 + [ok], t0) == set()
+        # the only model that answered is now sitting out for another reason: none rests
+        later = F("other", "2026-01-02 09:50:00", error_class="rate-limit", reset_at="2026-01-02 11:00:00")
+        assert down_models(bad + [ok, later], t0) == {"other"}, down_models(bad + [ok, later], t0)
         # P99: an answer given through an auto route counts for the model that answered in the general ranking
         via = [{"id": f"a{i}", "status": "done", "model_asked": "auto", "model_answered": "wide"} for i in (1, 2, 3)]
         via += [{"kind": "review", "id": f"a{i}", "verdict": "pass"} for i in (1, 2, 3)]
