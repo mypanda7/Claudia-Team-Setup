@@ -15,7 +15,7 @@
   place of each secret shape in the named `.handoff/` records, and of any settings value or key format on the same line (P124), and prints the count, never the value.
   `team.py git push-team <sha> --repo
   <team repo> --words <private-words file> --project <dir>` pushes the team repo only after the
-  owner's push word (fast-forward, private words, secret shapes in every outgoing commit (below), QA and audit ("Check, QA, audit", item 3), ls-remote, plugin update; it also stops a Claudia page copy older than the project's origin/main as fetched at that moment, and stops when it cannot be fetched). `team.py chain
+  owner's push word (fast-forward, private words, secret shapes in every outgoing commit (below), QA and audit ("Check, QA, audit", item 3), ls-remote, plugin update; it also stops a push that carries a Claudia page copy differing from the project's origin/main as fetched at that moment, unless its `sourceCommit` is on that main and every source hash matches that commit: then being behind is only a note (M0885); it stops when origin/main cannot be fetched). `team.py chain
   setup-change --text ... --evidence ...` does the memory entry, the exclude fix and the selftests; `records selftest` runs only when the plugin's
   scripts or hooks changed since its last pass, and always where the project has no git folder (P208).
   The session still decides when each runs and reads its one-line result.
