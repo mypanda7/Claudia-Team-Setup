@@ -576,8 +576,12 @@ INSTALLS = {"npm": NPM, "pnpm": NPM | {"fetch"}, "yarn": {"install", "add", "up"
 INTO = ("--prefix", "--cwd", "--dir", "-C")  # the options that name the folder
 TAKES = INTO + ("--loglevel", "--registry", "--cache", "--cache-folder", "--store-dir", "--userconfig", "--omit",
                 "--include", "--location", "--filter", "-F", "--workspace", "--mutex")
-# nothing is put in the project's package folder
-NO_FILL = re.compile(r"-g|--global|--location=global|--dry-run|--package-lock-only|--lockfile-only|-v|--version|-h|--help")
+# with these the tool puts nothing in the project's package folder
+NO_FILL = {"npm": re.compile(r"-g|--global|--location=global|--dry-run|--package-lock-only|-v|--version|-h|--help"),
+           "pnpm": re.compile(r"-g|--global|--lockfile-only|-v|--version|-h|--help"),
+           "yarn": re.compile(r"-v|--version|-h|--help")}
+# npm's clean installs empty the folder first, with --package-lock-only too
+CLEAN = ("ci", "clean-install", "ic", "install-clean", "isntall-clean", "install-ci-test", "cit", "clean-install-test", "sit")
 LOOP = re.compile(r"\bfor\s+(\w+)\s+in\s+([^;\n]+)[;\n]\s*do\b(.*?)\bdone\b", re.S)
 
 
@@ -667,7 +671,9 @@ def fills(words: list):
             options.append(f"{option}={value}")
         else:
             options.append(a)
-    if any(NO_FILL.fullmatch(o) for o in options):
+    if tool == "npm" and bare and bare[0] not in NPM - set(CLEAN) and any(n.startswith(bare[0]) for n in CLEAN):
+        options = [o for o in options if o != "--package-lock-only"]
+    if any(NO_FILL[tool].fullmatch(o) for o in options):
         return None
     if tool == "yarn" and bare[:1] == ["workspace"]:
         bare = bare[2:]
@@ -1035,6 +1041,8 @@ def install_selftest(hook) -> None:
             c, f = copy.as_posix(), flat.as_posix()
             bashed = re.sub(r"^([A-Za-z]):", lambda m: "/" + m.group(1).lower(), c)
             installing = [
+                "npm ci --package-lock-only", "npm clean-install --package-lock-only", "npm install-ci --package-lock-only",
+                "yarn install --dry-run", "yarn add x -g", "pnpm i --dry-run",
                 "npm ci", "npm install", "npm i", "npm i -D left", "npm add left", "npm install-test", "npm cit", "npm clean-install",
                 "npm upd", "npm update", "npm dedupe", "npm audit fix", "npm --loglevel error ci", "npm -w app install x",
                 "npm install -w app", "npm.cmd ci", "NODE_ENV=production npm ci", "npm ci --omit=dev 2>&1 | tail -5",
@@ -1063,6 +1071,7 @@ def install_selftest(hook) -> None:
                             "npm audit", "npm outdated", "npm view left version", "npm -v", "npm --version", "npm help install",
                             "npm config get prefix", "npm pack", "npm exec tsc", "npx tsc -b", "npx vitest run install", "npm start",
                             "npm install -g x", "npm i --location=global x", "npm ci --dry-run", "npm i --package-lock-only",
+                            "npm update x --package-lock-only", "pnpm i --lockfile-only", "pnpm add -g x", "yarn global add x",
                             "yarn build", "yarn run install:check", "yarn --version", "yarn why x", "pnpm", "pnpm run build", "pnpm test",
                             "echo npm ci", 'git commit -m "run npm ci"', "grep -rn 'npm ci' .", "node install.js", "pip install x",
                             f'cd "{f}" && npm ci', f'npm --prefix "{f}" ci', f'cd "{f}/app" && npm install', "cd alone && npm ci",
