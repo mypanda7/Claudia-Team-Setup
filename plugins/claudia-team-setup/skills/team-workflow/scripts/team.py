@@ -4642,7 +4642,13 @@ def live_copies(repo: Path, base: str, sha: str, project: Path) -> None:
     records, found = None, False
     for path in [x[len("worktree "):] for x in listed if x.startswith("worktree ")][1:]:  # the first is the main one
         head = run_git(path, "rev-parse", "HEAD", check=False).strip()  # "" for a folder that is gone
-        if head not in new or run_git(path, "--no-optional-locks", "status", "--porcelain", check=False).strip():
+        if head not in new:
+            continue
+        try:
+            if run_git(path, "--no-optional-locks", "status", "--porcelain").strip():
+                continue
+        except SystemExit:  # no answer is not "clean"; the other copies are still listed
+            print(f"work copy not checked: {path} ({head[:7]}); its git status failed, so it may hold unsaved work")
             continue
         if records is None:
             records = [(f, f.read_text(encoding="utf-8", errors="replace")) for f in project.glob(".handoff/*/record-*.md")]
@@ -5166,7 +5172,10 @@ def live_copies_selftest() -> None:
         fresh = copy("wc-fresh", own=False)
         done, lone, dirty, held = copy("wc-done"), copy("wc-lone"), copy("wc-dirty"), copy("wc-held")
         (dirty / "unsaved.txt").write_text("x", encoding="utf-8")
-        for name in ("wc-done", "wc-lone", "wc-dirty"):
+        broken = copy("wc-broken")
+        (broken / "unsaved.txt").write_text("x", encoding="utf-8")
+        Path(g(broken, "rev-parse", "--absolute-git-dir"), "index").write_bytes(b"damaged")  # git status fails here
+        for name in ("wc-done", "wc-lone", "wc-dirty", "wc-broken"):
             g(repo, "merge", "-q", "--no-ff", "-m", name, name)
         sha = g(repo, "rev-parse", "HEAD")
         (repo / ".handoff" / "t1").mkdir(parents=True)
@@ -5183,10 +5192,12 @@ def live_copies_selftest() -> None:
         assert "work copy" not in push(True), "card 888: a dry run lists nothing"
         said = push(False)
         rows = {Path(m[1]).name: m[2] for m in re.finditer(r"(?m)^work copy now live: (.+) \([0-9a-f]{7}\); (.*)$", said)}
+        assert "wc-broken" not in rows, "card 888: a copy whose git status fails is not called clean"
+        assert re.search(r"(?m)^work copy not checked: .*wc-broken ", said), "card 888: a copy that is not checked is named"
         assert set(rows) == {"wc-done", "wc-lone"}, ("card 888: the copies listed", said)
         assert "record-P1.md" in rows["wc-done"] and "m1 (Developer session)" in rows["wc-done"], said
         assert rows["wc-lone"] == "maker not found" and "nothing was removed" in said, said
-        assert all(x.is_dir() for x in (fresh, done, lone, dirty, held)), "card 888: nothing is removed"
+        assert all(x.is_dir() for x in (fresh, done, lone, dirty, held, broken)), "card 888: nothing is removed"
         g(repo, "push", "-q", "origin", "wc-fresh:refs/heads/side")
         sha = g(held, "rev-parse", "HEAD")
         said = push(False, "side")
