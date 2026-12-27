@@ -23,11 +23,12 @@ import { AskSheet } from '../entry/AskSheet';
 import { IncognitoIcon } from '../../components/icons';
 import { useHeaderVar } from '../../lib/useHeaderVar';
 import { Frost } from './Frost';
+import { ChatBackground } from './Background';
 import { blockedCls, blockedProps, useBlocked } from './Decide';
 import './chat.css';
 
 type Invite = { groupId?: number; groupName: string; member?: boolean; ageNeeded?: boolean; rules?: string; removed?: boolean; retryAt?: string; confidential?: boolean; waiting?: boolean; forAnon?: boolean; peek?: boolean };
-type Page = { messages: MessageInfo[]; muted: number[]; view?: 'room' | 'glass' };
+type Page = { messages: MessageInfo[]; muted: number[]; view?: 'room' | 'glass'; background?: string };
 
 const toItems = (ms: MessageInfo[]): Item[] => ms.map((m) => ({ kind: 'message', m }));
 const none = () => undefined;
@@ -208,6 +209,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
   const [items, setItems] = useState<Item[] | null>(null);
   const [muted, setMuted] = useState<ReadonlySet<number>>(new Set());
   const [glass, setGlass] = useState(false);
+  const [background, setBackground] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [fresh, setFresh] = useState(false);
   const shownId = useRef(0);
@@ -221,6 +223,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
   const hasOlder = useRef(false);
   const loadingOlder = useRef(false);
   const fromBottom = useRef<number | null>(null);
+  const held = useRef<{ id: string; top: number }[]>([]);
   const visit = useRef(0);
 
   const refused = (e: unknown) => {
@@ -228,6 +231,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
     if (status !== 404 && status !== 401 && !(e instanceof ApiError && e.code === 'invite_wait')) return false;
     visit.current++;
     setItems(null);
+    setBackground(undefined);
     onGone(status);
     return true;
   };
@@ -235,6 +239,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
   useEffect(() => {
     visit.current++;
     setItems(null);
+    setBackground(undefined);
     setFailed(false);
     setFresh(false);
     stick.current = true;
@@ -250,9 +255,16 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
         const p = await api.get<Page>(messages);
         if (visit.current !== at) return;
         setGlass(p.view === 'glass');
+        setBackground(p.background);
         if (p.view === 'glass') return setItems(null);
         setMuted(new Set(p.muted));
+        const list = listRef.current;
+        if (peek && list && !stick.current) {
+          const top = list.getBoundingClientRect().top;
+          held.current = [...list.querySelectorAll('[id^="m"]')].map((row) => ({ id: row.id, box: row.getBoundingClientRect() })).filter((r) => r.box.bottom > top).map((r) => ({ id: r.id, top: r.box.top }));
+        }
         setItems((prev) => {
+          if (peek) return toItems(p.messages);
           if (prev && !(p.messages.length === 50 && p.messages[0]!.id > lastId(prev))) return mergeItems(prev, p.messages, hasOlder.current);
           hasOlder.current = p.messages.length === 50;
           return toItems(p.messages);
@@ -284,6 +296,14 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
     if (arrived && videoPlaying()) stick.current = false;
     if (fromBottom.current !== null) el.scrollTop = el.scrollHeight - fromBottom.current;
     else if (stick.current) el.scrollTop = el.scrollHeight;
+    else
+      for (const was of held.current) {
+        const row = el.querySelector(`#${was.id}`);
+        if (!row) continue;
+        el.scrollTop += row.getBoundingClientRect().top - was.top;
+        break;
+      }
+    held.current = [];
     fromBottom.current = null;
     lastTop.current = el.scrollTop;
     if (arrived && !stick.current) setFresh(true);
@@ -402,6 +422,8 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
     <RevealContext.Provider value={reveal}>
     <ChatFrame kind={head ? 'pc-dm' : 'pc-panel-off'} room={!head}>
       <main className="pc-chat" id="main" ref={chatBox}>
+        { }
+        <ChatBackground url={background} teen />
         {head ?? <header className="pc-chat-header pc-room-header">
           <ChatExpand />
           <div className="pc-chat-title pc-title-block">
@@ -411,7 +433,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
             </div>
           </div>
         </header>}
-        <div className={`pc-list${glass ? ' pc-peek-frost' : ''}`} aria-hidden={glass || undefined} ref={listRef} onScroll={onScroll}>
+        <div className={`pc-list${glass ? ' pc-peek-frost' : ''}`} aria-hidden={glass || undefined} ref={listRef} onScroll={onScroll} style={peek ? { overflowAnchor: 'none' } : undefined}>
           <div className="pc-list-inner" role="log" aria-label={name}>
             {glass && <Frost />}
             {failed && !items && !glass && <p className="msg err" role="status">{copy.errors.generic}</p>}

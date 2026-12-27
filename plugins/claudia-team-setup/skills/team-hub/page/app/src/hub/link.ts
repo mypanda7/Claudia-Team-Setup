@@ -80,6 +80,19 @@ const forget = () => {
 };
 const seal = (text: string) => hmacKey(Uint8Array.from(text.match(/../g) ?? [], (h) => parseInt(h, 16)));
 
+let goodbye: { id: string; headers: Record<string, string> } | undefined;
+async function pairingOf(id: string, secret: string, seq: number): Promise<Pairing> {
+  const own = await seal(secret);
+  const nonce = newNonce();
+  const sig = await sign(own, `team-hub-chat|POST|/api/chat/bye|${location.port}|${id}|0|${nonce}|${await sha(utf8(''))}`);
+  goodbye = { id, headers: { 'Content-Type': 'application/json', 'X-Hub-Nonce': nonce, 'X-Hub-Pair': id, 'X-Hub-Sig': sig } };
+  return { id, seal: own, seq };
+}
+globalThis.addEventListener?.('pagehide', (e) => {
+  if (e.persisted || !device || !saved || goodbye?.id !== saved.id) return;
+  void fetch('/api/chat/bye', { method: 'POST', keepalive: true, headers: { ...goodbye.headers, 'X-Hub-Seq': String(saved.seq) } }).catch(() => undefined);
+});
+
 let holding: string | undefined;
 let wanting: string | undefined;
 const turn = Math.random();
@@ -109,7 +122,7 @@ async function resume(): Promise<Pairing | undefined> {
   }
   saved = was;
   holding = was.id;
-  return { id: was.id, seal: await seal(was.seal), seq: was.seq };
+  return pairingOf(was.id, was.seal, was.seq);
 }
 export interface Attached { kind: 'photo' | 'file'; name: string; bytes: ArrayBuffer }
 
@@ -195,7 +208,7 @@ function login(): Promise<Login> {
       keep();
       holding = out.pair;
       proof = undefined;
-      return { pairing: (adopted = { id: out.pair, seal: await seal(out.seal), seq: 0 }) };
+      return { pairing: (adopted = await pairingOf(out.pair, out.seal, 0)) };
     } catch {
       return 'down';
     }
@@ -239,7 +252,7 @@ async function pair(): Promise<Pairing | undefined> {
     device = { id: got.device, key: await seal(got.secret), banner: 'new' };
     await putDevice(device);
   }
-  return { id: got.pair, seal: await seal(got.seal), seq: 0 };
+  return pairingOf(got.pair, got.seal, 0);
 }
 
 if (code) forget();

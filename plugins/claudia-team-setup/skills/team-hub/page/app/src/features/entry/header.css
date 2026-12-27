@@ -28,7 +28,8 @@
 .pc-app-header .wrap > .btn { white-space: nowrap; }
 .pc-me-menu { max-width: 100%; }
 .pc-me-menu { position: relative; display: flex; justify-content: flex-end; }
-.pc-me-menu > .btn { min-width: 0; max-width: 100%; position: relative; z-index: 2; }
+.pc-me-menu > .btn { min-width: 0; max-width: 100%; position: relative; z-index: 2; padding: 5px; min-height: 44px; }
+@media (min-width: 768px) { .pc-me-menu > .btn { padding-right: 16px; } }
 .pc-me-scrim { position: fixed; inset: 0; z-index: 1; }
 .pc-app-header:has(.pc-me-scrim) { z-index: 12; }
 .pc-me-panel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 2; min-width: 180px; padding: 8px; display: grid; background: var(--sheet); color: var(--fg); border: 1px solid var(--glass-line); border-radius: 20px; box-shadow: var(--shadow); }

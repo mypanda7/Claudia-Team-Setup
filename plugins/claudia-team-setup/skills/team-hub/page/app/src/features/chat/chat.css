@@ -8,16 +8,16 @@
 .pc-chat-header { position: absolute; top: 0; left: 0; right: 0; z-index: 5; min-height: 56px; display: flex; align-items: center; gap: 4px; padding: 4px 8px; background: transparent; pointer-events: none; }
 .pc-chat-header .icon-btn, .pc-chat-header a, .pc-chat-header button { pointer-events: auto; }
 .pc-chat-header::before { content: ""; position: absolute; inset: 0 0 auto 0; height: calc(100% + 96px); z-index: -1; pointer-events: none; background: linear-gradient(var(--gloss), transparent 40%), radial-gradient(90% 100% at 50% 0, color-mix(in srgb, var(--accent) 32%, transparent), color-mix(in srgb, var(--accent) 10%, transparent)), linear-gradient(color-mix(in srgb, var(--bg) 40%, transparent), color-mix(in srgb, var(--bg) 12%, transparent)); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); -webkit-mask-image: linear-gradient(#000 calc(var(--hdr) + 4px), rgb(0 0 0 / .94) calc(var(--hdr) + 12px), rgb(0 0 0 / .82) calc(var(--hdr) + 22px), rgb(0 0 0 / .64) calc(var(--hdr) + 34px), rgb(0 0 0 / .44) calc(var(--hdr) + 46px), rgb(0 0 0 / .26) calc(var(--hdr) + 58px), rgb(0 0 0 / .12) calc(var(--hdr) + 70px), rgb(0 0 0 / .04) calc(var(--hdr) + 84px), transparent); mask-image: linear-gradient(#000 calc(var(--hdr) + 4px), rgb(0 0 0 / .94) calc(var(--hdr) + 12px), rgb(0 0 0 / .82) calc(var(--hdr) + 22px), rgb(0 0 0 / .64) calc(var(--hdr) + 34px), rgb(0 0 0 / .44) calc(var(--hdr) + 46px), rgb(0 0 0 / .26) calc(var(--hdr) + 58px), rgb(0 0 0 / .12) calc(var(--hdr) + 70px), rgb(0 0 0 / .04) calc(var(--hdr) + 84px), transparent); }
-.pc-chat-header .icon-btn, .pc-leftbar .icon-btn.pc-leftbar-open, .pc-sheet-left .icon-btn.pc-drawer-close, .pc-app-header .icon-btn.pc-side-open, .pc-rail .icon-btn.pc-rail-close, .pc-members-head .icon-btn.pc-rail-close { position: relative; width: 40px; height: 40px; min-width: 40px; min-height: 40px; padding: 0; background: color-mix(in srgb, var(--card) 55%, transparent); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-etch-hi), var(--btn-glow); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+.pc-chat-header .icon-btn, .pc-leftbar .icon-btn.pc-leftbar-open, .pc-sheet-left .icon-btn.pc-drawer-close, .pc-app-header .icon-btn.pc-side-open, .pc-rail .icon-btn.pc-rail-close, .pc-members-head .icon-btn.pc-rail-close { position: relative; width: 40px; height: 40px; min-width: 40px; min-height: 40px; padding: 0; color: var(--bg); background-color: var(--panda-fill); background-image: var(--panda-face); border: 1px solid var(--panda-line); box-shadow: var(--panda-shadow); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
 .pc-chat-header .icon-btn::before, .pc-leftbar .icon-btn.pc-leftbar-open::before, .pc-sheet-left .icon-btn.pc-drawer-close::before, .pc-app-header .icon-btn.pc-side-open::before, .pc-rail .icon-btn.pc-rail-close::before, .pc-members-head .icon-btn.pc-rail-close::before { content: ""; position: absolute; inset: -3px; border-radius: 50%; }
-.pc-app-header .icon-btn.pc-side-open:disabled { box-shadow: inset 0 1px 0 var(--glass-etch-hi); }
+.pc-app-header .icon-btn.pc-side-open:disabled { background-color: color-mix(in srgb, var(--fg) 40%, transparent); box-shadow: none; }
+.pc-leftbar .icon-btn.pc-leftbar-open:focus-visible { outline-offset: 2px; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .pc-chat-header::before { height: 100%; background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  .pc-chat-header .icon-btn, .pc-leftbar .icon-btn.pc-leftbar-open, .pc-sheet-left .icon-btn.pc-drawer-close, .pc-app-header .icon-btn.pc-side-open, .pc-rail .icon-btn.pc-rail-close, .pc-members-head .icon-btn.pc-rail-close { background: var(--card); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .pc-chat-header .icon-btn, .pc-leftbar .icon-btn.pc-leftbar-open, .pc-sheet-left .icon-btn.pc-drawer-close, .pc-app-header .icon-btn.pc-side-open, .pc-rail .icon-btn.pc-rail-close, .pc-members-head .icon-btn.pc-rail-close { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .pc-chat-header::before { height: 100%; background: var(--bg); }
-  .pc-chat-header .icon-btn, .pc-leftbar .icon-btn.pc-leftbar-open, .pc-sheet-left .icon-btn.pc-drawer-close, .pc-app-header .icon-btn.pc-side-open, .pc-rail .icon-btn.pc-rail-close, .pc-members-head .icon-btn.pc-rail-close { background: var(--card); }
 }
 .pc-chat-title { flex: 1; min-width: 0; }
 .pc-chat-title h1 { font-size: 1.1rem; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -61,7 +61,7 @@
 .pc-bg ~ .pc-list .pc-more { background: color-mix(in srgb, var(--bg) 85%, transparent); }
 .pc-bg ~ .pc-chat-header :is(.pc-title-block, .pc-title-av) { background-color: color-mix(in srgb, var(--bg) 90%, transparent); }
 .pc-bg ~ .pc-chat-header .pc-chat-title { margin-inline-end: auto; }
-.pc-bg ~ .pc-chat-header .icon-btn { background: color-mix(in srgb, var(--bg) 85%, transparent); }
+.pc-bg ~ .pc-chat-header .icon-btn { background-color: var(--panda-fill-pic); }
 .pc-bg ~ .pc-composer .pc-composer-row { background-color: color-mix(in srgb, var(--bg) 90%, transparent); border-radius: 26px; }
 .pc-bg-preview { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; }
 .pc-look-preview { display: block; width: 100%; max-width: 240px; aspect-ratio: 1; object-fit: cover; border-radius: 10px; margin-inline: auto; }

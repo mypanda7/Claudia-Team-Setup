@@ -252,6 +252,7 @@ fieldset.field { border: 0; }
 .pc-leftbar-open { position: relative; }
 .pc-leftbar-open .pc-dot { position: absolute; top: 8px; right: 8px; }
 .pc-leftbar-open .pc-dot.pc-count { top: -6px; right: 6px; }
+:is(.pc-leftbar-open, .pc-side-open, .pc-head-open) .pc-dot:not(.pc-count) { box-shadow: 0 0 0 2px var(--bg); }
 
 @keyframes pc-bounce { 35% { transform: translateY(-4px) scale(1.06); } 65% { transform: translateY(2px); } }
 .pc-bounce { display: inline-flex; }

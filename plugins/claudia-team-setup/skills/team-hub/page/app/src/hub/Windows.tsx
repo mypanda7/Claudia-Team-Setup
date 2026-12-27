@@ -8,9 +8,9 @@ import { hubGet, hubPost, hubWindows, refused, type Pairings } from './link';
 const lastUsed = (at: string) => `last used ${new Date(at).getDate()} ${new Date(at).toLocaleString('en-US', { month: 'short' })}`;
 const FAILED = "Couldn't remove that. Try again.";
 
-function opened(at: string) {
+function dayTime(at: string) {
   const d = new Date(at);
-  return `Opened ${d.getDate()} ${d.toLocaleString('en-US', { month: 'short' })}, ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+  return `${d.getDate()} ${d.toLocaleString('en-US', { month: 'short' })}, ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
 function poll(load: () => unknown) {
@@ -164,6 +164,7 @@ export function useWindows(boxes: HTMLElement[]) {
 
   const show = useCallback(() => (setOpen(true), void load()), [load]);
   const line = all && (all.count > 1 || (cut && all.count > 0)) && <WindowsLine at={boxes} count={all.count} onOpen={show} />;
+  const live = (w: Pairings['list'][number]) => !w.revoked && !w.closed;
   const sheets = all && (
     <>
       <Sheet open={open} onClose={close} title="Chat windows" variant={matchMedia('(min-width: 768px)').matches ? 'side' : 'bottom'}>
@@ -172,10 +173,14 @@ export function useWindows(boxes: HTMLElement[]) {
           {all.devices?.map((d) => (
             <li key={d.device} className="row spread" tabIndex={-1}>
               <div>
-                {opened(d.made)}
-                <div className="note">Remembered</div>
-                <div className="note">{lastUsed(d.last)}</div>
-                {d.self && <div className="note">This window</div>}
+                Remembered browser<span className="note">{` · Added ${dayTime(d.made)} · ${lastUsed(d.last)}`}</span>
+                {all.list.filter((w) => w.device === d.device && live(w)).map((w) => (
+                  <div key={w.pair}>
+                    Opened {dayTime(w.at)}
+                    {w.self && <div className="note">This window</div>}
+                  </div>
+                ))}
+                {!all.list.some((w) => w.device === d.device && live(w)) && <div className="note">No windows open right now</div>}
               </div>
               <button
                 type="button"
@@ -193,10 +198,10 @@ export function useWindows(boxes: HTMLElement[]) {
               </button>
             </li>
           ))}
-          {[...all.list].filter((w) => !w.device).reverse().map((w) => (
+          {all.list.filter((w) => !w.device || (live(w) && !all.devices?.some((d) => d.device === w.device))).reverse().map((w) => (
             <li key={w.pair} className="row spread" tabIndex={-1}>
               <div>
-                {opened(w.at)}
+                Opened {dayTime(w.at)}
                 {w.self && <div className="note">This window</div>}
               </div>
               {w.revoked || w.closed ? <span className="note">{w.revoked ? 'Removed' : 'Closed'}</span> : (
