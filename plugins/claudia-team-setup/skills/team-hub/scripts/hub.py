@@ -22,7 +22,8 @@ link or the owner's password (row 650) confirmed, is confirmed. The password is 
 opened and in no other; a change removes every other remembered browser, cuts every other window and changes the hub key. The rest of this paragraph is about confirmed and remembered windows.
 Chat (memory, but for what is waiting and for attached files): the page pairs once with a single-use code (that link also remembers the
 browser until it has been idle 15 minutes, P241, row 650) and then signs its requests; a
-reload goes on with the same pairing, which lapses after some minutes without a signed request. A signed message, typed in chat or in a card's comment box, goes to the
+reload goes on with the same pairing, which lapses after some minutes without a signed request, or BYE_GRACE seconds after its tab
+is closed when its browser is remembered (card 901). A signed message, typed in chat or in a card's comment box, goes to the
 session bound to its row, and only that session's direct answer to it comes back (a comment's answer is also copied onto the card).
 A session can also queue a question for the owner (`ask`), only while a built page is served (the built-in one has no chat (P202)
 view). Every open question shows in its own chat, one per session (P249); the owner's signed
@@ -60,6 +61,7 @@ Subcommands:
   ensure   [--project P] [--state-dir D]   start the hub hidden when a team exists and none runs (prints nothing)
   open     [--project P] [--state-dir D]   ensure, then open the page in the browser
                   --if-closed              open it only when the running hub has seen no window lately; starts nothing
+                                           no automatic open (this, --auto, a start's own) comes in a hub's first 75 s (card 901)
                   --auto                   a session's own reopen: its link confirms no remembered browser (P253)
                                            the link opens at http://claudia.localhost/ when port 80 proves it is this hub's on 127.0.0.1 and, where the PC has it, on ::1 (P260),
                                            and the name resolves to this PC only (P264), else at 127.0.0.1 (P259)
@@ -199,6 +201,8 @@ TOP = ["tech-lead", "sales-manager", "advisor", "optimization", "project-manager
 CHAT_MAXT, CHAT_MAXBODY, CHAT_KEEP, CHAT_PER_MIN = 4000, 65536, 200, 30
 ROOM_PER_MIN, ROOM_PER_HOUR = 4, 40  # room sends a minute and an hour, each once whatever the member count
 MAXPAIR, CODE_TTL = 5, 60
+# (card 901) a closing tab's goodbye cuts its window's lease to BYE_GRACE seconds: a reload says goodbye too, and goes on inside them
+BYE_GRACE = 15
 # a window unheard from for LEASE seconds gives up its slot; MAXMADE link pairings at most are made in one run (a remembered
 # browser's sign-in is no part of that, P241)
 LEASE, MAXMADE = 240, 20
@@ -218,6 +222,7 @@ DEVWIN = 10
 # a window is "open" while a page request of the last SEEN seconds; automatic opens: one in OPEN_GAP, AUTO_OPENS per run
 # and OPENS_HOUR an hour across runs
 SEEN, OPEN_GAP, AUTO_OPENS, OPENS_HOUR = 180, 60, 3, 3
+START_WAIT = 75  # (card 901) after a hub start no automatic open for this long, so an open tab's 30 s beat gets back first
 AGENTS_KEEP = 300  # how long the last good agents list stands in for a failed `claude agents`
 AGENTS_TIMEOUT = 15  # seconds one `claude agents --json` may take
 WEB_RETRY = 30  # (row 730) seconds between two tries at the web port while it is not held; a selftest lowers it
@@ -294,7 +299,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
          "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices", "/api/chat/violation", "/api/chat/retry",
-         "/api/board/push/confirm", "/api/update", "/api/action")
+         "/api/board/push/confirm", "/api/update", "/api/action", "/api/chat/bye")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -4596,7 +4601,8 @@ def board_rows(project):
 # unconfirmed messages by naming the page's own Origin; no key is needed for that. It is shown as unconfirmed, not listed.
 # only shown: every pairing is listed with its time in GET /api/chat and can be revoked, MAXPAIR slots are open at
 # a time (links only: a remembered browser's sign-in has its own pool of DEVWIN a browser, P251) and a run makes at most MAXMADE link pairings (a sign-in makes none of those, P241). A pairing with no signed request for LEASE seconds lapses: it can
-# never sign again and its slot is free, but what it queued stays, until the owner removes it.
+# never sign again and its slot is free, but what it queued stays, until the owner removes it. A closing tab's goodbye cuts that
+# to BYE_GRACE seconds (card 901): it needs the pairing's own secret and can only shorten that window's lease.
 # A revoked pairing can still read that list (GET /api/chat/windows), so a window cut off by another one sees it.
 # (row 650) The password route asks for a browser's headers, which any local program can forge: the password, a 4-digit PIN
 # (owner, 2026-12-21), is the whole boundary. Wrong tries are slowed, never locked (row 679, P9a): at most one try every 3 s hub-wide,
@@ -5570,6 +5576,7 @@ class ChatStore:
         self.group_told = (None, -1e9, 0)  # memory only: id of the work last told to the Community Manager's own listener, when, how often
         # when a page last asked anything, when a window was last opened, automatic opens of this run and their file
         self.window_at, self.opened_at, self.auto_opens, self.opens_file = None, None, 0, None
+        self.hub_born, self.sleep = None, time.sleep  # (card 901) when this hub started, on its clock; the start window's wait
         self.files, self.added = {}, collections.deque()  # file id -> one held or sent copy
         self.sent, self.rsent, self.rhour = collections.deque(), collections.deque(), collections.deque()  # send times: all and rooms (a minute), rooms (an hour)
         self.seen = {}  # row (or room id) -> id of the last message the owner has read
@@ -7578,7 +7585,8 @@ class ChatStore:
         """True for the one caller that should open a window now: the check and the mark are one step."""
         with self.lock:
             now = self.clock()
-            if (self.window_at is not None and now - self.window_at <= SEEN
+            if (self.hub_born is not None and now - self.hub_born < START_WAIT
+                    or self.window_at is not None and now - self.window_at <= SEEN
                     or self.opened_at is not None and now - self.opened_at < OPEN_GAP
                     or self.auto_opens >= AUTO_OPENS
                     or self.opens_file and not count_open(self.opens_file)):
@@ -7636,14 +7644,32 @@ class ChatStore:
             if not hmac.compare_digest(sig.encode("utf-8"), want.encode("ascii")) or int(seq) <= p["seq"]:
                 return None
             p["seq"], p["seen"] = int(seq), self.clock()
+            if p.get("bye") and p["seq"] > p["bye"][0]:  # (card 901) sent after the goodbye: the page went on
+                p["bye"] = None
             if p.get("device") and self.devices:
                 self.devices.touch(p["device"])
             return p["secret"]
 
+    def bye(self, port, pid, last, nonce, sig):
+        """(card 901) A closing tab's goodbye: its window has BYE_GRACE seconds left, unless a request numbered above `last`, the last
+        number the page used, comes in. True when taken. sig is made at the pairing, as signing may not finish while a tab closes, so it
+        holds seq 0, which verify never takes, and `last` is outside it and never becomes the pairing's own number: a changed
+        or repeated goodbye can only close this window or leave it its normal lease. Only a window with a remembered browser, which can sign in again."""
+        with self.lock:
+            self._lapse()
+            p = self.pairs.get(pid)
+            if (not p or p["revoked"] or p["closed"] or not p.get("device") or not re.fullmatch(r"0|[1-9][0-9]{0,14}", last)
+                    or not hmac.compare_digest(sig.encode("utf-8"), sign_request(
+                        p["secret"], "POST", "/api/chat/bye", port, pid, "0", nonce, b"").encode("ascii"))):
+                return False
+            if int(last) >= p["seq"] and not p.get("bye"):  # below it the page has gone on since
+                p["bye"] = (int(last), self.clock())
+            return True
+
     def _lapse(self):  # lock held. For good: the slot may be taken by now. Nothing it queued or is owed is touched
         now = self.clock()
         for p in self.pairs.values():
-            if not p["revoked"] and now - p["seen"] > self.lease:
+            if not p["revoked"] and (now - p["seen"] > self.lease or p.get("bye") and now - p["bye"][1] > BYE_GRACE):
                 p["closed"] = True
         for i in [i for i, p in self.pairs.items() if p["closed"] and p.get("via") == "device"]:
             del self.pairs[i]  # a sign-in makes one on each tab open: they do not pile up (P241)
@@ -10096,6 +10122,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.device_login(hub, port, nonce)
         if path == "/api/device/password":
             return self.device_password(hub, port, nonce)
+        if path == "/api/chat/bye":  # before window_seen: a page that closes is no page heard (card 901)
+            if (self.headers.get("Origin") != "http://" + self.headers.get("Host") or self.headers.get("Sec-Fetch-Site") != "same-origin"
+                    or not HEX32.fullmatch(nonce)):
+                return self.refuse(403)
+            if self.read_body(0) is None:
+                return
+            ok = hub.chat.bye(port, self.headers.get("X-Hub-Pair") or "", self.headers.get("X-Hub-Seq") or "", nonce, self.headers.get("X-Hub-Sig") or "")
+            return self.js(200, {}) if ok else self.refuse(403)
         if path in SESSION_ROUTES:
             return self.session(hub, path, nonce, given)
         digest = ""  # set for a page request: its proof is checked before any body is read
@@ -11090,6 +11124,7 @@ def serve_run(project, claude, state_dir):
     """Returns why it ended: a fixed word (P235). "lost the lock": another serve holds the lock, as a healthy hub already
     serving does; "port busy": this serve holds the lock and something else holds the port (P237)."""
     # "auto": by `ensure`; "open": by `open`, which opens the window itself; "update": by the hub an update replaced
+    # "" (also `open --auto`): this hub opens it
     how = os.environ.pop("TEAM_HUB_START", "")
     project = os.path.abspath(project)
     st = load_state(state_dir, project)
@@ -11156,6 +11191,7 @@ def serve_run(project, claude, state_dir):
     hub.chat.pw_watch()  # (row 650) a change made while no hub ran takes hold before the first request
     # a scratch state folder never opens a window by itself, nor takes the web port (row 730)
     default = norm(os.path.abspath(state_dir)) == norm(DEFAULT_STATE_DIR)
+    hub.chat.hub_born = hub.chat.clock()  # (card 901) from here, not from the wait for an older hub to leave
     if how not in ("open", "update") and default:  # after an update the owner's page is already open
         threading.Thread(target=start_window, args=(hub, st["port"]), daemon=True).start()
     home = os.path.join(os.path.expanduser("~"), ".claude")
@@ -11673,6 +11709,8 @@ def spawn_serve(script, project, state_dir, how):
 
 
 def ensure(project, state_dir, opening=False):
+    """opening: True by `open`, which opens the window itself; None by `open --auto`, whose new hub opens its own after
+    START_WAIT (card 901); False the keep-up."""
     if not has_team(project):
         return
     st = load_state(state_dir, project)
@@ -11713,7 +11751,7 @@ def ensure(project, state_dir, opening=False):
         else:
             kind = None  # today's behaviour: a new serve waits for the old hub to leave
     try:
-        spawn_serve(os.path.abspath(__file__), project, state_dir, "open" if opening else "auto")
+        spawn_serve(os.path.abspath(__file__), project, state_dir, "open" if opening else "" if opening is None else "auto")
     except OSError as e:
         ensure_log(state_dir, "failed", "%s: %s" % (why, type(e).__name__), once=True)  # P235: the same failure logs once
         raise
@@ -11869,14 +11907,14 @@ def task_hint(state_dir):
 
 
 def open_hub(project, state_dir, wait=10, auto=False):
-    """auto: an agent's reopen; its link never confirms a remembered browser. One the owner opens does, and so does the
+    """auto: an agent's reopen, opening only when the hub grants an automatic open (card 901); its link never confirms a remembered browser. One the owner opens does, and so does the
     password (P253, row 650).
     The link opens on http://claudia.localhost/ when WEB_PORT answers with this hub's own proof on 127.0.0.1 and, where the PC
     has an IPv6 loopback, on ::1 too (P260), and the name resolves to this PC only (P264), else on 127.0.0.1 (P259)."""
     if not has_team(project):
         print("No team here yet: run /claudia-team-setup:start-team first.")
         return
-    ensure(project, state_dir, True)
+    ensure(project, state_dir, None if auto else True)
     end = time.time() + wait  # 10 s: a squatter on the port makes serve retry on a free one
     while True:
         st = load_state(state_dir, project)
@@ -11887,18 +11925,34 @@ def open_hub(project, state_dir, wait=10, auto=False):
             return
         time.sleep(0.25)
     numeric = "http://127.0.0.1:%d/" % st["port"]
-    gone = " (claudia.localhost resolves outside this PC)" if outside(resolve_name()) else "" if health(WEB_PORT, st["key"], project) else " (port %d is not available)" % WEB_PORT  # (P259) one proof request, never the key; a stranger on the port fails it
-    if not gone and has_v6_loopback() and not health(WEB_PORT, st["key"], project, "::1"):  # (P260) the name may resolve to ::1 first
-        gone = " (port %d is not available on [::1])" % WEB_PORT
-    if not gone:
-        web = "http://claudia.localhost%s/" % ("" if WEB_PORT == 80 else ":%d" % WEB_PORT)
-        show(st["port"], st["key"], auto, web[:-1])
-        print("Claudia is open in your browser: " + web)
-        print("Also at " + numeric)
+    base, gone = page_address(st["port"], st["key"], project)
+    web = base + "/" if base else numeric
+    if auto and not claim_window(st):  # (card 901) the same check as every automatic open
+        print("Claudia opened no window: one was heard or opened lately, or the hub has just started. It is at " + web)
     else:
-        show(st["port"], st["key"], auto)
-        print("Claudia is open in your browser: " + numeric + gone)
+        show(st["port"], st["key"], auto, base)
+        print("Claudia is open in your browser: " + web + gone)
+        if base:
+            print("Also at " + numeric)
     task_hint(state_dir)
+
+
+def page_address(port, key, project):
+    """The one address choice, for `open` and every automatic open (card 901): (the claudia.localhost base, "") or (None, why
+    the page is on 127.0.0.1). One proof request a listener, never the key; a stranger on the port fails it (P259, P260, P264)."""
+    gone = " (claudia.localhost resolves outside this PC)" if outside(resolve_name()) else "" if health(WEB_PORT, key, project) else " (port %d is not available)" % WEB_PORT
+    if not gone and has_v6_loopback() and not health(WEB_PORT, key, project, "::1"):  # (P260) the name may resolve to ::1 first
+        gone = " (port %d is not available on [::1])" % WEB_PORT
+    return (None, gone) if gone else ("http://claudia.localhost%s" % ("" if WEB_PORT == 80 else ":%d" % WEB_PORT), "")
+
+
+def claim_window(st):
+    """True when the running hub gives this caller the one automatic open, asked with the key's proof."""
+    body, n = b"{}", secrets.token_hex(16)
+    got = session_call(st, "POST", "/api/window/claim", {
+        "Content-Type": "application/json", "X-Hub-Proof": proof(
+            st["key"], "i", st["port"], "POST|/api/window/claim|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+    return bool(got and got[0] == 200 and got[1].get("open") is True)
 
 
 def show(port, key, auto=False, base=None):
@@ -11913,9 +11967,14 @@ def remote():
 
 
 def start_window(hub, port):
-    """At a hub start: the window comes back, unless one is already there."""
-    if not remote() and hub.chat.claim_open():
-        show(port, hub.key, True)
+    """At a hub start: START_WAIT seconds later the window comes back, unless a page was heard (card 901)."""
+    chat = hub.chat
+    if remote():
+        return
+    while chat.hub_born is not None and (left := chat.hub_born + START_WAIT - chat.clock()) > 0:  # a sleep may end early
+        chat.sleep(left)
+    if chat.claim_open():
+        show(port, hub.key, True, page_address(port, hub.key, hub.project)[0])
 
 
 def open_if_closed(project, state_dir):
@@ -11923,12 +11982,8 @@ def open_if_closed(project, state_dir):
     st, proj = (None, project) if remote() or not has_team(project) else client_read(state_dir, project)  # (P267)
     if not (st and health(st["port"], st["key"], proj)):
         return
-    body, n = b"{}", secrets.token_hex(16)
-    got = session_call(st, "POST", "/api/window/claim", {
-        "Content-Type": "application/json", "X-Hub-Proof": proof(
-            st["key"], "i", st["port"], "POST|/api/window/claim|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
-    if got and got[0] == 200 and got[1].get("open") is True:
-        show(st["port"], st["key"], True)
+    if claim_window(st):
+        show(st["port"], st["key"], True, page_address(st["port"], st["key"], proj)[0])
 
 
 def resolve_name(name="claudia.localhost"):
@@ -14210,6 +14265,8 @@ def selftest():
     with socket.socket() as s:  # (P259) the web listener of every serve and test in this run binds this port, never 80
         s.bind(("127.0.0.1", 0))
         globals()["WEB_PORT"] = s.getsockname()[1]
+    real_wait = globals().get("START_WAIT")
+    globals()["START_WAIT"] = 0  # (card 901) the older rows open at once; start_wait_selftest runs the real wait
     # (row 624) the older tests call the store with no window and mean the owner's; row624_selftest runs the real rule
     global REAL_CONFIRMED
     REAL_CONFIRMED = ChatStore._confirmed
@@ -14239,6 +14296,7 @@ def selftest():
         ChatStore._confirmed = REAL_CONFIRMED
         webbrowser.open = real_open
         globals()["WEB_PORT"] = real_web
+        globals()["START_WAIT"] = real_wait
         os.environ.update(env)
     print("hub selftest ok")
 
@@ -17714,6 +17772,8 @@ def run_selftest():
             attach_selftest(hub, port, req, proj, tmp)
             lease_selftest(tmp)
             window_selftest(hub, port, req, proj, tmp)
+            start_wait_selftest(hub, port, req, proj, tmp)
+            bye_selftest(hub, port, req, tmp)
             device_selftest(hub, port, req, proj, tmp)
             password_selftest(hub, port, req, proj, tmp)
             device_store_selftest(tmp)
@@ -19529,6 +19589,7 @@ def chat_selftest(hub, port, req, proj, tmp):
     assert code not in said and hub.key not in said and pair(code)[0] == 200
     # (P253) `open --auto` asks for an automatic code and the page link is made from it; the flag is read by the command line, a plain `open` and an unknown flag as before
     globals()["ensure"], webbrowser.open, sys.stdout = (lambda *a: None), urls.append, io.StringIO()
+    hub.chat = ChatStore()  # (card 901) the plain `open` above would hold an automatic one back for OPEN_GAP
     try:
         open_hub(proj, osd, wait=2, auto=True)
     finally:
@@ -19629,6 +19690,66 @@ def lease_selftest(tmp):
     assert pairing()[0] == 409 and cs.new_code(secrets.token_hex(16))[0] == 409, "past the run cap"
     view = cs.view(None)[1]["pairings"]
     assert view["made"] == view["max"] == MAXPAIR, view
+
+
+def bye_selftest(hub, port, req, tmp):
+    """(card 901) The goodbye of a closing tab: its window stops counting BYE_GRACE seconds later, unless it goes on after it."""
+    was, now = hub.chat, [500.0]
+    path, own = "/api/chat/bye", {"Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"}
+
+    def fresh(devices=True):
+        hub.chat = ChatStore(lambda: now[0])
+        if devices:
+            hub.chat.devices = Devices(os.path.join(tmp, "bye-%s.json" % secrets.token_hex(4)))
+        return hub.chat.pair(hub.chat.new_code(secrets.token_hex(16))[1]["code"])[1]
+
+    def ok(p, seq):
+        n = secrets.token_hex(16)
+        sig = sign_request(bytes.fromhex(p["seal"]), "GET", "/api/chat", port, p["pair"], str(seq), n, b"")
+        return hub.chat.verify("GET", "/api/chat", port, p["pair"], str(seq), n, b"", sig) is not None
+
+    def bye(p, seq, seal=None, heads=own):
+        n = secrets.token_hex(16)
+        sig = sign_request(bytes.fromhex(seal or p["seal"]), "POST", path, port, p["pair"], "0", n, b"")
+        return req("POST", path, dict(heads, **{"Content-Type": "application/json", "X-Hub-Nonce": n, "X-Hub-Pair": p["pair"],
+                                                "X-Hub-Seq": str(seq), "X-Hub-Sig": sig}), b"")[0]
+
+    live = lambda: hub.chat.view(None)[1]["pairings"]["count"]
+    try:
+        # closed: counted for the grace, then gone for good; the goodbye itself is no sign of an open page
+        p = fresh()
+        assert ok(p, 5) and bye(p, 5) == 200 and hub.chat.window_at is None, "the goodbye was not taken"
+        now[0] += BYE_GRACE
+        assert live() == 1, "closed before the grace was over"
+        now[0] += 1
+        assert live() == 0 and not ok(p, 6), "a closed tab is still counted, or still signs"
+
+        # a reload goes on: only a number above the goodbye's brings the lease back, and an older goodbye than the last request is too late
+        p = fresh()
+        assert ok(p, 5) and bye(p, 6) == 200 and ok(p, 6), "a request sent before the goodbye is still served"
+        now[0] += BYE_GRACE + 1
+        assert live() == 0, "a late request brought the lease back"
+        p = fresh()
+        assert ok(p, 5) and bye(p, 6) == 200
+        now[0] += 5
+        assert ok(p, 7) and bye(p, 6) == 200
+        now[0] += BYE_GRACE + 1
+        assert live() == 1 and ok(p, 8), "the window that went on was closed"
+
+        # refused, and nothing moves: another secret, no browser, a number that is none, a window with no remembered browser
+        for got in (bye(p, 8, seal=secrets.token_hex(32)), bye(p, 8, heads={}), bye(p, 8, heads=dict(own, Origin="http://a.test")),
+                    bye({"pair": secrets.token_hex(8), "seal": p["seal"]}, 8), *(bye(p, x) for x in ("", "-1", "8.0", "x", "1" * 16))):
+            assert got == 403, got
+        now[0] += BYE_GRACE + 1
+        assert live() == 1 and ok(p, 9), "a refused goodbye closed the window"
+        hub.chat.revoke(p["pair"], None)
+        assert bye(p, 9) == 403, "a removed window's goodbye was taken"
+        p = fresh(False)
+        assert ok(p, 1) and bye(p, 1) == 403, "a window that can't sign itself in again said goodbye"
+        now[0] += BYE_GRACE + 1
+        assert live() == 1 and ok(p, 2), "a window that can't sign itself in again was cut short"
+    finally:
+        hub.chat = was
 
 
 def media_selftest(hub, port, req, proj, tmp):
@@ -19828,6 +19949,71 @@ def find_claude_selftest(_f, _now):
     assert f() == [1] and f.current() is None, "a failed refresh did not answer with the last list"
 
 
+def start_wait_selftest(hub, port, req, proj, tmp):
+    """(card 901) After a hub start no automatic open for START_WAIT seconds, then only when no page was heard; a plain
+    `open` never waits."""
+    now, urls, started = [100.0], [], []
+    was = hub.chat, webbrowser.open, globals()["START_WAIT"], globals()["ensure"], sys.stdout, subprocess.Popen
+    sd = os.path.join(tmp, "start-wait-state")
+    os.makedirs(sd)
+    write_state(state_file(sd, proj), {"project": norm(proj), "port": port, "key": hub.key})
+    webbrowser.open = urls.append
+    globals().update(START_WAIT=75, ensure=lambda p, d, opening=False: started.append(opening))
+    sys.stdout = io.StringIO()
+    if_closed = lambda: open_if_closed(proj, sd)
+    reopen = lambda: open_hub(proj, sd, wait=2, auto=True)
+
+    def fresh():  # a hub that has just started
+        hub.chat = ChatStore(lambda: now[0])
+        hub.chat.hub_born = now[0]
+
+    def tab_returns(left):  # the open tab's beat, 60 s after the start
+        now[0] += 60
+        assert req("GET", "/api/chat/others", {"Test-Signer": hub.key})[0] == 200
+        now[0] += max(0, left - 60)
+
+    def silence(left):
+        now[0] += 74
+        if_closed()
+        reopen()
+        assert not urls, "opened 74 s after a start"
+        now[0] += 1
+
+    try:
+        fresh()
+        if_closed()
+        reopen()
+        assert not urls, "an automatic open just after a hub start"
+        hub.chat.sleep = tab_returns
+        start_window(hub, port)
+        if_closed()
+        reopen()
+        assert not urls, "opened over a tab that came back"
+        # no page at all: the start's window opens at 75 s, once, and so would either command
+        fresh()
+        hub.chat.sleep = silence
+        start_window(hub, port)
+        assert len(urls) == 1 and len(hub.chat.autos) == 1, ("no automatic open after a silent wait", len(urls))
+        for n, opener in enumerate((if_closed, reopen), 2):
+            fresh()
+            now[0] += 75
+            opener()
+            assert len(urls) == n and len(hub.chat.autos) == 1, ("no automatic open at 75 s", n, len(urls))
+        # the owner's `open` is immediate
+        fresh()
+        open_hub(proj, sd, wait=2)
+        assert len(urls) == 4 and not hub.chat.autos, "a plain `open` waited"
+        # a hub that `open --auto` starts opens its own window after the wait, as no one else would
+        assert started[-1] is True and set(started[:-1]) == {None}, started
+        envs = []
+        subprocess.Popen = lambda cmd, **kw: envs.append(kw["env"]["TEAM_HUB_START"])
+        was[3](proj, os.path.join(tmp, "start-wait-cold"), None)
+        assert envs == [""], envs
+    finally:
+        hub.chat, webbrowser.open, sys.stdout, subprocess.Popen = was[0], was[1], was[4], was[5]
+        globals().update(START_WAIT=was[2], ensure=was[3])
+
+
 def window_selftest(hub, port, req, proj, tmp):
     """One open when no window is there, the caps, the start lock and no port fallback."""
     now, urls, was = [100.0], [], (hub.chat, webbrowser.open, DEFAULT_STATE_DIR, make_server)
@@ -19906,6 +20092,7 @@ def window_selftest(hub, port, req, proj, tmp):
         # a hub start, in this process: the default folder opens one window, a scratch folder and `open`'s start none
         class Stop(Exception):
             pass
+        marks = []
 
         def mk(h, p):
             s = was[3](h, p)
@@ -19918,6 +20105,7 @@ def window_selftest(hub, port, req, proj, tmp):
                 time.sleep(0.3)
                 beside.append((start_lock(state_file(rsd, proj)[:-5] + ".lock"), serve(proj, "x", rsd), len(made)))
                 s.shutdown()
+                marks.append(getattr(h.chat, "hub_born", None))
                 raise Stop
 
             s.handle_request = stop
@@ -19925,6 +20113,7 @@ def window_selftest(hub, port, req, proj, tmp):
             return s
 
         globals()["make_server"] = mk
+        marks.clear()
         for name, how, default, wanted in (("start-a", "", True, 1), ("start-b", "", False, 0), ("start-c", "open", True, 0),
                                            ("start-d", "auto", True, 1)):
             rsd, made, beside, before = os.path.join(tmp, name), [], [], len(urls)
@@ -19937,6 +20126,7 @@ def window_selftest(hub, port, req, proj, tmp):
             assert len(urls) - before == wanted and "TEAM_HUB_START" not in os.environ, (name, len(urls) - before)
             # while it runs: the lock is taken, and a second start binds nothing
             assert beside == [(None, None, 1)], (name, beside)
+        assert marks and None not in marks, "a hub start left no mark for the wait (card 901): %r" % marks
         # the lock is free again after the hub ended
         free = start_lock(state_file(rsd, proj)[:-5] + ".lock")
         assert free
@@ -20694,6 +20884,8 @@ def web_selftest(hub, port, req, proj, tmp):
             write_state(state_file(osd, project), {"project": norm(project), "port": port, "key": hub.key})
             real = globals()["ensure"], webbrowser.open, sys.stdout
             globals()["ensure"], webbrowser.open, sys.stdout = (lambda *a: None), urls.append, io.StringIO()
+            hub.chat.window_at = hub.chat.opened_at = None  # (card 901) nothing lately, so `--auto` may open
+            hub.chat.auto_opens = 0
             try:
                 open_hub(project, osd, wait=2, **kw)
                 said = sys.stdout.getvalue()
@@ -20705,6 +20897,16 @@ def web_selftest(hub, port, req, proj, tmp):
             u, lines = opened(**kw)
             assert u.startswith("http://claudia.localhost:%d/#k=%s&p=" % (wp, hub.key)), "(P259) the link's address: %r" % u
             assert lines[:2] == ["Claudia is open in your browser: http://claudia.localhost:%d/" % wp, "Also at " + numeric], "(P259) %r" % lines
+        was_chat, was_open = hub.chat, webbrowser.open
+        webbrowser.open = urls.append
+        try:
+            for opener in (lambda: start_window(hub, port), lambda: open_if_closed(proj, osd)):
+                hub.chat = ChatStore()
+                opener()
+                u = urls.pop()
+                assert u.startswith("http://claudia.localhost:%d/#k=%s&p=" % (wp, hub.key)), "(card 901) an automatic open used another address: %r" % u
+        finally:
+            hub.chat, webbrowser.open = was_chat, was_open
         # (P260) port busy with a stranger answering any health JSON: no proof, so the numeric link and a line that says which address works
         web.shutdown()
         web.server_close()
@@ -21257,6 +21459,8 @@ def device_push_selftest(hub, port, req, proj, tmp):
             seen, real = [], (globals()["ensure"], webbrowser.open, sys.stdout)
             write_state(state_file(sd, pj), {"project": norm(pj), "port": port, "key": hub.key})
             globals()["ensure"], webbrowser.open, sys.stdout = (lambda *a: None), seen.append, io.StringIO()
+            hub.chat.window_at = hub.chat.opened_at = None  # (card 901) nothing lately, so `--auto` may open
+            hub.chat.auto_opens = 0
             try:
                 open_hub(pj, sd, wait=2, auto=auto)
             finally:
