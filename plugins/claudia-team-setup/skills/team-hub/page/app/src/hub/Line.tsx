@@ -317,31 +317,45 @@ function placeUnderGear(gear: HTMLElement, menu: HTMLElement) {
   Object.assign(menu.style, { top: `${r.bottom + 4}px`, right: `${Math.max(8, document.documentElement.clientWidth - r.right)}px` });
 }
 
+const clears = new Map<number, 'busy' | 'failed'>();
+const profiles = new Set<number>();
+export const chatClearOf = (chatId: number) => clears.get(chatId);
+export async function sendChatClear(chatId: number, row: string | undefined) {
+  if (clears.get(chatId) === 'busy') return;
+  clears.set(chatId, 'busy');
+  changed();
+  try {
+    if (!row) throw new Error('no row');
+    toast(await clearAll(row));
+    clears.delete(chatId);
+  } catch {
+    clears.set(chatId, 'failed');
+    if (!profiles.has(chatId)) toast(copy.errors.generic);
+  }
+  changed();
+}
+
 export function Profile({ chatId }: { chatId: number; avatar: string | null; name: string }) {
   const now = inState(chatId);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const [open, setOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const run = useSyncExternalStore(subscribe, () => chatClearOf(chatId));
+  const busy = run === 'busy';
+  const failed = run === 'failed';
+  useEffect(() => (profiles.add(chatId), () => void profiles.delete(chatId)), [chatId]);
   const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => void (clearing && cancel.current?.focus()), [clearing]);
+  useEffect(() => void ((clearing || failed) && cancel.current?.focus()), [clearing, failed]);
   const wide = matchMedia('(min-width: 768px)').matches;
-  const clear = async () => {
-    if (busy) return;
-    setBusy(true);
-    setFailed(false);
-    try {
-      if (!now?.row) throw new Error('no row');
-      toast(await clearAll(now.row));
-      setClearing(false);
-    } catch {
-      setFailed(true);
-    }
-    setBusy(false);
+  const clear = () => {
+    setClearing(false);
+    void sendChatClear(chatId, now?.row);
   };
-  const stay = () => !busy && (setClearing(false), setFailed(false));
+  const stay = () => {
+    setClearing(false);
+    if (failed) (clears.delete(chatId), changed());
+  };
   return (
     <>
       <button type="button" className="icon-btn" aria-label={copy.chat.more} aria-expanded={open} popoverTarget={menuId} onClick={(e) => placeUnderGear(e.currentTarget, menu.current!)}><GearIcon /></button>
@@ -352,14 +366,14 @@ export function Profile({ chatId }: { chatId: number; avatar: string | null; nam
       }}>
         <div className="pc-menu">
           {now?.link && <button type="button" onClick={() => (menu.current?.hidePopover(), location.assign(now.link!))}><MenuIcon name="link" />Open in Claude</button>}
-          <button type="button" className="pc-danger" onClick={() => (menu.current?.hidePopover(), setClearing(true))}><MenuIcon name="trash" />Clear conversation</button>
+          <button type="button" className="pc-danger" disabled={busy} onClick={() => (menu.current?.hidePopover(), setClearing(true))}><MenuIcon name="trash" />Clear conversation</button>
         </div>
       </div>
-      <Sheet open={clearing} onClose={stay} closeDisabled={busy} title="Clear this conversation?" variant={wide ? 'side' : 'bottom'}>
+      <Sheet open={clearing || failed} onClose={stay} title="Clear this conversation?" variant={wide ? 'side' : 'bottom'}>
         <p>This removes every message here from this PC, with its pictures and files. Waiting questions stay. You can&apos;t undo this.</p>
         {failed && <p className="msg err" role="status">{copy.errors.generic}</p>}
-        <button type="button" className="btn ghost block pc-danger" disabled={busy} aria-busy={busy} onClick={() => void clear()}>Clear</button>
-        <button type="button" className="btn ghost block" ref={cancel} disabled={busy} onClick={stay}>Cancel</button>
+        <button type="button" className="btn ghost block pc-danger" onClick={clear}>Clear</button>
+        <button type="button" className="btn ghost block" ref={cancel} onClick={stay}>Cancel</button>
       </Sheet>
     </>
   );
