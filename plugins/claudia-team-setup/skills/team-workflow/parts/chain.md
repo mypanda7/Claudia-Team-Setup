@@ -59,7 +59,7 @@
    It also refuses a COMMIT line that does
    not start with a commit, and a record where no VERIFY line names the newest COMMIT line's commit, so the newest COMMIT
    line stays last (PS88). The one other COMMIT form that passes is `COMMIT: not applicable: <why>`, for a piece with no
-   commit (PS88). Its ok is about what the lines say: it runs no check, and QA still reads the check command's own run
+   commit (PS88); `--qa` still wants its full check (card 912). Its ok is about what the lines say: it runs no check, and QA still reads the check command's own run
    (PS88).
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
    project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with no screenshots report line

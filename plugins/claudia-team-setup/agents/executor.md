@@ -208,7 +208,7 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    does not name each work copy whose path (drive or scratchpad) stands right after the words "work copy" or "worktree" in
    the result (of a list of paths only the first is read, M0763). Run the full check through `records run` too, then `team.py records full-line <its log> <record>...` writes the
    full-check line into each record whose newest commit is the one it ran on or is held by it, when that run passed and so did every full-run line in its log (card 912). The one other COMMIT form that passes is
-   `COMMIT: not applicable: <why>`, for a piece with no commit (PS88). It also wants each command in backticks on a VERIFY line of the record's `## Brief` in a
+   `COMMIT: not applicable: <why>`, for a piece with no commit (PS88); `--qa` still wants its full check (card 912). It also wants each command in backticks on a VERIFY line of the record's `## Brief` in a
    VERIFY line of `## Result`, or under NOT DONE, NOT RUN or NOT PROVEN, and each `OWNER ANSWERS` entry that declares a
    change to carry the answer's id (owner, 2026-12-26, card 866). Its ok is about what the lines say: it runs no check (PS88).
    Then run the records check before handing the piece over (owner, 2026-12-14, P191): `team.py records check-commit
