@@ -3172,6 +3172,10 @@ def rec_run(a) -> None:
     dirty = changed_files(top, "normal")
     if dirty:
         refuse(f"{len(dirty)} change(s) in {top} that are not in {head[:7]}, such as {dirty[0].strip()}: commit first, or use a clean work copy")
+    named = [x for flag, x in zip(argv, argv[1:]) if flag == "--commit"] + [x[9:] for x in argv if x.startswith("--commit=")]
+    others = [x for x in named if run_git(top, "rev-parse", "--verify", "-q", x + "^{commit}", check=False).strip() not in ("", head)]
+    if others:
+        refuse(f"the command checks {others[0]}, but {top} is on {head[:7]}: use a work copy on the commit to check")
     others = [x for x in argv if COMMIT_ID.fullmatch(x) and not head.startswith(x)
               and run_git(top, "rev-parse", "--verify", "-q", x + "^{commit}", check=False).strip()]
     if others and not re.search(r"(?i)(?:^|[\\/])git(?:\.exe)?$", argv[0]):
@@ -3296,7 +3300,8 @@ def handoff_selftest() -> None:
         for name in ("P1", "P2", "P3", "P4", "P9"):
             (r / ".handoff" / "t1" / f"record-{name}.md").write_text("## Result\n", encoding="utf-8")
         subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        subprocess.run(git + ["commit", "-qm", "records"], check=True, env=dict(os.environ, GIT_COMMITTER_DATE="2026-12-28T23:59:59+08:00"))
+        subprocess.run(git + ["commit", "-qm", "records"], check=True,
+                       env=dict(os.environ, GIT_COMMITTER_DATE=str(int(datetime.datetime.fromisoformat(TYPED_UNTIL).timestamp()) - 1) + " +0000"))
 
         def commit(name: str, text: str) -> str:
             (r / name).write_text(text, encoding="utf-8")
@@ -3929,6 +3934,8 @@ def tool_lines_selftest() -> None:
         fresh("record-refused.md")
         before, had = (here / "record-refused.md").read_bytes(), len(list(runs.iterdir()))
         whole = git("rev-parse", "HEAD")
+        git("branch", "older", old)
+        git("tag", "older-tag", old)
         for case, argv in {
                 "B9 never started": ["no-such-program"], "no command": [], "B10 bash": ["bash", "-c", f"{py} check.py x 1 | tail"],
                 "B10 bash, joined flags": ["bash", "-lc", "false; true"], "B10 bash, an option first": ["bash", "-o", "pipefail", "-c", "false || true"],
@@ -3937,7 +3944,10 @@ def tool_lines_selftest() -> None:
                 "B10 powershell, bare": ["powershell", "-NoProfile", "x; exit 0"], "B10 pwsh": ["pwsh", "-c", "x"],
                 "B10 pwsh, encoded": ["pwsh", "-EncodedCommand", "eAA="], "B10 pwsh, short": ["pwsh", "-e", "eAA="],
                 "backtick": [py, "-c", "'`'"], "new line": [py, "-c", "1\n2"], "a secret": [py, "x.py", "--token=" + "a1b2c3d4e5"],
-                "a whole id": [py, "x.py", whole], "B4 another commit's check": [py, "heavy.py", "check", "--commit", old, "npm", "test"]}.items():
+                "a whole id": [py, "x.py", whole], "B4 another commit's check": [py, "heavy.py", "check", "--commit", old, "npm", "test"],
+                "B4 HEAD~1": [py, "check.py", "--commit", "HEAD~1"], "B4 a branch": [py, "check.py", "x", "0", "--commit", "older"],
+                "B4 a tag": [py, "check.py", "--commit=older-tag"], "B4 a short id": [py, "check.py", "--commit", old[:5]],
+                "B4 capitals": [py, "check.py", "--commit", old.upper()]}.items():
             code, said = run("record-refused.md", *argv)
             expect(case, code == 5 and "nothing written" in said, code, said)
         if os.name == "nt":
@@ -4022,7 +4032,8 @@ def tool_lines_selftest() -> None:
         tool("full-line", log_of(said), ".handoff/t1/record-good.md")
 
         # C1: git had the path before TYPED_UNTIL or not; the file's date, name and text say nothing
-        for name, when in (("record-open.md", "2026-12-28T23:59:59+08:00"), ("record-late.md", "2026-12-29T00:00:00+08:00"), ("record-moved.md", "2026-12-28T12:00:00+08:00")):
+        edge = int(datetime.datetime.fromisoformat(TYPED_UNTIL).timestamp())
+        for name, when in (("record-open.md", f"{edge - 1} +0000"), ("record-late.md", f"{edge} +0000"), ("record-moved.md", f"{edge - 9999} +0000")):
             write(name, head + typed + red)
             git("add", "-f", f".handoff/t1/{name}")
             git("commit", "-qm", name, when=when)
@@ -4032,7 +4043,7 @@ def tool_lines_selftest() -> None:
         variant("C1 open, a failure", under(cmd + " -> exit 1"), "failed or unrun", name="record-open.md")
         variant("C1 open, a new title and date", lambda text: "# 2027-01-05 a new card\n" + text, "", 0, "record-open.md")
         git("mv", ".handoff/t1/record-moved.md", ".handoff/t1/record-20260101.md")
-        git("commit", "-qm", "moved", when="2026-12-29T00:00:00+08:00")
+        git("commit", "-qm", "moved", when=f"{edge} +0000")
         os.utime(here / "record-20260101.md", (1, 1))
         for name in ("record-late.md", "record-20260101.md"):
             handoff(name, 5, wrote, f"C1 {name}")
