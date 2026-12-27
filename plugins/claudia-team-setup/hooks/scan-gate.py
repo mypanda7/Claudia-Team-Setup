@@ -1,6 +1,7 @@
 """Scan gate: a shell command that walks a whole drive (C:, D:, any letter) is refused (card 839).
 The `marshal` sub-agent is also held to a list of read commands (card 850, `reads_only` below).
 A sub-agent's call that goes to a secret is refused (card 911, `secret` below).
+A package install through a linked package folder is refused, for every session (card 916, `installs` below).
 
 PreToolUse on Bash, PowerShell, Read and Grep. Fails open: unreadable input or a crash lets the command run.
 It reads the command's text only, so a scan inside another script, behind a variable or in a
@@ -17,10 +18,17 @@ sync, sync.mjs, whose --map value may be claudia-copy-map.json: the tool reads t
 there are or where, the agent does not open it. Main sessions are not covered. Only the call's text is read, so a path hidden in a
 script file or a variable, or built from pieces, slips past, as does a search or a relative path from a folder above the
 secret.
+
+Installs: npm, yarn and pnpm commands that install are refused where the package folder they would fill (node_modules, or
+a workspace's, or a folder on the way to it inside the work copy) is a link or junction. The gate looks before the command
+runs, so removing the link and installing in one command is refused too. An install started by a script, by another
+program or in a folder the text does not give away slips past, and so do uninstall, prune and rebuild.
 """
 import json
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 SAY = ("Scan gate: a whole-drive scan is refused. For free space use one quick call (`df -h /d/` or "
@@ -88,8 +96,11 @@ def strip_prefix(words: list) -> list:
                 i += 2 if words[i] in ("-k", "-s", "--signal", "--kill-after") else 1
             i += 1  # the duration
         elif (re.match(r"[A-Za-z_]\w*=", word) or word.startswith("$") or
-              word in ("=", "env", "nohup", "nice", "time", "sudo", "winpty", "exec", "call", "then", "do", "else", "if", "!")):
+              word in ("=", "env", "nohup", "nice", "time", "sudo", "winpty", "exec", "call", "then", "do", "else", "if", "!",
+                       "elif", "while", "until", "stdbuf")):
             i += 1
+            while word in ("env", "nice", "sudo", "stdbuf") and i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] == "-u" or (word, words[i]) == ("nice", "-n") else 1
         else:
             break
     return words[i:]
@@ -553,6 +564,183 @@ def secret(tool, given: dict):
     return next(filter(None, map(secret_named, paths)), None)
 
 
+INSTALL_SAY = ("Install guard: refused, %s is a link to %s, and an install here would empty or change the packages in that "
+               "folder. The packages are already here through the link, so most work needs no install. If this copy must "
+               "have its own, first remove the link alone, in a call of its own (Windows: cmd /c rmdir on the link; Mac or "
+               "Linux: rm on it, with no slash at the end; never a recursive delete), then install.")
+# npm's own names for the commands that install, its short forms and typing slips included
+NPM = set("ci clean-install ic install-clean isntall-clean install add i in ins inst insta instal isnt isnta isntal "
+          "isntall install-test it install-ci-test cit clean-install-test sit update u up upgrade udpate dedupe ddp link "
+          "ln".split())
+INSTALLS = {"npm": NPM, "pnpm": NPM | {"fetch"}, "yarn": {"install", "add", "up", "upgrade", "upgrade-interactive", "dedupe"}}
+INTO = ("--prefix", "--cwd", "--dir", "-C")  # the options that name the folder
+TAKES = INTO + ("--loglevel", "--registry", "--cache", "--cache-folder", "--store-dir", "--userconfig", "--omit",
+                "--include", "--location", "--filter", "-F", "--workspace", "--mutex")
+# nothing is put in the project's package folder
+NO_FILL = re.compile(r"-g|--global|--location=global|--dry-run|--package-lock-only|--lockfile-only|-v|--version|-h|--help")
+LOOP = re.compile(r"\bfor\s+(\w+)\s+in\s+([^;\n]+)[;\n]\s*do\b(.*?)\bdone\b", re.S)
+
+
+def link_to(path):
+    """Where a link or junction goes, or None for anything else."""
+    try:
+        return os.readlink(path).removeprefix("\\\\?\\")
+    except (OSError, ValueError):
+        return None
+
+
+def workspaces(top: Path) -> list:
+    """The package folders a project's own list names."""
+    names = []
+    try:
+        named = json.loads((top / "package.json").read_text(encoding="utf-8-sig")).get("workspaces") or []
+        names += named.get("packages") or [] if isinstance(named, dict) else named
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        names += re.findall(r"(?m)^\s*-\s*['\"]?([^'\"#\s]+)", (top / "pnpm-workspace.yaml").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        pass
+    found = []
+    for name in names:
+        # shortcut: `**` is read as one level, so a big tree is never walked; go deeper if a project nests its packages
+        name = str(name).replace("**", "*").removeprefix("./").strip("/")
+        if name and not name.startswith(("!", "..")) and not Path(name).is_absolute():
+            found += [p for p in top.glob(name) if p.is_dir()]
+    return found
+
+
+def linked(here: Path):
+    """(link, its target) when an install run in this folder would go through a link, else None."""
+    root = next((p for p in (here, *here.parents) if (p / "package.json").is_file() or os.path.lexists(p / "node_modules")),
+                here)  # npm's own rule for the folder it fills
+    root = next((p for p in root.parents if root in workspaces(p)), root)
+    copy = next((p for p in (root, *root.parents) if (p / ".git").exists()), root)
+    for folder in (root, *workspaces(root)):
+        for path in (folder / "node_modules", folder, *folder.parents):
+            if copy in path.parents and link_to(path):
+                return str(path), link_to(path)
+    return None
+
+
+def going(here, to: str):
+    """The folder a `cd` lands in; None when the text does not tell or it is not there yet."""
+    to = os.path.expanduser(to)
+    if os.name == "nt":  # Git Bash paths
+        to = re.sub(r"^/tmp(?=/|$)", lambda m: tempfile.gettempdir(), to)
+        to = re.sub(r"^(?:/cygdrive)?/([A-Za-z])(?=/|$)", r"\1:/", to)
+    if "$" in to or not (here or os.path.isabs(to)):
+        return None
+    to = Path(os.path.normpath(os.path.join(here or "", to)))
+    return to if to.is_dir() else None
+
+
+def fills(words: list):
+    """The folder an install command names ("" for the current one), or None when it installs nothing here."""
+    while words:
+        name = re.sub(r"\.(cmd|exe|ps1)$", "", re.split(r"[\\/]", words[0])[-1].lower())
+        if name in ("npx", "corepack", "xargs", "command", "node"):  # `npx npm@10 ci`, `node npm-cli.js ci`
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                words = words[1:]
+            if name != "node" or not re.search(r"(?:^|[\\/])(?:npm-cli|yarn|pnpm)\.c?js$", "".join(words[:1])):
+                if name == "node":
+                    return None
+                continue
+            words = [re.sub(r"(-cli)?\.c?js$", "", words[0]), *words[1:]]
+            continue
+        break
+    tool = name.split("@")[0] if words else ""
+    if tool not in INSTALLS:
+        return None
+    into, bare, options, args = "", [], [], iter(words[1:])
+    for a in args:
+        if a == "--":
+            break
+        if not a.startswith("-"):
+            bare.append(a.lower())
+            continue
+        option, given, value = a.partition("=")
+        if option in TAKES or (option == "-w" and tool == "npm"):
+            value = value if given else next(args, "")
+            into = value if option in INTO else into
+            options.append(f"{option}={value}")
+        else:
+            options.append(a)
+    if any(NO_FILL.fullmatch(o) for o in options):
+        return None
+    if tool == "yarn" and bare[:1] == ["workspace"]:
+        bare = bare[2:]
+    elif tool == "yarn" and bare[:2] == ["workspaces", "focus"]:
+        bare = ["install"]
+    if not bare:
+        return into if tool == "yarn" else None  # `yarn` alone installs
+    # npm also takes a name cut short (`upd`, `install-t`)
+    does = bare[0] in INSTALLS[tool] or (tool == "npm" and (bare[:2] == ["audit", "fix"] or (
+        len(bare[0]) > 2 and any(n.startswith(bare[0]) for n in NPM))))
+    return into if does else None
+
+
+def installs(command: str, ps: bool, here):
+    """(link, its target) when the command text installs packages through a link, else None."""
+    command, bodies = set_aside(command, ps)
+    command = LOOP.sub(lambda m: "\n".join(f"{m.group(1)}={v}\n{m.group(3)}" for v in m.group(2).split()), command)
+    command = re.sub(r"\$\(git rev-parse --show-toplevel\)", "$GIT_TOP", command)
+    command = re.sub(r"\$\(pwd\)", "$PWD", re.sub(r"\$\{(\w+)\}", r"$\1", command))
+    # brackets start and end a shell of their own, and a `cd` inside them ends with it
+    command = "".join(re.sub(r"[()]", lambda b: ";\x01;" if b.group() == "(" else ";\x02;", m.group())
+                      if m.lastgroup == "end" else m.group() for m in PART.finditer(command))
+    known, outer, pushed = dict(os.environ), [], []
+
+    def value(word: str) -> str:
+        return re.sub(r"\$(?:env:)?(\w+)", lambda m: known.get(m.group(1), m.group()), word)
+
+    for words in segments(command):
+        if words == ["\x01"]:
+            outer.append(here)
+            continue
+        if words == ["\x02"]:
+            here = outer.pop() if outer else here
+            continue
+        heredoc = heredoc_of(words, bodies)
+        known["PWD"] = str(here or "$")
+        known["GIT_TOP"] = str(next((p for p in (Path(here), *Path(here).parents) if (p / ".git").exists()), "$") if here else "$")
+        words = words[1:] if words[0] == "export" and words[1:] else words
+        if words[1:2] == ["="]:  # PowerShell's `$x = 1`
+            words = [words[0] + "=" + " ".join(words[2:])]
+        given = re.fullmatch(r"\$?(?:env:)?(\w+)=(.*)", words[0], re.S)
+        if given and len(words) == 1:
+            known[given.group(1)] = value(given.group(2))
+            continue
+        words = unwrap(strip_prefix([value(w) for w in words]))
+        if not words:
+            continue
+        name, args = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe"), words[1:]
+        if name in ("cd", "chdir", "pushd", "set-location", "sl", "push-location"):
+            pushed.append(here)
+            to = [a for a in args if a.lower() not in ("-path", "-literalpath", "/d", "--")]
+            here = going(here, to[0] if to else "~")
+            continue
+        if name in ("popd", "pop-location"):
+            here = pushed.pop() if pushed else here
+            continue
+        if name in ("bash", "sh", "cmd", "powershell", "pwsh", "eval"):
+            flag = next((i for i, a in enumerate(args) if re.fullmatch(r"(?i)-[a-z]*c|-command|//?[ck]", a)), None)
+            if flag is None and name not in ("bash", "sh") and not heredoc:  # `eval 'x'`, `powershell "x"`
+                flag = -1 if name == "eval" else len(args) - 2
+            run = heredoc if flag is None else " ".join(args[flag + 1:])
+            hit = installs(run, name in ("powershell", "pwsh"), here)
+            if hit:
+                return hit
+            continue
+        into = fills(words)
+        at = None if into is None else going(here, into) if into else here
+        hit = at and linked(Path(at))
+        if hit:
+            return hit
+    return None
+
+
 def decide(payload: dict):
     """The deny reason for this call, or None to let it through."""
     tool = payload.get("tool_name")
@@ -571,6 +759,9 @@ def decide(payload: dict):
         hit = sub and secret(tool, given)
         if hit:
             return SECRET_SAY % hit
+        hit = installs(command, tool == "PowerShell", payload.get("cwd") or os.getcwd())
+        if hit:
+            return INSTALL_SAY % hit
         return MARSHAL_SAY if marshal and (tool != "Bash" or not reads_only(command)) else None
     except Exception:
         if marshal:
@@ -807,8 +998,96 @@ def secret_selftest(hook) -> None:
     assert matched == [["Bash", "PowerShell", "Read", "Grep"]], ("the gate's hook entry", matched)
 
 
+def install_selftest(hook) -> None:
+    """An install through a linked package folder is refused, any other is not (card 916). Nothing is ever installed."""
+    import subprocess
+    with tempfile.TemporaryDirectory() as made:
+        top = Path(os.path.realpath(made))
+        copy, main, flat = top / "copy", top / "main", top / "flat"
+        for folder in (main / "node_modules" / "left", main / "app" / "node_modules", main / "whole", copy / "app" / "src",
+                       copy / "server" / "node_modules", copy / "alone" / "node_modules", copy / ".git",
+                       flat / ".git", flat / "app" / "node_modules", flat / "node_modules" / "@x"):
+            folder.mkdir(parents=True)
+        (main / "node_modules" / "left" / "mark.txt").write_text("here", encoding="utf-8")
+        for folder in (copy, flat):
+            (folder / "package.json").write_text('{"workspaces": ["app", "server"]}', encoding="utf-8")
+        for folder in (copy / "app", copy / "server", copy / "alone", flat / "app", main / "whole"):
+            (folder / "package.json").write_text("{}", encoding="utf-8")
+        links = []
+
+        def link(at, to):
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(to)], check=True, capture_output=True)
+            else:
+                os.symlink(to, at)
+            links.append(at)
+
+        def unlink(at):
+            subprocess.run(["cmd", "/c", "rmdir", str(at)], check=True, capture_output=True) if os.name == "nt" else os.unlink(at)
+            links.remove(at)
+
+        def ask(command, where=copy, tool="Bash", **who):
+            return decide({"tool_name": tool, "tool_input": {"command": command}, "cwd": str(where), **who})
+
+        try:
+            link(copy / "node_modules", main / "node_modules")
+            link(flat / "node_modules" / "app", flat / "app")  # what npm itself makes for a workspace
+            c, f = copy.as_posix(), flat.as_posix()
+            bashed = re.sub(r"^([A-Za-z]):", lambda m: "/" + m.group(1).lower(), c)
+            installing = [
+                "npm ci", "npm install", "npm i", "npm i -D left", "npm add left", "npm install-test", "npm cit", "npm clean-install",
+                "npm upd", "npm update", "npm dedupe", "npm audit fix", "npm --loglevel error ci", "npm -w app install x",
+                "npm install -w app", "npm.cmd ci", "NODE_ENV=production npm ci", "npm ci --omit=dev 2>&1 | tail -5",
+                "npm install && npm run build", "npm run build || npm ci", "time npm ci", "timeout 600 npm ci", "npx npm@10 ci",
+                "npx -y pnpm install", "corepack yarn install", "echo x | xargs npm install", "node /x/npm/bin/npm-cli.js ci",
+                "yarn", "yarn --frozen-lockfile", "yarn install", "yarn add x", "yarn workspace app add x", "pnpm i", "pnpm -w add x",
+                "pnpm install --frozen-lockfile", "pnpm --filter app add x", "bash -c 'npm ci'", "bash <<'EOF'\nnpm ci\nEOF",
+                'cmd /c "npm ci"', 'powershell -NoProfile -Command "npm ci"', "python -B heavy.py run npm ci", "(npm ci)",
+                "python heavy.py run bash -c 'npm ci'", "if true; then npm ci; fi", "cd app && npm install", "cd app/src; npm i x",
+                "for d in server app; do (cd $d && npm ci); done", "npm ci # fresh", "X=$(npm ci)", "npm ci &", "while ! npm ci; do sleep 1; done",
+                "env -i A=1 npm ci", "nice -n 10 npm ci", "sudo -E npm ci", "eval 'npm ci'", 'powershell -NoProfile "npm ci"',
+                'cd app; cd "$(git rev-parse --show-toplevel)" && npm ci', "python -X utf8 heavy.py run npm ci"]
+            for command in installing:
+                for tool in ("Bash", "PowerShell")[:1 if re.search("heredoc|<<|for d|then", command) else 2]:
+                    assert ask(command, tool=tool), ("refused", tool, command)
+                assert ask(command, flat) is None, ("a normal folder installs", command, ask(command, flat))
+            for command in (f'cd "{c}" && npm ci', f"cd '{c}/app' && npm ci", f'npm --prefix "{c}" ci', f'npm ci --prefix="{c}/app"',
+                            f'yarn --cwd "{c}" install', f'pnpm -C "{c}" i', f'pnpm --dir="{c}" i', f'W="{c}"; cd "$W/app" && npm ci',
+                            f'export W="{c}"\ncd "${{W}}" && npm ci', f'(cd "{f}" && npm ci); cd "{c}"; npm ci',
+                            f'pushd "{f}"; popd; cd "{c}"; npm ci', f'cmd /c "cd /d \\"{c}\\" && npm ci"', f'cd "{bashed}" && npm ci',
+                            f'cd "{f}"; cd ../copy; npm ci', f'python heavy.py run npm --prefix "{c}" ci'):
+                assert ask(command, flat), ("refused from elsewhere", command)
+            for command in (f"$w = '{c}'; Set-Location $w; npm ci", f"Set-Location -Path '{c}'; npm install", f"& npm ci --prefix '{c}'"):
+                assert ask(command, flat, "PowerShell"), ("refused in PowerShell", command)
+            for command in ("npm run build -w app", "npm test", "npm run ci", "npm run install:check", "npm t -- install", "npm ls",
+                            "npm audit", "npm outdated", "npm view left version", "npm -v", "npm --version", "npm help install",
+                            "npm config get prefix", "npm pack", "npm exec tsc", "npx tsc -b", "npx vitest run install", "npm start",
+                            "npm install -g x", "npm i --location=global x", "npm ci --dry-run", "npm i --package-lock-only",
+                            "yarn build", "yarn run install:check", "yarn --version", "yarn why x", "pnpm", "pnpm run build", "pnpm test",
+                            "echo npm ci", 'git commit -m "run npm ci"', "grep -rn 'npm ci' .", "node install.js", "pip install x",
+                            f'cd "{f}" && npm ci', f'npm --prefix "{f}" ci', f'cd "{f}/app" && npm install', "cd alone && npm ci",
+                            f'(cd app; ls); (cd "{f}"; npm ci)', "cd $(mktemp -d) && npm ci", "cd $UNKNOWN_X && npm ci",
+                            "python heavy.py check --commit abc npm test", "cat > x.md <<'EOF'\nnpm ci\nEOF"):
+                assert ask(command) is None, ("allowed", command, ask(command))
+            said = json.loads(hook(json.dumps({"tool_name": "Bash", "tool_input": {"command": "npm ci"},
+                                               "cwd": str(copy)}).encode()))["hookSpecificOutput"]
+            assert said["permissionDecision"] == "deny" and "rmdir" in said["permissionDecisionReason"], said
+            assert str(copy / "node_modules") in said["permissionDecisionReason"], said
+            unlink(copy / "node_modules")
+            assert ask("npm ci") is None, "no link, no refusal"
+            link(copy / "app" / "node_modules", main / "app" / "node_modules")
+            assert ask("npm ci") and ask("npm i", copy / "server"), "a workspace's own folder is a link"
+            assert ask("npm ci", copy / "alone") is None, "a folder outside the list has its own packages"
+            link(copy / "whole", main / "whole")
+            assert ask("npm ci", copy / "whole"), "the package folder itself is a link"
+            assert (main / "node_modules" / "left" / "mark.txt").is_file(), "the link's target is untouched"
+        finally:
+            for at in list(links):
+                unlink(at)
+        assert (main / "node_modules" / "left" / "mark.txt").is_file(), "removing a link leaves its target"
+
+
 def selftest() -> None:
-    import os
     import subprocess
     both = [  # refused from either tool
         "timeout 590 python -I -B dsize.py D:/", "python dsize.py D:\\", "py -3 dsize.py 'C:\\'", 'node size.js "D:"',
@@ -868,6 +1147,7 @@ def selftest() -> None:
         assert hook(bad) == b"", ("unreadable input lets the command run", bad)
     marshal_selftest(hook)
     secret_selftest(hook)
+    install_selftest(hook)
     print("scan-gate selftest ok")
 
 
