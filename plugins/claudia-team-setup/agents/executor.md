@@ -134,7 +134,9 @@ brief names.
    copy has no `node_modules` or ignored files such as `.env`, and a project with its own clean check keeps using it), through the
    project's test queue where it has one (PS54; `heavy.py check`, so a pass is saved and reused, card 845). It is one check command (typecheck, server tests, app checks, build)
    (owner, 2026-12-24, PS54); with none named in the project's CLAUDE.md, run compile and the full suite, or the
-   selftests of a rule-text repo (PS54; a heavy one only where a file it loads or reads changed, and every one on the release commit before a push, PS83, card 850). Save its output for QA, the audit and DevOps (PS54). A red there is not handed
+   selftests of a rule-text repo (PS54; a heavy one only where a file it loads or reads changed, and every one on the release commit before a push, PS83, card 850). Those selftests
+   may go as one run of the full-check script with their step numbers: it ends `PART <commit>: ALL PASSED of <n>`, `records full-line` writes it as `own selftests`, and it proves
+   only the steps it ran, so a command the brief names still needs its own line (card 912). Save its output for QA, the audit and DevOps (PS54). A red there is not handed
    to QA: return BLOCKED or FAILED with the output (PS53). Nor is an acceptance point or fix with neither a test nor a
    reason on the `ACCEPTANCE:` line (step 7, PS69).
 7. Write the `## Result` section of `<turn folder>/record-<piece>.md` (P197; replaces `result-<piece>.md`; keep the other
@@ -146,7 +148,7 @@ MODEL: <the model that did the work> (<Name> session)<from attempt 2 add: , atte
   attempt ran on>; a fix is attempt 2 or later; `team-workflow` skill, "Failure, retry, higher model" (P200)>
 COMMIT: <hash> <subject>
 FILES: <path — what changed; for a fix, every file the fix touched (card 842)>
-VERIFY: <never typed: `team.py records run` writes one line per check, and `team.py records full-line` the full check's (card 912). Only a record that git held before 2026-12-29 may have typed ones: <command> -> exit <code>, with the output's own result or exit line quoted (owner, 2026-12-25, PS88), the commit id it ran on and the saved output's path (PS54)>
+VERIFY: <never typed: `team.py records run` writes one line per check, and `team.py records full-line` the full check's or your own selftests' (card 912): the commit id it ran on and the saved output's path (PS54), with the output's own result or exit line quoted (owner, 2026-12-25, PS88) where that is one line of a full or part run>
 ACCEPTANCE: <each acceptance point or fix of the brief -> the test that covers it | none: a one-line reason why none can> (PS69)
 TIMES: ready <time>, check start <time>, check end <time> (card 842)
 RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert or check, quoted,
@@ -200,8 +202,8 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    its log and a receipt in `~/.claude/claudia-team-setup/runs`, and writes the line. A typed, edited or copied line stops. Of the same command only the
    newest run counts, and it must have passed on the newest commit, so after a fix run each check again; one record per repository. A run you will not
    repeat (a mistyped command) leaves the stops with `RUN WITHDRAWN: runs/<log>: <reason>` under `## Result`: a note, never a pass, and never for a command
-   the brief names in just those words. Passes from before that run no longer count: run each check again. No clean-up touches that folder until the piece is live: a line whose log is gone stops. A run that is meant to fail (RED WITHOUT FIX) never goes through it: that line stays typed. A record that git held before
-   2026-12-29 keeps the older rule: each VERIFY line says `exit 0` and writes no failed or unrun check. A `warning:` line stops nothing (card 912): a withdrawn run, or a CLEAN-UP line that is missing or
+   the brief names in just those words. Passes from before that run no longer count: run each check again. No clean-up touches that folder until the piece is live: a line whose log is gone stops. A run that is meant to fail (RED WITHOUT FIX) never goes through it: that line stays typed. This holds for
+   every record, one already open too: at its next hand-over it runs its checks once more and its typed VERIFY lines come out. A `warning:` line stops nothing (card 912): a withdrawn run, or a CLEAN-UP line that is missing or
    does not name each work copy whose path (drive or scratchpad) stands right after the words "work copy" or "worktree" in
    the result (of a list of paths only the first is read, M0763). Run the full check through `records run` too, then `team.py records full-line <its log> <record>...` writes the
    full-check line into each record whose newest commit is the one it ran on or is held by it, when that run passed and so did every full-run line in its log (card 912). A piece with no

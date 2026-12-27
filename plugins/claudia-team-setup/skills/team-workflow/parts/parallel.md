@@ -55,7 +55,9 @@ Every split follows this section; the other files only point here (PS74).
   -F`): stopping that one process alone leaves the job running beside the next one (PS90). None starts while the owner has paused the team: the session the owner tells runs
   `heavy.py pause`, and `heavy.py resume` only on the owner's word (PS90). Reading, building, reviewing and single test files
   go on side by side. Before QA, a heavy self-test runs once, on the card's own commit, only where a file it loads or reads changed: the
-  script it tests, or a script, skill, agent or session file that one takes in (card 850). It is run before QA takes the piece, never later; cards that travel as one share that run, and no brief can waive it (PS54, PS83, PS94). Before a push every selftest
+  script it tests, or a script, skill, agent or session file that one takes in (card 850). It is run before QA takes the piece, never later; cards that travel as one share that run, and no brief can waive it (PS54, PS83, PS94).
+  Such runs may go as one run of the full-check script with their step numbers: its last line is `PART <commit>: ALL PASSED of <n>`, never `FULL`, and the record names it `own selftests`, which
+  proves only the steps it ran (card 912). Before a push every selftest
   runs on the release commit ("Check, QA, audit", item 2) (card 850). A heavy one runs below normal priority
   (a new test's red run is separate). A test that times out is run again alone before it counts, and both results are
   reported (PS83). On Windows with `LOCALAPPDATA` set, `heavy.py` sets each job's TEMP and TMP itself: the machine's normal

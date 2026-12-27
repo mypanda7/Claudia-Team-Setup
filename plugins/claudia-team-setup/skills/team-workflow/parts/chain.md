@@ -53,8 +53,8 @@
    finish; a later fix commit is reported and checked again, and QA still waits for the check command's clean run (PS88).
    Before a piece is handed on, the builder runs `team.py records handoff <record>` (owner, 2026-12-25, PS88): it
    names each missing proof line (COMMIT, VERIFY, RED WITHOUT FIX, the full-check line, the owner's words, SCREENS) and exits non-zero until none is missing (PS88, card 912).
-   A VERIFY line counts only as `team.py records run` or `records full-line` wrote it, from the newest run of that command, passed on the newest commit; a typed one stops, except in a
-   record git held before 2026-12-29 (`agents/executor.md`, step 7; card 912). A CLEAN-UP gap (M0763) is a `warning:` that stops nothing (card 912).
+   A VERIFY line counts only as `team.py records run` or `records full-line` wrote it, from the newest run of that command, passed on the newest commit; a typed one stops, in a
+   record already open too (`agents/executor.md`, step 7; card 912). A CLEAN-UP gap (M0763) is a `warning:` that stops nothing (card 912).
    It also checks the brief's commands and the owner answers' ids (`agents/executor.md`, step 7; card 866).
    It also refuses a COMMIT line that does
    not start with a commit, and a record where no VERIFY line names the newest COMMIT line's commit, so the newest COMMIT

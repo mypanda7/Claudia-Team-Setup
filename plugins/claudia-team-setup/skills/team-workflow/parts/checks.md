@@ -117,7 +117,7 @@ disagrees with this list, the list wins (PS54).
     - Before the release is handed to QA, whoever joins it replays the candidate's own `team.py records handoff`, read-only,
       over each record that names a commit on no remote and is open or holds a commit of this release, and reviews every
       refusal: a right one goes back to the record's author, a wrong one falls under item 23, and no record is edited just to
-      pass (M0867). It needs the runs' logs on this machine: `~/.claude/claudia-team-setup/runs` (card 912). It does not find a wrong pass, a pushed record or what the secret guard misses (M0867). From the project
+      pass (M0867). A card that has already passed is not sent back for typed VERIFY lines: that refusal is noted, and only an open one runs its checks again (card 912, M0885). It needs the runs' logs on this machine: `~/.claude/claudia-team-setup/runs` (card 912). It does not find a wrong pass, a pushed record or what the secret guard misses (M0867). From the project
       root, with `T` the candidate's `team.py` and `C` the team repo work copy (`.` when the project names none), checked out
       at the candidate when the release is the team's. A record is open unless its last `QA:` or `VERDICT:` line begins with
       `PASS`; a passed one is still replayed when the release holds its commit (M0867):

@@ -2590,28 +2590,6 @@ def rec_check_commit(a) -> None:
 VERIFY_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**VERIFY\b\**([^:\n]*):\**(.*)")
 
 
-# A VERIFY line says its check passed with "exit 0", and writes no failure beside it (PS88). Free text: it refuses what
-# is written plainly, not every way to say it (PS88).
-VERIFY_PASS = re.compile(r"(?i)\bexit(?:ed)?(?: with)?(?: code| status)?[ :=]+0(?![\d.])")
-VERIFY_BAD = re.compile(
-    r"(?i:\bexit(?:ed|s)?(?:\s|:|=|code|status|with)+-?0*[1-9]"
-    r"|(?<![\w.])[1-9]\d*\s+(?:tests?\s+)?(?:failed|failing|failures?|errors)\b"
-    r"|\b(?:fail|failed|failures|errors)(?:\s*[:=]\s*|\s+)[1-9]"
-    r"|->\s*fail|\bnot (?:yet )?run\b|\bqueued\b|\bstill running\b|\btimed out\b)"
-    r"|\bFAIL(?:ED)?\b")
-
-# card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" names what the script is meant to return. Only
-# that exit is set aside; anything after the test name, a commit id or a selftest before the arrow keeps the line read,
-# and so does a case that says failed, broke, owed, skipped, not run or the like anywhere before the exit (card 829).
-CASE_EXIT = re.compile(r"(?m)^(?=([ \t]+))(\1(?!.*(?:VERIFY|selftest.*->|\b[0-9a-f]{7,40}\b))(?!.*\b(?i:failed|fails?|failing|failures?|broke|broken|"
-                       r"errored|crashed|skipped|timed out|hung|owed|unrun|(?:not|never) (?:yet )?(?:been )?run|did(?: not|n['’]t) run)\b.*, exit )(?:(?!->).)*\w), "
-                       r"exit [1-9]\d*(?=[ \t]*->[ \t]*(?:\w+_\w+ selftest|\w+_selftest)[ \t]*$(?!\n\1[ \t]))")
-
-
-def verify_values(text: str) -> list:
-    return red_values(CASE_EXIT.sub(r"\2", text), VERIFY_HEAD)
-
-
 # The CLEAN-UP line and the lines under it, to a blank line, heading or upper-case FIELD: (a wrapped "Left: ..." stays).
 CLEAN_UP = re.compile(r"(?m)^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?\**CLEAN-UP\b\**[^:\n]*:\**"
                       r"(.*(?:\n(?![ \t]*$|#|[ \t]*(?:[-*][ \t]+)?\**[A-Z]{2,}\b[^:\n]{0,40}:).*)*)")
@@ -2638,10 +2616,10 @@ def no_commit(result: str) -> bool:
     return len(commits) == 1 and bool(re.match(r"not applicable:\s*\w", commits[0], re.I))
 
 
-def handoff_problems(r: Path, n: str, text: str, typed: bool = True) -> tuple:
+def handoff_problems(r: Path, n: str, text: str) -> tuple:
     """(stops, notes): the proof lines a builder's result still misses or gets wrong before it is handed on: COMMIT (the
-    newest line last), VERIFY and RED WITHOUT FIX. Only a CLEAN-UP gap is a note (card 912). `typed` is False when
-    tool_lines has judged the VERIFY lines. It runs no check (PS88)."""
+    newest line last), VERIFY and RED WITHOUT FIX. Only a CLEAN-UP gap is a note (card 912). The text comes
+    from tool_lines, which has judged the VERIFY lines. It runs no check (PS88)."""
     def full(s: str) -> str:
         repo = commit_repo(r, s)
         return run_git(repo, "rev-parse", s + "^{commit}").strip() if repo else ""
@@ -2657,18 +2635,13 @@ def handoff_problems(r: Path, n: str, text: str, typed: bool = True) -> tuple:
         built.append(full(m.group(1)) if m else "")
         if not built[-1]:
             out.append(f"COMMIT line does not start with a commit here in {n}: {v[:50]}")
-    values = [f"{label} {v}".strip() for label, v in verify_values(text)]
-    if not values and (typed or not no_commit(text)):
-        out.append(f"no VERIFY line in {n}: " + ("write each check and what it printed" if typed else RUN_IT))
+    values = [f"{label} {v}".strip() for label, v in red_values(text, VERIFY_HEAD)]
+    if not values and not no_commit(text):
+        out.append(f"no VERIFY line in {n}: {RUN_IT}")
     last = built[-1] if built else ""
     newest = [v for v in values if last and any(full(x) == last for x in re.findall(r"\b[0-9a-f]{7,40}\b", v))]
-    for v in values if typed else ():
-        if VERIFY_BAD.search(v):
-            out.append(f"VERIFY writes a failed or unrun check in {n}: {v[:60]}; a check not run goes under NOT DONE")
-        elif not VERIFY_PASS.search(v):
-            out.append(f"VERIFY does not say exit 0 in {n}: {v[:60]}")
     if values and last and not newest:
-        out.append(f"no VERIFY line names the last COMMIT in {n}: {RUN_IT if not typed else f'run the check on {last[:9]} and write its line'}")
+        out.append(f"no VERIFY line names the last COMMIT in {n}: {RUN_IT}")
     return out + red_line_problems(r, n, text), cleanup_problems(n, text)
 
 
@@ -2678,32 +2651,14 @@ NOT_DONE = re.compile(r"(?m)^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?\**NOT (?:DONE|RUN
 FULL_SELFTEST = re.compile(r"(?i)\b(?:full|every)\b(?:(?!\. )[^;\n]){0,60}?\bself-?tests?\b")
 
 
-# card 842: what a VERIFY sentence says ran is named before "->" (else before its "exit 0"), and no skip word stands
-# before the "exit 0" outside backticks. A list of negations kept leaking, so an unsure line is refused.
-SKIP_WORD = re.compile(r"(?i)(?<![\w-])(?:skip(?:s|ped|ping)?|not|no|without|left|later|alone|only|owed|instead|pending|"
-                       r"deferred|waived|to come)(?![\w-])|n['’]t\b")
-NAMED_FIRST = ' (what ran is named before "->", with no skip word such as "not", "only" or "later" there)'
-# card 842: words leaked again, so a full-run line is read by its structure: the whole VERIFY line is this and nothing else.
+# card 842: a list of words leaked, so a full-run line is read by its structure: the whole VERIFY line is this and nothing else.
+# "own selftests" is a run of some of the steps (its log ends PART, never FULL) and proves only those (card 912).
 FULL_RUN_LINE = re.compile(
-    r"(?:full check|full selftest(?: of the (?:release [0-9]+ )?tip)?|(every selftest that reads a changed file),?)"
+    r"(?:full check|own selftests|full selftest(?: of the (?:release [0-9]+ )?tip)?|(every selftest that reads a changed file),?)"
     r" on ([0-9a-f]{7,40}) -> exit 0, "
     r'"(?:(?:FULL ([0-9a-f]{7,40}): )?ALL PASSED of [1-9][0-9]*|all passed ([0-9a-f]{7,40})|(?(1)selftest ok|(?!)))"'
     r"(?: \((?:[A-Za-z]:)?[\w.~*-]*(?:[\\/][\w.~*-]+)+\.(?:log|txt)\))?")
-FULL_RUN_FORM = ('its line with `team.py records full-line <log> <record>`, from the log `team.py records run` saved. Only a record '
-                 'opened before that command may still have it typed: VERIFY: full check on <that commit or a later one> -> exit 0, '
-                 '"ALL PASSED of <n>" (<log path>), the whole line, with nothing else on it or wrapped under it (card 912)')
-
-
-def run_heads(value: str):
-    """(sentence, run, the part of the run that names what ran), for each run that gives a result ("->" or exit 0) with
-    no skip word before its "exit 0", or before "->" where it says none. A value arrives on one line, so each bullet of a
-    sentence is its own run."""
-    for part in re.split(r"[.;]\s", value):
-        for run in re.split(r"(?:^|\s)[-*]\s", part):
-            head, passed = run.split("->")[0], VERIFY_PASS.search(run)
-            said = run[:passed.start()] if passed else head
-            if (passed or "->" in run) and not SKIP_WORD.search(re.sub(r"`[^`]*`", " ", said)):
-                yield part, run, head if "->" in said else said
+FULL_RUN_FORM = 'its line with `team.py records full-line <log> <record>`, from the log `team.py records run` saved (card 912)'
 
 
 def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
@@ -2720,11 +2675,11 @@ def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
             f"write {FULL_RUN_FORM}"]
 
 
-def full_run_on(text: str, repo: Path, sha: str) -> bool:
+def full_run_on(text: str, repo: Path, sha: str, part: bool = True) -> bool:
     """A VERIFY line that is a FULL_RUN_LINE and nothing else, its run on `sha` or a later commit that holds it (PS94). A
-    commit in the quote is the line's own (card 842)."""
-    for label, v in verify_values(text):
-        m = None if label.strip() else FULL_RUN_LINE.fullmatch(v)
+    commit in the quote is the line's own (card 842). `part`: a run of the card's own selftests will do (card 912)."""
+    for label, v in red_values(text, VERIFY_HEAD):
+        m = None if label.strip() or v.startswith("own ") and not part else FULL_RUN_LINE.fullmatch(v)
         if not m:
             continue
         ran, quoted = m[2], m[3] or m[4] or m[2]
@@ -2772,7 +2727,7 @@ def owed_problems(r: Path, parts: dict, text: str) -> list:
     repo = commit_repo(r, built[-1]) if built else None
     if not (owes and verdicts and verdicts[-1] == "PASS" and repo):
         return []
-    if full_run_on(text, repo, built[-1]):
+    if full_run_on(text, repo, built[-1], part=False):
         return []
     return [f"QA says PASS but a full selftest run is still owed on {built[-1][:9]}: run it, then add {FULL_RUN_FORM}"]
 
@@ -2830,21 +2785,18 @@ def brief_commands(brief: str) -> list:
 def brief_command_problems(n: str, brief: str, result: str) -> list:
     """card 866: each such command is in a VERIFY line of the result, or under NOT DONE / NOT RUN / NOT PROVEN.
     shortcut: the words are matched in any order, and prose without backticks is not read."""
-    runs = [(RUN_LINE.fullmatch(v), f"{label} {v}") for label, v in red_values(result, VERIFY_HEAD)]
-    # card 842; the command `records run` wrote is taken whole, whatever stands in it (card 912)
-    heads = [head for m, x in runs for head in ([m[1]] if m else [h for _, _, h in run_heads(x)])]
+    # the command `records run` wrote is taken whole; a full or part run's line names none, so it shows none (card 912)
+    heads = [m[1] for m in (RUN_LINE.fullmatch(v) for _, v in red_values(result, VERIFY_HEAD)) if m]
     shown = [set(command_words(x)) for x in heads + NOT_SHOWN.findall(result)]
-    # only these words run each selftest: "full hub selftest" is one script's
-    every = any(re.search(r"(?i)(?<!no )\bevery self-?test\b", x) for x in heads)
     out = []
     for command in brief_commands(brief):
         raw, words = command.split(), command_words(command)
         if (len(raw) < 2 or not RUNNER.search(raw[0].replace("\\", "/").rsplit("/", 1)[-1])
-                or "commit-team" in words or words[:2] == ["git", "archive"] or every and "selftest" in words):
+                or "commit-team" in words or words[:2] == ["git", "archive"]):
             continue
         if not any(set(words) <= have for have in shown):
             out.append(f"the brief's VERIFY command `{command}` is not in {n}: run it and have its VERIFY line, "
-                       f"or list it under NOT DONE, NOT RUN or NOT PROVEN" + NAMED_FIRST)
+                       f"or list it under NOT DONE, NOT RUN or NOT PROVEN")
     return out
 
 
@@ -2876,9 +2828,7 @@ def answer_id_problems(n: str, result: str) -> list:
     return out
 
 
-# card 912: a check's result is written by the command that ran it, never typed. A file whose path git first held before this
-# time keeps the older rule. That is asked of git, never of the file's name, date or text.
-TYPED_UNTIL = "2026-12-29T00:00:00+08:00"
+# card 912: a check's result is written by the command that ran it, never typed, in every record.
 RUNS_DIR = "TEAM_RUNS_DIR"  # another folder for the logs and receipts, for a selftest
 RUN_IT = "run it with `team.py records run --record <record> -- <command>`, which writes the line"
 RUN_LINE = re.compile(r"`([^`]+)` on [0-9a-f]{7} -> exit 0 \(runs/\w+\.log\)")
@@ -2897,13 +2847,6 @@ def record_place(p: Path) -> tuple:
         return p.parent, p.name, ""
     first = run_git(top, "rev-list", "--max-parents=0", "HEAD", check=False).split()
     return Path(top), p.relative_to(os.path.realpath(top)).as_posix(), first[-1] if first else ""
-
-
-def typed_lines_allowed(place: tuple) -> bool:
-    top, rel, _ = place
-    added = run_git(top, "-c", "log.follow=false", "log", "--no-show-signature", "--full-history", "--no-renames", "--diff-filter=A",
-                    "--format=%ct", "--", f":(top,literal){rel}", check=False).split()
-    return bool(added) and min(map(int, added)) < datetime.datetime.fromisoformat(TYPED_UNTIL).timestamp()
 
 
 def receipt_tag(place: tuple) -> str:
@@ -2926,12 +2869,10 @@ def run_key(x: dict) -> tuple:
 
 
 def tool_lines(r: Path, n: str, text: str) -> tuple:
-    """card 912: (stops, the text with only the VERIFY lines that count, notes), or (None, the text, []) for a record that keeps the
-    older rule. A line counts when it equals its receipt's, is the newest run of its command for this record, passed on the
-    newest commit (a full run also on a later one that holds it, PS94) and its log is unchanged. No text near it is read."""
+    """card 912: (stops, the text with only the VERIFY lines that count, notes). A line counts when it equals its receipt's,
+    is the newest run of its command for this record, passed on the newest commit (a full run also on a later one that holds
+    it, PS94) and its log is unchanged. No text near it is read."""
     place = record_place(r / n)
-    if typed_lines_allowed(place):
-        return None, text, []
     try:
         runs = run_receipts(receipt_tag(place) + "-*.json")
         newest = {}
@@ -3007,10 +2948,9 @@ def rec_handoff(a) -> None:
         if a.brief:
             probs += brief_problems(n, sections(text)) if text.strip() else [f"nothing to check in {n}: no file or an empty one"]
             continue
-        stops, text, soft = tool_lines(r, n, text) if text.strip() else (None, text, [])
+        stops, text, soft = tool_lines(r, n, text) if text.strip() else ([], text, [])
         notes += soft
-        typed = stops is None
-        probs += stops or []
+        probs += stops
         record = p.name.startswith("record-") and text
         if a.qa or record:  # card 912: one check, so the builder sees what QA would
             probs += qa_start_problems(r, n, text)
@@ -3021,7 +2961,7 @@ def rec_handoff(a) -> None:
             probs += unsettled_problems(n, parts)
             probs += brief_command_problems(n, parts["Brief"], parts["Result"]) + answer_id_problems(n, parts["Result"])
             text = parts["Result"]
-        stops, soft = handoff_problems(r, n, text, typed) if text.strip() else ([f"nothing to check in {n}: no file or an empty ## Result"], [])
+        stops, soft = handoff_problems(r, n, text) if text.strip() else ([f"nothing to check in {n}: no file or an empty ## Result"], [])
         probs += stops
         notes += soft
     for x in [f"warning: {x}" for x in notes] + probs:
@@ -3036,23 +2976,23 @@ def rec_handoff(a) -> None:
 
 
 # card 912: the runner's own last line, whole, with the commit it ran on
-LOG_PASS = re.compile(r"FULL ([0-9a-f]{7,40}): (ALL PASSED of [1-9][0-9]*)|all passed ([0-9a-f]{7,40})")
+LOG_PASS = re.compile(r"(?:FULL|PART) ([0-9a-f]{7,40}): (ALL PASSED of [1-9][0-9]*)|all passed ([0-9a-f]{7,40})")
 
 
 def log_verdict(raw: bytes) -> tuple:
-    """(commit, quote) of the one full run a saved log says passed; every line that names a full run must have passed. The
+    """(commit, quote, label) of the one full or part run a saved log says passed; every line that names one must have passed. The
     checks' own output is not read: passed_run() proves the log by its receipt (card 912)."""
     text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
-    said = [x.rstrip() for x in text.splitlines() if re.match(r"FULL\b|\s+FULL [0-9a-f]{7,40}:|all passed [0-9a-f]{7}", x)]
+    said = [x.rstrip() for x in text.splitlines() if re.match(r"FULL\b|\s*(?:FULL|PART) [0-9a-f]{7,40}:|all passed [0-9a-f]{7}", x)]
     runs = [LOG_PASS.fullmatch(x) for x in said]
     if not said:
-        raise ValueError('no line "FULL <commit>: ALL PASSED of <n>" or "all passed <commit>"')
+        raise ValueError('no line "FULL <commit>: ALL PASSED of <n>", "PART <commit>: ALL PASSED of <n>" or "all passed <commit>"')
     if not all(runs):
         raise ValueError(f"a full run did not pass: {said[runs.index(None)].strip()[:60]}")
     if len({m[1] or m[3] for m in runs}) > 1:
         raise ValueError("it holds full runs of more than one commit")
-    m = runs[-1]
-    return (m[1], m[2]) if m[1] else (m[3], f"all passed {m[3][:7]}")
+    m, label = runs[-1], "own selftests" if any(x.startswith("PART") for x in said) else "full check"
+    return (m[1], m[2], label) if m[1] else (m[3], f"all passed {m[3][:7]}", label)
 
 
 def put_line(raw: bytes, line: str, old=()) -> bytes:
@@ -3068,7 +3008,7 @@ def put_line(raw: bytes, line: str, old=()) -> bytes:
     return (head.rstrip() + eol * 2 + line + eol + (eol + tail if tail else "")).encode("utf-8")
 
 
-def with_full_line(r: Path, n: str, raw: bytes, log: str, sha: str, quote: str) -> tuple:
+def with_full_line(r: Path, n: str, raw: bytes, log: str, sha: str, quote: str, label: str) -> tuple:
     """(the record's bytes with its full-check line, that line), or (the same bytes, "") when it has one (card 912)."""
     text = raw.decode("utf-8").lstrip("\ufeff")
     result = sections(tool_lines(r, n, text)[1])["Result"]
@@ -3076,12 +3016,12 @@ def with_full_line(r: Path, n: str, raw: bytes, log: str, sha: str, quote: str) 
     repo = commit_repo(r, built[-1]) if built else None
     if not repo:
         raise ValueError("no COMMIT line that starts with a commit here under ## Result")
-    if full_run_on(result, repo, built[-1]):
+    if full_run_on(result, repo, built[-1], part=label == "own selftests"):
         return raw, ""
     # the full id is judged, the short one written: the save guard reads a 40-character id as a secret
     if not full_run_on(f'VERIFY: full check on {sha} -> exit 0, "ALL PASSED of 1"', repo, built[-1]):
         raise ValueError(f"the log's run is on {sha[:9]}, which is not the newest commit {built[-1][:9]} or a later one that holds it")
-    line = f'VERIFY: full check on {sha[:7]} -> exit 0, "{quote}" (runs/{log}.log)'
+    line = f'VERIFY: {label} on {sha[:7]} -> exit 0, "{quote}" (runs/{log}.log)'
     new = put_line(raw, line)
     if not full_run_on(sections(new.decode("utf-8").lstrip("\ufeff"))["Result"], repo, built[-1]):
         raise ValueError("its layout does not take the line")
@@ -3105,7 +3045,7 @@ def rec_full_line(a) -> None:
     r, bad, new = root(), [], {}
     try:
         saved = Path(a.log).read_bytes()
-        sha, quote = log_verdict(saved)
+        sha, quote, label = log_verdict(saved)
     except (OSError, ValueError) as e:
         print(f"not proven by {a.log}: {e}\nnothing written")
         sys.exit(5)
@@ -3114,7 +3054,7 @@ def rec_full_line(a) -> None:
             if not Path(n).name.startswith("record-"):
                 raise ValueError("not a record-<piece>.md file")
             raw = (r / n).read_bytes()
-            new[n] = (raw, *with_full_line(r, n, raw, Path(a.log).stem, sha, quote))
+            new[n] = (raw, *with_full_line(r, n, raw, Path(a.log).stem, sha, quote, label))
         except (OSError, ValueError) as e:
             bad.append(f"{n}: {e}")
     try:
@@ -3128,7 +3068,7 @@ def rec_full_line(a) -> None:
         if line:  # the run's own order and command stay, so a newer run of it still wins
             save_receipt(f"{receipt_tag(record_place(r / n))}-{ran['log']}-full", {**ran, "line": line, "full": True, "record": record_place(r / n)[1]})
             (r / n).write_bytes(text)
-        print(f"{n}: " + (f"full-check line written for {sha[:7]}" if line else "has a full-check line already, not changed"))
+        print(f"{n}: " + (f"{label} line written for {sha[:7]}" if line else f"has a {label} line already, not changed"))
 
 
 def inline_shell(argv: list) -> str:
@@ -3292,9 +3232,12 @@ def log_verdict_selftest() -> None:
            "temp C:\\Users\\A B\\Temp\\sq6\n")
     app = "verify 1234abc\nok   unpack\nok   app check copy.check.ts\n\nall passed 1234abc\nlog: C:\\x.log\n\nheavy: exit 0\n"
     for log, quote in ((top + steps + end, "ALL PASSED of 18"), ("Traceback\n  expect(1)\n2 failed, retried\n" + end, "ALL PASSED of 18"), (steps + end + "exit 0\n", "ALL PASSED of 18"), (app, "all passed 1234abc")):
-        assert log_verdict(log.encode("utf-8")) == ("1234abc", quote), log
+        assert log_verdict(log.encode("utf-8")) == ("1234abc", quote, "full check"), log
+    for log in (steps + "PART 1234abc: ALL PASSED of 2\n", steps + end + "PART 1234abc: ALL PASSED of 2\n", "PART 1234abc: ALL PASSED of 2\n" + end):
+        assert log_verdict(log.encode("utf-8"))[2] == "own selftests", log
     slipped = []
     for line in ("FULL 1234abc: FAILED 1 of 18", "  FULL 1234abc: FAILED 1 of 18", "FULL 1234abd: ALL PASSED of 18", "all passed 1234abd",
+                 "PART 1234abc: FAILED 1 of 2", "  PART 1234abc: FAILED 1 of 2", "PART 1234abd: ALL PASSED of 2", "PART 1234abc: ALL PASSED of 0",
                  "x.py:4: UserWarning: old\n  FULL 1234abc: FAILED 1 of 18"):
         for log in (f"{top}{line}\n{steps}{end}", f"{top}{steps}{line}\n{end}", f"{top}{steps}{end}{line}\n"):
             try:
@@ -3315,13 +3258,8 @@ def handoff_selftest() -> None:
         subprocess.run(git + ["init", "-q"], check=True)
         (r / ".gitignore").write_text(".handoff/\n", encoding="utf-8")
         os.environ[RUNS_DIR] = str(r / ".handoff" / "runs")
-        # card 912: these records were in git before TYPED_UNTIL, so their typed lines keep the older rule
         (r / ".handoff" / "t1").mkdir(parents=True)
-        for name in ("P1", "P2", "P3", "P4", "P9"):
-            (r / ".handoff" / "t1" / f"record-{name}.md").write_text("## Result\n", encoding="utf-8")
-        subprocess.run(git + ["add", "-f", ".handoff"], check=True)
-        subprocess.run(git + ["commit", "-qm", "records"], check=True,
-                       env=dict(os.environ, GIT_COMMITTER_DATE=str(int(datetime.datetime.fromisoformat(TYPED_UNTIL).timestamp()) - 1) + " +0000"))
+        (r / ".handoff" / "runs").mkdir()
 
         def commit(name: str, text: str) -> str:
             (r / name).write_text(text, encoding="utf-8")
@@ -3338,16 +3276,25 @@ def handoff_selftest() -> None:
                                capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             return p.returncode, p.stdout + p.stderr
 
+        def ran(on: str, what: str = "check", name: str = "P1") -> str:
+            """A VERIFY line with its log and receipt, as `records run` or, for a label with a space, `records full-line` leaves them."""
+            log, place = f"run_{secrets.token_hex(4)}", record_place(r / ".handoff" / "t1" / f"record-{name}.md")
+            full = what in ("full check", "own selftests")
+            line = f"VERIFY: {what if full else f'`{what}`'} on {on[:7]} -> exit 0" + ', "ALL PASSED of 15"' * full + f" (runs/{log}.log)"
+            (runs_dir() / f"{log}.log").write_bytes(b"x")
+            save_receipt(f"{receipt_tag(place)}-{log}", {
+                "record": place[1], "root": place[2], "argv": [log] if full else what.split(), "commit": run_git(r, "rev-parse", on).strip(), "order": time.time_ns(),
+                "log": log, "exit": 0, "ok": True, "sha256": hashlib.sha256(b"x").hexdigest(), "line": line, "full": full})
+            return line + "\n"
+
         one = f"COMMIT: {sha} a test\n"
         two = one + f"COMMIT: {later} a fix\n"
-        verify = f'VERIFY: check -> exit 0 on {sha}: "3 passed"\n'
-        after = f"VERIFY: check -> exit 0 on {later}\n"
+        verify, after = ran(sha), ran(later, "check again")
         red = f'RED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\n'
-        full = f'VERIFY: full check on {later} -> exit 0, "ALL PASSED of 15"\n'
-        for result in (one + verify + red,
-                       one + f"VERIFY:\n- on {sha}: every selftest, EXIT 0\n\n" + red,
-                       one + f'VERIFY: check -> exit code 0 on {sha}: "10 passed, 0 failed", "# fail 0", 0 errors\n' + red,
-                       two + verify + after + red):
+        full, own = ran(later, "full check"), ran(later, "own selftests")
+        wrote = "is not one the tool wrote"
+        stops_of = lambda result: tool_lines(r, ".handoff/t1/record-P1.md", "## Result\n" + result)[0]
+        for result in (one + verify + red, two + after + red):
             code, said = handoff_of(result + full + "CLEAN-UP: none\n")
             assert code == 0 and "hand-off ok" in said and "it runs no check" in said, (result, code, said)
         ready = one + verify + full + red
@@ -3371,39 +3318,35 @@ def handoff_selftest() -> None:
                 "word in the backticks": "\nVERIFY: `npm test crashed`", "label": "\nVERIFY (unsuccessful): `npm test`",
                 "no backticks": "\nVERIFY: npm run lint", "no backticks, commit": f"\nVERIFY: lint on {sha}", "empty": "\nVERIFY:"}.items():
             for end in ("", "\n\nLIMITS: none"):
-                stops, _ = handoff_problems(r, "n", ready + cmd + extra + end + "\n")
+                stops = stops_of(ready + cmd + extra + end + "\n")
                 if not stops and name not in slipped:
                     slipped.append(name)
         assert not slipped, "a failed or unclear check is only a note: " + "; ".join(slipped)
         for end in ("", "\n\n", "\nLIMITS: none\n", "\n\n- **LIMITS (what it misses):** none\n", "\n\n### Part b\n", "\n" + verify):
-            stops, _ = handoff_problems(r, "n", ready + cmd + end)
-            assert len(stops) == 1 and "does not say exit 0" in stops[0], (end, stops)
+            stops = stops_of(ready + cmd + end)
+            assert len(stops) == 1 and wrote in stops[0], (end, stops)
         for line in ("`npm run lint`", f"`npm run lint` on {sha}", f"`npm run lint` on `{sha}`"):
             code, said = handoff_of(ready + f"VERIFY: {line}\n")
-            assert code == 5 and "does not say exit 0" in said, (line, code, said)
+            assert code == 5 and wrote in said, (line, code, said)
         for line in ("lint {}", "lint -> {}", "lint, {}", "lint ({})", "`npm run lint` {}", "LINT {}.", "npm run lint\n  {}"):
             for word in ("crashed", "skipped", "OWED", "postponed", "was cancelled", "never ran", "didn't run", "broke halfway",
                          "exit 1", "not run", "rc 1", "to come"):
-                stops, _ = handoff_problems(r, "n", ready + f"VERIFY: {line.format(word)}\n")
+                stops = stops_of(ready + f"VERIFY: {line.format(word)}\n")
                 assert len(stops) == 1, (line, word, stops)
         for line in ('lint -> "3 passed"', "lint -> pass", 'lint "2 warnings"', "lint; then it blew up", "npm run lint", ""):  # no exit 0
             code, said = handoff_of(ready + f"VERIFY: {line}\n")
-            assert code == 5 and "does not say exit 0" in said, (line, code, said)
-        for result in (one + 'VERIFY: check -> exit 0: "3 passed"\n' + full + red,  # nothing passes on the newest commit
-                       one + f"VERIFY: check on {sha}\n" + full + red):
-            code, said = handoff_of(result + "VERIFY: `npm run lint`\n")
-            assert code == 5 and "does not say exit 0" in said, (result, code, said)
+            assert code == 5 and wrote in said, (line, code, said)
         # card 855: a QA PASS is refused while the record still owes a full selftest run on its last commit
         passed, owed = f"QA: PASS {sha}\n", "NOT DONE: the full hub selftest on the newest commit: the caller's run covers it.\n"
-        ran = 'VERIFY: full selftest of the tip on {} -> exit 0, "ALL PASSED of 15"\n'.format
+        early = ran(sha, "full check")
         base, bare = ready + "CLEAN-UP: none\n", one + verify + red + "CLEAN-UP: none\n"
         for result, qa, due in (
                 (bare + owed, "", False),
                 (bare + owed, f"QA: FAIL {sha}\n", False),
                 (bare + "NOT DONE: nothing; the full selftest ran.\n", passed, False),
                 (bare + "NOT DONE: `team.py git selftest` (no git command changed)\n", passed, False),
-                (bare + owed + ran(later), passed, False),  # one combined run on a later commit that holds this one (PS94)
-                (bare + owed, passed + ran(sha), False),
+                (bare + owed + full, passed, False),  # one combined run on a later commit that holds this one (PS94)
+                (bare + owed, passed + early, False),
                 (bare + owed, passed, True),
                 (bare + owed, f"QA: FAIL {sha}\nRE-TEST {sha}: PASS\n", True),
                 (bare + "NOT RUN:\n- full team.py, gateway.py and hub selftests\n", passed, True),
@@ -3412,32 +3355,29 @@ def handoff_selftest() -> None:
                 (bare + owed + f'VERIFY: full check of the changed script (its selftest) on {sha} -> exit 0, "ALL PASSED of 15"\n', passed, True),
                 (bare + owed + f'VERIFY: not the full selftest, x only, on {sha} -> exit 0, "ALL PASSED of 15"\n', passed, True),
                 (bare + owed + f'VERIFY: full selftest skipped, x alone -> exit 0 on {sha}, "ALL PASSED of 15"\n', passed, True),
-                (two + verify + after + red + "CLEAN-UP: none\n" + owed + ran(sha), passed, True)):  # run on an older commit
+                (bare + owed + own, passed, True),  # a part run proves only the steps it ran
+                (two + after + red + "CLEAN-UP: none\n" + owed + early, passed, True)):  # run on an older commit
             code, said = handoff_of(result, qa)
             assert ("full selftest run is still owed" in said) == due, (result, qa, code, said)
-            assert code == (0 if not due and "full selftest of the tip" in result else 5), (result, qa, code, said)  # no full check, no QA
-        # card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" says what the script returns, not a run
+            assert code == (0 if full in result else 5), (result, qa, code, said)  # no full check, no QA
+        # card 829: an indented acceptance line "<case>, exit 1 -> <selftest>" is no result: no text near a tool line is read
         for case in ("  missing parts named, exit 1 -> qa_sheet selftest\n", "  missing parts named, exit 1 -> x_selftest\n"):
             code, said = handoff_of(one + verify + case + full + red + "CLEAN-UP: none\n")
             assert code == 0, (case, code, said)
         # card 866: a command in backticks on a brief's VERIFY line is shown as run, or listed as not run
         asks = "VERIFY: `python x/team.py records selftest` on a `git archive` copy, then `team.py git commit-team`.\n"
+        built = ran(sha, "npm run build")
         for brief, extra, named in (
                 (asks, "", True),
-                (asks, f"VERIFY: team.py git selftest -> exit 0 on {sha}\n", True),
-                (asks, f'VERIFY: python -B "C:/made up/team.py" records selftest -> exit 0 on {sha}\n', False),
-                (asks, f"VERIFY: every selftest that reads a changed file, on {sha} -> exit 0\n", False),
-                (asks, f"VERIFY: full hub selftest (python -B hub.py selftest) -> exit 0 on {sha}\n", True),
-                (asks, f"VERIFY: lint -> exit 0 on {sha}. No full selftest (one joined run covers it).\n", True),
-                ("VERIFY: `npm run build && npm test`.\n", f"VERIFY: npm run build -> exit 0 on {sha}\nVERIFY: npm test -> exit 0 on {sha}\n", False),
-                ("VERIFY: `npm run build && npm test`.\n", f"VERIFY: npm run build -> exit 0 on {sha}\n", True),
+                (asks, ran(sha, "team.py git selftest"), True),
+                (asks, ran(sha, "python -B C:/made/team.py records selftest"), False),
+                (asks, ran(sha, "python -B hub.py selftest"), True),
+                (asks, own, True),  # a part run names no command, so the brief's own is still to be shown
+                (asks, own + "NOT RUN: every selftest\n", True),
+                ("VERIFY: `npm run build && npm test`.\n", built + ran(sha, "npm test"), False),
+                ("VERIFY: `npm run build && npm test`.\n", built, True),
                 (asks, "NOT RUN:\n- team.py records selftest: the caller runs it\n", False),
                 (asks, "NOT PROVEN HERE: `team.py records selftest`\n", False),
-                (asks, f"VERIFY: on {sha}, no rerun:\n- lint -> exit 0\n- `team.py records selftest` -> exit 0\n", False),
-                (asks, f"VERIFY: team.py records selftest skipped, x alone -> exit 0 on {sha}\n", True),
-                (asks, f"VERIFY: x alone -> exit 0 on {sha}, not every selftest was run\n", True),
-                (asks, f"VERIFY: x alone -> exit 0 on {sha}. team.py records selftest comes next\n", True),
-                (asks, f"VERIFY: `team.py records selftest` -> exit 0 on {sha}, the rest left to the caller\n", False),
                 ("VERIFY: team.py records selftest and the `hub ok` line in `team.py`.\n", "", False)):
             code, said = handoff_of(base + extra, brief=brief)
             assert (code, "brief's VERIFY command" in said) == ((5, True) if named else (0, False)), (brief, extra, code, said)
@@ -3461,38 +3401,26 @@ def handoff_selftest() -> None:
                 ('\n- "Use red now." (M0001)\n- "Hide the old link."\n  answers.md', False)):
             code, said = handoff_of(base + f"OWNER ANSWERS: {answers}\n")
             assert (code, "names no answer" in said) == ((5, True) if named else (0, False)), (answers, code, said)
-        failed, unsaid, old = "failed or unrun", "does not say exit 0", "names the last COMMIT"
+        old = "names the last COMMIT"
         for result, want in (
                 ("", "nothing to check"),
                 (verify + red, "no COMMIT line"),
                 ("COMMIT: 1234abc\n" + verify + red, "does not start with a commit"),
                 (f"COMMIT: 1234abc on top of {sha}\n" + verify + red, "does not start with a commit"),
                 (one + red, "no VERIFY line"),
-                (one + "VERIFY:\n\n" + red, unsaid),
-                (one + f'VERIFY: check -> "3 passed" on {sha}\n' + red, unsaid),
-                (one + f"VERIFY: check -> exit 1 on {sha}\n" + red, failed),
-                (one + f"VERIFY: check -> exited with code 2 on {sha}, the first run exit 0\n" + red, failed),
-                (one + f'VERIFY: check -> exit 0 on {sha}: "2 failed, 1 passed"\n' + red, failed),
-                (one + f"VERIFY: check -> exit 0 on {sha}, failures: 1\n" + red, failed),
-                (one + f'VERIFY: check -> exit 0 on {sha}: "FAIL team.py"\n' + red, failed),
-                (one + verify + f"VERIFY: lint -> exit 1 on {sha}\n" + red, failed),
-                (one + verify + f"VERIFY: selftest -> not run yet, queued; lint exit 0 on {sha}\n" + red, failed),
-                *((one + verify + line + "\n" + red, failed) for line in (
-                    "  lint -> exit 1", "  lint -> exit 1 -> qa_sheet selftest", "  lint exit 1 -> qa_sheet selftest",
-                    "  VERIFY: lint, exit 1 -> qa_sheet selftest", "- lint, exit 1 -> qa_sheet selftest",
-                    f"  lint on {sha}, exit 1 -> qa_sheet selftest", "  qa_sheet selftest, exit 1 -> qa_sheet selftest",
-                    "  2 failed, exit 1 -> qa_sheet selftest", "  lint, exit 1 -> not run", "  lint, exit 1 -> FAILED",
-                    "  lint, exit 1 -> owed selftest", "  lint, exit 1 -> qa_sheet selftest failed",
-                    "  lint, exit 1 -> qa_sheet selftest not run", "  lint, exit 1 -> qa_sheet selftest owed",
-                    "  lint, exit 1 -> qa_sheet selftest\n    which failed",
-                    # card 829: the check itself failed, broke, is owed or did not run, said before the comma
-                    "  lint failed, exit 1 -> qa_sheet selftest", "  full run owed, exit 1 -> qa_sheet selftest",
-                    "  the build broke, exit 1 -> x_selftest", "  lint (not run), exit 1 -> x_selftest",
-                    # anywhere before the comma, even where the case only describes a failure
-                    "  lint failed on Windows, exit 1 -> qa_sheet selftest",
-                    "  a failed run is refused, exit 1 -> qa_sheet selftest", "  a failed run is refused, exit 1 -> x_selftest")),
-                (two + verify + red, old),
-                (one + 'VERIFY: check -> exit 0: "3 passed"\n' + red, old),
+                (one + "VERIFY:\n\n" + red, wrote),
+                (one + f'VERIFY: check -> "3 passed" on {sha}\n' + red, wrote),
+                (one + f"VERIFY: check -> exit 1 on {sha}\n" + red, wrote),
+                (one + f"VERIFY: check -> exited with code 2 on {sha}, the first run exit 0\n" + red, wrote),
+                (one + f'VERIFY: check -> exit 0 on {sha}: "2 failed, 1 passed"\n' + red, wrote),
+                (one + f"VERIFY: check -> exit 0 on {sha}, failures: 1\n" + red, wrote),
+                (one + f'VERIFY: check -> exit 0 on {sha}: "FAIL team.py"\n' + red, wrote),
+                (one + verify + f"VERIFY: lint -> exit 1 on {sha}\n" + red, wrote),
+                (one + verify + f"VERIFY: selftest -> not run yet, queued; lint exit 0 on {sha}\n" + red, wrote),
+                (one + verify + "  VERIFY: lint, exit 1 -> qa_sheet selftest\n" + red, wrote),
+                (two + verify + red, "not on the newest commit"),
+                (one + full + red, old),
+                (one + own + red, old),
                 (one + verify, "no RED WITHOUT FIX line"),
                 (one + verify + "RED WITHOUT FIX: not applicable: none written\n", "adds tests")):
             code, said = handoff_of(result)
@@ -3501,7 +3429,7 @@ def handoff_selftest() -> None:
         # PS83, violation 54: a team-tool record with only focused checks is named; a full run on a commit that holds it passes
         (r / "plugins").mkdir()
         tool, holds = commit("plugins/x.py", "x = 1\n"), commit("c.txt", "more\n")
-        only = (f"COMMIT: {tool} a tool\nVERIFY: x selftest alone -> exit 0 on {tool}\n"
+        only = (f"COMMIT: {tool} a tool\n" + ran(tool, "x selftest") +
                 f'RED WITHOUT FIX: {tool}: "AssertionError"\nCLEAN-UP: none\n')
         whole = run_git(r, "rev-parse", holds).strip()  # the runner prints the long id
         # T1: a true exit 0 and a true quote beside words that take them back, a part run, or another commit's run
@@ -3611,22 +3539,26 @@ def handoff_selftest() -> None:
                                  "full check on <c> -> exit 0, \"ALL PASSED of 15\", it wasn't run",
                                  'full check on <c> wasn\u2019t run -> exit 0, "ALL PASSED of 15"',
                                  'full check on <c> -> exit 0, "ALL PASSED of 15", it wasn\u2019t run'))):
+            assert full_run_on(only + extra, r, tool) != named, extra
+        for extra, named in (("", True), (f'VERIFY: full check on {holds} -> exit 0, "ALL PASSED of 15"\n', True),
+                             (ran(holds, "full check"), False), (ran(holds, "own selftests"), False)):
             code, said = handoff_of(only + extra)
             assert (code, "no full-check line" in said) == ((5, True) if named else (0, False)), (extra, code, said)
         # card 842: testing starts only with all of it on record; `sha` and `later` change no plugin file, and no ## QA yet
-        complete = dict(words="Make it red.", screens="SCREENS:\n- sign-in\n- home\n", check=full, proof=red)
+        complete = dict(words="Make it red.", screens="SCREENS:\n- sign-in\n- home\n", check=ran(later, "full check", "P2"), proof=red)
+        shown = ran(sha, name="P2")
 
         def gate(qa: bool = True, brief: bool = False, **change) -> tuple:
             x = dict(complete, **change)
             (r / ".handoff" / "t1" / "record-P2.md").write_text(
-                f"## Owner words\n{x['words']}\n\n## Brief\n{x['screens']}\n## Result\n{one}{verify}{x['check']}"
+                f"## Owner words\n{x['words']}\n\n## Brief\n{x['screens']}\n## Result\n{one}{shown}{x['check']}"
                 f"{x['proof']}CLEAN-UP: none\n", encoding="utf-8")
             p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P2.md"] + ["--qa"] * qa + ["--brief"] * brief,
                                cwd=r, capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             return p.returncode, p.stdout + p.stderr
 
         for change in ({}, {"screens": "SCREENS: none: a script, no screen\n"},
-                       {"check": f'VERIFY: full selftest of the release 6 tip on {later} -> exit 0, "all passed {later}"\n'}):
+                       {"check": ran(later, "own selftests", "P2")}):
             code, said = gate(**change)
             assert code == 0, (change, code, said)
         for change in ({}, {"words": "", "screens": "", "check": ""}, {"proof": ""}):  # card 912: with or without --qa, one check
@@ -3688,7 +3620,9 @@ def handoff_selftest() -> None:
         # card 912: the full-check line is written from a saved log of a passed run on the newest commit or a later one
         rec, src, at = r / ".handoff" / "t1" / "record-P3.md", r / ".handoff" / "said.log", r / ".handoff" / "copy"
         subprocess.run(git + ["worktree", "add", "-q", "--detach", str(at)], check=True)
-        whole, newer = run_git(r, "rev-parse", later).strip(), two + verify + after + red
+        (r / ".handoff" / "t1" / "record-P9.md").write_text("## Result\n", encoding="utf-8")  # the runs write here
+        verify, after, full = ran(sha, name="P3"), ran(later, "check again", "P3"), ran(later, "full check", "P3")
+        ready, whole, newer = one + verify + full + red, run_git(r, "rev-parse", later).strip(), two + after + red
 
         def fill(said, record, *more) -> tuple:
             """(exit code, output, the record before, after) of the real command on the log of a passing run that prints `said`."""
@@ -3710,6 +3644,7 @@ def handoff_selftest() -> None:
             return p.returncode, p.stdout + p.stderr, before, rec.read_bytes()
 
         good = f"step1 exit 0  5s x selftest\nwall 9s\nFULL {later}: ALL PASSED of 18\n"
+        part = f"step1 exit 0  5s x selftest\nPART {later}: ALL PASSED of 1\n"
         wrapped = f"COMMIT: {sha} a test\n  with a long subject\n" + verify + red + "CLEAN-UP: none\n  and a wrapped line"
         crlf = f"\ufeff## Owner words\nMake it red.\n\n## Brief\nSCREENS: none: x\n\n## Result\n{ready}".replace(full, "").replace("\n", "\r\n").encode("utf-8")
         for said, record in ((good, one + verify + red), (good.replace("\n", "\r\n"), wrapped), (good.encode("utf-16"), wrapped),
@@ -3717,18 +3652,23 @@ def handoff_selftest() -> None:
                              (f"all passed {whole}\n", one + verify + red),
                              (f"FULL {sha}: ALL PASSED of 18\n", one + verify + red),
                              (good.replace("step1 exit 0", "step1 exit 3") + "exit 1\n", one + verify + red),  # the run's receipt is the proof, not these
+                             (part, one + verify + red), (part + good, one + verify + red),
+                             (good, one + verify + ran(later, "own selftests", "P3") + red),  # a full run is still written beside a part run
                              (good, crlf)):
             code, out, before, after = fill(said, record)
             assert code == 0 and "written" in out, (said, code, out)
-            kept = [x for x in after.splitlines() if not x.startswith(b"VERIFY: full check on ")]
-            assert [x for x in kept if x] == [x for x in before.splitlines() if x], (before, after)
+            label = b"VERIFY: own selftests on " if part in str(said) else b"VERIFY: full check on "
+            added = [x for x in after.splitlines() if x and x not in before.splitlines()]
+            assert len(added) == 1 and added[0].startswith(label), (label, added)
+            assert [x for x in after.splitlines() if x and x != added[0]] == [x for x in before.splitlines() if x], (before, after)
             assert after.count(b"\r\n") == (after.count(b"\n") if b"\r\n" in before else 0), after
             assert whole.encode() not in after, "a 40-character id reads as a secret when the record is saved"
             p = subprocess.run([sys.executable, __file__, "records", "handoff", ".handoff/t1/record-P3.md"], cwd=r,
                                capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             assert p.returncode == 0, (after, p.stdout + p.stderr)
-        code, out, before, after = fill(good, ready)
-        assert code == 0 and "already" in out and before == after, (code, out)
+        for said in (good, part):
+            code, out, before, after = fill(said, ready)
+            assert code == 0 and "already" in out and before == after, (said, code, out)
         other = r / ".handoff" / "t1" / "record-P4.md"
         other.write_text("## Result\n" + newer, encoding="utf-8")
         for said, record, more, want in (
@@ -3736,6 +3676,7 @@ def handoff_selftest() -> None:
                 (b"", one, (), "no line"),
                 ("step1 exit 0\nstep2 exit 1\n", one, (), "no line"),
                 (f"FULL {later}: FAILED 1 of 18\n", one, (), "did not pass"),
+                (f"PART {later}: FAILED 1 of 2\n", one, (), "did not pass"),
                 (f"FULL {later}: ALL PASSED of 18, 2 skipped\n", one, (), "did not pass"),
                 (f"FULL {later}: ALL PASSED of 0\n", one, (), "did not pass"),
                 (good + f"FULL {later}: FAILED 1 of 18\n", one, (), "did not pass"),
@@ -3755,7 +3696,7 @@ def handoff_selftest() -> None:
 
 
 def tool_lines_selftest() -> None:
-    """card 912: in a new record only a line `records run` wrote is proof. QA's cases A1-A23, B1-B12 and C1-C4, by the real commands."""
+    """card 912: in every record only a line `records run` wrote is proof. QA's cases A1-A23, B1-B12 and C1-C4, by the real commands."""
     import tempfile
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         r, runs, copy, bad = Path(tmp) / "a b", Path(tmp) / "runs é", Path(tmp) / "copy", []
@@ -3821,7 +3762,7 @@ def tool_lines_selftest() -> None:
         state.write_text("0", encoding="utf-8")
         head = f"COMMIT: {sha} a test\n"
         red = f'RED WITHOUT FIX: {sha}: "AssertionError: 1 != 2"\nCLEAN-UP: none\n'
-        # A23, first: a new record whose lines are all typed, exit 0 and all. The check before this card took it as proof
+        # A23, first: a record whose lines are all typed, exit 0 and all. The check before this card took it as proof
         typed = f'VERIFY: `npm test` on {sha} -> exit 0, "3 passed"\nVERIFY: full check on {sha} -> exit 0, "ALL PASSED of 18"\n'
         write("record-typed.md", head + typed + red)
         handoff("record-typed.md", 5, "is not one the tool wrote", "A23")
@@ -4111,22 +4052,19 @@ def tool_lines_selftest() -> None:
         code, said = run("record-good.md", py, "full.py", str(state))
         tool("full-line", log_of(said), ".handoff/t1/record-good.md")
 
-        # C1: git had the path before TYPED_UNTIL or not; the file's date, name and text say nothing
-        edge = int(datetime.datetime.fromisoformat(TYPED_UNTIL).timestamp())
-        for name, when in (("record-open.md", f"{edge - 1} +0000"), ("record-late.md", f"{edge} +0000"), ("record-moved.md", f"{edge - 9999} +0000")):
-            write(name, head + typed + red)
-            git("add", "-f", f".handoff/t1/{name}")
-            git("commit", "-qm", name, when=when)
-        git("config", "log.follow", "true")
-        handoff("record-open.md", 0, case="C1 open")
-        variant("C1 open, no result", under(cmd), "does not say exit 0", name="record-open.md")
-        variant("C1 open, a failure", under(cmd + " -> exit 1"), "failed or unrun", name="record-open.md")
-        variant("C1 open, a new title and date", lambda text: "# 2027-01-05 a new card\n" + text, "", 0, "record-open.md")
-        git("mv", ".handoff/t1/record-moved.md", ".handoff/t1/record-20260101.md")
-        git("commit", "-qm", "moved", when=f"{edge} +0000")
-        os.utime(here / "record-20260101.md", (1, 1))
-        for name in ("record-late.md", "record-20260101.md"):
-            handoff(name, 5, wrote, f"C1 {name}")
+        # C1: the same in a record git has held for years: no date, name or text brings typed lines back
+        write("record-open.md", head + typed + red)
+        git("add", "-f", ".handoff/t1/record-open.md")
+        git("commit", "-qm", "an open record", when="1700000000 +0000")
+        handoff("record-open.md", 5, wrote, "C1 open")
+        # a part run is written as one, passes the hand-off, and leaves the brief's own command to be shown
+        write("record-part.md", head + red, "VERIFY: `python team.py records selftest`\n")
+        run("record-part.md", py, "check.py", "x", at=copy)
+        code, said = run("record-part.md", py, "check.py", f"PART {sha[:7]}: ALL PASSED of 2", at=copy)
+        code, said = tool("full-line", log_of(said), ".handoff/t1/record-part.md")
+        expect("a part run", code == 0 and f'VERIFY: own selftests on {sha[:7]} -> exit 0, "ALL PASSED of 2" (runs/' in result_of("record-part.md"), code, said)
+        handoff("record-part.md", 5, "brief's VERIFY command `python team.py records selftest`", "a part run is not the brief's command")
+        variant("a part run, the brief's command named as not run", under("NOT RUN: team.py records selftest"), "hand-off ok", 0, "record-part.md")
 
         # B4: after a new commit every line is one of an older commit; a side commit; a full run on a later one that holds it
         newer = commit("b.txt", "a fix\n")
