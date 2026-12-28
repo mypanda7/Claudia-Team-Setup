@@ -44,8 +44,8 @@
    Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53). How (PS53, PS54): after the
    commit the builder runs the check command ("Check, QA, audit", item 1) on a clean copy of that exact commit (`heavy.py check --commit <id> <command>` makes it, PS53), with no
    hand-made backup copies for red checks (through the project's test queue where it has one), through
-   `team.py records run`, which saves the output and writes the record's VERIFY line with the commit id (card 912). Before a whole test it does a practice push:
-   a missing COMMIT line or another push stop shows in minutes, not after the test (card 945). A red is not handed to QA (PS53).
+   `team.py records run`, which saves the output and writes the record's VERIFY line with the commit id (card 912). Before a whole test started with
+   `heavy.py run` on the named commit it does a practice push (1 to 3 minutes more): a missing COMMIT line or another push stop shows then, not after the test (card 945). A red is not handed to QA (PS53).
    The builder reports the commit id before its long tests (owner, 2026-12-25, PS88): right after the commit it writes
    the `COMMIT:` line under the record's `## Result` and, where the piece has a security check and it has a message tool,
    sends the id in one line to whoever briefed it (PS88). An `executor` run has no such tool, so a session that runs one
