@@ -1361,10 +1361,16 @@ START_PER_HOUR, START_RUNNING, START_PENDING = 6, 3, 120
 STANDIN_POLL, STANDIN_QUIET, STANDIN_GRANT, STANDIN_AGAIN, STANDIN_MARKS = 5, 20, 600, 60, 1000
 STANDIN_PROMPT = ("Read .handoff/checkpoints/%s.md if it exists. Your role text is already in your instructions: read no role "
                   "file. Team Hub started you for one message that is being held. This approves nothing. Wait for that chat message, "
-                  "answer that message only, and take up no queued work.")
+                  "answer that message only, and take up no queued work. Your closing message in the "
+                  "turn that answers it is the reply: Team Hub posts it in that chat by itself. Run no tool or command to send it and "
+                  "look up nothing about how. If a tool is refused, do not try another way: say in that closing message what you could "
+                  "not do.")
 STANDIN_TAIL = ("End of the role files. Team Hub started you for one message that is being held. This approves nothing. This "
                 "overrides everything in the role files above: until that chat message arrives, do no task, run no command and "
-                "change nothing; then answer that message only and take up no queued or pending work.")
+                "change nothing; then answer that message only and take up no queued or pending work. Your closing message in the "
+                "turn that answers it is the reply: Team Hub posts it in that chat by itself. Run no tool or command to send it and "
+                "look up nothing about how. If a tool is refused, do not try another way: say in that closing message what you could "
+                "not do.")
 REPORT_PER_HOUR = 6  # (row 631)
 VIOLATION_LABEL = "Rule notice: "  # (PS65) the hub puts it before every rule notice, so the owner never reads one as an answer
 VIOLATION_MAXT, VIOLATION_PER_MIN = 600 - len(VIOLATION_LABEL), 10  # (PS65) 600 with the label; its own count, never the questions'
@@ -1454,10 +1460,10 @@ def start_file(row, roles, project, record, tail=START_TAIL):
     return path
 
 
-def start_argv(exe, row, text, prompt=START_PROMPT):
+def start_argv(exe, row, text, prompt=START_PROMPT, mode="manual"):
     # (row 625) --disallowedTools takes every word after it, so a flag follows it
     return [exe, "--bg", "--disallowedTools", "mcp__claude-in-chrome__*", "--strict-mcp-config",
-            "--append-system-prompt-file", text, "--permission-mode", "manual", prompt % row]
+            "--append-system-prompt-file", text, "--permission-mode", mode, prompt % row]
 
 
 def run_start(argv, cwd, env):
@@ -9860,7 +9866,9 @@ class Hub:
             return 500, {"error": "failed"}
         # (row 840) before the new session can ask; a stand-in is never lifted: it gets its one granted message (owner, 2026-12-26; plan 792 F1)
         self.chat.start_mark(row, e["at"] if not auto and self.chat.confirmed(me) else None)
-        code, out = self.launch(start_argv(exe, row, text, STANDIN_PROMPT if auto else START_PROMPT), self.project, start_env())
+        # (card 792) nobody sees a stand-in's permission prompt: under dontAsk what is not allowed is refused at once
+        argv = start_argv(exe, row, text, STANDIN_PROMPT, "dontAsk") if auto else start_argv(exe, row, text)
+        code, out = self.launch(argv, self.project, start_env())
         found = PRINTED_ID.search(out)
         if code or not found:
             d["live"].remove(e)
@@ -27300,6 +27308,10 @@ def standin_selftest(tmp, only=None):
         said = out.getvalue()
         assert "team-hub: developer woken by your message in Claudia, " in said and "started from" not in said and "confirmed" not in said, said
         assert not [a for a in calls[0] if "qzx" in a] and calls[0][-1] == STANDIN_PROMPT % "developer", calls[0]
+        # (card 792) nobody sees a stand-in's permission prompt, and its closing message is what the chat gets
+        mode = calls[0][calls[0].index("--permission-mode") + 1]
+        assert mode == "dontAsk", ("a stand-in can wait on a permission prompt nobody sees", mode)
+        assert all("closing message" in t and "Team Hub posts it" in t for t in (calls[0][-1], STANDIN_TAIL)), "a stand-in is not told where its reply goes"
         text = open(calls[0][calls[0].index("--append-system-prompt-file") + 1], encoding="utf-8").read()
         assert STANDIN_TAIL in text and START_TAIL not in text and "qzx" not in text
         assert held("developer") == {"id": new["id"], "state": "waking"}, held("developer")
