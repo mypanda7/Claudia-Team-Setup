@@ -65,7 +65,7 @@
    project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with no screenshots report line
    ("Check, QA, audit", item 18, PS54).
 8. **QA.** A hand-off with no saved check-command run on its commit is not ready for QA (step 6, PS53, PS54).
-   QA runs the same `records handoff` first and returns BLOCKED if it refuses (cards 842, 912).
+   QA runs the same `records handoff` first, with `--qa` for a piece with no commit, and returns BLOCKED if it refuses (cards 842, 912).
    A temporary tool is held to the lean bar (this step's 1 positive and 2 negative tests, no extra hardening)
    unless the owner says full, or real users run it or it saves their data ("Check, QA, audit", item 11, PS53, PS54). A DEVIATION that differs from an owner answer or changes what users see goes to the owner
    before QA (owner, 2026-12-08). A builder's open points reach the owner before QA closes (owner, 2026-12-14, P190): the
