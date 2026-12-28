@@ -4962,6 +4962,19 @@ def parse_next(text):
         return None
 
 
+def parse_previews(text):
+    """(card 953) {message id: [time of its last publish, its version then, ids of the questions that named it by then]}, or {} when it is
+    not exactly what the hub writes: without it no question is taken for a later one on a guess."""
+    try:
+        d = json.loads(text)
+        ok = isinstance(d, dict) and all(TID_RE.fullmatch(i) and isinstance(r, list) and len(r) == 3 and type(r[0]) in (int, float)
+                                         and 0 <= r[0] < 1e11 and type(r[1]) is int and isinstance(r[2], list)
+                                         and all(isinstance(q, str) for q in r[2]) for i, r in d.items())
+        return d if ok else {}
+    except (ValueError, TypeError, RecursionError):
+        return {}
+
+
 def parse_history(raw):
     """{row: [entry]} of a history file, or None when it is not exactly what the hub writes. It holds only what was said:
     no state, window or queue record, so nothing in it can be delivered or count as an approval (`answers` is display only)."""
@@ -5693,6 +5706,8 @@ class ChatStore:
         self.behind, self.behind_kept, self.opened = collections.deque(), b"[]", []
         self.cards = {}  # question id -> the card it is about, until its answer is copied there
         self.previews, self.previewed = {}, collections.deque()  # (row, name) -> its one current message; publish times
+        # (card 953) message id -> what parse_previews reads; in the meta row `previews`, which an older hub leaves alone
+        self.shelf, self.shelf_kept = {}, "{}"
         # delivery: message id -> (queued at, pairing, file paths, question it answers), row -> its one waiter,
         # row -> (session, message, handed out at) owed an answer; polling: waiter ids with a long-poll open
         self.meta, self.waiters, self.awaiting, self.polling = {}, {}, {}, set()
@@ -5994,6 +6009,7 @@ class ChatStore:
 
     def _take_history(self, path, saved, raw):  # lock held. saved goes into the chats; raw is what is stored
         self.hist_path, self.hist_kept, self.hist_size = path, raw, len(raw or b"")
+        found = {}  # (row, name) -> its newest message
         asked = {q["q"] for q in self.questions}  # a question restored as open is shown again, once, by _show
         for row, entries in saved.items():
             live = {m["id"]: m for m in self.convs.get(row, [])}
@@ -6003,13 +6019,61 @@ class ChatStore:
             out += live.values()
             for m in out:  # the newest version of a name stays the one current, so the next publish goes on from it
                 p = m.get("preview")
-                if p and len(self.previews) < PREVIEW_MAX and p["v"] >= (self.previews.get((row, p["name"])) or m)["preview"]["v"]:
-                    self.previews[(row, p["name"])] = m
+                if p and p["v"] >= found.get((row, p["name"]), m)["preview"]["v"]:
+                    found[(row, p["name"])] = m
             tail = {id(m) for m in out[-CHAT_KEEP:]}
             self.hist[row] = out
             self.convs[row] = [m for m in out if id(m) in tail or m["from"] == "me" and (m["state"] == "queued" or self._in(m, "out"))]
         for row, conv in self.convs.items():
             self.hist.setdefault(row, list(conv))
+        self._load_previews(found)
+
+    def _load_previews(self, found):  # lock held. (card 953) Every open one, then the newest others up to PREVIEW_MAX
+        got = self.hist_db and self.hist_db.read("SELECT v FROM meta WHERE k = 'previews'")
+        self.shelf_kept = got[0][0] if got else "{}"
+        kept = parse_previews(self.shelf_kept)
+        for (row, name), m in found.items():
+            v, rec, conv = m["preview"]["v"], kept.get(m["id"]), self.hist[row]
+            if not rec or rec[1] != v:  # no record of this publish: the first one was where the message stands, a later one after every question so far
+                conv = conv[:conv.index(m)] if v == 1 else conv
+                rec = [saved_epoch(m["at"]), v, sorted(x["ask"] for x in conv if "ask" in x and named_preview(x["text"]) == name)]
+            self.shelf[m["id"]] = rec
+        first = [k for k in found if self._naming(*k)[0]]
+        rest = sorted((k for k in found if k not in first), key=lambda k: self.shelf[found[k]["id"]][0])
+        self.previews = {k: found[k] for k in first + rest[max(0, len(rest) - max(0, PREVIEW_MAX - len(first))):]}
+        self._save_shelf()
+
+    def _save_shelf(self):  # lock held. shortcut: without the database a restart no longer knows when a name was published again
+        ids = {m["id"] for c in (*self.convs.values(), *self.hist.values(), self.previews.values()) for m in c if "preview" in m}
+        self.shelf = {i: r for i, r in self.shelf.items() if i in ids}
+        data = json.dumps(self.shelf)
+        if self.hist_db and not self.closed and data != self.shelf_kept and self.hist_db.write(
+                lambda c: c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('previews', ?)", (data,))):
+            self.shelf_kept = data
+
+    def _row_messages(self, row):  # lock held: shown or only kept, one may come twice
+        return self.convs.get(row, []) + self.hist.get(row, [])
+
+    def _naming(self, row, name):  # lock held. (card 953) (ids of the row's open or waiting questions that name this preview, ids of all that do)
+        live = [(q["q"], untyped(q["text"])) for q in (*self.questions, *self.behind) if q["row"] == row]
+        said = [(m["ask"], m["text"]) for m in self._row_messages(row) if "ask" in m]
+        return tuple({i for i, text in qs if named_preview(text) == name} for qs in (live, live + said))
+
+    def _make_room(self):  # lock held. (card 953) The oldest preview with a question since its last publish and none open goes; False: there is none
+        done = []
+        for k, m in self.previews.items():
+            live, every = self._naming(*k)
+            at, _, before = self.shelf[m["id"]]
+            if not live and every - set(before):
+                done.append((at, k))
+        if not done:
+            return False
+        row, name = min(done)[1]
+        del self.previews[(row, name)]
+        for m in self._row_messages(row):  # its line stays in the chat and no longer opens; the page's file is not touched
+            if m.get("preview", {}).get("name") == name:
+                del m["preview"]
+        return True
 
     def _kept_message(self, e):  # lock held. A finished message: its state is forced, whatever the file says
         m = {"id": e["id"], "from": e["from"], "text": e["text"], "at": e["at"], "state": "sent", "files": [], "kept": True}
@@ -6906,7 +6970,8 @@ class ChatStore:
 
     def preview(self, row, name, url):
         """Publish a preview in the row's own chat (never an answer, never queued to a session). The same name
-        again from the same row changes the one current message and bumps its v. (code, answer)."""
+        again from the same row changes the one current message and bumps its v. At PREVIEW_MAX a new name takes the place of
+        the oldest one whose questions are all closed (card 953); with none it is refused. (code, answer)."""
         with self.lock:
             if self.closed:
                 return 503, {"error": "closing"}
@@ -6917,13 +6982,16 @@ class ChatStore:
                 return 429, {"error": "too_many"}
             cur = self.previews.get((row, name))
             if not cur and len(self.previews) >= PREVIEW_MAX:  # forget the ones whose message has gone from the chat
-                self.previews = {k: m for k, m in self.previews.items() if any(x is m for x in self.convs.get(k[0], []))}
-                if len(self.previews) >= PREVIEW_MAX:
+                self.previews = {k: m for k, m in self.previews.items() if any(x is m for x in self.convs.get(k[0], [])) or self._naming(*k)[0]}
+                if len(self.previews) >= PREVIEW_MAX and not self._make_room():
                     return 429, {"error": "too_many"}
             self.previewed.append(now)
             conv = self.convs.setdefault(row, [])
+            before = sorted(self._naming(row, name)[1])
             if cur and any(x is cur for x in conv):
                 cur["preview"] = {"name": name, "url": url, "v": cur["preview"]["v"] + 1}
+                self.shelf[cur["id"]] = [self.wall(), cur["preview"]["v"], before]
+                self._save_shelf()
                 self._hsave()
                 return 200, {"v": cur["preview"]["v"]}
             v = cur["preview"]["v"] + 1 if cur else 1
@@ -6933,6 +7001,8 @@ class ChatStore:
             self.previews[(row, name)] = m
             self._trim(conv)
             self._keep(row, m)
+            self.shelf[m["id"]] = [self.wall(), v, before]
+            self._save_shelf()
             return 200, {"v": v}
 
     def drop_question(self, qid):
@@ -8228,17 +8298,22 @@ def frame_blocked(headers, port):
     return not all(any(allows(s, *page) for s in rule) for rule in rules for page in pages)
 
 
+def named_preview(text):
+    """The name in a question's last line `Preview: <name>`, read as the page's previewName reads it, or None."""
+    named = re.fullmatch(r"[ \t]*Preview:[ \t]*(\S.*?)[ \t]*", re.split(r"\r?\n", (text or "").rstrip())[-1], re.I)
+    return named and named.group(1)
+
+
 def preview_problem(row, row_messages, text, port):
     """(card 715) None, or why a question cannot be asked: "no_preview_line" (the Designer's question mentions a preview, its chat
     holds one, and the last line names none; shortcut: one that never says "preview" passes), "no_preview" (the named one is not published in that chat) or
     "preview_down" (its address does not answer 2xx or 3xx; no redirect is followed and no proxy used, so nothing leaves this computer)
-    or "preview_blocked" (its page does not let the hub page at `port` frame it).
-    The line is read as the page's previewName reads it."""
-    named = re.fullmatch(r"[ \t]*Preview:[ \t]*(\S.*?)[ \t]*", re.split(r"\r?\n", (text or "").rstrip())[-1], re.I)
+    or "preview_blocked" (its page does not let the hub page at `port` frame it)."""
+    named = named_preview(text)
     if not named:
         meant = row == "designer" and "preview" in (text or "").lower() and any("preview" in m for m in row_messages)
         return "no_preview_line" if meant else None
-    url = next((m["preview"]["url"] for m in reversed(row_messages) if m.get("preview", {}).get("name") == named.group(1)), None)
+    url = next((m["preview"]["url"] for m in reversed(row_messages) if m.get("preview", {}).get("name") == named), None)
     if not url:
         return "no_preview"
     p = urlsplit(url)
@@ -23067,6 +23142,140 @@ def preview_selftest(hub, port, req, proj, tmp):
         assert two.preview("tech-lead", "Demo", good) == (200, {"v": 3}), "a restart went back to v 1"
         two.close()
     finally:
+        globals()["HSAVE_GAP"] = real_gap
+    preview_room_selftest(tmp)
+
+
+def preview_room_selftest(tmp):
+    """(card 953) A full shelf: the oldest preview whose questions are all closed makes room, one with an open question never does.
+    Its own stores and database, in memory and across restarts; nothing listens and no address is opened."""
+    import builtins
+    good, now = "http://localhost:5173/", [90000.0]
+    named = lambda name, more="": "Which look, %d?\n1 = this one\nPreview: " % now[0] + name + more  # never the same text twice
+
+    def make(folder=None, first=2e9):
+        cs = ChatStore(lambda: now[0])
+        tick = [first]  # the wall clock: every publish has its own time
+
+        def wall():
+            tick[0] += 1
+            return tick[0]
+        cs.wall = wall
+        if folder:
+            cs.db = Db(db_file(folder, "p"))
+            cs.restore(waiting_file(folder, "p"), set(), history_file(folder, "p"))
+        return cs
+
+    def put(cs, name, row="qa"):
+        now[0] += 61
+        return cs.preview(row, name, good)
+
+    def ask(cs, name, row="qa", more=""):
+        now[0] += 61
+        code, got = cs.ask(row, named(name, more))
+        assert code == 200, (code, got)
+        return got["q"]
+
+    def fill(cs, n=PREVIEW_MAX, row="qa"):
+        for i in range(n):
+            assert put(cs, "p%d" % i, row)[0] == 200, i
+
+    names = lambda cs: {k[1] for k in cs.previews}
+    every = {"p%d" % i for i in range(PREVIEW_MAX)}
+    opens = lambda cs, row="qa": {m["preview"]["name"] for m in cs.view(None)[1]["convs"][row] if "preview" in m}
+
+    # the oldest closed one makes room, exactly one; "oldest" is the last publish, not the first
+    cs = make()
+    fill(cs)
+    assert put(cs, "p3")[1] == {"v": 2}
+    for name in ("p3", "p7", "p5"):  # answered, set aside, withdrawn
+        q = ask(cs, name)
+        if name == "p3":
+            window = cs.pair(cs.new_code("room")[1]["code"])[1]["pair"]
+            assert cs.send("qa", "1", {"qa"}, window, q=q)[1]["msg"]["answers"] == q
+        elif name == "p7":
+            assert cs.drop_question(q)[0] == 200
+        else:
+            assert cs.withdraw("qa")[1] == {"q": q}
+    touched, real = [], (builtins.open, os.remove, os.replace)
+    builtins.open = os.remove = os.replace = lambda *a, **k: touched.append(a)
+    try:
+        got = put(cs, "new1")
+    finally:
+        builtins.open, os.remove, os.replace = real
+    assert got == (200, {"v": 1}), "a full shelf with a closed one refused the new one"
+    assert not touched, "a file was opened or removed"
+    assert names(cs) == every - {"p5"} | {"new1"} == opens(cs), "not exactly the oldest closed one made room"
+    left = [m for m in cs.convs["qa"] if m["text"] == "Preview: p5" and "ask" not in m]
+    assert len(left) == 1 and "preview" not in left[0], "the dropped one's line went, or still opens"
+    assert preview_problem("qa", cs.convs["qa"], named("p5"), 1) == "no_preview", "a question may still name the dropped one"
+    assert put(cs, "new2")[0] == 200 and names(cs) == every - {"p5", "p7"} | {"new1", "new2"}
+    # published again after its answer: it waits for its next question
+    assert put(cs, "p3")[1] == {"v": 3} and put(cs, "new3") == (429, {"error": "too_many"}), "a new version was dropped before its question"
+    q = ask(cs, "p3")
+    assert put(cs, "new3")[0] == 429 and "p3" in names(cs), "an open one was dropped"
+    cs.drop_question(q)
+    assert put(cs, "p5") == (200, {"v": 1}) and "p3" not in names(cs), "a dropped name cannot come back"
+    assert put(cs, "new4")[0] == 429, "a name that came back counts an earlier question as its own"
+
+    # only open ones (one per session, the rest waiting as an older hub kept them): refused, nothing dropped, also with their messages gone
+    cs = make()
+    fill(cs)
+    ask(cs, "p0", more="\nTyped yes: needed")
+    cs.behind.extend({"q": secrets.token_hex(8), "row": "qa", "text": named("p%d" % i), "at": utc(), "n": None} for i in range(1, PREVIEW_MAX))
+    before = repr(cs.previews)
+    assert put(cs, "new")[0] == 429 and repr(cs.previews) == before, "an open one was dropped"
+    cs.convs["qa"] = [m for m in cs.convs["qa"] if "preview" not in m]
+    assert put(cs, "new")[0] == 429 and names(cs) == every, "an open one was dropped once its message left the chat"
+    cs.behind.pop()
+    assert put(cs, "new")[0] == 200 and names(cs) == every - {"p%d" % (PREVIEW_MAX - 1)} | {"new"}, "one never asked and gone from the chat stays"
+
+    # restarts: more than PREVIEW_MAX saved keeps every open one and the newest others
+    sd = os.path.join(tmp, "preview-room")
+    os.makedirs(sd)
+    real_gap, globals()["HSAVE_GAP"] = globals()["HSAVE_GAP"], 0
+    try:
+        cs = make(sd)
+        fill(cs)
+        assert put(cs, "p1")[1] == {"v": 2}
+        q = ask(cs, "p0")
+        cs.convs["qa"] = [m for m in cs.convs["qa"] if "preview" not in m]  # their messages left the chat
+        for i in range(3):
+            assert put(cs, "late%d" % i, "devops")[0] == 200
+        assert "p0" in names(cs), "the open one went with those that left the chat"
+        cs.close()
+        cs = make(sd, 3e9)
+        want = every - {"p2", "p3", "p4"} | {"late0", "late1", "late2"}
+        assert names(cs) == want, "a restart kept others than the open and the newest: %s" % sorted(names(cs) ^ want)
+        # published again while its question is open, then a restart, then the answer: the new version waits for its own question
+        assert put(cs, "p0")[1] == {"v": 2}
+        cs.close()
+        cs = make(sd, 4e9)
+        cs.drop_question(q)
+        assert put(cs, "new")[0] == 429 and names(cs) == want, "a new version was dropped after a restart"
+        cs.drop_question(ask(cs, "p0"))
+        assert put(cs, "new")[0] == 200 and names(cs) == want - {"p0"} | {"new"}
+        assert put(cs, "p18")[1] == {"v": 2}
+        for name in ("p17", "p18"):
+            cs.drop_question(ask(cs, name))
+        cs.close()
+        cs = make(sd, 5e9)
+        assert names(cs) == want - {"p0"} | {"new"} and "p0" not in opens(cs), "a dropped one opens again after a restart"
+        # no record of the publishes, as an older hub leaves it: one published once is known to be closed, one published again is not
+        cs.db.write(lambda c: c.execute("UPDATE meta SET v = '{\"x\": 1}' WHERE k = 'previews'"))
+        cs.close()
+        cs = make(sd, 6e9)
+        assert put(cs, "more")[0] == 200 and "p17" not in names(cs) and "p18" in names(cs)
+        assert put(cs, "more2")[0] == 429 and "p18" in names(cs), "dropped on a guess"
+        # published again by an older hub, which writes no record: the record of the version before does not count
+        cs.drop_question(ask(cs, "p18"))
+        cs.previews[("qa", "p18")]["preview"]["v"] += 1
+        cs._hsave()
+        cs.close()
+        cs = make(sd, 7e9)
+        assert put(cs, "more2")[0] == 429 and "p18" in names(cs), "an old record stood for a new version"
+    finally:
+        cs.close()
         globals()["HSAVE_GAP"] = real_gap
 
 
