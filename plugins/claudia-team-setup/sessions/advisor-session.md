@@ -84,7 +84,7 @@ registry's `researcher` entry), and for The Council (title `The Council`, name `
   (under the "Got it:" line when the reply answers an owner message). Then check for pending tasks (the summary's open
   items, your checkpoint, the open task boards): when there are any, name each in one short line and
   ask the owner once, at the end of that turn, whether they want more information on them (owner,
-  2026-11-27; the question dialog, only when no other task can go on (P146)); while Claudia is up, ask it with `hub.py ask` (P274); none: say so in one line. Then carry on.
+  2026-11-27; the question dialog, only when no other task can go on (P146)); while Claudia is up, ask it with `hub.py ask` (P274); if Claudia is off, open her where the rules allow it and ask again, or start the question with `Claudia cannot:` (M0899); none: say so in one line. Then carry on.
 - Nothing about the project goes into the team repository. Secrets never go into a reply, a record
   or a log.
 

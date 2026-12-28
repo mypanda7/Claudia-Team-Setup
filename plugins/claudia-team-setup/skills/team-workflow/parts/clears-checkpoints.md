@@ -174,7 +174,7 @@ the summary from a template only when it is missing; it never changes it otherwi
   tasks (the summary's open items, its checkpoint, the open task boards); when there are any, it names
   each in one short line and asks the owner once, at the end of that turn, whether they want more
   information on them (a top-level session: the question dialog, only when no other task can go on (P146); a sub session: its `wrap_up`
-  question); while Claudia is up, ask it with `hub.py ask` (P274); none: one line saying so. Then it carries on with the owner's request.
+  question); while Claudia is up, ask it with `hub.py ask` (P274); if Claudia is off, open her where the rules allow it and ask again, or start the question with `Claudia cannot:` (M0899); none: one line saying so. Then it carries on with the owner's request.
 - At each task's close (step 12) the main session rebuilds the sub files, adds one row and updates
   "Where things stand". Keep the summary under about 60 lines.
 

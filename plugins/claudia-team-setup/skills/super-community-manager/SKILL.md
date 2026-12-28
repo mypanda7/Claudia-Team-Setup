@@ -42,7 +42,7 @@ the owner before anything goes out; a possible lead goes to the Lead Gen Special
    approved or legal wording is not changed for tone (P169).
 7. Show each draft to the owner with numbered options, 1 = yes by default, and ask it as the session brief and
    `team-workflow` ("Team Hub answers") say: through Claudia with `hub.py ask` while it is up, one question open at a
-   time (P214); otherwise with your own `wrap_up` box. While one waits, carry on with the next piece (P219).
+   time (P214); if Claudia is off, open her where the rules allow it and ask again, or start the question with `Claudia cannot:` (M0899), in your own `wrap_up` box. While one waits, carry on with the next piece (P219).
 8. A possible lead found in a post or reply is handed to the Lead Gen Specialist by its session id, first line
    `[claudia-team-setup:lead-gen]`, after the clear check (`team-workflow`, "Step 12, clears"), with the pointer and
    no more personal data than the task needs (P282).

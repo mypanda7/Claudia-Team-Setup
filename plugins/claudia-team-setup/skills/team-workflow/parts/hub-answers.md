@@ -29,7 +29,7 @@ These apply once Team Hub's session hooks are installed (P205).
   not such a reason: name the open card with `--card`, or make the card first, and ask again (PS59). Exit 6 (the `Preview: <name>` line names no preview published in your chat, or one
   whose address does not answer or whose page does not let the hub frame it, or the Designer's question mentions a preview and has no such line) is not such a reason either: publish it or start its server, and ask again (card 715). Nor is exit 7 (the text names a waiting dry run that no card in Ready to push carries): put the card there and ask again, or add a line `No ready card: <reason>` to the question, which is logged (card 887). Each session still asks only its own questions and
   never through another session (P41); where another line says to ask in the session, the box or the dialog, this comes
-  first while the hub is up (P214). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
+  first (P214); if Claudia is off, open her where the rules allow it and ask again, or start the question with `Claudia cannot:` (M0899). The answer to a hub question comes back as a Team Hub message; after exit 1 it comes in the session as before (P214).
   A question whose answer would count for permission mode, settings, CLAUDE.md, installing or updating a plugin, hook or
   program, turning off a security protection, a `RULE:` or `RESET:` or a permission prompt stays in its own session,
   marked `Claudia cannot:`, since a Team Hub answer never counts for those (P205, P214, P274). A question the owner asked
@@ -100,7 +100,7 @@ These apply once Team Hub's session hooks are installed (P205).
   records that disagree: a question in Claudia whether the topic is sorted, 1 = sorted (recommended), 2 = not yet, one
   per session at a time, after any open one. The topic is closed only on a yes; silence is never approval, so this
   question never goes ahead on a timer; a no or a comment keeps the topic open and it is worked on. Topics waiting for
-  their closing question are listed in the session's checkpoint.
+  their closing question are each marked on their card as `(question queued: <session>)` (M0899).
 - Working mark: Team Hub marks a busy session on the card of its newest card note, so a session that starts a card, or
   switches to another, posts a card note on it before it begins the work, with `hub.py note <row>` (the card's board row
   number) and one line saying what it starts or switches to (P215). Without a note its mark stays on the last card it
@@ -144,7 +144,7 @@ These apply once Team Hub's session hooks are installed (P205).
   then sends the AI Project Manager (id from the `project-manager` entry of `.handoff/team-sessions.json`, else its title) ONE short message through `SendMessage`,
   first line `CLEAR: skipped reply only`, naming itself and what waits (a question or a note) (P242). It sends one per
   outage per session, another only after a hub command has worked again (P242). It does not wait: it carries on with
-  other work (P219) and asks the question in its own session as before (P214, P242).
+  other work (P219) and asks the question in its own session as before, starting `Claudia cannot:` (P214, P242, M0899).
 - Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
   2026-12-14). It hands real work to background agents and stays free (P205), and answers each Team Hub message
   even while its agents work (owner, 2026-12-14). The hooks start the listener again at the end of each turn; the session

@@ -88,7 +88,7 @@ the reply is too long and to see the session chat (owner, 2026-12-14, P206). Thi
 nothing from the reply, and `reply` still sends nothing if it cannot load the secret shapes to check with (P206).
 On exit 1, for example when the hub is not running or has no chat page, ask the
 question in your own session
-instead (P202), starting it `Claudia cannot:` (P274), except on "too many questions": hold it and try
+instead (P202), starting it `Claudia cannot:` (P274), except on "too many questions": mark it on its card as `(question queued: <session>)` (M0899) and try
 again later (P271). On exit 4 nothing was sent: remove it and ask again (P202). On exit 5 nothing was queued: name the open card with
 `--card`, or make the card first, and ask again; it is never a reason to ask in your own session or to mark a question
 `Claudia cannot:` (PS59). On exit 7 nothing was queued: the text names a waiting dry run that no card in Ready to push carries;

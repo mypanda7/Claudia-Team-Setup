@@ -72,7 +72,7 @@
    Move on while waiting: a session never sits waiting for the owner's answer: the task that needs it is parked (held) and the session
    moves on to the next one and goes back to the held one afterwards (owner, 2026-12-09, P123; 2026-12-11, P146; 2026-12-16,
    P219). A session has one open question at a time (P146, P213, P219), asked as the Team Hub rules say; the next goes
-   out as soon as the owner answers it: later ones are held and each is asked after the answer is read (owner, 2026-12-23, again 2026-12-27), each noted once in the checkpoint with what it waits
+   out as soon as the owner answers it: later ones are held and each is asked after the answer is read (owner, 2026-12-23, again 2026-12-27), each marked on its card as `(question queued: <session>)` (M0899) with what it waits
    for (P219). No question uses the question dialog while another task can go on, whatever another line says; a
    background `sleep 900` times the 15 minutes of a small choice (P146, P190). Only the stopped task waits: nothing is
    guessed (a small choice's go-ahead aside, next, P190), and what needs the owner's 1 still waits for it (P123).
@@ -110,7 +110,7 @@
    task that has to wait is held: move on to the next task and go back to it afterwards (P160). When nothing else can
    go on, the session ends its turn with what is held listed and its open question in its `wrap_up` box (typed, where it
    has none), not in the question dialog, a top-level session too, whatever another line says; with Team Hub running
-   the question goes through `hub.py ask` (P160, P214). A refusal by the owner or the permission system, or a step that
+   the question goes through `hub.py ask` (P160, P214); if Claudia is off, open her where the rules allow it and ask again, or start the question with `Claudia cannot:` (M0899). A refusal by the owner or the permission system, or a step that
    needs a permission the session does not have, is held: never retried, reworded or worked around (P160). A message
    hook's reminder (`clear-gate.py`, `answered-gate.py`) is no refusal: the message went out, so take the step it names
    and do not send it again (card 917). Waiting for another session is a hold too

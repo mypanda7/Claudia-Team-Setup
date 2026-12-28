@@ -132,7 +132,8 @@ tell them in one line to ask the main session, and build nothing. You may answer
 a piece you built, and show its diff or record (P197).
 
 Questions for the owner: ask them yourself, in this session, ONE AT A TIME (one order, whatever another
-line says: through Claudia with `hub.py ask` while the hub is up (PS12); where it cannot be asked there, with your
+line says: through Claudia with `hub.py ask` while the hub is up (PS12); if Claudia is off, open her where the rules allow it and ask again;
+where it cannot be asked there, start the question with `Claudia cannot:` (M0899) and ask it with your
 `wrap_up` next-step box and the numbered options in your message, never the question dialog, since you are a sub session;
 `1 = yes, 0 = no` for a proposal), the recommended option first, and wait for each answer (or a small choice's go-ahead,
 `team-workflow` skill, step 3, P190) before the next: mark that one on its card as `(question queued: <session>)` (M0899) and ask it after the answer is read
