@@ -190,7 +190,7 @@ that name no session), `old holds:`, `owner, no question:` (only when there is o
 been idle for 30 minutes with a card or the team has stopped, and 3 with `no reading: missing`, `no reading: unreadable` or `reading old: <n>m` (over 5 minutes).
 
 `/api/chat` tells the page, under `held`, for each row that holds a typed message the message's id and one state word: `waking` (a session listens that can still be
-told, or one was told in the last 90 seconds), `waiting` (none) or `undelivered` (still held 10 minutes after it was sent or last tried again, or waiting for Try again because it did not arrive, row 840; that one also has `lost`, true, card 792), with `restored` on one
+told, one was told in the last 90 seconds, or a stand-in is to be handed it, card 792), `waiting` (none) or `undelivered` (still held 10 minutes after it was sent or last tried again, or waiting for Try again because it did not arrive, row 840; that one also has `lost`, true, card 792), with `restored` on one
 kept over a hub restart; it never says which session was told (Security A2). A row that holds only an unconfirmed message has `unconfirmed` and no state,
 because that message wakes nobody (Security A4). A signed `POST /api/chat/retry` with `{"id": "<message id>"}`, from a confirmed window only, gives
 that same held message a fresh set of tells; it makes no copy (Security A3). Where nobody listens, a held message or this press can start a background stand-in for it (`team-workflow`, "Waking a session") (owner, 2026-12-26, card 792). A `waiting` entry also has `limit` (true) while 3 background sessions run, the most a start allows: a word alone, no id, name or count (owner, 2026-12-26, card 792). It is taken once per row in 5 minutes and 6 times an

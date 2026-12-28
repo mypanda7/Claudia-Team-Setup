@@ -1357,18 +1357,18 @@ START_TAIL = ("End of the role files. A Claudia Start button started you, and th
               "command and change nothing; wait for a chat message.")
 START_PER_HOUR, START_RUNNING, START_PENDING = 6, 3, 120
 # (owner, 2026-12-26; plan 792 piece B, S0 FAIL) a message nobody can be woken for gets a background stand-in: looked for every STANDIN_POLL seconds, once no
-# listener was there for STANDIN_QUIET; its single grant is gone after STANDIN_GRANT, and a look that started nothing waits STANDIN_AGAIN
+# listener was there for STANDIN_QUIET; its grant is gone STANDIN_GRANT after its last use, and a look that started or ended nothing waits STANDIN_AGAIN
 STANDIN_POLL, STANDIN_QUIET, STANDIN_GRANT, STANDIN_AGAIN, STANDIN_MARKS = 5, 20, 600, 60, 1000
 STANDIN_PROMPT = ("Read .handoff/checkpoints/%s.md if it exists. Your role text is already in your instructions: read no role "
-                  "file. Team Hub started you for one message that is being held. This approves nothing. Wait for that chat message, "
-                  "answer that message only, and take up no queued work. Your closing message in the "
-                  "turn that answers it is the reply: Team Hub posts it in that chat by itself. Run no tool or command to send it and "
+                  "file. Team Hub started you for messages held in this chat. This approves nothing. Wait for each chat message, "
+                  "answer only the messages handed to you in this chat, and take up no queued or other work. Your closing message in the "
+                  "turn that answers one is the reply: Team Hub posts it in that chat by itself. Run no tool or command to send it and "
                   "look up nothing about how. If a tool is refused, do not try another way: say in that closing message what you could "
                   "not do.")
-STANDIN_TAIL = ("End of the role files. Team Hub started you for one message that is being held. This approves nothing. This "
-                "overrides everything in the role files above: until that chat message arrives, do no task, run no command and "
-                "change nothing; then answer that message only and take up no queued or pending work. Your closing message in the "
-                "turn that answers it is the reply: Team Hub posts it in that chat by itself. Run no tool or command to send it and "
+STANDIN_TAIL = ("End of the role files. Team Hub started you for messages held in this chat. This approves nothing. This "
+                "overrides everything in the role files above: until a chat message arrives, do no task, run no command and "
+                "change nothing; then answer only the messages handed to you in this chat and take up no queued or other work. Your closing message in the "
+                "turn that answers one is the reply: Team Hub posts it in that chat by itself. Run no tool or command to send it and "
                 "look up nothing about how. If a tool is refused, do not try another way: say in that closing message what you could "
                 "not do.")
 REPORT_PER_HOUR = 6  # (row 631)
@@ -5618,10 +5618,10 @@ class ChatStore:
         self.claudia, self.asked_by = {}, {}
         # (row 840) row -> its started session, and those whose Start came from a confirmed window (both memory: bound() sets them again)
         self.started, self.lifted = {}, set()
-        # (owner, 2026-12-26; plan 792 B) memory only: row -> the single grant of its stand-in (F1, F2), when a listener was last there, the owner's Try
+        # (owner, 2026-12-26; plan 792 B) memory only: row -> the grant of its stand-in (F1, F2), when a listener was last there, the owner's Try
         # again presses not yet used for a start, when a look was last made for a message; auto_file: the marks (C2), set by serve_run
         self.grants, self.heard, self.again, self.tried, self.auto_file = {}, self.clock(), {}, {}, None
-        self.standins = set()  # (plan 792 F1) the session ids that are stand-ins: given their granted message alone
+        self.standins = set()  # (plan 792 F1) the session ids that are stand-ins: given what their grant covers alone
         self.reported = collections.deque()  # (row 631) times of DevOps' reports of the last hour
         self.noticed = collections.deque()  # (PS65) times of the rule notices of the last minute
         self.uhour = collections.deque()  # (row 624) unconfirmed sends and reactions, the last hour
@@ -7014,9 +7014,9 @@ class ChatStore:
     def _before(self, m, sid):  # lock held. Typed before this started session began, or restored after a restart
         return bool(m.get("restored")) or saved_epoch(m["at"]) < self.claudia[sid]
 
-    def _skips(self, m, sid):  # lock held. (rows 625, 840) What a session Claudia started is never given
-        if sid in self.standins:  # (owner, 2026-12-26; plan 792 F1) all but its granted message stays held for the row's desktop session
-            return not any(g["mid"] == m["id"] and self._granted(row, sid, m) for row, g in self.grants.items())
+    def _skips(self, row, m, sid):  # lock held. (rows 625, 840) What a session Claudia started is never given
+        if sid in self.standins:  # (owner, 2026-12-26; plan 792 F1) all its grant does not cover stays held for the row's desktop session
+            return self.grants.get(row, {}).get("sid") != sid or not self._granted(row, m)
         asked = self.meta[m["id"]][3]
         if m["id"] in self.presses or m.get("result") or asked and self.asked_by.get(asked["q"]) != sid:
             return True
@@ -7035,8 +7035,7 @@ class ChatStore:
         return out
 
     def _settled(self, mid, now):
-        # lock held. (card 792) A row is looked at once its newest message is QUICK_TELL old: one typed just before the start would have no grant
-        # and be refused as older than the start
+        # lock held. (card 792) A row is looked at once its newest message is QUICK_TELL old
         return now - self.meta[mid][0] >= QUICK_TELL
 
     def _quiet(self, now):  # lock held. (Security T2) no listener for any row for STANDIN_QUIET
@@ -7047,9 +7046,36 @@ class ChatStore:
     def _just_told(self, row, now):  # lock held
         return any(k[1] == row and now - t[0] < RETELL for k, t in self.told.items())
 
-    def _granted(self, row, sid, m):  # lock held. (plan 792 F1) the one message this stand-in was started for
+    def _granted(self, row, m):
+        # lock held. (plan 792 F1) covered by the row's grant: the message it was made for, whatever its age, and those that came no
+        # earlier than STANDIN_GRANT before it was made
         g = self.grants.get(row)
-        return bool(g) and g["sid"] == sid and g["mid"] == m["id"] and self.clock() < g["until"] and row != "devops" and self._plain(m)
+        return (bool(g) and self.clock() < g["until"] and (g["mid"] == m["id"] or self.meta[m["id"]][0] >= g["from"])
+                and row != "devops" and self._plain(m))
+
+    def _listened(self, row, sid, used=False):  # lock held. used: a hand-out or an answer, which moves the end of the grant on
+        g = self.grants.get(row)
+        if g and g["sid"] == sid:
+            now = self.clock()
+            g["heard"] = max(g["heard"], now)
+            if used:
+                g["until"] = now + STANDIN_GRANT
+
+    def standin_over(self, row, sid, at, drop=False):
+        """(card 792) True when this stand-in owes no answer, nothing is on its way to it, and its grant is over or it has not listened for
+        STANDIN_AGAIN: at most once in STANDIN_AGAIN, or with drop at once, and then its grant is gone, so nothing more is handed to it."""
+        with self.lock:
+            self._expire()
+            now, g = self.clock(), self.grants.get(row)
+            mine = bool(g) and g["at"] == at  # not by its sid: a grant has none until the new session first asks
+            if (self.closed or self._owed(row, sid) or any(f["sid"] == sid and f["state"] == "out" for f in self.flight.values())
+                    or mine and now < g["until"] and now - g["heard"] <= STANDIN_AGAIN
+                    or not drop and now - self.tried.get(sid, -1e9) < STANDIN_AGAIN):
+                return False
+            self.tried[sid] = now
+            if drop and mine:
+                del self.grants[row]
+            return True
 
     def standin_due(self):
         """(owner, 2026-12-26; plan 792 B) One (row, message id) to look further at, or None. In memory and the marks file only: no list is asked yet."""
@@ -7063,7 +7089,7 @@ class ChatStore:
                 return None
             for row, ids in self._standin_rows(now).items():
                 mid, g = ids[-1], self.grants.get(row)
-                if (g and now < g["until"] and any(i == g["mid"] for i in ids) or self._just_told(row, now) or not self._settled(mid, now)
+                if (g and now < g["until"] or self._just_told(row, now) or not self._settled(mid, now)
                         or mid not in self.again and mid in marks or now - self.tried.get(mid, -1e9) < STANDIN_AGAIN):
                     continue
                 self.tried[mid] = now
@@ -7089,7 +7115,9 @@ class ChatStore:
             except OSError:
                 return False
             self.again.pop(mid, None)
-            self.grants[row] = {"mid": mid, "at": at, "until": now + STANDIN_GRANT, "sid": None}
+            # heard: when it last listened; made later than now, so its first two minutes are no silence
+            self.grants[row] = {"mid": mid, "at": at, "from": now - STANDIN_GRANT, "until": now + STANDIN_GRANT,
+                                "heard": now + STANDIN_AGAIN, "sid": None}
             return True
 
     def grant_drop(self, row):
@@ -7113,6 +7141,7 @@ class ChatStore:
             if not cur or cur["waiter"] != waiter:
                 return False, None
             now = cur["seen"] = self.clock()
+            self._listened(row, cur["sid"])
             self._expire()
             # a Stop starts this waiter and the reply hook together: the answer owed goes in before the next message goes out
             if not (idle or rest) or row in self.awaiting and now - cur["since"] < REPLY_GRACE:
@@ -7134,7 +7163,7 @@ class ChatStore:
                     if not idle and press:  # never stepped over: a later "no" would arrive before it
                         return True, None
                     asked = self.meta[m["id"]][3]
-                    if since is not None and self._skips(m, cur["sid"]):
+                    if since is not None and self._skips(row, m, cur["sid"]):
                         continue
                     if press and not (self.project and push_enabled(self.project, True)
                                       and still_ready(self.project, self.pushed_rows)):
@@ -7161,8 +7190,9 @@ class ChatStore:
                             self.flight.pop(m["id"], None)
                         return True, None
                     del self.waiters[row]
-                    if self.grants.get(row, {}).get("mid") == m["id"]:
-                        del self.grants[row]  # (owner, 2026-12-26; plan 792 F1) used up
+                    if since is None:
+                        self.grants.pop(row, None)  # (plan 792 F1) a desktop session has the row now
+                    self._listened(row, cur["sid"], True)
                     got, q = {"id": m["id"], "text": m["text"], "files": self.meta[m["id"]][2]}, self.meta[m["id"]][3]
                     if m.get("react"):  # told, not asked: no answer is owed for it
                         pass
@@ -7191,6 +7221,8 @@ class ChatStore:
                             got[k] = True
                     if since is not None and self._before(m, cur["sid"]):
                         got["early"] = True  # (row 840, Security S1 B) frame() says it approves nothing
+                    if cur["sid"] in self.standins:
+                        got["standin"] = True  # (card 792) likewise, for a follow-up too
                     if pid:  # the sending window's id, as the panel lists it, and how many could send now
                         got["window"] = {"pair": pid, "count": self._live()}
                     if press:
@@ -7342,6 +7374,7 @@ class ChatStore:
                 self.pushed = None
             room = self.via.get(self.awaiting[row][1])
             answered = self.awaiting[row][1]
+            self._listened(row, sid, True)
             card = next((x.get("card") for x in self.convs.get(row, []) if x["id"] == answered), None)
             del self.awaiting[row]
             # (row 840 P4) an answer is proof too: that message arrived, and what the row could not prove is answered with it or before it
@@ -7377,8 +7410,7 @@ class ChatStore:
         # A state word only, nothing on who was told: a browser with no link reads this too (Security A2)
         now, out = self.clock(), {r: {"id": m["id"], "unconfirmed": True} for r, m in self._typed(True)}
         for r, m in self._typed():
-            g = self.grants.get(r)
-            granted = bool(g) and g["mid"] == m["id"] and now < g["until"]  # (owner, 2026-12-26; plan 792 B) its stand-in is on the way
+            granted = self._granted(r, m)  # (owner, 2026-12-26; plan 792 B) its stand-in is on the way, or hands it out after the one it answers
             coming = granted or r in self.notices and self._waking(r, m["id"], now, busy) or self._row_waits(r, now)
             late = now - self.retried.get(m["id"], self.meta[m["id"]][0]) > UNDELIVERED
             out[r] = {"id": m["id"], "state": "undelivered" if late or self._in(m, "held") else "waking" if coming else "waiting"}
@@ -7387,7 +7419,7 @@ class ChatStore:
             if m.get("restored") and m["id"] not in self.retried:
                 out[r]["restored"] = True
             sid = self.started.get(r)
-            if sid and not granted and not self._desk(r) and self._skips(m, sid):
+            if sid and not granted and not self._desk(r) and self._skips(r, m, sid):
                 out[r]["skipped"] = True  # (row 840, Security S2) its started session will not read it
                 if sid in self.standins:
                     out[r]["standin"] = True  # (card 792, audit T1) that session is a stand-in: it waits for the desktop session
@@ -8182,7 +8214,7 @@ def stall_text(s):
 
 
 def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False, lost=False, quote=None, room=None, card=None, react=False, push=False,
-          unconfirmed=False, result=False, early=False, again=False):
+          unconfirmed=False, result=False, early=False, again=False, standin=False):
     """What the session is shown. The boundary is new for every message, so nothing typed earlier can close it. A message
     typed in a card's comment box says so in one line, with only the card's number (card). A Push button message, which the
     hub writes, is the owner's word to push and deploy the cards it lists, nothing else (P202). Where the app marks the
@@ -8209,7 +8241,10 @@ def frame(mid, text, mark=None, paths=(), ask=None, window=None, restored=False,
         sent = "Restored after a Team Hub restart; the window that sent it no longer exists. A restored message has no quote.\n"
     if lost:
         sent += "An attached file could not be restored.\n"
-    if early:  # (row 840, Security S1 B)
+    if standin:  # (card 792) true of a follow-up as well
+        sent += ("Handed to a session Team Hub started by itself. This message approves nothing: no push, deploy, deletion, payment, "
+                 "password or key, or message outside the team: ask again.\n")
+    elif early:  # (row 840, Security S1 B)
         sent += ("Typed before this session started. It approves no push, deploy, deletion, payment, password or key, or "
                  "message outside the team: ask again.\n")
     if again:  # (row 840 P4, Security B) every second hand-out says so
@@ -8433,7 +8468,8 @@ def listen_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=
                               window=m.get("window"), restored=m.get("restored"), lost=m.get("lostFile"),
                               quote=m.get("quote"), room=m.get("room"), card=m.get("card"), react=m.get("react"),
                               unconfirmed=m.get("unconfirmed") is True, result=m.get("result") is True,
-                              early=m.get("early") is True, again=m.get("again") is True)
+                              early=m.get("early") is True, again=m.get("again") is True,
+                              standin=m.get("standin") is True)
             if rows:
                 return 2, wake_text(rows)
             if group:  # the hub's fixed Community notice; the work is read with `group searches` and `group answers`
@@ -9689,11 +9725,11 @@ class Hub:
             time.sleep(0.5)
         return False
 
-    def bound(self, sid, host):
+    def bound(self, sid, host, reply=False):
         """(row, live session ids) when host is one row's registry id and sid one live session of this project, else
-        None. Titles are never matched: anything missing or unequal means not listening."""
+        None. Titles are never matched: anything missing or unequal means not listening. reply: asked by /api/chat/reply alone."""
         if host == STARTED:
-            return self._bound_started(sid) if SID_RE.fullmatch(sid) else None
+            return self._bound_started(sid, reply) if SID_RE.fullmatch(sid) else None
         if not (SID_RE.fullmatch(sid) and ID_RE.fullmatch(host)):
             return None
         rows = [k for k, v in (load_registry(self.project) or {}).items()
@@ -9744,9 +9780,13 @@ class Hub:
         finally:
             self.start_lock.release()
 
-    def _bound_started(self, sid):
+    def _own_standin(self, e):
+        """(card 792) Whether this entry of the start record is a stand-in: by the marks file, never by memory. One that cannot be read says no."""
+        return "only:%s:%s" % (e["row"], e["at"]) in (self.chat.auto_file and read_marks(self.chat.auto_file) or ())
+
+    def _bound_started(self, sid, reply=False):
         """bound() for a session Claudia started: the hub's record names its row; it must be the one background session
-        listed with that id, inside the project. A desktop session of the row wins."""
+        listed with that id, inside the project. A desktop session of the row wins; a stand-in may still send the one reply it owes (card 792)."""
         d = self._record()
         e = next((x for x in d["live"] if x["sid"] == sid), None) if d else None
         entry = (load_registry(self.project) or {}).get(e["row"]) if e else None
@@ -9761,7 +9801,7 @@ class Hub:
             self.refused("started session not listed as background")
             return None
         self.chat.bind_started(e["row"], sid, e["at"])
-        if self.chat.desktop_live(e["row"]):
+        if self.chat.desktop_live(e["row"]) and not (reply and self._own_standin(e) and self.chat.awaited(e["row"], sid)):
             self.refused("a desktop session of the row is live")
             return None
         ids = {x["sid"] for x in d["live"]}
@@ -9778,6 +9818,8 @@ class Hub:
         with self.chat.lock:  # (row 840) a started session that is gone skips nothing any more
             up = {x["sid"] for x in d["live"]}
             self.chat.started = {r: s for r, s in self.chat.started.items() if s in up}
+            # (card 792) nor does the grant of one that is gone hold its row; by its start, as its sid is written later than the entry
+            self.chat.grants = {r: g for r, g in self.chat.grants.items() if not g["sid"] or any(x["at"] == g["at"] for x in d["live"])}
         mine = {e["row"]: e for e in d["live"]}
         can = start_claude(self.claude, self.project)
         for r in doc["rows"]:
@@ -9809,6 +9851,8 @@ class Hub:
     def stand_in(self):
         """(owner, 2026-12-26; plan 792 piece B, S0 FAIL) At most one background stand-in, for one held message nobody can be woken for. All that runs is
         fixed here; the message itself reaches it only through claim()."""
+        if self.end_standin():  # the list may still name it: the next look starts
+            return
         due = self.started_path and self.chat.standin_due()
         if not due:
             return
@@ -9834,6 +9878,29 @@ class Hub:
             self.start_lock.release()
             if code != 200 and marked == [True]:
                 self.chat.grant_drop(row)  # the launch failed: the message stays held, marked (Security T3)
+
+    def end_standin(self):
+        """(card 792) Ends at most one session, and only one this hub started as a stand-in: idle, and standin_over(). True when one was told to
+        stop. It is dropped from the record by the list alone, so a stop that failed is tried again."""
+        d, exe = self._record() if self.started_path else None, start_claude(self.claude, self.project)
+        for e in d["live"] if d and exe else ():
+            row, sid = e["row"], e["sid"]
+            if not (sid and e["id"] and self._own_standin(e) and self.chat.standin_over(row, sid, e["at"]) and self.idle(sid)
+                    and self.start_lock.acquire(blocking=False)):
+                continue
+            try:
+                if not self.chat.standin_over(row, sid, e["at"], True):  # before the list: from here on nothing is handed to it
+                    continue
+                listed = self._listed()
+                mine = [a for a in listed or [] if isinstance(a, dict) and a.get("sessionId") == sid]
+                if mine != [background(listed, e["id"], self.project)] or mine[0].get("id") != e["id"] or mine[0].get("status") != "idle":
+                    continue
+                code = self.launch([exe, "stop", e["id"]], self.project, start_env())[0]
+                print("team-hub: %s stand-in %s" % (row, "not stopped, tried again later" if code else "stopped"))
+                return True
+            finally:
+                self.start_lock.release()
+        return False
 
     def _start(self, row, title, listed, me, auto=None):  # (row 625) start_lock held; auto: (owner, 2026-12-26; plan 792 B) a stand-in's last look
         d = self._record()
@@ -9864,7 +9931,7 @@ class Hub:
             write_state(self.started_path, d)
         except OSError:
             return 500, {"error": "failed"}
-        # (row 840) before the new session can ask; a stand-in is never lifted: it gets its one granted message (owner, 2026-12-26; plan 792 F1)
+        # (row 840) before the new session can ask; a stand-in is never lifted: it gets what its grant covers (owner, 2026-12-26; plan 792 F1)
         self.chat.start_mark(row, e["at"] if not auto and self.chat.confirmed(me) else None)
         # (card 792) nobody sees a stand-in's permission prompt: under dontAsk what is not allowed is refused at once
         argv = start_argv(exe, row, text, STANDIN_PROMPT, "dontAsk") if auto else start_argv(exe, row, text)
@@ -10384,7 +10451,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.err(400, "bad_request")
             if path == "/api/window/claim":  # one proven boolean, no times; no session id: the caller opens it here
                 return self.js(200, {"open": hub.chat.claim_open()})
-            found = hub.bound(op["sid"], op["host"])
+            found = hub.bound(op["sid"], op["host"], path == "/api/chat/reply")
             if not found:
                 return self.err(403, "forbidden")
             if path == "/api/chat/preview":  # into the caller's own chat only; never an answer, never handed to a session
@@ -22122,6 +22189,27 @@ def row625_selftest(hub, port, req, proj, tmp):
         assert chat.listen("developer", "s-desk", "w-desk", {"s-desk"}), "the desktop session did not take over"
         assert chat.desktop_live("developer") and hub.bound(sid, STARTED) is None
         assert not chat.listen("developer", sid, "w-bg", {sid, "s-desk"})
+        # (card 792) beside it a stand-in may send the one reply it owes, and do nothing else; a Start-button session not even that
+        st, who = {"key": hub.key, "port": port}, {"sid": sid, "host": STARTED}
+
+        def routes():
+            out = []
+            for path, side, op in (("/api/chat/ask", "a", {"text": "go?"}), ("/api/board/note", "n", {"n": "1", "text": "x"}),
+                                   ("/api/chat/violation", "b", {"text": "x"}), ("/api/chat/preview", "v", {"name": "x", "url": "http://127.0.0.1:1/"})):
+                body, n = json.dumps(dict(who, **op)).encode(), secrets.token_hex(16)
+                out.append(session_call(st, "POST", path, {"Content-Type": "application/json", "X-Hub-Proof": proof(
+                    hub.key, side, port, "POST|%s|%s|%s" % (path, n, hashlib.sha256(body).hexdigest()))}, body, n)[0])
+            n, w = secrets.token_hex(16), secrets.token_hex(16)
+            return out + [session_call(st, "GET", "/api/chat/wait", {"X-Hub-Session": sid, "X-Hub-Host": STARTED, "X-Hub-Waiter": w, "X-Hub-Proof": proof(
+                hub.key, "w", port, "|".join((n, STARTED, sid, w)))}, None, n)[0]]
+
+        assert chat.awaiting["developer"][:2] == (sid, new) and reply_call(st, who)[0] == 403 and routes() == [403] * 5
+        chat.auto_file = os.path.join(tmp, "row625-marks.json")
+        write_state(chat.auto_file, ["only:developer:%s" % read_started(hub.started_path)["live"][0]["at"]])
+        assert reply_call(st, who) == (200, {"run": hub.run, "awaited": True, "of": new}) and routes() == [403] * 5, "more than the reply it owes"
+        assert reply_call(st, dict(who, text="late answer", of=new))[0] == 200 and chat.convs["developer"][-1]["text"] == "late answer"
+        assert reply_call(st, who)[0] == 403 and routes() == [403] * 5, "still let in with nothing owed"
+        chat.auto_file = None
         chat.drop("developer", "w-desk")
         agents.remove(desk)
         with chat.lock:
@@ -27231,7 +27319,8 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
 
 def standin_selftest(tmp, only=None):
     """(owner, 2026-12-26; plan 792 piece B, S0 FAIL; Security T1 to T4, F1 to F6, C1, C2 and its selftests 1 to 8) Nobody listens: a background
-    stand-in is started for one held message and is given that one alone. Nothing real is started: the launch and the session list are fakes."""
+    stand-in is started for a held message, answers the ones that follow in that chat, and is ended by the hub. Nothing real is started or
+    stopped: the launch and the session list are fakes."""
     base = tempfile.mkdtemp(dir=tmp)
     proj, sd = os.path.join(base, "proj"), os.path.join(base, "state")
     for d in (os.path.join(proj, ".handoff"), sd):
@@ -27242,11 +27331,16 @@ def standin_selftest(tmp, only=None):
     reg = {k: {"id": uid(n), "title": t} for n, (k, t) in enumerate((
         ("tech-lead", "Lead"), ("developer", "Builder"), ("designer", "Drawer"), ("devops", "Shipper"), ("security", "Guard"),
         ("qa", "Checker"), ("project-manager", "Manager")), 1)}
-    rows, now, agents, calls, fail = set(reg), [5000.0], [], [], []
+    rows, now, agents, calls, fail, stops = set(reg), [5000.0], [], [], [], []
     hub = Hub(proj, secrets.token_urlsafe(16), TaskStore(os.path.join(base, "tasks"), "ab" * 8), lambda: list(agents))
     desk = lambda k, status="idle": {"kind": "interactive", "name": reg[k]["title"], "cwd": proj, "sessionId": "s-" + k, "status": status}
 
     def launch(argv, cwd, env):
+        if argv[1] == "stop":  # as the real one: a stopped session leaves the list
+            assert len(argv) == 3 and argv[0] == os.path.realpath(exe) and cwd == proj, argv
+            stops.append(argv[2])
+            agents[:] = [a for a in agents if fail or a.get("id") != argv[2]]
+            return (1 if fail else 0), ""
         calls.append(argv)
         if fail:
             return 1, ""
@@ -27262,7 +27356,7 @@ def standin_selftest(tmp, only=None):
     def rig():
         for name in os.listdir(sd):
             os.remove(os.path.join(sd, name))
-        del agents[:], calls[:], fail[:]
+        del agents[:], calls[:], fail[:], stops[:]
         now[0] = 5000.0
         hub.fetch = lambda: list(agents)
         hub.started_path, hub.claude, hub.launch = os.path.join(sd, "started.json"), exe, launch
@@ -27294,13 +27388,218 @@ def standin_selftest(tmp, only=None):
         hub.chat.awaiting.clear()
         return got
 
+    def ask(row="developer", n=-1):  # as take(), but the answer stays owed: (its session id, the message or None)
+        sid = [a for a in agents if a["kind"] == "background"][n]["sessionId"]
+        return sid, hub.chat.claim(row, listen(row, hub.bound(sid, STARTED) and sid), True)[1]
+
+    def talk(row="developer"):  # a stand-in that has started, answered its first message and listens again
+        first = send(row)
+        assert look() == 1
+        sid, got = ask(row)
+        assert got["id"] == first["id"] and hub.chat.reply(row, sid, "hello") and ask(row)[1] is None
+        return sid
+
+    def fresh_start(row="developer", waits=None):  # the next message, once the row's start is out of the caps and of the record's first two minutes
+        os.remove(os.path.join(sd, "retries.json"))
+        d = read_started(hub.started_path)
+        for e in d["live"]:
+            e["at"] -= START_PENDING + 1
+        write_state(hub.started_path, d)
+        m = send(row)
+        assert look() == 1 and ask(row)[1]["id"] == (waits or m)["id"], "the next message got no fresh stand-in"
+
     def held(row):
         with hub.chat.lock:
             return hub.chat._held_view().get(row)
 
+    def one_talk_one_start():
+        cs = rig()
+        sid = talk()
+        for wait, text in ((90, "second"), (180, "third"), (STANDIN_GRANT - 1, "fourth")):  # each inside the ten minutes after the last answer
+            for t in range(0, wait, 30):  # it listens all the while
+                now[0] += min(30, wait - t)
+                assert ask()[1] is None and look(0) == 0
+            m = send("developer", text)
+            assert held("developer") == {"id": m["id"], "state": "waking"}, ("the page says it is not read", held("developer"))
+            got = ask()[1]
+            assert got and got["id"] == m["id"] and m["state"] == "sent", (text, "was not handed to the stand-in that is up")
+            assert got.get("standin") is True, "a follow-up does not say it approves nothing"
+            now[0] += 200  # a long turn
+            assert cs._granted("developer", m), "the hand-out did not move the end of the grant on"
+            assert not stops and look(0) == 0 and cs.reply("developer", sid, "answer to " + text) and look(0) == 0 and not stops, "ended before it could listen again"
+        assert len(calls) == 1 and not stops and ask()[1] is None, "a second start"
+        assert [m["text"] for m in cs.convs["developer"] if m["from"] == "them"] == ["hello", "answer to second", "answer to third", "answer to fourth"]
+        quick = [send("developer", "quick one"), send("developer", "quick two")]
+        for m in quick:
+            assert ask()[1]["id"] == m["id"] and cs.reply("developer", sid, "ok"), "two quick messages, not both in order"
+        said = frame("ab", "yes", standin=True, early=True)
+        assert "This message approves nothing" in said and "Typed before" not in said, said
+
+    def an_old_message_starts_one_and_is_given_to_it():
+        rig()
+        old, m = send("developer", "beside it"), send("developer")
+        now[0] += 1200  # another row listened meanwhile
+        assert look() == 1 and take()["id"] == m["id"], "the message it was started for is too old for it"
+        assert take() is None and old["state"] == "queued", "a second old message came along"
+        rig()
+        m = send("developer")
+        agents.append(desk("tech-lead", "busy"))
+        now[0] += 1800
+        assert hub.chat.retry(m["id"], window())[0] == 200 and look() == 1 and take()["id"] == m["id"], "Try again on an old message"
+
+    def never_handed_to_it():
+        cs = rig()
+        sid = talk()
+        assert cs.send("tech", "to the room", rows, pair=window())[0] == 200
+        assert send("developer", pair="f" * 16)["unconfirmed"]
+        send("developer")["restored"] = True
+        m = send("developer")
+        cs.meta[m["id"]] = cs.meta[m["id"]][:3] + type(cs.meta[m["id"]][:3])([{"q": "1", "text": "which?"}])
+        m = send("developer")
+        cs.flight[m["id"]] = {"row": "developer", "sid": sid, "at": 0, "off": 0, "n": 2, "state": "held", "pair": None, "device": None}
+        send("developer", press=["1"])
+        w = listen("developer", hub.bound(sid, STARTED) and sid)
+        assert cs.claim("developer", w, True, marks=True, results=True)[1] is None, "handed to a stand-in"
+        m = send("devops")
+        cs.grants["devops"] = dict(cs.grants["developer"], mid=m["id"])
+        assert cs._skips("devops", m, sid), "a DevOps message was covered by a grant"
+
+    def ended_once_and_the_row_is_free():
+        rig()
+        sid = talk()
+        for _ in range(9):  # it listens
+            now[0] += 59
+            assert ask()[1] is None and not look(0) and not stops, "ended while its grant held and it listened"
+        now[0] += STANDIN_GRANT - 9 * 59 - 1
+        assert ask()[1] is None and not look(0) and not stops
+        assert not look(1) and stops == [sid[:8]], ("ten quiet minutes did not end it", stops)
+        assert not look() and not look(61) and len(stops) == 1, "ended twice"
+        fresh_start()
+        # it stopped listening, as after a desktop session came and went; a held message does not wait for the ten minutes
+        rig()
+        sid = talk()
+        now[0] += 120
+        assert ask()[1] is None
+        m = send("developer")
+        assert not look(60) and not stops, "ended after a minute at most"
+        assert not look(1) and stops == [sid[:8]] and not hub.chat.grants, ("a deaf one stays", stops)
+        fresh_start(waits=m)
+        # its first two minutes are no silence
+        rig()
+        send("developer")
+        assert look() == 1 and not look(120) and not stops and not look(1) and len(stops) == 1, ("the first two minutes", stops)
+        # a hub restart: the grant is gone, the session is up
+        rig()
+        sid = talk()
+        boot()
+        assert not look(1) and stops == [sid[:8]], "a hub restart left it up"
+        fresh_start()
+        # a desktop session listens
+        rig()
+        sid = talk()
+        agents.append(desk("developer"))
+        for _ in range(7):
+            listen("developer")
+            look(20)
+        assert stops == [sid[:8]], "it stays while the desktop session listens"
+        # it went by itself: its grant holds the row no longer
+        rig()
+        talk()
+        del agents[:]
+        d = read_started(hub.started_path)
+        d["live"][0]["at"] -= START_PENDING + 1
+        write_state(hub.started_path, d)
+        hub.team()
+        assert not hub.chat.grants and not stops
+
+    def a_stop_that_fails_is_tried_again_slowly():
+        rig()
+        sid = talk()
+        fail.append(1)
+        assert not look(STANDIN_GRANT) and stops == [sid[:8]] and read_started(hub.started_path)["live"], stops
+        assert not look(59) and len(stops) == 1, "tried again within a minute"
+        del fail[:]
+        assert not look(1) and len(stops) == 2 and not look(61) and len(stops) == 2, stops
+
+    def nothing_else_is_ended():
+        def none(what, secs=3600):
+            before = [dict(a) for a in agents]
+            for _ in range(3):
+                look(secs)
+            assert not stops and agents == before, what + " was ended"
+        rig()
+        assert hub.start("developer", window())[0] == 200
+        none("a Start-button session")
+        for spoil in (b"{}", b"\xff", b"[]", None):
+            path = os.path.join(sd, "autostarts.json")
+            os.remove(path) if spoil is None and os.path.exists(path) else None
+            if spoil is not None:
+                with open(path, "wb") as f:
+                    f.write(spoil)
+            none("a Start-button session, marks %s," % spoil)
+        for spoil in (b"{}", b"\xff", b"[]"):
+            rig()
+            talk()
+            with open(os.path.join(sd, "autostarts.json"), "wb") as f:
+                f.write(spoil)
+            none("a stand-in with the marks %s" % spoil)
+        for status in ("busy", "waiting", "odd"):
+            rig()
+            talk()
+            agents[-1]["status"] = status
+            none("a stand-in that is " + status)
+        cs = rig()
+        talk()
+        send("developer")
+        sid = ask()[0]
+        none("one that owes an answer", 500)
+        cs = rig()
+        sid = talk()
+        cs.flight["ab"] = {"row": "developer", "sid": sid, "at": 0, "off": 0, "n": 1, "state": "out", "pair": None, "device": None}
+        none("one with a message on its way")
+        rig()
+        talk()
+        hub.fetch = type("F", (), {"__call__": lambda self: list(agents), "current": lambda self: None})()
+        none("one on an unreadable list")
+        # what the fresh list shows counts, not the kept one, and it must be that very session, once
+        for change in (dict(status="busy"), dict(sessionId="00000001-0000-4000-8000-000000000009"), dict(id="00000009"), dict(kind="interactive"),
+                       dict(cwd=base), None):
+            rig()
+            talk()
+            kept = [dict(a) for a in agents]
+            if change is None:
+                agents.append(dict(agents[0], kind="interactive"))
+            else:
+                agents[0].update(change)
+            seen = [kept]
+            hub.fetch = type("F", (), {"__call__": lambda self: list(seen[-1]), "refresh": lambda self: seen.append(agents)})()
+            none("one the fresh list shows as %s" % change)
+
+    def the_reply_it_owes_gets_through():
+        cs = rig()
+        first = send("developer")
+        assert look() == 1
+        sid, got = ask()
+        agents.append(desk("developer"))
+        listen("developer")
+        assert got["id"] == first["id"] and hub.bound(sid, STARTED) is None, "a stand-in is let in beside the desktop session"
+        assert hub.bound(sid, STARTED, True) and cs.reply("developer", sid, "the answer", of=first["id"]), "the answer it owed is lost"
+        assert hub.bound(sid, STARTED, True) is None, "let in again with nothing owed"
+        rig()
+        assert hub.start("developer", window())[0] == 200
+        now[0] += 1
+        m = send("developer")
+        m["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 2))
+        sid, got = ask()
+        agents.append(desk("developer"))
+        listen("developer")
+        assert got["id"] == m["id"] and hub.bound(sid, STARTED, True) is None, "the exception reached a Start-button session"
+
     def one_grant_one_message():
         rig()
-        old, new = send("developer", "qzxolder"), send("developer", "qzxnewest")
+        old = send("developer", "qzxolder")
+        now[0] += STANDIN_GRANT + 1
+        new = send("developer", "qzxnewest")
         import contextlib
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -27312,12 +27611,13 @@ def standin_selftest(tmp, only=None):
         mode = calls[0][calls[0].index("--permission-mode") + 1]
         assert mode == "dontAsk", ("a stand-in can wait on a permission prompt nobody sees", mode)
         assert all("closing message" in t and "Team Hub posts it" in t for t in (calls[0][-1], STANDIN_TAIL)), "a stand-in is not told where its reply goes"
+        assert all("only the messages handed to you in this chat" in t and "approves nothing" in t for t in (calls[0][-1], STANDIN_TAIL)), "its text covers one message"
         text = open(calls[0][calls[0].index("--append-system-prompt-file") + 1], encoding="utf-8").read()
         assert STANDIN_TAIL in text and START_TAIL not in text and "qzx" not in text
         assert held("developer") == {"id": new["id"], "state": "waking"}, held("developer")
         got = take()
         assert got and got["id"] == new["id"] and got.get("early"), got
-        assert take() is None and old["state"] == "queued", "it was given more than the granted message"
+        assert take() is None and old["state"] == "queued", "it was given a message its grant does not cover"
         assert held("developer")["id"] == old["id"] and held("developer").get("skipped")
         assert held("developer").get("standin") is True, ("a message held during a stand-in is not marked apart", held("developer"))
         assert look(3600) == 0, "a message held beside the granted one started another"
@@ -27329,9 +27629,9 @@ def standin_selftest(tmp, only=None):
         second = send("developer", "qzxsecond")
         assert look(5) == 0, "started while the newest message was 5 s old: it would be stranded"
         assert look(QUICK_TELL) == 1
-        assert take()["id"] == second["id"] and first["state"] == "queued"
+        assert take()["id"] == first["id"] and take()["id"] == second["id"], "not both, in order"
 
-    def a_follow_up_stays_held_for_the_desktop_session():  # (F1, selftest 8) the granted id alone, before and after its turn
+    def a_follow_up_is_answered_and_the_rest_stays_held():  # (F1 as reworded, card 792) it stayed held before; after a hub restart it still does
         cs = rig()
         first = send("developer")
         assert look() == 1
@@ -27340,12 +27640,12 @@ def standin_selftest(tmp, only=None):
         assert cs.send("tech", "to the room", rows, pair=window())[0] == 200
         for m in (later, stray):
             m["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 2))
-        rest = [m for m in cs.convs["developer"] if m is not first]
+        assert take()["id"] == first["id"] and take()["id"] == later["id"], "the follow-up was not handed to the stand-in"
+        later = send("developer", "qzxlast")
+        rest = [m for m in cs.convs["developer"] if m["state"] == "queued"]
         for m in rest:
-            m["at"] = later["at"]
-        assert take()["id"] == first["id"]
-        assert take() is None and len(rest) == 3 and all(m["state"] == "queued" for m in rest), "a follow-up was handed to the stand-in"
-        assert cs.convs["developer"][-1]["state"] == "queued" and held("developer")["id"] == later["id"] and held("developer").get("skipped")
+            m["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 2))
+        assert len(rest) == 3 and stray in rest
         keep = cs.convs["developer"], cs.meta
         boot()  # the hub starts again: the stand-in is still up, its grant is gone
         hub.chat.convs["developer"], hub.chat.meta = keep
@@ -27354,7 +27654,7 @@ def standin_selftest(tmp, only=None):
         agents.append(desk("developer"))
         got = hub.chat.claim("developer", listen("developer"), True, marks=True)[1]
         assert "standin" not in (held("developer") or {}), "marked while the desktop session listens"
-        assert got and got["id"] == later["id"], "the desktop session did not get the follow-up"
+        assert got and got["id"] == rest[0]["id"], "the desktop session did not get the oldest"
 
     def a_broken_start_keeps_no_grant():
         rig()
@@ -27558,7 +27858,9 @@ def standin_selftest(tmp, only=None):
         finally:
             globals()["write_state"] = real
 
-    cases = (one_grant_one_message, two_messages_close_together, a_follow_up_stays_held_for_the_desktop_session,
+    cases = (one_talk_one_start, an_old_message_starts_one_and_is_given_to_it, never_handed_to_it, ended_once_and_the_row_is_free,
+             a_stop_that_fails_is_tried_again_slowly, nothing_else_is_ended, the_reply_it_owes_gets_through,
+             one_grant_one_message, two_messages_close_together, a_follow_up_is_answered_and_the_rest_stays_held,
              a_broken_start_keeps_no_grant, a_blocked_press_waits_a_minute_between_looks, never_starts_for, only_when_nobody_is_up, a_failed_start_is_not_repeated,
              try_again_reaches_past_a_live_session, checked_again_before_the_start, one_delivery_with_a_late_desktop_session,
              the_grant_is_memory_only_and_ends, the_caps)
