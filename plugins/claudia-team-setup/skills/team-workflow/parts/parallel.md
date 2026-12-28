@@ -61,7 +61,11 @@ Every split follows this section; the other files only point here (PS74).
   script it tests, or a script, skill, agent or session file that one takes in (card 850). It is run before QA takes the piece, never later; cards that travel as one share that run, and no brief can waive it (PS54, PS83, PS94).
   Such runs may go as one run of the full-check script with their step numbers: its last line is `PART <commit>: ALL PASSED of <n>`, never `FULL`, and the record names it `own selftests`, which
   proves only the steps it ran (card 912). Before a push every selftest
-  runs on the release commit ("Check, QA, audit", item 2) (card 850). A heavy one runs below normal priority
+  runs on the release commit ("Check, QA, audit", item 2) (card 850). After a red, find the cause, then queue only the part, step or
+  test file that failed, until it passes; the whole test then runs once, on the last commit, after every waiting join
+  (owner, 2026-12-28, M0889). Whoever started a waiting job that must run again anyway takes it out of the queue, only
+  their own; such a re-run of only the failed part is never the proof for QA, the audit or a push (owner, 2026-12-28,
+  M0889). One part of the records selftest runs with `env TEAM_SELFTEST_PART=<part>` before its command (M0889). A heavy one runs below normal priority
   (a new test's red run is separate). A test that times out is run again alone before it counts, and both results are
   reported (PS83). On Windows with `LOCALAPPDATA` set, `heavy.py` sets each job's TEMP and TMP itself: the machine's normal
   temp folder, or the folder on a second drive named on the one line of `~/.claude/claudia-team-setup/heavy-spill-dir`;
