@@ -1837,6 +1837,8 @@ TURN_RE = re.compile(r"^Turn folder:[ \t]*\.handoff/([0-9]{8}-[0-9]{6}-[A-Za-z0-
 COLS = (("good", "Good to have"), ("backlog", "Backlog"), ("triage", "Triage"), ("design", "Design"), ("plan", "Plan"), ("build", "Build"),
         ("qa", "QA"), ("audit", "Audit"), ("ready", "Ready to push"), ("done", "Live / Done"))
 MARK = re.compile(r"card moved to (%s) in (?:Claudia|Team Hub) [0-9]{4}-[0-9]{2}-[0-9]{2}" % "|".join(n for _, n in COLS), re.I)
+# (card 948) the column the writer states; the separators beside it go with it, so a wait for the push word still ends the text
+COLUMN = re.compile(r"(?:;\s*)?(?<![\w-])Column:\s*(%s)(?![\w-])\.?" % "|".join(n for _, n in COLS), re.I)
 NEG = re.compile(r"\b(?:not|nothing|never|until|no|before)(?: yet| \w+)? (?:pushed|live)\b|\bgo(?:es|ing)? live\b", re.I)
 STAGE_MAP = tuple((re.compile(rx, re.I), col) for rx, col in (  # first match wins
     (r"\b(?:live|pushed|done in|done live|closed)\b", "done"),
@@ -1892,9 +1894,17 @@ def stage_parts(text):
     return re.split(r" was: ", WAS_BRACKET.sub(" ", text), 1, re.I)
 
 
+def stage_stated(now):
+    """(card 948) The column id that `Column: <name>` states in the current part of a Stage cell, or None. The first one counts; one that names
+    Ready to push or Live / Done is skipped, as those two need their proof."""
+    named = {n.casefold(): c for c, n in COLS[:-2]}
+    return next((named[t.casefold()] for t in COLUMN.findall(WAS_BRACKET.sub(" ", now)) if t.casefold() in named), None)
+
+
 def stage_move(stage):
     """(card 863) (current part, history, the move mark that decides the column or None) of a Stage cell; both parts lose the marks at their end.
-    The mark in the current part decides. One at the end of the history, where the hub wrote it before, still does, except for Live / Done."""
+    The mark in the current part decides. One at the end of the history, where the hub wrote it before, still does, except for Live / Done
+    and when the current part states a column (card 948)."""
     at = re.search(r" was: ", WAS_BRACKET.sub(lambda b: " " * len(b[0]), stage), re.I)  # same length, so the cut fits the raw text
     cut = at.start() + 1 if at else len(stage)
     parts, marks = [], []
@@ -1905,16 +1915,19 @@ def stage_move(stage):
         parts.append(text)
         marks.append(last)
     old = marks[1] if marks[1] and marks[1][1].casefold() != COLS[-1][1].casefold() else None
-    return parts[0], parts[1], marks[0] or old
+    return parts[0], parts[1], marks[0] or (None if stage_stated(parts[0]) else old)
 
 
 def stage_col(stage):
-    """(column id, tags) of a whole Stage cell; a move marker (stage_move) decides the column, but a card whose
+    """(column id, tags) of a whole Stage cell; a move marker (stage_move) decides the column, then the one stated
+    in the current part (stage_stated, card 948), then the words; no word of a `Column:` tag is one of them. But a card whose
     current part (before " Was: ") has one of the held, unfinished or dependency words, the wait for the owner's push word
     alone aside, or its `Hold: owner` tag (PS59), is never Ready to push (P277, row 638; PS57). Done words are read only before
     " Was: " and outside a "(was: ...)" bracket (card 863)."""
     stage = WAS_BRACKET.sub(" ", stage)
     now, _, m = stage_move(stage)
+    stated = stage_stated(now)
+    stage, now = COLUMN.sub(" ", stage), COLUMN.sub(" ", now)
     # the history after "Was:" is ignored, and the hub's own move marker is no word of the card after a wait (P277, row 638)
     now = PUSH_WAIT.sub(" ", PUSH_HOLD.sub(" ", now))
     tags = ["held"] if HELD.search(now) else []
@@ -1924,7 +1937,9 @@ def stage_col(stage):
         text = NEG.sub(" ", MARK.sub(" ", stage))
         head = stage_parts(text)[0]  # done words and an audit pass in the history are not the card's state now (P277, row 638; card 863)
         col = "good" if re.search(r"(?<!\bnot )(?<!\bno longer )\bqueued on the wishlist\b", head, re.I) else next((c for rx, c in STAGE_MAP if rx.search(head if c in ("done", "ready") else text)), None)
-        if col == "audit" and not re.search(r"\bqa pass|\baudit fail", head, re.I):  # (card 843) Audit from the history alone
+        if stated:
+            col = stated
+        elif col == "audit" and not re.search(r"\bqa pass|\baudit fail", head, re.I):  # (card 843) Audit from the history alone
             if AUDITED.search(UNAUDITED.sub(" ", head)):  # it waits for no audit; "qa" as a held audited card, never "ready" by these words
                 col = "qa"
             elif not re.search(r"\baudit", head, re.I):  # the current part's own stage wins, else it stays
@@ -4286,7 +4301,7 @@ def unproven(r, now):
     DevOps is who moves it next, and its push hold, which the page reads as a wait for the owner, is not shown."""
     r["col"] = "qa"
     r["tags"] = [t for t in r["tags"] if t != "partial"] + ["partial"]  # a new list: the cached row shares the old one (PS61)
-    if STAGE_MAP[1][0].search(now):  # the audit pass or "done local" that STAGE_MAP reads as Ready (PS61)
+    if STAGE_MAP[1][0].search(COLUMN.sub(" ", now)):  # the audit pass or "done local" that STAGE_MAP reads as Ready (PS61)
         r["waiting"] = {"who": "DevOps", "what": ""}
         for k in ("stage", "next"):
             if r.get(k):
@@ -14722,6 +14737,45 @@ def was_done_selftest(tmp):
     assert hold_who("built (was: Hold: owner)") == "", "card 863: a hold in history names no one"
 
 
+def stated_column_selftest(tmp):
+    """(card 948) `Column: <name>` in the current part of Stage decides, after a move made in Claudia; the words are the guess when none is stated."""
+    mark = lambda name: "card moved to %s in Claudia 2026-12-14" % name
+    bad = []
+    for cid, name in COLS[:-2]:
+        for text in ("Column: %s. pushed, on the live app", "x; column: %s; audit PASS", "Column: %s Was: QA PASS; live"):
+            if stage_col(text % name.upper()) != (cid, []):
+                bad.append((text % name, stage_col(text % name.upper())))
+    for stage, want in (
+            ("Column: Build. built; " + mark("Triage"), ("triage", [])),  # a move in Claudia wins
+            ("Column: Build. x. Was: built; " + mark("Triage"), ("build", [])),  # an old one only when nothing is stated
+            ("x. Was: Column: Build. built; " + mark("Triage"), ("triage", [])),
+            ("Column: Build; then Column: QA", ("build", [])),  # the first one counts
+            ("x. Was: Column: Audit", ("backlog", ["unsorted"])), ("x (was: Column: Audit)", ("backlog", ["unsorted"])),  # history decides nothing
+            ("built. Was: Column: Design", ("qa", [])), ("passed its test. Was: Column: Audit; QA PASS", ("audit", [])),
+            ("Column: Live / Done", ("backlog", ["unsorted"])), ("built; Column: Live / Done", ("qa", [])),  # never by a tag
+            ("Column: Ready to push. QA PASS", ("audit", [])), ("Column: Ready to push; Column: Plan", ("plan", [])),
+            ("Column: Live / Done. pushed", ("done", [])), ("Column: Ready to push. audit PASS", ("ready", [])),
+            ("audit PASS. Waiting for: owner (push word). Column: Ready to push.", ("ready", [])),
+            ("audit PASS. Waiting for: owner (push word); Column: Ready to push", ("ready", [])),
+            ("Column: Nowhere. built", ("qa", [])), ("Column: Building, sent to Developer", ("build", [])),  # not a name of COLS: ordinary text
+            ("Column: live", ("done", [])), ("Column: Plan-B, built", ("qa", [])), ("Column: Nowhere; Column: Design", ("design", [])),
+            ("Column: Build. Hold: owner (an answer)", ("build", ["held"])), ("Column: Audit. audit FAIL (B1)", ("audit", ["fixes"])),
+            ("Column: Audit. checks and audit passed", ("audit", [])), ("Column: Build. audit FAIL (B1)", ("build", []))):
+        if stage_col(stage) != want:
+            bad.append((stage, stage_col(stage)))
+    table = lambda s: "| # | Piece | Stage |\n|---|---|---|\n| 1 | a | %s |" % s
+    got = move_stage(table("Column: Build. x Was: y"), 2, mark("QA"))  # a move leaves the tag's text and wins
+    if got != table("Column: Build. x; %s Was: y" % mark("QA")) or parse_kanban(got)[1][0]["col"] != "qa":
+        bad.append(got)
+    # a card moved to Ready without proof waits for DevOps only after an audit pass, and a tag's name is none
+    for stage, who in (("Column: Audit. QA PASS; ", None), ("Column: Audit. audit PASS; ", "DevOps")):
+        rows = parse_kanban(table(stage + mark("Ready to push")))[1]
+        drop_pushed(tmp, rows)
+        if rows[0]["col"] != "qa" or (rows[0].get("waiting") or {}).get("who") != who:
+            bad.append((stage, rows[0]["col"], rows[0].get("waiting")))
+    assert not bad, "card 948: %r" % bad
+
+
 def marks_selftest(tmp):
     """The card time marks: first sight, started, hand-over, hold and release, Done, the file, the cap."""
     clock, path = ["2026-12-01T10:00Z"], os.path.join(tmp, "m-marks.json")
@@ -17497,6 +17551,7 @@ def run_selftest():
         marks_backfill_limits_selftest(tmp)
         good_stage_selftest(tmp)
         was_done_selftest(tmp)
+        stated_column_selftest(tmp)
         priority_selftest(tmp)
         ensure_selftest(tmp)
         canon_selftest(tmp)
