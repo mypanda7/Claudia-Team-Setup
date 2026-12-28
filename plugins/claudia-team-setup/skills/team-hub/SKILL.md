@@ -297,7 +297,7 @@ Claudia is off: she then opens no such door at her next start, and no earlier ph
 Only a trusted phone gets in, with a secret of its own that works on no other port; it never gets the hub key, and no PC browser's sign-in works here.
 There is no way to add a phone yet. Inside, it reads and sends as a confirmed window does, but cannot sign in with the PIN, change it, make a link or
 press anything that asks for the PIN. It stays trusted until it is removed: being idle or a new PIN does not end it, a database that came back from its
-backup does. A removed phone loses its open windows, its page and what it sent that no session has read, at once.
+backup does, and so does one put back by hand from before a removal. A removed phone loses its open windows, its page and what it sent that no session has read, at once.
 Everyone else gets one fixed page and the answer "closed", only for that exact name, and all the rest is not found there. A request has 10 seconds in
 all, a trusted phone's 30 and its upload 120, and 32 connections may be open at once. Claudia's other ports refuse every request that came
 through a tunnel or proxy, so a tunnel pointed at one of them shows nothing (card 947). While the door is on, Claudia stays up with no session open;
