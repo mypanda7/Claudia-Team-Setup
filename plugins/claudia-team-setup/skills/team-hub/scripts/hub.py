@@ -10435,20 +10435,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         finally:
             self.rfile = rfile
         if ok and self.stalled:
-            raise TimeoutError  # as Python does when the headers never end: no answer
+            raise socket.timeout  # as Python does when the headers never end: no answer
         return ok
 
     def refuse_tunnel(self):
         """True when this request got the bare refusal. It looks at the header lines as sent, so none is missed after a line Python stops at or refuses;
-        more than HEAD_MAX of them is refused unread. self.head keeps them for Python; self.stalled: they had not ended when the wait did."""
-        got, self.stalled = bytearray(self.raw_requestline), False
+        more than HEAD_MAX of them is refused unread. After more lines than Python takes it waits for no other. self.head keeps them for Python; self.stalled: they had not ended when the wait did."""
+        got, lines, self.stalled = bytearray(self.raw_requestline), 0, False
         try:
             while len(got) <= HEAD_MAX and not got.endswith((b"\n\r\n", b"\n\n")):
                 near = self.rfile.peek()  # not readline: it loses half a line when the wait ends
                 if not near:
                     break
-                got += self.rfile.read(near.find(b"\n") + 1 or len(near))
-        except TimeoutError:
+                cut = near.find(b"\n") + 1
+                got += self.rfile.read(cut or len(near))
+                lines += cut > 0
+                if lines > http.client._MAXHEADERS:
+                    got += re.split(rb"\n\r?\n", near[cut - 1:])[0]  # what is already here of the other lines
+                    break
+        except socket.timeout:
             self.stalled = True
         self.head = bytes(got[len(self.raw_requestline):])
         if len(got) <= HEAD_MAX and not TUNNEL_RE.search(got):
@@ -11620,7 +11625,7 @@ def phone_cmd(action, project, state_dir, host=None, port=None):
             if mine and holder:
                 return 1, line + "NOT open: another program has the port"
             if port_free(want[1]):
-                return 1, line + "NOT open: Claudia has no database or is an older version"
+                return 1, line + "NOT open yet: Claudia tries again within %d seconds, unless she has no database or is an older version" % WEB_RETRY
             return 1, line + "no answer: the door is busy, or another program has the port"
         time.sleep(0.2)
     return 0, line + "open"
@@ -16721,6 +16726,20 @@ def phone_selftest(tmp):
                             ("Host: %s\r\n" + "X-A: 1\r\n" * 200, "431"), ("Host: %s\r\n" + "X-A: 1\r\n" * 200 + "Cf-Ray: 1\r\n", "403")):
             text = raw(port, ("GET / HTTP/1.1\r\n%s\r\n" % (lines % here)).encode())
             assert text[9:12] == want, "header lines %r got: %r" % (lines[:40], text[:200])
+        # header lines that keep coming end where Python's count of them ends, not only at an empty line
+        for lines, want in (("GET / HTTP/1.1\r\nHost: %s\r\n", "HTTP/1.0 431"), ("GET / HTTP/1.1\r\nCf-Ray: 1\r\nHost: %s\r\n", "HTTP/1.0 403"), ("GET / HTTP/3.0\r\nHost: %s\r\n", "<!DOCTYPE")):
+            with socket.create_connection(("127.0.0.1", port), 5) as s:
+                s.sendall((lines % here).encode())
+                s.settimeout(0.02)
+                text, sent = b"", 0
+                while not text and sent < 300:
+                    s.sendall(b"X-A: 1\r\n")
+                    sent += 1
+                    try:
+                        text = s.recv(65536)
+                    except socket.timeout:
+                        pass
+            assert text.decode().startswith(want), "after %d header lines that keep coming, %r got: %r" % (sent, lines[:30], text[:100])
 
         # no setting: no door, nothing written
         path, door = phone_file(sd, pj), free()
@@ -16855,6 +16874,16 @@ def phone_selftest(tmp):
         assert phone_cmd("close", pj, sd) == (0, "phone door: closed") and not os.path.exists(path) and port_free(door)
         assert until(lambda: hubs[-1].phone_on is False, 3)
 
+        # on again right after a close: the same door waits for its next try, and the answer says so
+        globals()["WEB_RETRY"], other = 60, free()
+        try:
+            assert phone_cmd("on", pj, sd, host, other)[0] == 0 and phone_cmd("close", pj, sd)[0] == 0
+            code, said = phone_cmd("on", pj, sd, host, other)
+            assert code == 1 and "NOT open yet: Claudia tries again within 60 seconds" in said and "another program" not in said, said
+        finally:
+            globals()["WEB_RETRY"] = 0.3
+        assert phone_cmd("close", pj, sd)[0] == 0
+
         # no database: no door
         base, hubs[-1].chat.db = hubs[-1].chat.db, None
         try:
@@ -16922,7 +16951,9 @@ def phone_selftest(tmp):
         time.monotonic = tick
         t = threading.Thread(target=housekeeping, args=(quiet, pj, tmp, sd, stop, out), daemon=True)
         t.start()
-        t.join(1)
+        late = clock() + 20
+        while t.is_alive() and now[0] <= 10000 and clock() < late:
+            time.sleep(0.02)
         assert t.is_alive() and now[0] > 10000, "the hub left with the phone door on: %s" % out
         quiet.phone_on = False
         t.join(5)
