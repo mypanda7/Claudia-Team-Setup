@@ -294,7 +294,7 @@ in For Review as always.
 Off by default (card 947). `hub.py phone on --host claudia.example.test --port <n>` opens a second port on 127.0.0.1 for a tunnel that runs on
 this PC, `hub.py phone status` says whether it is open, and `hub.py phone close` shuts it, also while Claudia is off: she then opens no such door
 at her next start.
-For now the door lets nobody in: it shows one fixed page and answers "closed", only for that exact name over https, and everything else is not
+For now the door lets nobody in: it shows one fixed page and answers "closed", only for that exact name, and everything else is not
 found there. A request has 10 seconds in all, and 32 connections may be open at once. Claudia's other ports refuse every request that came
 through a tunnel or proxy, so a tunnel pointed at one of them shows nothing (card 947). While the door is on, Claudia stays up with no session open;
 else she leaves after 30 minutes without one. A busy port is tried again every 30 seconds.

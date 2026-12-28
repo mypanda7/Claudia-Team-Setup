@@ -10253,6 +10253,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return False
         return True
 
+    def send_error(self, code, message=None, explain=None):
+        """(card 947) Too long to read to the end: a tunnel's header may be in what was not read, so it is refused as one, without Python's own page."""
+        if code not in (414, 431):
+            return super().send_error(code, message, explain)
+        self.server_version = "web"
+        try:
+            self.refuse(403)
+        except OSError:
+            pass
+
     def drop_body(self):
         """A small body a refusal never reads is dropped first: closing with it unread can reset the connection before the answer arrives (Windows)."""
         try:
@@ -11030,6 +11040,11 @@ class PhoneHandler(Handler):
     def refuse(self, code):
         self.drop_body()
         super().refuse(code)
+
+    def err(self, code, name):
+        if code in (411, 413, 415):  # refused with the body unread
+            self.drop_body()
+        super().err(code, name)
 
     def send_error(self, code, message=None, explain=None):
         """Python's own answer to a broken request or an unknown method names what was sent: here it is not found, like all else."""
@@ -16191,8 +16206,8 @@ def phone_selftest(tmp):
     os.makedirs(os.path.join(pj, ".handoff"))
     with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w") as f:
         f.write("{}")
-    host, ver, res, hubs, reached = "claudia.example.test", [""], {}, [], []
-    names = ("WEB_RETRY", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "Hub")
+    host, ver, res, hubs, reached, doors = "claudia.example.test", [""], {}, [], [], []
+    names = ("WEB_RETRY", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "Hub", "PhoneServer")
     real, clock = {n: globals()[n] for n in names}, time.monotonic
     inner = ("route", "session", "post", "device_login", "device_password", "password_set")
     kept = {n: getattr(Handler, n) for n in inner}
@@ -16267,7 +16282,8 @@ def phone_selftest(tmp):
         assert not t.is_alive() and res.get("why") == "version changed", res
 
     globals().update(WEB_RETRY=0.3, HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", Hub=Kept,
-                     find_claude=lambda given: given, installed=lambda home, project: (ver[0], ""))
+                     find_claude=lambda given: given, installed=lambda home, project: (ver[0], ""),
+                     PhoneServer=lambda port, name: doors.append(port) or real["PhoneServer"](port, name))
     t = None
     try:
         # today's port: anything a tunnel or proxy marked is refused before the Host check, a normal request is not
@@ -16287,13 +16303,17 @@ def phone_selftest(tmp):
         assert code == 403 and "PROPFIND" not in text, text[:200]
         code, text = raw(port, ("GET / HTTP/1.1\r\nHost: %s\r\nx y\r\nCf-Ray: 1\r\n\r\n" % here).encode())[9:12], ""
         assert code == "403", "a broken header line hid a tunnel header: " + code
+        for junk in ("GET / HTTP/1.1\r\nHost: %s\r\nCf-Ray: 1\r\n" % here + "X-A: 1\r\n" * 200, "GET / HTTP/1.1\r\nCf-Ray: 1\r\nX-A: %s\r\n" % ("a" * 70000),
+                     "GET /%s HTTP/1.1\r\nCf-Ray: 1\r\n" % ("a" * 70000)):
+            text = raw(port, (junk + "\r\n").encode())
+            assert not text or text[9:12] == "403" and "team-hub" not in text and "Error" not in text, "headers too long to read got Python's own page: " + text[:300]
         assert ask(port, "GET", "/", Host=here, X_Forward="1", Cfg="1")[0] == 200, "a header that only looks alike was refused"
 
         # no setting: no door, nothing written
         path, door = phone_file(sd, pj), free()
         time.sleep(1.2)
         assert not os.path.exists(path) and hubs[-1].phone_on is False and phone_cmd("status", pj, sd) == (0, "phone door: off")
-        assert not any(x.name == "phone door" for x in threading.enumerate()), "a door without a setting"
+        assert not doors, "a door was made without a setting"
         assert "phone door" not in open(sd + "-ensure.log", encoding="utf-8").read() if os.path.exists(sd + "-ensure.log") else True
         for h, p in (("https://" + host, door), (host + ":443", door), (host.upper(), door), ("127.0.0.1", door), ("claudia.localhost", door), ("localhost", door),
                      ("a b.test", door), (host + "\n", door), ("-a.test", door), (host, 80), (host, 70000), (host, port)):
@@ -16303,7 +16323,7 @@ def phone_selftest(tmp):
 
         # on: the stub page with its headers, for the right Host only
         assert phone_cmd("on", pj, sd, host, door) == (0, "phone door: on for https://%s at 127.0.0.1:%d, open" % (host, door))
-        assert hubs[-1].phone_on is True and phone_cmd("status", pj, sd)[0] == 0
+        assert hubs[-1].phone_on is True and phone_cmd("status", pj, sd)[0] == 0 and doors == [door]
         for n in inner:  # nothing below may reach what today's port runs
             setattr(Handler, n, lambda self, *a, n=n, **k: reached.append(n) or kept[n](self, *a, **k))
         shown = []
@@ -16406,11 +16426,12 @@ def phone_selftest(tmp):
         old, door = door, free()
         assert phone_cmd("on", pj, sd, host, door)[0] == 0 and ask(door, "GET", "/")[0] == 200
         hold(old).close()
-        with open(path, "w") as f:
-            f.write('{"host": "x"}')
-        assert until(lambda: hubs[-1].phone_on is False, 5) and phone_cmd("status", pj, sd)[0] == 1
-        hold(door).close() if until(lambda: port_free(door), 5) else None
-        assert port_free(door), "a setting that cannot be used left the door open"
+        for spoilt in (b'{"host": "x"}', b"", b'{"host": "claudia.exam', b"\xff\xfe{}", b'["host", "port"]', b'{"host": "claudia.example.test", "port": true}'):
+            assert phone_cmd("on", pj, sd, host, door)[0] == 0
+            with open(path, "wb") as f:
+                f.write(spoilt)
+            assert until(lambda: hubs[-1].phone_on is False, 5) and phone_cmd("status", pj, sd)[0] == 1, spoilt
+            assert until(lambda: port_free(door), 5), "a setting that cannot be used left the door open: %r" % spoilt
         assert phone_cmd("on", pj, sd, host, door)[0] == 0
         assert phone_cmd("close", pj, sd) == (0, "phone door: closed") and not os.path.exists(path) and port_free(door)
         assert until(lambda: hubs[-1].phone_on is False, 3)
