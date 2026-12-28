@@ -788,7 +788,7 @@ def rec_selftest(_a) -> None:
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle, src/Foo.java.\n", "n") == []
         assert files_problems(Path(tmp), f"COMMIT: {sha}\nFILES: app/build.gradle.\n", "n") == [f"FILES misses src/Foo.java (in {sha}) in n"]
     parts = ("rec_git_selftest", "lean_selftest", "pieces_selftest", "unnamed_commit_selftest", "log_verdict_selftest",
-             "handoff_selftest", "tool_lines_selftest", "onefile_selftest", "memory_selftest")
+             "handoff_selftest", "tool_lines_selftest", "onefile_selftest", "memory_selftest", "practice_selftest")
     only = os.environ.get("TEAM_SELFTEST_PART")  # a child run of the parent below (P227)
     if only:
         assert only in parts, only
@@ -3120,6 +3120,104 @@ def changed_files(top: str, untracked: str) -> list:
         x for x in run_git(top, "ls-files", "-v", *mine).splitlines() if x[0] == "S" or x[0].islower()]
 
 
+def whole_test(argv: list, head: str) -> bool:
+    """A whole test (card 945): it goes through `heavy.py run` and names the commit, with no step numbers after it."""
+    for i, (tool, verb) in enumerate(zip(argv, argv[1:])):
+        if re.split(r"[\\/]", tool)[-1] == "heavy.py" and verb == "run":
+            at = next((n for n, x in enumerate(argv) if n > i and COMMIT_ID.fullmatch(x) and head.startswith(x)), None)
+            return at is not None and not any(x.isdigit() for x in argv[at + 1:])
+    return False
+
+
+def practice_push(top: str, sha: str, record: Path) -> list:
+    """Card 945: what a push of `sha` would stop for and the long test cannot change, one line each with what to do. It asks the
+    push's own checks, pushes nothing and writes no ready receipt; what is not due yet is printed only. A fault here never keeps
+    a test from starting. It judges from the main checkout: a work copy has no approval list and only the committed records."""
+    def main_of(at) -> Path:
+        common = Path(run_git(at, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+        return common.parent if common.name == ".git" else Path(at)
+
+    def said(gate, *args) -> str:
+        """Why a push check stops, or ""; any other failure is a fault, not a stop."""
+        try:
+            gate(*args)
+        except SystemExit as e:
+            if not str(e).startswith("STOP: "):
+                raise
+            return str(e)[6:].split("; nothing pushed")[0]
+        return ""
+
+    from unittest import mock
+    print(f"practice push of {sha[:7]} (1 to 3 minutes)", flush=True)
+    try:
+        repo = main_of(top)
+        team = repo_top(repo)[1]
+        project = main_of(record_place(record)[0])
+        folder = project if team else repo
+        origin = repo / re.sub(r"^file://(?:/(?=\w:))?", "", run_git(repo, "remote", "get-url", "origin").strip())
+        unfit = ("its origin is a copy on this computer, whose main can be old" if origin.is_dir() and run_git(origin, "remote").strip() else
+                 "" if team or os.path.samefile(project, repo) else "the record is in another checkout")
+        if unfit:  # not the repository the push will judge
+            print(f"nothing here stops the test: {unfit}; a git worktree gets the full check")
+        for at in {repo, folder}:  # no pipes and a time limit, so a dead network cannot hold the test
+            subprocess.run(["git", "-C", str(at), "fetch", "-q", "origin", "main"], check=True, timeout=60, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        base = run_git(repo, "rev-parse", "--verify", "origin/main^{commit}").strip()
+        if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", base, sha]).returncode:
+            print(f"not on top of the live version {base[:7]}, so a push would stop; not looked at further")
+            return []
+        records = {f: f.read_text(encoding="utf-8", errors="replace") for f in record_files(folder)}
+        if not records:
+            raise ValueError(f"no records in {folder.as_posix()}/.handoff")
+        records[record] = record.read_text(encoding="utf-8", errors="replace")
+        named = {}  # id -> the records that name it, as cover_gate reads them
+        for f, text in records.items():
+            ids = [i for label, v in red_values(sections(text)["Result"], ID_HEAD) if label.lower().startswith("commit") for i in lead_ids(v)]
+            ids += [x[0] for _, verdict, x in record_verdicts(text, f.name) if verdict == "PASS" and len(set(x)) == 1]
+            for i in ids:
+                named.setdefault(i, set()).add((f.relative_to(folder) if f.is_relative_to(folder) else f).as_posix())
+        judged = judged_commits(repo, base, sha, team)
+        todo = [c for c in run_git(repo, "rev-list", "--reverse", "--topo-order", f"{base}..{sha}").split()
+                if c not in judged and not records_only(repo, c, team)]
+        homes = {c: sorted(set().union(*(files for i, files in named.items() if c.startswith(i)))) for c in todo + judged[-1:]}
+
+        later = [said(review_gate, repo, base, sha, folder, None), *said(cover_gate, repo, base, sha, folder).split("; ")]
+        later += [f"verdicts for {c[:7]} go into {', '.join(homes[c]) or 'the record that names it, none does yet'}"
+                  for c in homes if any(c[:7] in x for x in later)]
+        page = said(page_gate, repo, sha, None)
+        print("not looked at: the private words; the real push checks them")
+        for x in filter(None, later + [page if "not audited" in page else ""]):
+            print(f"{'a FAIL stands' if 'that stands' in x else 'not due yet'}: {x}")
+
+        stops = []
+        bare = [c[:7] for c in todo if not homes[c]]
+        if bare:
+            stops.append(f"{', '.join(bare)} on no COMMIT line: put `COMMIT: <id> <subject>` for each under ## Result of its record")
+        # page_gate names the page's missing approval first, so what comes after it there is asked here
+        with mock.patch.dict(os.environ, GIT_HTTP_LOW_SPEED_LIMIT="1", GIT_HTTP_LOW_SPEED_TIME="60"):  # it fetches by itself
+            stale, source = page_stale(sha, repo, folder if folder != repo else None)
+        if stale and not source and run_git(repo, "diff", "--name-only", base, sha, "--", PAGE, f":(exclude){PAGE}/sync.mjs",
+                                            f":(exclude){PAGE}/.gitattributes"):
+            stops.append(f"the Claudia page copy is stale for {len(stale)} file(s) (first: {stale[0]}): run the page sync (sync.mjs) and commit it")
+        has = lambda path: run_git(repo, "ls-tree", "--name-only", sha, "--", path).strip()
+        if has(f"{PAGE}/overlay/build.mjs") and not (has(f"{PAGE}-dist/hub.html") and has(f"{PAGE}-dist/sha256.txt") and
+                run_git(repo, "show", f"{sha}:{PAGE}-dist/source.txt", check=False).strip() == run_git(repo, "rev-parse", f"{sha}:{PAGE}").strip()):
+            stops.append("the shipped Claudia page is not built from this page: run build.mjs --ship and commit page-dist")
+        names = [n for n in run_git(repo, "diff", "--name-only", base, sha).splitlines() if BLOCKED_STAGED.search(n)]
+        if names:
+            stops.append(f"blocked file name(s) {', '.join(names[:5])}: take it out of the commits")
+        shaped = outgoing_secrets(repo, base, sha, folder)
+        if shaped:
+            stops.append(f"secret shape in {', '.join(shaped[:5])}: take it out of that commit itself, a later commit does not help")
+        if unfit:
+            print("".join(f"seen: {x}\n" for x in stops), end="")
+            return []
+        return stops
+    except (Exception, SystemExit) as e:
+        print(f"practice push not done ({type(e).__name__}: {' '.join(str(e).split())[:200]}); the test starts")
+        return []
+
+
 def rec_run(a) -> None:
     """card 912: run one check without a shell and write its VERIFY line, so no result is typed. The log and the receipt go
     to runs_dir(). The receipt is there from the start: a run that is stopped halfway leaves no older pass standing.
@@ -3169,6 +3267,9 @@ def rec_run(a) -> None:
         spec.loader.exec_module(heavy)
         if any(heavy.CMD_UNSAFE & set(x) for x in argv[1:]):
             refuse('cmd.exe would change & | < > ^ % " in an argument of a .cmd or .bat file, and can run a second command: leave them out')
+    stops = practice_push(top, head, record) if whole_test(argv, head) else []
+    if stops:
+        refuse("a push would stop on this commit, so the long test does not start\nSTOP: " + "\nSTOP: ".join(stops))
     place, folder = record_place(record), runs_dir()
     folder.mkdir(parents=True, exist_ok=True)
     log = f"run_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(4)}"
@@ -3206,6 +3307,145 @@ def rec_run(a) -> None:
         print(f"not written into {a.record}: {e}; put the VERIFY line above under ## Result as it is")
         sys.exit(5)
     sys.exit(0 if ok else 1)
+
+
+def practice_selftest() -> None:
+    """Card 945: `records run` does a practice push before a whole test, in made-up repositories: what the push would stop for stops
+    the test, what is only due later does not, and neither does a fault of its own."""
+    import tempfile
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        home, bad = Path(tmp), []
+        team, app, runs, copy, mine = (home / x for x in ("team", "app", "runs", "copy", "mine"))
+        env = dict(os.environ, HOME=tmp, USERPROFILE=tmp, **{RUNS_DIR: str(runs)})
+
+        def git(at, *args) -> str:
+            return subprocess.run(["git", "-C", str(at), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True,
+                                  text=True).stdout.strip()
+
+        def short(at, rev: str = "HEAD") -> str:
+            return git(at, "rev-parse", rev)[:7]
+
+        def commit(at, files: dict) -> str:
+            for name, text in files.items():
+                (at / name).parent.mkdir(parents=True, exist_ok=True)
+                (at / name).write_text(text, encoding="utf-8", newline="\n")
+            git(at, "add", "-f", "--", *files)
+            git(at, "commit", "-qm", "c")
+            return short(at)
+
+        def record(*ids, qa: str = "") -> None:
+            (app / ".handoff" / "t").mkdir(parents=True, exist_ok=True)
+            (app / ".handoff" / "t" / "record-a.md").write_text(
+                "## Result\n" + "".join(f"COMMIT: {i} c\n" for i in ids) + f"\n## QA\n{qa}\n\n## Audit\n", encoding="utf-8")
+
+        def run(at, *steps, whole: bool = True) -> tuple:
+            """(exit code, output, new receipts) of `records run` in the work copy `at`, on the commit it holds."""
+            had = len(list(runs.glob("*.json")))
+            argv = [sys.executable, *([str(home / "heavy.py"), "run"] if whole else ["-c", "print(1)"]), short(at), *steps]
+            p = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "records", "run", "--record", ".handoff/t/record-a.md",
+                                "--repo", str(at), "--", *argv], cwd=app, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            return p.returncode, p.stdout + p.stderr, len(list(runs.glob("*.json"))) - had
+
+        def starts(case: str, got: tuple, *wants, never: str = "\nSTOP: ") -> None:
+            if got[0] or got[2] != 1 or never in got[1] or not all(w in got[1] for w in wants):
+                bad.append((case, got))
+
+        def stopped(case: str, got: tuple, *wants) -> None:
+            if got[0] != 5 or got[2] or got[1].count("\nSTOP: ") != 1 or not all(w in got[1] for w in wants):
+                bad.append((case, got))
+
+        def page(source: str) -> None:
+            """A commit with the page as a copy of s.ts, and one with page-dist built from exactly that page."""
+            files = {"s.ts": {"source": hashlib.sha256(b"1\n").hexdigest()}}
+            commit(copy, {f"{PAGE}/app/s.ts": "1\n", f"{PAGE}/overlay/build.mjs": "\n", f"{PAGE}/FILES.txt": "app/s.ts\n",
+                          f"{PAGE}/sync-manifest.json": json.dumps({"files": files, "sourceCommit": source}, indent=1) + "\n"})
+            commit(copy, {f"{PAGE}-dist/hub.html": "1\n", f"{PAGE}-dist/sha256.txt": "1\n",
+                          f"{PAGE}-dist/source.txt": git(copy, "rev-parse", f"HEAD:{PAGE}")})
+
+        (home / "heavy.py").write_text("print(1)\n", encoding="utf-8")  # stands for the queue
+        for at, files in ((team, {".claude-plugin/marketplace.json": "{}\n"}), (app, {"s.ts": "1\n", ".gitignore": ".handoff/\n"})):
+            git(home, "init", "-q", "--bare", str(at) + ".git")
+            git(home, "init", "-q", str(at))
+            git(at, "checkout", "-q", "-b", "main")
+            git(at, "remote", "add", "origin", str(at) + ".git")
+            commit(at, files)
+            git(at, "push", "-q", "origin", "main")
+        for at, beside in ((team, copy), (app, mine)):
+            git(at, "worktree", "add", "-q", "--detach", str(beside))
+        page(git(app, "rev-parse", "HEAD"))
+        built, tip = short(copy, "HEAD~1"), short(copy)
+
+        # the verdicts, the page's approval and the tip's own record are not due yet
+        record(built)
+        starts("not due yet", run(copy), f"practice push of {tip}", f"no QA PASS and no audit VERDICT: PASS naming {tip}",
+               f"verdicts for {built} go into .handoff/t/record-a.md", f"verdicts for {tip} go into the record that names it, none does yet",
+               "1 Claudia page file(s) not audited", "not looked at: the private words")
+        (team / ".handoff").mkdir()
+        (team / ".handoff" / "page-approved.txt").write_text(git(team, "rev-parse", f"{tip}:{PAGE}/app/s.ts") + " app/s.ts\n", encoding="utf-8")
+        starts("the page approved in the main checkout", run(copy), "practice push of ", never="not audited")
+        record(built, qa=f"QA: FAIL {built}")
+        starts("a FAIL that stands", run(copy), f"\na FAIL stands: 1 commit(s) with a FAIL that stands: {built} (in .handoff/t/record-a.md)")
+        if (team / ".git" / "claudia-ready").exists():
+            bad.append(("no ready receipt", ()))
+
+        record()
+        stopped("a commit on no COMMIT line", run(copy), f"STOP: {built} on no COMMIT line", "`COMMIT: <id> <subject>`")
+        starts("a part run", run(copy, "out", "3"), never="practice push")
+        starts("a quick check", run(copy, whole=False), never="practice push")
+
+        for case, files, *wants in (("a page that is not built", {f"{PAGE}/app/s.ts": "2\n"}, "not built from this page", "build.mjs --ship"),
+                                    ("a blocked name", {"x/.env.sample": "x\n"}, "x/.env.sample", "take it out"),
+                                    ("a secret", {"k.txt": "gh" + "p_" + "a1B2" * 6 + "\n"}, " k.txt", "take it out")):
+            bare = commit(copy, files)
+            commit(copy, {"b.txt": "1\n"})
+            record(built, tip, bare)
+            stopped(case, run(copy), *wants)
+            git(copy, "checkout", "-q", "--detach", tip)
+
+        # the live app moves on: a proven copy of an older commit of it is no stop, another copy is
+        record(built)
+        commit(app, {"s.ts": "2\n"})
+        git(app, "push", "-q", "origin", "main")
+        starts("a proven copy of an older commit", run(copy), "practice push of ")
+        git(copy, "checkout", "-q", "--detach", "origin/main")
+        page("")
+        record(short(copy, "HEAD~1"))
+        stopped("a stale page copy", run(copy), "stale for 1 file(s) (first: s.ts)", "sync.mjs")
+
+        # a project's own repository: the records are on disk in its main checkout only
+        git(mine, "checkout", "-q", "--detach", "origin/main")
+        one = commit(mine, {"a.txt": "1\n"})
+        commit(mine, {"a.txt": "2\n"})
+        record(one)
+        starts("a project's records in its main checkout", run(mine), "practice push of ")
+        record()
+        stopped("a project's commit on no COMMIT line", run(mine), one)
+
+        # shown only: a commit behind the live version, and a fault of the practice push itself
+        git(mine, "checkout", "-q", "--detach", "origin/main~1")
+        commit(mine, {"c.txt": "1\n"})
+        commit(mine, {"c.txt": "2\n"})
+        starts("behind the live version", run(mine), "not on top of the live version")
+        # and a plain clone, which is not what a push would judge: of a local checkout with an old main, then of a project
+        git(copy, "checkout", "-q", "--detach", tip)
+        git(copy, "push", "-q", "origin", "HEAD:main")
+        for case, source, live, why in (("a clone of a local checkout", team, str(team) + ".git", "its origin is a copy on this computer"),
+                                        ("a project's clone", str(app) + ".git", str(app) + ".git", "the record is in another checkout")):
+            clone = home / case.replace(" ", "-")
+            git(home, "clone", "-q", str(source), str(clone))
+            git(clone, "fetch", "-q", live, "main")
+            git(clone, "checkout", "-q", "--detach", "FETCH_HEAD")
+            commit(clone, {".handoff/t/record-old.md": "## Result\n"})
+            one = commit(clone, {"d.txt": "1\n"})
+            commit(clone, {"d.txt": "2\n"})
+            starts(case, run(clone), f"nothing here stops the test: {why}", "a git worktree gets the full check", "\nseen: ", one)
+        one = commit(app, {"e.txt": "1\n"})
+        commit(app, {"e.txt": "2\n"})
+        stopped("a main checkout", run(app), f"STOP: {one} on no COMMIT line")
+        git(app, "remote", "set-url", "origin", str(home / "gone.git"))
+        git(mine, "checkout", "-q", "--detach", "origin/main")
+        starts("a fault of its own", run(mine), "practice push not done (", "the test starts")
+        assert not bad, "the practice push: " + "; ".join(f"{case}: {' | '.join(str(x) for x in got)}" for case, got in bad)
 
 
 def lean_selftest() -> None:
