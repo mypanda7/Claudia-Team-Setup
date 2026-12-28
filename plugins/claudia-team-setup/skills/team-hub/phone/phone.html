@@ -6,11 +6,44 @@
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>Private space</title>
+<link rel="stylesheet" href="/phone.css">
+<script src="/phone.js" defer></script>
 </head>
 <body>
 <main>
-<h1>Private space 🐼</h1>
+<div class="mark" aria-hidden="true">🐼</div>
+<div aria-live="polite">
+<section id="open" hidden>
+<h1 tabindex="-1">Private space 🐼</h1>
+<p>Want in? Ask, and the owner says yes or no.</p>
+<button class="btn" type="button">Ask to join</button>
+</section>
+<section id="closed" hidden>
+<h1 tabindex="-1">Private space 🐼</h1>
 <p>This space isn't adding devices right now.</p>
+</section>
+<section id="waiting" hidden>
+<h1 tabindex="-1">Asked!</h1>
+<p>Hang tight while the owner takes a look.</p>
+<p class="note">This request runs out in a few minutes.</p>
+</section>
+<section id="in" hidden>
+<h1 tabindex="-1">You're in! 🎉</h1>
+</section>
+<section id="no" hidden>
+<h1 tabindex="-1">Not this time.</h1>
+</section>
+<section id="out" hidden>
+<h1 tabindex="-1">That request ran out.</h1>
+<button class="btn" type="button">Ask again</button>
+</section>
+<section id="full" hidden>
+<h1 tabindex="-1">Lots of requests right now. Try again in a bit.</h1>
+</section>
+<section id="down" hidden>
+<h1 tabindex="-1">Can't reach this space right now. Try again later.</h1>
+</section>
+</div>
 </main>
 </body>
 </html>
