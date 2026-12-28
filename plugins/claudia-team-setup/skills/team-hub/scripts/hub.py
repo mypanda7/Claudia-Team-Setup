@@ -1837,8 +1837,12 @@ TURN_RE = re.compile(r"^Turn folder:[ \t]*\.handoff/([0-9]{8}-[0-9]{6}-[A-Za-z0-
 COLS = (("good", "Good to have"), ("backlog", "Backlog"), ("triage", "Triage"), ("design", "Design"), ("plan", "Plan"), ("build", "Build"),
         ("qa", "QA"), ("audit", "Audit"), ("ready", "Ready to push"), ("done", "Live / Done"))
 MARK = re.compile(r"card moved to (%s) in (?:Claudia|Team Hub) [0-9]{4}-[0-9]{2}-[0-9]{2}" % "|".join(n for _, n in COLS), re.I)
-# (card 948) the column the writer states; the separators beside it go with it, so a wait for the push word still ends the text
-COLUMN = re.compile(r"(?:;\s*)?(?<![\w-])Column:\s*(%s)(?![\w-])\.?" % "|".join(n for _, n in COLS), re.I)
+# (card 948) the column the writer states, whatever markup, quotes or white space stand around it or in its name; group 1 is None for a name
+# not in COLS, which goes up to the next . ; , ( or tag. The separators beside the tag go with it, so a wait for the push word still ends the text
+_MARKUP = "[*_`'\"\u2018\u2019\u201c\u201d]"
+_GAP = r"[\s(\[<%s" % _MARKUP[1:]
+COLUMN = re.compile(r"(?:;\s*)?(?:%s{0,3}(?<![^\W_])(?<!-))Column%s*:%s*(?:(%s)(?![^\W_]|-)|(?:(?!(?<![^\W_])(?:Hold|Column|Waiting for|Open|Left|Assigned|Was)%s*:)[^.;,(])*)%s*\.?%s*" % (
+    _MARKUP, _GAP, _GAP, "|".join(n.replace(" / ", _GAP + "*/" + _GAP + "*").replace(" ", _GAP + "+") for _, n in COLS), _GAP, _MARKUP, _MARKUP), re.I)
 NEG = re.compile(r"\b(?:not|nothing|never|until|no|before)(?: yet| \w+)? (?:pushed|live)\b|\bgo(?:es|ing)? live\b", re.I)
 STAGE_MAP = tuple((re.compile(rx, re.I), col) for rx, col in (  # first match wins
     (r"\b(?:live|pushed|done in|done live|closed)\b", "done"),
@@ -1896,9 +1900,10 @@ def stage_parts(text):
 
 def stage_stated(now):
     """(card 948) The column id that `Column: <name>` states in the current part of a Stage cell, or None. The first one counts; one that names
-    Ready to push or Live / Done is skipped, as those two need their proof."""
-    named = {n.casefold(): c for c, n in COLS[:-2]}
-    return next((named[t.casefold()] for t in COLUMN.findall(WAS_BRACKET.sub(" ", now)) if t.casefold() in named), None)
+    Ready to push or Live / Done is skipped, as those two need their proof, and so is a name that is no column."""
+    plain = lambda t: re.sub(r"[\W_]", "", t).casefold()
+    named = {plain(n): c for c, n in COLS[:-2]}
+    return next((named[plain(t)] for t in COLUMN.findall(WAS_BRACKET.sub(" ", now)) if plain(t) in named), None)
 
 
 def stage_move(stage):
@@ -14757,12 +14762,25 @@ def stated_column_selftest(tmp):
             ("Column: Live / Done. pushed", ("done", [])), ("Column: Ready to push. audit PASS", ("ready", [])),
             ("audit PASS. Waiting for: owner (push word). Column: Ready to push.", ("ready", [])),
             ("audit PASS. Waiting for: owner (push word); Column: Ready to push", ("ready", [])),
-            ("Column: Nowhere. built", ("qa", [])), ("Column: Building, sent to Developer", ("build", [])),  # not a name of COLS: ordinary text
-            ("Column: live", ("done", [])), ("Column: Plan-B, built", ("qa", [])), ("Column: Nowhere; Column: Design", ("design", [])),
+            ("Column: Nowhere. built", ("qa", [])), ("Column: Building, sent to Developer", ("build", [])),  # not a name of COLS: states nothing, feeds nothing
+            ("Column: live", ("backlog", ["unsorted"])), ("Column: Live now, pushed soon", ("done", [])), ("Column: Plan-B, built", ("qa", [])),
+            ("Column: Live Hold: owner (an answer)", ("backlog", ["held", "unsorted"])), ("Column: Hold: owner", ("backlog", ["held", "unsorted"])),
+            ("Column: Live **Column:** Build", ("build", [])), ("Column: Live Was: built", ("qa", [])), ("x Was: Column: Live", ("backlog", ["unsorted"])),
+            ("audit PASS; Column: Live Waiting for: Ann", ("qa", ["held", "partial"])), ("Column: Status: live", ("backlog", ["unsorted"])),
+            ("built; Column: (Live / Done)", ("qa", [])), ("two-column: live", ("done", [])), ("Column: Nowhere; Column: Design", ("design", [])),
             ("Column: Build. Hold: owner (an answer)", ("build", ["held"])), ("Column: Audit. audit FAIL (B1)", ("audit", ["fixes"])),
             ("Column: Audit. checks and audit passed", ("audit", [])), ("Column: Build. audit FAIL (B1)", ("build", []))):
         if stage_col(stage) != want:
             bad.append((stage, stage_col(stage)))
+    # markup, quotes and any white space around the tag and in its name: an allowed column counts, a forbidden one feeds no guess
+    for form in ("**Column:** %s", "**Column**: %s", "**Column: %s**", "*Column:* `%s`", "_Column: %s_", "`Column: %s`", "Column: `%s`", "Column: **%s**", 'Column: "%s"',
+                 "Column: '%s'", '"Column: %s"', "Column:\u00a0%s", "Column\u00a0:  %s", "\u00a0Column: %s\u00a0", "Column:\t\u201c%s\u201d"):
+        for name, want in (("Build", "build"), ("Good  to\u00a0have", "good"), ("Live / Done", None), ("Live/Done", None), ("live  /  done", None),
+                           ("Live\u00a0/\u00a0Done", None), ("Ready  to push", None), ("Live", None)):
+            for text, col in (("%s", "backlog"), ("%s. on the live app", "done"), ("built; %s", "qa"), ("built. %s Was: pushed", "qa")):
+                got = stage_col(text % (form % name))
+                if got != ((want, []) if want else (col, ["unsorted"] if text == "%s" else [])):
+                    bad.append((text % (form % name), got))
     table = lambda s: "| # | Piece | Stage |\n|---|---|---|\n| 1 | a | %s |" % s
     got = move_stage(table("Column: Build. x Was: y"), 2, mark("QA"))  # a move leaves the tag's text and wins
     if got != table("Column: Build. x; %s Was: y" % mark("QA")) or parse_kanban(got)[1][0]["col"] != "qa":
