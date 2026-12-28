@@ -1205,7 +1205,7 @@ def outside_problems(r: Path, diff: str) -> list:
 
 def staged_problems(r: Path) -> list:
     """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes,
-    and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76).
+    and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76; the question, M0899).
     Every other rule goes to WARNINGS, which are printed and stop nothing."""
     git = ["git", "-C", str(r)]
     names = subprocess.run(git + ["diff", "--cached", "--name-only"], capture_output=True, text=True).stdout.splitlines()
@@ -1358,12 +1358,6 @@ ASSIGNED = re.compile(NOT_QUOTED + r"(?-i:Assigned:)(?![`'\"])(?:_|[^\w.;,(<])*(
 TAG_END = r"(?:\s*\([^)]*\))?(?=\s*(?:[.;|]|Needs you:|Assigned:|Waiting for:|$))"
 OWNER_HOLD = re.compile(NOT_QUOTED + r"Hold:\s*owner" + TAG_END, re.I)
 OWNER_BRACKET = re.compile(NOT_QUOTED + r"Hold:\s*owner\s*\(((?:[^()]|\([^()]*\))*)\)", re.I)
-# the words that say a card waits on the owner; a Next cell or a `Waiting for:` naming the owner is read beside them. A wait
-# said right after `not`, `nothing`, `nothing is` or `no longer` is none, nor is a `not your call` (PS59)
-NOT_SAID = r"(?<!\bnot )(?<!\bnothing )(?<!\bno longer )(?<!\bnothing is )"
-WAITS_OWNER = re.compile(NOT_SAID + r"\bwait(?:ing|s)(?: only)? (?:for|on):? (?:the |your )?(?:owner|push\b)"
-                         r"|" + NOT_SAID + r"(?<!\bnot the )\b(?:owner['\u2019]s|your) call\b|\bNeeds you:|"
-                         + NOT_SAID + r"\bWaiting for:(?:(?! - |Assigned:).)*?\bowner\b", re.I)
 # a question still queued is no wait on the owner yet: its card carries the queued session hold (card 843)
 QUEUED_HOLD = re.compile(NOT_QUOTED + r"Hold:\s*session\s+[^.(;|]+?\s*\(question queued\)"
                          r"(?=\s*(?:[.;|]|Needs you:|Assigned:|Waiting for:|$))", re.I)
@@ -1647,7 +1641,7 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
         stage, nxt = newest(row.get("stage", "")), newest(row.get("next", ""))
         assigned = any(ASSIGNED.search(newest(c)) for c in cells)
         said = (QUEUED_LINE.sub("", t) if QUEUED_HOLD.search(stage) else t for t in (stage, nxt))
-        waits = any(WAITS_OWNER.search(t) for t in said) or re.match(r"\s*Owner:", nxt, re.I)
+        waits = any(hub.WAITS_OWNER.search(t) for t in said) or re.match(r"\s*Owner:", nxt, re.I)
         if waits and not OWNER_HOLD.search(stage):
             stops.append(f"{who} says it waits on the owner but its Stage has no `Hold: owner` tag")
         if not assigned:
@@ -4362,8 +4356,14 @@ def board_hold_selftest() -> None:
                      " (not due: only if <condition>)", " (not due)", " (abc1234)"):
             one(no_q, "building", need.format(mark))
         for text in ("waits for your yes", "waits on your answer", "only on your command", "on your go", "needs the owner's OK",
-                     "needs owner's decision", "waits for your own word", "waits for the owner\u2019s yes. Hold: owner"):
+                     "needs owner's decision", "waits for your own word", "they need your yes", "needed your OK", "the pages wait for your word",
+                     "waiting for your answer", "waiting on your yes", "after your OK", "nothing built before your yes", "until your decision",
+                     "once you give your go", "until you give the owner's answer", "waits for the owner\u2019s yes. Hold: owner"):
             one(no_q, "building, " + text)
+        for text in ("no longer waits for your yes", "not waiting for your answer", "not waiting on your yes", "nothing waits on your word",
+                     "nothing needs your yes", "does not need your OK", "nothing is waiting on your answer", "not on your word"):  # no wait
+            assert said("building, " + text) == ([], []), (text, said("building, " + text))
+        one(no_q, "building, not waiting on your yes; the text needs your command")
         one(no_q, f"building by your 1 ({qid}). Hold: owner (question {qid})", need.format(""))  # a mark stands in its own sentence
         for stage in ("building. Was: it needs your yes", "building (was: it needs your yes)", "live. It needs your yes",
                       queued + ". It waits for your yes"):

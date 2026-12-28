@@ -1898,9 +1898,16 @@ def stage_parts(text):
     return re.split(r" was: ", WAS_BRACKET.sub(" ", text), 1, re.I)
 
 
+# the words that say a card waits on the owner; a Next cell or a `Waiting for:` naming the owner is read beside them. A wait
+# said right after `not`, `nothing`, `nothing is` or `no longer` is none, nor is a `not your call` (PS59)
+NOT_SAID = r"(?<!\bnot )(?<!\bnothing )(?<!\bno longer )(?<!\bnothing is )"
+WAITS_OWNER = re.compile(NOT_SAID + r"\bwait(?:ing|s)(?: only)? (?:for|on):? (?:the |your )?(?:owner|push\b)"
+                         r"|" + NOT_SAID + r"(?<!\bnot the )\b(?:owner['\u2019]s|your) call\b|\bNeeds you:|"
+                         + NOT_SAID + r"\bWaiting for:(?:(?! - |Assigned:).)*?\bowner\b", re.I)
 # (M0899) the words that say a card needs the owner, and the marks one of which stands in the same sentence: a question's id, the session
 # whose question is queued, or why it is not due yet. The board save (team.py) and `stall-check` read both here
-OWNER_WAIT = re.compile(r"\b(?:needs|waits\s+(?:for|on)|on)\s+(?:your|(?:the\s+)?owner['\u2019]s)(?:\s+own)?\s+(?:command|yes|go|ok|word|answer|decision)\b", re.I)
+OWNER_WAIT = re.compile(NOT_SAID + r"\b(?:need(?:s|ed)?|wait(?:s|ing)?\s+(?:for|on)|(?<!\bwait )(?<!\bwaits )(?<!\bwaiting )on|(?:after|before|until|once)(?:\s+you\s+give)?)"
+                        r"\s+(?:your|(?:the\s+)?owner['\u2019]s)(?:\s+own)?\s+(?:command|yes|go|ok|word|answer|decision)\b", re.I)
 QUESTION_ID = re.compile(r"\b[0-9a-f]{16}\b")
 QUEUED_MARK = re.compile(r"\(question queued:(?=\s*[^\s()<>])([^()<>]+)\)", re.I)
 LATER_MARK = re.compile(r"\(not due:\s*(?:planning|(?:only if|push word in)(?=\s+[^\s()<>])[^()<>]+)\)", re.I)
@@ -24238,6 +24245,8 @@ def owner_unasked_selftest(tmp):
                 ("audit PASS. Hold: owner (push word for abc1234; type it in Bob)", "Assigned: Bob", later("qa")),
                 ("in build, on your word. Hold: owner (push word for abc1234; type it in Bob)", "Assigned: Bob", later("qa")),
                 ("in build. Hold: owner (push word for abc1234; type it in Bob)", "The text needs your answer. Assigned: Bob", none("qa")),
+                ("in build, waiting for your yes", "Assigned: Ann", none("designer")), ("in build", "Nobody makes it before your OK. Assigned: Bob", none("qa")),
+                ("in build, not waiting on your yes", "Nothing needs your word. Assigned: Ann", None),
                 ("in build. Was: it waits for your yes", "Assigned: Ann", None), ("in build (was: it waits for your yes)", "Assigned: Ann", None),
                 ("live. It needs your yes", "Assigned: Ann", None), ("queued on the Wishlist. Hold: owner", "Assigned: Ann", None)):
             got = says((stage, nxt))
