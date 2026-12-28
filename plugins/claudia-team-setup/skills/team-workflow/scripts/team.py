@@ -2604,8 +2604,8 @@ def full_check_problems(r: Path, n: str, result: str, text: str) -> list:
     names = run_git(repo, "diff", "--name-only", built[-1] + "^1", built[-1], check=False).splitlines()
     if not any(x.startswith("plugins/") for x in names):
         return []
-    return [f"no full-check line in {n} for {built[-1][:9]}: run every selftest that reads a changed file before QA, then "
-            f"write {FULL_RUN_FORM}"]
+    run = "a release owes the full check itself: run it" if is_release(n) else "run every selftest that reads a changed file"
+    return [f"no full-check line in {n} for {built[-1][:9]}: {run} before QA, then write {FULL_RUN_FORM}"]
 
 
 def full_run_on(text: str, repo: Path, sha: str, part: bool = True) -> bool:
@@ -2637,14 +2637,15 @@ def brief_problems(n: str, parts: dict) -> list:
     return out
 
 
-def qa_start_problems(r: Path, n: str, text: str) -> list:
+def qa_start_problems(r: Path, n: str, text: str, qa: bool) -> list:
     """card 842 step 3: testing starts only with a clean full check on the newest commit, the owner's words and the
-    screens to check on record. rec_handoff judges the proof lines. It reads the record and looks up no saved run."""
+    screens to check on record. rec_handoff judges the proof lines. It reads the record and looks up no saved run.
+    A piece with no commit owes the full check only with `--qa` (card 912)."""
     parts = sections(text)
     built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", parts["Result"])
     repo = commit_repo(r, built[-1]) if built else None
     out = []
-    if not (repo and full_run_on(parts["Result"], repo, built[-1], part=not is_release(n))):
+    if (qa or not no_commit(parts["Result"])) and not (repo and full_run_on(parts["Result"], repo, built[-1], part=not is_release(n))):
         out.append(f"QA cannot start: no clean full check on the newest commit in {n}: run it, then write {FULL_RUN_FORM}")
     return out + brief_problems(n, parts)
 
@@ -2886,7 +2887,7 @@ def rec_handoff(a) -> None:
         probs += stops
         record = p.name.startswith("record-") and text
         if a.qa or record:  # card 912: one check, so the builder sees what QA would
-            probs += qa_start_problems(r, n, text)
+            probs += qa_start_problems(r, n, text, a.qa)
         if record:
             parts = sections(text)
             owed = owed_problems(r, parts, text)
@@ -3673,9 +3674,11 @@ def tool_lines_selftest() -> None:
             if not ok:
                 bad.append(f"{case}: {' | '.join(' '.join(str(x).split())[:300] for x in seen)}")
 
-        def handoff(name: str, code: int, want: str = "", case: str = "") -> None:
+        plain, both = ((),), ((), ("--qa",))
+
+        def handoff(name: str, code: int, want: str = "", case: str = "", modes: tuple = both) -> None:
             kids = [subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "records", "handoff", f".handoff/t1/{name}", *more], cwd=r, env=env,
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace") for more in ((), ("--qa",))]
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace") for more in modes]
             for kid in kids:
                 said, got = kid.communicate()[0], kid.returncode
                 expect(case or name, got == code and want in said, got, said)
@@ -3736,13 +3739,13 @@ def tool_lines_selftest() -> None:
         good = result_of("record-good.md")
         base = here / "record-good.md"
 
-        def variant(case: str, change, want: str = "", code: int = 5, name: str = "record-good.md") -> None:
+        def variant(case: str, change, want: str = "", code: int = 5, name: str = "record-good.md", modes: tuple = both) -> None:
             """The hand-off of the good record with its text changed, then the record as it was."""
             path, before = here / name, (here / name).read_bytes()
             text = change(before.decode("utf-8"))
             expect(case, text != before.decode("utf-8"), "nothing changed")
             path.write_bytes(text.encode("utf-8"))
-            handoff(name, code, want, case)
+            handoff(name, code, want, case, modes)
             path.write_bytes(before)
 
         under = lambda extra: lambda text: text.replace("\n\n## QA", f"\n\n{extra}\n\n## QA")
@@ -4017,21 +4020,19 @@ def tool_lines_selftest() -> None:
         fix = lambda text: text.replace(head, head + f"COMMIT: {newer} a fix\n")
         handoff("record-good.md", 0, case="B4 before the fix is named")
         variant("B4 an older commit", fix, "not on the newest commit")
-        variant("B4 no commit", lambda text: text.replace(head, "COMMIT: not applicable: nothing built\n"), "no clean full check")
-        # a piece with no commit owes every line, the full check and a VERIFY line too; its run is only not held to a commit
+        variant("B4 no commit", lambda text: text.replace(head, "COMMIT: not applicable: nothing built\n"), "hand-off ok", 0, modes=plain)
+        # a piece with no commit owes every other line and a passing run, held to no commit; only --qa asks it for the full check
         none = "COMMIT: not applicable: a study, nothing built\n"
         write("record-none.md", none + "RED WITHOUT FIX: not applicable: nothing built\nCLEAN-UP: none\n")
-        for want in ("no clean full check", "no VERIFY line"):
-            handoff("record-none.md", 5, want, f"no commit at all, {want}")
+        handoff("record-none.md", 5, "no VERIFY line", "no commit at all")
         for case, change, want in (("a commit beside it", lambda text: text.replace(none, none + head), "no clean full check"),
                                    ("no red line", lambda text: re.sub("RED WITHOUT FIX.*", "", text), "no RED WITHOUT FIX line"),
                                    ("no owner words", lambda text: text.replace("Make it red.", ""), "record-none.md"),
                                    ("a typed VERIFY line", under(cmd + " -> exit 0"), wrote)):
             variant(f"no commit, {case}", change, want, name="record-none.md")
         code, said = run("record-none.md", py, "check.py", "none", "state", str(state))
-        handoff("record-none.md", 5, "no clean full check", "no commit, a run that passed")
-        said_so = tool("handoff", ".handoff/t1/record-none.md")[1]
-        expect("no commit, its run counts as the VERIFY line", "VERIFY line" not in said_so, said_so)
+        handoff("record-none.md", 0, "hand-off ok", "no commit, a run that passed", plain)
+        handoff("record-none.md", 5, "no clean full check", "no commit, a run that passed, --qa", (("--qa",),))
         variant("no commit, its line edited", lambda text: text.replace("-> exit 0", "-> exit 0."), wrote, name="record-none.md")
         held = Path(log_of(said)).read_bytes()
         Path(log_of(said)).write_bytes(held + b"x")
@@ -7740,7 +7741,7 @@ def main() -> None:
     c.set_defaults(fn=rec_check_commit)
     h = rc.add_parser("handoff", help="name the proof lines a result still misses or gets wrong before it is handed on (form only)")
     h.add_argument("files", nargs="+")
-    h.add_argument("--qa", action="store_true", help="for a record file, the same check with or without it (card 912)")
+    h.add_argument("--qa", action="store_true", help="for a record file, the same check with or without it, but only with it a record with no commit owes the full check (card 912)")
     h.add_argument("--brief", action="store_true", help="before the build: only the owner words and the SCREENS line (card 912)")
     h.set_defaults(fn=rec_handoff)
     rr = rc.add_parser("run", help="run one check at the top of a clean work copy, without a shell, and write its VERIFY line into the record")
