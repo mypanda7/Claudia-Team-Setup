@@ -2746,6 +2746,9 @@ NOT_SHOWN = re.compile(NOT_DONE.pattern.replace("(?:DONE|RUN)", "(?:DONE|RUN|PRO
 
 def command_words(text: str) -> list:
     """The words two writings of one command share: no interpreter, its flags, settings, placeholders or folders."""
+    # card 939: NAME="a value" is a setting, value and all; not inside another quoted word or in code after -c
+    text = re.sub(r"""(\w+=(?:"[^"\n]*"|'[^'\n]*'))(?!\S)|-c\s[\s\S]*|(?:"[^"]*"|'[^']*'|\S)+""",
+                  lambda m: " " if m[1] else m[0], text)
     words = (w.rstrip(",.;:()").replace("\\", "/").rsplit("/", 1)[-1]
              for w in re.sub(r"<[^<>]*>|\.\.\.|[\"'`]", " ", text).split()
              if w not in ("-B", "-I", "-u") and not re.match(r"[A-Z_]+=|(?:python3?|py)(?:\.exe)?$", w, re.I))
@@ -2762,8 +2765,9 @@ def brief_commands(brief: str) -> list:
 
 
 def is_check(command: str) -> bool:
-    # `env` and its settings in front say nothing: the command behind them decides (card 937)
-    command = re.sub(r"""(?i)^\s*(?:\S*[\\/])?env(?:\.exe)?(?!\S)(?:\s+(?=["']?\w+=)(?:"[^"]*"|'[^']*'|<[^<>]*>|\S)+)*""", "", command)
+    # `env` with its -i and -u NAME, and settings, in front say nothing: the command behind them decides (cards 937, 939)
+    command = re.sub(r"""^\s*(?:(?:\S*[\\/])?(?i:env(?:\.exe)?)(?!\S)(?:\s+(?:-i|-u\s+\S+)(?!\S))*)?"""
+                     r"""(?:\s*(?=["']?\w+=)(?:"[^"]*"|'[^']*'|<[^<>]*>|\S)+)*""", "", command)
     raw, words = command.split(), command_words(command)
     return not (len(raw) < 2 or not RUNNER.search(raw[0].replace("\\", "/").rsplit("/", 1)[-1])
                 or "commit-team" in words or words[:2] == ["git", "archive"])
@@ -3406,6 +3410,17 @@ def handoff_selftest() -> None:
                 (f"VERIFY: `{behind}`.\n", "", 5, f"the brief's VERIFY command `{behind}` is not in")):
             code, said = handoff_of(base + extra, brief=brief)
             assert code == code_due and words in said, (brief, extra, code, said)
+        # card 939: a bare setting, `env -i` or `env -u NAME` in front too; a setting's value can stand in quotes
+        tail = "python x/team.py records selftest"
+        bare, clean, unset = f"A=1 {tail}", f"env -i {tail} --a", f"env -u HERE A=1 {tail} --b"
+        for brief, extra, code_due, words in (
+                (f"VERIFY: `{bare}`, `{clean}` and `{unset}`.\n", "", 5,
+                 [f"the brief's VERIFY command `{x}` is not in" for x in (bare, clean, unset)]),
+                ("VERIFY: `A=1 git archive HEAD`, `env -i team.py git commit-team x`, `env -u HERE npm`, `env -i A=1 npm`, `A=1 npm`.\n", "", 0, ["hand-off ok"]),
+                (f"""VERIFY: `env A="1" {tail}`, `A='1' {tail}` and `env A="b c" {tail} --a`.\n""",
+                 ran(sha, f"env A=1 {tail}") + ran(sha, f'env "A=b c" {tail} --a'), 0, ["hand-off ok"])):
+            code, said = handoff_of(base + extra, brief=brief)
+            assert code == code_due and all(x in said for x in words), (brief, extra, code, said)
         # card 866: a declared change from an owner answer points to the answer or its record
         hub_id = "0123456789" + "abcdef"
         for answers, named in (
