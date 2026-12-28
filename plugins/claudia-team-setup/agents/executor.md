@@ -137,9 +137,10 @@ brief names.
    selftests of a rule-text repo (PS54; a heavy one only where a file it loads or reads changed, and every one on the release commit before a push, PS83, card 850). Those selftests
    may go as one run of the full-check script with their step numbers: it ends `PART <commit>: ALL PASSED of <n>`, `records full-line` writes it as `own selftests`, and it proves
    only the steps it ran, so a command the brief names still needs its own line (card 912). Save its output for QA, the audit and DevOps (PS54). A red there is not handed
-   to QA: return BLOCKED or FAILED with the output (PS53). After a red, only the failed part runs again, then the whole once
-   on the last commit ("Safe parallel work", Machine load; owner, 2026-12-28, M0889). Nor is an acceptance point or fix with neither a test nor a
+   to QA: return BLOCKED or FAILED with the output (PS53). Nor is an acceptance point or fix with neither a test nor a
    reason on the `ACCEPTANCE:` line (step 7, PS69).
+   After a red, only the failed part runs again, then the whole once
+   on the last commit ("Safe parallel work", Machine load; owner, 2026-12-28, M0889).
 7. Write the `## Result` section of `<turn folder>/record-<piece>.md` (P197; replaces `result-<piece>.md`; keep the other
    sections and headings as they are, and never overwrite another piece's or commit's record):
 
