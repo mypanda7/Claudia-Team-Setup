@@ -5113,10 +5113,10 @@ class Devices:
             self.db.backup()
 
     def rows(self):
-        """[{device, made, last (a date)}] of the browsers that have not lapsed: no secret (P241)."""
+        """[{device, made, last (both full UTC times)}] of the browsers that have not lapsed: no secret (P241)."""
         with self.lock:
             now = self.clock()
-            return [{"device": i, "made": d["made"], "last": time.strftime("%Y-%m-%d", time.gmtime(d["last"]))}
+            return [{"device": i, "made": d["made"], "last": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(d["last"]))}
                     for i, d in self.devs.items() if now - d["last"] <= DEVICE_IDLE]
 
 
@@ -20711,6 +20711,10 @@ def device_store_selftest(tmp):
     devs.touch(ids[1])
     with open(path, encoding="utf-8") as f:
         assert set(json.load(f)["devices"]) == set(ids), "the file lost a browser after a failed write"
+    # the list's times are full UTC ones, late in the day too, so the page can show the local day; nothing else goes out with them
+    day = Devices(os.path.join(sd, "day-devices.json"), lambda: 1767223800.0)  # 2025-12-31 23:30 UTC
+    one = day.add()[0]
+    assert day.rows() == [{"device": one, "made": day.devs[one]["made"], "last": "2025-12-31T23:30:00Z"}], [(sorted(r), r["last"]) for r in day.rows()]
     os.replace = refuse
     try:
         write_state(os.path.join(sd, "b.json"), {"devices": {}})
