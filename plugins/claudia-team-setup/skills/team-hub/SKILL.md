@@ -295,10 +295,13 @@ Off by default (card 947). `hub.py phone on --host claudia.example.test --port <
 this PC, `hub.py phone status` says whether it is open, and `hub.py phone close` shuts it and removes every trusted phone, also while
 Claudia is off: she then opens no such door at her next start, and no earlier phone is trusted again, whatever is switched on or restored later.
 Only a trusted phone gets in, with a secret of its own that works on no other port; it never gets the hub key, and no PC browser's sign-in works here.
-There is no way to add a phone yet. Inside, it reads and sends as a confirmed window does, but cannot sign in with the PIN, change it, make a link or
-press anything that asks for the PIN. It stays trusted until it is removed: being idle or a new PIN does not end it, a database that came back from its
-backup does. A removed phone loses its open windows, its page and what it sent that no session has read, at once.
-Everyone else gets one fixed page and the answer "closed", only for that exact name, and all the rest is not found there. A request has 10 seconds in
+To add one, the owner switches on "Accept new devices" on the Trusted devices page on this PC: for 10 minutes at most a phone may then ask to join, three at once,
+each request for 5 minutes. The owner approves one with the PIN, there or on a trusted phone, and the switch goes off. No command and no typed
+yes approves one, only the PIN; a session sends the owner to that page. Block refuses that browser from then on.
+Inside, a phone reads and sends as a confirmed window does, but cannot sign in with the PIN, change it, make a link, switch new devices on or unlock a PIN.
+Five wrong PINs in a row, on Approve, Push or anything else, lock that phone's PIN until the owner unlocks it on this PC.
+It stays trusted until it is removed: being idle or a new PIN does not end it, a database that came back from its backup does. A removed phone loses its open windows, its page and what it sent that no session has read, at once.
+Everyone else gets one fixed page to ask on, or its "not now" while the switch is off, only for that exact name, and all the rest is not found there. A request has 10 seconds in
 all, a trusted phone's 30 and its upload 120, and 32 connections may be open at once. Claudia's other ports refuse every request that came
 through a tunnel or proxy, so a tunnel pointed at one of them shows nothing (card 947). While the door is on, Claudia stays up with no session open;
 else she leaves after 30 minutes without one. A busy port is tried again every 30 seconds.

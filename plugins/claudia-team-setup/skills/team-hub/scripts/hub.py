@@ -5,7 +5,8 @@ Python 3.9+, standard library only, plus the secret shapes of the plugin's own t
 (loaded by the commands that send a session's text only). One hub per project, bound to 127.0.0.1 and guarded by a random key (P202).
 A second door on 127.0.0.1, for phones that come through a tunnel on this PC, is off until `phone on` (card 947): it never gives out
 the hub key and has its own list of what it answers: a trusted phone (in the database, by its own secret, until it is removed) signs in and signs its
-requests there; anyone else gets one fixed page and "closed", and all the rest is not found. Nothing can add a phone yet. A phone's credential works on
+requests there; anyone else gets one fixed page with its files and, while the owner's switch on the PC is on, may ask to join; all the rest is not found. A
+request becomes a phone only by an Approve with the PIN, on the PC or on a trusted phone (/api/phones). A phone's credential works on
 no other port, a browser's not on this one. Every other port refuses a request with a tunnel's or proxy's header (Cf-*, Cdn-Loop, Forwarded, X-Forwarded-*). The hub does not leave after 30 minutes with no session while that door is on.
 The rows come from <project>/.handoff/team-sessions.json; the status comes from `claude agents --json`.
 The hub writes only attached files (below), its own state file (port and key) in its state folder (default
@@ -152,6 +153,7 @@ Subcommands:
 import argparse
 import base64
 import collections
+import contextlib
 import email
 import errno
 import hashlib
@@ -244,6 +246,8 @@ AGENTS_TIMEOUT = 15  # seconds one `claude agents --json` may take
 # (card 947) the door for phones: open connections at once, seconds for one whole request, seconds between two looks at its setting
 PHONE_OPEN, PHONE_SECS, PHONE_LOOK = 32, 10, 1
 PHONE_PROVED, PHONE_UPLOAD = 30, 120  # the seconds once a phone has proved itself, and for its upload
+# (card 947, Security G1, G4) a new phone's request: how many wait at once and for how long, and how long the switch for new phones stays on
+PHONE_ASKS, PHONE_ASK, PHONE_SWITCH = 3, 300, 600
 # headers only a tunnel or proxy adds, never on a local port: at the start of a line as sent, indented too
 TUNNEL_RE = re.compile(rb"[\r\n][ \t\v\f]*(?:(?:cf-|x-forwarded-)[^\r\n:]*|(?:cdn-loop|forwarded)[ \t\v\f]*):", re.I)
 HEAD_MAX = 8 << 20  # bytes of one request's first line and headers: more than the 100 lines of 64 KB that Python takes
@@ -322,7 +326,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
          "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices", "/api/chat/violation", "/api/chat/retry",
-         "/api/board/push/confirm", "/api/update", "/api/action", "/api/chat/bye")
+         "/api/board/push/confirm", "/api/update", "/api/action", "/api/chat/bye", "/api/phones")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
 PUSH_LINE = "push to prod button: on"
@@ -421,14 +425,14 @@ UNCONF_FOLDER_MAX, UNCONF_HIST_MAX = 20 * 1024 * 1024, 1024 * 1024  # (row 624 F
 SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/send", "/api/chat/revoke", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
           "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
           "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/device/password/set", "/api/notices",
-          "/api/chat/retry", "/api/board/push/confirm", "/api/update", "/api/action")
+          "/api/chat/retry", "/api/board/push/confirm", "/api/update", "/api/action", "/api/phones")
 # (card 947) what a trusted phone may ask at the phone door, each written out: with the routes it is refused (phone_inside_selftest) this is all of
 # today's port, so a new route there is not open to phones by itself
-PHONE_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows", "/api/leads", "/api/groups", "/api/notices")
+PHONE_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows", "/api/leads", "/api/groups", "/api/notices", "/api/phones")
 PHONE_POSTS = ("/api/session/start", "/api/tasks", "/api/chat/send", "/api/chat/revoke", "/api/board", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
                "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
                "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/notices", "/api/chat/retry",
-               "/api/board/push/confirm", "/api/update", "/api/action", "/api/chat/bye")
+               "/api/board/push/confirm", "/api/update", "/api/action", "/api/chat/bye", "/api/phones")
 # typed messages wait until delivered, so a row takes QUEUE_MAX of them and refuses the next; below CHAT_KEEP, so
 # answers and questions still fit beside them
 QUEUE_MAX = 100
@@ -1634,6 +1638,10 @@ class Fetcher:
 
 
 # ---------- tasks ----------
+
+def utc_at(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
 
 def utc(fmt="%Y-%m-%dT%H:%M:%SZ"):
     return datetime.now(timezone.utc).strftime(fmt)
@@ -5261,11 +5269,14 @@ class Phones:
     events, gen}. A phone is trusted until it is removed: being idle and a PIN change do nothing to it. gen: the mark of the last `phone close` this
     store followed (phone_gen). A database that came back from its backup holds none (Devices._from_db). A row that is not what the hub writes counts as
     empty; one that cannot be read raises OSError, so it is never written over. Only ChatStore takes a phone away (phone_remove, phones_look), as its
-    windows and messages go too. Nothing here logs. `cookies` (memory only): the one page cookie of each phone, for page files alone."""
+    windows and messages go too. Nothing here logs. `cookies` (memory only): the one page cookie of each phone, for page files alone.
+    Memory only too, so a restart ends them: `accept`, the switch for new phones, as (when it ends on `mono`, the same as UTC text) or None, and `asks`, the
+    requests, id -> {secret, who (sha256 of the browser's random id), name, at, born (on `mono`), no (blocked)}. An approved request is the phone: same id, same
+    secret. by: the id of the phone that approved it, "" for the PC. blocked: such sha256, written by the owner's Block alone."""
 
     def __init__(self, db, clock=time.time):
         self.db, self.clock, self.lock, self.saved, self.dirty, self.owed = db, clock, threading.Lock(), 0, False, False
-        self.cookies, self.nobody = {}, secrets.token_bytes(32)
+        self.cookies, self.nobody, self.accept, self.asks, self.mono = {}, secrets.token_bytes(32), None, {}, time.monotonic
         got = [] if db.restored else db.read("SELECT v FROM meta WHERE k = ?", ("phones",))  # restored: the wipe could not be saved
         if got is None:
             raise OSError("phones")
@@ -5279,6 +5290,9 @@ class Phones:
             return bool(HEX16.fullmatch(i) and isinstance(d, dict) and all(isinstance(d.get(k), str) for k in ("secret", "name", "made"))
                         and HEX64.fullmatch(d["secret"]) and type(d.get("last")) in (int, float) and type(d.get("wrong")) is int and type(d.get("locked")) is bool)
         doc["phones"] = {i: d for i, d in doc["phones"].items() if ok(i, d)} if isinstance(doc.get("phones"), dict) else {}
+        rows = lambda k: doc[k] if isinstance(doc[k], list) else []
+        doc["blocked"] = [x for x in rows("blocked") if isinstance(x, str)]
+        doc["events"] = [e for e in rows("events") if isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("id", "kind", "name"))]
 
     def _save(self):  # lock held
         body = json.dumps(self.doc)
@@ -5290,9 +5304,137 @@ class Phones:
     def check(self, dev, text, sig):
         """The phone's secret (bytes) when it is trusted and sig is the MAC of text under it, else None; an unknown phone costs the same work."""
         with self.lock:
+            return self._proves(self.doc["phones"].get(dev), text, sig)
+
+    def _proves(self, d, text, sig):
+        key = bytes.fromhex(d["secret"]) if d else self.nobody
+        return key if hmac.compare_digest(sig.encode("utf-8"), mac(key, text).encode("ascii")) and d else None
+
+    def _change(self, events=(), **new):  # lock held: True when all of it is saved; else nothing changed
+        old = self.doc
+        more = [{"id": secrets.token_hex(8), "kind": kind, "name": name} for kind, name in events]
+        self.doc = dict(old, events=(old["events"] + more)[-20:], **new)
+        if self._save():
+            return True
+        self.doc = old
+        return False
+
+    def _set(self, dev, events=(), **new):  # lock held
+        return self._change(events, phones=dict(self.doc["phones"], **{dev: dict(self.doc["phones"][dev], **new)}))
+
+    def _open(self):  # lock held
+        return self.accept is not None and self.mono() < self.accept[0]
+
+    def _shut(self):  # lock held: the switch off, and nothing waits; a blocked request keeps its `no`
+        self.accept, self.asks = None, {i: a for i, a in self.asks.items() if a["no"]}
+
+    def _asking(self):  # lock held: the requests that wait and are in time
+        self.asks = {i: a for i, a in self.asks.items() if self.mono() - a["born"] < PHONE_ASK}
+        return {i: a for i, a in self.asks.items() if not a["no"]}
+
+    def accepting(self):
+        with self.lock:
+            return self._open()
+
+    def switch(self, on):
+        """New phones may ask for PHONE_SWITCH seconds from here; pressed again, or asked, it gets no longer."""
+        with self.lock:
+            if not on:
+                self._shut()
+            elif not self._open():
+                self.accept = self.mono() + PHONE_SWITCH, utc_at(self.clock() + PHONE_SWITCH)
+
+    def ask(self, browser, secret, name):
+        """A stranger's request: the answer it gets. The switch first, then Block, then the room."""
+        who = hashlib.sha256(browser.encode("ascii")).hexdigest()
+        with self.lock:
+            if not self._open():
+                return {"state": "closed"}
+            if who in self.doc["blocked"]:
+                return {"state": "no"}
+            if len(self._asking()) >= PHONE_ASKS:
+                return {"state": "full"}
+            i = secrets.token_hex(8)
+            self.asks[i] = {"secret": secret, "who": who, "name": name, "at": utc(), "born": self.mono(), "no": False}
+            return {"state": "waiting", "id": i}
+
+    def state(self, dev, text, sig):
+        """What the one that proves it made this request is told; `out` to anyone else. One look, so an approval in between is never `out`."""
+        with self.lock:
+            self._asking()
+            d, a = self.doc["phones"].get(dev), self.asks.get(dev)
+            if not self._proves(d or a, text, sig):
+                return "out"
+            return "in" if d else "no" if a["no"] else "waiting"
+
+    def waits(self, i):
+        with self.lock:
+            return i in self._asking()
+
+    def approve(self, i, by):
+        """This one request becomes a trusted phone, and the switch goes off: "ok", "gone" or "store". The caller has just checked the PIN and who approves."""
+        with self.lock:
+            a = self._asking().get(i)
+            if not a:
+                return "gone"
+            new = {"secret": a["secret"], "name": a["name"], "made": utc(), "last": self.clock(), "by": by, "wrong": 0, "locked": False, "push": None}
+            if not self._change([("in", a["name"])], phones=dict(self.doc["phones"], **{i: new})):
+                return "store"
+            self._shut()
+            return "ok"
+
+    def block(self, i):
+        """No to this request and to every other one of its browser, now and later."""
+        with self.lock:
+            a = self._asking().get(i)
+            if not a:
+                return "gone"
+            if not self._change(blocked=self.doc["blocked"] + [a["who"]]):
+                return "store"
+            for x in self.asks.values():
+                x["no"] = x["no"] or x["who"] == a["who"]
+            return "ok"
+
+    def change(self, dev, **new):
+        with self.lock:
+            return "gone" if dev not in self.doc["phones"] else "ok" if self._set(dev, **new) else "store"
+
+    def pin_try(self, dev):
+        """(Security F2) Before a phone's PIN is looked at: the try is saved as a wrong one, the fifth with the lock. None, or why it is not looked at."""
+        with self.lock:
             d = self.doc["phones"].get(dev)
-            key = bytes.fromhex(d["secret"]) if d else self.nobody
-            return key if hmac.compare_digest(sig.encode("utf-8"), mac(key, text).encode("ascii")) and d else None
+            if d and d["locked"]:
+                return "locked"
+            n = d["wrong"] + 1 if d else 0
+            return None if d and self._set(dev, wrong=n, locked=n >= PIN_WRONG_RUN) else "none"
+
+    def pin_end(self, dev, said):
+        """What check_password said, put on the count: right ends the run, wrong leaves it and is told, a PIN that could not be checked is no try."""
+        with self.lock:
+            d = self.doc["phones"].get(dev)
+            if not d:  # removed meanwhile
+                return "none"
+            if said == "wrong":
+                self._change([("wrong", d["name"])] + [("locked", d["name"])] * d["locked"])
+                return "locked" if d["locked"] else said
+            saved = self._set(dev, wrong=0 if said == "ok" else max(d["wrong"] - 1, 0), locked=False)
+            return said if saved else "none"
+
+    def news(self):
+        with self.lock:
+            return {"asking": len(self._asking()), "events": list(self.doc["events"])}
+
+    def view(self, me):
+        """The Trusted devices page: no secret. me: the asking phone's id, None on the PC. let: the phones still trusted that this one approved."""
+        with self.lock:
+            on, phones = self._open(), self.doc["phones"]
+            return {"accept": {"on": on, "until": self.accept[1] if on else None},
+                    "waiting": [{"id": i, "name": a["name"], "at": a["at"]} for i, a in self._asking().items()],
+                    "trusted": [{"id": i, "name": d["name"], "last": utc_at(d["last"]), "self": i == me, "locked": d["locked"], "let": self._let(i)} for i, d in phones.items()],
+                    "push": None}
+
+    def _let(self, dev):  # lock held
+        return [i for i, d in self.doc["phones"].items() if d.get("by") == dev]
 
     def known(self, dev):
         with self.lock:
@@ -5322,11 +5464,14 @@ class Phones:
             return next((i for i in [i for i, c in self.cookies.items() if hmac.compare_digest(c.encode("ascii"), given.encode("utf-8"))]
                          if i in self.doc["phones"]), None)
 
-    def remove(self, dev):
-        """True when the phone was known. It is gone from here at once; a write that fails is owed (settle)."""
+    def remove(self, dev, also=False):
+        """The ids that went: the phone when it was known, with `also` those it approved itself. They are gone from here at once; a write that fails
+        is owed (settle)."""
         with self.lock:
-            gone = self.doc["phones"].pop(dev, None) is not None
-            self.cookies.pop(dev, None)
+            gone = [dev] + (self._let(dev) if also else []) if dev in self.doc["phones"] else []
+            for i in gone:
+                del self.doc["phones"][i]
+                self.cookies.pop(i, None)
             if gone:
                 self.owed = True
                 self._save()
@@ -5336,6 +5481,7 @@ class Phones:
         with self.lock:
             self.owed, self.doc["phones"], self.doc["gen"] = self.owed or bool(self.doc["phones"]), {}, gen
             self.cookies.clear()
+            self.accept, self.asks = None, {}
             self._save()
 
     def settle(self):
@@ -7926,14 +8072,15 @@ class ChatStore:
                 self.phones.touch(dev)
             return code, body, self.phones.cookie(dev)
 
-    def phone_remove(self, dev):
-        """(card 947) True when the phone was known. At once it is trusted no more, its windows and page cookie end, and what it sent and no session has read is dropped."""
+    def phone_remove(self, dev, also=False):
+        """(card 947) True when the phone was known, with `also` (those it approved go too) how many went. At once it is trusted no more, its windows and
+        page cookie end, and what it sent and no session has read is dropped."""
         with self.lock:
-            gone = self.phones.remove(dev)
+            gone = self.phones.remove(dev, also)
             if gone:
                 self._cut_phones()
         self.phones.settle()
-        return gone
+        return len(gone) if also else bool(gone)
 
     def phones_look(self, path):
         """(card 947) At the hub's start and at each look at the phone door's setting (`path`), before a door opens: a `phone close` since the last look
@@ -10527,7 +10674,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == "GET":
             if not (is_page or asset) and path not in ("/api/team", "/api/health", "/api/tasks", "/api/board", "/api/chat",
                                                        "/api/chat/windows", "/api/chat/others",
-                                                       "/api/chat/wait", "/api/leads", "/api/groups", "/api/notices"):
+                                                       "/api/chat/wait", "/api/leads", "/api/groups", "/api/notices", "/api/phones"):
                 return self.refuse(404)
         elif method != "POST" or path not in POSTS:
             return self.refuse(405)
@@ -10649,6 +10796,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     doc["actions"] = actions
             if code == 200 and hub.chat.confirmed(me):
                 doc["update"] = {"state": hub.updating, "version": VERSION}
+                if hub.chat.phones:
+                    doc["phones"] = hub.chat.phones.news()
             return self.js(code, doc)
         if path == "/api/chat/windows":
             return self.js(*hub.chat.windows(me))
@@ -10663,6 +10812,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not hub.chat.confirmed(me):
                 return self.err(403, "confirm")
             return self.js(*notice_do(hub.chat.db, None))
+        if path == "/api/phones":  # (card 947) a confirmed window alone: on the PC, or a trusted phone's
+            if not hub.chat.confirmed(me):
+                return self.err(403, "confirm")
+            if not hub.chat.phones:
+                return self.err(409, "no_pin")
+            _, key, own = hub.chat.push_who(me)
+            return self.js(200, hub.chat.phones.view(own if (key or "").startswith("m:") else None))
         if path == "/api/groups":  # a confirmed window alone, as the leads
             if not hub.chat.confirmed(me):
                 return self.err(403, "confirm")
@@ -10981,6 +11137,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         strings = lambda *names: set(op) == set(names) and all(isinstance(op[n], str) for n in names)
         if path == "/api/session/start":
             return self.js(*hub.start(op.get("row"), me))
+        if path == "/api/phones":  # (card 947) a confirmed window (the gate before this)
+            code, body = phones_do(hub.chat, op, me)
+            if code == 200:
+                hub.chat.touch()
+            return self.js(code, body)
         if path == "/api/notices":  # (row 735) a confirmed window (the gate before this) marks one notice pressed
             return self.js(*notice_do(hub.chat.db, op))
         if path == "/api/leads":  # (row 649) a window adds, edits, moves, notes, deletes and OKs a message (card 660); `set` and `sent` are the session route's
@@ -11219,10 +11380,21 @@ def keep_web(hub, state_dir, stop, held):
 PHONE_HOST_RE = re.compile(r"(?=.{4,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
 
 
+PHONE_FILE_RE = re.compile(r"/(phone\.(?:js|css)|phone-(400|600|800)\.woff2)")
+# (Security G5) a new phone's name: the first word of each list that its browser's own text holds, never that text; most browsers name others too, so the order counts
+PHONE_KINDS = (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android phone"), ("Windows", "Windows PC"), ("Macintosh", "Mac"), ("Linux", "Linux PC"))
+PHONE_BROWSERS = (("Edg", "Edge"), ("SamsungBrowser", "Samsung Internet"), ("OPR", "Opera"), ("FxiOS", "Firefox"), ("Firefox", "Firefox"), ("CriOS", "Chrome"), ("Chrome", "Chrome"),
+                  ("Safari", "Safari"))
+
+
+def phone_name(agent):
+    return " \u00b7 ".join(x for x in (next((name for word, name in names if word in agent), None) for names in (PHONE_KINDS, PHONE_BROWSERS)) if x) or "New device"
+
+
 class PhoneHandler(Handler):
     """What the public address answers. Its own list, in route(): everything else is not found, and nothing here calls today's route() or
     session(). post() and answer() run only for a trusted phone's signed request, on PHONE_POSTS and PHONE_GETS. Who has not proved himself gets the
-    request page, the state of his own request and "not found", with no body read before the proof but `ask`'s."""
+    request page with its files, a request while the switch is on, the state of his own request and "not found", with no body read before the proof but `ask`'s."""
     server_version, scheme, local = "web", "https://", False
     default_request_version = "HTTP/1.0"  # a request line without a version is 0.9 to Python, whose answers have no headers
     page = os.path.join(HERE, "..", "phone", "phone.html")
@@ -11326,15 +11498,23 @@ class PhoneHandler(Handler):
                     return self.out(200, f.read(), "text/html; charset=utf-8")
             except FileNotFoundError:
                 return self.refuse(404)
-        if method == "POST" and path in ("/api/phone/state", "/api/phone/ask"):
+        file = PHONE_FILE_RE.fullmatch(path)
+        if method == "GET" and file:
+            return self.refuse(403) if origins not in ([], [self.scheme + host]) else self.page_file(hub, *file.groups())
+        if method == "POST" and path == "/api/phone/state":
             if origins != [self.scheme + host]:
                 return self.refuse(403)
-            said = "closed"
-            if path == "/api/phone/state" and self.headers.get("X-Hub-Phone") is not None:
-                said = "in" if self.proved(hub) else "out"
-            if self.read_body(512 if path == "/api/phone/ask" else 0) is None:
-                return
-            return self.js(200, {"state": said})
+            if self.headers.get("X-Hub-Phone") is None:
+                said = "open" if hub.chat.phones.accepting() else "closed"
+            else:
+                claim = self.claim()
+                said = hub.chat.phones.state(*claim) if claim else "out"
+            return self.js(200, {"state": said}) if self.read_body(0) is not None else None
+        if method == "POST" and path == "/api/phone/ask":
+            if origins != [self.scheme + host]:
+                return self.refuse(403)
+            raw = self.read_body(512)
+            return self.ask(hub, raw) if raw is not None else None
         if method == "POST" and path == "/api/phone/login":
             return self.login(hub, origins)
         if path in (PHONE_GETS if method == "GET" else PHONE_POSTS if method == "POST" else ()):
@@ -11344,6 +11524,33 @@ class PhoneHandler(Handler):
                 self.signer = None
         self.refuse(404)
 
+    def page_file(self, hub, name, weight):
+        """The request page's own script or look, or one of its letters, which are those of the page that ships with the plugin. For anyone: no name is in them."""
+        folder = os.path.dirname(self.page)
+        try:
+            if weight:
+                folder = os.path.join(hub.shipped, "assets")
+                name = next(n for n in sorted(os.listdir(folder)) if re.fullmatch(r"inter-latin-%s-normal-[\w-]+\.woff2" % weight, n))
+            with open(os.path.join(folder, name), "rb") as f:
+                data = f.read()
+        except (OSError, StopIteration):
+            return self.refuse(404)
+        self.out(200, data, ASSET_TYPES[name.rpartition(".")[2]])
+
+    def ask(self, hub, raw):
+        """A stranger asks to join. Nothing it sends is shown: the name comes from a fixed list."""
+        phones = hub.chat.phones
+        if not phones.accepting():
+            return self.js(200, {"state": "closed"})
+        try:
+            op = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            op = None
+        if not (isinstance(op, dict) and set(op) == {"browser", "secret"} and all(isinstance(x, str) for x in op.values())
+                and HEX32.fullmatch(op["browser"]) and HEX64.fullmatch(op["secret"])):
+            return self.err(400, "bad_request")
+        self.js(200, phones.ask(op["browser"], op["secret"], phone_name(self.headers.get("User-Agent") or "")))
+
     def cookie_phone(self, hub):
         """The trusted phone whose page cookie came along, or None. It opens page files and never an /api route."""
         for part in ";".join(self.headers.get_all("Cookie") or []).split(";"):
@@ -11351,13 +11558,18 @@ class PhoneHandler(Handler):
             if name == "__Host-page" and HEX64.fullmatch(value):
                 return hub.chat.phones.cookie_of(value)
 
-    def proved(self, hub):
-        """(phone id, its secret) when this request's headers prove a trusted phone, else None. It writes nothing: the caller spends the nonce."""
+    def claim(self):
+        """(id, the text its proof is over, that proof) as the headers of an unread request give them, or None when they cannot be right."""
         dev, nonce, stamp = (self.headers.get("X-Hub-" + x) or "" for x in ("Phone", "Nonce", "Time"))
         if not (HEX16.fullmatch(dev) and HEX32.fullmatch(nonce) and re.fullmatch(r"[0-9]{1,12}", stamp)) or abs(time.time() - int(stamp)) > DEVICE_SKEW:
             return None
-        key = hub.chat.phones.check(dev, "team-hub|m||%s|%s|%s|%s|%s" % (self.command, self.path, stamp, nonce, dev), self.headers.get("X-Hub-Phone-Proof") or "")
-        return (dev, key) if key else None
+        return dev, "team-hub|m||%s|%s|%s|%s|%s" % (self.command, self.path, stamp, nonce, dev), self.headers.get("X-Hub-Phone-Proof") or ""
+
+    def proved(self, hub):
+        """(phone id, its secret) when this request's headers prove a trusted phone, else None. It writes nothing: the caller spends the nonce."""
+        claim = self.claim()
+        key = claim and hub.chat.phones.check(*claim)
+        return (claim[0], key) if key else None
 
     def login(self, hub, origins):
         """A trusted phone's sign-in: a pairing of its own and the page cookie, never the hub key. Every refusal is the same bare 404."""
@@ -12367,20 +12579,23 @@ def pin_check(cs, text, proven=None):
     counted in memory for the notice. (Security G1) A try can wait long for the lock: the browser must still be remembered when its turn comes,
     else it is a try like any other, and the time is taken then, not when the request came. Raises PushStoreError when the throttle state cannot be read or kept.
     shortcut: with no database at all the gate is skipped (no push can run without one), a hub that lost its database keeps sign-in.
-    (card 947, Security F1) a phone's PIN never meets the PC's gate or count.
-    shortcut: until phones have their own count and lock it is not looked at, and the answer is that of no PIN set."""
-    if proven and proven.startswith("m:"):
-        return "none", None, 0, 0
-    wrong = 0
+    (card 947, Security F1 to F3) a phone's key, "m:<id>", never meets the PC's gate or count: phone_pin, which can also say "locked"."""
+    wrong, phone = 0, proven[2:] if proven and proven.startswith("m:") else None
     with PUSH_PIN_LOCK:
         now = time.time()
-        if proven and not cs.devices.known(proven[2:]):  # (Security G1) "d:<device>"
+        if phone is not None:
+            refused = phone_pin(cs, phone)
+            if refused:
+                return refused, None, 0, 0
+        elif proven and not cs.devices.known(proven[2:]):  # (Security G1) "d:<device>"
             proven = None
         if cs.db is not None and not proven:
             go, wait = pin_try_gate(cs.db, now)
             if not go:
                 return "gate", None, 0, wait
         said, gen = cs.check_password(text)
+        if phone is not None:
+            return phone_pin(cs, phone, said), gen, 0, 0
         mine = proven or ("" if cs.db is None else None)  # (card 850) no database: the shared count is kept in memory too, under ""
         if mine is not None:
             if said == "ok":
@@ -12392,6 +12607,71 @@ def pin_check(cs, text, proven=None):
         if said == "wrong":  # inside the lock: an earlier try's count never takes a later one's place
             cs.pin_line(PUSH_ROW, proven or "", wrong)
     return said, gen, wrong, 0
+
+
+def phone_pin(cs, dev, said=None):
+    """(card 947, Security F2, F3) PUSH_PIN_LOCK held. The one count of a phone's PINs, for Approve, a push and every action: before the check why the PIN is
+    not looked at, or None once the try is counted; after it, with what check_password `said`, the answer. "none": no PIN set, or the store or
+    the phone is gone. PIN_WRONG_RUN wrong in a row are "locked" until the PC unlocks it, and end the phone's open day for pushes."""
+    if not cs.phones:
+        return "none"
+    said = cs.phones.pin_end(dev, said) if said else cs.phones.pin_try(dev) if cs.pw_watch() else "none"
+    if said == "locked":
+        with UNLOCK_LOCK:
+            UNLOCK["marks"].pop("m:" + dev, None)
+    return said
+
+
+PHONE_OPS = {"switch": {"on": bool}, "approve": {"id": str, "pin": str}, "block": {"id": str}, "unlock": {"id": str}, "remove": {"id": str},
+             "rename": {"id": str, "name": str}}
+
+
+def phones_do(cs, op, me):
+    """(card 947) POST /api/phones by the confirmed window `me`: (code, body). A phone neither switches new phones on nor unlocks a PIN. Approve takes a typed
+    PIN each time, never an open day, and opens none; who approves and what is approved are looked at again after it."""
+    want = PHONE_OPS.get(op["op"]) if isinstance(op.get("op"), str) else None
+    if want and op["op"] == "remove" and "also" in op:
+        want = dict(want, also=bool)
+    if (not want or set(op) != {"op", *want} or any(type(op[k]) is not t for k, t in want.items())
+            or len(op.get("pin", "")) > 8 or half_character(op.get("pin", "") + op.get("name", ""))):
+        return 400, {"error": "bad_request"}
+    phones, key, i = cs.phones, cs.push_who(me)[1], op.get("id")
+    phone = key[2:] if (key or "").startswith("m:") else ""
+    if phone and op["op"] in ("switch", "unlock"):
+        return 403, {"error": "pc_only"}
+    if not phones:
+        return 409, {"error": "no_pin"}
+    if op["op"] == "switch":
+        phones.switch(op["on"])
+        return 200, {}
+    if op["op"] == "remove":
+        gone = cs.phone_remove(i, op.get("also", False))
+        return (200, {"removed": int(gone)}) if gone else (410, {"error": "gone"})
+    if op["op"] == "approve":
+        if not phones.waits(i):  # the PIN is not looked at
+            return 410, {"error": "gone"}
+        try:
+            said, _, _, wait = pin_check(cs, op["pin"], key)
+        except PushStoreError:
+            said = "none"
+        if said in ("gate", "wait"):
+            return 429, {"error": "wait", "wait": wait or 1}
+        if said != "ok":
+            return {"wrong": 403, "locked": 423, "none": 409}[said], {"error": "no_pin" if said == "none" else said}
+        with cs.lock:  # Security F5; a phone is removed under it too
+            if not cs._confirmed(me):
+                return 403, {"error": "confirm"}
+            said = phones.approve(i, phone)
+    elif op["op"] == "block":
+        said = phones.block(i)
+    elif op["op"] == "unlock":
+        said = phones.change(i, wrong=0, locked=False)
+    else:
+        name = flat(op["name"])
+        if not 1 <= len(name) <= 40:
+            return 422, {"error": "name"}
+        said = phones.change(i, name=name)
+    return {"ok": (200, {}), "gone": (410, {"error": "gone"}), "store": (409, {"error": "no_pin"})}[said]
 
 
 def pin_throttle_selftest():
@@ -13157,6 +13437,8 @@ def press_pin(cs, key, pin, now):
         return 429, {"error": "wait", "wait": 1}, "locked"
     if said == "none":
         return 409, {"error": "no_password"}, "locked"
+    if said == "locked":  # a phone's alone
+        return 423, {"error": "locked"}, "locked"
     if said == "wrong":
         return 403, {"error": "wrong"}, "wrong"
     unlock_set(key, now)
@@ -16765,6 +17047,8 @@ def phone_selftest(tmp):
         for h in (None, "", host + ":443", host + ":%d" % door, "127.0.0.1", "127.0.0.1:%d" % door, "localhost:%d" % door, "claudia.localhost", host + ".", "x." + host, host.upper()):
             for method, where in (("GET", "/"), ("POST", "/api/phone/state"), ("GET", "/api/chat")):
                 assert seen(door, method, where, Host=h)[0] == 403, (method, where, h)
+        text = ask(door, "GET", "/phone.js")[1].lower()  # open to anyone; it alone may name the store the phone's key is kept in
+        assert text[9:12] in ("200", "404") and not any(w in text for w in ("claudia", "phone proj", "127.0.0.1", st["key"], sha(pj)[:8])), text[:300]
         assert seen(door, "GET", "/", Origin="https://evil.test")[0] == 403 and seen(door, "GET", "/", Origin="https://" + host)[0] == 200
         two = "GET / HTTP/1.1\r\nHost: %s\r\nHost: %s\r\n\r\n"
         for pair in ((host, "evil.test"), ("evil.test", host), (host, host)):
@@ -16777,7 +17061,7 @@ def phone_selftest(tmp):
         excluded = SESSION_ROUTES + ("/api/health", "/api/chat/pair-code", "/api/chat/pair", "/api/device/login", "/api/device/password",
                                      "/api/device/password/set", "/api/chat/others")
         for route in sorted(set(excluded + POSTS + OPEN_GETS + OPEN_POSTS + SIGNED)) + [
-                "/api/phones", "/phone.html", "/phone/phone.html", "/phone.js", "/index.html", "/hub.html", "/assets/hub.js", "/api/", "/api/phone", "/api/phone/",
+                "/api/phones", "/phone.html", "/phone/phone.html", "/index.html", "/hub.html", "/assets/hub.js", "/api/", "/api/phone", "/api/phone/",
                 "/api/phone/login", "/api/phone/state/", "/API/CHAT", "/%61pi/chat", "//api/chat", "/./api/chat", "/x/../api/chat", "/;/api/chat", "/dm/", "/dm/x",
                 "/dm/3/", "/..%2fphone.html", "/../scripts/hub.py", "\\api\\chat", "http://127.0.0.1:%d/api/health" % port, "https://%s/" % host, "*"]:
             for method in ("GET", "POST"):
@@ -16938,17 +17222,17 @@ def phone_selftest(tmp):
         os.environ.pop("TEAM_HUB_START", None)
 
 
-def phone_inside_selftest(tmp):
-    """(card 947, A2) A trusted phone signs in at the phone door, reads and sends; nothing else gets in there, and a phone gets in nowhere else.
-    A removal, `phone close` and a restored database end it at once: windows, queued messages and page cookie; a PIN change does not."""
+@contextlib.contextmanager
+def phone_rig(tmp):
+    """(card 947) A throwaway team and hub with a phone door, and made-up phones, for the two selftests below: the helpers by name."""
     pj, sd = os.path.join(tmp, "phone inside"), os.path.join(tmp, "phone-inside", "state")
     os.makedirs(os.path.join(pj, ".handoff"))
     os.makedirs(sd)
     with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w") as f:
         json.dump({k: {"id": "local_%08x-0000-0000-0000-000000000001" % i, "title": k.title()} for i, k in enumerate(("designer", "developer", "devops", "qa"))}, f)
     host, own, ver, res, hubs = "claudia.example.test", "https://claudia.example.test", [""], {}, []
-    names = ("HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "Hub", "PHONE_SECS", "WEB_RETRY")
-    real = {n: globals()[n] for n in names}
+    names = ("HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "Hub", "PHONE_SECS", "WEB_RETRY", "PW_ITER")
+    real, ran, read, files = {n: globals()[n] for n in names}, [], Handler.read_body, PhoneHandler.page
 
     class Kept(Hub):
         def __init__(self, *a):
@@ -17030,7 +17314,7 @@ def phone_inside_selftest(tmp):
             assert ask(door[0], "POST", "/api/phone/state", heads=self.prove("/api/phone/state"))[2] == b'{"state":"out"}', why
 
     def store(add=(), db=None):
-        """Puts phones into the store the way piece B will: the `meta` row `phones`. With db None the hub is off."""
+        """Puts phones into the store as an approval does: the `meta` row `phones`. With db None the hub is off."""
         mine = db or Db(db_file(sd, pj))
         got = mine.read("SELECT v FROM meta WHERE k = 'phones'")
         doc = json.loads(got[0][0]) if got else {"phones": {}, "blocked": [], "events": []}
@@ -17050,6 +17334,7 @@ def phone_inside_selftest(tmp):
 
     def set_pin(text):
         salt = secrets.token_bytes(16)
+        cs = hubs[-1].chat
         write_state(cs.pw_path, {"salt": salt.hex(), "iter": PW_ITER, "hash": pw_hash(text, salt, PW_ITER).hex(), "gen": secrets.token_hex(8), "set": utc()})
         assert cs.pw_watch()
 
@@ -17065,6 +17350,7 @@ def phone_inside_selftest(tmp):
 
         t = threading.Thread(target=run, daemon=True)
         t.start()
+        ran.append(t)
         assert until(lambda: (lambda st: st and health(st["port"], st["key"], pj))(_read_state(state_file(sd, pj)))), "no hub: %s" % res
         if phone_setting(phone_file(sd, pj)):
             assert until(lambda: phone_answers(host, door[0]), 5), "the phone door did not open"
@@ -17075,6 +17361,26 @@ def phone_inside_selftest(tmp):
         t.join(20)
         assert not t.is_alive() and res.get("why") == "version changed", res
 
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        door = [s.getsockname()[1]]
+    asset = "/assets/" + sorted(n for n in os.listdir(os.path.join(HERE, "..", "page-dist", "assets")) if n.endswith(".js"))[0]
+    globals().update(HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, WEB_RETRY=0.3, VERSION="9.9.9", Hub=Kept, find_claude=lambda given: given,
+                     installed=lambda home, project: (ver[0], ""))
+    try:
+        yield pj, sd, host, own, hubs, door, asset, until, ask, Phone, store, on_disk, set_pin, start, end
+    finally:
+        Handler.read_body, PhoneHandler.page = read, files
+        ver[0] = "9.9.8"
+        for t in ran:
+            t.join(20)
+        globals().update(real)
+        os.environ.pop("TEAM_HUB_START", None)
+
+
+def phone_inside_selftest(tmp):
+    """(card 947, A2) A trusted phone signs in at the phone door, reads and sends; nothing else gets in there, and a phone gets in nowhere else.
+    A removal, `phone close` and a restored database end it at once: windows, queued messages and page cookie; a PIN change does not."""
     def waits(text):
         """How many copies of this message a session could still be given."""
         return sum(m["text"] == text and m["state"] == "queued" for conv in hubs[-1].chat.convs.values() for m in conv)
@@ -17103,15 +17409,9 @@ def phone_inside_selftest(tmp):
                 pass
         return got
 
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        door = [s.getsockname()[1]]
-    globals().update(HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, WEB_RETRY=0.3, VERSION="9.9.9", Hub=Kept, find_claude=lambda given: given,
-                     installed=lambda home, project: (ver[0], ""))
-    a, b, c, d, e, f2 = (Phone() for _ in range(6))
-    asset, t = "/assets/" + sorted(n for n in os.listdir(os.path.join(HERE, "..", "page-dist", "assets")) if n.endswith(".js"))[0], None
-    read, reads = Handler.read_body, []
-    try:
+    read, reads, secs = Handler.read_body, [], PHONE_SECS
+    with phone_rig(tmp) as (pj, sd, host, own, hubs, door, asset, until, ask, Phone, store, on_disk, set_pin, start, end):
+        a, b, c, d, e, f2 = (Phone() for _ in range(6))
         store((a, b, c))
         assert phone_cmd("on", pj, sd, host, door[0])[0] == 0
         t = start()
@@ -17145,7 +17445,7 @@ def phone_inside_selftest(tmp):
         excluded = SESSION_ROUTES + ("/api/health", "/api/chat/pair-code", "/api/chat/pair", "/api/device/login", "/api/device/password",
                                      "/api/device/password/set", "/api/chat/others")
         assert not set(PHONE_POSTS + PHONE_GETS) & set(excluded) and set(PHONE_POSTS) == set(POSTS) - set(excluded), "a route of today's port is neither open nor shut for phones"
-        reads_in = {"/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows", "/api/leads", "/api/groups", "/api/notices"}
+        reads_in = {"/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows", "/api/leads", "/api/groups", "/api/notices", "/api/phones"}
         assert set(PHONE_GETS) == reads_in and set(OPEN_GETS) <= reads_in, "a page read is open to phones, or a new one is not decided on"
         for route in excluded:
             for method in ("GET", "POST"):
@@ -17223,11 +17523,12 @@ def phone_inside_selftest(tmp):
         bye = dict(a.signed("POST", "/api/chat/bye", seq=0), **{"X-Hub-Seq": str(a.seq - 1)})
         assert ask(door[0], "POST", "/api/chat/bye", heads=bye)[0] == 200 and cs.pairs[a.pair].get("bye") and a.call("GET", "/api/board")[0] == 200
 
-        # a PIN from a phone is not looked at yet: neither checked nor counted, and the PC's own gate is untouched
+        # a PIN from a phone is counted on that phone alone (phone_ask_selftest): the PC's own gate and counts are untouched
         pins = ["%04d" % n for n in secrets.SystemRandom().sample(range(10000), 3)]
         set_pin(pins[0])
-        for text in pins[:2]:
-            assert pin_check(cs, text, "m:" + a.id) == ("none", None, 0, 0) and push_doc(cs.db, "pin", {}) == {} and not cs.pin_wrong, "a phone's PIN was checked"
+        for text, said, n in ((pins[1], "wrong", 1), (pins[0], "ok", 0)):
+            assert pin_check(cs, text, "m:" + a.id)[0] == said and cs.phones.doc["phones"][a.id]["wrong"] == n, "a phone's PIN was not counted on it"
+            assert push_doc(cs.db, "pin", {}) == {} and not cs.pin_wrong, "a phone's PIN met the PC's gate or count"
 
         # a PIN change puts the PC's browsers out, no phone and nothing a phone sent
         assert cs.devices.known(made[0]) and pc.pair in cs.pairs
@@ -17267,7 +17568,7 @@ def phone_inside_selftest(tmp):
         s = upload(c, 90000, 100)
         time.sleep(1.5)
         assert rest(s, b"a" * 89900).startswith(b"HTTP/1.0 200") and len(cs.files) == files + 1, "a proved upload was cut after the time of an unproved request"
-        globals()["PHONE_SECS"] = real["PHONE_SECS"]
+        globals()["PHONE_SECS"] = secs
         s = upload(c, 90000, 100)
         assert until(lambda: cs.pairs[c.pair]["seq"] == c.seq, 5) and cs.phone_remove(c.id)
         got = rest(s, b"a" * 89900)
@@ -17343,7 +17644,6 @@ def phone_inside_selftest(tmp):
         assert hubs[-1].chat.convs["designer"] and not waits("in the backup"), "a restored phone's message would be given"
         f2.out("a restored database")
         end(t)
-        t = None
 
         # the store alone: a restore whose wipe could not be saved, a row nobody can read, and odd entries
         row = json.dumps({"phones": {a.id: a.entry(), b.id: dict(b.entry(), secret="x"), "../x": c.entry(), d.id: 5}, "blocked": ["k"]})
@@ -17365,13 +17665,372 @@ def phone_inside_selftest(tmp):
                 with open(os.path.join(folder, n), "rb") as f:
                     text = f.read().decode("latin-1")
                 assert "-claudia.db" in n or not any(w in text for w in words), "a phone's secret is in " + n
-    finally:
-        Handler.read_body = read
-        ver[0] = "9.9.8"
-        if t:
-            t.join(20)
-        globals().update(real)
-        os.environ.pop("TEAM_HUB_START", None)
+
+
+def phone_ask_selftest(tmp):
+    """(card 947, B) A phone gets in only by asking while the switch is on and by an Approve with the PIN, on the PC or on a trusted phone, for that one
+    request; a phone's wrong PINs are counted and lock on that phone alone; the owner blocks, renames, unlocks and removes."""
+    with phone_rig(tmp) as (pj, sd, host, own, hubs, door, asset, until, ask, Phone, store, on_disk, set_pin, start, end):
+        PW, IPHONE = "check_" + "password", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        with open(os.path.join(pj, "CLAUDE.md"), "w") as f:
+            f.write("Push to Prod button: on\nPush to Prod runs: in Claudia\n")
+        served = os.path.join(tmp, "phone-files")  # the request page's own files, made up here
+        os.makedirs(served)
+        for n, text in (("phone.html", "<p>Private space</p>"), ("phone.js", "// a script"), ("phone.css", "p{}"), ("phone.check.mjs", "// a check")):
+            with open(os.path.join(served, n), "w") as f:
+                f.write(text)
+        PhoneHandler.page = os.path.join(served, "phone.html")
+        globals()["PW_ITER"] = 1000  # many PINs are hashed below
+        pin, bad = ("%04d" % n for n in secrets.SystemRandom().sample(range(10000), 2))
+
+        def begin():
+            """A hub start: the hub, its chat, its phones, and a confirmed remembered browser's window on the PC."""
+            t = start()
+            cs = hubs[-1].chat
+            w, made = Phone(), cs.devices.add()
+            assert cs.devices.confirm(made[0])
+            got = cs.device_pair(made[0])[1]
+            w.id, w.secret, w.pair, w.seal = made[0], made[1], got["pair"], bytes.fromhex(got["seal"])
+            return t, cs, w
+
+        def pc(w, method, op=None, path="/api/phones", pair=True):
+            """One request of a PC window at today's port, as its page sends it."""
+            port, body = load_state(sd, pj)["port"], b"" if op is None else json.dumps(op).encode()
+            hd = dict(w.signed(method, path, body, port=port), **{"Host": "127.0.0.1:%d" % port, "Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"})
+            hd["X-Hub-Proof"] = page_proof(hubs[-1].key, port, method, path, hd["X-Hub-Nonce"], hd["X-Hub-Hash"])
+            code, _, got = ask(port, method, path, body, {k: v for k, v in hd.items() if pair or k not in ("X-Hub-Pair", "X-Hub-Seq", "X-Hub-Sig", "X-Hub-Proof")})
+            return code, json.loads(got) if got[:1] == b"{" else got
+
+        def wants(p, browser=None, ua=IPHONE):
+            """This phone asks to join: the answer's state."""
+            p.browser = browser or secrets.token_hex(16)
+            code, _, got = ask(door[0], "POST", "/api/phone/ask", json.dumps({"browser": p.browser, "secret": p.secret.hex()}).encode(), {"User-Agent": ua})
+            got = json.loads(got)
+            assert code == 200 and set(got) == ({"state", "id"} if got["state"] == "waiting" else {"state"}), got
+            p.id = got.get("id", p.id)
+            return got["state"]
+
+        def state(p=None):
+            return json.loads(ask(door[0], "POST", "/api/phone/state", heads=p and p.prove("/api/phone/state"))[2])["state"]
+
+        def into(by, *phones):
+            """These phones ask and are let in, one after another."""
+            for p in phones:
+                assert pc(w, "POST", {"op": "switch", "on": True})[0] == 200 and wants(p) == "waiting"
+                got = by.call("POST", "/api/phones", {"op": "approve", "id": p.id, "pin": pin}) if by is not w else pc(w, "POST", {"op": "approve", "id": p.id, "pin": pin})
+                assert got == (200, {}) and p.login() == 200, got
+
+        def refused(who, op, want, path="/api/phones"):
+            got = who.call("POST", path, op) if who is not w else pc(w, "POST", op, path)
+            assert (got[0], got[1]["error"]) == want, "%s answered %s, not %s" % (op.get("op", path), got, want)
+
+        def unheard(p, op):
+            """True when this phone, removed while its request was under way, gets nothing: "not found", or the line cut by the door's next look."""
+            try:
+                return p.call("POST", "/api/phones", op)[0] == 404
+            except (http.client.HTTPException, ConnectionError):
+                return True
+
+        def meanwhile(act):
+            """The next PIN check is held up by `act`, once the try is under way."""
+            real = getattr(ChatStore, PW)
+
+            def held(text):
+                delattr(cs, PW)
+                act()
+                return real(cs, text)
+            setattr(cs, PW, held)
+
+        assert phone_cmd("on", pj, sd, host, door[0])[0] == 0
+        t, cs, w = begin()
+        set_pin(pin)
+        made = cs.devices.add()  # the new PIN put the first browser out
+        assert cs.devices.confirm(made[0])
+        got = cs.device_pair(made[0])[1]
+        w.id, w.secret, w.pair, w.seal, w.seq = made[0], made[1], got["pair"], bytes.fromhex(got["seal"]), 0
+        on = lambda yes=True: pc(w, "POST", {"op": "switch", "on": yes})
+        view, trusted = lambda: pc(w, "GET")[1], lambda: set(cs.phones.doc["phones"])
+        ids = lambda kind: [x["id"] for x in view()[kind]]
+        events = lambda: [(e["kind"], e["name"]) for e in pc(w, "GET", path="/api/chat")[1]["phones"]["events"]]
+        kept = lambda: json.loads(cs.db.read("SELECT v FROM meta WHERE k = 'phones'")[0][0])
+        a, b, c, d, e = (Phone() for _ in range(5))
+
+        # the switch is off at the start: closed, and nothing waits
+        assert state() == "closed" and wants(a) == "closed" and view() == {"accept": {"on": False, "until": None}, "waiting": [], "trusted": [], "push": None}, "a request waits with the switch off"
+        assert state(a) == "out"
+
+        # who may see and decide: a confirmed window on the PC (a link's too) or a trusted phone, nobody else
+        lone = cs.devices.add()
+        got = cs.device_pair(lone[0])[1]
+        shy = Phone()
+        shy.pair, shy.seal = got["pair"], bytes.fromhex(got["seal"])
+        for who, heads in ((shy, True), (w, False)):
+            assert pc(who, "GET", pair=heads)[0] == 403, "a window nobody confirmed reads the phones"
+            assert pc(who, "POST", {"op": "switch", "on": True}, pair=heads)[0] == 403 and state() == "closed", "a window nobody confirmed switched it on"
+        assert "phones" not in pc(shy, "GET", path="/api/chat")[1] and "phones" not in pc(w, "GET", path="/api/chat", pair=False)[1], "a window nobody confirmed is told of phones"
+        assert pc(w, "GET", path="/api/chat")[1]["phones"] == {"asking": 0, "events": []}
+        for method in ("GET", "POST"):
+            assert ask(door[0], method, "/api/phones")[0] == 404 and ask(door[0], method, "/api/phones", heads=w.signed(method, "/api/phones"))[0] == 404
+        code = secrets.token_hex(16)
+        cs.codes[code] = cs.clock()
+        got = cs.pair(code)[1]
+        link = Phone()
+        link.pair, link.seal = got["pair"], bytes.fromhex(got["seal"])
+
+        # on: it asks, waits, is approved with the PIN, signs in and is listed; until then its secret opens nothing
+        assert on() == (200, {}) and view()["accept"]["on"] is True and state() == "open"
+        assert 590 <= saved_epoch(view()["accept"]["until"]) - time.time() <= 601, view()["accept"]
+        for body in (b"", b"[]", b"{}", b'{"browser":"x","secret":"y"}', json.dumps({"browser": "a" * 32, "secret": a.secret.hex(), "name": "Boss"}).encode(),
+                     json.dumps({"browser": ["a" * 32], "secret": a.secret.hex()}).encode(), json.dumps({"browser": "a" * 32, "secret": a.secret.hex()[:-1]}).encode(), b"\xff"):
+            assert ask(door[0], "POST", "/api/phone/ask", body)[0] == 400 and not ids("waiting"), body
+        seen = len(cs.nonces)
+        assert wants(a) == "waiting" and state(a) == "waiting" and len(cs.nonces) == seen, "an ask or a look wrote the shared nonce store"
+        got = view()["waiting"]
+        assert [(x["id"], x["name"]) for x in got] == [(a.id, "iPhone \u00b7 Safari")] and set(got[0]) == {"id", "name", "at"} and abs(saved_epoch(got[0]["at"]) - time.time()) < 5, got
+        assert pc(w, "GET", path="/api/chat")[1]["phones"]["asking"] == 1
+        stranger = Phone()
+        stranger.id = a.id
+        assert state(stranger) == "out" and a.login() == 404 and a.id not in trusted(), "a request that waits signed in, or showed itself to a stranger"
+        gate = push_doc(cs.db, "pin", {})
+        for text in (bad, "", pin + " ", "\uff10" * 4):
+            refused(w, {"op": "approve", "id": a.id, "pin": text}, (403, "wrong"))
+        assert not trusted() and state(a) == "waiting" and cs.pin_wrong == {"d:" + w.id: 4} and push_doc(cs.db, "pin", {}) == gate, "a wrong PIN let a phone in, or the PC's count changed"
+        refused(w, {"op": "approve", "id": a.id, "pin": "\ud800"}, (400, "bad_request"))
+        assert pc(w, "POST", {"op": "approve", "id": a.id, "pin": pin}) == (200, {}) and state(a) == "in" and a.login() == 200, "an approved phone does not get in"
+        got = view()
+        assert got["accept"] == {"on": False, "until": None} and not got["waiting"] and state() == "closed", "an approval left the switch on"
+        assert [dict(x, last="") for x in got["trusted"]] == [{"id": a.id, "name": "iPhone \u00b7 Safari", "last": "", "self": False, "locked": False, "let": []}]
+        assert abs(saved_epoch(got["trusted"][0]["last"]) - time.time()) < 5 and events() == [("in", "iPhone \u00b7 Safari")]
+        assert not UNLOCK["marks"], "Approve opened a push unlock"
+        assert a.call("GET", "/api/phones")[1]["trusted"][0]["self"] is True and a.call("GET", "/api/chat")[1]["phones"]["events"]
+        assert a.id in on_disk(db_file(sd, pj)) and kept()["phones"][a.id]["by"] == ""
+
+        # the phone door cannot switch it on or unlock; a trusted phone approves, and approving one id never approves another
+        for op in ({"op": "switch", "on": True}, {"op": "switch", "on": False}, {"op": "unlock", "id": a.id}):
+            refused(a, op, (403, "pc_only"))
+        assert on()[0] == 200 and wants(b) == wants(c, ua="Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36") == "waiting"
+        refused(a, {"op": "approve", "id": b.id, "pin": bad}, (403, "wrong"))
+        assert kept()["phones"][a.id]["wrong"] == 1 and trusted() == {a.id} and events()[-1] == ("wrong", "iPhone \u00b7 Safari"), "a phone's wrong PIN was not counted on it"
+        assert cs.pin_wrong == {} and push_doc(cs.db, "pin", {}) == gate, "a phone's wrong PIN met the PC's count"
+        assert a.call("POST", "/api/phones", {"op": "approve", "id": b.id, "pin": pin}) == (200, {})
+        assert trusted() == {a.id, b.id} and (state(b), state(c)) == ("in", "out") and c.login() == 404 and state() == "closed", "approving one request let another in, or left it waiting"
+        assert kept()["phones"][a.id]["wrong"] == 0 and kept()["phones"][b.id]["by"] == a.id and b.login() == 200 and not UNLOCK["marks"]
+        refused(w, {"op": "approve", "id": c.id, "pin": pin}, (410, "gone"))
+        refused(w, {"op": "approve", "id": b.id, "pin": pin}, (410, "gone"))
+
+        # a link's window on the PC is a confirmed one: its PIN meets the shared gate, as at every sign-in
+        assert on()[0] == 200 and wants(c) == "waiting" and pc(link, "POST", {"op": "approve", "id": c.id, "pin": bad})[1] == {"error": "wrong"}
+        code, got = pc(link, "POST", {"op": "approve", "id": c.id, "pin": pin})
+        assert code == 429 and got["error"] == "wait" and got["wait"] >= 1 and c.id not in trusted(), got
+        push_doc_put(cs.db, "pin", {"last": time.time() - PIN_QUIET, "wrong": 0})
+        assert pc(link, "POST", {"op": "approve", "id": c.id, "pin": pin}) == (200, {}) and c.login() == 200
+
+        # three wait at most; a blocked one makes room, and gets `no` for the rest of its 5 minutes and at every later ask
+        p, q, x, y = (Phone() for _ in range(4))
+        assert on()[0] == 200 and [wants(i) for i in (p, q, x, y)] == ["waiting"] * 3 + ["full"] and ids("waiting") == [p.id, q.id, x.id]
+        assert pc(w, "POST", {"op": "block", "id": q.id}) == (200, {}) and ids("waiting") == [p.id, x.id] and state(q) == "no" and wants(y) == "waiting", "a blocked request still counts"
+        assert kept()["blocked"] == [hashlib.sha256(q.browser.encode()).hexdigest()] and q.browser not in json.dumps(kept()), "Block keeps more than a hash"
+        refused(w, {"op": "approve", "id": q.id, "pin": pin}, (410, "gone"))
+        refused(w, {"op": "block", "id": q.id}, (410, "gone"))
+        old, new = (q.id, q.secret), (q.id, Phone().secret)
+        q.id, q.secret = new
+        assert wants(q, q.browser) == "no" and wants(Phone()) == "full", "a blocked browser's ask, or one too many, waits"
+        q.id, q.secret = old
+        assert on(False)[0] == 200 and (state(p), state(q), state(x)) == ("out", "no", "out") and wants(Phone(), q.browser) == "closed" and state() == "closed", "the switch by hand left a request"
+        cs.phones.asks[q.id]["born"] -= 300
+        assert state(q) == "out"
+        # Block is for the browser: its other request goes too; a trusted phone may do it
+        assert on()[0] == 200 and wants(p) == wants(q, p.browser) == wants(x) == "waiting" and a.call("POST", "/api/phones", {"op": "block", "id": p.id}) == (200, {})
+        assert ids("waiting") == [x.id] and state(p) == state(q) == "no"
+
+        # 5 minutes from the ask, however often it looks; the 10 minutes of the switch end new asks alone
+        assert on(False)[0] == 200 and on()[0] == 200 and wants(p) == "waiting"
+        cs.phones.asks[p.id]["born"] -= 295
+        assert state(p) == state(p) == "waiting"
+        cs.phones.asks[p.id]["born"] -= 5
+        assert state(p) == "out" and not ids("waiting"), "looking kept a request alive"
+        refused(w, {"op": "approve", "id": p.id, "pin": pin}, (410, "gone"))
+        refused(a, {"op": "approve", "id": p.id, "pin": bad}, (410, "gone"))
+        assert kept()["phones"][a.id]["wrong"] == 0 and p.id not in trusted(), "a request that ran out was approved, or its PIN looked at"
+        assert wants(p) == "waiting"
+        until_was = cs.phones.accept
+        assert on()[0] == 200 and cs.phones.accept == until_was, "a second press or an ask made the 10 minutes longer"
+        cs.phones.accept = (cs.phones.accept[0] - 600,) + cs.phones.accept[1:]
+        assert state() == "closed" and view()["accept"] == {"on": False, "until": None} and wants(q) == "closed" and state(p) == "waiting", "the limit"
+        assert pc(w, "POST", {"op": "approve", "id": p.id, "pin": pin}) == (200, {}) and p.login() == 200, "a request in time was dropped by the limit"
+
+        # what changed while the PIN was checked counts: gone, blocked, switched off, closed, its approver removed or put out
+        for why, act, want in (("run out", lambda: cs.phones.asks[q.id].update(born=-1e9), (410, "gone")), ("blocked", lambda: pc(w, "POST", {"op": "block", "id": q.id}), (410, "gone")),
+                               ("switched off", lambda: on(False), (410, "gone")), ("approved elsewhere", lambda: cs.phones.approve(q.id, ""), (410, "gone"))):
+            for by in (w, a):
+                q, was = Phone(), trusted()
+                assert on(False)[0] == on()[0] == 200 and wants(q) == "waiting"
+                meanwhile(act)
+                refused(by, {"op": "approve", "id": q.id, "pin": pin}, want)
+                assert trusted() - {q.id if why == "approved elsewhere" else ""} == was, "a request was approved though it was " + why
+        q = Phone()
+        assert on()[0] == 200 and wants(q) == "waiting"
+        meanwhile(lambda: cs.phone_remove(b.id))
+        assert unheard(b, {"op": "approve", "id": q.id, "pin": pin}) and q.id not in trusted() and b.id not in trusted() and state(q) == "waiting", "a phone removed while its PIN was checked approved"
+        meanwhile(lambda: cs.revoke(link.pair, w.pair))
+        push_doc_put(cs.db, "pin", {"last": time.time() - PIN_QUIET, "wrong": 0})
+        assert pc(link, "POST", {"op": "approve", "id": q.id, "pin": pin})[1] == {"error": "confirm"} and q.id not in trusted(), "a window put out while its PIN was checked approved"
+
+        # a store that cannot be written, or no PIN: refused uncounted, and nobody is in
+        real, was = cs.db.write, trusted()
+        cs.db.write = lambda fn: False
+        try:
+            for by in (w, a):
+                refused(by, {"op": "approve", "id": q.id, "pin": pin}, (409, "no_pin"))
+            refused(a, {"op": "approve", "id": q.id, "pin": bad}, (409, "no_pin"))
+            refused(w, {"op": "block", "id": q.id}, (409, "no_pin"))
+            refused(w, {"op": "rename", "id": a.id, "name": "x"}, (409, "no_pin"))
+        finally:
+            del cs.db.write
+        assert cs.db.write.__func__ is real.__func__ and trusted() == was and cs.phones.doc["phones"][a.id]["wrong"] == 0 and state(q) == "waiting" and view()["accept"]["on"], "a failed save changed something"
+        path, cs.pw_path = cs.pw_path, None
+        for by in (w, a):
+            refused(by, {"op": "approve", "id": q.id, "pin": pin}, (409, "no_pin"))
+        assert kept()["phones"][a.id]["wrong"] == 0
+        cs.pw_path = path
+
+        # the lock: 5 wrong in a row, through Approve and through a push alike, on that phone alone; no right PIN and no restart ends it
+        push = lambda text: {"rows": ["1"], "rev": "r", "release": {"digest": "0" * 64, "view": ""}, "pin": text}
+        with UNLOCK_LOCK:
+            UNLOCK["block"] = 0.0  # the new PIN's 24 hours without a push
+        push_doc_put(cs.db, "block", {"until": 0})
+        into(w, d)
+        refused(d, push(pin), (409, "changed"), "/api/board/push")
+        assert set(UNLOCK["marks"]) == {"m:" + d.id}, "a right PIN through a push opens that phone's day"
+        unlock_clear_all()
+        for text in (bad, bad):
+            refused(d, push(text), (403, "wrong"), "/api/board/push")
+        unlock_set("m:" + d.id, time.time())
+        unlock_set("m:" + a.id, time.time())
+        assert on()[0] == 200 and wants(e) == "waiting"
+        for _ in range(2):
+            refused(d, {"op": "approve", "id": e.id, "pin": bad}, (403, "wrong"))
+        assert kept()["phones"][d.id]["wrong"] == 4 and not kept()["phones"][d.id]["locked"], "tries through a push are not counted with Approve's"
+        refused(d, {"op": "approve", "id": e.id, "pin": bad}, (423, "locked"))
+        assert events()[-2:] == [("wrong", "iPhone \u00b7 Safari"), ("locked", "iPhone \u00b7 Safari")] and set(UNLOCK["marks"]) == {"m:" + a.id}, "the lock left the phone's push unlock"
+        hashed = []
+        setattr(cs, PW, lambda text: hashed.append(1) or ("ok", "g"))
+        refused(d, {"op": "approve", "id": e.id, "pin": pin}, (423, "locked"))
+        refused(d, push(pin), (423, "locked"), "/api/board/push")
+        delattr(cs, PW)
+        assert not hashed and e.id not in trusted() and not kept()["phones"][a.id]["locked"], "a locked phone's PIN was looked at"
+        assert [x["id"] for x in view()["trusted"] if x["locked"]] == [d.id]
+        refused(a, {"op": "unlock", "id": d.id}, (403, "pc_only"))
+        end(t)
+        unlock_clear_all()  # memory only: a real restart has none
+        t, cs, w = begin()
+        assert d.login() == 200 and kept()["phones"][d.id]["locked"] and state() == "closed" and state(e) == "out" and wants(Phone()) == "closed", "a restart ended the lock, or kept the switch or a request"
+        assert on()[0] == 200 and wants(q, p.browser) == "waiting" and wants(e) == "waiting"
+        refused(d, {"op": "approve", "id": e.id, "pin": pin}, (423, "locked"))
+        assert pc(w, "POST", {"op": "unlock", "id": d.id}) == (200, {}) and d.call("POST", "/api/phones", {"op": "approve", "id": e.id, "pin": pin}) == (200, {}), "the PC's unlock"
+        assert e.login() == 200 and kept()["phones"][e.id]["by"] == d.id
+
+        # tries sent at once all count: 5 are looked at, whatever comes with them; one cut off half way counts too
+        said = []
+        rush = [threading.Thread(target=lambda: said.append(pin_check(cs, bad, "m:" + e.id)[0])) for _ in range(12)]
+        real = getattr(ChatStore, PW)
+        setattr(cs, PW, lambda text: hashed.append(1) or real(cs, text))
+        [x.start() for x in rush], [x.join() for x in rush]
+        delattr(cs, PW)
+        assert len(hashed) == 5 and sorted(said) == ["locked"] * 8 + ["wrong"] * 4 and kept()["phones"][e.id]["locked"], "tries sent at once: %d looked at, %s" % (len(hashed), said)
+        assert pin_check(cs, pin, "m:" + "0" * 16)[0] == "none" and push_doc(cs.db, "pin", {}).get("wrong", 0) == 0, "a phone that is gone fell back to the PC's gate"
+
+        def broken(text):
+            raise RuntimeError("cut off")
+        setattr(cs, PW, broken)
+        try:
+            pin_check(cs, pin, "m:" + a.id)
+            raise AssertionError("the check did not run")
+        except RuntimeError:
+            assert kept()["phones"][a.id]["wrong"] == 1, "a try cut off before its answer was not counted"
+        delattr(cs, PW)
+        assert pin_check(cs, pin, "m:" + a.id)[0] == "ok" and kept()["phones"][a.id]["wrong"] == 0
+
+        # names: cleaned, 1 to 40 characters, never what the phone sent
+        assert a.login() == 200 and pc(w, "POST", {"op": "rename", "id": a.id, "name": " My\u202e  phone\n"}) == (200, {}) and next(x for x in view()["trusted"] if x["id"] == a.id)["name"] == "My phone"
+        for name in ("", "  \u200e ", "x" * 41, "\x00"):
+            refused(w, {"op": "rename", "id": a.id, "name": name}, (422, "name"))
+        assert a.call("POST", "/api/phones", {"op": "rename", "id": a.id, "name": "\U0001f43c" * 40})[0] == 200
+        refused(w, {"op": "rename", "id": "0" * 16, "name": "x"}, (410, "gone"))
+        chrome = "Mozilla/5.0 (%s) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36%s"
+        for ua, name in ((IPHONE.replace("Version/18.0", "CriOS/140.0"), "iPhone \u00b7 Chrome"), (IPHONE.replace("Version/18.0", "FxiOS/140.0"), "iPhone \u00b7 Firefox"),
+                         (chrome % ("Linux; Android 15; K", ""), "Android phone \u00b7 Chrome"), (chrome % ("Linux; Android 15; K", " EdgA/140.0"), "Android phone \u00b7 Edge"),
+                         (chrome % ("Linux; Android 15; K", " SamsungBrowser/28"), "Android phone \u00b7 Samsung Internet"), (chrome % ("Windows NT 10.0", ""), "Windows PC \u00b7 Chrome"),
+                         ("Mozilla/5.0 (Android 15; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0", "Android phone \u00b7 Firefox"), ("<b>Boss</b>", "New device"), ("", "New device")):
+            assert phone_name(ua) == name, (ua, phone_name(ua))
+
+        # ops that are not what the page sends
+        for op in ({}, {"op": "none"}, {"op": ["switch"]}, {"op": "switch"}, {"op": "switch", "on": 1}, {"op": "approve", "id": a.id}, {"op": "approve", "id": a.id, "pin": pin, "all": True},
+                   {"op": "approve", "id": a.id, "pin": int(pin)}, {"op": "approve", "id": a.id, "pin": "1" * 9}, {"op": "block", "id": [a.id]}, {"op": "remove", "id": a.id, "also": "yes"},
+                   {"op": "subscribe", "endpoint": "https://push.example.test", "p256dh": "x", "auth": "y"}):
+            for by in (w, a):
+                refused(by, op, (400, "bad_request"))
+
+        # Remove: its windows and cookie end; `also` takes exactly those it let in itself, not theirs and nobody else's
+        got = {x["id"]: x["let"] for x in view()["trusted"]}
+        assert got[d.id] == [e.id] and got[a.id] == [], got
+        assert pc(w, "POST", {"op": "unlock", "id": e.id})[0] == 200
+        f1, g = Phone(), Phone()
+        into(d, f1)
+        into(e, g)
+        assert {x["id"]: set(x["let"]) for x in view()["trusted"]}[d.id] == {e.id, f1.id}
+        assert pc(w, "POST", {"op": "remove", "id": d.id}) == (200, {"removed": 1}) and {e.id, f1.id, g.id, a.id} <= trusted(), "without `also` the others went too"
+        d.out("removed by the owner")
+        refused(w, {"op": "remove", "id": d.id}, (410, "gone"))
+        y, was = Phone(), trusted()
+        into(e, y)
+        assert a.call("POST", "/api/phones", {"op": "remove", "id": e.id, "also": True}) == (200, {"removed": 3}) and trusted() == was - {e.id, g.id}, "`also` took the wrong ones"
+        for p in (e, g, y):
+            p.out("removed with the one that let it in")
+        assert f1.call("GET", "/api/board")[0] == 200 and a.call("GET", "/api/board")[0] == 200, "a phone somebody else let in went too"
+        assert unheard(f1, {"op": "remove", "id": f1.id}) and f1.id not in trusted()  # its own: withheld, as every answer to a phone that is gone
+        assert not {d.id, e.id, g.id, y.id} & set(on_disk(db_file(sd, pj) + ".bak")), "a removed phone stays in the backup"
+        assert len(pc(w, "GET", path="/api/chat")[1]["phones"]["events"]) <= 20 and len({x["id"] for x in cs.phones.doc["events"]}) == len(cs.phones.doc["events"])
+        for i in range(25):
+            assert pin_check(cs, pin if i % 2 else bad, "m:" + a.id)[0] in ("ok", "wrong")
+        assert len(events()) == 20 and events()[-1] == ("wrong", "\U0001f43c" * 40)
+
+        # the request page's own files and letters, for anyone; nothing else of their folders
+        kinds = {"/phone.js": "text/javascript", "/phone.css": "text/css", "/phone-400.woff2": "font/woff2", "/phone-600.woff2": "font/woff2", "/phone-800.woff2": "font/woff2"}
+        for path, kind in kinds.items():
+            code, h, body = ask(door[0], "GET", path)
+            assert code == 200 and h["content-type"] == kind and h["content-security-policy"] == CSP_PHONE and body, path
+            assert ask(door[0], "POST", path)[0] == 404 and ask(door[0], "GET", path, heads={"Origin": "https://evil.test"})[0] == 403
+            assert ask(load_state(sd, pj)["port"], "GET", path, heads={"Host": "127.0.0.1:%d" % load_state(sd, pj)["port"]})[0] == 404
+        assert ask(door[0], "GET", "/phone.js")[2] == b"// a script" and len({ask(door[0], "GET", p)[2] for p in kinds}) == 5
+        for path in ("/phone.html", "/phone.check.mjs", "/phone-500.woff2", "/phone-400.woff", "/phone-400-ext.woff2", "/phone.js/", "/phone.js?a=1/..", "/Phone.js", "/sw.js", "/phone-.woff2"):
+            assert ask(door[0], "GET", path)[0] == (200 if path.startswith("/phone.js?") else 404), path
+        os.remove(os.path.join(served, "phone.js"))
+        assert ask(door[0], "GET", "/phone.js")[0] == 404
+
+        # `phone close` drops what waits and the switch with the phones, also for a PIN that is being checked just then
+        q = Phone()
+        assert on()[0] == 200 and wants(q) == "waiting"
+        meanwhile(lambda: (phone_forget(phone_file(sd, pj)), cs.phones_look(phone_file(sd, pj))))
+        refused(w, {"op": "approve", "id": q.id, "pin": pin}, (410, "gone"))
+        assert not trusted() and state() == "closed" and state(q) == "out", "`phone close` left a request or the switch"
+
+        # nothing of it in a chat, and no PIN or secret in any file but the database
+        assert not any(w2 in m["text"] for conv in cs.convs.values() for m in conv for w2 in ("iPhone", "My phone", "\U0001f43c", "asking")), "a request or a phone's name is in a chat"
+        end(t)
+        words = [x for p in (a, b, c, d, e, q) for x in (p.secret.hex(), p.seal and p.seal.hex()) if x]
+        for folder, _, fs in os.walk(os.path.dirname(sd)):
+            for n in fs:
+                with open(os.path.join(folder, n), "rb") as f:
+                    text = f.read().decode("latin-1")
+                assert "-claudia.db" in n or not any(x in text for x in words), "a phone's secret is in " + n
+
+        # odd things in the stored row trust nobody and stop nothing
+        fake = lambda doc: Phones(type("D", (), {"restored": False, "read": lambda self, *x: [(json.dumps(doc),)], "write": lambda self, fn: True, "backup": lambda self: True})())
+        for bad_doc in ({"blocked": 5, "events": {"a": 1}}, {"blocked": [None, ["x"]], "events": [1, {"id": 1}, {"id": "a", "kind": [], "name": "x"}]}):
+            odd = fake(bad_doc)
+            odd.switch(True)
+            assert odd.news() == {"asking": 0, "events": []} and odd.ask("0" * 32, secrets.token_hex(32), "New device")["state"] == "waiting" and odd.view(None)["trusted"] == []
 
 
 def exit_selftest(tmp):
@@ -19131,6 +19790,7 @@ def run_selftest():
         web_retry_selftest(tmp)
         phone_selftest(tmp)
         phone_inside_selftest(tmp)
+        phone_ask_selftest(tmp)
         db_selftest(tmp)
         history_db_selftest(tmp)
         waiting_db_selftest(tmp)
