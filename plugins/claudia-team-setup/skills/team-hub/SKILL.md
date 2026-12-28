@@ -289,6 +289,16 @@ that was down runs a due search once, not once for each interval missed. Repeats
 20 searches are saved, and a repeat is never shown to the owner as running. A group the session adds from a search lands
 in For Review as always.
 
+## The door for phones
+
+Off by default (card 947). `hub.py phone on --host claudia.example.test --port <n>` opens a second port on 127.0.0.1 for a tunnel that runs on
+this PC, `hub.py phone status` says whether it is open, and `hub.py phone close` shuts it, also while Claudia is off: she then opens no such door
+at her next start.
+For now the door lets nobody in: it shows one fixed page and answers "closed", only for that exact name over https, and everything else is not
+found there. A request has 10 seconds in all, and 32 connections may be open at once. Claudia's other ports refuse every request that came
+through a tunnel or proxy, so a tunnel pointed at one of them shows nothing (card 947). While the door is on, Claudia stays up with no session open;
+else she leaves after 30 minutes without one. A busy port is tried again every 30 seconds.
+
 ## Keeping Claudia up
 
 When `hub.py open` prints "Claudia does not restart itself after a crash yet. To fix that, ask the owner, then run:

@@ -3,6 +3,9 @@
 
 Python 3.9+, standard library only, plus the secret shapes of the plugin's own team-workflow/scripts/gateway.py (P202)
 (loaded by the commands that send a session's text only). One hub per project, bound to 127.0.0.1 and guarded by a random key (P202).
+A second door on 127.0.0.1, for phones that come through a tunnel on this PC, is off until `phone on` (card 947): it has no key and its own list of
+what it answers, which today is one fixed page and "closed"; everything else is not found there. Every other port refuses a request with a
+tunnel's or proxy's header (Cf-*, Cdn-Loop, Forwarded, X-Forwarded-*). The hub does not leave after 30 minutes with no session while that door is on.
 The rows come from <project>/.handoff/team-sessions.json; the status comes from `claude agents --json`.
 The hub writes only attached files (below), its own state file (port and key) in its state folder (default
 ~/.claude/team-hub) and, in its database there (row 617), its own task list and the remembered browsers (secret, made, last
@@ -70,6 +73,13 @@ Subcommands:
                                            (exit 0 works, 1 does not, 4 no hub running); --restart first restarts this project's own hub
   pin-set  [--project P] [--state-dir D]   (card 645) read-only: prints `pin=yes` or `pin=no`, whether a PIN is set; `pin=no` only when
                                            there is a team here and no password file; one that cannot be read counts as set
+  phone on --host NAME --port N [--project P] [--state-dir D]   (card 947)
+                                           the door for phones, https://NAME through a tunnel to 127.0.0.1:N: writes the setting
+                                           <first 16 hex>-phone.json, which a running hub follows within a second, a later one at its start
+                                           (exit 0 open, or set while no hub runs; 1 refused, or set and not open)
+  phone status                             off, open or not open (exit 0 off or open, 1 on and not open, or a setting that cannot be used)
+  phone close                              removes the setting; with no hub running the next one opens no such door
+                                           (exit 0 closed or never on, 1 not proven closed)
   serve    --project P [--claude EXE] [--state-dir D]
   wait     [--project P] [--state-dir D] [--no-retry]   (P202)
                                            session hook: wait for a message; exit 2 with it, with a wake notice (P272), with the Community notice or with the idle notice, on stderr. Any other end in a (P202)
@@ -139,6 +149,7 @@ Subcommands:
 import argparse
 import base64
 import collections
+import email.errors
 import errno
 import hashlib
 import hmac
@@ -187,6 +198,7 @@ CSP = ("default-src 'none'; script-src %s; style-src 'unsafe-inline'; connect-sr
 CSP_UI = ("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; "
           "media-src 'self' blob:; connect-src 'self'; frame-src http://localhost:* http://127.0.0.1:*; "
           "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+CSP_PHONE = CSP_UI.replace("frame-src http://localhost:* http://127.0.0.1:*; ", "manifest-src 'self'; ")  # (card 947) no previews there
 DM_RE = re.compile(r"/dm/[0-9]{1,6}")
 ASSET_RE = re.compile(r"/assets/([A-Za-z0-9_.-]{1,120}\.(js|css|woff2|woff|mp3))")
 ASSET_TYPES = {"js": "text/javascript", "css": "text/css", "woff2": "font/woff2", "woff": "font/woff",
@@ -226,6 +238,9 @@ SEEN, OPEN_GAP, AUTO_OPENS, OPENS_HOUR = 180, 60, 3, 3
 START_WAIT = 75  # (card 901) after a hub start no automatic open for this long, so an open tab's 30 s beat gets back first
 AGENTS_KEEP = 300  # how long the last good agents list stands in for a failed `claude agents`
 AGENTS_TIMEOUT = 15  # seconds one `claude agents --json` may take
+# (card 947) the door for phones: open connections at once, seconds for one whole request, seconds between two looks at its setting
+PHONE_OPEN, PHONE_SECS, PHONE_LOOK = 32, 10, 1
+TUNNEL_RE = re.compile(r"cf-|x-forwarded-|cdn-loop\Z|forwarded\Z", re.I)  # headers only a tunnel or proxy adds: never on a local port
 WEB_RETRY = 30  # (row 730) seconds between two tries at the web port while it is not held; a selftest lowers it
 HOUSEKEEP_EVERY, HOUSEKEEP_POLL = 60, 1  # (P245) the minute work runs off the accept thread; it looks at the clock every POLL seconds
 LISTEN_BACKLOG = 128  # (P245) the listen queue: the default 5 drops clients (CloseWait) when a burst arrives
@@ -10220,6 +10235,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
     sys_version = ""
     timeout = 5
     signer = None  # (key, nonce) once the request is authenticated: its answer carries a body proof
+    scheme, local = "http://", True  # local: only for this PC, so nothing that came through a tunnel or proxy (card 947)
+
+    def parse_request(self):
+        """(card 947) On a local port a request with a tunnel's or proxy's header is refused before anything else is looked at. A header line that is
+        none ends Python's reading of the headers, so what comes after it cannot be ruled out: refused too."""
+        if not super().parse_request():
+            return False
+        if self.local and (any(TUNNEL_RE.match(k) for k in self.headers.keys())
+                           or any(isinstance(d, email.errors.MissingHeaderBodySeparatorDefect) for d in self.headers.defects)):
+            self.server_version = "web"
+            try:
+                self.drop_body()
+                self.refuse(403)
+            except OSError:
+                pass
+            return False
+        return True
+
+    def drop_body(self):
+        """A small body a refusal never reads is dropped first: closing with it unread can reset the connection before the answer arrives (Windows)."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if 0 < n <= 65536:
+                self.rfile.read(n)
+        except (ValueError, OSError):
+            pass
 
     def log_message(self, *a):
         pass
@@ -10265,12 +10306,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def route(self, method):
         hub, port = self.server.hub, self.server.server_address[1]
         if not host_ok(self.headers.get("Host"), port, self.server.web):
-            try:  # a small body the refusal never reads is dropped first: closing with it unread can reset the connection before the 403 arrives (Windows)
-                n = int(self.headers.get("Content-Length") or 0)
-                if 0 < n <= 65536:
-                    self.rfile.read(n)
-            except (ValueError, OSError):
-                pass
+            self.drop_body()
             return self.refuse(403)
         path = urlsplit(self.path).path
         is_page, asset = path == "/" or DM_RE.fullmatch(path), ASSET_RE.fullmatch(path)
@@ -10697,7 +10733,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """The raw body (JSON, or an attached file's bytes), or None after the refusal was sent."""
         origin = self.headers.get("Origin")
         # a browser sends Origin on every POST: one that sends Sec-Fetch-Site without it is no browser of ours (P241)
-        if origin is None and self.headers.get("Sec-Fetch-Site") is not None or origin is not None and origin != "http://" + self.headers.get("Host"):
+        if origin is None and self.headers.get("Sec-Fetch-Site") is not None or origin is not None and origin != self.scheme + self.headers.get("Host"):
             return self.refuse(403)
         if self.headers.get("Transfer-Encoding") is not None:
             return self.err(400, "bad_request")
@@ -10958,6 +10994,232 @@ def keep_web(hub, state_dir, stop, held):
             held.append(web)
             say("held after a retry")
             return
+
+
+# ---------- the door for phones (card 947) ----------
+
+PHONE_HOST_RE = re.compile(r"(?=.{4,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
+
+
+class PhoneHandler(Handler):
+    """What the public address answers. Its own list, in route(): everything else is not found, and nothing here calls today's route(), post()
+    or session(). Its server holds no hub, so a slip here has nothing to reach."""
+    server_version, scheme, local = "web", "https://", False
+    default_request_version = "HTTP/1.0"  # a request line without a version is 0.9 to Python, whose answers have no headers
+    page = os.path.join(HERE, "..", "phone", "phone.html")
+
+    def setup(self):
+        super().setup()
+        self.limit = threading.Timer(PHONE_SECS, self.cut)  # `timeout` is for one read: a request that trickles in never meets it
+        self.limit.daemon = True
+        self.limit.start()
+
+    def finish(self):
+        self.limit.cancel()
+        super().finish()
+
+    def cut(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def out(self, code, body, ctype="text/plain; charset=utf-8", csp=None, more=()):
+        super().out(code, body, ctype, CSP_PHONE, more + (("Strict-Transport-Security", "max-age=31536000"),))
+
+    def refuse(self, code):
+        self.drop_body()
+        super().refuse(code)
+
+    def send_error(self, code, message=None, explain=None):
+        """Python's own answer to a broken request or an unknown method names what was sent: here it is not found, like all else."""
+        try:
+            self.out(404, REFUSE[404].encode())
+        except OSError:
+            pass
+
+    def route(self, method):
+        host, origins = self.server.host, self.headers.get_all("Origin") or []
+        if self.headers.get_all("Host") != [host]:
+            return self.refuse(403)
+        path = self.path.split("?")[0]  # as sent: another spelling of a path is another path
+        if method == "GET" and (path == "/" or DM_RE.fullmatch(path)):
+            if origins not in ([], [self.scheme + host]):
+                return self.refuse(403)
+            try:
+                with open(self.page, "rb") as f:
+                    return self.out(200, f.read(), "text/html; charset=utf-8")
+            except FileNotFoundError:
+                return self.refuse(404)
+        if method == "POST" and path in ("/api/phone/state", "/api/phone/ask"):
+            if origins != [self.scheme + host]:
+                return self.refuse(403)
+            if self.read_body(512 if path == "/api/phone/ask" else 0) is None:
+                return
+            return self.js(200, {"state": "closed"})
+        self.refuse(404)
+
+
+class PhoneServer(Server):
+    """127.0.0.1 only: the tunnel on this PC is what reaches it. At most PHONE_OPEN connections; one more is closed unanswered."""
+    allow_reuse_address = False
+
+    def __init__(self, port, host):
+        self.host, self.room = host, threading.BoundedSemaphore(PHONE_OPEN)
+        super().__init__(("127.0.0.1", port), PhoneHandler)
+
+    def process_request(self, request, client_address):
+        if not self.room.acquire(blocking=False):
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:  # no thread started, so none gives the place back
+            self.room.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.room.release()
+
+    def handle_error(self, request, client_address):
+        pass
+
+
+def phone_file(state_dir, project):
+    return os.path.join(state_dir, sha(project)[:16] + "-phone.json")
+
+
+def phone_ok(host, port):
+    return (isinstance(host, str) and bool(PHONE_HOST_RE.fullmatch(host)) and not host.endswith(".localhost")
+            and type(port) is int and 1024 <= port <= 65535)
+
+
+def phone_setting(path):
+    """(host, port), or None for no door: no file, or one that is not what `phone on` writes."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        return (d["host"], d["port"]) if set(d) == {"host", "port"} and phone_ok(d["host"], d["port"]) else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def keep_phone(hub, path, state_dir, stop):
+    """Its own thread, the only one that opens and shuts the phone door: every PHONE_LOOK seconds it follows the setting, tries a busy port again
+    after WEB_RETRY seconds, and shuts the door when the hub stops or a look fails. The log gets fixed words, once per change."""
+    door, held, tried, again, told = None, None, None, 0.0, None
+
+    def say(text):
+        nonlocal told
+        if text != told:
+            told = text
+            try:
+                ensure_log(state_dir, "phone door", text)
+            except Exception:
+                pass
+
+    def shut():
+        nonlocal door
+        if door:
+            gone, door = door, None
+            try:
+                gone.shutdown()
+            finally:
+                gone.server_close()
+
+    try:
+        while not stop.is_set():
+            try:
+                want = phone_setting(path)
+                hub.phone_on = want is not None  # housekeeping: the hub stays up while it is
+                if want and not hub.chat.db:
+                    want = None
+                    say("failed: no database")
+                elif not want and door:
+                    say("closed")
+                if want != held:
+                    shut()
+                if want and not door and (want != tried or time.monotonic() >= again):
+                    tried, again = want, time.monotonic() + WEB_RETRY
+                    try:
+                        door = PhoneServer(want[1], want[0])
+                        threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
+                        say("open")
+                    except OSError as e:
+                        say("failed: errno %s" % e.errno)
+                held = want
+            except Exception as e:
+                shut()
+                say("failed: " + type(e).__name__)
+            stop.wait(PHONE_LOOK)
+    finally:
+        shut()
+
+
+def port_free(port):
+    """True when nothing on this PC listens on 127.0.0.1:port: it can be bound."""
+    try:
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE if WIN else socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+
+
+def phone_answers(host, port):
+    """True when 127.0.0.1:port answers as the phone door does for this host."""
+    try:
+        r, raw = get_capped("127.0.0.1", port, "/", {"Host": host}, 2, 5)
+        return r.status == 200 and r.getheader("Content-Security-Policy") == CSP_PHONE
+    except (OSError, http.client.HTTPException):
+        return False
+
+
+def phone_cmd(action, project, state_dir, host=None, port=None):
+    """`phone on | status | close`: (exit code, one line). It only writes, reads or removes the setting; the running hub does the rest."""
+    if not has_team(project):
+        return 1, "phone door: no team in this folder"
+    path = client_state(state_dir, project)
+    st, path = _read_state(path), path[:-len(".json")] + "-phone.json"
+    if action == "on":
+        if not phone_ok(host, port) or st and port == st["port"]:
+            return 1, "phone door: NOT on: --host is a plain lower-case name such as claudia.example.test, --port 1024 to 65535 and not Claudia's own"
+        os.makedirs(state_dir, mode=0o700, exist_ok=True)
+        write_state(path, {"host": host, "port": port})
+    there, want = os.path.exists(path), phone_setting(path)
+    if action == "close":
+        if not there:
+            return 0, "phone door: no setting for this project, nothing to close"
+        for i in range(20):
+            try:
+                os.remove(path)
+                break
+            except FileNotFoundError:
+                break
+            except OSError as e:  # Windows refuses while the hub reads it
+                if i == 19:
+                    return 1, "phone door: NOT closed: its setting cannot be removed (%s)" % type(e).__name__
+                time.sleep(0.1)
+        end = time.monotonic() + PHONE_SECS + 5  # a request under way has PHONE_SECS to end
+        while want and not port_free(want[1]):
+            if time.monotonic() >= end:
+                return 1, "phone door: its setting is gone, but port %d is still in use: stop Claudia if this line comes again" % want[1]
+            time.sleep(0.2)
+        return 0, "phone door: closed"
+    if not want:
+        return (1, "phone door: off, its setting cannot be used: run phone on again") if there else (0, "phone door: off")
+    line = "phone door: on for https://%s at 127.0.0.1:%d, " % want
+    if not client_hub(state_dir, project)[0]:
+        return (0 if action == "on" else 1), line + "opens when Claudia runs"
+    end = time.monotonic() + (5 if action == "on" else 0)
+    while not phone_answers(*want):
+        if time.monotonic() >= end:
+            return 1, line + "NOT open: the port is taken, or Claudia has no database or is an older version"
+        time.sleep(0.2)
+    return 0, line + "open"
 
 
 # ---------- commands ----------
@@ -11285,7 +11547,8 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                 idle_since = None
             else:
                 idle_since = idle_since or now
-                if now - idle_since >= 1800 and not updating and not push_busy(hub):
+                # (card 947) a phone has no session to open the hub with, so it stays while the phone door is on
+                if now - idle_since >= 1800 and not updating and not push_busy(hub) and getattr(hub, "phone_on", False) is not True:
                     break
     except BaseException as e:
         out["exc"] = e
@@ -11370,6 +11633,7 @@ def serve_run(project, claude, state_dir):
     home = os.path.join(os.path.expanduser("~"), ".claude")
     stop, out = threading.Event(), {"why": "stopped"}
     hub.chat.stall = Stall(stall_file(state_dir, project))
+    hub.phone_on = phone_setting(phone_file(state_dir, project)) is not None
     hk = threading.Thread(target=housekeeping, args=(hub, project, home, state_dir, stop, out), daemon=True)
     hk.start()
     # (row 679) a push a restart cut off: read-only look at origin once it is old enough, one report, never a push
@@ -11380,6 +11644,8 @@ def serve_run(project, claude, state_dir):
     if default and not web:
         retry = threading.Thread(target=keep_web, args=(hub, state_dir, stop, held), daemon=True)
         retry.start()
+    phone = threading.Thread(target=keep_phone, args=(hub, phone_file(state_dir, project), state_dir, stop), daemon=True)
+    phone.start()
     try:
         while True:
             srv.handle_request()
@@ -11393,6 +11659,7 @@ def serve_run(project, claude, state_dir):
         hub.chat.close()
         if retry:
             retry.join()  # (row 730) a try under way ends first, so what it bound is closed below
+        phone.join()  # (card 947) it shuts its own door, before the main port frees
         for extra in held + [six]:  # (P259) before the main port frees, so an upgrade's new hub finds port 80 free too
             if extra:
                 extra.shutdown()
@@ -15917,6 +16184,317 @@ def web_retry_selftest(tmp):
         os.environ.pop("TEAM_HUB_START", None)
 
 
+def phone_selftest(tmp):
+    """(card 947) The door for phones: today's port refuses what came through a tunnel; no setting means no door; an open one gives
+    everyone the stub page and `closed`, and nothing of today's port; `phone on`, `phone status` and `phone close`; the caps; the 30 minutes."""
+    pj, sd = os.path.join(tmp, "phone proj"), os.path.join(tmp, "phone", "state")
+    os.makedirs(os.path.join(pj, ".handoff"))
+    with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w") as f:
+        f.write("{}")
+    host, ver, res, hubs, reached = "claudia.example.test", [""], {}, [], []
+    names = ("WEB_RETRY", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "Hub")
+    real, clock = {n: globals()[n] for n in names}, time.monotonic
+    inner = ("route", "session", "post", "device_login", "device_password", "password_set")
+    kept = {n: getattr(Handler, n) for n in inner}
+
+    class Kept(Hub):
+        def __init__(self, *a):
+            super().__init__(*a)
+            hubs.append(self)
+
+    def until(ok, secs=10):
+        end = time.monotonic() + secs
+        while not ok() and time.monotonic() < end:
+            time.sleep(0.02)
+        return ok()
+
+    def hold(p):
+        s = socket.socket()
+        if WIN:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        s.bind(("127.0.0.1", p))
+        s.listen()
+        return s
+
+    def free():
+        with hold(0) as s:
+            return s.getsockname()[1]
+
+    def raw(p, data):
+        """Everything the listener sends back for these bytes, as text."""
+        with socket.create_connection(("127.0.0.1", p), 5) as s:
+            s.settimeout(8)
+            got = b""
+            try:
+                s.sendall(data)
+                while True:
+                    part = s.recv(65536)
+                    if not part:
+                        break
+                    got += part
+            except ConnectionError:
+                pass
+        return got.decode("utf-8", "replace")
+
+    def ask(p, method, path, body=None, **heads):
+        """(status, answer) for one request; a header's _ is a -, and None leaves it out."""
+        hd = {"Host": host}
+        if method == "POST":
+            body = body or ""
+            hd.update({"Origin": "https://" + host, "Content-Type": "application/json", "Content-Length": str(len(body))})
+        hd.update({k.replace("_", "-"): v for k, v in heads.items()})
+        text = raw(p, ("%s %s HTTP/1.1\r\n%s\r\n%s" % (method, path, "".join("%s: %s\r\n" % (k, v) for k, v in hd.items() if v is not None), body or "")).encode())
+        return int(text[9:12] or 0) if text else 0, text
+
+    def start():
+        ver[0] = "9.9.9"
+        os.environ["TEAM_HUB_START"] = "open"  # no window from here
+
+        def run():
+            try:
+                res["why"] = serve_run(pj, "x", sd)
+            except BaseException as e:
+                res["why"] = "".join(traceback.format_exception(type(e), e, e.__traceback__))[-1500:]
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        assert until(lambda: (lambda st: st and health(st["port"], st["key"], pj))(_read_state(state_file(sd, pj)))), "no hub: %s" % res
+        return t, _read_state(state_file(sd, pj))
+
+    def end(t):
+        ver[0] = "9.9.8"
+        t.join(20)
+        assert not t.is_alive() and res.get("why") == "version changed", res
+
+    globals().update(WEB_RETRY=0.3, HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, VERSION="9.9.9", Hub=Kept,
+                     find_claude=lambda given: given, installed=lambda home, project: (ver[0], ""))
+    t = None
+    try:
+        # today's port: anything a tunnel or proxy marked is refused before the Host check, a normal request is not
+        t, st = start()
+        port, here = st["port"], "127.0.0.1:%d" % st["port"]
+        plain = ask(port, "GET", "/", Host=here)
+        assert plain[0] == 200, plain[1][:300]
+        for name in ("Cf-Ray", "CF-Connecting-IP", "cf-visitor", "Cdn-Loop", "Forwarded", "X-Forwarded-For", "x-forwarded-proto", "X-Forwarded-Host"):
+            for h in (here, host):
+                code, text = ask(port, "GET", "/", Host=h, **{name: "1"})
+                assert code == 403 and "team-hub" not in text, "today's port answered a request with %s: %s" % (name, text[:200])
+        n = secrets.token_hex(16)
+        good = {"Host": here, "X-Hub-Nonce": n, "X-Hub-Proof": proof(st["key"], "c", port, n)}
+        assert ask(port, "GET", "/api/health", **good)[0] == 200 and ask(port, "GET", "/api/health", Cf_Ray="1", **good)[0] == 403
+        assert ask(port, "POST", "/api/chat/send", "x" * 3000, Host=here, Origin="http://" + here, Cdn_Loop="1")[0] == 403
+        code, text = ask(port, "PROPFIND", "/", Host=here, Cf_Ray="1")
+        assert code == 403 and "PROPFIND" not in text, text[:200]
+        code, text = raw(port, ("GET / HTTP/1.1\r\nHost: %s\r\nx y\r\nCf-Ray: 1\r\n\r\n" % here).encode())[9:12], ""
+        assert code == "403", "a broken header line hid a tunnel header: " + code
+        assert ask(port, "GET", "/", Host=here, X_Forward="1", Cfg="1")[0] == 200, "a header that only looks alike was refused"
+
+        # no setting: no door, nothing written
+        path, door = phone_file(sd, pj), free()
+        time.sleep(1.2)
+        assert not os.path.exists(path) and hubs[-1].phone_on is False and phone_cmd("status", pj, sd) == (0, "phone door: off")
+        assert not any(x.name == "phone door" for x in threading.enumerate()), "a door without a setting"
+        assert "phone door" not in open(sd + "-ensure.log", encoding="utf-8").read() if os.path.exists(sd + "-ensure.log") else True
+        for h, p in (("https://" + host, door), (host + ":443", door), (host.upper(), door), ("127.0.0.1", door), ("claudia.localhost", door), ("localhost", door),
+                     ("a b.test", door), (host + "\n", door), ("-a.test", door), (host, 80), (host, 70000), (host, port)):
+            assert phone_cmd("on", pj, sd, h, p)[0] == 1 and not os.path.exists(path), (h, p)
+        assert phone_cmd("on", tmp, sd, host, door)[0] == 1, "a door for a folder with no team"
+        assert phone_cmd("close", pj, sd)[1] == "phone door: no setting for this project, nothing to close"
+
+        # on: the stub page with its headers, for the right Host only
+        assert phone_cmd("on", pj, sd, host, door) == (0, "phone door: on for https://%s at 127.0.0.1:%d, open" % (host, door))
+        assert hubs[-1].phone_on is True and phone_cmd("status", pj, sd)[0] == 0
+        for n in inner:  # nothing below may reach what today's port runs
+            setattr(Handler, n, lambda self, *a, n=n, **k: reached.append(n) or kept[n](self, *a, **k))
+        shown = []
+
+        def seen(p, method, path, body=None, **heads):
+            got = ask(p, method, path, body, **heads)
+            shown.append(got[1])
+            return got
+
+        tunnel = {"Cf-Ray": "1", "Cdn-Loop": "cloudflare", "X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "https"}
+        for where in ("/", "/dm/3", "/?a=1"):
+            code, page = seen(door, "GET", where, **tunnel)
+            head, _, body = page.partition("\r\n\r\n")
+            assert code == 200 and "Private space" in body and "This space isn't adding devices right now." in body, page[:300]
+            for line in ("Server: web", "Cache-Control: no-store", "Strict-Transport-Security: max-age=31536000", "X-Content-Type-Options: nosniff",
+                         "X-Frame-Options: DENY", "Referrer-Policy: no-referrer", "Content-Type: text/html; charset=utf-8"):
+                assert line in [l.rstrip() for l in head.split("\r\n")], (line, head)
+            csp = next(l for l in head.split("\r\n") if l.startswith("Content-Security-Policy: "))
+            assert "manifest-src 'self'" in csp and "frame-src" not in csp and "localhost" not in csp and "unsafe" not in csp, csp
+        for route in ("/api/phone/state", "/api/phone/ask"):
+            code, text = seen(door, "POST", route, "" if route.endswith("state") else "{}", **tunnel)
+            assert code == 200 and text.endswith('{"state":"closed"}') and "Cache-Control: no-store" in text, text
+            for origin in (None, "null", "http://" + host, "https://" + host + ":443", "https://evil.test", "https://" + host + ".evil.test"):
+                assert seen(door, "POST", route, Origin=origin)[0] == 403, (route, origin)
+        assert seen(door, "POST", "/api/phone/ask", "x" * 513)[0] == 413 and seen(door, "POST", "/api/phone/state", "{}")[0] == 413
+        for h in (None, "", host + ":443", host + ":%d" % door, "127.0.0.1", "127.0.0.1:%d" % door, "localhost:%d" % door, "claudia.localhost", host + ".", "x." + host, host.upper()):
+            for method, where in (("GET", "/"), ("POST", "/api/phone/state"), ("GET", "/api/chat")):
+                assert seen(door, method, where, Host=h)[0] == 403, (method, where, h)
+        assert seen(door, "GET", "/", Origin="https://evil.test")[0] == 403 and seen(door, "GET", "/", Origin="https://" + host)[0] == 200
+        two = "GET / HTTP/1.1\r\nHost: %s\r\nHost: %s\r\n\r\n"
+        for pair in ((host, "evil.test"), ("evil.test", host), (host, host)):
+            shown.append(raw(door, (two % pair).encode()))
+            assert shown[-1][9:12] == "403", shown[-1][:200]
+
+        # everything of today's port is not found here, with the hub key's own proof too; so is every other spelling
+        n = secrets.token_hex(16)
+        mine = {"X-Hub-Nonce": n, "X-Hub-Proof": proof(st["key"], "c", door, n)}
+        excluded = SESSION_ROUTES + ("/api/health", "/api/chat/pair-code", "/api/chat/pair", "/api/device/login", "/api/device/password",
+                                     "/api/device/password/set", "/api/chat/others")
+        for route in sorted(set(excluded + POSTS + OPEN_GETS + OPEN_POSTS + SIGNED)) + [
+                "/api/phones", "/phone.html", "/phone/phone.html", "/phone.js", "/index.html", "/hub.html", "/assets/hub.js", "/api/", "/api/phone", "/api/phone/",
+                "/api/phone/login", "/api/phone/state/", "/API/CHAT", "/%61pi/chat", "//api/chat", "/./api/chat", "/x/../api/chat", "/;/api/chat", "/dm/", "/dm/x",
+                "/dm/3/", "/..%2fphone.html", "/../scripts/hub.py", "\\api\\chat", "http://127.0.0.1:%d/api/health" % port, "https://%s/" % host, "*"]:
+            for method in ("GET", "POST"):
+                for extra in ({}, mine):
+                    assert seen(door, method, route, **extra)[0] == 404, (method, route)
+        for method, where in (("GET", "/api/phone/state"), ("GET", "/api/phone/ask"), ("POST", "/"), ("HEAD", "/"), ("PUT", "/"), ("DELETE", "/api/phone/state"),
+                              ("OPTIONS", "*"), ("PATCH", "/"), ("TRACE", "/"), ("CONNECT", "evil.test:443"), ("PROPFIND", "/"), ("SECRETWORD", "/")):
+            assert seen(door, method, where)[0] == 404, (method, where)
+        for junk in (b"SECRETWORD\r\n\r\n", b"GET / SECRETWORD/9\r\n\r\n", b"GET / HTTP/3.0\r\n\r\n", b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\n\r\n",
+                     b"GET / HTTP/1.1\r\nHost: " + host.encode() + b"\r\n" + b"X-A: 1\r\n" * 200 + b"\r\n",
+                     b"GET / HTTP/1.1\r\nX-A: " + b"a" * 70000 + b"\r\n\r\n"):
+            shown.append(raw(door, junk))
+            assert not shown[-1] or shown[-1][9:12] == "404", (junk[:40], shown[-1][:200])
+        assert not reached, "the phone door ran today's port: %s" % reached
+        for text in shown:  # nothing a stranger could use, in any answer
+            low = text.lower()
+            assert not any(w.lower() in low for w in ("team-hub", "claudia", "python", "phone proj", "SECRETWORD", "traceback", "error:", ":\\", "127.0.0.1",
+                                                      VERSION, st["key"], sha(pj)[:8])), text[:400]
+            assert not text or "\r\nServer: web \r\n" in text and "Strict-Transport-Security" in text, text[:300]
+        page = os.path.join(HERE, "..", "phone", "phone.html")
+        real_open = PhoneHandler.page
+        PhoneHandler.page = page + ".gone"
+        try:
+            code, text = ask(door, "GET", "/")
+            assert code == 404 and text.endswith("not found"), text
+        finally:
+            PhoneHandler.page = real_open
+        for n in inner:
+            setattr(Handler, n, kept[n])
+        assert ask(port, "GET", "/", Host=here)[0] == 200 and ask(port, "GET", "/", Host=host)[0] == 403, "today's port changed with the door open"
+        assert ask(port, "POST", "/api/phone/state", Host=here, Origin="http://" + here)[0] == 405
+
+        # the caps: 32 connections, and 10 seconds for a whole request however it trickles in
+        assert (PHONE_OPEN, PHONE_SECS) == (32, 10)
+        many = [socket.create_connection(("127.0.0.1", door), 5) for _ in range(PHONE_OPEN)]
+        try:
+            time.sleep(0.3)
+            assert ask(door, "GET", "/")[0] == 0, "one connection too many was served"
+        finally:
+            for s in many:
+                s.close()
+        assert until(lambda: ask(door, "GET", "/")[0] == 200, 5), "the cap never let go"
+        globals()["PHONE_SECS"] = 1
+        try:
+            with socket.create_connection(("127.0.0.1", door), 5) as s:
+                t0, cut = time.monotonic(), False
+                s.sendall(b"GET / HTTP/1.1\r\nX-Slow: ")
+                while not cut and time.monotonic() - t0 < 5:
+                    time.sleep(0.2)
+                    try:
+                        s.sendall(b"a")
+                    except OSError:
+                        cut = True
+                assert cut and time.monotonic() - t0 < 3, "a request that trickles in was kept"
+        finally:
+            globals()["PHONE_SECS"] = 10
+
+        # another port moves the door; a spoilt setting and `close` shut it
+        old, door = door, free()
+        assert phone_cmd("on", pj, sd, host, door)[0] == 0 and ask(door, "GET", "/")[0] == 200
+        hold(old).close()
+        with open(path, "w") as f:
+            f.write('{"host": "x"}')
+        assert until(lambda: hubs[-1].phone_on is False, 5) and phone_cmd("status", pj, sd)[0] == 1
+        hold(door).close() if until(lambda: port_free(door), 5) else None
+        assert port_free(door), "a setting that cannot be used left the door open"
+        assert phone_cmd("on", pj, sd, host, door)[0] == 0
+        assert phone_cmd("close", pj, sd) == (0, "phone door: closed") and not os.path.exists(path) and port_free(door)
+        assert until(lambda: hubs[-1].phone_on is False, 3)
+
+        # no database: no door
+        base, hubs[-1].chat.db = hubs[-1].chat.db, None
+        try:
+            code, said = phone_cmd("on", pj, sd, host, door)
+            assert code == 1 and port_free(door), said
+        finally:
+            hubs[-1].chat.db = base
+        assert until(lambda: ask(door, "GET", "/")[0] == 200 if not port_free(door) else False, 5)
+
+        # the hub's end shuts the door; one closed while the hub is off stays closed
+        end(t)
+        assert port_free(door), "the hub ended and its phone door stayed"
+        assert phone_cmd("status", pj, sd)[0] == 1 and phone_cmd("close", pj, sd) == (0, "phone door: closed")
+        t, st = start()
+        time.sleep(1.2)
+        assert port_free(door) and hubs[-1].phone_on is False, "a door closed with the hub off opened again"
+        end(t)
+
+        # switched on with the hub off, and its port busy at the start: tried again until it is free
+        code, said = phone_cmd("on", pj, sd, host, door)
+        assert code == 0 and said.endswith("opens when Claudia runs"), said
+        stranger = hold(door)
+        try:
+            t, st = start()
+            time.sleep(1.5)
+            assert hubs[-1].phone_on is True and phone_cmd("status", pj, sd)[0] == 1
+        finally:
+            stranger.close()
+        assert until(lambda: not port_free(door), 5) and ask(door, "GET", "/")[0] == 200, "a port let go was never taken"
+        said = lambda: [l.split(" ", 1)[1] for l in open(sd + "-ensure.log", encoding="utf-8").read().splitlines() if " phone door " in l]
+        assert until(lambda: said()[-1] == "phone door open", 3), said()
+        log = said()
+        assert sum(l.startswith("phone door failed: errno") for l in log) == 1, log
+        assert not any(host in l or str(door) in l for l in log), log
+        end(t)
+
+        # the command itself, with nothing on stdin
+        cli = lambda *a: subprocess.run([sys.executable, "-B", os.path.join(HERE, "hub.py"), "phone", *a, "--project", pj, "--state-dir", sd], stdin=subprocess.DEVNULL,
+                                        capture_output=True, text=True, timeout=60)
+        r = cli("close")
+        assert (r.returncode, r.stdout.strip()) == (0, "phone door: closed"), r
+        assert cli("on", "--host", host).returncode != 0 and cli("on", "--host", host, "--port", str(door)).returncode == 0
+        assert phone_setting(path) == (host, door) and cli("status").returncode == 1
+
+        # the 30 minutes with no session: the hub leaves, but not while the door is on
+        class Quiet:
+            phone_on = True
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+            def fetch(self):
+                return []
+
+        now, ver[0], quiet, stop, out = [0.0], "9.9.9", Quiet(), threading.Event(), {}
+        quiet.updating = None
+
+        def tick():
+            now[0] += 2000
+            return now[0]
+
+        time.monotonic = tick
+        t = threading.Thread(target=housekeeping, args=(quiet, pj, tmp, sd, stop, out), daemon=True)
+        t.start()
+        t.join(1)
+        assert t.is_alive() and now[0] > 10000, "the hub left with the phone door on: %s" % out
+        quiet.phone_on = False
+        t.join(5)
+        assert not t.is_alive() and not out, "the hub no longer leaves after 30 idle minutes: %s" % out
+    finally:
+        time.monotonic = clock
+        for n in inner:
+            setattr(Handler, n, kept[n])
+        ver[0] = "9.9.8"
+        if t:
+            t.join(20)
+        globals().update(real)
+        os.environ.pop("TEAM_HUB_START", None)
+
+
 def exit_selftest(tmp):
     """`serve`'s one exit line, with the lock, the bind, the hub's answer, the installed version and the clock faked (P235)."""
     pj, sd = os.path.join(tmp, "exit proj"), os.path.join(tmp, "exit", "state")
@@ -17672,6 +18250,7 @@ def run_selftest():
         push_tell_selftest()
         write_state_selftest(tmp)
         web_retry_selftest(tmp)
+        phone_selftest(tmp)
         db_selftest(tmp)
         history_db_selftest(tmp)
         waiting_db_selftest(tmp)
@@ -29549,6 +30128,15 @@ def main():
     p.add_argument("args", nargs="*")
     p.add_argument("--project")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    p = sub.add_parser("phone")  # (card 947) the door for phones, off until `on`
+    p = p.add_subparsers(dest="action", required=True)
+    for name in ("on", "status", "close"):
+        q = p.add_parser(name)
+        if name == "on":
+            q.add_argument("--host", required=True)
+            q.add_argument("--port", required=True, type=int)
+        q.add_argument("--project")
+        q.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     sub.add_parser("selftest")
     try:
         a = ap.parse_args()
@@ -29558,6 +30146,16 @@ def main():
         return selftest()
     if a.cmd == "ensure-task":
         sys.exit(ensure_task(a.action, os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), a.state_dir, a.name, a.replace))
+    if a.cmd == "phone":
+        project = os.path.abspath(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+        while not has_team(project) and os.path.dirname(project) != project:  # run from a subfolder
+            project = os.path.dirname(project)
+        try:
+            code, line = phone_cmd(a.action, project, a.state_dir, getattr(a, "host", None), getattr(a, "port", None))
+        except OSError as e:
+            code, line = 1, "phone door: NOT done (%s)" % type(e).__name__
+        print(line)
+        sys.exit(code)
     if a.cmd == "address":
         sys.exit(address(project_of(a.project) or os.getcwd(), a.state_dir, a.restart))
     if a.cmd == "queue":  # (row 617 T1) read-only; ids and row names alone
