@@ -299,9 +299,9 @@ function signed(method: 'GET' | 'POST', path: string, data?: object, file?: Atta
       return await send(method, path, data, mine, file, raw, undefined, true);
     } catch (e) {
       if (!(device && mine && e instanceof ApiError && e.code === 'bad_sig')) throw e;
-      const again = adopted && adopted !== mine ? adopted : ((await login()) as { pairing?: Pairing }).pairing;
-      if (!again) throw e;
-      return send(method, path, data, again, file, raw);
+      const again = adopted && adopted !== mine ? { pairing: adopted } : await login();
+      if (typeof again !== 'object') throw again === 'removed' ? new ApiError(e.status, e.code, again) : e;
+      return send(method, path, data, again.pairing, file, raw);
     }
   });
   queue = next.catch(() => undefined);

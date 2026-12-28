@@ -24,7 +24,7 @@ import { useAiNotices } from '../ai/notices';
 import { UpdateBanner } from './UpdateBanner';
 import { bounceSet } from './bounces';
 import { useActivityFeed, usePolls, useRoomBounce, useUnreadRooms } from './roomActivity';
-import { capRows, newestUnread, sideList, type Group, type Team, type Teams, type RoomsState, askOpened, withActs, openedChat, votesIn, badge, unreadTotal, waitingElsewhere } from './sideList';
+import { capRows, newestUnread, sideList, type Group, type Team, type Teams, type RoomsState, seenAsks, withActs, openedChat, votesIn, badge, unreadTotal, waitingElsewhere } from './sideList';
 import { saveFolds, useFolds } from './railFolds';
 import { age, pathOf, supportRows, type SideChat, type SupportAnswer } from '../support/rows';
 import { ActingBanner } from './ActingBanner';
@@ -664,7 +664,7 @@ const showDms = () => {
   const opened = reqMe == null ? [] : openedReqs();
   const seen = reqMe == null ? new Set<string>() : seenKeys(reqMe);
   dmsShown = dms.map((raw) => {
-    const d = withActs(raw.state !== 'incoming' && raw.familyKey != null && seen.has(raw.familyKey) ? askOpened(raw) : raw, seen);
+    const d = withActs(raw.state !== 'incoming' ? seenAsks(raw, seen) : raw, seen);
     if (d.id === openDirect && d.unread && d.state !== 'incoming' && !(d as { asking?: boolean }).asking) return openedChat(d, seen);
     return d.state === 'incoming' && (d.familyKey ? seen.has(d.familyKey) : opened.includes(d.id)) ? { ...d, unread: false, count: undefined } : d;
   });
@@ -769,12 +769,12 @@ const NewDot = ({ words, n }: { words: string; n?: number }) => (
   </>
 );
 
-function DirectRow({ d }: { d: SideChat }) {
+export function DirectRow({ d }: { d: SideChat }) {
   const loc = useLocation();
   const { name, news, number } = directWords(d);
   return (
     <Link className="pc-mine-row" to={pathOf(d)} aria-current={loc.pathname === pathOf(d) ? 'page' : undefined}>
-      <span className={bounce(dmBounce.has(d.id))}><Avatar emoji={d.other.avatar} imageUrl={d.other.avatarUrl} size={SIDE_PIC} status={d.other.status} card={d.family || d.support ? undefined : name} person={d.family || d.support ? undefined : { id: d.other.id, chat: d.id }} />{d.anon && <AnonMark />}</span> <span className={d.support ? 'pc-mine-name pc-support-name' : 'pc-mine-name'}>{d.email ? <><bdi>{name}</bdi>{d.state === 'waiting' && <span className="note">{copy.direct.waitingEmailShort}</span>}</> : name}{d.familyAsk != null && <span className="note">{copy.family.chatPreview}</span>}{d.support?.preview && <span className="note">{d.support.preview}</span>}</span>
+      <span className={bounce(dmBounce.has(d.id))}><Avatar emoji={d.other.avatar} imageUrl={d.other.avatarUrl} size={SIDE_PIC} status={d.other.status} card={d.family || d.support ? undefined : name} person={d.family || d.support ? undefined : { id: d.other.id, chat: d.id }} />{d.anon && <AnonMark />}</span> <span className={d.support ? 'pc-mine-name pc-support-name' : 'pc-mine-name'}>{d.email ? <><bdi>{name}</bdi>{d.state === 'waiting' && <span className="note">{copy.direct.waitingEmailShort}</span>}</> : name}{(d.familyAsk != null || d.messageAsks || d.parentAsks || d.checks) && <span className="note">{copy.family.chatPreview}</span>}{d.support?.preview && <span className="note">{d.support.preview}</span>}</span>
       {d.anon && <span className="visually-hidden">{copy.anon.switch}</span>}
       {news && (d.support?.admin ? <span className="pc-support-end"><span className="note pc-support-age">{age(d.lastAt)}</span><NewDot words={news} n={number} /></span> : <NewDot words={news} n={number} />)}
     </Link>

@@ -15,7 +15,7 @@ import { AiPill, StarterPill, time } from './parts';
 import { isMine, roomStars, statusFor } from './status';
 import { canEdit, canHide } from './hides';
 import { tapMissed } from './gone';
-import { MessageAnonButton, openDirect, useSpeakingAs } from './anonMessage';
+import { MessageAnonButton, openDirect, teenDoor, useSpeakingAs } from './anonMessage';
 import { refreshDirect, useDirect } from '../entry/Shell';
 import { declineLine, inviteError, waitLine } from './inviteText';
 import { sendInOrder, type BoxText, type UploadError } from './uploads';
@@ -253,7 +253,7 @@ export function DeleteSheet({ target, onClose, onDeleted }: { target: MessageInf
 
 const REASONS: ReportReason[] = ['child_safety', 'threats', 'sexual', 'illegal', 'spam', 'other'];
 
-export type ReportTarget = { messageId?: number; userId?: number; groupId?: number; child?: boolean; background?: boolean; editId?: number; familyInviteId?: number; inviteCode?: string; join?: { part: 'message' | 'question' | 'answer'; id: number } };
+export type ReportTarget = { messageId?: number; userId?: number; handle?: string; groupId?: number; child?: boolean; background?: boolean; editId?: number; familyInviteId?: number; parentInviteId?: number; inviteCode?: string; join?: { part: 'message' | 'question' | 'answer'; id: number } };
 
 export function ReportSheet({ target, onClose }: { target: ReportTarget | null; onClose: () => void }) {
   const [reason, setReason] = useState<ReportReason | null>(target?.child ? 'child_safety' : null);
@@ -265,13 +265,13 @@ export function ReportSheet({ target, onClose }: { target: ReportTarget | null; 
     setNote('');
   }, [target]);
   if (!target) return null;
-  const title = target.background ? copy.background.report : target.messageId ? copy.report.title : target.userId || target.join || target.familyInviteId ? copy.report.titlePerson : copy.chat.reportRoom;
+  const title = target.background ? copy.background.report : target.messageId ? copy.report.title : target.userId || target.handle || target.join || target.familyInviteId || target.parentInviteId ? copy.report.titlePerson : copy.chat.reportRoom;
   const send = async () => {
     if (!reason) return;
     setState('busy');
     try {
       if (target.inviteCode) await api.post(`/api/invites/${target.inviteCode}/report`, { reason, note: note || undefined });
-      else await api.post('/api/reports', { reason, groupId: target.groupId, messageId: target.messageId, userId: target.userId, join: target.join, background: target.background, editId: target.editId, familyInviteId: target.familyInviteId, note: note || undefined });
+      else await api.post('/api/reports', { reason, groupId: target.groupId, messageId: target.messageId, userId: target.userId, handle: target.handle, join: target.join, background: target.background, editId: target.editId, familyInviteId: target.familyInviteId, parentInviteId: target.parentInviteId, note: note || undefined });
       setState('done');
     } catch (e) {
       setState(refusedWhileActing(e) ? 'idle' : e instanceof ApiError && e.status === 429 ? 'slow' : 'failed');
@@ -835,7 +835,7 @@ export function ViewerShell({ className, label, onClose, onKeyDown, children }: 
     el.showModal();
     return () => {
       el.close();
-      opener?.focus();
+      opener?.focus({ preventScroll: true });
     };
   }, []);
   return (
@@ -979,6 +979,7 @@ function InviteByEmail({ onClose, groupId }: { onClose: () => void; groupId?: nu
     }
   };
   const ask = async (found: InviteFound) => {
+    if (teenDoor.send) return (onClose(), teenDoor.send({ userId: found.found.id, ticket: found.ticket, then: refreshDirect }, 'real'));
     setBusy(true);
     try {
       const chat = await api.post<{ id: number }>('/api/invite/request', { ticket: found.ticket });

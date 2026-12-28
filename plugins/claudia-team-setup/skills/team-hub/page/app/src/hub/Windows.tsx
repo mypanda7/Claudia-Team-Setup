@@ -129,7 +129,8 @@ export function useWindows(boxes: HTMLElement[]) {
     try {
       const got = await hubWindows();
       if (before === removed.current) setAll(got);
-    } catch {
+    } catch (e) {
+      if ((e as { data?: unknown }).data === 'removed') setAll((was) => was && { ...was, count: 0 });
     }
   }, []);
   useEffect(() => poll(load), [load]);

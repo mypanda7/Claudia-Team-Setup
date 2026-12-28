@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { NavigateFunction } from 'react-router';
 import type { Me } from '@app/shared';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { toast } from '../../components/ui';
 import { IncognitoIcon } from '../../components/icons';
 import { useSession } from '../../lib/sessionContext';
@@ -12,12 +12,17 @@ import { tapMissed } from './gone';
 export const SpeakingAnon = createContext(false);
 export const useSpeakingAs = () => (useContext(SpeakingAnon) ? 'anon' : 'real');
 
-export async function openDirect(navigate: NavigateFunction, userId: number, as: 'real' | 'anon') {
+export type ChatTo = { userId: number; ticket?: string; then?: () => void };
+export const teenDoor: { send?: (to: ChatTo, as: 'real' | 'anon') => void } = {};
+
+export async function openDirect(navigate: NavigateFunction, to: number | { handle: string }, as: 'real' | 'anon') {
+  const page = typeof to === 'object';
+  if (!page && teenDoor.send) return teenDoor.send({ userId: to }, as);
   try {
-    navigate(`/dm/${(await api.post<{ id: number }>('/api/direct', { userId, as })).id}`);
-  } catch {
+    navigate(`/dm/${(await api.post<{ id: number }>('/api/direct', { ...(page ? to : { userId: to }), as })).id}`);
+  } catch (e) {
     tapMissed();
-    toast(copy.errors.generic);
+    toast(page && e instanceof ApiError && e.code === 'user_not_found' ? copy.publicProfile.notSent : copy.errors.generic);
   }
 }
 

@@ -7,18 +7,21 @@ import { useSession } from '../../lib/sessionContext';
 import { api, ApiError } from '../../lib/api';
 import { copy, fill } from '../../copy';
 import { declineLine, directName, nameless } from '../chat/inviteText';
+import { teenDoor } from '../chat/anonMessage';
 import { cancelledOnScreen } from './gone';
 import { WhyNotSheet } from './EmailInviteCard';
 import { DOORS, reasonBody } from './emailInvite';
 import { Avatar, Sheet, toast } from '../../components/ui';
 import { MenuIcon, GearIcon } from '../../components/icons';
 import { markSeen } from '../../lib/seen';
+import { keepFocus } from '../../lib/keepFocus';
 import { AppHeader, ChatExpand, HubHead, markRequestOpened, refreshDirect, useDirect } from '../entry/Shell';
 import { RoomReader } from '../chat/InviteRoom';
 import { Centered, Conversation, placeUnderGear } from '../chat/ChatScreen';
 import { useChat } from '../chat/useChat';
 import { ReportSheet, type ReportTarget } from '../chat/sheets';
 import { BackgroundItems } from '../chat/Background';
+import { inviteWords, noParentYet, ownAsk, ParentAsk } from '../entry/FamilyPage';
 import '../chat/chat.css';
 
 const POLL_MS = 5000;
@@ -37,6 +40,8 @@ function DirectPerson({ chatId }: { chatId: number }) {
   const shown = useRef(false);
   const whyOpen = useRef(false);
   whyOpen.current = why != null;
+  const was = useRef<string | undefined>(undefined);
+  was.current = view?.state;
 
   const home = () => (shown.current = false, refreshDirect(), void navigate('/', { replace: true }));
   const load = useCallback(async () => {
@@ -54,9 +59,11 @@ function DirectPerson({ chatId }: { chatId: number }) {
         return setView({ id: chatId, family: r.id, familyKey: list.find((d) => d.family === r.id)?.familyKey, other, state: 'incoming', unread: true, lastAt: '', muted: false, accepted: false, opened: false });
       }
       const v = await api.get<DirectView>(`/api/direct/${chatId}`);
-      if (cancelledOnScreen(v.state, shown.current, whyOpen.current)) return home();
+      const closed = v.state === 'none' && !v.parentChecks;
+      if (cancelledOnScreen(closed ? 'none' : 'open', shown.current, whyOpen.current)) return home();
+      if (was.current && v.state !== was.current) keepFocus();
       setView(v);
-      shown.current = v.state !== 'none';
+      shown.current = !closed;
     } catch (e) {
       if (!(e instanceof ApiError && (e.status === 400 || e.status === 404 || e.status === 422))) return;
       if (shown.current && !whyOpen.current) return home();
@@ -83,11 +90,12 @@ function DirectPerson({ chatId }: { chatId: number }) {
     return () => removeEventListener('pc-direct', f);
   }, [load]);
 
-  const listed = useDirect().find((d) => d.id === chatId)?.familyAsk;
+  const row = useDirect().find((d) => d.id === chatId);
+  const listed = [row?.familyAsk, row?.checks, ...(row?.askKeys ?? [])].filter(Boolean).join();
   const wasListed = useRef(false);
   useEffect(() => {
-    if (me && (listed != null || wasListed.current)) void load();
-    wasListed.current = listed != null;
+    if (me && (listed || wasListed.current)) void load();
+    wasListed.current = Boolean(listed);
   }, [listed]);
 
   const pending = view?.state === 'waiting' || view?.state === 'incoming';
@@ -149,26 +157,31 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
     if (!moveFocus.current) return;
     moveFocus.current = false;
     (document.getElementById('composer') ?? stateRef.current)?.focus();
-  }, [state]);
+  }, [state, view?.parentAsk]);
 
-  const act = async (run: () => Promise<unknown>) => {
+  const act = async (run: () => Promise<unknown>, failed?: (e: unknown) => string) => {
     setBusy(true);
     try {
-      await run();
-      moveFocus.current = true;
+      const res = (await run()) as { asked?: true } | undefined;
+      if (res?.asked) toast(copy.family.askingParent);
+      else moveFocus.current = true;
       await reload();
-    } catch {
+    } catch (e) {
       moveFocus.current = false;
-      toast(copy.errors.generic);
+      toast(failed?.(e) ?? copy.errors.generic);
     } finally {
       setBusy(false);
     }
   };
   const base = `/api/direct/${chatId}`;
-  const ask = () => act(() => api.post('/api/direct', { userId: otherId, as: view?.anon ? 'anon' : 'real' }));
+  const ask = () => {
+    const as = view?.anon ? 'anon' : 'real';
+    if (teenDoor.send && otherId != null) return teenDoor.send({ userId: otherId, then: () => void reload() }, as);
+    return act(() => api.post('/api/direct', { userId: otherId, as }));
+  };
   const cancel = () => act(() => api.del(`${base}/request`));
-  const accept = () => act(() => api.post(`${base}/accept`));
-  const unblock = () => act(() => api.del(`${base}/block`));
+  const accept = () => act(() => api.post(`${base}/accept`), (e) => (e instanceof ApiError && e.code === 'rate_limited' ? copy.ask.limit : copy.errors.generic));
+  const unblock = () => act(() => api.del(`${base}/block?askParent=1`));
   const mute = () => act(() => (view?.muted ? api.del(`/api/mutes/${otherId}`) : api.post(`/api/mutes/${otherId}`)));
   const leave = async (what: 'decline' | 'block') => {
     setBusy(true);
@@ -200,6 +213,10 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
   useEffect(() => {
     if (me && familyKey) markSeen(me.id, [familyKey]);
   }, [me, familyKey]);
+  const waiting = view && !family ? view.askKeys?.join() ?? '' : '';
+  useEffect(() => {
+    if (me && waiting) markSeen(me.id, waiting.split(','));
+  }, [me, waiting]);
   const answerFamily = async (what: 'accept' | 'decline' | 'block') => {
     setBusy(true);
     try {
@@ -213,6 +230,58 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
       setBusy(false);
     }
   };
+
+  const answerAsk = async (door: string, body: object) => {
+    setBusy(true);
+    try {
+      await api.post(door, body);
+    } catch {
+      toast(copy.errors.generic);
+    }
+    refreshDirect();
+    void refresh().catch(() => undefined);
+    await reload();
+    setBusy(false);
+    (document.getElementById('composer') ?? stateRef.current ?? document.querySelector<HTMLElement>('.pc-chat-header h1'))?.focus();
+  };
+  const message = view?.messageAsks?.[0];
+  const extra = view?.parentAsks?.find(ownAsk);
+  const child = view?.other.handle ?? '';
+  const askCard = (message || extra) && (
+    <section className="card stack">
+      {message ? (
+        <ParentAsk key={`m${message.id}`} id={`message-ask-${message.id}`} text={fill(copy.family.messageAsk, { name: message.anon ?? child, other: message.other })}
+          anon={message.anon ? { name: message.anon, tag: fill(copy.family.anonOfChild, { child }) } : undefined} warning={copy.family.messageAskWarning}
+          name={child} wait={{}} asks={acting?.mode !== 'view'} busy={busy} answer={(approve) => void answerAsk(`/api/family/message-asks/${message.id}`, { approve })} />
+      ) : (
+        <ParentAsk key={`p${extra!.id}`} id={`parent-ask-${extra!.id}`} text={fill(copy.family.parentAsk, { child })} typed={extra!.name} warning={copy.family.parentAskWarning}
+          name={child} wait={{}} asks={acting?.mode !== 'view'} busy={busy} answer={(approve) => void answerAsk(`/api/family/parent-asks/${extra!.id}`, { approve })} />
+      )}
+    </section>
+  );
+
+  const checkCards = acting?.mode !== 'view' ? (view?.parentChecks ?? []) : [];
+  const answerCheck = (c: { linkId: number; inviteId: number }, answer: 'yes' | 'no' | 'block') =>
+    answerAsk(`/api/family/${c.linkId}/parent-ask`, { ask: 'adult', askId: c.inviteId, answer });
+  const checkBlock = checkCards.length > 0 && (
+    <div className="pc-checks stack">
+      {checkCards.map((c) => (
+        <section key={c.inviteId} className="pc-vote" aria-labelledby={`check-${c.inviteId}`}>
+          <h2 id={`check-${c.inviteId}`}>{fill(copy.family.checkTitle, { requester: name, child: c.child })}</h2>
+          <p>{copy.family.checkKnow}</p>
+          <p className="note">{copy.family.checkPowers}</p>
+          <div className="row wrap-row">
+            <button type="button" className="btn pc-vote-btn" disabled={busy} onClick={() => void answerCheck(c, 'yes')}>{copy.family.checkApprove}</button>
+            <button type="button" className="btn ghost pc-vote-btn" disabled={busy} onClick={() => void answerCheck(c, 'no')}>{copy.family.decline}</button>
+          </div>
+          <div className="row wrap-row">
+            <button type="button" className="btn ghost pc-vote-btn" disabled={busy} onClick={() => void answerCheck(c, 'block')}>{fill(copy.family.checkBlock, { child: c.child })}</button>
+            {otherId != null && <button type="button" className="btn ghost pc-vote-btn" disabled={busy} onClick={() => setReport({ userId: otherId, groupId: chatId })}>{copy.family.report}</button>}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
 
   const line =
     state === 'waiting' ? (view?.email ? fill(copy.direct.waitingEmail, { email: name }) : fill(copy.direct.waiting, { name }))
@@ -252,7 +321,7 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
   const familyCard = (id: number, text: string, warning: string) => (
     <section className="card stack">
       <p>{text}</p>
-      <p className="msg err">{warning}</p>
+      {inviteWords(me, warning)}
       {acting?.mode !== 'view' && (
         <div className="row wrap-row">
           <button className="btn small" disabled={busy} onClick={() => void answerFamily('accept')}>{copy.family.accept}</button>
@@ -261,7 +330,7 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
           <button className="btn ghost small" disabled={busy} onClick={() => setReport({ familyInviteId: id })}>{copy.family.report}</button>
         </div>
       )}
-      {acting?.mode !== 'view' && <p className="note">{copy.family.declineHeadsUp}</p>}
+      {acting?.mode !== 'view' && !noParentYet(me) && <p className="note">{copy.family.declineHeadsUp}</p>}
     </section>
   );
   const stateBlock = (
@@ -272,8 +341,9 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
         <section className="card stack">
           <p>{line}</p>
           {view?.emailInvite && <p>{copy.direct.emailInvite}</p>}
+          {view?.parentAsk && <p role="status">{view.parentAsk === 'waiting' ? copy.family.askingParent : copy.family.askRefused}</p>}
           {acting?.mode !== 'view' && <div className="row wrap-row">
-            <button className="btn small" disabled={busy} onClick={() => void accept()}>{copy.direct.accept}</button>
+            {view?.parentAsk !== 'waiting' && <button className="btn small" disabled={busy} onClick={() => void accept()}>{copy.direct.accept}</button>}
             <button className="btn ghost small" disabled={busy} onClick={() => void leave('decline')}>{copy.direct.decline}</button>
             <button className="btn ghost small" disabled={busy} onClick={() => setBlocking('chat')}>{copy.direct.block}</button>
           </div>}
@@ -290,7 +360,7 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
       )}
       {state === 'declined' && <p>{copy.direct.closed}</p>}
       {state === 'waiting' && <button className="btn ghost small" disabled={busy} onClick={() => void cancel()}>{copy.direct.cancelRequest}</button>}
-      {state === 'blocked_by_me' && <button className="btn ghost small" disabled={busy} onClick={() => void unblock()}>{copy.direct.unblock}</button>}
+      {state === 'blocked_by_me' && <button className="btn ghost small" aria-disabled={busy || undefined} onClick={() => { if (!busy) void unblock(); }}>{copy.direct.unblock}</button>}
       {state === 'none' && otherId != null && <button className="btn small" disabled={busy} onClick={() => void ask()}>{copy.direct.message}</button>}
     </div>
   );
@@ -343,7 +413,7 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
           messages={`/api/direct/${chatId}/messages`}
           onGone={() => void reload()}
           head={head(view.other.status)}
-          card={<div className="pc-composer">{stateBlock}</div>}
+          card={<div className="pc-composer">{checkBlock}{stateBlock}</div>}
         />
         {sheets()}
       </>
@@ -355,12 +425,13 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
         reload={reload}
         head={head}
         otherId={otherId}
-        foot={state === 'open' || state === 'waiting' ? null : <div className="pc-composer">{stateBlock}</div>}
+        foot={state === 'open' || state === 'waiting' ? null : <div className="pc-composer">{checkBlock}{stateBlock}</div>}
         noAttach={state === 'waiting' ? fill(copy.direct.requestNoAttach, { name }) : __HUB__ && (view as { room?: boolean }).room ? 'Files cannot go to a room.' : undefined}
         empty={hubEmpty}
         declined={state === 'declined'}
-        note={__HUB__ ? hubLine : state === 'waiting' ? <div className="pc-composer pc-dm-note">{stateBlock}</div>
-          : state === 'open' && pinned != null ? <div className="pc-composer pc-dm-note">{familyCard(pinned, fill(copy.family.incoming, { username: name }), copy.family.warningHere)}</div> : undefined}
+        note={__HUB__ ? hubLine : state === 'waiting' ? <div className="pc-composer pc-dm-note">{checkBlock}{stateBlock}</div>
+          : state === 'open' && pinned != null ? <div className="pc-composer pc-dm-note">{familyCard(pinned, fill(copy.family.incoming, { username: name }), copy.family.warningHere)}</div>
+          : state === 'open' && (askCard || checkBlock) ? <div className="pc-composer pc-dm-note">{checkBlock}{askCard}</div> : undefined}
         sheets={sheets}
         name={name}
         mutedIds={view.muted && otherId != null ? [otherId] : []}
@@ -376,7 +447,7 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
       <main className="pc-chat" id="main">
         {head(view?.other.status ?? null)}
         { }
-        {family ? <><div className="pc-list" /><div className="pc-composer">{stateBlock}</div></> : <div className="pc-list">{stateBlock}</div>}
+        {family ? <><div className="pc-list" /><div className="pc-composer">{stateBlock}</div></> : checkBlock ? <><div className="pc-list" /><div className="pc-composer">{checkBlock}</div></> : <div className="pc-list">{stateBlock}</div>}
       </main>
       {sheets()}
     </ChatFrame>

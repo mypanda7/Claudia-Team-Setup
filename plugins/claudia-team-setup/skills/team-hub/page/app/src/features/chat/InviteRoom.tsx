@@ -20,14 +20,16 @@ import { waitText } from './waitText';
 import { isMine } from './status';
 import { AnonProfileSheet } from './AnonProfileSheet';
 import { AskSheet } from '../entry/AskSheet';
+import { mineChanged } from '../entry/roomActivity';
 import { IncognitoIcon } from '../../components/icons';
 import { useHeaderVar } from '../../lib/useHeaderVar';
+import { keepFocus } from '../../lib/keepFocus';
 import { Frost } from './Frost';
 import { ChatBackground } from './Background';
 import { blockedCls, blockedProps, useBlocked } from './Decide';
 import './chat.css';
 
-type Invite = { groupId?: number; groupName: string; member?: boolean; ageNeeded?: boolean; rules?: string; removed?: boolean; retryAt?: string; confidential?: boolean; waiting?: boolean; forAnon?: boolean; peek?: boolean };
+type Invite = { groupId?: number; groupName: string; member?: boolean; ageNeeded?: boolean; rules?: string; removed?: boolean; retryAt?: string; confidential?: boolean; waiting?: boolean; forAnon?: boolean; peek?: boolean; parent?: 'waiting' | 'no' };
 type Page = { messages: MessageInfo[]; muted: number[]; view?: 'room' | 'glass'; background?: string };
 
 const toItems = (ms: MessageInfo[]): Item[] => ms.map((m) => ({ kind: 'message', m }));
@@ -51,6 +53,8 @@ export function InviteScreen({ address }: { address?: string } = {}) {
   const [askAs, setAskAs] = useState<boolean | null>(null);
   const [report, setReport] = useState<ReportTarget | null>(null);
   const ready = Boolean(acting || (me?.accepted && me.ageAsked));
+  const visit = useRef(0);
+  const tapped = useRef(false);
 
   useEffect(() => {
     setRoom(null);
@@ -60,6 +64,7 @@ export function InviteScreen({ address }: { address?: string } = {}) {
     if (me) wasIn.current = true;
     else if (wasIn.current) return void navigate('/', { replace: true });
     let on = true;
+    visit.current++;
     void (async () => {
       const i = await api.get<Invite>(`/api/invites/${code}`);
       if (!on) return;
@@ -76,9 +81,32 @@ export function InviteScreen({ address }: { address?: string } = {}) {
       else if (i.member || i.waiting) navigate(`/g/${i.groupId}`, { replace: true });
       else setRoom({ ...i, peek: false });
     })().catch(() => on && setDead(true));
-    return () => void (on = false);
+    return () => void ((on = false), visit.current++);
   }, [code, loading, me?.id, ready, me?.emailUnconfirmed, again]);
 
+
+  const look = async () => {
+    const at = visit.current;
+    try {
+      const i = await api.get<Invite>(`/api/invites/${code}`);
+      if (visit.current !== at) return;
+      keepFocus();
+      if (i.member || i.waiting) return void navigate(`/g/${i.groupId}`, { replace: true });
+      setRoom({ ...i, peek: false });
+    } catch (e) {
+      if (visit.current === at && e instanceof ApiError && e.status === 404) setDead(true);
+    }
+  };
+  useEffect(() => {
+    if (room?.parent !== 'waiting') return;
+    const t = setInterval(() => !document.hidden && void look(), 10_000);
+    return () => clearInterval(t);
+  }, [room?.parent, code]);
+  useEffect(() => {
+    if (!tapped.current) return;
+    tapped.current = false;
+    document.querySelector<HTMLElement>('.pc-invite-card')?.focus();
+  }, [room?.parent]);
 
   const gone = (status: number) => {
     if (status === 403) return setAgain((n) => n + 1);
@@ -125,16 +153,34 @@ export function InviteScreen({ address }: { address?: string } = {}) {
   }
   const accept = async (body: object | undefined, anon: boolean) => {
     try {
-      const r = await api.post<{ groupId: number }>(`/api/invites/${code}/accept`, body);
-      navigate(`/g/${r.groupId}`);
+      const r = await api.post<{ groupId: number; parent?: 'waiting' }>(`/api/invites/${code}/accept`, body);
+      if (!r.parent) return void navigate(`/g/${r.groupId}`);
+      mineChanged();
+      tapped.current = true;
+      setRoom({ ...room, parent: r.parent });
+      await look();
     } catch (e) {
       if (!(e instanceof ApiError && e.code === 'request_required')) throw e;
       setAskAs(anon);
     }
   };
+  const cancel = async () => {
+    await api.del(`/api/groups/${room.groupId}/request`).then(() => (tapped.current = true)).catch(() => undefined);
+    mineChanged();
+    await look();
+  };
+  const waiting = room.parent === 'waiting' ? (
+    <section className="card pc-invite-card" tabIndex={-1}>
+      <h2>{fill(copy.teen.invitedTo, { group: room.groupName })}</h2>
+      <p className="msg ok" role="status">{copy.family.askingParent}</p>
+      <button type="button" className="btn ghost block" onClick={() => void cancel()}>{copy.list.cancelRequest}</button>
+    </section>
+  ) : undefined;
   return (
     <RoomReader
       key={code}
+      card={waiting}
+      note={room.parent === 'no' ? copy.family.askRefused : undefined}
       name={room.groupName}
       groupId={room.groupId!}
       messages={`/api/invites/${code}/messages`}
@@ -186,7 +232,7 @@ function InviteWait({ name, retryAt }: { name: string; retryAt: string }) {
   );
 }
 
-export function RoomReader({ name, groupId, messages, peek, rules, title, short, join, joinAnon, onGone, head, card, look }: {
+export function RoomReader({ name, groupId, messages, peek, rules, title, short, join, joinAnon, onGone, head, card, look, note }: {
   name: string;
   look?: { emoji: string; pictureUrl: string | null; description: string; topicLabel: string };
   groupId: number;
@@ -200,6 +246,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
   onGone: (status: number) => void;
   head?: React.ReactNode;
   card?: React.ReactNode;
+  note?: string;
 }) {
   const chatBox = useHeaderVar();
   const { me } = useSession();
@@ -361,11 +408,12 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
     setError('');
     try {
       await how?.();
+      setSending(false);
     } catch (e) {
       const c = e instanceof ApiError ? e.code : '';
       if (c === 'removed') navigate(`/g/${groupId}`);
       else if (c === 'invite_not_found' || c === 'invite_not_for_you' || c === 'group_deleted') navigate('/');
-      else setError(c === 'group_full' ? copy.list.full : copy.errors.generic);
+      else setError(c === 'group_full' ? copy.list.full : c === 'parent_needed' ? copy.entry.parentNeeded : c === 'request_limit' ? copy.ask.limit : copy.errors.generic);
       setSending(false);
     }
   };
@@ -381,7 +429,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
     const ro = new ResizeObserver(() => setScrolls(el.scrollHeight > el.clientHeight));
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [Boolean(card)]);
 
   const rendered = useMemo(() => renderItems(items ?? []), [items]);
   const mutedOther = (m: MessageInfo) => m.userId != null && muted.has(m.userId) && !isMine(me, m.userId);
@@ -463,7 +511,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
           </div>
         </div>
         {glass && <p className="pc-peek-say">{copy.teen.membersOnly}</p>}
-        {card ?? <section className="card pc-invite-card">
+        {card ?? <section className="card pc-invite-card" tabIndex={-1}>
           {fresh && (
             <button className="pc-new-pill" aria-label={copy.chat.jump} onClick={() => (listRef.current?.scrollTo({ top: listRef.current.scrollHeight }), (stick.current = true), setFresh(false))}>
               {copy.chat.newMessages} ↓
@@ -486,6 +534,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
               <button type="button" className="text-btn" onClick={() => setShowRules(true)}>{copy.chat.readRules}</button>
             </div>
           )}
+          {note && <p className="msg" role="status">{note}</p>}
           {error && <p className="msg err" role="alert">{error}</p>}
           <button className={`btn block${asAnon ? ' pc-join-anon' : ''}${blockedCls(blocked)}`} disabled={sending} onClick={() => void tap(asAnon ? joinAnon : join)} {...blockedProps(blocked)}>
             {asAnon ? <><IncognitoIcon /> {copy.anon.join}</> : short ? copy.teen.join : copy.consent.agreeJoin}

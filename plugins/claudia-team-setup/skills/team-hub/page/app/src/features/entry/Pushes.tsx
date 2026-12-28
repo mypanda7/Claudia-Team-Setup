@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useEffect, useId, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { copy } from '../../copy';
 import { useSession } from '../../lib/sessionContext';
 import { blockedLine, listenTaps, nativePush } from '../../lib/pushNative';
 import { pushState, syncPush, turnOff, turnOn, type PushState } from '../../lib/push';
 import { setPopups, usePopups } from '../../lib/popups';
+import { maySee, screenName, setStats, tagStarted, track, useStats } from '../../lib/analytics';
 
 export function PushLink() {
   const { me, acting } = useSession();
@@ -88,5 +89,36 @@ export function PopupsSwitch() {
       {copy.popups.switch}
       <span className="pc-switch" aria-hidden="true" />
     </button>
+  );
+}
+
+export function StatsLink() {
+  const { me, acting, statsHere, loading } = useSession();
+  const { pathname } = useLocation();
+  const may = maySee(me, acting);
+  const on = useStats(me?.id, statsHere) && may;
+  useEffect(() => {
+    track(loading ? 'pause' : on ? ((screenName(pathname) as `/${string}` | null) ?? 'pause') : 'off');
+  }, [loading, on, pathname]);
+  useEffect(() => {
+    if (loading || may || !tagStarted()) return;
+    const t = setInterval(() => document.querySelector('[role="dialog"], .pc-page') || location.reload(), 1000);
+    return () => clearInterval(t);
+  }, [loading, may]);
+  return null;
+}
+
+export function AnalyticsSwitch({ id }: { id: number }) {
+  const { statsHere } = useSession();
+  const on = useStats(id, statsHere);
+  const note = useId();
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <button type="button" role="switch" aria-checked={on} aria-describedby={note} className="btn ghost block pc-switch-row pc-push-switch" onClick={() => setStats(id, !on)}>
+        {copy.stats.switch}
+        <span className="pc-switch" aria-hidden="true" />
+      </button>
+      <p className="note" id={note}>{copy.stats.note}</p>
+    </div>
   );
 }

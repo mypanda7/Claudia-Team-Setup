@@ -274,6 +274,9 @@ function RemovedScreen({ groupId, name, removal, myRequest, retryAt, parentNeede
   );
 }
 
+const askedWords = (r: { invited?: true }) => (r.invited ? copy.family.askingParent : copy.entry.asked);
+const refusedWords = (r: { invited?: true }) => (r.invited ? copy.family.askRefused : copy.entry.parentNo);
+
 function WaitLine({ declined, retryAt }: { declined: boolean; retryAt: string | null }) {
   if (!declined && !retryAt) return null;
   const line = !retryAt ? copy.waiting.turnedDown : declined ? copy.waiting.turnedDownWait : copy.waiting.hangTight;
@@ -295,13 +298,13 @@ function NotMember({ groupId, name, myRequest, retryAt, parentNeeded, onChange }
       body={
         pending && myRequest ? (
           <>
-            <p className="msg ok" role="status">{myRequest.parent === 'waiting' ? copy.entry.asked : copy.list.requestSent}</p>
+            <p className="msg ok" role="status">{myRequest.parent === 'waiting' ? askedWords(myRequest) : copy.list.requestSent}</p>
             <Waiting groupId={groupId} request={myRequest} onChange={onChange} />
           </>
         ) : (
           <>
             {parentNeeded && <p className="msg" role="status">{copy.entry.parentNeeded}</p>}
-            {myRequest?.parent === 'no' && <p className="msg" role="status">{copy.entry.parentNo}</p>}
+            {myRequest?.parent === 'no' && <p className="msg" role="status">{refusedWords(myRequest)}</p>}
             <WaitLine declined={myRequest?.state === 'declined'} retryAt={retryAt} />
           </>
         )
@@ -368,7 +371,7 @@ function ConfidentialWait({ groupId, name, request, onChange }: { groupId: numbe
     <NameOnly name={name}>
       <section className="card pc-invite-card">
         <div className="pc-invite-body">
-          <p className="msg ok" role="status">{request.parent === 'waiting' ? copy.entry.asked : copy.confidential.sent}</p>
+          <p className="msg ok" role="status">{request.parent === 'waiting' ? askedWords(request) : copy.confidential.sent}</p>
           <Waiting groupId={groupId} request={request} onChange={onChange} />
         </div>
         {request.parent === 'waiting' && <button className="btn block" disabled>{copy.entry.waiting}</button>}
@@ -411,7 +414,7 @@ function PendingRoom({ groupId, room, request, onChange }: { groupId: number; ro
         </div>
         <section className="card pc-invite-card pc-pending-card">
           <div className="pc-invite-body">
-            <p className="msg ok" role="status">{request.parent === 'waiting' ? copy.entry.asked : copy.list.requestSent}</p>
+            <p className="msg ok" role="status">{request.parent === 'waiting' ? askedWords(request) : copy.list.requestSent}</p>
             <Waiting groupId={groupId} request={request} onChange={onChange} />
           </div>
           {request.parent === 'waiting' && <button className="btn block" disabled>{copy.entry.waiting}</button>}
@@ -879,7 +882,8 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   }, [canView, direct]);
   const setBlock = async (who: ProfileWho, on: boolean) => {
     try {
-      await (on ? api.post(`/api/blocks/${who.id}`, { as: asAnon ? 'anon' : 'real' }) : api.del(`/api/blocks/${who.id}?as=${asAnon ? 'anon' : 'real'}`));
+      const res = await (on ? api.post<{ asked?: true }>(`/api/blocks/${who.id}`, { as: asAnon ? 'anon' : 'real' }) : api.del<{ asked?: true }>(`/api/blocks/${who.id}?as=${asAnon ? 'anon' : 'real'}&askParent=1`));
+      if (res?.asked) return toast(copy.family.askingParent);
     } catch {
       return toast(copy.errors.generic);
     }
@@ -1160,7 +1164,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
             {records.before.map(recordCard)}
             {groups.flatMap((rows, g) => [(() => {
               const { item, first } = rows[0]!;
-              if (item.kind === 'system') return <SystemLine key={item.id} flash={risen.has(item.id) && !item.quiet} text={fill(copy.system[item.key] ?? '', item.vars)} />;
+              if (item.kind === 'system') return <SystemLine key={item.id} flash={risen.has(item.id) && !item.quiet} {...(/^(parentSaidYes|headsUp)/.test(item.key) ? { text: copy.system[item.key] ?? '', vars: item.vars } : { text: fill(copy.system[item.key] ?? '', item.vars) })} />;
               const m = item.m;
               const newRow = (i: Item) => i.kind === 'message' && risen.has(i.clientId ?? i.m.id);
               return (

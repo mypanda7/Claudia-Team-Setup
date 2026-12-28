@@ -1,6 +1,7 @@
 app/hub.html
 app/public/notify.mp3
 app/scripts/check-mobile.mjs
+app/src/components/PageHeader.tsx
 app/src/components/Star.tsx
 app/src/components/TheirStars.tsx
 app/src/components/icons.tsx
@@ -58,6 +59,7 @@ app/src/features/direct/emailInvite.ts
 app/src/features/direct/gone.ts
 app/src/features/entry/ActingBanner.tsx
 app/src/features/entry/AskSheet.tsx
+app/src/features/entry/FamilyPage.tsx
 app/src/features/entry/Pushes.tsx
 app/src/features/entry/RoomForm.tsx
 app/src/features/entry/Shell.tsx
@@ -128,11 +130,13 @@ app/src/hub/teams.ts
 app/src/hub/tick.ts
 app/src/hub/tiles.ts
 app/src/hub/uploads.ts
+app/src/lib/analytics.ts
 app/src/lib/api.ts
 app/src/lib/forgetDevice.ts
 app/src/lib/formatBytes.ts
 app/src/lib/guestWatch.ts
 app/src/lib/held.ts
+app/src/lib/keepFocus.ts
 app/src/lib/keyboard.ts
 app/src/lib/longHover.ts
 app/src/lib/motion.ts
@@ -145,6 +149,7 @@ app/src/lib/push.ts
 app/src/lib/pushNative.ts
 app/src/lib/roomActions.ts
 app/src/lib/roomId.ts
+app/src/lib/samePhoto.ts
 app/src/lib/saveMode.ts
 app/src/lib/seen.ts
 app/src/lib/sessionContext.ts

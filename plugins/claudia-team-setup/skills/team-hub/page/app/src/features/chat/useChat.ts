@@ -5,7 +5,7 @@ import { acceptedKey } from './inviteText';
 import { leaveOut } from './hides';
 import { withEdited } from './edits';
 import { reconcilePlan } from './reconcile';
-import { keepUnsent, unsentQuotes } from './unsent';
+import { keepUnsent, placeLines, systemItem, unsentQuotes } from './unsent';
 import { tapMissed } from './gone';
 import { api, ApiError, uuid } from '../../lib/api';
 import { useSession } from '../../lib/sessionContext';
@@ -110,12 +110,9 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   }, []);
 
   const applyEvents = useCallback((events: ChatEvent[]) => {
-    const sys: { line: Item; at: string }[] = [];
+    const sys: { line: Extract<Item, { kind: 'system' }>; at: string }[] = [];
     for (const e of events) {
-      if (e.type === 'system') {
-        const p = e.payload as { key: string; vars?: Record<string, string> };
-        sys.push({ at: e.createdAt, line: { kind: 'system', id: `e${e.id}`, key: p.key, vars: p.vars ?? {}, ...(e.from === 'muted' ? { quiet: true } : {}) } });
-      }
+      if (e.type === 'system') sys.push({ at: e.createdAt, line: systemItem(e) });
       if (e.type === 'age_changed') sys.push({ at: e.createdAt, line: { kind: 'system', id: `e${e.id}`, key: direct ? 'ageChangedChat' : 'ageChangedRoom', vars: { handle: String((e.payload as { handle?: string }).handle ?? '') } } });
       if (e.type === 'accepted') sys.push({ at: e.createdAt, line: { kind: 'system', id: `e${e.id}`, key: acceptedKey(e.payload as { invited?: unknown }), vars: { handle: String((e.payload as { handle?: string }).handle ?? '') } } });
       if ((e.payload as { decided?: string } | null)?.decided === 'staff') sys.push({ at: e.createdAt, line: { kind: 'system', id: `d${e.id}`, key: 'decidedByStaff', vars: {} } });
@@ -128,7 +125,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
       if (e.type === 'request_cancelled') setCancelledRequests((c) => [...c, String((e.payload as { handle: string }).handle)]);
     }
     const sentAt = (x: Item) => (x.kind === 'message' && x.m.id > 0 ? x.m.createdAt : undefined);
-    if (sys.length) setItems((prev) => sys.reduce((list, s) => withLine(list, s.line, s.at, sentAt), prev));
+    if (sys.length) setItems((prev) => sys.reduce((list, s) => (list.some((x) => x.kind === 'system' && x.id === s.line.id) ? list : withLine<Item>(list, s.line, s.at, sentAt)), prev));
   }, [direct]);
 
   const loadDetail = useCallback(async () => {
@@ -145,10 +142,11 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   const reloadHistory = useCallback(async () => {
     const open = sameVisit();
     try {
-      const h = await api.get<{ messages: MessageInfo[]; cursor: number; more?: boolean }>(`/api/groups/${groupId}/history`);
+      const h = await api.get<{ messages: MessageInfo[]; lines?: ChatEvent[]; cursor: number; more?: boolean }>(`/api/groups/${groupId}/history`);
       if (!open()) return;
-      setItems((prev) => keepUnsent(prev, h.messages));
-      setHasOlder(h.more ?? h.messages.length === 50);
+      const more = h.more ?? h.messages.length === 50;
+      setItems((prev) => placeLines(keepUnsent(prev, h.messages), h.lines, more));
+      setHasOlder(more);
       cursor.current = h.cursor;
     } catch {
     }
@@ -276,10 +274,11 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     void (async () => {
       await loadDetail();
       try {
-        const h = await api.get<{ messages: MessageInfo[]; cursor: number; more?: boolean }>(`/api/groups/${groupId}/history`);
+        const h = await api.get<{ messages: MessageInfo[]; lines?: ChatEvent[]; cursor: number; more?: boolean }>(`/api/groups/${groupId}/history`);
         if (stop) return;
-        setItems(h.messages.map((m) => ({ kind: 'message', m })));
-        setHasOlder(h.more ?? h.messages.length === 50);
+        const more = h.more ?? h.messages.length === 50;
+        setItems(placeLines(h.messages.map((m) => ({ kind: 'message', m })), h.lines, more));
+        setHasOlder(more);
         cursor.current = h.cursor;
       } catch {
       }
@@ -325,10 +324,11 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     const first = items.find((x) => x.kind === 'message' && x.m.id > 0);
     if (!first || first.kind !== 'message') return;
     const open = sameVisit();
-    const h = await api.get<{ messages: MessageInfo[]; more?: boolean }>(`/api/groups/${groupId}/history?before=${first.m.id}`);
+    const h = await api.get<{ messages: MessageInfo[]; lines?: ChatEvent[]; more?: boolean }>(`/api/groups/${groupId}/history?before=${first.m.id}`);
     if (!open()) return;
-    setHasOlder(h.more ?? h.messages.length === 50);
-    setItems((prev) => [...h.messages.map((m) => ({ kind: 'message' as const, m })), ...prev]);
+    const more = h.more ?? h.messages.length === 50;
+    setHasOlder(more);
+    setItems((prev) => placeLines([...h.messages.map((m) => ({ kind: 'message' as const, m })), ...prev], h.lines, more));
   }, [groupId, items, setHasOlder, sameVisit]);
 
   const send = useCallback(

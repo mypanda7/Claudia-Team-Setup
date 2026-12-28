@@ -33,6 +33,7 @@ export interface SessionValue {
   ads: AdsState | null;
   setAds: (ads: AdsState | null) => void;
   adsLine?: boolean;
+  statsHere?: boolean;
   accepted: boolean;
   setAccepted: (v: boolean) => void;
   loading: boolean;

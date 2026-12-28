@@ -3,6 +3,7 @@ import { AVATAR_EMOJIS, type Me } from '@app/shared';
 import { AvatarButton, AvatarPicker, FormField, Sheet, avatarForm, toAvatarJpeg } from '../../components/ui';
 import { api, ApiError } from '../../lib/api';
 import { useSession } from '../../lib/sessionContext';
+import { useSamePhoto } from '../../lib/samePhoto';
 import { copy } from '../../copy';
 
 const HANDLE_ERRORS: Record<string, string> = {
@@ -13,19 +14,26 @@ const HANDLE_ERRORS: Record<string, string> = {
 };
 
 export function AnonProfileSheet({ open, saveLabel, onClose, onSaved }: { open: boolean; saveLabel: string; onClose: () => void; onSaved: () => void }) {
-  const { setMe } = useSession();
+  const { me, setMe } = useSession();
   const [emoji, setEmoji] = useState<string>(() => AVATAR_EMOJIS[Math.floor(Math.random() * AVATAR_EMOJIS.length)]!);
   const [handle, setHandle] = useState('');
   const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
   const [picking, setPicking] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const { same, picked } = useSamePhoto(me?.avatarUrl, picking, () => setPicking(false));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [invited, setInvited] = useState(false);
+  const unlinkedTeen = me?.ageBand === 'teen' && !me.isGuest && me.searchAsk === undefined;
 
   useEffect(() => {
     if (!open) return;
     api.get<{ handle: string }>('/api/handle/suggest').then((r) => setHandle((h) => h || r.handle), () => undefined);
   }, [open]);
+  useEffect(() => {
+    if (!open || !unlinkedTeen) return;
+    api.get<{ sent: { state: string; refused?: true }[] }>('/api/family/parent-invites').then((r) => setInvited(r.sent.some((i) => i.state === 'waiting' && !i.refused)), () => undefined);
+  }, [open, unlinkedTeen]);
   useEffect(() => () => void (photo && URL.revokeObjectURL(photo.url)), [photo]);
 
   const upload = async (file: File) => {
@@ -33,7 +41,7 @@ export function AnonProfileSheet({ open, saveLabel, onClose, onSaved }: { open: 
     try {
       const blob = await toAvatarJpeg(file);
       setPhoto({ blob, url: URL.createObjectURL(blob) });
-      setPicking(false);
+      await picked(blob);
     } catch {
       setPhotoError(copy.avatar.photoError);
     }
@@ -73,6 +81,8 @@ export function AnonProfileSheet({ open, saveLabel, onClose, onSaved }: { open: 
             </div>
           </div>
           {error && <p className="msg err" role="alert">{error}</p>}
+          { }
+          {(me?.searchAsk !== undefined || (unlinkedTeen && invited)) && <p className="note">{copy.family.anonShared}</p>}
           <button className="btn block" disabled={busy || !handle.trim()} aria-busy={busy}>{saveLabel}</button>
           <button type="button" className="btn ghost block" onClick={onClose}>{copy.anon.back}</button>
           <p className="note">{copy.anon.note}</p>
@@ -85,6 +95,7 @@ export function AnonProfileSheet({ open, saveLabel, onClose, onSaved }: { open: 
         onClose={() => setPicking(false)}
         onUpload={(f) => void upload(f)}
         uploadError={photoError}
+        samePhoto={same}
       />
     </>
   );

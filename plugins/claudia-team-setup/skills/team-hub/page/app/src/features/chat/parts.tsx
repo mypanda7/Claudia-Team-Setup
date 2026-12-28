@@ -4,6 +4,7 @@ import { AVATAR_NAMES, TARGET_REPLY_MAX } from '@app/shared';
 import { Avatar, RoomMark, toast } from '../../components/ui';
 import { MenuIcon, MoreIcon } from '../../components/icons';
 import { api, ApiError } from '../../lib/api';
+import { keepFocus } from '../../lib/keepFocus';
 import { formatBytes } from '../../lib/formatBytes';
 import { copy, fill, removalReason } from '../../copy';
 import { fitReaders } from './readers';
@@ -25,8 +26,9 @@ import { EditsSheet } from './sheets';
 
 export const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-export function SystemLine({ text, flash }: { text: string; flash?: boolean }) {
-  return <p className={flash ? 'pc-system pc-flash' : 'pc-system'}>{text}</p>;
+export function SystemLine({ text, vars, flash }: { text: string; vars?: Record<string, string>; flash?: boolean }) {
+  const line = vars ? text.split(/\[(\w+)\]/).map((t, i) => (i % 2 ? <bdi key={i} style={{ overflowWrap: 'anywhere' }}>{vars[t] ?? `[${t}]`}</bdi> : t)) : text;
+  return <p className={flash ? 'pc-system pc-flash' : 'pc-system'}>{line}</p>;
 }
 
 function fillBumps(s: string, v: Record<string, number>, bump: Record<string, number> = {}) {
@@ -219,7 +221,7 @@ export function MessageBubble(props: {
   useEffect(() => {
     if (!shown) return;
     const own = `#m${m.id} .pc-bubble, #m${m.id} .pc-edge, #m${m.id}.pc-part`;
-    const hide = (e: Event) => (e.type === 'scroll' || !(e.target as Element).closest(own)) && setShown(false);
+    const hide = (e: Event) => !document.querySelector('dialog[open]') && (e.type === 'scroll' || !(e.target as Element).closest(own)) && setShown(false);
     document.addEventListener('pointerdown', hide, true);
     document.addEventListener('scroll', hide, true);
     return () => {
@@ -248,9 +250,7 @@ export function MessageBubble(props: {
   const mediaUrl = m.media ? shownUrl(m.media.url, Boolean(props.holdPhotos)) : '';
   const empty = !props.onReact && looking && !m.body && !canDownload(m, look, false);
   const hasMenu = !props.readOnly && !isPulled(m) && !empty && (!m.deleted || (!mine && m.reportable && !looking));
-  const phone = phoneWeb();
-  const edge = phone && !m.media && !m.mediaHidden;
-  const swipes = phone && Boolean(props.onReply) && canReply(m, Boolean(props.pending), props.readOnly);
+  const swipes = phoneWeb() && Boolean(props.onReply) && canReply(m, Boolean(props.pending), props.readOnly);
   const swipe = swipeReply(swipes ? props.onReply : undefined);
   const press = {
     title: time(m.createdAt),
@@ -271,10 +271,11 @@ export function MessageBubble(props: {
     onClick: (e: React.MouseEvent<HTMLElement>) => {
       const t = tap.current;
       const own = (e.target as Element).closest('button, a, input, video, .pc-video');
+      if (t.touch && own && onMedia(e.target)) setShown(true);
       if (!t.touch || own || m.id <= 0 || !hasMenu) return void (t.at = -Infinity);
       if (e.timeStamp - t.at > 300) {
         t.at = e.timeStamp;
-        if (edge) setShown((on) => !on);
+        setShown((on) => !on);
         return;
       }
       t.at = -Infinity;
@@ -362,7 +363,7 @@ export function MessageBubble(props: {
     </>
   );
   const more = m.id > 0 && hasMenu && (
-  <button className={`icon-btn pc-more${edge ? ' pc-edge' : ''}${shown ? ' on' : ''}`} aria-label={fill(copy.chat.menu.more, { handle })} onClick={(e) => props.onMenu(e.currentTarget)}>
+  <button className={`icon-btn pc-more pc-edge${shown ? ' on' : ''}`} aria-label={fill(copy.chat.menu.more, { handle })} onClick={(e) => props.onMenu(e.currentTarget)}>
     <MoreIcon size={20} />
   </button>
 );
@@ -403,11 +404,10 @@ export function MessageBubble(props: {
               open={!props.readOnly && m.userId != null}
             />
           </div>
-          {edge && more}
+          {more}
         </div>
         {under}
       </div>
-      {!edge && more}
     </div>
   );
 }
@@ -820,6 +820,7 @@ export function ChildRequestCard({ card, onChanged, drop }: { card: RequestInfo;
   const entry = card.kind === 'entry';
   const parent = card.link != null;
   const answer = async (approve: boolean) => {
+    keepFocus();
     setBusy(true);
     setFailed(false);
     setFull(false);
@@ -827,6 +828,7 @@ export function ChildRequestCard({ card, onChanged, drop }: { card: RequestInfo;
       await api.post(`/api/family/${card.link}/join-again`, { roomId: card.roomId, approve });
       onChanged();
     } catch (e) {
+      if (e instanceof ApiError && e.status === 404) onChanged();
       setFull(e instanceof ApiError && e.code === 'group_full');
       setFailed(true);
     } finally {
@@ -839,7 +841,7 @@ export function ChildRequestCard({ card, onChanged, drop }: { card: RequestInfo;
     ? card.state === 'yes' ? (card.mine === 'yes' || !card.by ? (entry ? t.youSaidYes : t.approved) : fill(t.answeredBy, { name: card.by }))
       : card.state === 'no' ? t.youSaidNo
       : open ? null : card.canStill?.length ? fill(t.youSaidNoOthers, { names: card.canStill.join(', ') }) : t.youSaidNo
-    : card.state === 'yes' ? (entry ? (card.room_vote === 'in' ? t.voteIn : card.room_vote === 'no' ? t.voteNo : card.room_vote === 'cancelled' ? t.voteCancelled : card.room_vote === 'ended' ? t.voteEnded : t.parentYes) : t.backIn) : card.state === 'no' ? ((card.parents ?? 1) > 1 ? t.childNoAll : t.childNo) : null;
+    : card.state === 'yes' ? (entry ? (card.room_vote === 'in' ? t.voteIn : card.room_vote === 'no' ? t.voteNo : card.room_vote === 'cancelled' ? t.voteCancelled : card.room_vote === 'ended' ? t.voteEnded : t.parentYes) : t.backIn) : card.state === 'no' ? (card.invited ? copy.family.askRefused : (card.parents ?? 1) > 1 ? t.childNoAll : t.childNo) : null;
   return (
     <section ref={handover} className={drop ? 'pc-vote pc-drop' : 'pc-vote'} aria-labelledby={`req-${card.id}`} tabIndex={-1}>
       <p className="pc-vote-label">{parent ? fill(t.labelParent, { name: card.child }) : t.labelChild}</p>
@@ -855,7 +857,9 @@ export function ChildRequestCard({ card, onChanged, drop }: { card: RequestInfo;
         </div>
       )}
       {failed && <p className="msg err" role="status">{full ? copy.list.full : copy.errors.generic}</p>}
-      {!parent && card.state === 'asked' && <p role="status"><strong>{entry ? t.waitingEntry : t.waiting}</strong> {entry ? t.waitingEntryNote : t.waitingAgain}</p>}
+      {!parent && card.state === 'asked' && (card.invited
+        ? <p role="status"><strong>{copy.family.askingParent}</strong></p>
+        : <p role="status"><strong>{entry ? t.waitingEntry : t.waiting}</strong> {entry ? t.waitingEntryNote : t.waitingAgain}</p>)}
       {line && <p role="status">{line}</p>}
       {parent && entry && card.state === 'yes' && (card.mine === 'yes' || !card.by) && (card.room_vote == null || card.room_vote === 'waiting') && <p className="note">{t.youSaidYesNote}</p>}
       {!parent && entry && card.state === 'yes' && (card.room_vote == null || card.room_vote === 'waiting') && <p className="note">{t.voting}</p>}

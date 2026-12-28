@@ -14,8 +14,14 @@ export function newestUnread(unreadAt: ReadonlyMap<number, string>, chats: Pick<
 
 export const badge = (n: number): string => (n > 99 ? '99+' : String(n));
 
-export const askOpened = <C extends Pick<DirectSummary, 'unread' | 'count' | 'askOnly'>>(c: C): C =>
-  c.askOnly ? { ...c, unread: false } : { ...c, count: Math.max((c.count ?? 0) - 1, 0) };
+export const askOpened = <C extends Pick<DirectSummary, 'unread' | 'count' | 'askOnly'>>(c: C, seen = 1, all = true): C =>
+  c.askOnly && all ? { ...c, unread: false } : { ...c, count: Math.max((c.count ?? 0) - seen, 0) };
+
+export function seenAsks<C extends Pick<DirectSummary, 'unread' | 'count' | 'askOnly' | 'familyKey' | 'askKeys'>>(c: C, seen: ReadonlySet<string>): C {
+  const keys = [...(c.familyKey != null ? [c.familyKey] : []), ...(c.askKeys ?? [])];
+  const n = keys.filter((k) => seen.has(k)).length;
+  return n ? askOpened(c, n, n === keys.length) : c;
+}
 
 export function withActs<C extends Pick<DirectSummary, 'unread' | 'count' | 'asks' | 'acts' | 'actsCounted' | 'actsOnly'>>(c: C, seen: ReadonlySet<string>): C {
   if (!c.acts) return c;
@@ -32,10 +38,10 @@ export function openedChat<C extends Pick<DirectSummary, 'unread' | 'count' | 'a
   return fresh ? { ...c, count: fresh } : { ...c, unread: false };
 }
 
-export function waitingElsewhere(roomInvites: number, askKeys: readonly string[], chats: Pick<DirectSummary, 'unread' | 'familyKey'>[], seen: ReadonlySet<string>): number {
-  const rows = chats.filter((c) => c.familyKey != null && !seen.has(c.familyKey));
-  const shown = new Set(rows.filter((c) => c.unread).map((c) => c.familyKey!));
-  return roomInvites + new Set([...askKeys.filter((k) => !seen.has(k)), ...rows.map((c) => c.familyKey!)]).size - shown.size;
+export function waitingElsewhere(roomInvites: number, askKeys: readonly string[], chats: Pick<DirectSummary, 'unread' | 'familyKey' | 'askKeys'>[], seen: ReadonlySet<string>): number {
+  const rows = chats.flatMap((c) => [...(c.familyKey != null ? [c.familyKey] : []), ...(c.askKeys ?? [])].flatMap((key) => (seen.has(key) ? [] : [{ key, unread: c.unread }])));
+  const shown = new Set(rows.filter((r) => r.unread).map((r) => r.key));
+  return roomInvites + new Set([...askKeys.filter((k) => !seen.has(k)), ...rows.map((r) => r.key)]).size - shown.size;
 }
 
 export function unreadTotal(

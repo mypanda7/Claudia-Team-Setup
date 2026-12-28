@@ -1,3 +1,4 @@
+import type { ChatEvent } from '@app/shared';
 import { withLine } from '@app/shared';
 import type { Item } from './useChat.ts';
 
@@ -16,6 +17,20 @@ export function keepUnsent(prev: Item[], page: Info[]): Item[] {
     out = [...out.slice(0, floor), ...withLine<Item>(out.slice(floor), { ...x, m: freshQuote(x.m, page) }, x.m.createdAt, (o) => (o.kind === 'message' ? o.m.createdAt : undefined))];
   }
   return out;
+}
+
+export function systemItem(e: ChatEvent): Extract<Item, { kind: 'system' }> {
+  const p = e.payload as { key: string; vars?: Record<string, string> };
+  return { kind: 'system', id: `e${e.id}`, key: p.key, vars: p.vars ?? {}, ...(e.from === 'muted' ? { quiet: true } : {}) };
+}
+
+export function placeLines(items: Item[], lines: ChatEvent[] = [], hasOlder: boolean): Item[] {
+  const ids = new Set(lines.map((e) => `e${e.id}`));
+  const list = items.filter((x) => !(x.kind === 'system' && ids.has(x.id)));
+  const oldest = list.find((x): x is Message => x.kind === 'message' && x.m.id > 0)?.m.createdAt;
+  return lines
+    .filter((e) => !(hasOlder && oldest && Date.parse(e.createdAt) <= Date.parse(oldest)))
+    .reduce((out, e) => withLine<Item>(out, systemItem(e), e.createdAt, (x) => (x.kind === 'message' ? x.m.createdAt : undefined)), list);
 }
 
 export const unsentQuotes = (items: Item[], page: Info[]): Item[] => items.map((x) => (x.kind === 'message' && x.pending ? { ...x, m: freshQuote(x.m, page) } : x));

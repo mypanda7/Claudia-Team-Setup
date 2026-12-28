@@ -50,7 +50,31 @@ export interface AnonProfile {
   avatar: string;
   avatarUrl: string | null;
   shortIntro: string | null;
+  shoutOut: string | null;
+  searchable: boolean;
+  stars: number;
+  searchAsk?: 'waiting' | 'declined' | null;
 }
+
+export interface PublicProfile {
+  handle: string;
+  avatar: string;
+  photo: boolean;
+  stars: number;
+  shoutOut: string | null;
+  shortIntro: string | null;
+}
+
+export type PersonFound = Pick<PublicProfile, 'handle' | 'avatar' | 'photo'>;
+export const peopleSearch = (typed: string): string | null => /^@?([A-Za-z0-9_]{2,20})$/.exec(typed.trim())?.[1] ?? null;
+
+export const FAMILY_CONTROLS = ['approve', 'notify', 'view', 'none'] as const;
+export type FamilyControl = (typeof FAMILY_CONTROLS)[number];
+export const SAFETY_SWITCH_LABELS = { searchable: 'Searchable Profile', findByEmail: 'Let people find me by email' } as const;
+
+export const FAMILY_LINE_KEYS = ['parentSaidYes', 'parentSaidYesMessage', 'parentSaidYesAnon', 'headsUpOn', 'headsUpOnAnon', 'headsUpOff', 'headsUpOffAnon', 'headsUpControl', 'headsUpBlocked', 'headsUpBlockedAnon', 'headsUpUnblocked', 'headsUpUnblockedAnon', 'headsUpParentBlocked', 'headsUpParentUnblocked'] as const;
+
+export const FAMILY_CONTROL_LABELS: Record<FamilyControl, string> = { approve: 'Requires Approval', notify: 'Notify Parent', view: 'View Only', none: 'Independent Child' };
 
 export interface Me {
   anon?: AnonProfile;
@@ -80,6 +104,11 @@ export interface Me {
   lastGroupId: number | null;
   mode: Mode;
   findByEmail: boolean;
+  searchable: boolean;
+  searchAsk?: 'waiting' | 'declined' | null;
+  findAsk?: 'waiting' | 'declined' | null;
+  needsYes?: true;
+  parentSees?: true;
   inviteUrl: string | null;
 }
 
@@ -179,6 +208,10 @@ export interface DirectSummary {
   familyAsk?: number;
   familyKey?: string;
   askOnly?: true;
+  checks?: number;
+  messageAsks?: MessageAsk[];
+  parentAsks?: ParentAsk[];
+  askKeys?: string[];
   asks?: number;
   acts?: string[];
   actsCounted?: number;
@@ -198,6 +231,36 @@ export interface BlockedPerson {
   avatar: string;
   avatarUrl: string | null;
   anon?: true;
+  ask?: 'waiting' | 'declined';
+}
+
+export interface MessageAsk {
+  id: number;
+  other: string;
+  anon?: string;
+}
+
+export interface ParentAsk {
+  id: number;
+  name: string;
+}
+
+export interface ParentInvite {
+  id: number;
+  email: string;
+  state: 'waiting' | 'declined';
+  declined?: true;
+  asking?: true;
+  refused?: true;
+  againAt?: string;
+  never?: true;
+}
+
+export interface ParentInvitesView {
+  canAddParent: boolean;
+  sent: ParentInvite[];
+  incoming: { id: number; handle: string; avatar: string }[];
+  blocked: { id: number; handle: string; avatar: string }[];
 }
 
 export interface FamilyRow {
@@ -212,6 +275,47 @@ export interface FamilyRow {
   email: string | null;
   notices?: string[];
   ageAsk?: { to: AgeBand; from?: string; undated?: true };
+  searchAsk?: { from?: string; undated?: true };
+  findByEmail?: true;
+  findAsk?: true;
+  control?: FamilyControl;
+  searchable?: true;
+  anonSearchAsk?: { name: string; from?: string; undated?: true };
+  anonSearchable?: string;
+  parentAsks?: ParentAsk[];
+  childBlocked?: Omit<BlockedPerson, 'avatarUrl' | 'ask'>[];
+  unblockAsks?: { id: number; name: string; anon?: string }[];
+  anon?: { handle: string; avatar: string; avatarUrl: string | null };
+  messageAsks?: MessageAsk[];
+}
+
+export interface MessageAsk {
+  id: number;
+  other: string;
+  anon?: string;
+}
+
+export interface ParentAsk {
+  id: number;
+  name: string;
+}
+
+export interface ParentInvite {
+  id: number;
+  email: string;
+  state: 'waiting' | 'declined';
+  declined?: true;
+  asking?: true;
+  refused?: true;
+  againAt?: string;
+  never?: true;
+}
+
+export interface ParentInvitesView {
+  canAddParent: boolean;
+  sent: ParentInvite[];
+  incoming: { id: number; handle: string; avatar: string }[];
+  blocked: { id: number; handle: string; avatar: string }[];
 }
 
 export interface FamilyBlocked {
@@ -241,6 +345,8 @@ export interface DirectView extends DirectSummary {
   muted: boolean;
   accepted: boolean;
   opened: boolean;
+  parentAsk?: 'waiting' | 'no';
+  parentChecks?: { linkId: number; inviteId: number; child: string }[];
 }
 
 export interface LinkPreview {
@@ -377,6 +483,7 @@ export interface ChildRequestCard {
   by?: string;
   mine?: 'yes' | 'no';
   canStill?: string[];
+  invited?: true;
   parents?: number;
   room_vote?: 'waiting' | 'in' | 'no' | 'cancelled' | 'ended';
 }
@@ -404,7 +511,7 @@ export interface SyncResponse {
   joinAgain?: JoinAgain;
   childRequests?: ChildRequestCard[];
   parentNeeded?: true;
-  myRequest: { kind: 'rejoin' | 'ask_to_join' | 'ask_for_invite' | 'ai_invite';   parent?: 'waiting' | 'no'; state: 'pending' | 'accepted' | 'cancelled' | 'declined'; message?: string | null; questions?: { id: number; question: string; answer: string | null }[] } | null;
+  myRequest: { kind: 'rejoin' | 'ask_to_join' | 'ask_for_invite' | 'ai_invite';   parent?: 'waiting' | 'no';   invited?: true; state: 'pending' | 'accepted' | 'cancelled' | 'declined'; message?: string | null; questions?: { id: number; question: string; answer: string | null }[] } | null;
 }
 
 export function withLine<T>(items: T[], line: T, at: string, sentAt: (item: T) => string | undefined): T[] {

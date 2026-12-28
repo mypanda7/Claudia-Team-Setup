@@ -207,6 +207,7 @@ export function AvatarPicker(props: {
   onUpload?: (file: File) => void;
   uploadError?: string | null;
   uploadLabel?: string;
+  samePhoto?: boolean;
   busy?: boolean;
   title?: string;
   first?: { emoji: string; name: string };
@@ -254,6 +255,7 @@ export function AvatarPicker(props: {
             {props.uploadLabel ?? copy.avatar.upload}
           </button>
           {props.uploadError && <p className="msg err" role="alert">{props.uploadError}</p>}
+          {props.samePhoto && <p className="note" role="status">{copy.avatar.samePhoto}</p>}
         </>
       )}
     </Sheet>
