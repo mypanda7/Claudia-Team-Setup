@@ -3141,11 +3141,18 @@ def practice_push(top: str, sha: str, record: Path) -> list:
             return str(e)[6:].split("; nothing pushed")[0]
         return ""
 
+    from unittest import mock
     print(f"practice push of {sha[:7]} (1 to 3 minutes)", flush=True)
     try:
         repo = main_of(top)
         team = repo_top(repo)[1]
-        folder = main_of(record_place(record)[0]) if team else repo
+        project = main_of(record_place(record)[0])
+        folder = project if team else repo
+        origin = repo / re.sub(r"^file://(?:/(?=\w:))?", "", run_git(repo, "remote", "get-url", "origin").strip())
+        unfit = ("its origin is a copy on this computer, whose main can be old" if origin.is_dir() and run_git(origin, "remote").strip() else
+                 "" if team or os.path.samefile(project, repo) else "the record is in another checkout")
+        if unfit:  # not the repository the push will judge
+            print(f"nothing here stops the test: {unfit}; a git worktree gets the full check")
         for at in {repo, folder}:  # no pipes and a time limit, so a dead network cannot hold the test
             subprocess.run(["git", "-C", str(at), "fetch", "-q", "origin", "main"], check=True, timeout=60, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -3181,7 +3188,8 @@ def practice_push(top: str, sha: str, record: Path) -> list:
         if bare:
             stops.append(f"{', '.join(bare)} on no COMMIT line: put `COMMIT: <id> <subject>` for each under ## Result of its record")
         # page_gate names the page's missing approval first, so what comes after it there is asked here
-        stale, source = page_stale(sha, repo, folder if folder != repo else None)
+        with mock.patch.dict(os.environ, GIT_HTTP_LOW_SPEED_LIMIT="1", GIT_HTTP_LOW_SPEED_TIME="60"):  # it fetches by itself
+            stale, source = page_stale(sha, repo, folder if folder != repo else None)
         if stale and not source and run_git(repo, "diff", "--name-only", base, sha, "--", PAGE, f":(exclude){PAGE}/sync.mjs",
                                             f":(exclude){PAGE}/.gitattributes"):
             stops.append(f"the Claudia page copy is stale for {len(stale)} file(s) (first: {stale[0]}): run the page sync (sync.mjs) and commit it")
@@ -3195,6 +3203,9 @@ def practice_push(top: str, sha: str, record: Path) -> list:
         shaped = outgoing_secrets(repo, base, sha, folder)
         if shaped:
             stops.append(f"secret shape in {', '.join(shaped[:5])}: take it out of that commit itself, a later commit does not help")
+        if unfit:
+            print("".join(f"seen: {x}\n" for x in stops), end="")
+            return []
         return stops
     except (Exception, SystemExit) as e:
         print(f"practice push not done ({type(e).__name__}: {' '.join(str(e).split())[:200]}); the test starts")
@@ -3409,6 +3420,22 @@ def practice_selftest() -> None:
         commit(mine, {"c.txt": "1\n"})
         commit(mine, {"c.txt": "2\n"})
         starts("behind the live version", run(mine), "not on top of the live version")
+        # and a plain clone, which is not what a push would judge: of a local checkout with an old main, then of a project
+        git(copy, "checkout", "-q", "--detach", tip)
+        git(copy, "push", "-q", "origin", "HEAD:main")
+        for case, source, live, why in (("a clone of a local checkout", team, str(team) + ".git", "its origin is a copy on this computer"),
+                                        ("a project's clone", str(app) + ".git", str(app) + ".git", "the record is in another checkout")):
+            clone = home / case.replace(" ", "-")
+            git(home, "clone", "-q", str(source), str(clone))
+            git(clone, "fetch", "-q", live, "main")
+            git(clone, "checkout", "-q", "--detach", "FETCH_HEAD")
+            commit(clone, {".handoff/t/record-old.md": "## Result\n"})
+            one = commit(clone, {"d.txt": "1\n"})
+            commit(clone, {"d.txt": "2\n"})
+            starts(case, run(clone), f"nothing here stops the test: {why}", "a git worktree gets the full check", "\nseen: ", one)
+        one = commit(app, {"e.txt": "1\n"})
+        commit(app, {"e.txt": "2\n"})
+        stopped("a main checkout", run(app), f"STOP: {one} on no COMMIT line")
         git(app, "remote", "set-url", "origin", str(home / "gone.git"))
         git(mine, "checkout", "-q", "--detach", "origin/main")
         starts("a fault of its own", run(mine), "practice push not done (", "the test starts")
