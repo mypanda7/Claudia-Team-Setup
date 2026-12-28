@@ -2680,7 +2680,8 @@ class Stall:
 
 
 def owner_unasked(state_dir, project):
-    """(M0855, M0899) `stall-check`'s last lines, none when no card waits for the owner: `Hold: owner`, "Waiting for: owner" or a sentence of owner_waits.
+    """(M0855, M0899) `stall-check`'s last lines, none when no card waits for the owner: `Hold: owner`, "Waiting for: owner", a sentence of owner_waits,
+    or one that WAITS_OWNER reads and the board save lets through for its queued or "not due" mark.
     `owner, no question:` has the cards with no mark on that wait, with an id that is neither an open or kept question nor an answer still to be handed
     over, or with a question queued for a session that has nothing open; what else its session has open does not matter. `owner, not due:` has
     the others that are not due yet, push holds too. A card whose question is open is on neither. An unreadable board, session list or queue is
@@ -2689,9 +2690,14 @@ def owner_unasked(state_dir, project):
     reg, doc = load_registry(project), board_doc(project)
     if reg is None or doc["state"] != "ok":
         return unknown
-    try:  # as written: board_doc takes a push hold out that no dry run proved
+    written, head = {}, []
+    try:  # as written and as the save reads it: board_doc cuts long cells and takes a push hold out that no dry run proved
         with open(board_path(project), "rb") as f:
-            written = {r["line"]: r["stage"] for r in parse_kanban(f.read().decode("utf-8"))[1]}
+            for i, line in enumerate(f.read().decode("utf-8").split("\n")):
+                cells = _cells(line) if line.lstrip().startswith("|") else []
+                if {"piece", "stage"} <= {c.casefold() for c in cells}:
+                    head = [c.casefold() for c in cells]
+                written[i] = dict(zip(head, cells))
     except (OSError, TypeError, UnicodeDecodeError):
         return unknown
     team = team_rows(reg, None, project)
@@ -2706,32 +2712,44 @@ def owner_unasked(state_dir, project):
     for r in doc["rows"]:
         if r["col"] in ("done", "good") or not r["n"]:  # as card_mover, but a card in Ready to push has a push hold to list
             continue
-        stage = written.get(r["line"], r["stage"])
+        stage, nxt = (written.get(r["line"], r).get(k) or "" for k in ("stage", "next"))
         now = stage_parts(stage)[0]
         who = hold_who(stage) or re.sub(r"\([^()]*\)", "", (r.get("waiting") or {}).get("who") or "")
         tag, push = HOLD_TAG.search(now), PUSH_DUE.search(now)
         queued = re.findall(r"\bsession\s+([^|;()]+?)\s*\(question queued\)", tag[1] if tag else "", re.I)
         own = next((titles[x.casefold()] for x in r.get("assigned") or () if x.casefold() in titles), None)
-        waits = [s for _, s in owner_waits(stage, r["next"])]
+        # that hold covers the card's other waits only in the form the save takes (QUEUED_HOLD in team.py)
+        covered = re.search(r"(?<![`'\"\w])Hold:\s*session\s+[^.(;|]+?\s*\(question queued\)(?=\s*(?:[.;|]|Needs you:|Assigned:|Waiting for:|$))", now, re.I)
+        waits, more = [s for _, s in owner_waits(stage, nxt)], []
+        for parts in (sentences(stage), sentences(nxt)):  # "Waiting for: ... owner" may run over more than one sentence
+            spans, at = [m.span() for m in WAITS_OWNER.finditer(" ".join(parts))], 0
+            for s in parts:
+                if (QUEUED_MARK.search(s) or LATER_MARK.search(s)) and any(a < at + len(s) and at < b for a, b in spans):
+                    more.append(s)
+                at += len(s) + 1
         if "owner" in (x.strip().casefold() for x in who.split(",")) and not push:
             # a question still open may be named anywhere on the card, as in `Needs you:`; any other mark stands beside the tag
-            every = sentences(stage) + sentences(r["next"])
+            every = sentences(stage) + sentences(nxt)
             waits.append(" ".join([s for s in every if re.search(r"\b(?:Hold|Waiting for):", s, re.I)] + QUESTION_ID.findall(" ".join(every))))
-        if not (waits or queued or push):
+        if not (waits or more or queued or push):
             continue
         if queue is None:
             return unknown
-        due, keys, sessions = bool(push), [], list(queued)
+        due, keys, spare, sessions = bool(push), [], [], list(queued)
         for s in waits:
             if ids.intersection(QUESTION_ID.findall(s)):
-                continue
-            if LATER_MARK.search(s):
+                more.append(s)  # its question is open; a queued mark beside it is another one
+            elif LATER_MARK.search(s):
                 due = True
             elif QUEUED_MARK.search(s):
                 sessions += QUEUED_MARK.findall(s)
-            elif not queued:
-                keys.append(own)
-        keys += [key for key in (titles.get(x.strip().casefold()) for x in sessions) if key not in asked]
+            elif not covered:
+                (spare if queued else keys).append(own)
+        lost = lambda said: [key for key in (titles.get(x.strip().casefold()) for x in said) if key not in asked]
+        keys += lost(sessions)
+        due = due or any(LATER_MARK.search(s) for s in more)
+        # these only add a card that is not listed yet, once
+        keys = keys or (spare + lost(x for s in more if not LATER_MARK.search(s) for x in QUEUED_MARK.findall(s)))[:1]
         for key in dict.fromkeys(keys):
             miss.setdefault(key, []).append(r["n"])
         if due and not keys:
@@ -24267,6 +24285,23 @@ def owner_unasked_selftest(tmp):
                 ("live. It needs your yes", "Assigned: Ann", None), ("queued on the Wishlist. Hold: owner", "Assigned: Ann", None)):
             got = says((stage, nxt))
             assert got == ([want + " cards=1"] if want else []), (stage, nxt, got, want)
+        # what the save lets through for a queued or "not due" mark is judged here too: the words of WAITS_OWNER beside those of owner_waits
+        for words in ("It is your call%s", "It waits for the owner%s", "It is the owner's call%s", "Needs you: a yes%s", "It waits for your push word%s",
+                      "It waits for the owner's yes%s", "It needs your yes%s", "Waiting for: Cy%s. The owner knows", "Waiting for: Cy. The owner knows%s",
+                      "x" * 7000 + " your call%s", "It is your call (" + asked + ")%s"):
+            for mark, want in ((" (question queued: Bob)", none("qa")), (" (question queued: Ann)", None), (" (question queued: Cy)", none("no session")),
+                               (" (not due: planning)", later("designer")), (" (not due: only if Bob finds a fault)", later("designer")),
+                               (" (not due: push word in Bob)", later("designer"))):
+                for stage, nxt in (("in build. " + words % mark, "Assigned: Ann"), ("in build", words % mark + ". Assigned: Ann")):
+                    got = says((stage, nxt))
+                    assert got == ([want + " cards=1"] if want else []), (words[-40:], mark, got, want)
+        call = "It is your call (question queued: Bob). "
+        for stage, nxt, want in (("in build. Hold: owner", call + "Assigned: Ann", none("designer")),  # listed already: the same way, once
+                                 ("in build", call + "It needs your yes (question queued: Bob). Assigned: Ann", none("qa")),
+                                 ("in build", call + "Needs you: a yes (question queued: Cy). Assigned: Ann", none("qa")),
+                                 ("in build", call + "It needs your yes (not due: planning). Assigned: Ann", none("qa")),
+                                 ("Hold: session Ann (question queued) x", "It needs your yes (%s). Assigned: Bob" % gone, none("qa"))):  # no such hold for the save
+            assert says((stage, nxt)) == [want + " cards=1"], (stage, nxt, says((stage, nxt)))
         hold, wait = ("queued. Hold: owner", "Assigned: Bob"), ("in build", "It needs your OK (not due: planning). Assigned: Bob")
         assert says(hold, wait, hold, ("in build", "It needs your OK. Assigned: Ann"), wait) == [
             none("qa cards=1,3; designer cards=4"), later("qa cards=2,5")]
