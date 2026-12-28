@@ -2752,6 +2752,11 @@ def command_words(text: str) -> list:
     return [w for w in words if w]
 
 
+def selftest_part(command: str) -> set:
+    """The part a records selftest is narrowed to: such a run is never the whole one (card 930)."""
+    return set(re.findall(r"""(?i)\bTEAM_SELFTEST_PART=["']?(\w+)""", command))
+
+
 def brief_commands(brief: str) -> list:
     return [part for _, value in red_values(brief, VERIFY_HEAD) for quoted in re.findall(r"`([^`\n]+)`", value) for part in quoted.split(" && ")]
 
@@ -2767,10 +2772,11 @@ def brief_command_problems(n: str, brief: str, result: str) -> list:
     shortcut: the words are matched in any order, and prose without backticks is not read."""
     # the command `records run` wrote is taken whole; a full or part run's line names none, so it shows none (card 912)
     heads = [m[1] for m in (RUN_LINE.fullmatch(v) for _, v in red_values(result, VERIFY_HEAD)) if m]
-    shown = [set(command_words(x)) for x in heads + NOT_SHOWN.findall(result)]
+    shown = [(set(command_words(x)), selftest_part(x)) for x in heads] + [(set(command_words(x)), set()) for x in NOT_SHOWN.findall(result)]
     out = []
     for command in brief_commands(brief):
-        if is_check(command) and not any(set(command_words(command)) <= have for have in shown):
+        if is_check(command) and not any(
+                set(command_words(command)) <= have and part <= selftest_part(command) for have, part in shown):
             out.append(f"the brief's VERIFY command `{command}` is not in {n}: run it and have its VERIFY line, "
                        f"or list it under NOT DONE, NOT RUN or NOT PROVEN")
     return out
@@ -2914,7 +2920,8 @@ def tool_lines(r: Path, n: str, text: str) -> tuple:
     for x in [x for x in runs if x["log"] in gone]:
         for command, args in asked.items():
             if is_check(command) and set(command_words(command)) <= set(command_words(" ".join(x["argv"]))) and not any(
-                    p["ok"] and p["order"] == newest[run_key(p)] and same(p, args) and not why_not(p) for p in runs):
+                    p["ok"] and p["order"] == newest[run_key(p)] and same(p, args)
+                    and selftest_part(" ".join(p["argv"])) <= selftest_part(command) and not why_not(p) for p in runs):
                 stops.append(f"the RUN WITHDRAWN line for runs/{x['log']} in {n} needs a pass of the brief's `{command}` after it, "
                              "on the newest commit: run it, a NOT RUN, NOT DONE or NOT PROVEN entry does not stand in for it")
     for x in runs:
@@ -3158,6 +3165,7 @@ def rec_run(a) -> None:
                "exit": None, "ok": False, "sha256": "", "line": "", "full": False}
     save_receipt(name, receipt)
     print(f"running on {head[:7]} in {top}; output: {part}", flush=True)
+    os.environ.pop("TEAM_SELFTEST_PART", None)  # a check is never narrowed from outside its own line (card 930)
     try:
         with open(part, "wb") as out:
             code = subprocess.call([program, *argv[1:]], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
@@ -3369,7 +3377,8 @@ def handoff_selftest() -> None:
             assert code == 0, (case, code, said)
         # card 866: a command in backticks on a brief's VERIFY line is shown as run, or listed as not run
         asks = "VERIFY: `python x/team.py records selftest` on a `git archive` copy, then `team.py git commit-team`.\n"
-        built = ran(sha, "npm run build")
+        built, narrowed = ran(sha, "npm run build"), "python heavy.py run env TEAM_SELFTEST_PART=lean_selftest "
+        part_run = ran(sha, narrowed + "python -B team.py records selftest")
         for brief, extra, named in (
                 (asks, "", True),
                 (asks, ran(sha, "team.py git selftest"), True),
@@ -3377,6 +3386,9 @@ def handoff_selftest() -> None:
                 (asks, ran(sha, "python -B hub.py selftest"), True),
                 (asks, own, True),  # a part run names no command, so the brief's own is still to be shown
                 (asks, own + "NOT RUN: every selftest\n", True),
+                # card 930: a run of one part shows only a brief's command that names the same part
+                (asks.replace("python", narrowed + "python"), part_run, False),
+                (asks, part_run, True),
                 ("VERIFY: `npm run build && npm test`.\n", built + ran(sha, "npm test"), False),
                 ("VERIFY: `npm run build && npm test`.\n", built, True),
                 (asks, "NOT RUN:\n- team.py records selftest: the caller runs it\n", False),
@@ -3998,6 +4010,9 @@ def tool_lines_selftest() -> None:
             kept_as.write_text(json.dumps({**seen, "argv": argv}), encoding="utf-8")
             variant(f"N1 {case}, the brief's command as NOT RUN", not_run, "needs a pass of the brief's", name="record-ask.md")
             variant(f"N1 {case}, only the pass before it", away(other), "needs a pass of the brief's", name="record-ask.md")
+        # card 930: nor does a pass of one part stand in for it
+        run("record-ask.md", py, "check.py", "more", "state", str(state), "TEAM_SELFTEST_PART=a")
+        variant("a part run after the withdrawn run", not_run, "needs a pass of the brief's", name="record-ask.md")
         run("record-ask.md", py, "check.py", "more", "state", str(state))
         variant("N1 one more argument, then the brief's command passes", away(other), f"runs/{other} is withdrawn", 0, "record-ask.md")
         fresh("record-refused.md")
@@ -4119,6 +4134,12 @@ def tool_lines_selftest() -> None:
         expect("a part run", code == 0 and f'VERIFY: own selftests on {sha[:7]} -> exit 0, "ALL PASSED of 2" (runs/' in result_of("record-part.md"), code, said)
         handoff("record-part.md", 5, "brief's VERIFY command `python team.py records selftest`", "a part run is not the brief's command")
         variant("a part run, the brief's command named as not run", under("NOT RUN: team.py records selftest"), "hand-off ok", 0, "record-part.md")
+
+        # card 930: a part set in the shell is on no line, so the command does not get it
+        write("record-shell.md", head + red)
+        env["TEAM_SELFTEST_PART"] = "a"
+        code, said = run("record-shell.md", py, "-c", "import os, sys; sys.exit('TEAM_SELFTEST_PART' in os.environ)", at=copy)
+        expect("a part set in the shell reached the command", code == 0, code, said)
 
         # B4: after a new commit every line is one of an older commit; a side commit; a full run on a later one that holds it
         newer = commit("b.txt", "a fix\n")
