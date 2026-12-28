@@ -420,7 +420,7 @@ SIGNED = ("/api/session/start", "/api/chat", "/api/chat/windows", "/api/chat/sen
           "/api/chat/retry", "/api/board/push/confirm", "/api/update", "/api/action")
 # (card 947) what a trusted phone may ask at the phone door, each written out: with the routes it is refused (phone_inside_selftest) this is all of
 # today's port, so a new route there is not open to phones by itself
-PHONE_GETS = OPEN_GETS + ("/api/leads", "/api/groups", "/api/notices")
+PHONE_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows", "/api/leads", "/api/groups", "/api/notices")
 PHONE_POSTS = ("/api/session/start", "/api/tasks", "/api/chat/send", "/api/chat/revoke", "/api/board", "/api/chat/file", "/api/chat/drop", "/api/chat/read",
                "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/chat/media", "/api/chat/history", "/api/chat/clear",
                "/api/board/comment", "/api/chat/react", "/api/chat/delete", "/api/leads", "/api/groups", "/api/notices", "/api/chat/retry",
@@ -7947,6 +7947,9 @@ class ChatStore:
     def _cut_phones(self):  # lock held: every window and waiting message of a phone that is not trusted (any more)
         lost = lambda pair, device: str(device).startswith("m:") and not self.phones.known(device[2:])
         self._cut([i for i, p in self.pairs.items() if lost(i, p.get("device"))], True, lost)
+        for row, owed in list(self.awaiting.items()):  # nor is an answer to it still taken, though its window lapsed long ago
+            if lost(*self.senders.get(owed[1], (None, None))):
+                del self.awaiting[row]
 
     def verify(self, method, target, port, pid, seq, nonce, body, sig, extra="", list_only=False, phone=False):
         """The pairing's secret when the signature holds and seq is new, else None. phone: asked at the phone door, where only a phone's window
@@ -17073,7 +17076,8 @@ def phone_inside_selftest(tmp):
         excluded = SESSION_ROUTES + ("/api/health", "/api/chat/pair-code", "/api/chat/pair", "/api/device/login", "/api/device/password",
                                      "/api/device/password/set", "/api/chat/others")
         assert not set(PHONE_POSTS + PHONE_GETS) & set(excluded) and set(PHONE_POSTS) == set(POSTS) - set(excluded), "a route of today's port is neither open nor shut for phones"
-        assert set(PHONE_GETS) == set(OPEN_GETS) | {"/api/leads", "/api/groups", "/api/notices"}
+        reads_in = {"/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows", "/api/leads", "/api/groups", "/api/notices"}
+        assert set(PHONE_GETS) == reads_in and set(OPEN_GETS) <= reads_in, "a page read is open to phones, or a new one is not decided on"
         for route in excluded:
             for method in ("GET", "POST"):
                 assert a.call(method, route)[0] == 404, "an excluded route answered a trusted phone: " + route
@@ -17165,6 +17169,10 @@ def phone_inside_selftest(tmp):
         assert [b.login() for _ in range(DEVWIN + 1)] == [200] * DEVWIN + [409] and cs._slots() == 0 and not cs._full()
         assert b.call("POST", "/api/chat/send", {"row": "designer", "text": "b waits"})[0] == b.call("POST", "/api/chat/send", {"row": "entire", "text": "b to all"})[0] == 200
         assert waits("b waits") == 1 and waits("b to all") == 4, waits("b to all")
+        for row, p, text in (("developer", b, "b asks"), ("designer", a, "from the phone")):  # handed out, and an answer is owed
+            if p is b:
+                assert b.call("POST", "/api/chat/send", {"row": row, "text": text})[0] == 200
+            cs.awaiting[row] = ("sid", next(m["id"] for m in cs.convs[row] if m["text"] == text), cs.clock())
         for p in cs.pairs.values():
             p["seen"] -= LEASE + 1 if p["device"] == "m:" + b.id else 0
         assert b.call("GET", "/api/board")[0] == 404 and not any(p["device"] == "m:" + b.id for p in cs.pairs.values())
@@ -17173,6 +17181,7 @@ def phone_inside_selftest(tmp):
         # removed: at once, all of it, and nobody else's
         assert cs.phone_remove(b.id) is True and cs.phone_remove(b.id) is False
         assert not waits("b waits") + waits("b to all") + waits("b now"), "a removed phone's waiting message would still be given"
+        assert set(cs.awaiting) == {"designer"}, "an answer to a removed phone's message would still be taken: %s" % list(cs.awaiting)
         b.out("removed")
         assert a.call("GET", "/api/board")[0] == 200 and waits("from the phone") == 1, "another phone went too"
         for p in (db_file(sd, pj), db_file(sd, pj) + ".bak"):
@@ -17196,10 +17205,11 @@ def phone_inside_selftest(tmp):
         assert (not got or got.startswith(b"HTTP/1.0 404")) and len(cs.files) == files, "a removed phone's upload was kept: %s" % got[:80]
 
         # `phone close` with the hub up: every phone goes, what it sends just then too; so does a close and an on between two looks
-        s = upload(a, 90000, 100)
+        s, half = upload(a, 90000, 100), socket.create_connection(("127.0.0.1", door[0]), 5)
+        half.sendall(b"GET / HTTP/1.1\r\n")
         assert until(lambda: cs.pairs[a.pair]["seq"] == a.seq, 5)
         t0 = time.monotonic()
-        assert phone_cmd("close", pj, sd) == (0, "phone door: closed") and rest(s) == b"" and time.monotonic() - t0 < 5, "a close left an upload under way"
+        assert phone_cmd("close", pj, sd) == (0, "phone door: closed") and rest(s) == rest(half) == b"" and time.monotonic() - t0 < 4, "a close left a request under way"
         assert not waits("from the phone") and store(db=cs.db) == {}
         assert phone_cmd("on", pj, sd, host, door[0])[0] == 0
         a.out("close, then on")
