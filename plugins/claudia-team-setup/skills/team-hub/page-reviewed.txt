@@ -30,3 +30,7 @@ a50abc7231e5a61f37f4849d03cd0c0c  a yes or no check, app/src/hub/Switches.tsx
 8601ace33e4a9bdbbe14b8dde18063c0  the same check, second place, app/src/hub/link.ts
 527cd53c204bd89f50002c41264fa141  phone push registration, app/src/lib/pushNative.ts
 4f05ce2144038fdc28d674a99cec802c  a yes or no check, app/src/hub/Switches.tsx
+# Looked at again for source 2bcc239, assets/hub-BqHxwn8_.js (Marshal PASS, 2026-12-28).
+82852292648a5b66957fde1024c7153e  phone push registration, app/src/lib/pushNative.ts
+3c94b8d9fdf8cbd6ec95f810df7745f4  the hub's stand-in session object, app/src/hub/session.ts
+9ad9861c39ba617b9304eac4f962da66  a yes or no check, app/src/hub/Switches.tsx
