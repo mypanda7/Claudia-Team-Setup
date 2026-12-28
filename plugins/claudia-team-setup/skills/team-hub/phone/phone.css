@@ -1,0 +1,28 @@
+/* The request page: hand-written, nothing shared with the main page's bundle. Colours are copied from its tokens, light and dark. */
+@font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(/phone-400.woff2) format("woff2"); }
+@font-face { font-family: Inter; font-weight: 600; font-display: swap; src: url(/phone-600.woff2) format("woff2"); }
+@font-face { font-family: Inter; font-weight: 800; font-display: swap; src: url(/phone-800.woff2) format("woff2"); }
+:root {
+  color-scheme: light dark;
+  --bg: #F8FFF0; --fg: #211C25; --muted: #5c5660; --accent: #65B82E; --accent-fg: #211C25;
+  --btn-a: #a5e66f; --btn-b: #72c63a; --btn-edge: #3f7d1a; --orb: rgb(101 184 46 / .10); --orb-2: rgb(101 184 46 / .07);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #16121a; --fg: #f4f8ec; --muted: #a8a3ad; --btn-edge: transparent; --orb: rgb(101 184 46 / .20); --orb-2: rgb(101 184 46 / .12); }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; font: 1rem/1.6 Inter, system-ui, sans-serif; background: var(--bg); color: var(--fg); -webkit-text-size-adjust: 100%; }
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: radial-gradient(60vmax 60vmax at 0 8%, var(--orb), transparent 70%), radial-gradient(70vmax 70vmax at 110% 85%, var(--orb-2), transparent 70%); }
+main { max-width: 420px; margin: 0 auto; padding: 56px 28px 24px; text-align: center; }
+.mark { font-size: 56px; line-height: 1; }
+h1 { margin: 14px 0 8px; font-size: 1.35rem; font-weight: 800; line-height: 1.4; }
+h1:focus { outline: none; } /* moved there by the script for a screen reader: nothing to press */
+p { margin: 0 0 20px; text-wrap: balance; }
+h1 + .btn { margin-top: 12px; }
+.note { margin: -8px 0 0; color: var(--muted); font-size: .85rem; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 12px 24px; border-radius: 999px; border: 1px solid var(--btn-edge); background: linear-gradient(120deg, var(--btn-a), var(--btn-b)); color: var(--accent-fg); font: 600 1rem Inter, system-ui, sans-serif; cursor: pointer; box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 24%, transparent), 0 0 14px color-mix(in srgb, var(--accent) 26%, transparent); transition: transform .35s cubic-bezier(.3, 2, .5, 1); }
+.btn:active { transform: scale(.92); }
+.btn[aria-busy] { cursor: progress; opacity: .7; }
+:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .btn { transition: none; } .btn:active { transform: none; opacity: .85; } }
