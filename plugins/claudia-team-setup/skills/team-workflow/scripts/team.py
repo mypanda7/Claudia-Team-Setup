@@ -4736,18 +4736,19 @@ def rec_git_selftest() -> None:
                 bad.append((claimed, body, wants, got))
         assert not bad, ("card 906 rows", bad)
         # card 914: a record that only mentions a replaced commit is let off by the record that claims its replacement and says so
-        says, seen_here = f"COMMIT: {more}\n{more} supersedes piece/old ({alone}).\n", mine + f"DEVIATION: see {alone}.\n"
+        says, seen_here = f"COMMIT: {more}\n\n{more} supersedes piece/old ({alone}).\n", mine + f"DEVIATION: see {alone}.\n"
         for i, (theirs, body, asked) in enumerate((
                 ("## Result\n" + says, seen_here, False),
+                (f"## Result\n{says}".replace("\n\n", "\n"), seen_here, True),  # right under a COMMIT line it is part of that line
                 *((f"## Result\nCOMMIT: {more}\n\n## {part}\n{more} supersedes {alone}.\n", seen_here, True) for part in ("Brief", "QA", "Audit")),
-                (f"## Result\nCOMMIT: {tests}\n{more} supersedes {alone}.\n", seen_here, True),  # the replacement is not claimed there
+                (f"## Result\nCOMMIT: {tests}\n\n{more} supersedes {alone}.\n", seen_here, True),  # the replacement is not claimed there
                 (f"## Result\nCOMMIT: {tests}\n\n## QA\nCOMMIT: {more}\n\n## Result\n{more} supersedes {alone}.\n", seen_here, True),
-                (f"## Result\n```\n{says}```\n", seen_here, True), (f"## Result\nCOMMIT: {more}\n{more} does not supersede {alone}.\n", seen_here, True),
+                (f"## Result\n```\n{says}```\n", seen_here, True), (f"## Result\nCOMMIT: {more}\n\n{more} does not supersede {alone}.\n", seen_here, True),
                 ("## Result\n" + says, mine + f"FIX: {alone} answers B1.\n", True), ("## Result\n" + says, mine + f"COMMIT: {alone}\n", True),
                 ("## Result\n" + says, seen_here + f"COMMIT: {kid}\n", True), ("## Result\n" + says + f"COMMIT: {kid}\n", seen_here, True),
-                (f"## Result\nCOMMIT: {twin}\n{twin} supersedes {alone}.\n", seen_here, True),
-                (f"## Result\nCOMMIT: {one}\n{twin} supersedes {alone}.\n", seen_here, True),
-                (f"## Result\nCOMMIT: {one}\n{one} supersedes {alone}.\n", seen_here, False))):
+                (f"## Result\nCOMMIT: {twin}\n\n{twin} supersedes {alone}.\n", seen_here, True),
+                (f"## Result\nCOMMIT: {one}\n\n{twin} supersedes {alone}.\n", seen_here, True),
+                (f"## Result\nCOMMIT: {one}\n\n{one} supersedes {alone}.\n", seen_here, False))):
             other.write_text(theirs, encoding="utf-8")
             if any(asks(alone) in x for x in red_line_problems(r, n, body)) != asked:
                 bad.append(i)
