@@ -106,8 +106,9 @@ Subcommands:
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
   stall-check [--project P] [--state-dir D]
                                            read-only: what the hub's watch saw last, idle sessions with or without cards, cards behind
-                                           sessions that are not idle (card 900), a stopped team, cards with no session and old holds, and waits for the owner
-                                           with no open question (M0855) (exit 0 nothing stalled, 1 something is, 3 no
+                                           sessions that are not idle (card 900), a stopped team, cards with no session and old holds; `owner, no question:`, cards
+                                           that wait for the owner with no question that covers the wait, also while their session has another one
+                                           open (M0855, M0899), and `owner, not due:`, the ones marked as not due yet and push holds (M0899) (exit 0 nothing stalled, 1 something is, 3 no
                                            reading or one over 5 minutes old) (card 772)
   withdraw [--project P] [--state-dir D]   run by a session: close its own open question, if any (stdin not read) (P258)
                                            the next one it has waiting then opens (card 772)

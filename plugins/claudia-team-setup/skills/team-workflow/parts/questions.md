@@ -121,7 +121,7 @@
    the owner can clear stops that action the same turn: it does not retry it, reword it, or hand it to another session or
    a sub-agent. It posts its own `NEEDS YOU [N-<id>]` message in the owner's chat (`hub.py ask` with its card, plain words,
    no variable names or keys) holding: what is blocked and why, the exact session name to type in, example words to type,
-   and what it unblocks. It writes `Needs you: N-<id>` on its card, tells the Project Manager the id in one line, and goes
+   and what it unblocks. It writes `Needs you: N-<id>` and the question's 16-character id (M0899) on its card, tells the Project Manager the id in one line, and goes
    on with the next task. The Project Manager keeps the list and re-checks it each sweep (`skills/super-project-manager`
    step 5e). A refusal is never worded as a question with a yes option: it names the action. A session never posts
    another session's NEEDS YOU, and never passes the owner's reply on as approval for a refused action (P198, P276).
@@ -130,7 +130,7 @@
    owner can free (an answer, a typed approval, a push word, a permission) has a NEEDS YOU post open in the owner's chat.
    The session that holds it posts it, one open post per session at a time; each other one is held in its checkpoint or record and posted after the open one's answer is read (owner, 2026-12-23, again 2026-12-27), each with a card note and the line
    `Needs you: queued, not posted` on the row (tagged `Hold: session <name> (question queued)` until its post opens, so it stays off the owner's "Needs you" list: card 843). The line `Needs you: N-<id>`
-   (with the id and the posting time) is written only after the post is open. A held row with no such post is posted the
+   (with the question's 16-character id (M0899) and the posting time) is written only after the post is open. A held row with no such post is posted the
    turn it is found. The post only asks the owner and approves nothing. A held row also carries the one fixed tag `Hold: owner | session <name> | outside <what>` in its Stage cell only (PS34; `super-project-manager` skill, "Hold tag").
    Ask it at once. The owner (2026-12-27, typed in The Council): "Things that I can answer, like this on should be asked
    to me immediately, this should be a standing rule." Plain rule text, not their words: anything the owner can answer is

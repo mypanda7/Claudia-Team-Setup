@@ -83,6 +83,8 @@ session` goes to the Project Manager. Also call out a question for the owner tha
 which the script cannot see. No line means it found none; `not proven`, or exit 3 (no line is printed then), proves nothing.
 Read the ages `hub.py open-questions` prints and name each question open for long with its session; look at each new `Claudia cannot:` question in the
 log, and call out one that Claudia could have carried (M0899).
+Compare the team sessions that run now with `.handoff/team-sessions.json`, and name each one that is not on that list: the guard that sends
+its questions to Claudia is off for it (M0899).
 
 **A. Helpers (sub-agents)**
 The rule: every session and agent splits its work into independent pieces and runs as many helpers at once as there are pieces.

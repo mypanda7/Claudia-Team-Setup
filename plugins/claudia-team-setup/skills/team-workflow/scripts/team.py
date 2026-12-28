@@ -1641,7 +1641,9 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
         stage, nxt = newest(row.get("stage", "")), newest(row.get("next", ""))
         assigned = any(ASSIGNED.search(newest(c)) for c in cells)
         said = (QUEUED_LINE.sub("", t) if QUEUED_HOLD.search(stage) else t for t in (stage, nxt))
-        waits = any(hub.WAITS_OWNER.search(t) for t in said) or re.match(r"\s*Owner:", nxt, re.I)
+        # the owner can't free it now: such a sentence asks for no `Hold: owner` (M0899)
+        due = lambda t: " ".join(s for s in hub.sentences(t) if not (hub.QUEUED_MARK.search(s) or hub.LATER_MARK.search(s)))
+        waits = any(hub.WAITS_OWNER.search(due(t)) for t in said) or re.match(r"\s*Owner:", nxt, re.I)
         if waits and not OWNER_HOLD.search(stage):
             stops.append(f"{who} says it waits on the owner but its Stage has no `Hold: owner` tag")
         if not assigned:
@@ -4364,6 +4366,17 @@ def board_hold_selftest() -> None:
                      "nothing needs your yes", "does not need your OK", "nothing is waiting on your answer", "not on your word"):  # no wait
             assert said("building, " + text) == ([], []), (text, said("building, " + text))
         one(no_q, "building, not waiting on your yes; the text needs your command")
+        # round 3: a wait whose question is queued or that is not due yet asks for no `Hold: owner`; an id alone, or a mark elsewhere, does not lift it
+        wait = "It waits for the owner's yes{}. Assigned: Builder"
+        for mark in (" (question queued: Builder)", " (not due: planning)", " (not due: only if a fault is found)", " (not due: push word in DevOps)"):
+            assert said("building", wait.format(mark)) == ([], []), (mark, said("building", wait.format(mark)))
+            assert said("building. " + wait.format(mark)) == ([], []), (mark, said("building. " + wait.format(mark)))
+            one(waits, "building", wait.format(". Later" + mark))
+            one(waits, "building" + mark, wait.format(""))
+            one(waits, "building", "Owner: decide" + mark + ". Assigned: Builder")
+            one(waits, "building", wait.format(mark) + ". It is the owner's call")
+        for mark in ("", f" ({qid})", " (not due: after the build)"):
+            one(waits, "building", wait.format(mark))
         one(no_q, f"building by your 1 ({qid}). Hold: owner (question {qid})", need.format(""))  # a mark stands in its own sentence
         for stage in ("building. Was: it needs your yes", "building (was: it needs your yes)", "live. It needs your yes",
                       queued + ". It waits for your yes"):
