@@ -101,8 +101,8 @@ not happen again." Each rule below comes from a mistake that happened more than 
     and list any difference in the record as a deviation. CHECK: `git grep` for each named helper on the worktree base.
 11. RULE: A piece that changes the team hub's script runs the team hub's full selftest with a `TEAM_HUB_STATE_DIR` of its
     own, once, on the card's final commit, below normal priority, in its turn as a heavy job (`team-workflow` skill, "Safe parallel
-    work", PS83); a test that times out is run again alone before it counts, and both results are reported (PS74). Save its
-    log, exit code and commit id. CHECK: the record's VERIFY line names exit 0 and the commit id before the hand-off to QA
+    work", PS83); a test that times out is run again alone before it counts, and both results are reported (PS74). Run it
+    through `team.py records run` (card 912). CHECK: the record has its VERIFY line, with exit 0 and the commit id, before the hand-off to QA
     (PS53).
 12. RULE: Every new test case gets its own RED run, taken with the new test in place and the fix not yet applied (the
     working tree before the fix, or the commit that adds only the tests); a test placed after another failing case is

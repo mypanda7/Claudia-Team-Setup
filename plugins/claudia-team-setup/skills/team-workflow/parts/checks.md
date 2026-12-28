@@ -84,8 +84,9 @@ disagrees with this list, the list wins (PS54).
     the combined check fails, check the cards one by one. Only the exact version that passed is released; any change means
     a new check (owner, 2026-12-26, PS94). A combined commit is never a way onto a release before item 22's passes
     (card 880). A covered commit is one the combined commit contains (`git merge-base
-    --is-ancestor <card commit> <combined commit>` exits 0); any other is not covered, whatever the record says. Each card's
-    VERIFY line names both its own commit and the combined one (PS94).
+    --is-ancestor <card commit> <combined commit>` exits 0); any other is not covered, whatever the record says. Run it
+    through `team.py records run` for the combined commit's record; `team.py records full-line <its log> <record>...` then writes
+    the line into each card's record (PS94, card 912).
 16. No re-audit when a merge changes no code (owner, 2026-12-24, PS54).
 17. All six size-and-theme views only when the layout changed (owner, 2026-12-24, PS54). Otherwise check the views the change can affect
     and write the other cells "not run: layout unchanged" (PS54).
@@ -93,7 +94,8 @@ disagrees with this list, the list wins (PS54).
     (owner, 2026-12-24, PS54). The records check asks for neither line (PS57).
 19. Before building, the brief lists three tests per piece (1 positive, 2 negative) and the screens to check, as the record lines
     `TESTS:` and `SCREENS: <list>` or `SCREENS: none: <why>`, written by whoever briefs, never by the builder; where a plan or
-    design brief is the brief, whoever sends it adds them. The briefer picks the negative ones by likelihood and harm. QA may
+    design brief is the brief, whoever sends it adds them, and runs `team.py records handoff --brief <record>` before the build:
+    it stops while the owner's words or SCREENS are missing (card 912). The builder runs the three tests before handing over (card 912). The briefer picks the negative ones by likelihood and harm. QA may
     swap a negative test that no longer fits the built change, saying why in one line (card 842). Items 8 and 11 still add tests (card 842).
 20. One QA round per card, not per piece: it starts when the card's last piece is committed and the check command is
     clean on a commit that holds them all, and runs on that commit; QA never waits for it in a sleep loop. For the split
@@ -116,7 +118,7 @@ disagrees with this list, the list wins (PS54).
     - Before the release is handed to QA, whoever joins it replays the candidate's own `team.py records handoff`, read-only,
       over each record that names a commit on no remote and is open or holds a commit of this release, and reviews every
       refusal: a right one goes back to the record's author, a wrong one falls under item 23, and no record is edited just to
-      pass (M0867). It does not find a wrong pass, a pushed record or what the secret guard misses (M0867). From the project
+      pass (M0867). A card that has already passed is not sent back for typed VERIFY lines: that refusal is noted, and only an open one runs its checks again (card 912, M0885). It needs the runs' logs on this machine: `~/.claude/claudia-team-setup/runs` (card 912). It does not find a wrong pass, a pushed record or what the secret guard misses (M0867). From the project
       root, with `T` the candidate's `team.py` and `C` the team repo work copy (`.` when the project names none), checked out
       at the candidate when the release is the team's. A record is open unless its last `QA:` or `VERDICT:` line begins with
       `PASS`; a passed one is still replayed when the release holds its commit (M0867):
