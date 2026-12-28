@@ -2688,6 +2688,12 @@ def brief_commands(brief: str) -> list:
     return [part for _, value in red_values(brief, VERIFY_HEAD) for quoted in re.findall(r"`([^`\n]+)`", value) for part in quoted.split(" && ")]
 
 
+def is_check(command: str) -> bool:
+    raw, words = command.split(), command_words(command)
+    return not (len(raw) < 2 or not RUNNER.search(raw[0].replace("\\", "/").rsplit("/", 1)[-1])
+                or "commit-team" in words or words[:2] == ["git", "archive"])
+
+
 def brief_command_problems(n: str, brief: str, result: str) -> list:
     """card 866: each such command is in a VERIFY line of the result, or under NOT DONE / NOT RUN / NOT PROVEN.
     shortcut: the words are matched in any order, and prose without backticks is not read."""
@@ -2696,11 +2702,7 @@ def brief_command_problems(n: str, brief: str, result: str) -> list:
     shown = [set(command_words(x)) for x in heads + NOT_SHOWN.findall(result)]
     out = []
     for command in brief_commands(brief):
-        raw, words = command.split(), command_words(command)
-        if (len(raw) < 2 or not RUNNER.search(raw[0].replace("\\", "/").rsplit("/", 1)[-1])
-                or "commit-team" in words or words[:2] == ["git", "archive"]):
-            continue
-        if not any(set(words) <= have for have in shown):
+        if is_check(command) and not any(set(command_words(command)) <= have for have in shown):
             out.append(f"the brief's VERIFY command `{command}` is not in {n}: run it and have its VERIFY line, "
                        f"or list it under NOT DONE, NOT RUN or NOT PROVEN")
     return out
@@ -2774,6 +2776,22 @@ def run_key(x: dict) -> tuple:
     return tuple(COMMIT_ID.sub(lambda m: "<commit>" if x["commit"].startswith(m[0]) else m[0], arg) for arg in x["argv"])
 
 
+def own_command(args) -> set:
+    """The words of the command itself, of a run or in the brief: without the interpreter, settings, `env` and heavy.py in
+    front of it. shortcut: a placeholder other than the commit that the run filled in, such as <out>, makes it another command."""
+    args = list(args)
+    while args:
+        first = args[0].strip("\"'")
+        name = re.sub(r".*[\\/]", "", first)
+        if re.match(r"\w+=", first) or re.fullmatch(r"(?i)(?:env|python3?|py)(?:\.exe)?|-[BIu]", name):
+            args = args[1:]
+        elif name == "heavy.py" and args[1:2] in (["run"], ["check"]):
+            args = args[4 if args[2:3] == ["--commit"] else 2:]
+        else:
+            break
+    return set(command_words(" ".join(re.sub(r".*[\\/]", "", x) for x in args)))  # no folders: a name can hold a space
+
+
 def tool_lines(r: Path, n: str, text: str) -> tuple:
     """card 912: (stops, the text with only the VERIFY lines that count, notes). A line counts when it equals its receipt's,
     is the newest run of its command for this record, passed on the newest commit (a full run also on a later one that holds
@@ -2807,7 +2825,9 @@ def tool_lines(r: Path, n: str, text: str) -> tuple:
         return ""
 
     stops, notes, gone, out, host, later, cut = [], [], set(), [], None, None, {"order": 0}
-    asked = [set(command_words(x)) for x in brief_commands(sections(text)["Brief"])] if whole else []
+    asked = {x: re.findall(r"""(?:"[^"]*"|'[^']*'|\S)+""", re.sub(r"<[^<>]*>", "<>", x))
+             for x in brief_commands(sections(text)["Brief"])} if whole else {}
+    same = lambda x, args: own_command(run_key(x)) == own_command(run_key({**x, "argv": args}))
     for line in re.findall(r"(?m)^RUN WITHDRAWN\b.*", result):
         m = WITHDRAWN.fullmatch(line.rstrip())
         x = m and next((x for x in runs if x["log"] == m[1] and not x["ok"]), None)
@@ -2815,12 +2835,20 @@ def tool_lines(r: Path, n: str, text: str) -> tuple:
         if not x:
             stops.append(f"a RUN WITHDRAWN line in {n} needs a failed or stopped run of this record and a reason, as "
                          f"`RUN WITHDRAWN: runs/<log>: <reason>`: {line.strip()[:60]}")
-        elif set(command_words(" ".join(re.sub(r".*[\\/]", "", arg) for arg in x["argv"]))) in asked:  # no folders: a name can hold a space
-            stops.append(f"a RUN WITHDRAWN line in {n} is for a command the brief names, `{said[:60]}`: fix it and run it again")
+        elif any(same(x, args) for args in asked.values()):
+            stops.append(f"a RUN WITHDRAWN line in {n} is for a command the brief names, `{said[:60]}`: take the RUN WITHDRAWN line out, "
+                         "fix the check and run it again")
         else:  # no pass from before it counts, whatever the command
             gone.add(m[1])
             cut = max(cut, x, key=lambda run: run["order"])
             notes.append(f"in {n} the run of `{said[:60]}`, runs/{m[1]} is withdrawn: {m[2]}")
+    # any other form that holds all words of the brief's command: that command itself passes after it, NOT RUN does not do
+    for x in [x for x in runs if x["log"] in gone]:
+        for command, args in asked.items():
+            if is_check(command) and set(command_words(command)) <= set(command_words(" ".join(x["argv"]))) and not any(
+                    p["ok"] and p["order"] == newest[run_key(p)] and same(p, args) and not why_not(p) for p in runs):
+                stops.append(f"the RUN WITHDRAWN line for runs/{x['log']} in {n} needs a pass of the brief's `{command}` after it, "
+                             "on the newest commit: run it, a NOT RUN, NOT DONE or NOT PROVEN entry does not stand in for it")
     for x in runs:
         if x["order"] == newest[run_key(x)] and not x["ok"] and x["log"] not in gone:  # also when its line was taken out
             stops.append(f"the newest run of `{subprocess.list2cmdline(x['argv'])[:60]}` in {n} "
@@ -2858,7 +2886,7 @@ def rec_handoff(a) -> None:
         notes += soft
         probs += stops
         record = p.name.startswith("record-") and text
-        if a.qa or record:  # card 912: one check, so the builder sees what QA would
+        if a.qa or record:  # card 912: one check, so the builder sees what QA would, save the full check of a piece with no commit
             probs += qa_start_problems(r, n, text, a.qa)
         if record:
             parts = sections(text)
@@ -3848,6 +3876,7 @@ def tool_lines_selftest() -> None:
         failed = name_of(run("record-wrong.md", py, "full.py", str(state))[1])
         variant("N1 a full check, its older pass stays out", lambda text: away(failed)(away(wrong)(text)), "no clean full check", name="record-wrong.md")
         state.write_text("0", encoding="utf-8")
+        heavy = str(Path(__file__).with_name("heavy.py"))
         # the brief's command passes, fails with one more argument, is withdrawn: that run can go, and both checks are run again
         write("record-more.md", head + red, "VERIFY: `python check.py more state`\n")
 
@@ -3858,16 +3887,51 @@ def tool_lines_selftest() -> None:
         handoff("record-more.md", 0, case="N1 before one more argument")
         state.write_text("1", encoding="utf-8")
         more = name_of(run("record-more.md", py, "check.py", "more", "state", str(state), "--wrong")[1])
+        queued = name_of(run("record-more.md", py, heavy, "run", py, "check.py", "more", "state", str(state), "--wrong")[1])
         state.write_text("0", encoding="utf-8")
         path = here / "record-more.md"
-        path.write_bytes(away(more)(path.read_text(encoding="utf-8")).encode("utf-8"))
-        handoff("record-more.md", 5, f"runs/{more} was withdrawn after this pass: run it again", "N1 one more argument")
+        path.write_bytes(away(queued)(away(more)(path.read_text(encoding="utf-8"))).encode("utf-8"))
+        handoff("record-more.md", 5, f"runs/{queued} was withdrawn after this pass: run it again", "N1 one more argument")
         both()
         handoff("record-more.md", 0, f"runs/{more} is withdrawn: a mistyped command", "N1 one more argument, both run again")
+        handoff("record-more.md", 0, f"runs/{queued} is withdrawn: a mistyped command", "N1 one more argument through heavy.py, both run again")
         state.write_text("1", encoding="utf-8")
         more = name_of(run("record-more.md", py, "check.py", "more", "state", str(state))[1])
         state.write_text("0", encoding="utf-8")
         variant("N1 the brief's command itself", away(more), "the brief names", name="record-more.md")
+        variant("N1 the refusal says what to do with the line", away(more), "take the RUN WITHDRAWN line out", name="record-more.md")
+        # the same command in its other forms: queued for real, the others written into that run's receipt
+        state.write_text("1", encoding="utf-8")
+        queued = name_of(run("record-more.md", py, heavy, "run", py, "check.py", "more", "state", str(state))[1])
+        state.write_text("0", encoding="utf-8")
+        variant("N1 the brief's command through heavy.py", away(queued), "the brief names", name="record-more.md")
+        kept_as = next(runs.glob(f"*{queued}.json"))
+        seen = json.loads(kept_as.read_text(encoding="utf-8"))
+        plain_form, on = [py, "check.py", "more", "state", str(state)], seen["commit"][:7]
+        named = lambda text: text.replace("check.py more state`", "check.py more <commit> state`")
+        for case, argv, brief in (("through env", ["env", "PYTHONUTF8=1", "HERE=C:/a b/c", *plain_form], str),
+                                  ("through heavy.py check", [py, heavy, "check", "--commit", on, *plain_form], str),
+                                  ("with <commit> filled in", [py, "check.py", "more", on, "state"], named),
+                                  ("with <commit> filled in, through both", [py, heavy, "run", "env", "A1=x", py, "check.py", "more", on, "state"], named)):
+            kept_as.write_text(json.dumps({**seen, "argv": argv}), encoding="utf-8")
+            variant(f"N1 the brief's command {case}", lambda text: brief(away(queued)(text)), "the brief names", name="record-more.md")
+        # any other run that holds the brief's words: only that command's own pass after it lets it go, never a NOT RUN entry
+        write("record-ask.md", head + red, "VERIFY: `python check.py more state`\n")
+        run("record-ask.md", py, "check.py", "more", "state", str(state))
+        state.write_text("1", encoding="utf-8")
+        other = name_of(run("record-ask.md", py, "-X", "utf8", "check.py", "more", "state", str(state))[1])
+        state.write_text("0", encoding="utf-8")
+        tool("full-line", log_of(run("record-ask.md", py, "full.py", str(state))[1]), ".handoff/t1/record-ask.md")
+        path, kept_as = here / "record-ask.md", next(runs.glob(f"*{other}.json"))
+        seen = json.loads(kept_as.read_text(encoding="utf-8"))
+        gone_line = lambda text: "\n".join(x for x in text.split("\n") if not ("check.py more state" in x and "-> exit 0" in x))
+        not_run = lambda text: under("NOT RUN: `python check.py more state`, settled")(gone_line(away(other)(text)))
+        for case, argv in (("-X utf8", seen["argv"]), ("timeout", ["timeout", "900", *plain_form]), ("one more argument", [*plain_form, "--wrong"])):
+            kept_as.write_text(json.dumps({**seen, "argv": argv}), encoding="utf-8")
+            variant(f"N1 {case}, the brief's command as NOT RUN", not_run, "needs a pass of the brief's", name="record-ask.md")
+            variant(f"N1 {case}, only the pass before it", away(other), "needs a pass of the brief's", name="record-ask.md")
+        run("record-ask.md", py, "check.py", "more", "state", str(state))
+        variant("N1 one more argument, then the brief's command passes", away(other), f"runs/{other} is withdrawn", 0, "record-ask.md")
         fresh("record-refused.md")
         before, had = (here / "record-refused.md").read_bytes(), len(list(runs.iterdir()))
         whole = git("rev-parse", "HEAD")
@@ -3875,6 +3939,8 @@ def tool_lines_selftest() -> None:
         git("tag", "older-tag", old)
         for case, argv in {
                 "B9 never started": ["no-such-program"], "no command": [], "B10 bash": ["bash", "-c", f"{py} check.py x 1 | tail"],
+                "N1 the brief's command in bash -c": ["bash", "-c", f"cd . && {py} check.py more state"],
+                "N1 bash -c behind timeout": ["timeout", "900", "bash", "-c", f"{py} check.py more state"],
                 "B10 bash, joined flags": ["bash", "-lc", "false; true"], "B10 bash, an option first": ["bash", "-o", "pipefail", "-c", "false || true"],
                 "B10 sh behind heavy.py": [py, "heavy.py", "run", "sh", "-c", "false || true"], "B10 cmd": ["cmd", "/c", "exit 1 || exit 0"],
                 "B10 cmd, capitals": ["CMD.EXE", "/S", "/C", "x"], "B10 powershell": ["powershell", "-Command", "x; exit 0"],
@@ -3922,7 +3988,6 @@ def tool_lines_selftest() -> None:
         # B12: Windows line ends and a mark at the start, a second "--", and heavy.py around it. Odd folders and letters are above
         text = "\ufeff" + write("record-crlf.md", head + red).read_text(encoding="utf-8")
         (here / "record-crlf.md").write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
-        heavy = str(Path(__file__).with_name("heavy.py"))
         code, said = run("record-crlf.md", py, heavy, "run", py, "check.py", "caf\u00e9 -- x", "0", "--", "x")
         now_text = (here / "record-crlf.md").read_bytes()
         expect("B12", code == 0 and b"\xc3\xa9 -- x\" 0 -- x` on" in now_text and now_text.count(b"\n") == now_text.count(b"\r\n"), code, said, now_text)

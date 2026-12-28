@@ -195,7 +195,7 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    their sections of it (P190, P197).
    Before you hand over, run the brief's three `TESTS:` yourself and check that each new line on screen is true (card 912).
    First run `team.py records handoff <turn folder>/record-<piece>.md` before you report the piece
-   (owner, 2026-12-25, PS88). It is the one check QA starts with (card 912). It takes the path from the project root, names each missing proof line (COMMIT, VERIFY, RED
+   (owner, 2026-12-25, PS88). It is the check QA starts with, whose `--qa` also asks a piece with no commit for its full check (card 912). It takes the path from the project root, names each missing proof line (COMMIT, VERIFY, RED
    WITHOUT FIX, the full-check line, the owner's words and SCREENS), reads the file on disk, so it also works where git ignores `.handoff/`, and exits non-zero until none is
    missing; fix what it names (PS88). It wants the newest COMMIT line last and named by a VERIFY line (PS88); a check not run goes under NOT DONE.
    A VERIFY line counts only as the tool wrote it (card 912): `team.py records run --record <record> [--repo <work copy>] -- <program> <args>`
@@ -203,7 +203,9 @@ NOTES FOR THE AUDITOR: <what to re-run, the riskiest line>
    its log and a receipt in `~/.claude/claudia-team-setup/runs`, and writes the line. A typed, edited or copied line stops. Of the same command only the
    newest run counts, and it must have passed on the newest commit, so after a fix run each check again; one record per repository. A run you will not
    repeat (a mistyped command) leaves the stops with `RUN WITHDRAWN: runs/<log>: <reason>` under `## Result`: a note, never a pass, and never for a command
-   the brief names in just those words. Passes from before that run no longer count: run each check again. No clean-up touches that folder until the piece is live: a line whose log is gone stops. A run that is meant to fail (RED WITHOUT FIX) never goes through it: that line stays typed. This holds for
+   the brief names, also with `heavy.py` or `env` in front of it or its commit filled in.
+   Any other withdrawn run that holds all words of a command the brief names (`-X utf8` or `timeout` in it, one argument more) also needs that command
+   itself to pass after it, on the newest commit; a NOT RUN, NOT DONE or NOT PROVEN entry does not stand in for it. Passes from before that run no longer count: run each check again. No clean-up touches that folder until the piece is live: a line whose log is gone stops. A run that is meant to fail (RED WITHOUT FIX) never goes through it: that line stays typed. This holds for
    every record, one already open too: at its next hand-over it runs its checks once more and its typed VERIFY lines come out. A `warning:` line stops nothing (card 912): a withdrawn run, or a CLEAN-UP line that is missing or
    does not name each work copy whose path (drive or scratchpad) stands right after the words "work copy" or "worktree" in
    the result (of a list of paths only the first is read, M0763). Run the full check through `records run` too, then `team.py records full-line <its log> <record>...` writes the
