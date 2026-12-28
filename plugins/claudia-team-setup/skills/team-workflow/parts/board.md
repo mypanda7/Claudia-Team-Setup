@@ -74,5 +74,8 @@ session. The grouped view is a file beside the board (P270).
 - Every approved part has its own tick line under `## Subtasks` (card 985): `- [ ] #<card> <part> (<question id>)`, written by the
   session that asks, when it asks; a yes typed in a session gets its line in the same turn. It is ticked only with a commit, a record
   (`record-<x>.md`), the new card (`#<n>`) or the owner's words in quotes. `records-commit` prints, and never stops on, an open line that
-  vanishes, a tick without that proof, a line still open on a card that closes or leaves the board (each with the line to paste), and a
-  card that closes with no such line. A question id alone is no proof. Lines of a card gone before the save are not read (card 985).
+  vanishes, a tick without that proof, a line still open on a card that closes or leaves the board (each with the line to paste), and, in one
+  line a save, the cards that close with no such line, or leave the board so without having shown closed. A card closes when its current
+  Stage starts with live, pushed, done or closed (after a date and its source at most), or Claudia moved it to Live / Done, and that part names no
+  hold and nothing open, waiting or in work; a mixed Stage closes nothing. A question id alone is no proof. Lines of a card gone before the save
+  are not read (card 985).

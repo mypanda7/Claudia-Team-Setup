@@ -1692,13 +1692,19 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
 # what a tick can show beside a commit or a card: a record, or words in quotes (card 985)
 # shortcut: any new quoted words pass as the owner's and no commit is looked up; look closer before this check may stop a save
 PART_PROOF = re.compile(r"\brecord-[\w.-]+\.md\b|[\"\u201c][^\"\u201d]+[\"\u201d]")
+# a Stage closes its card only when its current part starts with the card's own state, after a date and its source at most, and names nothing
+# unfinished; a mixed one closes nothing, as the open line still prints when the card leaves the board (card 985)
+PART_SHUT = re.compile(r"\W*(?:\d{4}-\d\d-\d\d\b[^:()]*(?:\((?:[^()]|\([^()]*\))*\)\s*)?:)?\W*(?:done|live|pushed|closed)\b"
+                       r"(?!\s+local)(?=\s*(?:$|[^\w\s]|\d{4}-|(?:and|as|at|by|for|in|live|on|since|to|with)\b))", re.I)
+PART_UNDONE = re.compile(r"\b(?:still|open|wait(?:s|ing)?|awaiting|store review|to (?:do|follow)|owed|next|queued|sent to|remain(?:s|ing)?|rest|half|needs?|until|local(?:ly)?"
+                         r"|in (?:build|work|design|plan|progress|audit|review|QA|test))\b", re.I)
 PART_ASK = "(proof: a commit, a record, the new card or the owner's words)"
 
 
 def board_part_problems(hub, old: str, new: str) -> list:
     """Card 985, printed and never a stop: an approved part (a `- [ ] #<card> <part>` line) that this save loses, ticks without
-    proof or leaves open on a card it closes or takes off the board, and a card it closes that never had such a line. A
-    card gone before this save is exempt."""
+    proof or leaves open on a card it closes or takes off the board, and in one line the cards it closes, or takes off unclosed, that
+    never had such a line. A card gone before this save is exempt."""
     if not old.strip():
         return []  # a new board
     if not hub.parse_kanban(old)[0]:
@@ -1712,7 +1718,14 @@ def board_part_problems(hub, old: str, new: str) -> list:
         return out
 
     parts = lambda text: [m.groups() for m in map(hub.SUB_RE.fullmatch, text.split("\n")) if m]  # (tick, card, part)
-    done = lambda rows: all(hub.stage_col(stage)[0] == "done" for _, stage in rows)
+
+    def shut(stage):
+        now, _, moved = hub.stage_move(stage)
+        now = hub.stage_parts(now)[0]
+        return (hub.stage_col(stage) == ("done", []) and bool(moved or PART_SHUT.match(now))
+                and not any(rx.search(now) for rx in (hub.READY_HELD, hub.PARTIAL, hub.DEPENDS, hub.NEG, PART_UNDONE)))
+
+    done = lambda rows: all(shut(stage) for _, stage in rows)
     was, now, before, after = cards(old), cards(new), parts(old), parts(new)
     closing = {n for n in was if n not in now or was[n] != now[n] and done(now[n]) and not done(was[n])}
 
@@ -1744,9 +1757,11 @@ def board_part_problems(hub, old: str, new: str) -> list:
     out += [f"card {n} closes or leaves the board with a part still open; when it is built, moved or dropped write "
             f"{line('x', n, name + ' ' + PART_ASK)} (card 985)" for tick, n, name in after if tick == " " and n in closing]
     named = {n for _, n, _ in before + after} | {n for _, _, name in after for n in re.findall(r"#(\w+)\)", name)}
-    out += [f"card {n} closes with no part line; compare what was approved with its text and write one for each part, "
-            f"{line('x', n, '<part> ' + PART_ASK)}: {was[n][0][0]} (card 985)"
-            for n in was if n in closing and n not in named and not done(was[n])]
+    bare = [n for n in was if n in closing and n not in named and not done(was[n])]
+    if bare:
+        out.append(f"cards that close or leave with no part line; compare what was approved with each and write one line a part, "
+                   f"{line('x', '<card>', '<part> ' + PART_ASK)}: "
+                   + "; ".join(f"#{n} {hub._cut(was[n][0][0], 80)}" for n in bare) + " (card 985)")
     return out
 
 
@@ -4592,7 +4607,20 @@ def board_part_selftest() -> None:
         one(board(two, tile), board(shut, tile), "card 7", "still open", bare)
         one(board(two, tile), board({"8": "building"}, tile), "card 7", "still open", bare)  # it leaves the board
         one(board(two, tile), board({"8": "building"}), "card 7", "vanished", f"`- {tile}`")
-        one(board(two), board(shut), "card 7", "no part line", "[Kitchen] thing 7", f"`- [x] #7 <part> (proof: {proof})`")
+        one(board(two), board(shut), "no part line", "#7 [Kitchen] thing 7", f"`- [x] #<card> <part> (proof: {proof})`")
+        one(board(two), board({"7": "live", "8": "closed on the owner's word"}), "#7 [Kitchen] thing 7; #8 [Kitchen] thing 8")
+        one(board({"7": "building", "8": "live"}), board({}), "#7 [Kitchen] thing 7")  # 8 was already saved as closed
+        for stage in (f"live in {sha}", "2030-01-02 (PM, checked): pushed and live, QA passed", f"Closed 2030-01-02: out in {sha}",
+                      "live. Was: building, waits for QA", "built, QA passed; card moved to Live / Done in Claudia 2030-01-02"):
+            one(board(two, tile), board({**two, "7": stage}, tile), "card 7", "still open", bare)
+        # a Stage that only mentions the word, holds the card or names something unfinished closes nothing
+        for stage in (f"building on the live version {sha}", "two parts are live, the third is in work", f"live {sha} is joined in; QA reads it",
+                      "sent to Builder: the first half is pushed", "plan written; the old door is closed", "live, on hold", "live. Hold: outside (a reply)",
+                      "pushed; still to do: the Android build", "live on the web; the phone app waits for the store", "live. Open: the bell",
+                      "live; one question is open", "pushed, audit next", "closed for now, in build again", "live in part", "done local, not pushed", f"done in {sha}, local",
+                      "live; the rest is queued", "pushed, not live yet"):
+            none(board(two, tile), board({**two, "7": stage}, tile))
+            none(board(two), board({**two, "7": stage}))
         one("not a board\n", board(two, tile), "could not be read")
 
         for more in (f" in {sha}", " in record-7-tile.md", " moved to #8", ' dropped: "leave the tile out"'):
@@ -4608,9 +4636,12 @@ def board_part_selftest() -> None:
         # every case in one save each, through the real command
         old = board({"1": "building", "2": "building", "3": "building", "4": "building"}, "[ ] #1 lost", "[ ] #2 bare", "[ ] #3 open")
         got = saves(old, board({"1": "building", "2": "building", "3": "live", "4": "live"}, "[x] #2 bare", "[ ] #3 open"))
-        assert len(got) == 4 and all(sum(x in y for y in got) == 1 for x in ("#1 lost", "#2 bare", "#3 open", "#4 <part>")), got
+        assert len(got) == 4 and all(sum(x in y for y in got) == 1 for x in ("#1 lost", "#2 bare", "#3 open", "#4 [Kitchen]")), got
         got = saves(old, board({"1": "live", "2": "live", "3": "live", "4": "building"}, f"[x] #1 lost in {sha}", "[x] #2 bare record-2-b.md",
                                "[x] #3 open moved to #4"))
+        assert got == [], got
+        old = board({"1": "live", "2": "building", "3": "building"}, "[ ] #2 part", "[ ] #3 part")
+        got = saves(old, board({"2": "plan; the old one is live", "3": "live, waits for QA"}, "[ ] #2 part", "[ ] #3 part"))
         assert got == [], got
         got = saves("not a board\n", board(two, tile))
         assert len(got) == 1 and "could not be read" in got[0], got
