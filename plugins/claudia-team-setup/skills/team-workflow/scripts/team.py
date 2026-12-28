@@ -1707,10 +1707,16 @@ def commit_repo(r: Path, sha: str):
 @once
 def named_commits(r: Path, ids: tuple) -> dict:
     """{id: {full id: its repo}} of every commit in repos(r) that each of `ids` can mean: more than one when a short id is
-    shared (card 906). One git call for each repo, and two more for a shared id."""
+    shared (card 906). One git call for each repo, and two more for a shared id. A repo git cannot open is passed over, as
+    in commit_repo; any other failure stops."""
     out = {s: {} for s in ids}
     for repo in repos(r):
-        said = run_git(repo, "cat-file", "--batch-check", stdin="".join(f"{s}\n" for s in out)).splitlines()
+        try:
+            said = run_git(repo, "cat-file", "--batch-check", stdin="".join(f"{s}\n" for s in out)).splitlines()
+        except SystemExit:
+            if run_git(repo, "rev-parse", "--git-dir", check=False):
+                raise
+            continue
         for (s, hits), line in zip(out.items(), said, strict=True):
             if not re.search(r" commit \d+$| missing$", line):  # shared by two objects, or a tag
                 every = run_git(repo, "rev-parse", f"--disambiguate={s}").splitlines()
@@ -1797,26 +1803,18 @@ RED_ITEM = re.compile(r"(?:[-*]|\d+[.)])\s")
 # A line that starts with fix or commit(s), any case, bulleted or bold too; it runs on the way a RED line does (P178).
 ID_HEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)])\s+)?\**((?i:fix|commits?)\b)(.*)")
 # The id a record's COMMIT line starts with: that record claims the commit (card 896).
-COMMIT_WORD = r"\b[0-9a-f]{7,40}\b"
 CLAIM = re.compile(r"(?m)^[ \t]*(?:[-*][ \t]+)?\**COMMIT:\**[ \t]*(?:(?:team|plugin)[ \t]+)?`?([0-9a-f]{7,40})\b")
 # "on top of <commit>" or "on top of origin/main <commit>" names the commit the work started from (P178).
 BASE = re.compile(r"\bon top of (?:[\w.-]+/[\w./-]+ )?([0-9a-f]{7,40})\b")
-# "<commit> [on <branch>] supersedes [<branch>] <commits>", said plainly: any other word in it, or right after it, is no match (card 914).
-SUPERSEDES = re.compile(r"\b([0-9a-f]{7,40})(?:\s+on\s+[\w./-]+)?\s+supersedes\s+(?:[\w.-]+/[\w./-]+\s+)?"
-                        r"\(?([0-9a-f]{7,40}(?:(?:,\s+|\s+and\s+)[0-9a-f]{7,40})*)\)?(?=[.,;]|\s*$)", re.M)
-
-
-def result_body(text: str) -> str:
-    """A record's ## Result sections (card 896). A fenced block is quoted text, and
-    any other # or ## heading ends the section, so what is unclear claims nothing."""
-    text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)", "", text)
-    parts = re.split(r"(?m)^([ \t]*#{1,2}(?!#).*)$", text)
-    return "\n\n".join(body for head, body in zip(parts[1::2], parts[2::2]) if re.fullmatch(r"##[ \t]+Result[ \t\r]*", head))
 
 
 def claims(text: str) -> list:
-    """The ids a record's ## Result sections claim (card 896)."""
-    return CLAIM.findall(result_body(text))
+    """The ids a record's ## Result sections claim (card 896). A fenced block is quoted text, and
+    any other # or ## heading ends the section, so what is unclear claims nothing."""
+    text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)", "", text)
+    parts = re.split(r"(?m)^([ \t]*#{1,2}(?!#).*)$", text)
+    return [s for head, body in zip(parts[1::2], parts[2::2])
+            if re.fullmatch(r"##[ \t]+Result[ \t\r]*", head) for s in CLAIM.findall(body)]
 
 
 def red_values(text: str, head=RED_HEAD) -> list:
@@ -1905,7 +1903,7 @@ PROOF_FORM = ('RED WITHOUT FIX: <commit>: "<what the failed run printed>" (nothi
 def none_ok(r: Path, text: str, sha: str) -> bool:
     """Whether a "none" line may cover this commit: every FIX line names a real commit, and none names this one
     (P182). A date or a hex-looking word is not a commit."""
-    fixes, sha = [re.findall(COMMIT_WORD, v.lower()) for k, v in red_values(text, ID_HEAD) if k.lower() == "fix"], sha.lower()
+    fixes, sha = [re.findall(r"\b[0-9a-f]{7,40}\b", v.lower()) for k, v in red_values(text, ID_HEAD) if k.lower() == "fix"], sha.lower()
     names = named_commits(r, tuple(dict.fromkeys([sha, *(s for f in fixes for s in f)])))
     return all(any(names[s] for s in f) for f in fixes) and not any(names[sha].keys() & names[s].keys() for f in fixes for s in f)
 
@@ -1916,11 +1914,9 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     proof is a RED_PROOF line naming the commit (P178), or a NONE_PROOF line naming it (P182) where none_ok allows it.
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
     in the file whose commit is on no remote (P178). One is left out only when a COMMIT line in another record's ## Result claims it
-    and no FIX or COMMIT line here names it (card 896): that record owes its proof; or when this
-    text, or another record's ## Result, says that a commit on its own COMMIT line supersedes it (SUPERSEDES), no FIX or COMMIT line
-    of either names it, and no branch or commit on those lines is built on it: the one that replaced it owes the proof (card 914).
-    Ids are compared in full. One that names two commits is a problem on a FIX, COMMIT or RED WITHOUT FIX line; in prose each
-    of the two is checked, and it is never a base, a proof or part of a SUPERSEDES sentence (card 906). An id after "on top of" is a base and is not asked, only when,
+    and no FIX or COMMIT line here names it (card 896): that record owes its proof. Ids are compared
+    in full. One that names two commits is a problem on a FIX, COMMIT or RED WITHOUT FIX line; in prose each of the two is
+    checked, and it is never a base or a proof (card 906). An id after "on top of" is a base and is not asked, only when,
     where its ids are read from (the whole file for a commit on no remote, the FIX and COMMIT lines for a pushed one),
     every mention of it is one and it is an ancestor of another commit named there. That hides no more than leaving the id out does
     (P178)."""
@@ -1929,7 +1925,7 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
         return [f"no proof for the fix in {n}: it has a FIX line and no RED WITHOUT FIX line; write {PROOF_FORM}, "
                 f"or, where no commit adds a test, RED WITHOUT FIX: not applicable: <why>"] if fix else []
     def ids_in(s: str) -> list:  # git reads an upper-case id too (P178)
-        return re.findall(COMMIT_WORD, s.lower())
+        return re.findall(r"\b[0-9a-f]{7,40}\b", s.lower())
 
     def full(s: str) -> str:  # the one commit an id names, or "" (card 906)
         hits = names.get(s.lower(), {})
@@ -1938,37 +1934,20 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     def mentions(s: str) -> list:  # (every commit an id in s can mean, bases)
         return [c for x in ids_in(s) if x not in unclear for c in names.get(x, {})], [c for x in BASE.findall(s.lower()) if (c := full(x))]
 
-    def id_lines(s: str) -> str:
-        return " ".join(v for _, v in red_values(s, ID_HEAD))
-
-    here = dict.fromkeys(ids_in(text))
-    short, others = {x[:7] for x in here}, []
-    for p in r.glob(".handoff/*/record-*.md"):
-        other = p.read_text(encoding="utf-8", errors="replace") if p.resolve() != (r / n).resolve() else ""
-        if not short.isdisjoint(x[:7] for x in ids_in(other)):
-            others.append(result_body(other))
-    names = named_commits(r, tuple(dict.fromkeys([*here, *(x for o in others for x in (
-        ids_in(o) if SUPERSEDES.search(o.lower()) else CLAIM.findall(o)))])))
-    unclear = [s for s in dict.fromkeys(ids_in(" ".join([id_lines(text), *(x for red in reds for x in red)]))) if len(names.get(s, {})) > 1]
+    here, id_lines = ids_in(text), " ".join(v for _, v in red_values(text, ID_HEAD))
+    short = {x[:7] for x in here}
+    claimed = [s for p in r.glob(".handoff/*/record-*.md") if p.resolve() != (r / n).resolve()
+               for s in claims(p.read_text(encoding="utf-8", errors="replace")) if s[:7] in short]
+    names = named_commits(r, tuple(dict.fromkeys(here + claimed)))
+    unclear = [s for s in dict.fromkeys(ids_in(" ".join([id_lines, *(x for red in reds for x in red)]))) if len(names.get(s, {})) > 1]
     home = {c: repo for hits in names.values() for c, repo in hits.items()}
     proven = {full(m.group(1)) for label, v in reds if not label.strip() and (m := RED_PROOF.fullmatch(v))}
     proven |= {full(m.group(1)) for label, v in reds if not label.strip() and (m := NONE_PROOF.match(v))
                and none_ok(r, text, m.group(1))}
-    lined, every = mentions(id_lines(text)), mentions(text)
+    lined, every = mentions(id_lines), mentions(text)
     found = {c: home[c] for c in every[0]}
     sure = {full(x) for x in here}
-    theirs = {full(s) for o in others for s in CLAIM.findall(o)} - set(lined[0])
-    for t in (text, *others):
-        said = SUPERSEDES.findall(t.lower())
-        if not said:
-            continue
-        own, tips = {full(s) for s in CLAIM.findall(t)} - {""}, {*lined[0], *mentions(id_lines(t))[0]}
-        old = {c for new, gone in said if full(new) in own for x in ids_in(gone)
-               if (c := full(x)) in found and c not in tips and home[c] == home[full(new)]}
-        for c in old:
-            built = run_git(home[c], "rev-list", "--ancestry-path", "--all", *[o for o in tips if home[o] == home[c]], "^" + c).split()
-            if not set(built) - (old if t is text else set()):
-                theirs.add(c)
+    theirs = {full(s) for s in claimed} - set(lined[0])
     out = [f"{s} names more than one commit in {n}: write more of its id" for s in unclear]
     for sha, repo in found.items():
         if sha in proven or sha in theirs:
@@ -4730,26 +4709,9 @@ def rec_git_selftest() -> None:
             f"DEVIATION: tests added in {more}.\n", f"Follow-up commit: {more}\n",
             f"COMMITS (second round):\n\n- {more} more tests\n", "FIX answers QA B1" + own_later,
             "Fix: answers QA B1." + own_later, f"FIX: QA finding on {tests}.\n\n- fixed in {more}\n")]
-        # card 914: a commit nobody claims is left out only when a claimed commit here supersedes it and nothing is built on it
-        alone, second = dangling("s.assertEqual(5, 6)\n", "HEAD"), dangling("s.assertEqual(7, 8)\n", "HEAD")
-        kid = dangling("s.assertEqual(9, 0)\n", alone)
-        gone = f"Round 2: commit {tests} on piece/new supersedes piece/old ({second}, {alone}), which must never be merged.\n"
-        rows896 += [(mine + gone + f"DEVIATION: the change of {sha}..{alone} was applied.\n", alone, False), (mine + gone, second, False),
-                    (mine + f"{tests} supersedes {alone}.\n", alone, False)]
-        rows896 += [(mine + text, alone, True) for text in (
-            f"DEVIATION: {tests} replaced something; see {alone}.\n", f"{more} supersedes {alone}.\n", f"{alone} supersedes {tests}.\n",
-            f"{tests} does not supersede {alone}.\n", f"{tests} never supersedes {alone}.\n", f"{tests} supersedes {alone} in part.\n",
-            f"{tests} supersedes {second}; {alone} has the tests.\n", gone + f"COMMIT: {alone}\n", gone + f"FIX: {alone} answers B1.\n",
-            gone + f"COMMIT: joined {alone}\n", gone + f"COMMIT: team {kid}\n")]
-        rows896 += [(f"COMMIT: {kid}\n{red(f'{kid}: "FAIL: x"')}\n{kid} supersedes {alone}.\n", alone, True),
-                    # a superseded commit excuses no base
-                    (f"COMMIT: {tests}\n{ok}\nBuilt (on top of {more}).\n{tests} supersedes {alone}.\n", more, True)]
         bad = [i for i, (body, sha, asked) in enumerate(rows896)
                if any(f"commit {sha} adds tests" in x for x in red_line_problems(r, n, body)) != asked]
         assert not bad, ("card 896 rows", bad)
-        subprocess.run(git + ["update-ref", "refs/heads/kept", kid], check=True)
-        assert any(f"commit {alone} adds tests" in x for x in red_line_problems(r, n, mine + gone)), "card 914: a branch holds it"
-        subprocess.run(git + ["update-ref", "-d", "refs/heads/kept"], check=True)
         claims, excused = other.read_text(encoding="utf-8"), []
         for where in ("## Brief\n", "## QA\n", "## Audit\n", "## Brief\n```\n## Result\n", "## Result (QA fix)\n"):  # or a quoted or unread one
             other.write_text(f"## Result\n\n{where}COMMIT: {side} another piece\n", encoding="utf-8")
@@ -4759,6 +4721,7 @@ def rec_git_selftest() -> None:
         other.write_text(claims, encoding="utf-8")
         own_record = other.relative_to(r).as_posix()  # a record's own claim leaves nothing out
         assert any(f"commit {side} adds tests" in x for x in red_line_problems(r, own_record, rows896[0][0])), "card 896 self"
+        alone = dangling("s.assertEqual(5, 6)\n", "HEAD")
         # card 914 (B1): two records that open with a range from one commit never excuse each other
         ranges = f"COMMIT: {alone}..{tests}\n{na}", f"COMMIT: {alone}..{more}\n{na}"
         for name, body, theirs in ((n, *ranges), (own_record, *ranges[::-1])):
@@ -4789,40 +4752,25 @@ def rec_git_selftest() -> None:
             got = red_line_problems(r, n, body)
             if not (any(want in x for x in got) if want else not got):
                 bad.append((body, want, got))
-        # in prose each commit a shared id can mean is checked; it is never a base, nor part of a SUPERSEDES sentence
+        # in prose each commit a shared id can mean is checked; it is never a base
         note, asks = mine + f"DEVIATION: see {twin}.\n", lambda c: f"commit {c} adds tests"
         for claimed, body, wants in (((one, two), note, []), ((two,), note, [one]), ((one,), note, [two]), ((), note, [one, two]),
                                      ((two,), f"COMMIT: {tests} (on top of {twin}).\n{ok}", [many]),
-                                     ((two,), mine + f"Built on top of {twin}.\n", [one]),
-                                     ((two,), mine + f"{tests} supersedes {twin}.\n", [one])):
+                                     ((two,), mine + f"Built on top of {twin}.\n", [one])):
             other.write_text("## Result\n" + "".join(f"COMMIT: {c}\n" for c in claimed), encoding="utf-8")
             got = red_line_problems(r, n, body)
             if len(got) != len(wants) or not all(any((w if w == many else asks(w)) in x for x in got) for w in wants):
                 bad.append((claimed, body, wants, got))
         assert not bad, ("card 906 rows", bad)
-        # card 914: a record that only mentions a replaced commit is let off by the record that claims its replacement and says so
-        says, seen_here = f"COMMIT: {more}\n\n{more} supersedes piece/old ({alone}).\n", mine + f"DEVIATION: see {alone}.\n"
-        for i, (theirs, body, asked) in enumerate((
-                ("## Result\n" + says, seen_here, False),
-                (f"## Result\n{says}".replace("\n\n", "\n"), seen_here, True),  # right under a COMMIT line it is part of that line
-                *((f"## Result\nCOMMIT: {more}\n\n## {part}\n{more} supersedes {alone}.\n", seen_here, True) for part in ("Brief", "QA", "Audit")),
-                (f"## Result\nCOMMIT: {tests}\n\n{more} supersedes {alone}.\n", seen_here, True),  # the replacement is not claimed there
-                (f"## Result\nCOMMIT: {tests}\n\n## QA\nCOMMIT: {more}\n\n## Result\n{more} supersedes {alone}.\n", seen_here, True),
-                (f"## Result\n```\n{says}```\n", seen_here, True), (f"## Result\nCOMMIT: {more}\n\n{more} does not supersede {alone}.\n", seen_here, True),
-                ("## Result\n" + says, mine + f"FIX: {alone} answers B1.\n", True), ("## Result\n" + says, mine + f"COMMIT: {alone}\n", True),
-                ("## Result\n" + says, seen_here + f"COMMIT: {kid}\n", True), ("## Result\n" + says + f"COMMIT: {kid}\n", seen_here, True),
-                (f"## Result\nCOMMIT: {twin}\n\n{twin} supersedes {alone}.\n", seen_here, True),
-                (f"## Result\nCOMMIT: {one}\n\n{twin} supersedes {alone}.\n", seen_here, True),
-                (f"## Result\nCOMMIT: {one}\n\n{one} supersedes {alone}.\n", seen_here, False))):
-            other.write_text(theirs, encoding="utf-8")
-            if any(asks(alone) in x for x in red_line_problems(r, n, body)) != asked:
-                bad.append(i)
-        other.write_text("## Result\n" + says, encoding="utf-8")
-        subprocess.run(git + ["update-ref", "refs/heads/kept", kid], check=True)
-        if not any(asks(alone) in x for x in red_line_problems(r, n, seen_here)):
-            bad.append("a branch holds it")
-        subprocess.run(git + ["update-ref", "-d", "refs/heads/kept"], check=True)
-        assert not bad, ("card 914: another record's sentence", bad)
+        # card 906: a TEAM REPO CLONE that is not on this machine is passed over, and the rest is still asked
+        (r / "CLAUDE.md").write_text(f"TEAM REPO CLONE: {r / 'missing'}\n", encoding="utf-8")
+        try:
+            if not any(asks(alone) in x for x in red_line_problems(r, n, mine + f"DEVIATION: see {alone}.\n")):
+                bad.append("missing clone: not asked")
+        except SystemExit as e:
+            bad.append(f"missing clone: {e}")
+        (r / "CLAUDE.md").unlink()
+        assert not bad, ("card 906: missing clone", bad)
         other.unlink()
         subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
         # QA B17 (P178): a pushed commit between "Commit" or "Fix" and the colon, and a base under a commit only in prose.
