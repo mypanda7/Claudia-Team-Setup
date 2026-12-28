@@ -60,7 +60,11 @@ session. The grouped view is a file beside the board (P270).
     the owner's, or (with `the` or `your` before it) a push or push word, or says `Waiting for: ... Owner`, `owner's call`,
     `your call` or `Needs you:` (`Needs you: queued, not posted` beside `Hold: session <name> (question queued)` aside,
     card 843), or its Next starts with `Owner:`. A wait said right after `not`, `nothing`, `nothing is` or
-    `no longer` is not read, nor is `not your call` or `not the owner's call` (PS59).
+    `no longer` is not read, nor is `not your call` or `not the owner's call` (PS59). A sentence that holds a queued or "not due" mark
+    does not ask for the tag, as the owner can't free the card now; one with only a question's id still does (M0899).
+  - The fourth stop (owner, 2026-12-28, M0899): a sentence in Stage or Next with need, needs or needed, wait, waits or waiting for or on, on, after,
+    before, until or once (also "once you give"), and then your or the owner's (own) yes, OK, go, word, answer, command or decision, that does not hold, itself, a mark that says where the question is or why it is not due yet
+    (the marks: `super-project-manager` skill, "Hold tag") (M0899).
   - A push hold is written `Hold: owner (push word for <commit>; type it in <session>)`. An owner hold whose bracket says
     `push` must name a commit (7 to 40 hex) that is in the project or the team repo clone, is not yet in `origin/main` and has
     `origin/main` under it; with no `origin/main` the check only warns (PS59).

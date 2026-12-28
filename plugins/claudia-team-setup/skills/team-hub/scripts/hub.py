@@ -106,8 +106,9 @@ Subcommands:
                                            (exit 1, nothing sent, when the check takes more than CHECK_MAX seconds) (P202)
   stall-check [--project P] [--state-dir D]
                                            read-only: what the hub's watch saw last, idle sessions with or without cards, cards behind
-                                           sessions that are not idle (card 900), a stopped team, cards with no session and old holds, and waits for the owner
-                                           with no open question (M0855) (exit 0 nothing stalled, 1 something is, 3 no
+                                           sessions that are not idle (card 900), a stopped team, cards with no session and old holds; `owner, no question:`, cards
+                                           that wait for the owner with no question that covers the wait, also while their session has another one
+                                           open (M0855, M0899), and `owner, not due:`, the ones marked as not due yet and push holds (M0899) (exit 0 nothing stalled, 1 something is, 3 no
                                            reading or one over 5 minutes old) (card 772)
   withdraw [--project P] [--state-dir D]   run by a session: close its own open question, if any (stdin not read) (P258)
                                            the next one it has waiting then opens (card 772)
@@ -1898,6 +1899,35 @@ def stage_parts(text):
     return re.split(r" was: ", WAS_BRACKET.sub(" ", text), 1, re.I)
 
 
+# the words that say a card waits on the owner; a Next cell or a `Waiting for:` naming the owner is read beside them. A wait
+# said right after `not`, `nothing`, `nothing is` or `no longer` is none, nor is a `not your call` (PS59)
+NOT_SAID = r"(?<!\bnot )(?<!\bnothing )(?<!\bno longer )(?<!\bnothing is )"
+WAITS_OWNER = re.compile(NOT_SAID + r"\bwait(?:ing|s)(?: only)? (?:for|on):? (?:the |your )?(?:owner|push\b)"
+                         r"|" + NOT_SAID + r"(?<!\bnot the )\b(?:owner['\u2019]s|your) call\b|\bNeeds you:|"
+                         + NOT_SAID + r"\bWaiting for:(?:(?! - |Assigned:).)*?\bowner\b", re.I)
+# (M0899) the words that say a card needs the owner, and the marks one of which stands in the same sentence: a question's id, the session
+# whose question is queued, or why it is not due yet. The board save (team.py) and `stall-check` read both here
+OWNER_WAIT = re.compile(NOT_SAID + r"\b(?:need(?:s|ed)?|wait(?:s|ing)?\s+(?:for|on)|(?<!\bwait )(?<!\bwaits )(?<!\bwaiting )on|(?:after|before|until|once)(?:\s+you\s+give)?)"
+                        r"\s+(?:your|(?:the\s+)?owner['\u2019]s)(?:\s+own)?\s+(?:command|yes|go|ok|word|answer|decision)\b", re.I)
+QUESTION_ID = re.compile(r"\b[0-9a-f]{16}\b")
+QUEUED_MARK = re.compile(r"\(question queued:(?=\s*[^\s()<>])([^()<>]+)\)", re.I)
+LATER_MARK = re.compile(r"\(not due:\s*(?:planning|(?:only if|push word in)(?=\s+[^\s()<>])[^()<>]+)\)", re.I)
+# the push hold in its standard form says the same as `(not due: push word in <session>)`
+PUSH_DUE = re.compile(r"\bHold:\s*owner\s*\((?:the )?push word for [0-9a-f]{7,40}; type it in [^()]+\)", re.I)
+
+
+def sentences(text):
+    """(M0899) The sentences of the current part of a Stage or Next cell."""
+    return re.split(r"(?<=[.!?])\s+", stage_parts(text or "")[0])
+
+
+def owner_waits(stage, nxt):
+    """(M0899) [(words, sentence)] of a card's current Stage and Next that say it needs the owner. "Word" beside a push hold is that push word."""
+    push = PUSH_DUE.search(stage_parts(stage or "")[0])
+    found = [(m[0], s) for cell in (stage, nxt) for s in sentences(cell) for m in OWNER_WAIT.finditer(s)]
+    return [(words, s) for words, s in found if not (push and words.casefold().endswith("word"))]
+
+
 def stage_stated(now):
     """(card 948) The column id that `Column: <name>` states in the current part of a Stage cell, or None. The first one counts; one that names
     Ready to push or Live / Done is skipped, as those two need their proof, and so is a name that is no column."""
@@ -1929,7 +1959,7 @@ def stage_col(stage):
     current part (before " Was: ") has one of the held, unfinished or dependency words, the wait for the owner's push word
     alone aside, or its `Hold: owner` tag (PS59), is never Ready to push (P277, row 638; PS57). Done words are read only before
     " Was: " and outside a "(was: ...)" bracket (card 863)."""
-    stage = WAS_BRACKET.sub(" ", stage)
+    stage = LATER_MARK.sub(" ", QUEUED_MARK.sub(" ", WAS_BRACKET.sub(" ", stage)))  # what such a mark says is not the card's state (M0899)
     now, _, m = stage_move(stage)
     stated = stage_stated(now)
     stage, now = COLUMN.sub(" ", stage), COLUMN.sub(" ", now)
@@ -2650,34 +2680,64 @@ class Stall:
 
 
 def owner_unasked(state_dir, project):
-    """(M0855) `stall-check`'s last line, or none: cards held for the owner (the `Hold: owner` tag or "Waiting for"), or tagged
-    `Hold: session X (question queued)`, whose session has no open question and no answer held for it. An unreadable board,
-    session list or queue is "not proven". A session with one open is not listed: its next question waits for that answer. Card numbers and row keys only."""
+    """(M0855, M0899) `stall-check`'s last lines, none when no card waits for the owner: `Hold: owner`, "Waiting for: owner" or a sentence of owner_waits.
+    `owner, no question:` has the cards with no mark on that wait, with an id that is neither an open or kept question nor an answer still to be handed
+    over, or with a question queued for a session that has nothing open; what else its session has open does not matter. `owner, not due:` has
+    the others that are not due yet, push holds too. A card whose question is open is on neither. An unreadable board, session list or queue is
+    "not proven". Card numbers and row keys only."""
+    unknown = ["owner, no question: not proven"]
     reg, doc = load_registry(project), board_doc(project)
     if reg is None or doc["state"] != "ok":
-        return ["owner, no question: not proven"]
+        return unknown
+    try:  # as written: board_doc takes a push hold out that no dry run proved
+        with open(board_path(project), "rb") as f:
+            written = {r["line"]: r["stage"] for r in parse_kanban(f.read().decode("utf-8"))[1]}
+    except (OSError, TypeError, UnicodeDecodeError):
+        return unknown
     team = team_rows(reg, None, project)
     names = collections.Counter(r["name"].strip().casefold() for r in team)
     titles = {r["name"].strip().casefold(): r["key"] for r in team if names[r["name"].strip().casefold()] == 1}
-    miss = {}
+    queue = read_queue(state_dir, project)
+    held, opened, *kept = queue or ((), ())
+    held = [m for m in held if m["q"]]
+    asked = {q["row"] for q in opened} | {m["row"] for m in held}
+    ids = {q["q"] for part in (opened, *kept) for q in part} | {m["q"]["q"] for m in held}
+    miss, later = {}, {}
     for r in doc["rows"]:
-        who = hold_who(r.get("stage")) or re.sub(r"\([^()]*\)", "", (r.get("waiting") or {}).get("who") or "")
-        if card_mover(r, titles)[0] == "skip":
+        if r["col"] in ("done", "good") or not r["n"]:  # as card_mover, but a card in Ready to push has a push hold to list
             continue
-        tag = HOLD_TAG.search(stage_parts(r.get("stage") or "")[0])
-        keys = [titles.get(x.strip().casefold()) for x in re.findall(r"\bsession\s+([^|;()]+?)\s*\(question queued\)", tag[1] if tag else "", re.I)]
-        if "owner" in (x.strip().casefold() for x in who.split(",")):
-            keys.append(next((titles[x.casefold()] for x in r.get("assigned") or () if x.casefold() in titles), None))
+        stage = written.get(r["line"], r["stage"])
+        now = stage_parts(stage)[0]
+        who = hold_who(stage) or re.sub(r"\([^()]*\)", "", (r.get("waiting") or {}).get("who") or "")
+        tag, push = HOLD_TAG.search(now), PUSH_DUE.search(now)
+        queued = re.findall(r"\bsession\s+([^|;()]+?)\s*\(question queued\)", tag[1] if tag else "", re.I)
+        own = next((titles[x.casefold()] for x in r.get("assigned") or () if x.casefold() in titles), None)
+        waits = [s for _, s in owner_waits(stage, r["next"])]
+        if "owner" in (x.strip().casefold() for x in who.split(",")) and not push:
+            # a question still open may be named anywhere on the card, as in `Needs you:`; any other mark stands beside the tag
+            every = sentences(stage) + sentences(r["next"])
+            waits.append(" ".join([s for s in every if re.search(r"\b(?:Hold|Waiting for):", s, re.I)] + QUESTION_ID.findall(" ".join(every))))
+        if not (waits or queued or push):
+            continue
+        if queue is None:
+            return unknown
+        due, keys, sessions = bool(push), [], list(queued)
+        for s in waits:
+            if ids.intersection(QUESTION_ID.findall(s)):
+                continue
+            if LATER_MARK.search(s):
+                due = True
+            elif QUEUED_MARK.search(s):
+                sessions += QUEUED_MARK.findall(s)
+            elif not queued:
+                keys.append(own)
+        keys += [key for key in (titles.get(x.strip().casefold()) for x in sessions) if key not in asked]
         for key in dict.fromkeys(keys):
             miss.setdefault(key, []).append(r["n"])
-    if not miss:
-        return []
-    queue = read_queue(state_dir, project)
-    if queue is None:
-        return ["owner, no question: not proven"]
-    asked = {q["row"] for q in queue[1]} | {m["row"] for m in queue[0] if m["q"]}
-    said = ["%s cards=%s" % (key or "no session", ",".join(cards)) for key, cards in miss.items() if key not in asked]
-    return ["owner, no question: " + "; ".join(said)] if said else []
+        if due and not keys:
+            later.setdefault(own, []).append(r["n"])
+    return ["owner, %s: %s" % (what, "; ".join("%s cards=%s" % (key or "no session", ",".join(cards)) for key, cards in got.items()))
+            for what, got in (("no question", miss), ("not due", later)) if got]
 
 
 def stall_check(state_dir, project, now=None):
@@ -17584,6 +17644,7 @@ def run_selftest():
         good_stage_selftest(tmp)
         was_done_selftest(tmp)
         stated_column_selftest(tmp)
+        owner_unasked_selftest(tmp)
         priority_selftest(tmp)
         silent_stdin_selftest(tmp)
         ensure_selftest(tmp)
@@ -24150,6 +24211,85 @@ def group_wake_selftest(hub, port, req, proj, tmp):
         close()
 
 
+def owner_unasked_selftest(tmp):
+    """(M0855, M0899) `stall-check`'s two owner lines: every card that waits for the owner with nothing that covers it, and apart from
+    them the ones that say why they are not due yet. Also: a mark never moves its card on the board."""
+    pj, qd = os.path.join(os.path.realpath(tmp), "unasked"), os.path.join(os.path.realpath(tmp), "unasked-state")
+    turn, uid = os.path.join(pj, ".handoff", "20260101-000000-wait"), lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    for d in (turn, os.path.join(pj, ".handoff", "checkpoints"), qd):
+        os.makedirs(d)
+    board, team, lead = (os.path.join(turn, "tasks.md"), os.path.join(pj, ".handoff", "team-sessions.json"),
+                         os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"))
+    put = lambda path, text: pathlib.Path(path).write_text(text, encoding="utf-8")
+    put(team, json.dumps({"designer": {"id": uid(1), "title": "Ann"}, "qa": {"id": uid(2), "title": "Bob"}, "tech-lead": {"id": uid(4), "title": "AI Tech Lead"}}))
+    put(lead, "Turn folder: .handoff/%s/\n" % os.path.basename(turn))
+
+    def says(*cards):  # (stage, next), numbered from 1
+        put(board, "| # | Piece | Stage | Next |\n|---|---|---|---|\n" + "".join("| %d | Card | %s | %s |\n" % (i, *c) for i, c in enumerate(cards, 1)))
+        return owner_unasked(qd, pj)
+
+    unproven_ = ["owner, no question: not proven"]
+    assert says(("in build", "Assigned: Ann")) == [], "no card waits, so nothing is asked of the queue"
+    assert says(("in build. Hold: owner", "Assigned: Ann")) == unproven_, "no queue to read"
+    # Ann has a question open, Bob has none; an answer not yet handed over still covers its card
+    asked, held, gone = (secrets.token_hex(8) for _ in range(3))
+    real, queue = globals()["read_queue"], ([{"row": "designer", "q": {"q": held}}], [{"row": "designer", "q": asked}])
+    globals()["read_queue"] = lambda *_: queue
+    none, later = (lambda what: "owner, no question: " + what), (lambda what: "owner, not due: " + what)
+    try:
+        for stage, nxt, want in (
+                ("queued. Hold: owner (x)", "Assigned: Ann", none("designer")),  # also while her other question is open
+                ("queued. Hold: owner", "Assigned: Bob", none("qa")), ("queued. Hold: owner", "Assigned: Nobody", none("no session")),
+                ("queued", "Waiting for: Owner - a yes. Assigned: Bob", none("qa")),
+                ("queued. Hold: outside bank", "Assigned: Bob", None), ("queued. Hold: session Bob (x)", "", None),
+                ("queued. Hold: owner (question %s)" % asked, "Assigned: Ann", None), ("queued. Hold: owner", "Needs you: N-1, %s. Assigned: Ann" % asked, None),
+                ("queued. Hold: owner (question %s)" % held, "Assigned: Ann", None), ("queued. Hold: owner (question %s)" % gone, "Assigned: Ann", none("designer")),
+                ("in build", "The text needs your own command. Assigned: Ann", none("designer")),
+                ("in build", "The text needs your own command (%s). Assigned: Ann" % asked, None),
+                ("in build", "The text needs your own command (%s). Assigned: Ann" % gone, none("designer")),  # made up, or answered long ago
+                ("in build, by your 1 (%s)" % asked, "The text needs your own command. Assigned: Ann", none("designer")),  # another sentence's id
+                ("in build. Hold: owner (question %s)" % asked, "The text needs your own command. Assigned: Ann", none("designer")),
+                ("in build", "It waits for your yes (question queued: Ann). Assigned: Bob", None),
+                ("in build", "It waits for your yes (question queued: Bob). Assigned: Ann", none("qa")),
+                ("in build", "It waits for your yes (question queued: Cy). Assigned: Ann", none("no session")),
+                ("queued. Hold: session Ann (question queued)", "It waits for your yes. Assigned: Bob", None),
+                ("queued. Hold: session Bob (question queued)", "", none("qa")),
+                ("in build", "It needs your word (not due: planning). Assigned: Ann", later("designer")),
+                ("in build", "By your 1 (%s) it needs your word (not due: only if Bob finds a fault). Assigned: Bob" % gone, later("qa")),
+                ("in build. Hold: owner (not due: push word in Bob)", "Assigned: Bob", later("qa")),
+                ("in build. Hold: owner", "It needs your word (not due: planning). Assigned: Bob", none("qa")),  # the hold itself has no mark
+                ("audit PASS. Hold: owner (push word for abc1234; type it in Bob)", "Assigned: Bob", later("qa")),
+                ("in build, on your word. Hold: owner (push word for abc1234; type it in Bob)", "Assigned: Bob", later("qa")),
+                ("in build. Hold: owner (push word for abc1234; type it in Bob)", "The text needs your answer. Assigned: Bob", none("qa")),
+                ("in build, waiting for your yes", "Assigned: Ann", none("designer")), ("in build", "Nobody makes it before your OK. Assigned: Bob", none("qa")),
+                ("in build, not waiting on your yes", "Nothing needs your word. Assigned: Ann", None),
+                ("in build. Was: it waits for your yes", "Assigned: Ann", None), ("in build (was: it waits for your yes)", "Assigned: Ann", None),
+                ("live. It needs your yes", "Assigned: Ann", None), ("queued on the Wishlist. Hold: owner", "Assigned: Ann", None)):
+            got = says((stage, nxt))
+            assert got == ([want + " cards=1"] if want else []), (stage, nxt, got, want)
+        hold, wait = ("queued. Hold: owner", "Assigned: Bob"), ("in build", "It needs your OK (not due: planning). Assigned: Bob")
+        assert says(hold, wait, hold, ("in build", "It needs your OK. Assigned: Ann"), wait) == [
+            none("qa cards=1,3; designer cards=4"), later("qa cards=2,5")]
+        # (M0855, QA B1) a board, a session list or a queue that cannot be read proves nothing
+        for name in (board, lead, team):
+            was = pathlib.Path(name).read_bytes()
+            pathlib.Path(name).write_bytes(b"\xff\xfe")
+            assert owner_unasked(qd, pj) == unproven_, name
+            pathlib.Path(name).write_bytes(was)
+        queue = None
+        assert says(wait) == unproven_
+    finally:
+        globals()["read_queue"] = real
+    # the real queue file: an open question is found by its id
+    with open(waiting_file(qd, pj), "w", encoding="utf-8") as f:
+        json.dump({"v": 1, "messages": [], "questions": [{"q": asked, "row": "designer", "text": "x", "at": "2026-01-01T00:00:00Z"}]}, f)
+    assert says(("in build", "It needs your OK (%s). Assigned: Ann" % asked), ("in build", "It needs your OK (%s). Assigned: Ann" % gone)) == [none("designer cards=2")]
+    for base in ("in work", "built", "sent to Ann", "queued", "audit PASS", "design. Was: built"):
+        for mark in ("(question queued: Ann)", "(not due: planning)", "(not due: only if the app is live)", "(not due: push word in Bob)"):
+            text = base.replace(".", " " + mark + ".", 1) if "." in base else base + " " + mark
+            assert stage_col(text) == stage_col(base), (text, stage_col(text), stage_col(base))
+
+
 def stall_selftest(hub, port, req, proj, tmp):
     """(card 772) The watch for idle sessions and a stopped team: whose card it is, the clocks, three tells for one piece of work, the hand-out over
     the real route, the hook's fixed text, the saved state and `stall-check`. A fake clock and invented data only."""
@@ -24207,32 +24347,6 @@ def stall_selftest(hub, port, req, proj, tmp):
             ("audit PASS", "Assigned: Ann", ("skip", None))):
         assert mover(stage, nxt) == want, (stage, nxt, mover(stage, nxt), want)
     assert mover("queued", "Assigned: Ann", n="x") == ("skip", None), "a card with no number"
-
-    # (M0855) a wait for the owner that no open question covers is named; a session with one open, or an outside hold, is not
-    qd = os.path.join(base, "q-state")
-    os.makedirs(qd)
-    with open(os.path.join(turn, "tasks.md"), "w", encoding="utf-8") as f:
-        f.write("| # | Piece | Stage | Next |\n|---|---|---|---|\n" + "".join("| %s | Card | queued. Hold: %s | %s |\n" % c for c in (
-            ("5", "owner (x)", "Assigned: Ann"), ("6", "owner", "Assigned: Bob"), ("7", "outside bank", "Assigned: Bob"),
-            ("8", "owner", "Assigned: Nobody"))))
-    Stall(stall_file(qd, pj)).look({}, [], [], T0)
-    unasked = lambda: [x for x in stall_check(qd, pj, T0)[1] if x.startswith("owner, no question")]
-    assert unasked() == ["owner, no question: not proven"], unasked()
-    with open(waiting_file(qd, pj), "w", encoding="utf-8") as f:
-        json.dump({"v": 1, "messages": [], "questions": [{"q": secrets.token_hex(8), "row": "designer", "text": "x", "at": "2026-01-01T00:00:00Z"}]}, f)
-    assert unasked() == ["owner, no question: qa cards=6; no session cards=8"], unasked()
-    # (M0855, QA B2) an owner question not yet posted waits on the owner too, unless that session has one open
-    with open(os.path.join(turn, "tasks.md"), "a", encoding="utf-8") as f:
-        f.write("".join("| %s | Card | queued. Hold: session %s | |\n" % c for c in (
-            ("10", "Ann (question queued)"), ("11", "Bob (question queued)"), ("12", "Bob (x)"))))
-    assert unasked() == ["owner, no question: qa cards=6,11; no session cards=8"], unasked()
-    # (M0855, QA B1) a board or a session list that cannot be read proves nothing
-    for name in (os.path.join(turn, "tasks.md"), os.path.join(pj, ".handoff", "checkpoints", "tech-lead.md"),
-                 os.path.join(pj, ".handoff", "team-sessions.json")):
-        was = pathlib.Path(name).read_bytes()
-        pathlib.Path(name).write_bytes(b"\xff\xfe")
-        assert unasked() == ["owner, no question: not proven"], (name, unasked())
-        pathlib.Path(name).write_bytes(was)
 
     # the clocks, one look a minute
     path = os.path.join(base, "x-stall.json")
