@@ -1625,7 +1625,8 @@ def board_archive_selftest() -> None:
 def board_hold_problems(r: Path, old: str, new: str) -> tuple:
     """(stops, warnings) for the open board rows `new` changes. A row that waits on the owner without `Hold: owner` stops,
     and so does a push hold that is not on top of the live version (owner, 2026-12-24, PS59). A row with no name
-    in `Assigned:` stops too, and a hold tag does not stand in for the name (PS76). Only the text before ` Was: ` is read."""
+    in `Assigned:` stops too, and a hold tag does not stand in for the name (PS76). So does a
+    sentence that needs the owner's yes, command or answer and shows no question, no queued mark and no reason it is not due (owner, 2026-12-28, M0899). Only the text before ` Was: ` is read."""
     hub = hub_module()
     newest = lambda t: hub.stage_parts(t)[0]
 
@@ -1652,6 +1653,7 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
         if not assigned:
             stops.append(f"{who} has no name in `Assigned:`, and a hold tag is not one: add ` Assigned: <session name>` "
                          "at the end of its Next cell, before any ` Was: ` (on hold: the session that watches for the answer)")
+        checked = len(stops)
         for bracket in OWNER_BRACKET.findall(stage):
             if not re.search(r"\bpush\b", bracket, re.I):
                 continue
@@ -1674,6 +1676,14 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
                     stops.append(f"{who}: push hold commit {sha} is already live (in origin/main): take the hold out")
                 elif not ok("merge-base", "--is-ancestor", live, sha):
                     stops.append(f"{who}: push hold commit {sha} is not on top of the live version (origin/main)")
+        if len(stops) > checked or waits and not OWNER_HOLD.search(stage) or QUEUED_HOLD.search(stage):
+            continue  # one stop for one wait (M0899)
+        bare = next((words for words, s in hub.owner_waits(stage, nxt)
+                     if not any(rx.search(s) for rx in (hub.QUESTION_ID, hub.QUEUED_MARK, hub.LATER_MARK))), None)
+        if bare:
+            stops.append(f'{who} says "{bare}" but shows no question for it: write in that same sentence the 16-character id of the question, '
+                         "`(question queued: <session>)`, `(not due: planning)`, `(not due: only if <condition>)` or "
+                         "`(not due: push word in <session>)`")
     return stops, soft
 
 
@@ -4341,6 +4351,29 @@ def board_hold_selftest() -> None:
         one("already live", push(theirs_live[:7]))
         for sha in (ahead, theirs):
             assert said(push(sha[:7])) == ([], []), (sha, said(push(sha[:7])))
+
+        # M0899: a sentence that says it needs the owner's yes, command or answer shows its question, its queue or why it is not due
+        no_q, qid, need = "shows no question for it", os.urandom(8).hex(), "The text needs your own command{}. Assigned: Builder"
+        for mark in (f" ({qid})", " (question queued: Builder)", " (not due: planning)", " (not due: only if a fault is found)",
+                     " (not due: push word in DevOps)"):
+            assert said("building", need.format(mark)) == ([], []), (mark, said("building", need.format(mark)))
+            assert said("building, on your yes" + mark) == ([], []), (mark, said("building, on your yes" + mark))
+        for mark in ("", " (not due: after the build)", " (after the build)", " (question queued)", " (question queued: <session>)",
+                     " (not due: only if <condition>)", " (not due)", " (abc1234)"):
+            one(no_q, "building", need.format(mark))
+        for text in ("waits for your yes", "waits on your answer", "only on your command", "on your go", "needs the owner's OK",
+                     "needs owner's decision", "waits for your own word", "waits for the owner\u2019s yes. Hold: owner"):
+            one(no_q, "building, " + text)
+        one(no_q, f"building by your 1 ({qid}). Hold: owner (question {qid})", need.format(""))  # a mark stands in its own sentence
+        for stage in ("building. Was: it needs your yes", "building (was: it needs your yes)", "live. It needs your yes",
+                      queued + ". It waits for your yes"):
+            assert said(stage) == ([], []), (stage, said(stage))
+        assert said("building", need.format(""), head + row("building", need.format(""))) == ([], []), "an unchanged row is not read"
+        assert said(push(ahead[:7]) + ". It goes out on your word") == ([], []), "a good push hold is its own mark"
+        one(no_q, push(ahead[:7]), need.format(""))
+        for stage in (push(side[:7]), "Hold: owner (the push word; type it in DevOps)", "waits for the owner"):  # stopped once, not twice
+            got = stops(stage + ". It goes out on your yes")
+            assert len(got) == 1 and no_q not in got[0], (stage, got)
 
         # through the real command (PS59)
         t = r / ".handoff" / "t1"
