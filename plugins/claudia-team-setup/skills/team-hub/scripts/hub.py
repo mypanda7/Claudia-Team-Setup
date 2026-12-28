@@ -16976,9 +16976,11 @@ def phone_selftest(tmp):
             except BaseException as e:
                 res["why"] = "".join(traceback.format_exception(type(e), e, e.__traceback__))[-1500:]
 
+        res.clear()  # else the last hub's end is named for this one
         t = threading.Thread(target=run, daemon=True)
         t.start()
-        assert until(lambda: (lambda st: st and health(st["port"], st["key"], pj))(_read_state(state_file(sd, pj)))), "no hub: %s" % res
+        up = lambda: (lambda st: st and health(st["port"], st["key"], pj))(_read_state(state_file(sd, pj)))
+        assert until(lambda: up() or not t.is_alive(), 60) and t.is_alive(), "start %d of the hub, no answer: %s" % (len(hubs), res)  # 60: a busy PC
         return t, _read_state(state_file(sd, pj))
 
     def end(t):
@@ -17295,8 +17297,9 @@ def phone_rig(tmp):
             time.sleep(0.02)
         return ok()
 
-    def ask(p, method, path, body=b"", heads=None):
-        """(status, header lines, body) of one request; a header given as None is left out."""
+    def ask(p, method, path, body=b"", heads=None, cut=None):
+        """(status, header lines, body) of one request; a header given as None is left out. cut: the refusal this request is to get, also taken as given when
+        the line breaks before its answer: a refusal sent with the body unread can be lost that way on Windows."""
         hd = {"Host": host}
         if method == "POST":
             hd.update({"Origin": own, "Content-Type": "application/json", "Content-Length": str(len(body))})
@@ -17309,6 +17312,12 @@ def phone_rig(tmp):
                     c.putheader(k, v)
             c.endheaders(body)
             r = c.getresponse()
+        except (ConnectionAbortedError, ConnectionResetError) as e:
+            c.close()
+            if cut is None or isinstance(e, http.client.RemoteDisconnected):  # closed in order with no answer is no refusal
+                raise
+            return cut, {}, b""
+        try:
             got = r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
         finally:
             c.close()
@@ -17398,12 +17407,14 @@ def phone_rig(tmp):
             except BaseException as e:
                 res["why"] = "".join(traceback.format_exception(type(e), e, e.__traceback__))[-1500:]
 
+        res.clear()  # else the last hub's end is named for this one
         t = threading.Thread(target=run, daemon=True)
         t.start()
         ran.append(t)
-        assert until(lambda: (lambda st: st and health(st["port"], st["key"], pj))(_read_state(state_file(sd, pj)))), "no hub: %s" % res
+        up = lambda: (lambda st: st and health(st["port"], st["key"], pj))(_read_state(state_file(sd, pj)))
+        assert until(lambda: up() or not t.is_alive(), 60) and t.is_alive(), "start %d of the hub, no answer: %s" % (len(ran), res)  # 60: a busy PC
         if phone_setting(phone_file(sd, pj)):
-            assert until(lambda: phone_answers(host, door[0]), 5), "the phone door did not open"
+            assert until(lambda: phone_answers(host, door[0]), 30), "start %d of the hub, the phone door did not open" % len(ran)
         return t
 
     def end(t):
@@ -17831,12 +17842,12 @@ def phone_ask_selftest(tmp):
             w.id, w.secret, w.pair, w.seal = made[0], made[1], got["pair"], bytes.fromhex(got["seal"])
             return t, cs, w
 
-        def pc(w, method, op=None, path="/api/phones", pair=True):
+        def pc(w, method, op=None, path="/api/phones", pair=True, cut=None):
             """One request of a PC window at today's port, as its page sends it."""
             port, body = load_state(sd, pj)["port"], b"" if op is None else json.dumps(op).encode()
             hd = dict(w.signed(method, path, body, port=port), **{"Host": "127.0.0.1:%d" % port, "Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"})
             hd["X-Hub-Proof"] = page_proof(hubs[-1].key, port, method, path, hd["X-Hub-Nonce"], hd["X-Hub-Hash"])
-            code, _, got = ask(port, method, path, body, {k: v for k, v in hd.items() if pair or k not in ("X-Hub-Pair", "X-Hub-Seq", "X-Hub-Sig", "X-Hub-Proof")})
+            code, _, got = ask(port, method, path, body, {k: v for k, v in hd.items() if pair or k not in ("X-Hub-Pair", "X-Hub-Seq", "X-Hub-Sig", "X-Hub-Proof")}, cut)
             return code, json.loads(got) if got[:1] == b"{" else got
 
         def wants(p, browser=None, ua=IPHONE):
@@ -17904,7 +17915,7 @@ def phone_ask_selftest(tmp):
         shy.pair, shy.seal = got["pair"], bytes.fromhex(got["seal"])
         for who, heads in ((shy, True), (w, False)):
             assert pc(who, "GET", pair=heads)[0] == 403, "a window nobody confirmed reads the phones"
-            assert pc(who, "POST", {"op": "switch", "on": True}, pair=heads)[0] == 403 and state() == "closed", "a window nobody confirmed switched it on"
+            assert pc(who, "POST", {"op": "switch", "on": True}, pair=heads, cut=403)[0] == 403 and state() == "closed", "a window nobody confirmed switched it on"
         assert "phones" not in pc(shy, "GET", path="/api/chat")[1] and "phones" not in pc(w, "GET", path="/api/chat", pair=False)[1], "a window nobody confirmed is told of phones"
         assert pc(w, "GET", path="/api/chat")[1]["phones"] == {"asking": 0, "events": []}
         for method in ("GET", "POST"):
@@ -18162,6 +18173,32 @@ def phone_ask_selftest(tmp):
                 with open(os.path.join(folder, n), "rb") as f:
                     text = f.read().decode("latin-1")
                 assert "-claudia.db" in n or not any(x in text for x in words), "a phone's secret is in " + n
+
+        # one mark for a phone removed with the one it let in: the others stay as the hub runs on, and an older database put back by hand brings nobody back
+        t, cs, w = begin()
+        p, q, x = trio = [Phone() for _ in range(3)]
+        into(w, p, x)
+        into(p, q)
+        assert cs.db.backup() and set(on_disk(db_file(sd, pj) + ".bak")) == {i.id for i in trio}
+        with open(db_file(sd, pj) + ".bak", "rb") as f:
+            old = f.read()
+        file = phone_file(sd, pj)
+        mark = phone_gen(file)
+        assert pc(w, "POST", {"op": "remove", "id": p.id, "also": True}) == (200, {"removed": 2}) and phone_gen(file) != mark, "a removal with `also` left no lasting mark"
+        assert until(lambda: cs.phone_mark == phone_gen(file), 30) and trusted() == {x.id} and x.call("GET", "/api/board")[0] == 200, "a removal with `also` put another phone out"
+        for i in (p, q):
+            i.out("removed together")
+        end(t)
+        for suf in ("-wal", "-shm"):
+            if os.path.exists(db_file(sd, pj) + suf):
+                os.remove(db_file(sd, pj) + suf)
+        with open(db_file(sd, pj), "wb") as f:
+            f.write(old)
+        t = start()
+        assert hubs[-1].chat.phones.doc["phones"] == {}, "an older database brought back phones removed together"
+        for i in trio:
+            i.out("an older database")
+        end(t)
 
         # odd things in the stored row trust nobody and stop nothing
         fake = lambda doc: Phones(type("D", (), {"restored": False, "read": lambda self, *x: [(json.dumps(doc),)], "write": lambda self, fn: True, "backup": lambda self: True})())
