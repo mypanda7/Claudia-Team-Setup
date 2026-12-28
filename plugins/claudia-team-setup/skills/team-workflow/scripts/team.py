@@ -516,6 +516,36 @@ def lo_switch(a) -> None:
     sys.exit(code)
 
 
+def chain_queue_selftest(tmp: Path) -> None:
+    """Card 928: setup-change runs its slow selftests through heavy.py; every command, the note and the project are stand-ins."""
+    import contextlib
+    import io
+    from unittest import mock
+    calls, said = [], io.StringIO()
+
+    def fake(cmd, **kw):
+        if cmd[0] == sys.executable:  # anything else is git, whose empty answer means no stamp
+            calls.append((cmd, kw))
+        return subprocess.CompletedProcess(cmd, int(cmd[-2:] == ["git", "selftest"]), "", "")
+
+    a = argparse.Namespace(text="x", evidence="x", source="x")
+    code = None
+    with mock.patch.dict(globals(), root=lambda: tmp, mem_add=lambda _a: None), mock.patch.object(subprocess, "run", fake), \
+            contextlib.redirect_stdout(said):
+        try:
+            chain_setup_change(a)
+        except SystemExit as e:
+            code = e.code
+    me = Path(__file__).resolve()
+    queued = [(c, kw) for c, kw in calls if c[2:3] == ["run"]]
+    assert [c for c, _ in queued] == [[sys.executable, str(me.with_name("heavy.py")), "run", sys.executable, str(me), n, "selftest"]
+                                      for n in ("records", "git")], "card 928: records and git selftests do not go through heavy.py run"
+    assert all(kw.get("timeout") is None for _, kw in queued), "card 928: a time limit on a queued test"
+    assert not any(kw.get("capture_output") or kw.get("stderr") for _, kw in queued), "card 928: the waiting line is hidden"
+    assert [kw["timeout"] for c, kw in calls if c[1:] == [str(me), "loadout", "selftest"]] == [300], "card 928: a quick test is queued"
+    assert "FAIL team.py git selftest" in said.getvalue() and code == 6, ("card 928: a failed queued test", code, said.getvalue())
+
+
 def lo_selftest(_a) -> None:
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
@@ -577,6 +607,7 @@ def lo_selftest(_a) -> None:
         assert script_hash(t / "p208") == one, "bytecode counted"
         hook.write_text("b", encoding="utf-8")
         assert script_hash(t / "p208") != one, "hook change not seen"
+        chain_queue_selftest(t)
     print("loadout selftest ok")
 
 
@@ -6236,8 +6267,12 @@ def chain_setup_change(a) -> None:
         if records and stamp and stamp.is_file() and stamp.read_text(encoding="utf-8") == now:
             print("skip team.py records selftest (scripts and hooks unchanged since it last passed)")
             continue
-        out = subprocess.run([sys.executable, *t], capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                             timeout=900 if records else 300)
+        slow = t[1] in ("records", "git")
+        # card 928: slow ones wait in the heavy queue, with no limit (the wait would count, and stopping heavy.py leaves its
+        # test running); their stderr is shown, as it says who is ahead
+        cmd = [sys.executable, str(Path(me).with_name("heavy.py")), "run", sys.executable, *t] if slow else [sys.executable, *t]
+        out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=None if slow else subprocess.PIPE, text=True,
+                             stdin=subprocess.DEVNULL, timeout=None if slow else 300)
         bad += out.returncode != 0
         if records and stamp and out.returncode == 0:
             stamp.write_text(now, encoding="utf-8")
