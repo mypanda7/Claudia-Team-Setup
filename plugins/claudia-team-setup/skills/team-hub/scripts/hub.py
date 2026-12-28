@@ -78,7 +78,8 @@ Subcommands:
                                            the door for phones, https://NAME through a tunnel to 127.0.0.1:N: writes the setting
                                            <first 16 hex>-phone.json, which a running hub follows within a second, a later one at its start
                                            (exit 0 open, or set while no hub runs; 1 refused, or set and not open)
-  phone status                             off, open or not open (exit 0 off or open, 1 on and not open, or a setting that cannot be used)
+  phone status                             off, open, open but busy, or not open and why (exit 0 off or open, busy too; 1 on and not open, or a
+                                           setting that cannot be used)
   phone close                              removes the setting and every trusted phone (<first 16 hex>-phone-gone.json marks it, and stays); with no
                                            hub running the next one opens no such door and removes the phones at its start
                                            (exit 0 closed or never on, 1 not proven closed)
@@ -151,7 +152,7 @@ Subcommands:
 import argparse
 import base64
 import collections
-import email.errors
+import email
 import errno
 import hashlib
 import hmac
@@ -243,7 +244,10 @@ AGENTS_TIMEOUT = 15  # seconds one `claude agents --json` may take
 # (card 947) the door for phones: open connections at once, seconds for one whole request, seconds between two looks at its setting
 PHONE_OPEN, PHONE_SECS, PHONE_LOOK = 32, 10, 1
 PHONE_PROVED, PHONE_UPLOAD = 30, 120  # the seconds once a phone has proved itself, and for its upload
-TUNNEL_RE = re.compile(r"cf-|x-forwarded-|cdn-loop\Z|forwarded\Z", re.I)  # headers only a tunnel or proxy adds: never on a local port
+# headers only a tunnel or proxy adds, never on a local port: at the start of a line as sent, indented too
+TUNNEL_RE = re.compile(rb"[\r\n][ \t\v\f]*(?:(?:cf-|x-forwarded-)[^\r\n:]*|(?:cdn-loop|forwarded)[ \t\v\f]*):", re.I)
+HEAD_MAX = 8 << 20  # bytes of one request's first line and headers: more than the 100 lines of 64 KB that Python takes
+PHONE_LINE_RE = re.compile(rb"\S+ (\S+) HTTP/1\.\d\r?\n")
 WEB_RETRY = 30  # (row 730) seconds between two tries at the web port while it is not held; a selftest lowers it
 HOUSEKEEP_EVERY, HOUSEKEEP_POLL = 60, 1  # (P245) the minute work runs off the accept thread; it looks at the clock every POLL seconds
 LISTEN_BACKLOG = 128  # (P245) the listen queue: the default 5 drops clients (CloseWait) when a burst arrives
@@ -10420,30 +10424,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
     scheme, local = "http://", True  # local: only for this PC, so nothing that came through a tunnel or proxy (card 947)
 
     def parse_request(self):
-        """(card 947) On a local port a request with a tunnel's or proxy's header is refused before anything else is looked at. A header line that is
-        none ends Python's reading of the headers, so what comes after it cannot be ruled out: refused too."""
-        if not super().parse_request():
+        """(card 947) On a local port a request with a tunnel's or proxy's header is refused before anything else is looked at."""
+        if not self.local:
+            return super().parse_request()
+        if self.refuse_tunnel():
             return False
-        if self.local and (any(TUNNEL_RE.match(k) for k in self.headers.keys())
-                           or any(isinstance(d, email.errors.MissingHeaderBodySeparatorDefect) for d in self.headers.defects)):
-            self.server_version = "web"
-            try:
-                self.drop_body()
-                self.refuse(403)
-            except OSError:
-                pass
-            return False
-        return True
-
-    def send_error(self, code, message=None, explain=None):
-        """(card 947) Too long to read to the end: a tunnel's header may be in what was not read, so it is refused as one, without Python's own page."""
-        if code not in (414, 431):
-            return super().send_error(code, message, explain)
-        self.server_version = "web"
+        rfile, self.rfile = self.rfile, io.BytesIO(self.head)
         try:
+            ok = super().parse_request()
+        finally:
+            self.rfile = rfile
+        if ok and self.stalled:
+            raise TimeoutError  # as Python does when the headers never end: no answer
+        return ok
+
+    def refuse_tunnel(self):
+        """True when this request got the bare refusal. It looks at the header lines as sent, so none is missed after a line Python stops at or refuses;
+        more than HEAD_MAX of them is refused unread. self.head keeps them for Python; self.stalled: they had not ended when the wait did."""
+        got, self.stalled = bytearray(self.raw_requestline), False
+        try:
+            while len(got) <= HEAD_MAX and not got.endswith((b"\n\r\n", b"\n\n")):
+                near = self.rfile.peek()  # not readline: it loses half a line when the wait ends
+                if not near:
+                    break
+                got += self.rfile.read(near.find(b"\n") + 1 or len(near))
+        except TimeoutError:
+            self.stalled = True
+        self.head = bytes(got[len(self.raw_requestline):])
+        if len(got) <= HEAD_MAX and not TUNNEL_RE.search(got):
+            return False
+        self.server_version, self.request_version, self.requestline = "web", "HTTP/1.0", ""  # 0.9 would leave out the status line
+        self.headers = email.message_from_string(self.head[:65536].decode("iso-8859-1"))
+        try:
+            self.drop_body()
             self.refuse(403)
         except OSError:
             pass
+        return True
+
+    def send_error(self, code, message=None, explain=None):
+        """(card 947) Python answers a first line that is too long without parse_request: its headers are looked at here."""
+        if code != 414 or not self.refuse_tunnel():
+            super().send_error(code, message, explain)
 
     def drop_body(self):
         """A small body a refusal never reads is dropped first: closing with it unread can reset the connection before the answer arrives (Windows)."""
@@ -11205,7 +11227,6 @@ class PhoneHandler(Handler):
     default_request_version = "HTTP/1.0"  # a request line without a version is 0.9 to Python, whose answers have no headers
     page = os.path.join(HERE, "..", "phone", "phone.html")
     signed_port = ""  # the phone's page is at port 443, which a browser leaves out
-    sent = property(lambda self: self.requestline.split()[1])  # the path as it came: Python folds leading slashes in self.path, and a proof covers one spelling
     phone, took = None, False  # the trusted phone this answer is for; whether the body was read
 
     def setup(self):
@@ -11256,6 +11277,23 @@ class PhoneHandler(Handler):
         if code in (411, 413, 415):  # refused with the body unread
             self.drop_body()
         super().err(code, name)
+
+    def parse_request(self):
+        """Only a first line of the plain form, with HTTP/1.x, is read (0.9 answers have no headers), and only its path as sent counts: Python folds
+        leading slashes, so such a path is not found before anything compares or signs it."""
+        line = PHONE_LINE_RE.fullmatch(self.raw_requestline)
+        if not line:
+            self.request_version, self.requestline = "HTTP/1.0", ""
+            self.send_error(404)
+            return False
+        if not super().parse_request():
+            return False
+        self.path = line[1].decode("iso-8859-1")
+        if self.path.startswith("//"):
+            self.drop_body()
+            self.send_error(404)
+            return False
+        return True
 
     def send_error(self, code, message=None, explain=None):
         """Python's own answer to a broken request or an unknown method names what was sent: here it is not found, like all else."""
@@ -11318,7 +11356,7 @@ class PhoneHandler(Handler):
         dev, nonce, stamp = (self.headers.get("X-Hub-" + x) or "" for x in ("Phone", "Nonce", "Time"))
         if not (HEX16.fullmatch(dev) and HEX32.fullmatch(nonce) and re.fullmatch(r"[0-9]{1,12}", stamp)) or abs(time.time() - int(stamp)) > DEVICE_SKEW:
             return None
-        key = hub.chat.phones.check(dev, "team-hub|m||%s|%s|%s|%s|%s" % (self.command, self.sent, stamp, nonce, dev), self.headers.get("X-Hub-Phone-Proof") or "")
+        key = hub.chat.phones.check(dev, "team-hub|m||%s|%s|%s|%s|%s" % (self.command, self.path, stamp, nonce, dev), self.headers.get("X-Hub-Phone-Proof") or "")
         return (dev, key) if key else None
 
     def login(self, hub, origins):
@@ -11350,7 +11388,7 @@ class PhoneHandler(Handler):
                 return self.refuse(404)
             return self.js(200, {}) if self.read_body(0) is not None else None
         upload = path == "/api/chat/file"
-        key = hub.chat.verify(method, self.sent, self.signed_port, pid, get("Seq"), nonce, digest, get("Sig"),
+        key = hub.chat.verify(method, self.path, self.signed_port, pid, get("Seq"), nonce, digest, get("Sig"),
                               get("Kind") + "|" + get("Name") if upload else "", phone=True)
         if not key:
             return self.refuse(404)
@@ -11570,12 +11608,20 @@ def phone_cmd(action, project, state_dir, host=None, port=None):
     if not want:
         return (1, "phone door: off, its setting cannot be used: run phone on again") if there else (0, "phone door: off")
     line = "phone door: on for https://%s at 127.0.0.1:%d, " % want
-    if not client_hub(state_dir, project)[0]:
+    st = client_hub(state_dir, project)[0]
+    if not st:
         return (0 if action == "on" else 1), line + "opens when Claudia runs"
     end = time.monotonic() + (5 if action == "on" else 0)
     while not phone_answers(*want):
         if time.monotonic() >= end:
-            return 1, line + "NOT open: the port is taken, or Claudia has no database or is an older version"
+            mine, holder = ({h.rpartition("(pid ")[2] for h in port_holders(p, "127.0.0.1")} for p in (st["port"], want[1]))
+            if mine & holder:
+                return 0, line + "open, but busy: it did not answer just now, try again in a moment"
+            if mine and holder:
+                return 1, line + "NOT open: another program has the port"
+            if port_free(want[1]):
+                return 1, line + "NOT open: Claudia has no database or is an older version"
+            return 1, line + "no answer: the door is busy, or another program has the port"
         time.sleep(0.2)
     return 0, line + "open"
 
@@ -16661,6 +16707,20 @@ def phone_selftest(tmp):
             text = raw(port, (junk + "\r\n").encode())
             assert not text or text[9:12] == "403" and "team-hub" not in text and "Error" not in text, "headers too long to read got Python's own page: " + text[:300]
         assert ask(port, "GET", "/", Host=here, X_Forward="1", Cfg="1")[0] == 200, "a header that only looks alike was refused"
+        # a broken first line hides no tunnel header, and an indented first header line is one too; without one, Python's own answer as ever
+        broken = (("GET / HTTP/3.0", "505"), ("GET / a b HTTP/1.1", "400"), ("GET / HTTP/x", "400"), ("POST /", "400"), ("PRI * HTTP/2.0", "505"),
+                  ("SECRETWORD", "400"), ("GET / SECRETWORD HTTP/0.9", "400"), ("GET / SECRETWORD", "400"), ("GET /" + "a" * 70000 + " HTTP/1.1", "414"))
+        for first, was in broken + (("GET / HTTP/0.9", ""), ("GET /", ""), ("", "")):
+            for cf in ("Host: %s\r\nCf-Ray: 1\r\n" % here, " Cf-Ray: 1\r\nHost: %s\r\n" % here):
+                text = raw(port, ("%s\r\n%s\r\n" % (first, cf)).encode())
+                assert text[9:12] == "403" and text.endswith("\r\n\r\nforbidden") and "\r\nServer: web \r\n" in text, "a tunnel request with a broken first line got: %r" % text[:300]
+            if was:
+                text = raw(port, ("%s\r\nHost: %s\r\n\r\n" % (first, here)).encode())
+                assert "Error code: " + was in text, "a broken line without a tunnel header changed: %r" % text[:300]
+        for lines, want in ((" Cf-Ray: 1\r\nHost: %s\r\n", "403"), ("\tForwarded : for=1\r\nHost: %s\r\n", "403"), (" X-A: 1\r\nHost: %s\r\n", "200"), ("Host: %s\r\nx y\r\n", "200"),
+                            ("Host: %s\r\n" + "X-A: 1\r\n" * 200, "431"), ("Host: %s\r\n" + "X-A: 1\r\n" * 200 + "Cf-Ray: 1\r\n", "403")):
+            text = raw(port, ("GET / HTTP/1.1\r\n%s\r\n" % (lines % here)).encode())
+            assert text[9:12] == want, "header lines %r got: %r" % (lines[:40], text[:200])
 
         # no setting: no door, nothing written
         path, door = phone_file(sd, pj), free()
@@ -16726,6 +16786,10 @@ def phone_selftest(tmp):
         for method, where in (("GET", "/api/phone/state"), ("GET", "/api/phone/ask"), ("POST", "/"), ("HEAD", "/"), ("PUT", "/"), ("DELETE", "/api/phone/state"),
                               ("OPTIONS", "*"), ("PATCH", "/"), ("TRACE", "/"), ("CONNECT", "evil.test:443"), ("PROPFIND", "/"), ("SECRETWORD", "/")):
             assert seen(door, method, where)[0] == 404, (method, where)
+        for first in ("GET / HTTP/0.9", "GET /", "GET / a HTTP/0.9", "GET //", "GET //dm/3", "GET ///dm/3", "GET //?a=1", "POST //api/phone/state", "POST ///api/phone/ask"):
+            line = first if " HTTP/" in first or first == "GET /" else first + " HTTP/1.1"
+            shown.append(raw(door, ("%s\r\nHost: %s\r\nOrigin: https://%s\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n" % (line, host, host)).encode()))
+            assert shown[-1][9:12] == "404", "the phone door answered %s with: %r" % (line, shown[-1][:200])
         for junk in (b"SECRETWORD\r\n\r\n", b"GET / SECRETWORD/9\r\n\r\n", b"GET / HTTP/3.0\r\n\r\n", b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\n\r\n",
                      b"GET / HTTP/1.1\r\nHost: " + host.encode() + b"\r\n" + b"X-A: 1\r\n" * 200 + b"\r\n",
                      b"GET / HTTP/1.1\r\nX-A: " + b"a" * 70000 + b"\r\n\r\n"):
@@ -16756,6 +16820,8 @@ def phone_selftest(tmp):
         try:
             time.sleep(0.3)
             assert ask(door, "GET", "/")[0] == 0, "one connection too many was served"
+            code, said = phone_cmd("status", pj, sd)
+            assert code == 0 and "open, but busy" in said, "a full door: " + said
         finally:
             for s in many:
                 s.close()
@@ -16793,7 +16859,7 @@ def phone_selftest(tmp):
         base, hubs[-1].chat.db = hubs[-1].chat.db, None
         try:
             code, said = phone_cmd("on", pj, sd, host, door)
-            assert code == 1 and port_free(door), said
+            assert code == 1 and port_free(door) and "no database" in said and "another program" not in said, said
         finally:
             hubs[-1].chat.db = base
         assert until(lambda: ask(door, "GET", "/")[0] == 200 if not port_free(door) else False, 5)
@@ -16810,13 +16876,16 @@ def phone_selftest(tmp):
         # switched on with the hub off, and its port busy at the start: tried again until it is free
         code, said = phone_cmd("on", pj, sd, host, door)
         assert code == 0 and said.endswith("opens when Claudia runs"), said
-        stranger = hold(door)
+        stranger = subprocess.Popen([sys.executable, "-c", "import socket; s = socket.create_server(('127.0.0.1', %d)); print(1, flush=True); input()" % door],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)  # its own process: the holder is told by its process id
         try:
+            assert stranger.stdout.readline().strip() == b"1"
             t, st = start()
             time.sleep(1.5)
-            assert hubs[-1].phone_on is True and phone_cmd("status", pj, sd)[0] == 1
+            code, said = phone_cmd("status", pj, sd)
+            assert hubs[-1].phone_on is True and code == 1 and "NOT open: another program has the port" in said, said
         finally:
-            stranger.close()
+            stranger.communicate(b"\n", timeout=10)
         assert until(lambda: not port_free(door), 5) and ask(door, "GET", "/")[0] == 200, "a port let go was never taken"
         said = lambda: [l.split(" ", 1)[1] for l in open(sd + "-ensure.log", encoding="utf-8").read().splitlines() if " phone door " in l]
         assert until(lambda: said()[-1] == "phone door open", 3), said()
