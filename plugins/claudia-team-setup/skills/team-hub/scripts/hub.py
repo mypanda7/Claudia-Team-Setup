@@ -5265,9 +5265,10 @@ class Devices:
 
 
 class Phones:
-    """(card 947) The trusted phones, in the database's `meta` row `phones`: {phones: {id: {secret, name, made, last, by, wrong, locked, push}}, blocked,
-    events, gen}. A phone is trusted until it is removed: being idle and a PIN change do nothing to it. gen: the mark of the last `phone close` this
-    store followed (phone_gen). A database that came back from its backup holds none (Devices._from_db). A row that is not what the hub writes counts as
+    """(card 947) The trusted phones, in the database's `meta` row `phones`: {phones: {id: {secret, name, made, last, by, wrong, locked, push, signed}}, blocked,
+    events, gen}. A phone is trusted until it is removed: being idle and a PIN change do nothing to it. signed: the time its newest sign-in was proved
+    with, none is 0; `floor` is what it was at the hub's start, when the used nonces are forgotten: no sign-in up to it is taken again. gen: the mark of
+    the last removal or `phone close` this store followed (phone_gen). A database that came back from its backup holds none (Devices._from_db). A row that is not what the hub writes counts as
     empty; one that cannot be read raises OSError, so it is never written over. Only ChatStore takes a phone away (phone_remove, phones_look), as its
     windows and messages go too. Nothing here logs. `cookies` (memory only): the one page cookie of each phone, for page files alone.
     Memory only too, so a restart ends them: `accept`, the switch for new phones, as (when it ends on `mono`, the same as UTC text) or None, and `asks`, the
@@ -5288,11 +5289,13 @@ class Phones:
 
         def ok(i, d):
             return bool(HEX16.fullmatch(i) and isinstance(d, dict) and all(isinstance(d.get(k), str) for k in ("secret", "name", "made"))
-                        and HEX64.fullmatch(d["secret"]) and type(d.get("last")) in (int, float) and type(d.get("wrong")) is int and type(d.get("locked")) is bool)
+                        and HEX64.fullmatch(d["secret"]) and type(d.get("last")) in (int, float) and type(d.get("wrong")) is int and type(d.get("locked")) is bool
+                        and type(d.get("signed", 0)) is int)
         doc["phones"] = {i: d for i, d in doc["phones"].items() if ok(i, d)} if isinstance(doc.get("phones"), dict) else {}
         rows = lambda k: doc[k] if isinstance(doc[k], list) else []
         doc["blocked"] = [x for x in rows("blocked") if isinstance(x, str)]
         doc["events"] = [e for e in rows("events") if isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("id", "kind", "name"))]
+        self.floor = {i: d.get("signed", 0) for i, d in doc["phones"].items()}
 
     def _save(self):  # lock held
         body = json.dumps(self.doc)
@@ -5440,12 +5443,15 @@ class Phones:
         with self.lock:
             return dev in self.doc["phones"]
 
-    def touch(self, dev):
-        """Last used now, written at most once in DEVICE_TOUCH seconds, as a remembered browser's."""
+    def touch(self, dev, signed=0):
+        """Last used now, written at most once in DEVICE_TOUCH seconds, as a remembered browser's; a sign-in's time (signed) is written at once."""
         with self.lock:
-            if dev in self.doc["phones"]:
-                self.doc["phones"][dev]["last"], self.dirty = self.clock(), True
-                if self.clock() - self.saved >= DEVICE_TOUCH:
+            d = self.doc["phones"].get(dev)
+            if d:
+                d["last"], self.dirty = self.clock(), True
+                if signed:
+                    d["signed"] = max(signed, d.get("signed", 0))
+                if signed or self.clock() - self.saved >= DEVICE_TOUCH:
                     self._save()
 
     def flush(self):
@@ -5464,16 +5470,16 @@ class Phones:
             return next((i for i in [i for i, c in self.cookies.items() if hmac.compare_digest(c.encode("ascii"), given.encode("utf-8"))]
                          if i in self.doc["phones"]), None)
 
-    def remove(self, dev, also=False):
-        """The ids that went: the phone when it was known, with `also` those it approved itself. They are gone from here at once; a write that fails
-        is owed (settle)."""
+    def remove(self, dev, also=False, gen=None):
+        """The ids that went: the phone when it was known, with `also` those it approved itself. They are gone from here at once, and gen, the new mark of
+        the removal, comes in the same write; one that fails is owed (settle)."""
         with self.lock:
             gone = [dev] + (self._let(dev) if also else []) if dev in self.doc["phones"] else []
             for i in gone:
                 del self.doc["phones"][i]
                 self.cookies.pop(i, None)
             if gone:
-                self.owed = True
+                self.owed, self.doc["gen"] = True, gen or self.doc["gen"]
                 self._save()
             return gone
 
@@ -5940,8 +5946,8 @@ class ChatStore:
         self.lease = LEASE
         self.devices = None  # Devices, set by serve_run: remembered browsers (P241)
         # (card 947) Phones, set by serve_run, None without a database; phone_pairs: every window a phone's sign-in made in this run; phone_mark: the
-        # mark of `phone close` last looked at. A phone's window and what it sent carry "m:<phone id>" where a browser's carry its id
-        self.phones, self.phone_pairs, self.phone_mark = None, set(), None
+        # mark last looked at, beside phone_path, the door's setting. A phone's window and what it sent carry "m:<phone id>" where a browser's carry its id
+        self.phones, self.phone_pairs, self.phone_mark, self.phone_path = None, set(), None, None
         # (row 650) the password file and the hub key's change (both set by serve_run), held while one try is checked, and held
         # while the file is read or written and acted on
         self.pw_path, self.rekey = None, None
@@ -8061,22 +8067,32 @@ class ChatStore:
                            "seen": self.clock(), "closed": False, "via": via, "device": device}
         return 200, {"pair": pid, "seal": secret.hex()}
 
-    def phone_pair(self, dev):
-        """(card 947) The pairing of a phone's sign-in and its page cookie: (code, body, cookie), or None when it was removed meanwhile."""
+    def phone_pair(self, dev, signed):
+        """(card 947) The pairing of a phone's sign-in, proved with the time `signed`, and its page cookie: (code, body, cookie), or None when it was
+        removed meanwhile."""
         with self.lock:
             if not self.phones.known(dev):
                 return None
+            self.phones.touch(dev, signed)  # with every window taken too: that proof is spent as well
             code, body = self._signed_in("phone", "m:" + dev)
             if code == 200:
                 self.phone_pairs.add(body["pair"])
-                self.phones.touch(dev)
             return code, body, self.phones.cookie(dev)
 
     def phone_remove(self, dev, also=False):
         """(card 947) True when the phone was known, with `also` (those it approved go too) how many went. At once it is trusted no more, its windows and
-        page cookie end, and what it sent and no session has read is dropped."""
+        page cookie end, and what it sent and no session has read is dropped.
+        A new lasting mark goes first, then the store with it: an older database put back by hand holds an older mark, so none of its phones is trusted.
+        No mark when the one there is not the store's, a `phone close` not followed yet, nor when it cannot be read or written: the removal goes on."""
         with self.lock:
-            gone = self.phones.remove(dev, also)
+            gen = None
+            if self.phone_path and self.phones.known(dev):
+                try:
+                    if phone_gen(self.phone_path) == self.phones.doc["gen"]:
+                        gen = phone_forget(self.phone_path)  # shortcut: a close written since the line above is lost, a lock file if that ever happens
+                except (OSError, ValueError, RecursionError):
+                    pass
+            gone = self.phones.remove(dev, also, gen)
             if gone:
                 self._cut_phones()
         self.phones.settle()
@@ -8086,8 +8102,9 @@ class ChatStore:
         """(card 947) At the hub's start and at each look at the phone door's setting (`path`), before a door opens: a `phone close` since the last look
         removes every phone. The first look also drops what a phone sent that is no longer trusted: closed out with the hub off, or not in a restored
         database. Raises OSError or ValueError when the mark cannot be read: then no door may open."""
-        gen = phone_gen(path)
         with self.lock:
+            self.phone_path = path
+            gen = phone_gen(path)  # with the lock held: never one that a removal is just replacing
             if gen != self.phone_mark:
                 if gen != self.phones.doc["gen"]:
                     self.phones.wipe(gen)
@@ -10582,20 +10599,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         finally:
             self.rfile = rfile
         if ok and self.stalled:
-            raise TimeoutError  # as Python does when the headers never end: no answer
+            raise socket.timeout  # as Python does when the headers never end: no answer
         return ok
 
     def refuse_tunnel(self):
         """True when this request got the bare refusal. It looks at the header lines as sent, so none is missed after a line Python stops at or refuses;
-        more than HEAD_MAX of them is refused unread. self.head keeps them for Python; self.stalled: they had not ended when the wait did."""
-        got, self.stalled = bytearray(self.raw_requestline), False
+        more than HEAD_MAX of them is refused unread. After more lines than Python takes it waits for no other. self.head keeps them for Python; self.stalled: they had not ended when the wait did."""
+        got, lines, self.stalled = bytearray(self.raw_requestline), 0, False
         try:
             while len(got) <= HEAD_MAX and not got.endswith((b"\n\r\n", b"\n\n")):
                 near = self.rfile.peek()  # not readline: it loses half a line when the wait ends
                 if not near:
                     break
-                got += self.rfile.read(near.find(b"\n") + 1 or len(near))
-        except TimeoutError:
+                cut = near.find(b"\n") + 1
+                got += self.rfile.read(cut or len(near))
+                lines += cut > 0
+                if lines > http.client._MAXHEADERS:
+                    got += re.split(rb"\n\r?\n", near[cut - 1:])[0]  # what is already here of the other lines
+                    break
+        except socket.timeout:
             self.stalled = True
         self.head = bytes(got[len(self.raw_requestline):])
         if len(got) <= HEAD_MAX and not TUNNEL_RE.search(got):
@@ -11574,12 +11596,12 @@ class PhoneHandler(Handler):
     def login(self, hub, origins):
         """A trusted phone's sign-in: a pairing of its own and the page cookie, never the hub key. Every refusal is the same bare 404."""
         who = self.proved(hub) if origins == [self.scheme + self.server.host] and self.headers.get("Sec-Fetch-Site") in (None, "same-origin") else None
-        if not who:
+        if not who or int(self.headers["X-Hub-Time"]) <= hub.chat.phones.floor.get(who[0], 0):  # its nonce may be one the last run took
             return self.refuse(404)
         self.let_in(who[0])
         if self.read_body(0) is None:
             return
-        got = hub.chat.phone_pair(who[0]) if hub.chat.fresh(self.headers["X-Hub-Nonce"]) else None
+        got = hub.chat.phone_pair(who[0], int(self.headers["X-Hub-Time"])) if hub.chat.fresh(self.headers["X-Hub-Nonce"]) else None
         if not got:
             return self.refuse(404)
         self.signer = who[1], self.headers["X-Hub-Nonce"]
@@ -11669,13 +11691,15 @@ def phone_file(state_dir, project):
 
 
 def phone_forget(path):
-    """The lasting mark of `phone close`, a new one each time and never removed, beside the setting `path`: a hub whose store holds another one removes
-    every phone first (ChatStore.phones_look), whatever was switched on or restored in between."""
-    write_state(path[:-len(".json")] + "-gone.json", secrets.token_hex(16))
+    """Writes and returns the lasting mark of `phone close` and of a phone's removal, a new one each time and never removed, beside the setting `path`: a
+    hub whose store holds another one removes every phone first (ChatStore.phones_look), whatever was switched on or restored in between."""
+    gen = secrets.token_hex(16)
+    write_state(path[:-len(".json")] + "-gone.json", gen)
+    return gen
 
 
 def phone_gen(path):
-    """That mark, "" when there was never a `phone close`. Raises OSError or ValueError when it cannot be read."""
+    """That mark, "" when there was never a `phone close` or a removal. Raises OSError or ValueError when it cannot be read."""
     try:
         with open(path[:-len(".json")] + "-gone.json", encoding="utf-8") as f:
             gen = json.load(f)
@@ -11832,7 +11856,7 @@ def phone_cmd(action, project, state_dir, host=None, port=None):
             if mine and holder:
                 return 1, line + "NOT open: another program has the port"
             if port_free(want[1]):
-                return 1, line + "NOT open: Claudia has no database or is an older version"
+                return 1, line + "NOT open yet: Claudia tries again within %d seconds, unless she has no database or is an older version" % WEB_RETRY
             return 1, line + "no answer: the door is busy, or another program has the port"
         time.sleep(0.2)
     return 0, line + "open"
@@ -17003,6 +17027,20 @@ def phone_selftest(tmp):
                             ("Host: %s\r\n" + "X-A: 1\r\n" * 200, "431"), ("Host: %s\r\n" + "X-A: 1\r\n" * 200 + "Cf-Ray: 1\r\n", "403")):
             text = raw(port, ("GET / HTTP/1.1\r\n%s\r\n" % (lines % here)).encode())
             assert text[9:12] == want, "header lines %r got: %r" % (lines[:40], text[:200])
+        # header lines that keep coming end where Python's count of them ends, not only at an empty line
+        for lines, want in (("GET / HTTP/1.1\r\nHost: %s\r\n", "HTTP/1.0 431"), ("GET / HTTP/1.1\r\nCf-Ray: 1\r\nHost: %s\r\n", "HTTP/1.0 403"), ("GET / HTTP/3.0\r\nHost: %s\r\n", "<!DOCTYPE")):
+            with socket.create_connection(("127.0.0.1", port), 5) as s:
+                s.sendall((lines % here).encode())
+                s.settimeout(0.02)
+                text, sent = b"", 0
+                while not text and sent < 300:
+                    s.sendall(b"X-A: 1\r\n")
+                    sent += 1
+                    try:
+                        text = s.recv(65536)
+                    except socket.timeout:
+                        pass
+            assert text.decode().startswith(want), "after %d header lines that keep coming, %r got: %r" % (sent, lines[:30], text[:100])
 
         # no setting: no door, nothing written
         path, door = phone_file(sd, pj), free()
@@ -17139,6 +17177,16 @@ def phone_selftest(tmp):
         assert phone_cmd("close", pj, sd) == (0, "phone door: closed") and not os.path.exists(path) and port_free(door)
         assert until(lambda: hubs[-1].phone_on is False, 3)
 
+        # on again right after a close: the same door waits for its next try, and the answer says so
+        globals()["WEB_RETRY"], other = 60, free()
+        try:
+            assert phone_cmd("on", pj, sd, host, other)[0] == 0 and phone_cmd("close", pj, sd)[0] == 0
+            code, said = phone_cmd("on", pj, sd, host, other)
+            assert code == 1 and "NOT open yet: Claudia tries again within 60 seconds" in said and "another program" not in said, said
+        finally:
+            globals()["WEB_RETRY"] = 0.3
+        assert phone_cmd("close", pj, sd)[0] == 0
+
         # no database: no door
         base, hubs[-1].chat.db = hubs[-1].chat.db, None
         try:
@@ -17206,7 +17254,9 @@ def phone_selftest(tmp):
         time.monotonic = tick
         t = threading.Thread(target=housekeeping, args=(quiet, pj, tmp, sd, stop, out), daemon=True)
         t.start()
-        t.join(1)
+        late = clock() + 20
+        while t.is_alive() and now[0] <= 10000 and clock() < late:
+            time.sleep(0.02)
         assert t.is_alive() and now[0] > 10000, "the hub left with the phone door on: %s" % out
         quiet.phone_on = False
         t.join(5)
@@ -17645,6 +17695,94 @@ def phone_inside_selftest(tmp):
         f2.out("a restored database")
         end(t)
 
+        # a restart forgets the used nonces, not the time of a phone's newest sign-in; one that found every window taken spent its proof too
+        g, h, k, m, x = more = [Phone() for _ in range(5)]
+        store(more)
+        t = start()
+        path, ahead = "/api/phone/login", int(time.time()) + 30  # a clock 30 s ahead: the copy stays inside DEVICE_SKEW on a slow PC
+        sent, full = g.prove(path, stamp=str(ahead)), k.prove(path, stamp=str(ahead))
+        assert g.login(sent) == 200 and g.login(sent) == 404
+        assert [k.login() for _ in range(DEVWIN)] == [200] * DEVWIN and k.login(full) == 409
+        assert [p.login() for p in (h, m, x)] == [200] * 3 and hubs[-1].chat.db.backup()
+        end(t)
+        old = []  # in memory: the search for secrets below reads every file
+        for name in (db_file(sd, pj), db_file(sd, pj) + ".bak"):
+            assert set(on_disk(name)) >= {p.id for p in more}
+            with open(name, "rb") as f:
+                old.append(f.read())
+        t = start()
+        cs = hubs[-1].chat
+        seen = len(cs.nonces)
+        assert g.login(sent) == 404 and k.login(full) == 404, "a sign-in was taken again after a restart"
+        assert len(cs.nonces) == seen and abs(time.time() - ahead) < DEVICE_SKEW, "it was refused for another reason than its time"
+        assert [g.login(g.prove(path, stamp=str(ahead + 1))) for _ in range(2)] == [200, 200], "two tabs cannot sign in within one second after a restart"
+        now = int(time.time())
+        assert until(lambda: int(time.time()) > now) and [p.login() for p in (h, m)] == [200, 200], "a phone cannot sign in after a restart"
+
+        # one phone removed: a new lasting mark, the others stay, also when a look reads the mark while the next removal writes one
+        file, real_gen, real_forget = phone_file(sd, pj), phone_gen, phone_forget
+
+        def fails(path):
+            raise PermissionError(errno.EACCES, "held")
+
+        globals()["phone_forget"] = fails
+        try:
+            assert cs.phone_remove(k.id) is True and not cs.phones.known(k.id) and cs.phones.known(h.id), "a mark that cannot be written stopped a removal"
+        finally:
+            globals()["phone_forget"] = real_forget
+        cs.phones_look = lambda path: None  # no look for now
+        mark = phone_gen(file)
+        assert cs.phone_remove(k.id) is False and phone_gen(file) == mark, "a removal of nobody left a mark"
+        assert cs.phone_remove(g.id) is True and phone_gen(file) != mark, "a removal left no lasting mark"
+        slow = [threading.Thread(target=cs.phone_remove, args=(m.id,), daemon=True)]
+
+        def late(path):
+            got = real_gen(path)
+            if slow and threading.current_thread() is not slow[0]:
+                slow[0].start()
+                slow.pop().join(0.5)
+            return got
+
+        globals()["phone_gen"] = late
+        try:
+            del cs.phones_look
+            assert until(lambda: not slow and not cs.phones.known(m.id) and cs.phone_mark == real_gen(file), 15)
+        finally:
+            globals()["phone_gen"] = real_gen
+        assert cs.phones.known(h.id) and cs.phones.known(x.id) and h.call("GET", "/api/board")[0] == 200, "a removal put another phone out"
+        m.out("removed during a look")
+        end(t)
+        t, now = start(), int(time.time())
+        assert until(lambda: int(time.time()) > now) and [h.login(), h.login()] == [200, 200], "a removal put another phone out at the next start"
+        end(t)
+
+        # an older database, or its older backup, put back by hand after a removal: it holds an older mark, so no phone gets in
+        for data in old:
+            for suf in ("-wal", "-shm"):
+                if os.path.exists(db_file(sd, pj) + suf):
+                    os.remove(db_file(sd, pj) + suf)
+            with open(db_file(sd, pj), "wb") as f:
+                f.write(data)
+            t = start()
+            assert hubs[-1].chat.phones.doc["phones"] == {}, "an older database brought its phones back"
+            for p in (m, h):
+                p.out("an older database")
+            end(t)
+
+        # removed while a `phone close` is not followed yet: that close is not lost
+        store((h, m))
+        t = start()
+        cs = hubs[-1].chat
+        cs.phones_look = lambda path: None
+        phone_forget(file)
+        mark = phone_gen(file)
+        assert cs.phone_remove(m.id) is True and phone_gen(file) == mark, "a removal wrote over a close nobody had followed"
+        del cs.phones_look
+        assert until(lambda: not cs.phones.known(h.id), 15), "a removal lost a close"
+        h.out("a close, then a removal")
+        end(t)
+        t = None
+
         # the store alone: a restore whose wipe could not be saved, a row nobody can read, and odd entries
         row = json.dumps({"phones": {a.id: a.entry(), b.id: dict(b.entry(), secret="x"), "../x": c.entry(), d.id: 5}, "blocked": ["k"]})
         fake = lambda restored, rows: type("D", (), {"restored": restored, "read": lambda self, *x: rows, "write": lambda self, fn: False, "backup": lambda self: False})()
@@ -17659,7 +17797,7 @@ def phone_inside_selftest(tmp):
         assert p.remove(a.id) and not p.known(a.id) and p.owed and p.doc["blocked"] == ["k"], "a removal that could not be saved is not tried again"
 
         # nothing secret in a log or any other file but the database
-        words = [x for p in (a, b, c, d, e, f2) for x in (p.secret.hex(), p.seal and p.seal.hex(), p.cookie and p.cookie["Cookie"][-64:]) if x]
+        words = [x for p in (a, b, c, d, e, f2, *more) for x in (p.secret.hex(), p.seal and p.seal.hex(), p.cookie and p.cookie["Cookie"][-64:]) if x]
         for folder, _, fs in os.walk(os.path.dirname(sd)):
             for n in fs:
                 with open(os.path.join(folder, n), "rb") as f:
