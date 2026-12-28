@@ -305,6 +305,10 @@ Everyone else gets one fixed page to ask on, or its "not now" while the switch i
 all, a trusted phone's 30 and its upload 120, and 32 connections may be open at once. Claudia's other ports refuse every request that came
 through a tunnel or proxy, so a tunnel pointed at one of them shows nothing (card 947). While the door is on, Claudia stays up with no session open;
 else she leaves after 30 minutes without one. A busy port is tried again every 30 seconds.
+A trusted phone that switches on `Pop-ups` gets a ping when a session answers or asks, when a device asks to join or is let in, and on a wrong or locked PIN: the
+session's title from the registry and fixed words, never a chat's text, encrypted for that phone, through Apple's, Google's or Mozilla's push service. They need
+Node and the npm package `web-push` in the project's own `node_modules`; without them, or with a signing key file that cannot be used, there are no pings and
+`phone status` says so after "notifications:" (a new install counts after a hub restart). Claudia makes her own signing key once and never replaces it by herself.
 
 ## Keeping Claudia up
 
