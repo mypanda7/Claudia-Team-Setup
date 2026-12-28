@@ -4964,7 +4964,7 @@ def parse_next(text):
 
 def parse_previews(text):
     """(card 953) {message id: [time of its last publish, its version then, ids of the questions that named it by then]}, or {} when it is
-    not exactly what the hub writes: without it no question is taken for a later one on a guess."""
+    not exactly what the hub writes, which counts as no record."""
     try:
         d = json.loads(text)
         ok = isinstance(d, dict) and all(TID_RE.fullmatch(i) and isinstance(r, list) and len(r) == 3 and type(r[0]) in (int, float)
@@ -6017,10 +6017,7 @@ class ChatStore:
             if out and not live:
                 self.seen[row] = out[-1]["id"]  # what was kept is read; only what came since is new
             out += live.values()
-            for m in out:  # the newest version of a name stays the one current, so the next publish goes on from it
-                p = m.get("preview")
-                if p and p["v"] >= found.get((row, p["name"]), m)["preview"]["v"]:
-                    found[(row, p["name"])] = m
+            found.update({(row, m["preview"]["name"]): m for m in out if "preview" in m})  # the last line of a name is its current one
             tail = {id(m) for m in out[-CHAT_KEEP:]}
             self.hist[row] = out
             self.convs[row] = [m for m in out if id(m) in tail or m["from"] == "me" and (m["state"] == "queued" or self._in(m, "out"))]
@@ -6034,8 +6031,8 @@ class ChatStore:
         kept = parse_previews(self.shelf_kept)
         for (row, name), m in found.items():
             v, rec, conv = m["preview"]["v"], kept.get(m["id"]), self.hist[row]
-            if not rec or rec[1] != v:  # no record of this publish: the first one was where the message stands, a later one after every question so far
-                conv = conv[:conv.index(m)] if v == 1 else conv
+            if not rec or rec[1] != v:  # no record, from before there was one: published where its message stands; one of another version: after every question so far
+                conv = conv if rec else conv[:conv.index(m)]
                 rec = [saved_epoch(m["at"]), v, sorted(x["ask"] for x in conv if "ask" in x and named_preview(x["text"]) == name)]
             self.shelf[m["id"]] = rec
         first = [k for k in found if self._naming(*k)[0]]
@@ -6043,7 +6040,7 @@ class ChatStore:
         self.previews = {k: found[k] for k in first + rest[max(0, len(rest) - max(0, PREVIEW_MAX - len(first))):]}
         self._save_shelf()
 
-    def _save_shelf(self):  # lock held. shortcut: without the database a restart no longer knows when a name was published again
+    def _save_shelf(self):  # lock held. shortcut: without the database a restart takes the time of a preview's message for its last publish
         ids = {m["id"] for c in (*self.convs.values(), *self.hist.values(), self.previews.values()) for m in c if "preview" in m}
         self.shelf = {i: r for i, r in self.shelf.items() if i in ids}
         data = json.dumps(self.shelf)
@@ -6068,7 +6065,7 @@ class ChatStore:
                 done.append((at, k))
         if not done:
             return False
-        row, name = min(done)[1]
+        row, name = min(done, key=lambda d: d[0])[1]  # of the same second: the first in the chat
         del self.previews[(row, name)]
         for m in self._row_messages(row):  # its line stays in the chat and no longer opens; the page's file is not touched
             if m.get("preview", {}).get("name") == name:
@@ -6988,13 +6985,13 @@ class ChatStore:
             self.previewed.append(now)
             conv = self.convs.setdefault(row, [])
             before = sorted(self._naming(row, name)[1])
+            v = 1 + max((m["preview"]["v"] for m in (*self._row_messages(row), *([cur] if cur else ())) if m.get("preview", {}).get("name") == name), default=0)
             if cur and any(x is cur for x in conv):
-                cur["preview"] = {"name": name, "url": url, "v": cur["preview"]["v"] + 1}
-                self.shelf[cur["id"]] = [self.wall(), cur["preview"]["v"], before]
+                cur["preview"] = {"name": name, "url": url, "v": v}
+                self.shelf[cur["id"]] = [self.wall(), v, before]
                 self._save_shelf()
                 self._hsave()
-                return 200, {"v": cur["preview"]["v"]}
-            v = cur["preview"]["v"] + 1 if cur else 1
+                return 200, {"v": v}
             m = {"id": secrets.token_hex(8), "from": "them", "text": "Preview: " + name, "at": utc(), "state": "sent",
                  "files": [], "preview": {"name": name, "url": url, "v": v}}
             conv.append(m)
@@ -23261,19 +23258,64 @@ def preview_room_selftest(tmp):
         cs.close()
         cs = make(sd, 5e9)
         assert names(cs) == want - {"p0"} | {"new"} and "p0" not in opens(cs), "a dropped one opens again after a restart"
-        # no record of the publishes, as an older hub leaves it: one published once is known to be closed, one published again is not
+        # a record that is not what the hub writes counts as none: the time of the preview's own message stands for its publish
         cs.db.write(lambda c: c.execute("UPDATE meta SET v = '{\"x\": 1}' WHERE k = 'previews'"))
         cs.close()
         cs = make(sd, 6e9)
         assert put(cs, "more")[0] == 200 and "p17" not in names(cs) and "p18" in names(cs)
-        assert put(cs, "more2")[0] == 429 and "p18" in names(cs), "dropped on a guess"
         # published again by an older hub, which writes no record: the record of the version before does not count
-        cs.drop_question(ask(cs, "p18"))
         cs.previews[("qa", "p18")]["preview"]["v"] += 1
         cs._hsave()
         cs.close()
         cs = make(sd, 7e9)
         assert put(cs, "more2")[0] == 429 and "p18" in names(cs), "an old record stood for a new version"
+
+        # an older hub kept no publish times: a full shelf of closed ones at version 2 makes room, one by one, and the open one stays
+        cs.close()
+        sd = os.path.join(tmp, "preview-old")
+        os.makedirs(sd)
+        cs = make(sd)
+        fill(cs)
+        fill(cs)
+        for i in range(PREVIEW_MAX - 1, -1, -1):
+            q = ask(cs, "p%d" % i)
+            if i:
+                cs.drop_question(q)
+        cs.db.write(lambda c: c.execute("DELETE FROM meta WHERE k = 'previews'"))
+        cs.close()
+        cs = make(sd, 3e9)
+        assert {m["preview"]["v"] for m in cs.previews.values()} == {2} and names(cs) == every
+        for i in range(1, PREVIEW_MAX):
+            assert put(cs, "new%d" % i)[0] == 200, "a full shelf of old closed ones refused a new one"
+            assert "p%d" % i not in names(cs) and "p0" in names(cs) and len(cs.previews) == PREVIEW_MAX, i
+        assert put(cs, "past")[0] == 429 and "p0" in names(cs), "an old one with an open question was dropped"
+
+        # left out at a start and published again: a second line of that name, which is its current one after the next start too
+        cs.close()
+        sd = os.path.join(tmp, "preview-twice")
+        os.makedirs(sd)
+        cs = make(sd)
+        put(cs, "o1", "designer")
+        q = ask(cs, "o1", "designer")
+        put(cs, "x")
+        assert put(cs, "x")[1] == {"v": 2}
+        cs.drop_question(ask(cs, "x"))
+        put(cs, "y1", "devops")
+        cs.convs["devops"] = []  # its message left the chat
+        fill(cs, PREVIEW_MAX - 2, "developer")
+        cs.close()
+        cs = make(sd, 3e9)
+        assert len(cs.previews) == PREVIEW_MAX and "x" not in names(cs) and "x" in opens(cs)
+        cs.convs["devops"] = []
+        again = put(cs, "x")
+        assert again[0] == 200 and put(cs, "new")[0] == 429
+        cs.drop_question(q)
+        cs.close()
+        cs = make(sd, 4e9)
+        cs.convs["devops"] = []
+        assert put(cs, "new1")[0] == 200
+        assert put(cs, "new2")[0] == 429 and "x" in names(cs) & opens(cs), "a new version was dropped before its question"
+        assert again[1] == {"v": 3} and put(cs, "x")[1] == {"v": 4}, "a version number came twice"
     finally:
         cs.close()
         globals()["HSAVE_GAP"] = real_gap
