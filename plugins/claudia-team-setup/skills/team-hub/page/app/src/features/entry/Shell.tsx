@@ -32,6 +32,7 @@ import { apiUrl } from '../../lib/native.ts';
 import { startProvider } from '../../lib/oauthApp.ts';
 import { DOORS, afterAccept, takeHeld } from '../direct/emailInvite.ts';
 import { SideAd } from '../ads/AdPlaces';
+import { usePillAnon } from '../chat/anonMessage';
 import './header.css';
 
 export function panelShut(key: string) {
@@ -390,7 +391,9 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
   useSyncExternalStore(onSeen, seenVersion);
   const seen = me ? seenKeys(me.id) : new Set<string>();
   const asks = me?.familyAskKeys?.filter((k) => !seen.has(k)).length ?? 0;
+  const speaksAnon = usePillAnon();
   if (!me) return null;
+  const shown = speaksAnon === null && me.anon ? { handle: '', avatar: null, avatarUrl: null } : speaksAnon && me.anon ? me.anon : me;
   const logOut = () => {
     chip.current?.focus();
     setOpen(false);
@@ -423,15 +426,15 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
     <div className="pc-me-menu" ref={box}>
       { }
       {open && <div className="pc-me-scrim" aria-hidden="true" onClick={() => setOpen(false)} />}
-      <button ref={chip} type="button" className="btn ghost small" aria-label={[me.handle, me.isGuest && copy.guest.chip, 'active'].filter(Boolean).join(', ')} aria-expanded={open} aria-controls={panelId} disabled={locked} onClick={() => setOpen(!open)}>
-        <Avatar emoji={me.avatar} imageUrl={me.avatarUrl} size={32} status="active" /> <span className="pc-me-name">{me.handle}</span>
+      <button ref={chip} type="button" className="btn ghost small" aria-label={[shown.handle || copy.header.menu, me.isGuest && copy.guest.chip, 'active'].filter(Boolean).join(', ')} aria-expanded={open} aria-controls={panelId} disabled={locked} onClick={() => setOpen(!open)}>
+        <Avatar emoji={shown.avatar} imageUrl={shown.avatarUrl} size={32} status="active" /> <span className="pc-me-name">{shown.handle}</span>
         {me.isGuest && <span className="pill">{copy.guest.chip}</span>}
       </button>
       <div id={panelId} className="pc-me-panel" hidden={!open}>
         { }
         <div className="pc-me-who">
-          <Avatar emoji={me.avatar} imageUrl={me.avatarUrl} size={48} status="active" />
-          <span className="pc-me-who-name">{me.handle}</span>
+          <Avatar emoji={shown.avatar} imageUrl={shown.avatarUrl} size={48} status="active" />
+          <span className="pc-me-who-name">{shown.handle}</span>
           {me.isGuest && <span className="pill">{copy.guest.chip}</span>}
         </div>
         { }

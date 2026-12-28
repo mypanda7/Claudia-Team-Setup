@@ -34,7 +34,22 @@ export interface Chats {
   password?: boolean;
   noPassword?: boolean;
   update?: { state: null | 'running' | 'updated' | 'latest' | 'failed' | 'page'; version: string };
+  phones?: { asking: number; events: PhoneEvent[] };
 }
+
+export interface PhoneEvent { id: string | number; kind: 'in' | 'wrong' | 'locked'; name: string }
+export interface PhoneList {
+  accept: { on: boolean; until?: string | null };
+  waiting: { id: string; name: string; at: string }[];
+  trusted: { id: string; name: string; last: string; self?: boolean; locked?: boolean; let?: string[] }[];
+  push: { key: string } | null;
+}
+export type PhoneOp =
+  | { op: 'switch'; on: boolean }
+  | { op: 'approve'; id: string; pin: string }
+  | { op: 'block' | 'unlock'; id: string }
+  | { op: 'remove'; id: string; also?: true }
+  | { op: 'rename'; id: string; name: string };
 
 export interface PushRelease { digest: string; cards: string[]; repos: Partial<Record<PushRepo, string>>; view?: string; view_detail?: PushDetail }
 export type PushRepo = 'project' | 'team';
@@ -366,11 +381,14 @@ async function pushPost(path: string, data: object) {
   cache = undefined;
   const error = (body as { error?: unknown } | null)?.error;
   if (status !== 200) throw new ApiError(status, typeof error === 'string' ? error : 'server', body);
+  return body;
 }
 export const askPush = (rows: string[], rev: string, release?: { digest: string; view: string }) =>
   pushPost('/api/board/push', release ? { rows, rev, release, pin: '' } : { rows, rev });
 export const confirmAddress = (view: string) => pushPost('/api/board/push/confirm', { view });
 export { hubVersion } from './link';
+export const phoneList = () => hubSigned<PhoneList>('/api/phones');
+export const phoneOp = (op: PhoneOp) => pushPost('/api/phones', op) as Promise<{ removed?: number }>;
 export const askUpdate = () => pushPost('/api/update', {});
 export const dismiss = (q: string) => act('/api/chat/drop', { q });
 export const discard = async (id: string) => (await act('/api/chat/discard', { id }), gone(num(id)));

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import type { NavigateFunction } from 'react-router';
 import type { Me } from '@app/shared';
 import { api, ApiError } from '../../lib/api';
@@ -11,6 +11,24 @@ import { tapMissed } from './gone';
 
 export const SpeakingAnon = createContext(false);
 export const useSpeakingAs = () => (useContext(SpeakingAnon) ? 'anon' : 'real');
+
+let pillAnon: boolean | null = false;
+const pillWatchers = new Set<() => void>();
+const tellPill = (anon: boolean | null) => {
+  pillAnon = anon;
+  pillWatchers.forEach((f) => f());
+};
+const watchPill = (f: () => void) => {
+  pillWatchers.add(f);
+  return () => void pillWatchers.delete(f);
+};
+export const usePillAnon = () => useSyncExternalStore(watchPill, () => pillAnon);
+export function useTellPill(anon: boolean | null) {
+  useLayoutEffect(() => {
+    tellPill(anon);
+    return () => tellPill(false);
+  }, [anon]);
+}
 
 export type ChatTo = { userId: number; ticket?: string; then?: () => void };
 export const teenDoor: { send?: (to: ChatTo, as: 'real' | 'anon') => void } = {};

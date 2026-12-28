@@ -1,4 +1,5 @@
 import { ChatFrame } from './ChatLayout';
+import { dropPage } from '../../lib/pageHistory';
 import { useTitle } from '../../lib/useTitle';
 import { markLeaving } from '../../lib/guestWatch';
 import { flushSync } from 'react-dom';
@@ -13,7 +14,7 @@ import { onKeyboard } from '../../lib/keyboard';
 import { copy, fill } from '../../copy';
 import { roomActions, type RoomAction } from '../../lib/roomActions';
 import { Avatar, RoomMark, Sheet, toast } from '../../components/ui';
-import { MenuIcon, GearIcon, MembersIcon, SendIcon, UploadIcon, IncognitoIcon } from '../../components/icons';
+import { MenuIcon, InviteIcon, GearIcon, MembersIcon, SendIcon, UploadIcon, IncognitoIcon } from '../../components/icons';
 import { AppHeader, ChatExpand, keepShut, panelShut, refreshDirect, useDirect } from '../entry/Shell';
 import { AskSheet } from '../entry/AskSheet';
 import { Waiting } from './Waiting';
@@ -30,7 +31,7 @@ import { tagAt, tagRows } from './tagAt';
 import { TagList } from './TagList';
 import { gone } from './gone';
 import { AnonProfileSheet } from './AnonProfileSheet';
-import { SpeakingAnon } from './anonMessage';
+import { SpeakingAnon, useTellPill } from './anonMessage';
 import { mineChanged, useOpenRoom } from '../entry/roomActivity';
 import { RoomForm } from '../entry/RoomForm';
 import { groupSends, groupUploads, uploadSlots } from './bubbles';
@@ -99,7 +100,12 @@ function ByAddress({ address, onFound }: { address: string; onFound: () => void 
     return () => { live = false; clearTimeout(timer); };
   }, [loading, me?.id, address, peeking]);
   if (peeking) return <InviteScreen address={address} />;
-  return state === 'gone' ? <NoRoom /> : <AppHeader />;
+  return state === 'gone' ? <NoRoom /> : <RoomWaits />;
+}
+
+function RoomWaits() {
+  useTellPill(null);
+  return <AppHeader />;
 }
 
 const NoRoom = () => <Centered title={copy.list.notFound} action={<Link className="btn" to="/">{copy.inactive.find}</Link>} />;
@@ -126,7 +132,7 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
   const wasIn = useRef(false);
   useEffect(() => {
     if (me) wasIn.current = true;
-    else if (wasIn.current) return void navigate('/', { replace: true });
+    else if (wasIn.current) return void dropPage().then(() => navigate('/', { replace: true }));
     if (!loading && !me) void ensure({ title: copy.signIn.heading, next: `/g/${groupId}`, guestFirst: true }).then((m) => !m && navigate('/', { replace: true }));
   }, [loading, me, ensure, groupId, navigate]);
 
@@ -139,7 +145,7 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
   const wasMember = useRef<number | null>(null);
   useEffect(() => {
     if (chat.myState === 'member') wasMember.current = groupId;
-    else if (chat.myState === 'not_member' && wasMember.current === groupId && !fixedId) navigate('/', { replace: true });
+    else if (chat.myState === 'not_member' && wasMember.current === groupId && !fixedId) void dropPage().then(() => navigate('/', { replace: true }));
   }, [chat.myState, groupId, fixedId, navigate]);
 
   const waitedFor = useRef<number | null>(null);
@@ -203,7 +209,7 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
     return <PendingRoom key={groupId} groupId={groupId} room={chat.detail} request={asked} onChange={chat.sync} />;
   }
   if (chat.myState === 'not_member') return <NotMember groupId={groupId} name={chat.detail?.name ?? ''} myRequest={chat.myRequest} retryAt={chat.retryAt} parentNeeded={chat.parentNeeded} onChange={chat.sync} />;
-  if (chat.myState === 'member' && nameOnly) return <AppHeader />;
+  if (chat.myState === 'member' && nameOnly) return <RoomWaits />;
   return <Conversation groupId={groupId} chat={chat} />;
 }
 
@@ -588,6 +594,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   }, [askWaiting, reloadRoom]);
   const anonOn = switching?.room === groupId ? switching.on : Boolean(d?.anon);
   const speakAs = (direct ? asAnon : anonOn) ? ('anon' as const) : ('real' as const);
+  useTellPill(direct || d ? speakAs === 'anon' : null);
   const setAnon = async (on: boolean) => {
     setSwitching({ room: groupId, on });
     setSwitchFailed(null);
@@ -1128,6 +1135,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
               </p>
             </div>
           </div>
+          {!__HUB__ && chat.myState === 'member' && d && <button className="icon-btn pc-invite-btn" aria-label={copy.chat.invite} title={copy.chat.invite} onClick={() => roomAction('invite')}><InviteIcon /><span>{copy.chat.invite}</span></button>}
           <button className="icon-btn" aria-label={copy.chat.more} aria-expanded={more} popoverTarget={gearMenuId} onClick={(e) => {
             placeUnderGear(e.currentTarget, gearMenu.current!);
             if (!more) void chat.reload();
@@ -1377,7 +1385,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
         <div className="pc-menu">
           { }
           {chat.myState === 'member' && <BackgroundItems key={groupId} groupId={groupId} has={Boolean(chat.background)} close={() => gearMenu.current?.hidePopover()} onSent={() => void chat.sync()} />}
-          {roomActions.filter(([a]) => ((a !== 'invite' && a !== 'edit') || (chat.myState === 'member' && d)) && !(acting?.mode === 'view' && (a === 'edit' || a === 'leave'))).map(([a, label]) => <button key={a} onClick={() => roomAction(a)}><MenuIcon name={a} />{label}</button>)}
+          {roomActions.filter(([a]) => a !== 'invite' && (a !== 'edit' || (chat.myState === 'member' && d)) && !(acting?.mode === 'view' && (a === 'edit' || a === 'leave'))).map(([a, label]) => <button key={a} onClick={() => roomAction(a)}><MenuIcon name={a} />{label}</button>)}
           {!direct && acting?.mode !== 'view' && chat.myState === 'member' && d && <button onClick={() => void toggleMute()}><MenuIcon name={d.muted ? 'unmute' : 'mute'} />{d.muted ? copy.chat.unmute : copy.chat.menu.muteShort}</button>}
           {chat.background && <button onClick={() => (gearMenu.current?.hidePopover(), setReport({ groupId, background: true }))}><MenuIcon name="report" />{copy.background.report}</button>}
         </div>

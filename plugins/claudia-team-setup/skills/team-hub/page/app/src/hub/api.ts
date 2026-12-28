@@ -12,6 +12,7 @@ import { copy } from '../copy';
 const reacted = new Map<number, string>();
 
 export { API_BASE, ApiError, APP_BASE, apiUrl, refusedWhileActing, uuid } from '../lib/api';
+export const setActId = (id: number) => void id;
 
 interface Row extends Picture { key: string; name: string; status: string; link: unknown; start?: unknown; attach?: unknown }
 

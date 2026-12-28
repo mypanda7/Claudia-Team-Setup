@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Sheet } from '../components/ui';
 import { onAnswering, under } from './chat';
 import { showCard } from './CardPanel';
+import { door } from './link';
 
 export function previewUrl(s: string, hubPort: string): string | null {
   const m = /^http:\/\/(localhost|127\.0\.0\.1):(\d{1,5})(\/[\x21-\x5b\x5d-\x7e]*)?$/.exec(s);
@@ -110,7 +111,7 @@ export function PreviewPanel() {
     return () => (removeEventListener('keydown', esc), document.body.classList.remove('pc-preview-open'));
   }, [shown, wide]);
   if (!shown) return null;
-  const url = previewUrl(shown.url, location.port);
+  const url = door() === 'phone' ? null : previewUrl(shown.url, location.port);
   const body = url ? (
     <iframe key={v} className="pc-preview-frame" src={url} title={shown.name} sandbox="allow-scripts allow-same-origin allow-forms" referrerPolicy="no-referrer" />
   ) : (

@@ -8,6 +8,7 @@ import { REACTIONS } from '@app/shared';
 import { Avatar, FormField, Sheet, toast, ShoutCloud, CHAT_EMOJIS } from '../../components/ui';
 import { Star } from '../../components/Star';
 import { TheirStars } from '../../components/TheirStars';
+import { dropPage, onPageBack, pushPage } from '../../lib/pageHistory';
 import { api, ApiError, APP_BASE, refusedWhileActing, uuid } from '../../lib/api';
 import { copy, fill } from '../../copy';
 import { useSession } from '../../lib/sessionContext';
@@ -65,6 +66,7 @@ function MenuCard({ anchor, mine, label, onClose, children }: { anchor: HTMLElem
       close.current();
     };
     const more = anchor.closest('.pc-part, .pc-row')?.querySelector<HTMLElement>('.pc-more');
+    const byKeyboard = document.activeElement?.matches(':focus-visible:not(textarea, input)');
     card.current!.querySelector('button')?.focus({ preventScroll: true });
     window.addEventListener('keydown', key, true);
     window.addEventListener('resize', resize);
@@ -77,7 +79,7 @@ function MenuCard({ anchor, mine, label, onClose, children }: { anchor: HTMLElem
       document.removeEventListener('scroll', move, true);
       window.visualViewport!.removeEventListener('resize', move);
       window.visualViewport!.removeEventListener('scroll', move);
-      if (!document.activeElement || document.activeElement === document.body) more?.focus({ preventScroll: true });
+      if (byKeyboard && (!document.activeElement || document.activeElement === document.body)) more?.focus({ preventScroll: true });
     };
   }, [anchor]);
   const outside = (e: { target: EventTarget; currentTarget: EventTarget }) => e.target === e.currentTarget;
@@ -829,13 +831,19 @@ export function ViewerShell({ className, label, onClose, onKeyDown, children }: 
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     const el = ref.current!;
     const opener = document.activeElement as HTMLElement | null;
     el.showModal();
+    pushPage();
+    const off = onPageBack(() => close.current());
     return () => {
+      off();
       el.close();
       opener?.focus({ preventScroll: true });
+      queueMicrotask(() => el.open || void dropPage());
     };
   }, []);
   return (

@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { PasswordField, Sheet, toast } from '../components/ui';
-import { chats, freshChats } from './chat';
+import { chats, freshChats, phoneList } from './chat';
 import { CopyCommand } from './CopyCommand';
-import { setPassword, unlock } from './link';
+import { door, setPassword, unlock } from './link';
 
 const PIN = 4;
 const PIN_SHAPE = new RegExp(`^[0-9]{${PIN}}$`);
@@ -38,7 +38,17 @@ const REFUSED = { wrong: "That's not the PIN.", wait: "Can't check it yet. Try a
 const variant = (wide: boolean) => (wide ? 'side' : 'bottom');
 const focus = (id: string) => document.getElementById(id)?.focus();
 
-export function UnlockForm({ onClose, unlocked, bare, intro, update }: { onClose: () => void; unlocked: string; bare?: boolean; intro?: string; update?: boolean }) {
+export const pinLocked = () => phoneList().then((l) => l.trusted.some((d) => d.self && d.locked), () => false);
+export function PinLocked({ open, onClose, wide, title, what }: { open: boolean; onClose: () => void; wide: boolean; title: string; what: 'Push' | 'Update Claudia' }) {
+  return (
+    <Sheet open={open} onClose={onClose} title={title} variant={variant(wide)} focusSelf>
+      <p>{`Too many wrong PINs on this phone. ${what} from your computer. You can unlock this phone's PIN there too.`}</p>
+      <button type="button" className="btn ghost block" onClick={onClose}>Close</button>
+    </Sheet>
+  );
+}
+
+export function UnlockForm({ onClose, unlocked, bare, intro, update, onLocked }: { onClose: () => void; unlocked: string; bare?: boolean; intro?: string; update?: boolean; onLocked?: () => void }) {
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +62,7 @@ export function UnlockForm({ onClose, unlocked, bare, intro, update }: { onClose
     unlocking = true;
     const got = await unlock(pw, update);
     unlocking = false;
+    if (got === 'down' && onLocked && door() === 'phone' && (await pinLocked())) return onLocked();
     setBusy(false);
     setPw('');
     if (got === 'none') return setNone(true);
@@ -90,10 +101,10 @@ export function UnlockForm({ onClose, unlocked, bare, intro, update }: { onClose
   );
 }
 
-function Unlock({ open, onClose, wide, unlocked, update }: { open: boolean; onClose: () => void; wide: boolean; unlocked: string; update?: boolean }) {
+function Unlock({ open, onClose, wide, unlocked, update, onLocked }: { open: boolean; onClose: () => void; wide: boolean; unlocked: string; update?: boolean; onLocked?: () => void }) {
   return (
     <Sheet open={open} onClose={onClose} title="Confirm it's you" variant={variant(wide)} focusSelf>
-      <UnlockForm onClose={onClose} unlocked={unlocked} update={update} />
+      <UnlockForm onClose={onClose} unlocked={unlocked} update={update} onLocked={onLocked} />
     </Sheet>
   );
 }
@@ -108,8 +119,8 @@ export function HowToConfirm() {
   return <Unlock open={open} onClose={() => setOpen(false)} wide={matchMedia('(min-width: 768px)').matches} unlocked="Unlocked. Try that again." />;
 }
 
-export function Confirm({ open, onClose, wide, what }: { open: boolean; onClose: () => void; wide: boolean; what: 'push' | 'send to DevOps' | 'submit' | 'again' | 'update' }) {
-  return <Unlock open={open} onClose={onClose} wide={wide} update={what === 'update'} unlocked={what === 'again' ? 'Unlocked. Try that again.' : `Unlocked. Press ${what === 'push' ? 'Push' : what === 'submit' ? 'Submit' : what === 'update' ? 'Update' : 'Send'} again.`} />;
+export function Confirm({ open, onClose, wide, what, onLocked }: { open: boolean; onClose: () => void; wide: boolean; what: 'push' | 'send to DevOps' | 'submit' | 'again' | 'update'; onLocked?: () => void }) {
+  return <Unlock open={open} onClose={onClose} wide={wide} onLocked={onLocked} update={what === 'update'} unlocked={what === 'again' ? 'Unlocked. Try that again.' : `Unlocked. Press ${what === 'push' ? 'Push' : what === 'submit' ? 'Submit' : what === 'update' ? 'Update' : 'Send'} again.`} />;
 }
 
 function NewPassword({ change, onClose }: { change: boolean; onClose: () => void }) {

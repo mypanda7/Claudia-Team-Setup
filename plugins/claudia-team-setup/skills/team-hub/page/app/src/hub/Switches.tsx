@@ -1,17 +1,62 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { toast } from '../components/ui';
+import { useNavigate } from 'react-router';
 import { copy } from '../copy';
+import { pushState, syncPush, turnOff, turnOn, type PushCalls, type PushState } from '../lib/push';
 import { setSounds, soundsOn } from '../lib/sound';
-import { askUpdate, chats, hubVersion, type Chats } from './chat';
-import { Confirm, SetPassword, useConfirmed } from './Confirm';
+import { askUpdate, chats, hubVersion, phoneList, type Chats } from './chat';
+import { Confirm, PinLocked, pinLocked, SetPassword, useConfirmed } from './Confirm';
+import { door, hubPost } from './link';
 import { popupsOn, ring, setPopups } from './Notify';
+import { usePhones } from './Trusted';
+
+const ME = 1;
+const op = async (data: object) => {
+  if ((await hubPost('/api/phones', data)).status !== 200) throw new Error('refused');
+};
+const HUB: PushCalls = {
+  key: () => phoneList().then((l) => l.push!.key),
+  subscribe: ({ endpoint, keys }) => op({ op: 'subscribe', endpoint, p256dh: keys!.p256dh, auth: keys!.auth }),
+  unsubscribe: () => op({ op: 'unsubscribe' }),
+};
+
+export function PhonePush() {
+  const navigate = useNavigate();
+  useEffect(() => void syncPush(ME, HUB), []);
+  useEffect(() => {
+    const sw = navigator.serviceWorker;
+    if (!sw) return;
+    const open = (e: MessageEvent) => {
+      const path = (e.data as { open?: unknown } | null)?.open;
+      if (typeof path === 'string' && /^\/(dm\/\d{1,6}|#trusted)?$/.test(path)) navigate(path);
+    };
+    sw.addEventListener('message', open);
+    sw.startMessages();
+    return () => sw.removeEventListener('message', open);
+  }, [navigate]);
+  return null;
+}
 
 export function SwitchRows() {
   const [, redraw] = useState(0);
   const changed = () => redraw((n) => n + 1);
-  const blocked = typeof Notification !== 'undefined' && Notification.permission === 'denied';
-  const popups = popupsOn();
+  const phone = door() === 'phone';
+  const [push, setPush] = useState<PushState>();
+  useEffect(() => {
+    if (!phone) return;
+    const read = () => void pushState(ME, HUB).then(setPush);
+    read();
+    addEventListener('pc-push', read);
+    return () => removeEventListener('pc-push', read);
+  }, [phone]);
+  const shown = phone ? push === 'on' || push === 'off' || push === 'blocked' : typeof Notification !== 'undefined';
+  const blocked = phone ? push === 'blocked' : typeof Notification !== 'undefined' && Notification.permission === 'denied';
+  const popups = phone ? push === 'on' : popupsOn();
   const flipPopups = async () => {
+    if (phone) {
+      await (popups ? turnOff(ME, HUB) : turnOn(ME, HUB)).catch(() => undefined);
+      return setPush(await pushState(ME, HUB));
+    }
     if (popups) setPopups(false);
     else if ((await Notification.requestPermission()) === 'granted') setPopups(true);
     changed();
@@ -25,7 +70,7 @@ export function SwitchRows() {
   return (
     <>
       {row(copy.header.sounds, soundsOn(), () => (setSounds(!soundsOn()), ring(), changed()))}
-      {typeof Notification !== 'undefined' && row(copy.popups.switch, popups, () => void flipPopups(), blocked)}
+      {shown && row(copy.popups.switch, popups, () => void flipPopups(), blocked)}
       {blocked && <p className="note" id="pc-hub-popups-why">{copy.popups.blocked}</p>}
     </>
   );
@@ -68,19 +113,26 @@ let offered = false;
 
 export function PandaMenu() {
   const menu = useRef<HTMLDivElement>(null);
+  const panda = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const [open, setOpen] = useState(false);
   const [has, setHas] = useState<boolean>();
   const [setting, setSetting] = useState<{ change: boolean }>();
   const [sheet, setSheet] = useState(false);
+  const phones = usePhones();
+  const asking = !!phones && phones.asking > 0;
   const updating = useSyncExternalStore(subscribe, isGoing, isGoing);
   const [confirming, setConfirming] = useState<'confirm' | 'pin'>();
   const closeConfirm = useCallback(() => setConfirming(undefined), []);
   useConfirmed(confirming === 'confirm', closeConfirm);
-  const askConfirm = (why: 'confirm' | 'pin') => (busy(false), menu.current?.hidePopover(), setConfirming(why));
+  const [locked, setLocked] = useState(false);
+  const leaveMenu = () => (busy(false), menu.current?.hidePopover(), panda.current?.focus());
+  const stop = () => (leaveMenu(), closeConfirm(), setLocked(true));
+  const askConfirm = (why: 'confirm' | 'pin') => (leaveMenu(), setConfirming(why));
   const update = async () => {
     if (going) return;
     busy(true);
+    if (door() === 'phone' && (await pinLocked())) return stop();
     let from: string | undefined;
     try {
       const c = await chats();
@@ -110,8 +162,9 @@ export function PandaMenu() {
   };
   return (
     <>
-      <button type="button" className="icon-btn pc-panda-btn" aria-label="Settings and switches" aria-expanded={open} popoverTarget={menuId} onClick={(e) => place(e.currentTarget)}>
+      <button ref={panda} type="button" className="icon-btn pc-panda-btn" aria-label="Settings and switches" aria-describedby={asking ? `${menuId}-trusted` : undefined} aria-expanded={open} popoverTarget={menuId} onClick={(e) => place(e.currentTarget)}>
         <span aria-hidden="true">🐼</span>
+        {asking && <i className="pc-dot" aria-hidden="true" />}
       </button>
       <div ref={menu} id={menuId} popover="auto" className="pc-room-menu" onToggle={(e) => {
         const o = e.newState === 'open';
@@ -126,9 +179,15 @@ export function PandaMenu() {
               {has ? 'Change PIN' : 'Set PIN'}
             </button>
           )}
+          {phones && (
+            <button type="button" id={`${menuId}-trusted`} className="pc-switch-row" onClick={() => (menu.current!.hidePopover(), (location.hash = 'trusted'))}>
+              {asking ? `Trusted devices · ${phones.asking} asking` : 'Trusted devices'}
+            </button>
+          )}
         </div>
       </div>
-      <Confirm open={!!confirming} onClose={closeConfirm} wide={matchMedia('(min-width: 768px)').matches} what="update" />
+      <Confirm open={!!confirming} onClose={closeConfirm} wide={matchMedia('(min-width: 768px)').matches} what="update" onLocked={stop} />
+      <PinLocked open={locked} onClose={() => setLocked(false)} wide={matchMedia('(min-width: 768px)').matches} title="Update Claudia" what="Update Claudia" />
       <SetPassword open={sheet} onClose={() => (setSheet(false), void ask())} change={!!setting?.change} />
     </>
   );
