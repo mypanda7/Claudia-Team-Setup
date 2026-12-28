@@ -71,7 +71,7 @@ dismissed state, so the step waits for the click (or a typed reply).
      `sessions/tech-lead-session.md` (the `sessions` and `agents` folders sit beside the
      `commands` folder), `PLUGIN FOLDER: <absolute path of this plugin's folder>`, the line
      `FIRST: the setup is not finished yet; end this turn with the wrap_up button question "Finish
-     the team setup now?" (buttons "Finish setup" first, the recommended one, then "Not now"; no AskUserQuestion dialog; while Claudia is up its ask starts `Claudia cannot:` (P274)), then
+     the team setup now?" (buttons "Finish setup" first, the recommended one, then "Not now"; no AskUserQuestion dialog; in a team session its ask starts `Claudia cannot:` (P274)), then
      run start-team from the plugin folder on the owner's click`, and `REQUEST: <my pending request, verbatim>` when there is
      one. Background: at least 80 characters on which project folder it serves and that it leads
      the team.
@@ -124,7 +124,7 @@ dismissed state, so the step waits for the click (or a typed reply).
 6. **Case B: this session is the Tech Lead.** If this turn was started by another session's
    message, not typed by me, say in one line that the app refuses session starts on such a turn and
    end the turn with the same `wrap_up` button question ("Finish setup" / "Not now"; typed reply
-   only with no `wrap_up`; while Claudia is up the ask starts `Claudia cannot:`, P274). Stop. Otherwise create `.handoff/team-setup-started` if it is
+   only with no `wrap_up`; in a team session the ask starts `Claudia cannot:`, P274). Stop. Otherwise create `.handoff/team-setup-started` if it is
    missing, read `sessions/tech-lead-session.md` and keep it, with the `team-workflow` skill, as
    your standing method.
 7. The named sub sessions are those `$ARGUMENTS` names, and all six for `all` or with no argument
@@ -206,7 +206,7 @@ dismissed state, so the step waits for the click (or a typed reply).
     the `health` command of 12.1 against its base URL and report the result in one line. When
     `.handoff/gateway-setup-pending` exists, do not ask again: resume at 12.1.
     Otherwise ask me once, as the only question: "Set up FreeLLMAPI so the team can hand text work
-    to free models?" (while Claudia is up it starts `Claudia cannot:`, P205, P274) If this session has, or can load, a question dialog, ask it there with two
+    to free models?" (in a team session it starts `Claudia cannot:`, P205, P274) If this session has, or can load, a question dialog, ask it there with two
     options, "Set it up (Recommended)" (= 1) and "Not now" (= 0); a dialog I dismiss counts as the recommended yes (everything is on by default). Only if
     the dialog can't be shown, ask it as text ending "1 = yes (recommended), 0 = no." Dialog or text, your message lists the numbered choices. On "Not now", write
     `.handoff/gateway-setup-declined` (one line, today's date) and go on: this project is not asked
@@ -262,7 +262,7 @@ dismissed state, so the step waits for the click (or a typed reply).
     `bypassPermissions` with `set_session_permission_mode` and go on. Otherwise, skip this step when
     no sub session is in the registry. Read the app settings with `get_settings` (read-only; never
     change `bypass_permissions_mode`). Not opted in: tell me in one line to opt in under the app's
-    Settings, and go on. Opted in: ask me once "Switch the sub sessions to bypass permissions?" (while Claudia is up it starts `Claudia cannot:`, P205, P274) (the
+    Settings, and go on. Opted in: ask me once "Switch the sub sessions to bypass permissions?" (in a team session it starts `Claudia cannot:`, P205, P274) (the
     question dialog, options "Switch (Recommended)" = 1 and "Not now" = 0, a dismissed dialog = Switch; as text ending "1 = yes (recommended), 0 = no." only
     if no dialog can be shown). Dialog or text, your message lists the numbered choices. On my yes, typed in this session: add the line `Sub sessions:
     bypass` to the project's CLAUDE.md, then switch every sub session in the registry to
@@ -271,13 +271,13 @@ dismissed state, so the step waits for the click (or a typed reply).
 Standing permissions (owner, 2026-12-13: all our rules are implemented upon installation). Same step,
     skipped when the project's CLAUDE.md already has the line `Setup repair: allowed` (P168). Ask
     me once (P168): "May the team recreate a missing piece of the team setup from its last approved
-    version without asking each time?" (while Claudia is up it starts `Claudia cannot:`, P205, P274) (the question dialog, options "Allow (Recommended)" = 1 and
+    version without asking each time?" (in a team session it starts `Claudia cannot:`, P205, P274) (the question dialog, options "Allow (Recommended)" = 1 and
     "Not now" = 0; as text ending "1 = yes (recommended), 0 = no." only if no dialog can be shown).
     Only a yes I give adds the line `Setup repair: allowed` to the project's CLAUDE.md; a dismissed
     dialog adds nothing, an exception to "dismissed counts as yes" because this is a permission
     (P168).
 Chat clears (PS67; skipped on an on-demand start, and when the project's CLAUDE.md already has a `Chat clears:` line).
-    Ask me once: "Let team chats clear themselves?" (while Claudia is up it starts `Claudia cannot:`, P205, P274) (the
+    Ask me once: "Let team chats clear themselves?" (in a team session it starts `Claudia cannot:`, P205, P274) (the
     question dialog, options "Yes, I add one line" = 1 and "No, I type /clear" = 0; as text ending "1 = yes, 0 = no."
     only if no dialog can be shown). With the question, show me what it means: chats that clear themselves save tokens;
     the line lets any session clear without the safety check; a chat saves its checkpoint first, "Undo clear" brings it

@@ -45,7 +45,7 @@ session the same way.) Then:
   start sessions on it. Greet the owner in two lines and say the setup is not finished yet.
   Then end the turn with a button question (owner): `wrap_up` with ask "Finish the team setup
   now?", `blocked: true` and the reply buttons "Finish setup" (first: the recommended default) and "Not now".
-  While Claudia is up, the ask starts `Claudia cannot:`, as only a click in the box opens a turn that can start
+  The ask starts `Claudia cannot:`, as only a click in the box opens a turn that can start
   sessions (P274). A click sends a new
   owner message, so the setup runs on the owner's own turn. Never a question dialog
   (AskUserQuestion) here: its answer stays on this message-started turn, where session starts are

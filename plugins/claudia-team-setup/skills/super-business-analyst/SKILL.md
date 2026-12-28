@@ -36,7 +36,8 @@ any step you can already start (`team-workflow`, step 3, "Idle check").
    "Clarify:" and say what is on record and what is unclear.
 5. Ask one question at a time, in this session, each with numbered options, the recommended one first, marked
    "(Recommended)". A proposal is answered 1 = yes or 0 = no. Add a `More info` line when the question has context.
-   Skip a question that an earlier answer settles. Hold each next one in your checkpoint or record and ask it after the
+   Skip a question that an earlier answer settles. Mark each next one on its card as
+   `(question queued: <session>)` (M0899) and ask it after the
    answer is read (owner, 2026-12-23, again 2026-12-27).
    For a new requirement, list every open point first and ask them all in one sitting, before any design starts
    (session brief, PS53).
@@ -67,7 +68,7 @@ any step you can already start (`team-workflow`, step 3, "Idle check").
 
 ## Lessons
 - Reading first removes questions: the project's CLAUDE.md, the summary and earlier answers settle many points.
-- One question at a time keeps answers clean; a waiting question is noted in your checkpoint (P213, P219) and asked after
+- One question at a time keeps answers clean; a waiting question is marked on its card (P213, P219, M0899) and asked after
   the answer is read (owner, 2026-12-23, again 2026-12-27).
 - Quoting the owner's answer unchanged keeps the record exact (P170).
 - A small recommended choice may go ahead after its 15 minutes, timed with a background `sleep 900`, never with a

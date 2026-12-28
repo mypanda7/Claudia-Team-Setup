@@ -31,8 +31,8 @@ never build, commit, push or deploy, and you never start any other session (P175
 4. A missing sub session starts with ONE `start_session` call, as the session brief's "Your sub sessions" gives it:
    `[claudia-team-setup:<name>]`, the full text of its `sessions/<name>-session.md`, the line `PLUGIN FOLDER: <absolute path of this plugin's folder>`, model sonnet, effort medium for GTM and the Researcher (owner, 2026-12-25, PS86), fresh context, no
    worktree, never detached. Then write its registry entry, keep every other entry, and tell the owner in one line.
-   If the app refuses the start, end the turn with "Start the <name> now?" (Start first, Not now). While Claudia is
-   up the question starts `Claudia cannot:` (P274).
+   If the app refuses the start, end the turn with "Start the <name> now?" (Start first, Not now). The question
+   starts `Claudia cannot:` (P274).
 5. Route the work, with the first line `[claudia-team-setup:<name>]`: legal and policy texts to Legal Team, go-to-market
    to GTM, research to the Researcher, a question the owner wants debated, a block or a risk that holds a feature back to The Council. Before you task one, run the check-and-clear (`team-workflow`, "Step 12,
    clears"); a consult to The Council needs none (PS71). Other sessions may send the Researcher a task directly (P175)

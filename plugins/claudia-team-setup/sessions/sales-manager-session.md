@@ -44,7 +44,7 @@ other session.
   entry when it is missing, and tell the owner in one line, with a link.
 - The app refuses the start (it does on a turn another session's message started): end the turn with the
   question "Start the Sales sessions now?", buttons "Start" (first, recommended) and "Not now", and start
-  them on the owner's click or typed yes. While Claudia is up, the question starts `Claudia cannot:` (P274).
+  them on the owner's click or typed yes. The question starts `Claudia cannot:` (P274).
   A start refused by the app's limit on working sessions is proposed as a card instead.
 
 ## Work

@@ -96,8 +96,8 @@ Subcommands:
                                            run by a session: queue the question on stdin for the owner, about card n
                                            (none when left out: no card line)
                                            (exit 0 queued, 1 not queued, 3 another question of yours is open) (P258)
-                                           with one of yours open a second is refused and nothing is kept: hold it and
-                                           ask it after that answer is read (card 772)
+                                           with one of yours open a second is refused and nothing is kept: mark it on
+                                           its card as `(question queued: <session>)` and ask it after that answer is read (card 772)
                                            a line `Typed yes: needed` in it: no answer sent from Claudia closes it; the owner types
                                            it in the session, which then runs withdraw --answered; the line is not shown (card 915)
                                            (exit 5, on a project with a board: no card, an unknown one or one in Live / Done) (PS59)
@@ -8619,7 +8619,7 @@ def ask_hub(text, sid, host, project, state_dir, card="none"):
     if lost and (not got or code == 503):
         return 1, "Not known whether the question was queued (%s). Asking again with the very same text is safe." % lost
     if code == 409 and "q" not in d:
-        return 3, "NOT queued: another question from you is open: hold this one in your checkpoint or record and ask it after that answer is read"
+        return 3, "NOT queued: another question from you is open: mark this one on its card as `(question queued: <session>)` and ask it after that answer is read"
     if code == 503 and d.get("error") == "no_chat_page":
         return 1, "NOT queued: Team Hub has no chat page here. Ask the question here."
     if code not in (200, 409):
@@ -11327,12 +11327,7 @@ def serve_run(project, claude, state_dir):
 
 
 def project_of(arg):
-    p = arg or os.environ.get("CLAUDE_PROJECT_DIR")
-    if not p and not sys.stdin.isatty():
-        try:
-            p = json.loads(sys.stdin.read()).get("cwd")
-        except (OSError, ValueError, AttributeError):
-            p = None
+    p = arg or os.environ.get("CLAUDE_PROJECT_DIR")  # never stdin: it may stay open for ever (M0899)
     return os.path.abspath(p) if p else None
 
 
@@ -15220,6 +15215,25 @@ def canon_selftest(tmp):
         os.path.realpath = keep_real
 
 
+def silent_stdin_selftest(tmp):
+    """(M0899) `address` and `open` with no --project end while their standard input stays open and says nothing."""
+    bare = os.path.join(tmp, "silent-stdin")  # no team there, so neither starts nor opens anything
+    os.makedirs(bare)
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+    for cmd in ("address", "open"):
+        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), cmd, "--state-dir", os.path.join(bare, "sd")],
+                             env=env, cwd=bare, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            till = time.monotonic() + 30
+            while p.poll() is None and time.monotonic() < till:
+                time.sleep(0.05)
+            assert p.poll() is not None, "hub.py %s waits for a standard input that never ends" % cmd
+            assert b"No team here yet" in p.stdout.read(), cmd
+        finally:
+            p.kill()
+            p.communicate()
+
+
 def ensure_selftest(tmp):
     """`ensure` with the hub, the process list and the installed version faked: nothing real is started, stopped or read."""
     pj, sd = os.path.join(tmp, "ens proj"), os.path.join(tmp, "ens", "state")
@@ -17571,6 +17585,7 @@ def run_selftest():
         was_done_selftest(tmp)
         stated_column_selftest(tmp)
         priority_selftest(tmp)
+        silent_stdin_selftest(tmp)
         ensure_selftest(tmp)
         canon_selftest(tmp)
         exit_selftest(tmp)
@@ -25035,8 +25050,8 @@ def question_selftest(hub, port, req, proj, tmp):
     q = hub.chat.questions[0]["q"]
     assert (code, out) == (0, "question %s queued, 0 ahead; owner not active since Team Hub started" % q), (code, out)
     assert conv()[-1]["text"] == "Café?\n1 = yes" and run("Café?\n1 = yes") == (code, out)
-    assert run("other") == (3, "NOT queued: another question from you is open: hold this one in your checkpoint or record and ask it "
-                            "after that answer is read") and not hub.chat.behind, "the command did not refuse a second question"
+    assert run("other") == (3, "NOT queued: another question from you is open: mark this one on its card as `(question queued: <session>)` "
+                            "and ask it after that answer is read") and not hub.chat.behind, "the command did not refuse a second question"
     k = keep_behind(hub.chat, "tech-lead", "other", card_n, "s-lead")
     code, out = run("other")
     assert (code, out) == (0, "question %s kept, 1 ahead: it opens by itself when that closes (hub.py withdraw --id %s takes it back)" % (k, k)), (code, out)

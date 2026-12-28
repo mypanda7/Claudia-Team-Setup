@@ -3,7 +3,7 @@
 3. **Questions.** Run the answered-check (below), then put each open question to the owner ONE AT A
    TIME, in this session (the question dialog where the session has one, else typed with numbered
    options, or `1 = yes, 0 = no` for a proposal), the recommended option first, and wait for each
-   answer (or a small choice's go-ahead, below, P190) before the next: hold that one in your checkpoint or record and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27). Every question, in any session, shows numbered options, so the owner can reply with a
+   answer (or a small choice's go-ahead, below, P190) before the next: mark that one on its card as `(question queued: <session>)` (M0899) and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27). Every question, in any session, shows numbered options, so the owner can reply with a
    number; 1 is yes by default (owner, 2026-12-09). The reply lists them (where the closing message is passed to
    another session, in the text before the `wrap_up` call, never in the closing message or recap), and dialog and button labels carry the same
    numbers. Setup questions (owner): the claudia-team-setup configuration is the default, the first option,
@@ -79,7 +79,7 @@
    Owner (2026-12-23, typed in the team chat page): "never ask a new question until the open question is answered in the
    session". One owner prompt is open at a time for every role: never run `hub.py withdraw` to swap an open prompt for
    another; a prompt with a mistake or a missing picture waits for its answer and is corrected in the next one; a reply
-   that is not a pick gets a plain answer or a preview. A second question is never sent meanwhile (`hub.py ask` refuses it, card 772): hold it in your checkpoint or record and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27).
+   that is not a pick gets a plain answer or a preview. A second question is never sent meanwhile (`hub.py ask` refuses it, card 772): mark it on its card as `(question queued: <session>)` (M0899) and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27).
    Owner (2026-12-23, typed in the Project Manager session): "I want you to make sure that all my messages are confirmed
    by each session, add this to the all the skills of the sessions." Every session confirms every owner message, typed
    or relayed by Claudia or the Project Manager: the first line of its reply says "Got it:" and what it will do, and a
@@ -128,7 +128,7 @@
    Held tasks (owner, 2026-12-22, PS29; words as relayed by the Project Manager: "If there are tasks that are on hold and
    a user can free them up from being held up, make sure that there is a message in claudia."): a held task that only the
    owner can free (an answer, a typed approval, a push word, a permission) has a NEEDS YOU post open in the owner's chat.
-   The session that holds it posts it, one open post per session at a time; each other one is held in its checkpoint or record and posted after the open one's answer is read (owner, 2026-12-23, again 2026-12-27), each with a card note and the line
+   The session that holds it posts it, one open post per session at a time; each other one is marked on its card (M0899) and posted after the open one's answer is read (owner, 2026-12-23, again 2026-12-27), each with a card note and the line
    `Needs you: queued, not posted` on the row (tagged `Hold: session <name> (question queued)` until its post opens, so it stays off the owner's "Needs you" list: card 843). The line `Needs you: N-<id>`
    (with the id and the posting time) is written only after the post is open. A held row with no such post is posted the
    turn it is found. The post only asks the owner and approves nothing. A held row also carries the one fixed tag `Hold: owner | session <name> | outside <what>` in its Stage cell only (PS34; `super-project-manager` skill, "Hold tag").
@@ -142,7 +142,7 @@
    words: the moment a task needs the owner, its session posts a message in Claudia with `hub.py ask` and the card,
    saying what to do and where, and posts again when an answer leaves the owner a further step (card 870). A question
    sent that way is that message; any other step only the owner can take gets the NEEDS YOU post above, held row or not
-   (card 870). Behind an open post, hold it in your checkpoint or record and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27). Where the answer must be typed in a session, a
+   (card 870). Behind an open post, mark it on its card as `(question queued: <session>)` (M0899) and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27). Where the answer must be typed in a session, a
    `Claudia cannot:` question included, the post names that session and what to type, offers no yes option, and no
    reply to it is that answer or an approval (card 870). Once answered there, the post is closed ("Team Hub answers",
    "Answered in Claude", PS62). Team Hub not running: the exit 1 rule there (card 870).

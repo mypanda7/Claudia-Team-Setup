@@ -30,14 +30,14 @@ its own and `NAME=value` words before a command are skipped (P202), so `r=$(bash
 form, `X=1 ./hub-chat.sh note 1` and `q=$(python hub.py ask ...)` are hub calls, the last not the one shape (P202).
 May be missed: a backtick capture glued to a word when a stray backtick comes before it (P202). Not seen: the wrapper
 as a command's first word after `X="a b"` or `X=$(date)`, a value holding a space or a capture (P202).
-While Claudia is up (a proven hub with a chat page) a team session's question dialog or `wrap_up` question is denied:
-it goes through `hub.py ask` (P274). Still in the session: a question starting `Claudia cannot:`, for one a Claudia
+A listed team session's question dialog or `wrap_up` question is denied, whether Claudia is up or not (M0899): it goes
+through `hub.py ask` (P274). A second question is marked on its card as `(question queued: <session>)` (M0899). Still in the session: a question starting `Claudia cannot:`, for one a Claudia
 answer would not count for (P205), a button click that lets the session start sessions, a question the owner asked in his own words to be asked in the
 session (PS12), or an ask that is refused, cannot be run or exits 1 for a reason other than "too many questions" (P274).
 Exit 5 (no open card) and exit 7 (a waiting dry run no Ready to push card carries) are no such reason: name or make the card
 with --card (PS59), or put the card in Ready to push or add a `No ready card: <reason>` line (card 887), and ask again.
 PreToolUse on AskUserQuestion, the app's wrap_up question, the session messaging tools and the shell tools (P202).
-CLAUDIA_TEAM_SETUP_ANSWERED_GATE_OFF=1 turns it off. Any error lets the call through.
+CLAUDIA_TEAM_SETUP_ANSWERED_GATE_OFF=1 turns it off. Any error lets the call through, with one line that says so (M0899).
 Python 3.9+, standard library only.
 Exit 6 of an ask (its preview cannot be shown) is no such reason either: fix the preview and ask again (card 715).
 """
@@ -111,12 +111,13 @@ HUB_INLINE_DENY = ("Answered gate: Put the question inline, as a command of its 
                    "(a quoted delimiter; no file, pipe, group, exec, other redirect or second command).")
 
 
-# The one mark that keeps a question in the session while Claudia is up: the session says so itself, no word is guessed
+# The one mark that keeps a team session's question in the session: the session says so itself, no word is guessed
 # from the question (P274).
 STAYS = re.compile(r"(?i)^\s*(\*\*)?claudia cannot:(\*\*)?\s*")
-BOX_DENY = ("Answered gate (P274): Claudia is up, so this question goes there, not in the box or dialog: ask it with "
-            "hub.py ask and a quoted heredoc (P274). A second one is refused: hold it and ask it after the answer is read (card 772). On exit 3 or 'too many "
-            "questions' hold it in your checkpoint and carry on (P274). Start the question with `Claudia cannot:` only when a Claudia answer would not count (a "
+BOX_DENY = ("Answered gate (P274): a team session's question goes to Claudia, not in the box or dialog: ask it with "
+            "hub.py ask and a quoted heredoc (P274). If Claudia is off, open her where the rules allow it and ask again, or use `Claudia cannot:` (M0899). A second "
+            "one is refused: mark it on its card as `(question queued: <session>)` and ask it after the answer is read (card 772). On exit 3 or 'too many "
+            "questions' mark it the same way and carry on (P274). Start the question with `Claudia cannot:` only when a Claudia answer would not count (a "
             "permission, settings, CLAUDE.md, trust, install, plugin, hook or protection question, P205), a click on a box "
             "button is what lets the session start sessions, the owner asked in his own words for it to be asked in the "
             "session (PS12), or hub.py ask is refused, cannot be run or exits 1 for another reason (P274). Exit 5 (no "
@@ -128,8 +129,8 @@ BOX_DENY += (" Exit 6 (the question's preview cannot be shown) is no such reason
              "says and ask again (card 715).")
 
 
-def claudia_up(payload: dict, env=None) -> bool:
-    """True when this is a team session whose project's hub proves itself and has a chat page (P274)."""
+def team_session(payload: dict, env=None) -> bool:
+    """True for a session on its project's list, whether Claudia is up or not: no side evidence can turn the gate off (M0899)."""
     env = os.environ if env is None else env
     host = env.get("CLAUDE_CODE_HOST_SESSION_ID")
     if not host:
@@ -142,13 +143,9 @@ def claudia_up(payload: dict, env=None) -> bool:
     project = os.path.abspath(env.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd())
     while not hub.has_team(project) and os.path.dirname(project) != project:
         project = os.path.dirname(project)
-    if not hub.team_host(host, project):
-        return False
-    st, proj = hub.client_read(hub.DEFAULT_STATE_DIR, project)
-    # one quick check, never client_hub's retry: the hook has 10 seconds, and a hub too busy to answer leaves the box (P274)
-    if not st or not hub.health_probe(st["port"], st["key"], proj, total=2)[0]:
-        return False
-    return os.path.isfile(os.path.join(hub.ui_dir(hub.DEFAULT_STATE_DIR, project), "hub.html"))
+    if hub.has_team(project) and hub.load_registry(project) is None:
+        raise ValueError("the session list cannot be read")  # else it reads as "not listed", a silent off (M0899)
+    return hub.team_host(host, project)
 
 
 def texts(tool: str, args: dict):
@@ -259,7 +256,7 @@ def unrelayed(args: dict) -> str:
     return body
 
 
-def decide(payload: dict, env=None, up=claudia_up):
+def decide(payload: dict, env=None, up=team_session):
     tool = str(payload.get("tool_name", ""))
     if tool in SHELLS:
         return hub_gate(payload, tool)
@@ -291,7 +288,7 @@ def decide(payload: dict, env=None, up=claudia_up):
         reason = question_reason(STAYS.sub("", question), opts)
         if reason:
             return reason
-    # once, after every question's own check: the hub check costs seconds when the hub is stopped (P274)
+    # once, after every question's own check: the check loads hub.py (P274)
     if not all(STAYS.match(q) for q, _ in asked) and up(payload, env):
         return BOX_DENY
     return None
@@ -364,8 +361,8 @@ def selftest() -> None:
                  {"message": say, "summary": "Ask him: keep or drop"}):
         assert fields(**stop), "PS89 another field is read too: " + str(stop)
     # PS89: the program reads the hook's bytes as UTF-8, whatever the code page (the cp1252 one is forced here)
-    def piped(tool="SendMessage", **args):
-        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+    def piped(tool="SendMessage", more=None, **args):
+        env = dict(os.environ, PYTHONIOENCODING="cp1252", **(more or {}))
         env.pop("CLAUDIA_TEAM_SETUP_ANSWERED_GATE_OFF", None)
         env.pop("STARTUP_TEAM_ANSWERED_GATE_OFF", None)
         env.pop("CLAUDE_CODE_CHILD_SESSION", None)
@@ -519,10 +516,13 @@ def selftest() -> None:
         return decide({"tool_name": tool, "tool_input": args}, env={}, up=lambda *_: up)
 
     more = "Do you want more information on the open tasks?"
-    assert box(more) == BOX_DENY and box(more, "AskUserQuestion") == BOX_DENY, "a box question while Claudia is up"
+    assert box(more) == BOX_DENY and box(more, "AskUserQuestion") == BOX_DENY, "a team session's box question"
     for text in (__doc__, BOX_DENY):
         assert "Exit 6 " in text and "is no such reason either" in text, "card 715: exit 6 is no reason to ask here"
-    assert box(more, up=False) is None, "Claudia down: the box stays"
+    assert box(more, up=False) is None, "not a listed team session: the box stays"
+    for text in (__doc__, BOX_DENY):
+        assert "(question queued: <session>)" in text and "checkpoint" not in text, "M0899: a held question is marked on its card"
+    assert "If Claudia is off" in BOX_DENY and "Claudia is up" not in BOX_DENY, "M0899: the refusal does not guess whether she is on"
     for own in ("Claudia cannot: install ImageMagick?", "**Claudia cannot:** switch this session to auto mode?",
                 "Claudia cannot: New: add the mid-task hook?", "**Claudia cannot:** New: build it with a hook?"):
         assert box(own) is None, "marked, stays in the session: " + own
@@ -533,9 +533,29 @@ def selftest() -> None:
     seen = []
     four = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Q%d?" % i, "options": []}
                                                                          for i in range(4)]}}
-    assert decide(four, env={}, up=lambda *_: seen.append(1)) is None and len(seen) == 1, "the hub is checked once"
+    assert decide(four, env={}, up=lambda *_: seen.append(1)) is None and len(seen) == 1, "the session is checked once"
     assert decide({"tool_name": "mcp__ccd_turn__wrap_up", "tool_input": {"recap": "done"}}, env={}, up=lambda *_: True) is None
-    assert claudia_up({}, env={}) is False and claudia_up({}, env={"CLAUDE_CODE_HOST_SESSION_ID": "x"}) is False
+    assert team_session({}, env={}) is False and team_session({}, env={"CLAUDE_CODE_HOST_SESSION_ID": "x"}) is False
+    # M0899: the real function, on a made-up project with no hub running and no page folder
+    import tempfile
+    import uuid
+    with tempfile.TemporaryDirectory() as tmp:
+        mine, listed = "local_%s" % uuid.uuid4(), os.path.join(tmp, ".handoff", "team-sessions.json")
+        os.makedirs(os.path.join(tmp, ".handoff"))
+        with open(listed, "w", encoding="utf-8") as f:
+            json.dump({"designer": {"id": mine, "title": "Designer"}}, f)
+        here = lambda sid: {"CLAUDE_CODE_HOST_SESSION_ID": sid, "CLAUDE_PROJECT_DIR": tmp}
+        box_q = {"questions": [{"question": more, "options": []}]}
+        assert team_session({}, env=here(mine)) is True, "M0899: a listed session, no hub, no page folder: the guard is on"
+        assert team_session({}, env=here("local_%s" % uuid.uuid4())) is False, "M0899: an unlisted session: the guard is off"
+        said = json.loads(piped("AskUserQuestion", here(mine), **box_q))["hookSpecificOutput"]
+        assert said["permissionDecision"] == "deny" and said["permissionDecisionReason"] == BOX_DENY, "M0899: refused as the hook runs"
+        assert not piped("AskUserQuestion", here("local_%s" % uuid.uuid4()), **box_q), "M0899: an unlisted session asks as before"
+        with open(listed, "w", encoding="utf-8") as f:
+            f.write("{ half a li")
+        said = json.loads(piped("AskUserQuestion", here(mine), **box_q) or b'{"hookSpecificOutput": {}}')["hookSpecificOutput"]
+        assert set(said) == {"hookEventName", "additionalContext"} and "did not run (ValueError)" in said["additionalContext"] \
+            and "\n" not in said["additionalContext"], "M0899: a guard that breaks says so and lets the question through"
     # card 789: an information question and a quoted owner rule pass; an owner question or approval still does not travel
     rule = '(owner, 2026-01-02): "Check with the other sessions before you ask the owner."'
     for ok in ("INFO: Have you asked the owner about card 12?", "INFO: Did QA ask the owner about the label?",
@@ -588,7 +608,11 @@ def main() -> None:
         # bytes, then UTF-8: text stdin is the console's code page on Windows, which misreads the message (PS89)
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
         reason = decide(payload)
-    except Exception:
+    except Exception as e:
+        # additionalContext: the session reads it, where stderr with exit 0 is shown to nobody (M0899)
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext":
+                          "Answered gate: the guard did not run (%s), so this call goes through unchecked. A question for "
+                          "the owner still goes to Claudia with hub.py ask." % type(e).__name__}}))
         return
     if reason:
         # a message is only reminded: no permissionDecision, so it goes on as before (card 917)

@@ -61,7 +61,7 @@ that changes it leaves a note on the board card"). Plain rule text, not his word
 session adds it either; his typed word counts when it was typed in the session's own box or in Team Hub; the session
 that changes it on that word posts a card note on the board saying so (P240). A session that finds the line changed
 without that note says so to the owner and changes nothing (P240). `ask` queues one question for the owner from stdin, one open question
-per session: with one open, the next is refused and nothing is kept: hold it in your checkpoint or record and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27); `withdraw --id <question id>` takes one back, open or one an older hub kept waiting (card 772) (exit 0 queued, 1 not queued, 3 another of yours is open, 4 the text holds an email address or one
+per session: with one open, the next is refused and nothing is kept: mark it on its card as `(question queued: <session>)` (M0899) and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27); `withdraw --id <question id>` takes one back, open or one an older hub kept waiting (card 772) (exit 0 queued, 1 not queued, 3 another of yours is open, 4 the text holds an email address or one
 of the secret shapes the check knows, 5 on a project with a board when the question has no open card (PS59): none named,
 one the board does not have or one in Live / Done, 6 the last line is `Preview: <name>` and no preview of that name is published
 in the session's chat, its address does not answer or its page does not let the hub frame it, or the Designer's question mentions a preview without that line while its
@@ -88,7 +88,7 @@ the reply is too long and to see the session chat (owner, 2026-12-14, P206). Thi
 nothing from the reply, and `reply` still sends nothing if it cannot load the secret shapes to check with (P206).
 On exit 1, for example when the hub is not running or has no chat page, ask the
 question in your own session
-instead (P202), starting it `Claudia cannot:` if the hub is up (P274), except on "too many questions": hold it and try
+instead (P202), starting it `Claudia cannot:` (P274), except on "too many questions": hold it and try
 again later (P271). On exit 4 nothing was sent: remove it and ask again (P202). On exit 5 nothing was queued: name the open card with
 `--card`, or make the card first, and ask again; it is never a reason to ask in your own session or to mark a question
 `Claudia cannot:` (PS59). On exit 7 nothing was queued: the text names a waiting dry run that no card in Ready to push carries;

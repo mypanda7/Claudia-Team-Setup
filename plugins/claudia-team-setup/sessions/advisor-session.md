@@ -44,7 +44,7 @@ registry's `researcher` entry), and for The Council (title `The Council`, name `
   entry when it is missing, and tell the owner in one line, with a link.
 - The app refuses the start (it does on a turn another session's message started): end the turn with
   the question "Start the Legal Team now?", buttons "Start" (first, recommended) and "Not now", and
-  start it on the owner's click or typed yes. While Claudia is up, the question starts `Claudia cannot:`,
+  start it on the owner's click or typed yes. The question starts `Claudia cannot:`,
   as only a click in the box opens a turn that can start sessions (P274).
 
 ## Work

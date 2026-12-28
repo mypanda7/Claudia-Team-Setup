@@ -20,9 +20,9 @@ These apply once Team Hub's session hooks are installed (P205).
 - Questions: while Team Hub is running with its chat page, every session puts each question to the owner with `hub.py ask`
   (see the `team-hub` skill: the text goes in a quoted heredoc, one question open at a time), not in its own window (a typed-yes question also ends the turn there), the question dialog or
   the `wrap_up` box (owner, 2026-12-14 and again 2026-12-15, P214). Exit 1 (the hub is not running, has no chat page or did not take the text)
-  sends the question to its own session as before, except "too many questions" (below, P271); with another of yours still open the hub refuses this one and keeps nothing (exit 3, card 772): hold it in your checkpoint or record and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27). `hub.py withdraw` closes the session's own open question, such as a stale card (P258), and `hub.py withdraw --id <question id>` takes back one by its id, open or one an older hub kept waiting, so a session does that at once when an answer changes or settles a kept one (card 772). Exit 4
-  means a secret shape was found in the text: take it out of the text and ask again (P214). While the hub is up and
-  proven, the answered gate denies a team session's box or dialog question unless it starts `Claudia cannot:`; a
+  sends the question to its own session as before, starting `Claudia cannot:` (M0899), except "too many questions" (below, P271); with another of yours still open the hub refuses this one and keeps nothing (exit 3, card 772): mark it on its card as `(question queued: <session>)` (M0899) and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27). `hub.py withdraw` closes the session's own open question, such as a stale card (P258), and `hub.py withdraw --id <question id>` takes back one by its id, open or one an older hub kept waiting, so a session does that at once when an answer changes or settles a kept one (card 772). Exit 4
+  means a secret shape was found in the text: take it out of the text and ask again (P214). Whether the hub is up or
+  not (M0899), the answered gate denies a listed team session's box or dialog question unless it starts `Claudia cannot:`; a
   session marks one so only when a Claudia answer would not count (P205), when a click on a box button is what lets it
   start sessions, when the owner asked in his own words for it to be asked in the session (PS12), or when `hub.py ask` is refused, cannot be run or exits 1 for a reason other than "too many
   questions" (P274). Exit 5 (no open card, on a project with a board: `--card` is left out, unknown or in Live / Done) is
@@ -39,8 +39,8 @@ These apply once Team Hub's session hooks are installed (P205).
   has an open question that session should check the chatbox if there is an open question in the chatbox, and send
   the oldest question to the chatbox." And (2026-12-18, P271): "moving forward all questions go to claudia". Plain
   rule text, not their words: a session sends each question to the
-  hub as it arises, oldest first, one at a time: hold the next in the checkpoint or record and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27). A question waiting in its own window or box while the hub is up is held
-  too and moves to Claudia, except one the owner asked in his own words to be asked there (PS12). The session notes each question's words, id and card until its answer is received ("Held questions" below, PS60). One the hub did not take is held in the checkpoint: exit 3 is asked after the open one's answer is read, and exit 1 "too many questions" is tried again at the next idle check, never in the
+  hub as it arises, oldest first, one at a time: mark the next on its card as `(question queued: <session>)` (M0899) and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27). A question waiting in its own window or box while the hub is up is held
+  too and moves to Claudia, except one the owner asked in his own words to be asked there (PS12). The session notes each question's words, id and card until its answer is received ("Held questions" below, PS60). One the hub did not take is marked on its card the same way: exit 3 is asked after the open one's answer is read, and exit 1 "too many questions" is tried again at the next idle check, never in the
   window (P271). The questions that stay in their own session are the ones named above (P205, P214).
   The owner said: "All questions should now go through claudia, unless I specifically ask claude to ask me in claude." (owner, 2026-12-22, PS12)
   Plain rule text, not his words: a question is put in the session's own window (box or dialog) only when the owner
