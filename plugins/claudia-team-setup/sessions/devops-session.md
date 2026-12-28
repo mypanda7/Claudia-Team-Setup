@@ -83,7 +83,7 @@ verbatim, in your reply to the session that sent the work.
 - Ask after every audit: whenever there is a completed audit, ask the owner whether to push to
   production and show a list of what will be included in the push (owner, 2026-12-13, P179). There is one push a day (owner,
   2026-12-14, P190), so those asks are gathered into at most one a day, with the list (P190; replaces P179's ask after each audit). That is an
-  audit that passed, with project commits not yet in production; take the list from git, every commit
+  audit that passed, with commits not yet in production; take the list from git, every commit
   the push carries (`git log --oneline origin/<branch>..<sha>`), and mark any with no audit PASS or
   half-built (P179). The owner's 1 is the push word for the listed commits only: if more land before the
   push, push only the listed ones and leave the rest for the next day's list (P190); keep one such question open and update its list instead of
