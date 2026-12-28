@@ -71,3 +71,8 @@ session. The grouped view is a file beside the board (P270).
   - A tag counts only when `.`, `;`, `|`, `Needs you:`, `Assigned:`, `Waiting for:` or the end of the text follows it or its
     bracket, as the page reads it (PS59).
   - The push hold does not take a card out of Ready to push, as the wait for the push word does not (PS59).
+- Every approved part has its own tick line under `## Subtasks` (card 985): `- [ ] #<card> <part> (<question id>)`, written by the
+  session that asks, when it asks; a yes typed in a session gets its line in the same turn. It is ticked only with a commit, a record
+  (`record-<x>.md`), the new card (`#<n>`) or the owner's words in quotes. `records-commit` prints, and never stops on, an open line that
+  vanishes, a tick without that proof, a line still open on a card that closes or leaves the board (each with the line to paste), and a
+  card that closes with no such line. A question id alone is no proof. Lines of a card gone before the save are not read (card 985).
