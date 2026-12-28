@@ -76,6 +76,7 @@ session. The grouped view is a file beside the board (P270).
   (`record-<x>.md`), the new card (`#<n>`) or the owner's words in quotes. `records-commit` prints, and never stops on, an open line that
   vanishes, a tick without that proof, a line still open on a card that closes or leaves the board (each with the line to paste), and, in one
   line a save, the cards that close with no such line, or leave the board so without having shown closed. A card closes when its current
-  Stage starts with live, pushed, done or closed (after a date and its source at most), or Claudia moved it to Live / Done, and that part names no
-  hold and nothing open, waiting or in work; a mixed Stage closes nothing. A question id alone is no proof. Lines of a card gone before the save
-  are not read (card 985).
+  Stage starts with live, pushed, closed, "done in" or "done live" (after a date and its source at most; "done" alone does not count), or
+  Claudia moved it to Live / Done, and that part has none of the words the check knows for a hold or for something open, waiting or in work.
+  So the close of a mixed Stage can be missed, and one whose leftover is told in other words still prints. A question id alone is no proof.
+  Lines of a card gone before the save are not read (card 985).

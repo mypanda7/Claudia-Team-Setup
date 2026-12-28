@@ -4575,15 +4575,15 @@ def board_part_selftest() -> None:
             assert stops == [], ("a finding stops nothing", stops)
             return soft
 
-        def saves(old: str, new: str) -> list:
-            """The same through the real command, which always goes through."""
+        def saves(old: str, new: str, how=(__file__,)) -> list:
+            """The same through the real command, which always goes through; its output starts as cp1252, as a pipe on Windows does."""
             (r / name).write_text(old, encoding="utf-8")
             g("add", "-f", name)
             g("commit", "-qm", "old")
             was = g("rev-parse", "HEAD")
             (r / name).write_text(new, encoding="utf-8")
-            p = subprocess.run([sys.executable, __file__, "git", "records-commit", name, "-m", "Team records"], cwd=r,
-                               capture_output=True, text=True, encoding="utf-8")
+            p = subprocess.run([sys.executable, *how, "git", "records-commit", name, "-m", "Team records"], cwd=r,
+                               capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"})
             assert p.returncode == 0 and g("rev-parse", "HEAD") != was, ("the save did not go through", new, p.stdout, p.stderr)
             return [x for x in p.stdout.splitlines() if x.startswith("warning: ") and "(card 985)" in x]
 
@@ -4643,6 +4643,13 @@ def board_part_selftest() -> None:
         old = board({"1": "live", "2": "building", "3": "building"}, "[ ] #2 part", "[ ] #3 part")
         got = saves(old, board({"2": "plan; the old one is live", "3": "live, waits for QA"}, "[ ] #2 part", "[ ] #3 part"))
         assert got == [], got
+        # an arrow and an emoji in the line and in the card's name are printed as they are, and a print that has nowhere to go stops nothing
+        odd = "[ ] #7 list \u2192 tile \U0001f43c"
+        named = lambda cards, *lines: board(cards, *lines).replace("thing", "\u2192 \U0001f43c thing")
+        got = saves(named(two, odd), named({"7": "live", "8": "live"}, odd))
+        assert len(got) == 2 and "#7 list \u2192 tile \U0001f43c (proof" in got[0] and "#8 [Kitchen] \u2192 \U0001f43c thing 8" in got[1], got
+        mute = "import runpy, sys; sys.stdout = None; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        assert saves(named(two, odd), named(shut, odd), ("-c", mute, __file__)) == []
         got = saves("not a board\n", board(two, tile))
         assert len(got) == 1 and "could not be read" in got[0], got
         hub, real = hub_module(), hub_module().SUB_RE
@@ -8494,7 +8501,7 @@ def main() -> None:
     if args[:2] == ["records", "run"] and "--" in args:
         cut = args.index("--")  # what follows is the command's own, a second "--" too
     a = p.parse_args(args[:cut])
-    if a.area == "records":
+    if a.area in ("records", "git") and sys.stdout:  # None when it is closed
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # a command or a record can hold what the console's own set cannot
     if args[cut + 1:]:
         a.argv = args[cut + 1:]
