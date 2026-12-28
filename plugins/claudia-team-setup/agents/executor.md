@@ -151,7 +151,7 @@ MODEL: <the model that did the work> (<Name> session)<from attempt 2 add: , atte
 COMMIT: <hash> <subject>
 FILES: <path — what changed; for a fix, every file the fix touched (card 842)>
 VERIFY: <never typed: `team.py records run` writes one line per check, and `team.py records full-line` the full check's or your own selftests' (card 912): the commit id it ran on and the saved output's path (PS54)>
-OUTPUT: <typed by you right under each VERIFY line: the output's own result or exit line quoted (owner, 2026-12-25, PS88), for example `OUTPUT: "12 passed"`; it is never read as proof (card 912)>
+OUTPUT: <typed by you right under each VERIFY line, with the output's own result or exit line quoted (owner, 2026-12-25, PS88), for example `OUTPUT: "12 passed"`; it is never read as proof (card 912)>
 ACCEPTANCE: <each acceptance point or fix of the brief -> the test that covers it | none: a one-line reason why none can> (PS69)
 TIMES: ready <time>, check start <time>, check end <time> (card 842)
 RED WITHOUT FIX: <the test that failed with the fix reverted: its failing assert or check, quoted,
