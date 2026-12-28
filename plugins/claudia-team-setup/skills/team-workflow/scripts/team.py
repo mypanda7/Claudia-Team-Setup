@@ -8501,7 +8501,7 @@ def main() -> None:
     if args[:2] == ["records", "run"] and "--" in args:
         cut = args.index("--")  # what follows is the command's own, a second "--" too
     a = p.parse_args(args[:cut])
-    if a.area in ("records", "git") and sys.stdout:  # None when it is closed
+    if a.area in ("records", "git") and hasattr(sys.stdout, "reconfigure"):  # None when it is closed, a plain buffer in a selftest
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # a command or a record can hold what the console's own set cannot
     if args[cut + 1:]:
         a.argv = args[cut + 1:]
