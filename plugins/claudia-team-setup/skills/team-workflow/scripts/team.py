@@ -2762,6 +2762,8 @@ def brief_commands(brief: str) -> list:
 
 
 def is_check(command: str) -> bool:
+    # `env` and its settings in front say nothing: the command behind them decides (card 937)
+    command = re.sub(r"""(?i)^\s*(?:\S*[\\/])?env(?:\.exe)?(?!\S)(?:\s+(?=["']?\w+=)(?:"[^"]*"|'[^']*'|<[^<>]*>|\S)+)*""", "", command)
     raw, words = command.split(), command_words(command)
     return not (len(raw) < 2 or not RUNNER.search(raw[0].replace("\\", "/").rsplit("/", 1)[-1])
                 or "commit-team" in words or words[:2] == ["git", "archive"])
@@ -3396,6 +3398,14 @@ def handoff_selftest() -> None:
                 ("VERIFY: team.py records selftest and the `hub ok` line in `team.py`.\n", "", False)):
             code, said = handoff_of(base + extra, brief=brief)
             assert (code, "brief's VERIFY command" in said) == ((5, True) if named else (0, False)), (brief, extra, code, said)
+        # card 937: with `env` and its settings in front, the command behind them decides
+        behind = "env A=1 HERE=<a throwaway folder> python x/team.py records selftest"
+        for brief, extra, code_due, words in (
+                (f"VERIFY: `{behind}`.\n", ran(sha, "env A=1 HERE=C:/made/up python -B team.py records selftest"), 0, "hand-off ok"),
+                ("VERIFY: `env A=1 git archive HEAD`, `env A=1 team.py git commit-team x`, `env A=1 npm`.\n", "", 0, "hand-off ok"),
+                (f"VERIFY: `{behind}`.\n", "", 5, f"the brief's VERIFY command `{behind}` is not in")):
+            code, said = handoff_of(base + extra, brief=brief)
+            assert code == code_due and words in said, (brief, extra, code, said)
         # card 866: a declared change from an owner answer points to the answer or its record
         hub_id = "0123456789" + "abcdef"
         for answers, named in (
