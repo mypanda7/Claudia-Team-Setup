@@ -1255,6 +1255,10 @@ SECTIONS = ("Owner words", "Brief", "Result", "QA", "Audit")
 SECTION_HEAD = re.compile(rf"(?m)^##[ \t]+({'|'.join(SECTIONS)})[ \t\r]*$")
 # a later round's block, such as "## Result (follow-up)" or "## QA (re-test)", also counts for that section
 LATER_HEAD = re.compile(r"##[ \t]+(Result|QA)\b")
+# a later round's instructions, such as "## Round 2 brief (QA's B1)"; not "## Result (round 2 brief)" or
+# "## Deviations from the brief" (only tool_lines asks)
+BRIEF_HEAD = re.compile(r"(?i)##[ \t]+(?:(?!\b(?:results?|qa|audit|owner|the|from|of|to|in|after|against|per|with)\b)[^(\[\n])*?"
+                        r"\bbrief\b(?![^(\[\n]*\bresults?\b)")
 BLOCK_START = re.compile(r"(?m)^(?=##[ \t])")
 RECORD_SKELETON = "".join(f"## {name}\n\n" for name in SECTIONS)
 RECORD_NAME = re.compile(r"(\.handoff/.+/)record-([^/]+)\.md$")
@@ -1931,13 +1935,17 @@ CLAIM = re.compile(r"(?m)^[ \t]*(?:[-*][ \t]+)?\**COMMIT:\**[ \t]*(?:(?:team|plu
 BASE = re.compile(r"\bon top of (?:[\w.-]+/[\w./-]+ )?([0-9a-f]{7,40})\b")
 
 
-def claims(text: str) -> list:
-    """The ids a record's ## Result sections claim (card 896). A fenced block is quoted text, and
-    any other # or ## heading ends the section, so what is unclear claims nothing."""
+def claiming_text(text: str) -> str:
+    """A record's Result blocks of every round, the only place it claims a commit (card 896). A fenced block is quoted
+    text, and any other # or ## heading ends the block, so what is unclear claims nothing."""
     text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)", "", text)
     parts = re.split(r"(?m)^([ \t]*#{1,2}(?!#).*)$", text)
-    return [s for head, body in zip(parts[1::2], parts[2::2])
-            if re.fullmatch(r"##[ \t]+Result[ \t\r]*", head) for s in CLAIM.findall(body)]
+    return "\n\n".join(body for head, body in zip(parts[1::2], parts[2::2]) if re.match(r"##[ \t]+Result\b", head))
+
+
+def claims(text: str) -> list:
+    """The ids a record's Result blocks claim (card 896)."""
+    return CLAIM.findall(claiming_text(text))
 
 
 def red_values(text: str, head=RED_HEAD) -> list:
@@ -2031,13 +2039,19 @@ def none_ok(r: Path, text: str, sha: str) -> bool:
     return all(any(names[s] for s in f) for f in fixes) and not any(names[sha].keys() & names[s].keys() for f in fixes for s in f)
 
 
+def proof_ids(r: Path, text: str) -> list:
+    """The ids whose RED WITHOUT FIX line is a proof (P178), or a "none" that none_ok allows (P182)."""
+    return [m[1] for label, v in red_values(text) if not label.strip()
+            and ((m := RED_PROOF.fullmatch(v)) or (m := NONE_PROOF.match(v)) and none_ok(r, text, m[1]))]
+
+
 def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     """A bug fix needs proof its test failed without it (owner, 2026-12-12, P149). A result gets a warning (PS22) when a commit
     adds tests and there is no proof they failed without it (owner, 2026-12-13, P178). This holds fix or not, and the
     proof is a RED_PROOF line naming the commit (P178), or a NONE_PROOF line naming it (P182) where none_ok allows it.
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
-    in the file whose commit is on no remote (P178). One is left out only when a COMMIT line in another record's ## Result claims it
-    and no FIX or COMMIT line here names it (card 896): that record owes its proof. Ids are compared
+    in the file whose commit is on no remote (P178). One is left out only when a Result block of another record claims it and has its
+    proof, and no FIX or COMMIT line here names it, a COMMIT line's own subject aside (card 896). Ids are compared
     in full. One that names two commits is a problem on a FIX, COMMIT or RED WITHOUT FIX line; in prose each of the two is
     checked, and it is never a base or a proof (card 906). An id after "on top of" is a base and is not asked, only when,
     where its ids are read from (the whole file for a commit on no remote, the FIX and COMMIT lines for a pushed one),
@@ -2059,21 +2073,28 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
 
     here, id_lines = ids_in(text), " ".join(v for _, v in red_values(text, ID_HEAD))
     short = {x[:7] for x in here}
-    claimed = [s for p in r.glob(".handoff/*/record-*.md") if p.resolve() != (r / n).resolve()
-               for s in claims(p.read_text(encoding="utf-8", errors="replace")) if s[:7] in short]
-    names = named_commits(r, tuple(dict.fromkeys(here + claimed)))
+    claimed = []  # (an id another record claims, the ids that record has a proof for)
+    for p in r.glob(".handoff/*/record-*.md"):
+        body = claiming_text(p.read_text(encoding="utf-8", errors="replace")) if p.resolve() != (r / n).resolve() else ""
+        if mine := [s for s in CLAIM.findall(body) if s[:7] in short]:
+            proofs = proof_ids(r, body)
+            claimed += [(s, proofs) for s in mine]
+    names = named_commits(r, tuple(dict.fromkeys(here + [x for s, proofs in claimed for x in (s, *proofs)])))
     unclear = [s for s in dict.fromkeys(ids_in(" ".join([id_lines, *(x for red in reds for x in red)]))) if len(names.get(s, {})) > 1]
     home = {c: repo for hits in names.values() for c, repo in hits.items()}
-    proven = {full(m.group(1)) for label, v in reds if not label.strip() and (m := RED_PROOF.fullmatch(v))}
-    proven |= {full(m.group(1)) for label, v in reds if not label.strip() and (m := NONE_PROOF.match(v))
-               and none_ok(r, text, m.group(1))}
+    proven = {full(x) for x in proof_ids(r, text)}
     lined, every = mentions(id_lines), mentions(text)
     found = {c: home[c] for c in every[0]}
     sure = {full(x) for x in here}
-    theirs = {full(s) for s in claimed} - set(lined[0])
+    # an id in the subject of a COMMIT line that opens with its own id is only named there
+    own = " ".join(" ".join(lead + BASE.findall(v.lower())) if k.lower() != "fix" and (lead := lead_ids(v)) else v
+                   for k, v in red_values(text, ID_HEAD))
+    ours = set(mentions(own)[0])
+    theirs = {full(s) for s, _ in claimed} - ours  # proven or not, none of them excuses a base here
+    covered = {full(s) for s, proofs in claimed if full(s) in map(full, proofs)} - ours
     out = [f"{s} names more than one commit in {n}: write more of its id" for s in unclear]
     for sha, repo in found.items():
-        if sha in proven or sha in theirs:
+        if sha in proven or sha in covered:
             continue
         pushed = run_git(repo, "branch", "-r", "--contains", sha, check=False).strip()
         if pushed and sha not in lined[0]:
@@ -3056,6 +3077,20 @@ def own_command(args) -> set:
     return set(command_words(" ".join(re.sub(r".*[\\/]", "", x) for x in args)))  # no folders: a name can hold a space
 
 
+# what a VERIFY line says of a run that was made
+OUTCOME = re.compile(r"(?i)->|\bexit(?: code)?:? *\d|\b(?:un)?(?:pass(?:ed|es)?|fail(?:ed|s|ure)?|ok|green|success\w*)\b|\b\d+ of \d+\b")
+
+
+def only_instructs(text: str) -> bool:
+    """Whether the paragraph `text` opens with, a VERIFY line and all to the next blank line or heading, tells what to run and
+    claims no run: no outcome word, no commit id, no number outside backticks but a round's, and no OUTPUT field, whatever it says.
+    shortcut: an outcome in other words, such as "all fine", is not seen."""
+    said = re.split(r"\n[ \t]*(?:\n|#)", text)[0]
+    if re.search(r"(?im)^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?\**OUTPUT\b[^:\n]*:", said):
+        return False
+    return not (OUTCOME.search(said) or COMMIT_ID.search(said.lower()) or re.search(r"\d", re.sub(r"`[^`\n]*`|(?i:\bround\s+\d+\b)", "", said)))
+
+
 def tool_lines(r: Path, n: str, text: str) -> tuple:
     """card 912: (stops, the text with only the VERIFY lines that count, notes). A line counts when it equals its receipt's,
     is the newest run of its command for this record, passed on the newest commit (a full run also on a later one that holds
@@ -3088,7 +3123,7 @@ def tool_lines(r: Path, n: str, text: str) -> tuple:
             return f"has no log as it was saved, runs/{x['log']}.log: run it again"
         return ""
 
-    stops, notes, gone, out, host, later, cut = [], [], set(), [], None, None, {"order": 0}
+    stops, notes, gone, out, host, later, brief, cut = [], [], set(), [], None, None, None, {"order": 0}
     asked = {x: re.findall(r"""(?:"[^"]*"|'[^']*'|\S)+""", re.sub(r"<[^<>]*>", "<>", x))
              for x in brief_commands(sections(text)["Brief"])} if whole else {}
     same = lambda x, args: own_command(run_key(x)) == own_command(run_key({**x, "argv": args}))
@@ -3118,14 +3153,16 @@ def tool_lines(r: Path, n: str, text: str) -> tuple:
         if x["order"] == newest[run_key(x)] and not x["ok"] and x["log"] not in gone:  # also when its line was taken out
             stops.append(f"the newest run of `{subprocess.list2cmdline(x['argv'])[:60]}` in {n} "
                          + ("did not pass" if x["line"] else "has not ended, or was stopped") + f", runs/{x['log']}: fix it and run it again")
-    for line in text.splitlines():
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
         if BLOCK_START.match(line):
-            exact, later = SECTION_HEAD.match(line), LATER_HEAD.match(line)
+            exact, later, brief = SECTION_HEAD.match(line), LATER_HEAD.match(line), whole and BRIEF_HEAD.match(line)
             host = exact[1] if exact else host
         if not VERIFY_HEAD.match(line) or host in ("Owner words", "Brief") and not later:
             out.append(line)
             continue
         x, judged = by_line.get(line), not whole or host == "Result" or later and later[1] == "Result"
+        judged = judged and not (brief and only_instructs("\n".join(lines[i:])))
         why = ""
         if not x:
             why = f"a VERIFY line in {n} is not one the tool wrote for it: {line.strip()[:60]}; {RUN_IT}"
@@ -4293,6 +4330,39 @@ def tool_lines_selftest() -> None:
         for case, line in (("bullet", "- " + cmd), ("bold", f"**VERIFY:** `npm test` on {sha} -> exit 0"), ("label", f"VERIFY (again): x on {sha} -> exit 0")):
             variant("A23 " + case, under(line), wrote)
         variant("A23 later block", lambda text: text + f"\n## Result (follow-up)\n{cmd} -> exit 0\n", wrote)
+        # under a later brief heading only a VERIFY line that instructs is not judged; every other line there is read as before
+        after = lambda block: lambda text: text.replace("\n## QA\n", f"\n{block}\n\n## QA\n", 1)
+        asks = ("unit_selftest and the store's own test, nothing else (the whole test is the release's).",
+                "the same four selftests on the new commit, each as its own run.",
+                "the checks that read a changed file, and the build\n  with STATE_DIR on a throwaway folder, each through `tool run 2`.",
+                "the same two commands as in round 1 (git part, records part), on the new commit, through `tool run`.")
+        for ask_line in asks:
+            variant(f"instruction: {ask_line}", after(f"## Round 2 brief (QA's B1 and B2)\nVERIFY: {ask_line}"), "hand-off ok", 0)
+        told = "VERIFY: " + asks[0]
+        variant("an OUTPUT after a blank line", after(f"## Round 2 brief\n{told}\n\nOUTPUT: as in round 1"), "hand-off ok", 0)
+        for head_line in ("## Brief, round 3 (the results of round 2)", "## round 2 BRIEF"):
+            variant(f"brief block {head_line}", after(f"{head_line}\n{told}"), "hand-off ok", 0)
+            variant(f"after {head_line}", after(f"{head_line}\n{told}\n\n## Result, round 2\n{told}"), wrote)
+            variant(f"neutral block after {head_line}", after(f"{head_line}\n{told}\n\n## Joins\n{told}"), wrote)
+        for head_line in ("## Result (round 2 brief)", "## Result of the round 2 brief", "## Round 2 result (after the brief)", "## Deviations from the brief",
+                          "## Joins (brief by the lead)"):
+            variant(f"not a brief: {head_line}", after(f"{head_line}\n{told}"), wrote)
+        built = f"COMMIT: {sha} a test\nVERIFY: `python check.py` on {sha} -> exit 0\nTests: 2 failed"
+        for head_line in ("## Round 2 brief and what was built", "## Round 2, brief and outcome", "## Brief summary of round 2", "## Brief report",
+                          "## Round 2 brief, done", "## Round 2 brief\n### Result, round 2"):
+            variant(f"results under {head_line}", after(f"{head_line}\n{built}"), wrote)
+        for line in ("npm test, 14 done, all fine", "npm test, 2 broken", "npm test, all passed", "`npm test, passed`", "npm test\n  14 done", f"npm test on {sha}",
+                     "`npm test`\nOUTPUT: 3 passed", "`npm test`\nOUTPUT: 2 failed, exit 1", "`npm test`\nWHERE: here\n- **Output** (short): all fine",
+                     "`npm test`\nWHERE: here\n- **Output** (short): 3 rows", "`npm test`\nOUTPUT: all fine",
+                     "`npm test`\nResult: 3 passed", "`npm test`\nTests: 2 broken", "`npm test`\n- 3 passed", f"`npm test`\nON: {sha}", "`npm test\n14 done\n`x`",
+                     "the commands of round 1, 3 broken"):
+            variant(f"a result there: {line}", after(f"## Round 2 brief and what was built\nVERIFY: {line}"), wrote)
+        side = commit("b.test.ts", "expect(2)\n")
+        git("reset", "-q", "--hard", "HEAD~1")
+        for line in (f"Built in {side}: the switch is repaired, its test is in.", f"- Built: {side}\n- Tests: 2 failed", f"| COMMIT | {side} |"):
+            variant(f"a commit there: {line}", after(f"## Round 2 brief and what was built\n{line}"), "adds tests that no RED WITHOUT FIX line")
+        write("record-words.md", f"COMMIT: not applicable: words only\nRED WITHOUT FIX: not applicable: words only\nCLEAN-UP: none\n\n## Round 2 brief\n{told}")
+        handoff("record-words.md", 5, "no VERIFY line in", "an instruction is no VERIFY line of the result")
 
         # B6: one character of each part of a tool line; B7: a line of another record; B8: the log
         first = next((x for x in good.splitlines() if x.startswith("VERIFY: `")), cmd)
@@ -5363,12 +5433,16 @@ def rec_git_selftest() -> None:
         side = dangling("s.assertEqual(1, 2)\n", "HEAD")
         joined = dangling("s.assertEqual(3, 4)\n", "HEAD", side)  # differs from both parents, so it shows a diff
         other = t / "record-other.md"
+        proof = red(f'{side}: "AssertionError: 1 != 2"')
         other.write_text(f"## QA\n\n## Result\nCOMMIT: {side} another piece\nCOMMIT: team {joined}\n"
-                         f"DEVIATION: see {more}.\n", encoding="utf-8")
+                         f"DEVIATION: see {more}.\n{proof}" + red(f'{joined}: "AssertionError: 3 != 4"'), encoding="utf-8")
         mine, own_later = f"COMMIT: team {tests}.\n{ok}\n", f"\n\n- B1: fixed in {more}\n"
         rows896 = [(mine + f"DEVIATION: {side} is another piece's.\n", side, False),
                    (mine + f"FIX: {side} answers B1.\n", side, True),  # on its own FIX line
                    (mine + f"COMMIT: team {side}\n", side, True),  # claimed by both
+                   (mine + f"COMMIT: {side} mine\n", side, True), (mine + f"COMMIT: {tests}, {side} mine\n", side, True),
+                   (f"COMMIT: {tests} Copy from source {side}\n{ok}\n", side, False),  # named in the subject only
+                   (f"COMMIT: {more} (on top of {side}).\n{okm}\nVERIFY: full check on {joined} -> exit 0\n", side, True),
                    # a claimed combined commit excuses no base
                    (f"COMMIT: team {more} (on top of {side}).\n{okm}\nVERIFY: full check on {joined} -> exit 0\n", side, True)]
         # QA B1-B3: a commit no other record claims stays asked, in any layout
@@ -5385,6 +5459,21 @@ def rec_git_selftest() -> None:
             if not any(f"commit {side} adds tests" in x for x in red_line_problems(r, n, rows896[0][0])):
                 excused.append(where)
         assert not excused, ("card 896: claimed outside ## Result", excused)
+        # nor does one whose record has no proof for it
+        other.write_text(f"## Result\nCOMMIT: team {joined}\n{na}", encoding="utf-8")
+        got = [body for body, sha, _ in rows896 if joined in body and not any(f"commit {side} adds tests" in x for x in red_line_problems(r, n, body))]
+        assert not got, ("card 896: an unproven claim excuses a base", got)
+        # the other record's claim counts in any round's Result block, and only with its red line there
+        for text, asked in ((f"## Result\nCOMMIT: {tests} x\n\n## Result, round 3\nCOMMIT: {side} x\n{proof}", False),
+                            (f"## Result\nCOMMIT: {side} x\n{red(f'{side}: none: it already worked')}", False),
+                            (f"## Result\nCOMMIT: {side} x\n", True), (f"## Result, round 3\nCOMMIT: {side} x\n", True),
+                            (f"## Result\nCOMMIT: {side} x\n{na}", True), (f"## Result\nCOMMIT: {side} x\nFIX: {side}\n{red(f'{side}: none: it already worked')}", True),
+                            (f"## Result\nCOMMIT: {side} x\n\n## QA\n{proof}", True), (f"## Result\n{proof}", True),
+                            (f"## Result\n```\nCOMMIT: {side} x\n{proof}```\n", True),
+                            (f"## Result\n\n## Round 2 brief\nCOMMIT: {side} x\n{proof}", True)):
+            other.write_text(text, encoding="utf-8")
+            got = any(f"commit {side} adds tests" in x for x in red_line_problems(r, n, rows896[0][0]))
+            assert got == asked, ("another piece's commit", text)
         other.write_text(claims, encoding="utf-8")
         own_record = other.relative_to(r).as_posix()  # a record's own claim leaves nothing out
         assert any(f"commit {side} adds tests" in x for x in red_line_problems(r, own_record, rows896[0][0])), "card 896 self"
@@ -5407,7 +5496,7 @@ def rec_git_selftest() -> None:
             subprocess.run(git + ["hash-object", "-t", "commit", "-w", "--stdin"], input=raw, capture_output=True, check=True)
         one, two, twin = one[:12], seen[one[:7]][0][:12], one[:7]
         fail = red(f'{one}: "FAIL: x"')
-        other.write_text(f"## Result\nCOMMIT: {two}\n", encoding="utf-8")
+        other.write_text(f"## Result\nCOMMIT: {two}\n" + red(f'{two}: "FAIL: x"'), encoding="utf-8")
         many, bad = f"{one[:7]} names more than one commit", []
         for body, want in ((f"COMMIT: {one[:7]}\n{na}", many), (f"COMMIT: {tests}\nFIX: {twin}\n{ok}", many),
                            (f"COMMIT: {one}\n" + red(f'{one[:7]}: "FAIL: x"'), many),
@@ -5424,7 +5513,7 @@ def rec_git_selftest() -> None:
         for claimed, body, wants in (((one, two), note, []), ((two,), note, [one]), ((one,), note, [two]), ((), note, [one, two]),
                                      ((two,), f"COMMIT: {tests} (on top of {twin}).\n{ok}", [many]),
                                      ((two,), mine + f"Built on top of {twin}.\n", [one])):
-            other.write_text("## Result\n" + "".join(f"COMMIT: {c}\n" for c in claimed), encoding="utf-8")
+            other.write_text("## Result\n" + "".join(f"COMMIT: {c}\n" + red(f'{c}: "FAIL: x"') for c in claimed), encoding="utf-8")
             got = red_line_problems(r, n, body)
             if len(got) != len(wants) or not all(any((w if w == many else asks(w)) in x for x in got) for w in wants):
                 bad.append((claimed, body, wants, got))
