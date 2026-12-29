@@ -64,7 +64,8 @@ Every split follows this section; the other files only point here (PS74).
   M0889). One part of the records selftest runs with `env TEAM_SELFTEST_PART=<part>` before its command (M0889). A heavy selftest runs below normal priority
   (a new test's red run is separate). A test that times out is run again alone before it counts, and both results are
   reported (PS83). On Windows with `LOCALAPPDATA` set, `heavy.py` sets each job's TEMP and TMP itself: the machine's normal
-  temp folder; elsewhere it leaves them as they are (PS90, M0759). Work folders, live repos and
+  temp folder; elsewhere it leaves them as they are (PS90, M0759). A file `heavy-temp-dir` beside its queue folder names
+  another folder for them, and one that names no existing folder stops the job (M0914). Work folders, live repos and
   databases stay where they are (PS90).
 - **Evidence.** A helper hands back the commit, the command, the output's path and any screenshots. The session opens them
   before it writes a verdict or says done.
