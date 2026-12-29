@@ -17336,7 +17336,7 @@ def phone_selftest(tmp):
         time.sleep(1.2)
         assert not os.path.exists(path) and hubs[-1].phone_on is False and phone_cmd("status", pj, sd) == (0, "phone door: off")
         assert not doors, "a door was made without a setting"
-        assert "phone door" not in open(sd + "-ensure.log", encoding="utf-8").read() if os.path.exists(sd + "-ensure.log") else True
+        assert not log_lines(sd, "phone door") if os.path.exists(sd + "-ensure.log") else True
         for h, p in (("https://" + host, door), (host + ":443", door), (host.upper(), door), ("127.0.0.1", door), ("claudia.localhost", door), ("localhost", door),
                      ("a b.test", door), (host + "\n", door), ("-a.test", door), (host, 80), (host, 70000), (host, port)):
             assert phone_cmd("on", pj, sd, h, p)[0] == 1 and not os.path.exists(path), (h, p)
@@ -17497,6 +17497,7 @@ def phone_selftest(tmp):
         # switched on with the hub off, and its port busy at the start: tried again until it is free
         code, said = phone_cmd("on", pj, sd, host, door)
         assert code == 0 and said.endswith("opens when Claudia runs"), said
+        before = len(log_lines(sd, "phone door"))  # an earlier look with port_free can cost the hub a try too: only what comes now is counted
         stranger = subprocess.Popen([sys.executable, "-c", "import socket; s = socket.create_server(('127.0.0.1', %d)); print(1, flush=True); input()" % door],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE)  # its own process: the holder is told by its process id
         try:
@@ -17509,9 +17510,9 @@ def phone_selftest(tmp):
             stranger.communicate(b"\n", timeout=10)
         assert until(lambda: not port_free(door), 5) and ask(door, "GET", "/")[0] == 200, "a port let go was never taken"
         said = lambda: log_lines(sd, "phone door")
-        assert until(lambda: said()[-1] == "phone door open", 3), said()
+        assert until(lambda: said()[before:][-1:] == ["phone door open"], 3), said()
         log = said()
-        assert sum(l.startswith("phone door failed: errno") for l in log) == 1, log
+        assert len(log) == before + 2 and log[before].startswith("phone door failed: errno"), log[before:]
         assert not any(host in l or str(door) in l for l in log), log
         end(t)
 
@@ -18666,14 +18667,28 @@ def phone_ping_selftest(tmp):
             def raw(make):
                 return lambda out, data: dict(out, body=base64.b64encode(make(data["text"].encode())).decode())
 
+            ended = []
+
+            def whole(*a):
+                try:
+                    return real["ping"](*a)
+                finally:
+                    ended.append(a[-1])
+
+            def through():
+                """A notice of its own, and True once its whole ping is over: what comes next cannot change it."""
+                body = secrets.token_hex(4)
+                cs.phones.ping(body)
+                return until(lambda: body in ended, 30)
+
+            globals()["ping"] = whole
             assert op(b, "unsubscribe") == (200, {}) and list(cs.phones.subs()) == [a.id]
             for why, bent in (("no signature", without("Authorization")), ("an empty one", other("Authorization", "")), ("not signed", other("Authorization", "vapid t=a.b., k=" + pair["publicKey"])),
                               ("another key", other("Authorization", "vapid t=a.b.%s, k=%s" % (url64(secrets.token_bytes(64)), point()))), ("no encoding", without("Content-Encoding")),
                               ("another encoding", other("Content-Encoding", "aesgcm")), ("the readable text", raw(lambda text: text)), ("the text behind a header", raw(lambda text: secrets.token_bytes(16) + b"\0\0\x10\0\x41\4" + bytes(64) + text)),
                               ("no body", lambda out, data: dict(out, body=None)), ("an empty body", raw(lambda text: b"")), ("not base64", lambda out, data: dict(out, body="\u00e9")), ("no headers", lambda out, data: dict(out, headers=None)), ("nothing", lambda out, data: None)):
                 n, bend[0] = len(given), bent
-                cs.phones.ping("a test")
-                assert until(lambda: len(given) > n, 30)
+                assert through() and len(given) == n + 1, why
                 bend[0] = None
                 cs.phones.ping("the next")
                 assert told(1) == [("/for-a", news("the next"))], "sent with " + why
@@ -18682,8 +18697,7 @@ def phone_ping_selftest(tmp):
             # an address in the store that is not a service's: the helper is not started for it
             n = len(given)
             assert cs.phones.change(a.id, push=dict(good, endpoint="https://evil.test/x")) == "ok"
-            cs.phones.ping("a test")
-            assert until(cs.phones.pings.empty) and not time.sleep(0.5) and len(given) == n and not got
+            assert through() and len(given) == n and not got
             assert op(a, "subscribe", **good)[0] == 200
 
             # what the service answers: a redirect is not followed, an error keeps the address, "gone" drops it unless the phone has a new one by then
@@ -18700,22 +18714,11 @@ def phone_ping_selftest(tmp):
             answers.clear()
 
             # removed, switched off or closed: nothing more, also when it happens while the ping is made
-            ended = []
-
-            def whole(*a):
-                try:
-                    return real["ping"](*a)
-                finally:
-                    ended.append(1)
-
-            globals()["ping"] = whole
             for act, answer in ((lambda: op(a, "unsubscribe"), (200, {})), (lambda: cs.phone_remove(a.id), True)):
                 assert op(a, "subscribe", **good)[0] == 200
                 n, acted, during[0] = len(given), [], lambda: acted.append(act())
-                ended.clear()
-                cs.phones.ping("a test")
                 # the whole ping, however slow the act: the next turn subscribes this phone again
-                assert until(lambda: ended, 30) and len(given) == n + 1 and acted == [answer], "no ping was under way, or the phone did not go: %s %s" % (ended, acted)
+                assert through() and len(given) == n + 1 and acted == [answer], "no ping was under way, or the phone did not go: %s" % acted
                 assert not time.sleep(0.5) and not got, "a phone that is gone got a ping"
             during[0] = None
             assert op(b, "subscribe", **subbed("https://updates.push.services.mozilla.com/for-b"))[0] == 200
