@@ -17720,6 +17720,8 @@ def phone_rig(tmp):
     asset = "/assets/" + sorted(n for n in os.listdir(os.path.join(HERE, "..", "page-dist", "assets")) if n.endswith(".js"))[0]
     globals().update(HOUSEKEEP_EVERY=0.1, HOUSEKEEP_POLL=0.02, WEB_RETRY=0.3, VERSION="9.9.9", Hub=Kept, find_claude=lambda given: given,
                      installed=lambda home, project: (ver[0], ""))
+    # the real rule here too: the whole selftest has a stand-in that takes no window for the owner's (row 624)
+    stand_in, ChatStore._confirmed = ChatStore._confirmed, globals().get("REAL_CONFIRMED", ChatStore._confirmed)
     try:
         yield pj, sd, host, own, hubs, door, asset, until, ask, Phone, store, on_disk, set_pin, start, end
     finally:
@@ -17727,6 +17729,7 @@ def phone_rig(tmp):
         ver[0] = "9.9.8"
         for t in ran:
             t.join(20)
+        ChatStore._confirmed = stand_in
         globals().update(real)
         os.environ.pop("TEAM_HUB_START", None)
 
