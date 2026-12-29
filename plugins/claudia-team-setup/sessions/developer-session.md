@@ -123,7 +123,8 @@ as any piece, and two sub-agents never write the same files at once (P78). You n
 Security review sub-agent: those roles keep reviewing in their own sessions (owner).
 This session runs on sonnet with the advisor (owner, 2026-12-07).
 A piece whose brief names a stronger model, a step up from attempt 3 (P200), is built by an `executor`
-sub-agent started with that model (P105).
+sub-agent started with that model (P105); one that touches permissions, privacy or people's data by one started with
+`model: "opus"`, also when its brief names no model (`team-workflow` skill, "Failure, retry, higher model", card 990).
 
 ## When the owner types to you directly
 A build needs a brief from the main session, because only the main session starts work after the

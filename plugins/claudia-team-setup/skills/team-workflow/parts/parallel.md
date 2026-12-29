@@ -38,7 +38,7 @@ Every split follows this section; the other files only point here (PS74).
   `qa` can run it.
 - **Helper models.** A helper with no agent file of its own (`general-purpose`, `Explore`, `claude` or any other built-in
   type) is always started with a named `model`, never left to copy its caller's (owner, 2026-12-25, PS86): one doing a
-  role's job takes the model the decision block or the retry ladder names, else the `model` in that role's agent file;
+  role's job takes the model the decision block or the retry ladder names, else the `model` in that role's agent file (`model: "opus"` for an `executor` on permissions, privacy or people's data, card 990);
   otherwise `sonnet` for browser checks and log reading (owner, 2026-12-25, PS86), and for other work the model the work needs.
 - **Machine load.** Start with 8 helpers; there is no cap. Only heavy jobs wait their turn: a fresh dependency install (such
   as `npm install`), a full check or a plugin selftest, and an Android build (PS83). They wait in one queue shared by every
