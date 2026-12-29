@@ -17568,6 +17568,7 @@ def phone_selftest(tmp):
 @contextlib.contextmanager
 def phone_rig(tmp):
     """(card 947) A throwaway team and hub with a phone door, and made-up phones, for the two selftests below: the helpers by name."""
+    tmp = tempfile.mkdtemp(dir=tmp)  # its own folder: several selftests of one run use this rig in the same `tmp`
     pj, sd = os.path.join(tmp, "phone inside"), os.path.join(tmp, "phone-inside", "state")
     os.makedirs(os.path.join(pj, ".handoff"))
     os.makedirs(sd)
