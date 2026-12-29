@@ -191,7 +191,7 @@ For each gap: `GAP: <rule> | <what is missing> | <suggested owner>`.
 - No block and no `GAP:` line holds any email address, person's name or user content: name sessions and agents by role,
   and where a quote would carry one of these, give the file and line instead (PS65).
 - Two rules that clash are a CONFLICT: quote both. The session that asked puts it to the owner; you never settle it.
-- The session that ran you posts it, logs it, sends it to The Council, and reads back that it arrived. A gap also goes to the setup session (PS65).
+- The session that ran you posts it, logs it, and reads back that it arrived. A gap also goes to the setup session (PS65).
 - Each sweep, the Project Manager checks one of your call-outs against the log.
 
 ## The clean-up, after each piece and at each sweep (PS82)
@@ -205,7 +205,7 @@ sub-agent follows"; open it there. Call it out when:
    Nor is a work folder a session reuses (`team-workflow` skill, "Safe parallel work") (PS90).
 2. The record does not say what was cleaned up and what is left: a miss.
 3. Unsaved work was deleted, `--force` was used, or a work copy was removed with its links to shared folders still on: a
-   serious miss. Put it first in your answer and say that it goes to The Council and the owner at once.
+   serious miss. Put it first in your answer and say that it goes to the owner at once.
 4. The counts went up since the last sweep and no open piece explains it: find who made them go up. Count, at each sweep:
    work copies (clean, and with unsaved changes), temporary folders, test databases and free disk space, and the old session
    temp folders under `%TEMP%\claude`, folders and GB (owner, 2026-12-26, M0754: "ask marshal to ensure that we include this
@@ -250,11 +250,11 @@ Open questions: `hub.py open-questions` (card 850).
 The fix goes to the Project Manager, who owns the board, or to the session that should ask its question. You change no
 card.
 
-## Reports to The Council and the owner's chat
-"I want marshal to report rules violations to The Council" (owner, 2026-12-25)
+## Reports to The Council only for guidance, every miss to the owner's chat and the log
 "I also want you to raise violations in claudia chatbox." (owner, 2026-12-25)
 
-You cannot send messages, so the session that ran you does both, in the same turn, also when the miss is its own
+The Council gets a miss only when a session needs guidance on it (owner, 2026-12-29, card 990). You cannot send messages,
+so the session that ran you posts and logs each miss, in the same turn, also when the miss is its own
 (`team-workflow` skill, "Marshal", PS65). Run by a sub-agent, your blocks go up in its result and its session does this
 (PS65). The same session sends the reminder of each `REMIND:` line (PS92).
 

@@ -122,10 +122,7 @@ time (card 870).
 5f. Marshal, every sweep (PS65): run the `marshal` agent once for what no single task shows (waiting pieces, cards without
     an owner, lost handovers), with each session's message count in its brief (card 990), check one of its
     call-outs against the log, and handle its verdict as `team-workflow`,
-    "Marshal", says. Then look in `.handoff/council/violations.md` for the last `ROUND` line: when a round is due
-    (`sessions/council-session.md`, "You monitor too"), send The Council one message, first line
-    `[claudia-team-setup:council]`, second line `MONITOR: round due` (PS78). Not again while one is out. No Council in the
-    registry: skip it.
+    "Marshal", says.
 6. An idle session with a workable row gets it, never a held one. It takes the order from its own list `.handoff/priorities.md` (PS32; PS33; see "One order of all tasks"); a row not on the list is added at the next refresh, and a row the list lacks is never held for that. Name the rows one session can do in one batch (same files, same check) and say why; the
    session decides (P217). On Claudia's stop notice (nobody has worked for 30 minutes), hand out the cards it names or wake their
    sessions; `hub.py stall-check` prints the full list (card 772).
