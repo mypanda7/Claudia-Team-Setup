@@ -19,8 +19,9 @@ shortcut: "quick" is the caller's word, and a stream of quick jobs delays the ot
 run on a newer commit already covers, are not caught (card 905).
 On Windows with LOCALAPPDATA set, each job's TEMP and TMP are set to the normal temp folder; elsewhere they are left as
 they are (PS90, M0759).
-A file `heavy-temp-dir` beside the queue folder names another folder for them in its first line, on any system; the
-`check --commit` copy is made there too, and a file that names no existing folder stops the job (M0914).
+A file `heavy-temp-dir` beside the queue folder names another folder for them in its first line, on any system, and for
+TMPDIR where the caller set it; the `check --commit` copy is made there too, and a file that names no existing folder
+stops the job (M0914).
 shortcut: a hung job holds the queue until it is reported and stopped, and a heavy.py killed on its own leaves its
 command running while the next one starts; add a time limit or a process group if either happens (PS90).
 shortcut: an older copy's ticket has no random value, so a leftover CLAUDIA_HEAVY_TICKET naming a live one still skips
@@ -426,6 +427,8 @@ def run(command: list, job=subprocess.call, quick: bool = False) -> int:
         temp = normal_temp()
         if temp:
             env.update(TEMP=str(temp), TMP=str(temp))
+        if "TMPDIR" in env and named_temp():  # programs such as Python read it before TEMP (M0914)
+            env["TMPDIR"] = str(temp)
         return job(command, env=env)
     finally:
         with gate(folder):
@@ -435,12 +438,12 @@ def run(command: list, job=subprocess.call, quick: bool = False) -> int:
 
 
 # A selftest job writes its name when it starts and "name." when it ends, and ends when go-<name> appears (PS90).
-JOB = """import os, pathlib, sys, time
+JOB = """import os, pathlib, sys, tempfile, time
 home, name = pathlib.Path(sys.argv[1]), sys.argv[2]
 def say(text):
     with open(home / "order", "a") as log:
         log.write(text + " ")
-(home / ("temp-" + name)).write_text(os.environ.get("TEMP", "") + "\\n" + os.environ.get("TMP", ""))
+(home / ("temp-" + name)).write_text("\\n".join([os.environ.get("TEMP", ""), os.environ.get("TMP", ""), tempfile.gettempdir()]))
 say(name)
 end = time.time() + 60
 while not (home / ("go-" + name)).exists() and time.time() < end:
@@ -749,13 +752,15 @@ def single_selftest(home: Path, me: str, until) -> None:
             assert process.wait(30) == 0, f"job {name} failed"
 
         alone("quick", "k")
+        assert [place[2] for place in places("ijk")] == [str(home / "tmpdir")] * 3, f"TMPDIR was changed: {places('ijk')}"
         if os.name == "nt":
-            assert places("ijk") == [[str(home / "local" / "Temp")] * 2] * 3, f"wrong TEMP and TMP: {places('ijk')}"
+            assert [place[:2] for place in places("ijk")] == [[str(home / "local" / "Temp")] * 2] * 3, \
+                f"wrong TEMP and TMP: {places('ijk')}"
         (home / "named").mkdir()
         (queue.parent / "heavy-temp-dir").write_text(f"{home / 'named'}\n", encoding="utf-8-sig")  # as PowerShell writes it
         alone("run", "m")
         alone("quick", "n")
-        assert places("mn") == [[str(home / "named")] * 2] * 2, f"not the named folder: {places('mn')}"
+        assert places("mn") == [[str(home / "named")] * 3] * 2, f"not the named folder: {places('mn')}"
 
 
 def missing_selftest(home: Path, me: str) -> None:
@@ -778,6 +783,8 @@ def waiting_jobs(home: Path, me: str, until, name: str):
     home, started = Path(env["HOME"]), []
     (home / "local" / "Temp").mkdir(parents=True)
     env["LOCALAPPDATA"] = str(home / "local")
+    (home / "tmpdir").mkdir()
+    env["TMPDIR"] = str(home / "tmpdir")  # Python reads it before TEMP and TMP
 
     def job(how: str, name: str) -> subprocess.Popen:
         before = len(list(queue.glob("*.job")))
