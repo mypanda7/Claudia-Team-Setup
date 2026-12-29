@@ -1263,10 +1263,27 @@ VERDICT_LINE = re.compile(r"(?m)^[ \t*#]*(?:AUDIT[ \t:*]*)?VERDICT\b")  # where 
 QA_VERDICT = re.compile(rf"(?m)^[ \t*]*(?:{SECTION_QA}|RE-TEST\b[^\n]*?:[ \t]*(?:PASS|FAIL)\b)")
 
 
+# what a VERIFY line says of a run that was made: a commit id counts too
+OUTCOME = re.compile(r"(?i)->|\bexit(?: code)?:? *\d|\b(?:un)?(?:pass(?:ed|es)?|fail(?:ed|s|ure)?|ok|green|success\w*)\b|\b\d+ of \d+\b")
+
+
+def is_later_brief(block: str) -> bool:
+    """Whether a "## " block is a later round's instructions: its heading says brief and it holds no result line, which is a
+    COMMIT, FIX, RED WITHOUT FIX or verdict line, a VERIFY line with an outcome, or a Result, QA or Audit heading."""
+    if not BRIEF_HEAD.match(block):
+        return False
+    body = block.partition("\n")[2]
+    return not (red_values(body)
+                or any(k.isupper() or COMMIT_ID.search(v.lower()) for k, v in red_values(body, ID_HEAD))
+                or any(OUTCOME.search(f"{k} {v}") or COMMIT_ID.search(f"{k} {v}".lower()) for k, v in red_values(body, VERIFY_HEAD))
+                or any(VERDICT.match(x) or VERDICT_LINE.match(x)
+                       or (h := HEADING.match(x)) and re.match(r"\W*(?:Result|QA|Audit)\b", h[2], re.I) for x in body.splitlines()))
+
+
 def sections(text: str) -> dict:
     """The sections of a one-file record, stripped; "" for one that is empty or missing (P197). Every "## " block stays
     in the section whose bare heading it stands under; a later Result or QA block is read in its own section as well,
-    and a later brief block in Brief only."""
+    and a later brief block (is_later_brief) in Brief only."""
     out = dict.fromkeys(SECTIONS, "")
     host = None
     for block in BLOCK_START.split(text):
@@ -1274,7 +1291,7 @@ def sections(text: str) -> dict:
         if exact:
             host, block = exact[1], "\n" + block[exact.end():]
         later = LATER_HEAD.match(block)
-        if BRIEF_HEAD.match(block):
+        if is_later_brief(block):
             out["Brief"] += "\n\n" + block
             continue
         if host:
@@ -3015,7 +3032,7 @@ def tool_lines(r: Path, n: str, text: str) -> tuple:
             return f"has no log as it was saved, runs/{x['log']}.log: run it again"
         return ""
 
-    stops, notes, gone, out, host, later, brief, cut = [], [], set(), [], None, None, None, {"order": 0}
+    stops, notes, gone, out, host, later, cut = [], [], set(), [], None, None, {"order": 0}
     asked = {x: re.findall(r"""(?:"[^"]*"|'[^']*'|\S)+""", re.sub(r"<[^<>]*>", "<>", x))
              for x in brief_commands(sections(text)["Brief"])} if whole else {}
     same = lambda x, args: own_command(run_key(x)) == own_command(run_key({**x, "argv": args}))
@@ -3045,9 +3062,9 @@ def tool_lines(r: Path, n: str, text: str) -> tuple:
         if x["order"] == newest[run_key(x)] and not x["ok"] and x["log"] not in gone:  # also when its line was taken out
             stops.append(f"the newest run of `{subprocess.list2cmdline(x['argv'])[:60]}` in {n} "
                          + ("did not pass" if x["line"] else "has not ended, or was stopped") + f", runs/{x['log']}: fix it and run it again")
-    for line in text.splitlines():
+    for brief, line in ((brief, x) for block in BLOCK_START.split(text) for brief in [whole and is_later_brief(block)] for x in block.splitlines()):
         if BLOCK_START.match(line):
-            exact, later, brief = SECTION_HEAD.match(line), LATER_HEAD.match(line), whole and BRIEF_HEAD.match(line)
+            exact, later = SECTION_HEAD.match(line), LATER_HEAD.match(line)
             host = exact[1] if exact else host
         if not VERIFY_HEAD.match(line) or brief or host in ("Owner words", "Brief") and not later:
             out.append(line)
@@ -4228,6 +4245,18 @@ def tool_lines_selftest() -> None:
         for head_line in ("## Result (round 2 brief)", "## Result of the round 2 brief", "## Round 2 result (after the brief)", "## Deviations from the brief",
                           "## Joins (brief by the lead)"):
             variant(f"not a brief: {head_line}", after(f"{head_line}\n{cmd} -> exit 0"), wrote)
+        # a later brief block that holds a result line is read as the block it stands under
+        built = f"COMMIT: {sha} a test\nVERIFY: `python check.py` on {sha} -> exit 0\nTests: 2 failed"
+        for head_line in ("## Round 2 brief and what was built", "## Round 2, brief and outcome", "## Brief summary of round 2", "## Brief report",
+                          "## Round 2 brief, done", "## Round 2 brief\n### Result, round 2"):
+            variant(f"results under {head_line}", after(f"{head_line}\n{built}"), wrote)
+        for line in (f"COMMIT: {sha} x", f"- Commit: {sha}", "FIX: B1", f'RED WITHOUT FIX: {sha}: "FAIL: x"', "QA: PASS", f"RE-TEST {sha}: FAIL", "VERDICT: PASS",
+                     cmd, "VERIFY: `npm test` -> exit 0", "- VERIFY: npm test, 3 passed", "VERIFY: the check\n  passed", "### Result, round 2", "#### QA", "### Audit"):
+            got = sections(f"## Result\nx\n\n## Round 2 brief\nDo it.\n{line}\n")
+            expect(f"result line {line}", "Do it." in got["Result"] and not got["Brief"], got)
+        for line in (told, "Fix B1 in the switch, one commit.", "### Build brief", "The QA found B1."):
+            got = sections(f"## Result\nx\n\n## Round 2 brief\nDo it.\n{line}\n")
+            expect(f"instruction {line}", "Do it." in got["Brief"] and got["Result"] == "x", got)
         variant("a later brief's command", after("## Round 2 brief\nVERIFY: `python other.py`"), "the brief's VERIFY command `python other.py`")
 
         # B6: one character of each part of a tool line; B7: a line of another record; B8: the log
