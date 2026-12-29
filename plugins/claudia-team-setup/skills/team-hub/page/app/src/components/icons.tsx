@@ -113,6 +113,7 @@ const MENU_ICONS = {
   sound: <path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 010 6M19 6.5a8 8 0 010 11" />,
   support: <><path d="M4 14v-2a8 8 0 0116 0v2M20 17v.5a3 3 0 01-3 3h-3" /><rect x="3" y="13" width="4" height="6" rx="1.8" /><rect x="17" y="13" width="4" height="6" rx="1.8" /></>,
 };
+export const InviteIcon = () => <svg {...base()}>{MENU_ICONS.invite}</svg>;
 export const MenuIcon = ({ name }: { name: keyof typeof MENU_ICONS }) => (
   <span className="pc-attach-ic" aria-hidden="true"><svg {...base(20)} strokeWidth={1.8}>{MENU_ICONS[name]}</svg></span>
 );

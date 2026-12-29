@@ -292,6 +292,7 @@ export function Avatar({ emoji, imageUrl, size = 32, label, status, card, person
   if (imageUrl && failed !== imageUrl) {
     return withStatus(status,
       <img
+        key={imageUrl}
         className={`pc-avatar${ringClass(status)}`}
         src={imageUrl}
         width={size}

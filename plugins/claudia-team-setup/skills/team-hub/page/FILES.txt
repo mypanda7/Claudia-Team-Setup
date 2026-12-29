@@ -98,6 +98,7 @@ app/src/hub/Scroller.tsx
 app/src/hub/Settings.tsx
 app/src/hub/Switches.tsx
 app/src/hub/TechDashboard.tsx
+app/src/hub/Trusted.tsx
 app/src/hub/Under.tsx
 app/src/hub/Windows.tsx
 app/src/hub/api.ts

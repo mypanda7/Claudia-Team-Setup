@@ -2,8 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { PasswordField, Sheet } from '../components/ui';
 import { projectName } from './api';
 import { askPush, chats, confirmAddress, freshChats, type Chats, type HubMessage, type PushAddresses, type PushDetail, type PushRelease, type PushRepo } from './chat';
-import { Confirm } from './Confirm';
-import { unlock } from './link';
+import { Confirm, PinLocked, pinLocked } from './Confirm';
+import { door, unlock } from './link';
 
 export interface PushCard { n: string; piece: string }
 
@@ -210,6 +210,7 @@ export function Push({ cards, rev, wide }: { cards: PushCard[]; rev: string; wid
   const [lines, setLines] = useState<HubMessage[]>([]);
   const [open, setOpen] = useState<Open>();
   const [pin, setPin] = useState<{ value: string; error: string | null }>();
+  const [locked, setLocked] = useState(false);
   const [project, setProject] = useState<string>();
   const read = () => (void projectName().then(setProject, () => undefined), chats()).then((c) => (setPush(c.push), setLines(c.convs?.devops ?? []), c.push?.confirm || setConfirming(false), c), () => (setPush(undefined), undefined));
   useEffect(() => {
@@ -232,6 +233,8 @@ export function Push({ cards, rev, wide }: { cards: PushCard[]; rev: string; wid
   const variant = wide ? 'side' : 'bottom';
   const patch = (p: Partial<Open>) => setOpen((o) => o && { ...o, ...p });
   const shut = () => (setOpen(undefined), setPin(undefined));
+  const start = () => (push?.confirm ? setConfirming(true) : direct ? setOpen({ release: push!.release!, rev }) : setAsking({ cards, rev }));
+  const stopped = async () => door() === 'phone' && (await pinLocked()) && (shut(), setLocked(true), true);
   const live = push?.release;
   const changed = !!open && !open.sent && (open.stale || (!!push && live?.digest !== open.release.digest));
   const detail = open && live?.digest === open.release.digest ? live : undefined;
@@ -255,7 +258,10 @@ export function Push({ cards, rev, wide }: { cards: PushCard[]; rev: string; wid
 
   const go = async () => {
     if (busy || !open) return;
-    if (!push?.unlock?.left) return setPin({ value: '', error: null });
+    if (!push?.unlock?.left) {
+      if (door() === 'phone' && (await stopped())) return;
+      return setPin({ value: '', error: null });
+    }
     const view = detail?.view;
     if (!view || !detail.view_detail) return;
     setBusy(true);
@@ -276,7 +282,8 @@ export function Push({ cards, rev, wide }: { cards: PushCard[]; rev: string; wid
     if (busy || !pin) return;
     setBusy(true);
     const said = await unlock(pin.value);
-    if (said !== 'ok') {
+    if (said === 'down' && (await stopped())) {
+    } else if (said !== 'ok') {
       setPin({ value: '', error: PIN_REFUSALS[said] });
       document.getElementById('hub-push-pin')?.focus();
     }
@@ -326,7 +333,7 @@ export function Push({ cards, rev, wide }: { cards: PushCard[]; rev: string; wid
   return (
     <>
       <button type="button" className="btn pc-board-push" disabled={!now.enabled} aria-busy={now.busy}
-        onClick={() => (push?.confirm ? setConfirming(true) : direct ? setOpen({ release: push!.release!, rev }) : setAsking({ cards, rev }))}>
+        onClick={() => (door() === 'phone' ? void stopped().then((no) => no || start()) : start())}>
         {(now.busy || 'still' in now) && <span className={'still' in now ? 'pc-working-dot still' : 'pc-working-dot'} aria-hidden />}{now.label}
       </button>
       {now.note && <p className="note">{now.note}</p>}
@@ -337,6 +344,7 @@ export function Push({ cards, rev, wide }: { cards: PushCard[]; rev: string; wid
           <button type="button" className="btn ghost small" onClick={() => setOpen({ release: { digest: '', cards: [], repos: last.repos }, rev, sent: new Set() })}>Details</button>
         </>
       )}
+      <PinLocked open={locked} onClose={() => setLocked(false)} wide={wide} title="Push to production?" what="Push" />
       <Confirm open={confirming} onClose={() => setConfirming(false)} wide={wide} what="push" />
       <Sheet open={!!asking} onClose={close} title="Push to production?" variant={wide ? 'side' : 'bottom'} focusSelf>
         <ul className="pc-board-pushlist">

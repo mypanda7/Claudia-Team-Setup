@@ -20,6 +20,9 @@ export { API_BASE, apiUrl };
 let adPage = false;
 const adHeader = (): Record<string, string> => (adPage ? { 'x-pc-ads': '1' } : {});
 
+let actId = 0;
+export const setActId = (id: number) => void (actId = id);
+
 async function request<T>(method: string, path: string, body?: unknown, again = false): Promise<T> {
   const init: RequestInit = { method, credentials: API_BASE ? 'include' : 'same-origin', headers: adHeader() };
   if (body instanceof FormData) init.body = body;
@@ -29,6 +32,7 @@ async function request<T>(method: string, path: string, body?: unknown, again = 
   } else if (method !== 'GET') {
     (init.headers as Record<string, string>)['Content-Type'] = 'application/json';
   }
+  if (actId && method !== 'GET') (init.headers as Record<string, string>)['x-pc-act'] = String(actId);
   let res: Response;
   try {
     res = await fetch(apiUrl(path), init);
@@ -40,6 +44,7 @@ async function request<T>(method: string, path: string, body?: unknown, again = 
   if (res.status === 403 && (data as { error?: string } | null)?.error === 'not_while_acting') dispatchEvent(new Event('pc-not-while-acting'));
   if (res.headers.get('x-act-consent')) dispatchEvent(new Event('pc-act-consent'));
   const code = (data as { error?: string } | null)?.error;
+  if (code === 'act_ended') dispatchEvent(new Event('pc-act-ended'));
   if ((data as { ads?: { load?: boolean } } | null)?.ads?.load) adPage = true;
   if (res.status === 409 && code === 'ads_reload') {
     location.reload();

@@ -5,6 +5,7 @@ import { refreshDirect } from '../features/entry/Shell';
 import { gapOk, soundsOn } from '../lib/sound';
 import { contacts } from './api';
 import { chats } from './chat';
+import { door } from './link';
 import Tick from './tick?worker';
 
 let audio: HTMLAudioElement | undefined;
@@ -19,7 +20,7 @@ export function ring(now = Date.now()) {
 const POPUPS = 'hub-popups';
 export const popupsOn = () => {
   try {
-    return localStorage.getItem(POPUPS) === 'on' && typeof Notification !== 'undefined' && Notification.permission === 'granted';
+    return door() !== 'phone' && localStorage.getItem(POPUPS) === 'on' && typeof Notification !== 'undefined' && Notification.permission === 'granted';
   } catch {
     return false;
   }

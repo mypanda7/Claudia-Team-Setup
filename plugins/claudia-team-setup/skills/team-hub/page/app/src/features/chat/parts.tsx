@@ -100,6 +100,8 @@ export function SendBubble({ ms, mine, first, last, showTime, readOnly, peek, on
   children?: React.ReactNode;
 } & AvatarProps) {
   const head = ms[0]!;
+  const { me } = useSession();
+  const anon = mine && head.userId === me?.anon?.id;
   const grid = peek ? [] : gridItems(ms);
   const tail = ms.at(-1)!;
   const quote = ms.find((m) => !m.deleted && m.replyTo)?.replyTo;
@@ -115,7 +117,7 @@ export function SendBubble({ ms, mine, first, last, showTime, readOnly, peek, on
         {!mine && first && <p className="pc-handle">{head.handle ?? copy.chat.deletedMember}{head.ai && ' '}<AiPill ai={head.ai} /></p>}
         <div className="pc-bubble-line">
           {!mine && last && <RunAvatar m={tail} {...avatar} />}
-          <div className={`pc-bubble ${mine ? 'mine' : ''} ${look}`}>
+          <div className={`pc-bubble ${mine ? 'mine' : ''} ${anon ? 'anon' : ''} ${look}`}>
             {gridSwipes && <span className="pc-swipe-icon" aria-hidden="true"><MenuIcon name="reply" /></span>}
             {quote && <Quote of={quote} onJumpTo={onJumpTo} />}
             {ms.map((m, i) => (
@@ -211,7 +213,9 @@ export function MessageBubble(props: {
 }) {
   const { m, mine } = props;
   const blocked = useBlocked();
-  const looking = useSession().acting?.mode === 'view';
+  const { me, acting } = useSession();
+  const looking = acting?.mode === 'view';
+  const anon = mine && m.userId === me?.anon?.id;
   const [showMuted, setShowMuted] = useState(false);
   const wasLive = useRef(!m.deleted);
   const handle = m.handle ?? copy.chat.deletedMember;
@@ -391,7 +395,7 @@ export function MessageBubble(props: {
         <div className="pc-bubble-line">
           {!mine && props.last && <RunAvatar m={m} status={props.status} onProfile={props.onProfile} avatarHover={props.avatarHover} />}
           <div
-            className={`pc-bubble ${mine ? 'mine' : ''} ${props.tagsMe ? 'pc-tags-me' : ''} ${m.isVoteReply ? 'vote-reply' : ''} ${isPulled(m) ? 'deleted' : m.deleted ? (wasLive.current ? 'deleted pc-softens' : 'deleted') : m.body && !m.media && !m.mediaHidden && !m.preview && !m.replyTo ? 'text' : ''}`}
+            className={`pc-bubble ${mine ? 'mine' : ''} ${anon ? 'anon' : ''} ${props.tagsMe ? 'pc-tags-me' : ''} ${m.isVoteReply ? 'vote-reply' : ''} ${isPulled(m) ? 'deleted' : m.deleted ? (wasLive.current ? 'deleted pc-softens' : 'deleted') : m.body && !m.media && !m.mediaHidden && !m.preview && !m.replyTo ? 'text' : ''}`}
             {...press}
           >
             {swipes && <span className="pc-swipe-icon" aria-hidden="true"><MenuIcon name="reply" /></span>}
@@ -769,10 +773,11 @@ export function PendingPart({ u, onCancel, onRetry }: { u: Upload } & PendingPro
 
 export function PendingUpload({ us, onCancel, onRetry }: { us: Upload[] } & PendingProps) {
   const one = us.length === 1 ? us[0]! : null;
+  const anon = us[0]!.as === 'anon';
   return (
     <div className={`pc-row mine first last pc-uploading ${one ? '' : 'pc-group'}`}>
       <div className="pc-bubble-wrap">
-        <div className="pc-bubble mine">
+        <div className={`pc-bubble mine ${anon ? 'anon' : ''}`}>
           {one ? <PendingContent u={one} onRetry={onRetry} /> : us.map((u) => <PendingPart key={u.key} u={u} onCancel={onCancel} onRetry={onRetry} />)}
         </div>
       </div>

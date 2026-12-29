@@ -1,4 +1,5 @@
 import { ChatFrame } from './ChatLayout';
+import { dropPage } from '../../lib/pageHistory';
 import { useTitle } from '../../lib/useTitle';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -62,7 +63,7 @@ export function InviteScreen({ address }: { address?: string } = {}) {
     setAskAs(null);
     if (loading) return;
     if (me) wasIn.current = true;
-    else if (wasIn.current) return void navigate('/', { replace: true });
+    else if (wasIn.current) return void dropPage().then(() => navigate('/', { replace: true }));
     let on = true;
     visit.current++;
     void (async () => {

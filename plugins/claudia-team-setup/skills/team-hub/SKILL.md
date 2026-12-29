@@ -289,6 +289,27 @@ that was down runs a due search once, not once for each interval missed. Repeats
 20 searches are saved, and a repeat is never shown to the owner as running. A group the session adds from a search lands
 in For Review as always.
 
+## The door for phones
+
+Off by default (card 947). `hub.py phone on --host claudia.example.test --port <n>` opens a second port on 127.0.0.1 for a tunnel that runs on
+this PC, `hub.py phone status` says whether it is open, and `hub.py phone close` shuts it and removes every trusted phone, also while
+Claudia is off: she then opens no such door at her next start, and no earlier phone is trusted again, whatever is switched on or restored later.
+Only a trusted phone gets in, with a secret of its own that works on no other port; it never gets the hub key, and no PC browser's sign-in works here.
+To add one, the owner switches on "Accept new devices" on the Trusted devices page on this PC: for 10 minutes at most a phone may then ask to join, three at once,
+each request for 5 minutes. The owner approves one with the PIN, there or on a trusted phone, and the switch goes off. No command and no typed
+yes approves one, only the PIN; a session sends the owner to that page. Block refuses that browser from then on.
+Inside, a phone reads and sends as a confirmed window does, but cannot sign in with the PIN, change it, make a link, switch new devices on or unlock a PIN.
+Five wrong PINs in a row, on Approve, Push or anything else, lock that phone's PIN until the owner unlocks it on this PC.
+It stays trusted until it is removed: being idle or a new PIN does not end it, a database that came back from its backup does, and so does one put back by hand from before a removal. A removed phone loses its open windows, its page and what it sent that no session has read, at once.
+Everyone else gets one fixed page to ask on, or its "not now" while the switch is off, only for that exact name, and all the rest is not found there. A request has 10 seconds in
+all, a trusted phone's 30 and its upload 120, and 32 connections may be open at once. Claudia's other ports refuse every request that came
+through a tunnel or proxy, so a tunnel pointed at one of them shows nothing (card 947). While the door is on, Claudia stays up with no session open;
+else she leaves after 30 minutes without one. A busy port is tried again every 30 seconds.
+A trusted phone that switches on `Pop-ups` gets a ping when a session answers or asks, when a device asks to join or is let in, and on a wrong or locked PIN: the
+session's title from the registry and fixed words, never a chat's text, encrypted for that phone, through Apple's, Google's or Mozilla's push service. They need
+Node and the npm package `web-push` in the project's own `node_modules`; without them, or with a signing key file that cannot be used, there are no pings and
+`phone status` says so after "notifications:" (a new install counts after a hub restart). Claudia makes her own signing key once and never replaces it by herself.
+
 ## Keeping Claudia up
 
 When `hub.py open` prints "Claudia does not restart itself after a crash yet. To fix that, ask the owner, then run:

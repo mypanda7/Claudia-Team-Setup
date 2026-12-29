@@ -2,13 +2,17 @@ import { copy } from '../copy';
 import { ApiError } from '../lib/api';
 import { clearBanner, getDevice, putDevice, type Device } from './device';
 
+export const door = () => (typeof document === 'undefined' ? undefined : document.documentElement?.dataset?.door);
+const phone = door() === 'phone';
+const port = phone ? '' : location.port;
+
 const given = new URLSearchParams(location.hash.slice(1));
-let key = given.get('k') ?? '';
-const code = given.get('p');
+let key = (!phone && given.get('k')) || '';
+const code = phone ? null : given.get('p');
 const full = given.has('full');
 try {
   if (key) sessionStorage.setItem('hk', key);
-  else key = sessionStorage.getItem('hk') ?? '';
+  else if (!phone) key = sessionStorage.getItem('hk') ?? '';
 } catch {
 }
 if (given.has('k') || given.has('p')) history.replaceState(null, '', location.pathname);
@@ -41,19 +45,20 @@ const heard = (now: boolean) => {
 async function health(again = true): Promise<string> {
   const nonce = newNonce();
   const answer = await fetch('/api/health', {
-    headers: { 'X-Hub-Nonce': nonce, 'X-Hub-Proof': await mac(`team-hub|c|${location.port}|${nonce}`) },
+    headers: { 'X-Hub-Nonce': nonce, 'X-Hub-Proof': await mac(`team-hub|c|${port}|${nonce}`) },
   });
   heard(answer.status === 403);
   if (answer.status === 403 && again && device && typeof (await login()) === 'object') return health(false);
   if (!answer.ok) return '';
   const got = (await answer.json()) as { app: string; version: string; proof: string };
-  return got.app === 'team-hub' && got.proof === (await mac(`team-hub|s|${location.port}|${nonce}|${__HUB_PROJECT__ || document.documentElement.dataset.project}|${got.version}`)) ? got.version : '';
+  return got.app === 'team-hub' && got.proof === (await mac(`team-hub|s|${port}|${nonce}|${__HUB_PROJECT__ || document.documentElement.dataset.project}|${got.version}`)) ? got.version : '';
 }
 
-export const hubVersion = () => health().catch(() => '');
+export const hubVersion = async () => (phone ? '' : health().catch(() => ''));
 
 let proof: Promise<boolean> | undefined;
 export function proven(): Promise<boolean> {
+  if (phone) return Promise.resolve(true);
   return (proof ??= health()
     .then(Boolean)
     .catch(() => (heard(false), false))
@@ -84,7 +89,7 @@ let goodbye: { id: string; headers: Record<string, string> } | undefined;
 async function pairingOf(id: string, secret: string, seq: number): Promise<Pairing> {
   const own = await seal(secret);
   const nonce = newNonce();
-  const sig = await sign(own, `team-hub-chat|POST|/api/chat/bye|${location.port}|${id}|0|${nonce}|${await sha(utf8(''))}`);
+  const sig = await sign(own, `team-hub-chat|POST|/api/chat/bye|${port}|${id}|0|${nonce}|${await sha(utf8(''))}`);
   goodbye = { id, headers: { 'Content-Type': 'application/json', 'X-Hub-Nonce': nonce, 'X-Hub-Pair': id, 'X-Hub-Sig': sig } };
   return { id, seal: own, seq };
 }
@@ -127,6 +132,7 @@ async function resume(): Promise<Pairing | undefined> {
 export interface Attached { kind: 'photo' | 'file'; name: string; bytes: ArrayBuffer }
 
 async function send(method: 'GET' | 'POST', path: string, data?: object, paired?: Pairing, file?: Attached, raw?: boolean, extra?: Record<string, string>, bare?: boolean) {
+  if (phone && !paired) throw new ApiError(0, 'network');
   const anon = !paired && (bare || !key);
   if (method === 'POST') proof = undefined;
   if (!anon && !(await proven())) throw new ApiError(0, 'network');
@@ -137,7 +143,7 @@ async function send(method: 'GET' | 'POST', path: string, data?: object, paired?
     const digest = await sha(typeof body === 'object' ? body : utf8(body ?? ''));
     const name = file && encodeURIComponent(file.name);
     const headers: Record<string, string> = { 'X-Hub-Nonce': nonce };
-    if (!anon) headers['X-Hub-Proof'] = await mac(`team-hub|p|${location.port}|${method}|${path}|${nonce}|${digest}`);
+    if (!anon && !phone) headers['X-Hub-Proof'] = await mac(`team-hub|p|${port}|${method}|${path}|${nonce}|${digest}`);
     if (body) Object.assign(headers, { 'Content-Type': file ? 'application/octet-stream' : 'application/json', 'X-Hub-Hash': digest });
     if (file) Object.assign(headers, { 'X-Hub-Kind': file.kind, 'X-Hub-Name': name });
     if (extra) Object.assign(headers, extra);
@@ -147,13 +153,13 @@ async function send(method: 'GET' | 'POST', path: string, data?: object, paired?
       Object.assign(headers, {
         'X-Hub-Pair': paired.id,
         'X-Hub-Seq': String(seq),
-        'X-Hub-Sig': await sign(paired.seal, `team-hub-chat|${method}|${path}|${location.port}|${paired.id}|${seq}|${nonce}|${digest}` + (file ? `|${file.kind}|${name}` : '')),
+        'X-Hub-Sig': await sign(paired.seal, `team-hub-chat|${method}|${path}|${port}|${paired.id}|${seq}|${nonce}|${digest}` + (file ? `|${file.kind}|${name}` : '')),
       });
     }
     const res = await fetch(path, { method, headers, body });
-    shut = !!paired && res.status === 403;
+    shut = !!paired && res.status === (phone ? 404 : 403);
     const got = await res.arrayBuffer();
-    const proved = `team-hub|r|${location.port}|${nonce}|${await sha(got)}`;
+    const proved = `team-hub|r|${port}|${nonce}|${await sha(got)}`;
     if (!anon && res.headers.get('X-Hub-Body-Proof') !== (paired ? await sign(paired.seal, proved) : await mac(proved))) throw new Error('unproven');
     const body2 = raw && res.status === 200 ? new Blob([got], { type: res.headers.get('Content-Type') ?? '' }) : (JSON.parse(new TextDecoder().decode(got)) as unknown);
     if (method === 'POST' && res.status === 403 && (body2 as { error?: unknown }).error === 'confirm' && path !== '/api/board/push' && path !== '/api/update' && path !== '/api/notices' && path !== '/api/leads' && !(path === '/api/groups' && (data as { op?: string } | undefined)?.op === 'submit') && !(path === '/api/chat/send' && (data as { row?: string }).row === 'devops'))
@@ -168,7 +174,7 @@ async function send(method: 'GET' | 'POST', path: string, data?: object, paired?
 }
 
 export async function hubGet<T>(path: string): Promise<T> {
-  const answer = await send('GET', path);
+  const answer = await (phone ? signed('GET', path) : send('GET', path));
   if (answer.status !== 200) throw new ApiError(0, 'network');
   return answer.body as T;
 }
@@ -176,6 +182,27 @@ export async function hubGet<T>(path: string): Promise<T> {
 const HEX = (n: number) => new RegExp(`^[0-9a-f]{${n}}$`);
 type Login = { pairing: Pairing } | 'none' | 'removed' | 'down';
 let signing: Promise<Login> | undefined;
+
+async function claim(d: Device, path: string, nonce = newNonce()): Promise<RequestInit> {
+  const stamp = String(Math.floor(Date.now() / 1000));
+  const proof = await sign(d.key, `team-hub|m|${port}|POST|${path}|${stamp}|${nonce}|${d.id}`);
+  return { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub-Phone': d.id, 'X-Hub-Time': stamp, 'X-Hub-Nonce': nonce, 'X-Hub-Phone-Proof': proof } };
+}
+async function isOut(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/phone/state', await claim(device!, '/api/phone/state'));
+    return res.status === 200 && ((await res.json()) as { state?: unknown }).state === 'out';
+  } catch {
+    return false;
+  }
+}
+async function leave(): Promise<never> {
+  device = undefined;
+  forget();
+  await putDevice(undefined as unknown as Device);
+  location.replace('/');
+  return new Promise(() => undefined);
+}
 function login(): Promise<Login> {
   return (signing ??= (async (): Promise<Login> => {
     const d = device;
@@ -183,26 +210,29 @@ function login(): Promise<Login> {
     try {
       const nonce = newNonce();
       const stamp = String(Math.floor(Date.now() / 1000));
-      const res = await fetch('/api/device/login', {
+      const res = phone ? await fetch('/api/phone/login', await claim(d, '/api/phone/login', nonce)) : await fetch('/api/device/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Hub-Nonce': nonce,
           'X-Hub-Time': stamp,
-          'X-Hub-Device-Proof': await sign(d.key, `team-hub|d|${location.port}|POST|/api/device/login|${stamp}|${nonce}|${d.id}`),
+          'X-Hub-Device-Proof': await sign(d.key, `team-hub|d|${port}|POST|/api/device/login|${stamp}|${nonce}|${d.id}`),
         },
         body: JSON.stringify({ device: d.id }),
       });
+      if (phone && res.status !== 200) return (await isOut()) ? leave() : 'down';
       if (res.status === 403) return 'removed';
       if (res.status === 404) return 'none';
       const got = await res.arrayBuffer();
-      if (res.headers.get('X-Hub-Body-Proof') !== (await sign(d.key, `team-hub|r|${location.port}|${nonce}|${await sha(got)}`))) return 'down';
+      if (res.headers.get('X-Hub-Body-Proof') !== (await sign(d.key, `team-hub|r|${port}|${nonce}|${await sha(got)}`))) return 'down';
       const out = JSON.parse(new TextDecoder().decode(got)) as { key?: unknown; pair?: unknown; seal?: unknown };
-      if (res.status !== 200 || typeof out.key !== 'string' || !out.key || typeof out.pair !== 'string' || typeof out.seal !== 'string' || !HEX(16).test(out.pair) || !HEX(64).test(out.seal)) return 'down';
-      key = out.key;
-      try {
-        sessionStorage.setItem('hk', key);
-      } catch {
+      if (res.status !== 200 || (!phone && (typeof out.key !== 'string' || !out.key)) || typeof out.pair !== 'string' || typeof out.seal !== 'string' || !HEX(16).test(out.pair) || !HEX(64).test(out.seal)) return 'down';
+      if (!phone) {
+        key = out.key as string;
+        try {
+          sessionStorage.setItem('hk', key);
+        } catch {
+        }
       }
       saved = { key, id: out.pair, seal: out.seal, seq: 0 };
       keep();
@@ -217,11 +247,12 @@ function login(): Promise<Login> {
 
 export async function unlock(password: string, unlocks = false): Promise<'ok' | 'wrong' | 'wait' | 'none' | 'down'> {
   await loaded;
+  if (phone) return pressPin(password);
   try {
     const nonce = newNonce();
     const d = device;
     const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Hub-Nonce': nonce };
-    if (d) headers['X-Hub-Device-Proof'] = await sign(d.key, `team-hub|d|${location.port}|password|${nonce}|${d.id}`);
+    if (d) headers['X-Hub-Device-Proof'] = await sign(d.key, `team-hub|d|${port}|password|${nonce}|${d.id}`);
     const res = await fetch('/api/device/password', { method: 'POST', headers, body: JSON.stringify({ password, device: d?.id }) });
     if (res.status === 429) return 'wait';
     if (res.status === 409) return 'none';
@@ -240,8 +271,12 @@ export async function unlock(password: string, unlocks = false): Promise<'ok' | 
   }
 }
 
+const PIN_SAID: Record<string, 'ok' | 'wrong' | 'wait' | 'none'> = Object.fromEntries([['changed', 'ok'], ['wrong', 'wrong'], ['wait', 'wait'], ['no_password', 'none']]);
+const pressPin = (pin: string) =>
+  hubPost('/api/board/push', { rows: ['1'], rev: '', release: { digest: '', view: '' }, pin }).then(({ body }) => PIN_SAID[String((body as { error?: unknown }).error)] ?? 'down', () => 'down' as const);
+
 async function pair(): Promise<Pairing | undefined> {
-  const extra = device && code ? { 'X-Hub-Device': device.id, 'X-Hub-Device-Proof': await sign(device.key, `team-hub|d|${location.port}|pair|${code}|${device.id}`) } : undefined;
+  const extra = device && code ? { 'X-Hub-Device': device.id, 'X-Hub-Device-Proof': await sign(device.key, `team-hub|d|${port}|pair|${code}|${device.id}`) } : undefined;
   const answer = await send('POST', '/api/chat/pair', { code }, undefined, undefined, undefined, extra);
   if (answer.status !== 200) return undefined;
   const got = answer.body as { pair: string; seal: string; device?: unknown; secret?: unknown };
@@ -259,6 +294,12 @@ if (code) forget();
 export type SignIn = 'ok' | 'down';
 const entry = (async (): Promise<{ state: SignIn; pairing?: Pairing }> => {
   await loaded;
+  if (phone) {
+    const mine = device && (await resume().catch(() => undefined));
+    if (mine) return { state: 'ok', pairing: mine };
+    const r = await login();
+    return typeof r === 'object' ? { state: 'ok', pairing: r.pairing } : { state: 'down' };
+  }
   if (code) return { pairing: await pair().catch(() => undefined), state: (await proven()) ? 'ok' : 'down' };
   if (key) {
     if (await proven()) return { state: 'ok', pairing: adopted ?? (await resume().catch(() => undefined)) };
@@ -298,9 +339,12 @@ function signed(method: 'GET' | 'POST', path: string, data?: object, file?: Atta
     try {
       return await send(method, path, data, mine, file, raw, undefined, true);
     } catch (e) {
-      if (!(device && mine && e instanceof ApiError && e.code === 'bad_sig')) throw e;
+      if (!(device && mine && e instanceof ApiError && e.code === 'bad_sig')) {
+        if (phone && device && (await isOut())) await login();
+        throw e;
+      }
       const again = adopted && adopted !== mine ? { pairing: adopted } : await login();
-      if (typeof again !== 'object') throw again === 'removed' ? new ApiError(e.status, e.code, again) : e;
+      if (typeof again !== 'object') throw again === 'removed' ? new ApiError(e.status, e.code, again) : phone ? new ApiError(0, 'network') : e;
       return send(method, path, data, again.pairing, file, raw);
     }
   });
@@ -308,7 +352,7 @@ function signed(method: 'GET' | 'POST', path: string, data?: object, file?: Atta
   return next;
 }
 const hello = () => hubGet('/api/chat/others').catch(() => undefined);
-const beat = setInterval(() => void pairing.then((first) => adopted ?? first).then((mine) => (mine ? signed('GET', '/api/chat/windows').catch(hello) : key ? hello() : undefined)), 30_000);
+const beat = setInterval(() => void pairing.then((first) => adopted ?? first).then((mine) => (mine ? signed('GET', '/api/chat/windows').catch(phone ? () => undefined : hello) : key ? hello() : undefined)), 30_000);
 (beat as unknown as { unref?: () => void }).unref?.();
 
 export const hubPost = (path: string, data: object) => signed('POST', path, data);

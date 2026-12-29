@@ -358,6 +358,7 @@ export interface LinkPreview {
 }
 
 export interface ActingInfo {
+  id: number;
   handle: string;
   secondsLeft: number;
   viewOnly: boolean;

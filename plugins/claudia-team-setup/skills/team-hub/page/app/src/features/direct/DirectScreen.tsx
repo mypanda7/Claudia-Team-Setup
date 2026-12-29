@@ -1,4 +1,5 @@
 import { ChatFrame } from '../chat/ChatLayout';
+import { dropPage } from '../../lib/pageHistory';
 import { useTitle } from '../../lib/useTitle';
 import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
@@ -7,7 +8,7 @@ import { useSession } from '../../lib/sessionContext';
 import { api, ApiError } from '../../lib/api';
 import { copy, fill } from '../../copy';
 import { declineLine, directName, nameless } from '../chat/inviteText';
-import { teenDoor } from '../chat/anonMessage';
+import { teenDoor, useTellPill } from '../chat/anonMessage';
 import { cancelledOnScreen } from './gone';
 import { WhyNotSheet } from './EmailInviteCard';
 import { DOORS, reasonBody } from './emailInvite';
@@ -43,7 +44,7 @@ function DirectPerson({ chatId }: { chatId: number }) {
   const was = useRef<string | undefined>(undefined);
   was.current = view?.state;
 
-  const home = () => (shown.current = false, refreshDirect(), void navigate('/', { replace: true }));
+  const home = () => (shown.current = false, refreshDirect(), void dropPage().then(() => navigate('/', { replace: true })));
   const load = useCallback(async () => {
     try {
       if (chatId < 0) {
@@ -74,7 +75,7 @@ function DirectPerson({ chatId }: { chatId: number }) {
   const wasIn = useRef(false);
   useEffect(() => {
     if (me) wasIn.current = true;
-    else if (wasIn.current) return void navigate('/', { replace: true });
+    else if (wasIn.current) return void dropPage().then(() => navigate('/', { replace: true }));
     if (!loading && !me) void ensure({ title: copy.signIn.heading, next: `/dm/${chatId}`, guestFirst: true }).then((m) => !m && navigate('/', { replace: true }));
   }, [loading, me, ensure, chatId, navigate]);
 
@@ -121,6 +122,7 @@ function OpenChat({ chatId, reload, head, otherId, sheets, ...bits }: { chatId: 
 const waitParts = (email: string) => { const [a = '', b = ''] = copy.direct.waitingEmail.split('[email]'); return <>{a}<bdi>{email}</bdi>{b}</>; };
 
 function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null; chatId: number; reload: () => Promise<void>; askWhy: (name: string) => void }) {
+  useTellPill(view ? Boolean(view.anon) : null);
   const navigate = useNavigate();
   const [more, setMore] = useState(false);
   const gearMenu = useRef<HTMLDivElement>(null);

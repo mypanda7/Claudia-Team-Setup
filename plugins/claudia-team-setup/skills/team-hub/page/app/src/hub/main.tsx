@@ -12,14 +12,14 @@ import '../lib/longHover';
 import '../styles/base.css';
 import '../styles/motion.css';
 import '../lib/motion';
-import { downWords, forgetBanner, hubPost, hubSigned, remembered, signIn } from './link';
+import { door, downWords, forgetBanner, hubPost, hubSigned, remembered, signIn } from './link';
 import { notices } from './notices';
 import { HowToConfirm } from './Confirm';
 import { ToastHost } from '../components/ui';
 import { ChatFrame, ChatLayout } from '../features/chat/ChatLayout';
 import '../features/entry/entry.css';
 import { DirectScreen } from '../features/direct/DirectScreen';
-import { HubHead } from '../features/entry/Shell';
+import { AppHeader, HubHead, Rail } from '../features/entry/Shell';
 import { copy } from '../copy';
 import { APP_BASE } from '../lib/api';
 import { SessionContext } from '../lib/sessionContext';
@@ -34,7 +34,8 @@ import { CardPanel } from './CardPanel';
 import { PreviewPanel } from './Preview';
 import { RoomMembers } from './RoomMembers';
 import { Notify } from './Notify';
-import { PandaMenu } from './Switches';
+import { PandaMenu, PhonePush } from './Switches';
+import { PhoneNews, Trusted } from './Trusted';
 import { Under } from './Under';
 import { FromOther, Unpaired, useFootBoxes, useWindows } from './Windows';
 import claudia from './claudia.svg?inline';
@@ -98,8 +99,12 @@ function Hub() {
   const { pathname, hash } = useLocation();
   const navigate = useNavigate();
   const before = useRef('/');
-  if (at !== 'chat') before.current = `/${hash}`;
-  else if (pathname === '/') before.current = '/';
+  const from = useRef('/');
+  if (at !== 'trusted') {
+    from.current = pathname + hash;
+    if (at !== 'chat') before.current = `/${hash}`;
+    else if (pathname === '/') before.current = '/';
+  }
   return (
     <HubHead.Provider value={{ nav: <HubNav at={at} />, pill: <PandaMenu />, side: true, line, strips, empty, profile, teams }}>
       <Remembered />
@@ -113,6 +118,14 @@ function Hub() {
             <Route path="/dm/:id" element={<DirectScreen />} />
           </Route>
         </Routes>
+      ) : at === 'trusted' ? (
+        <>
+          <AppHeader />
+          <div className="pc-layout">
+            <Rail />
+            <main className="wrap pc-list-main" id="main"><Trusted back={from.current} /></main>
+          </div>
+        </>
       ) : (
         <HubPage at={at} />
       )}
@@ -124,6 +137,8 @@ function Hub() {
       <PreviewPanel />
       <CardHover />
       <Notify />
+      <PhoneNews />
+      {door() === 'phone' && <PhonePush />}
     </HubHead.Provider>
   );
 }

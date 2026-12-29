@@ -4,6 +4,7 @@ import { toast } from '../components/ui';
 import { copy } from '../copy';
 import { shownPreview, showPreview, watchPreview } from './Preview';
 import { answerWith, discard, dismiss, isTaken, missed, onAnswering, pickAnswer, sendAgain, under } from './chat';
+import { door } from './link';
 
 export function Under() {
   const [at, setAt] = useState<{ n: number; el: HTMLElement }[]>([]);
@@ -36,6 +37,7 @@ export function Under() {
       <button type="button" className={cls} disabled={busy === n} onClick={() => void run(n, what)}>{words}</button>
     );
     const { row, again, drop, restored, discard: waiting, options, preview, show, typed } = mark;
+    const framed = door() !== 'phone';
     const shows = show === undefined ? undefined : under.get(show)?.preview;
     const pick = (n: string, label: string) => {
       if (/\bsay (how|which)\b/i.test(label)) return void (pickAnswer(drop!), document.getElementById('composer')?.focus());
@@ -43,8 +45,8 @@ export function Under() {
     };
     return createPortal(
       <>
-        {preview && <button type="button" className="btn ghost small pc-hub-dismiss" onClick={() => showPreview(n)}>Show me here</button>}
-        {shows && drop && !isTaken(drop) && (
+        {framed && preview && <button type="button" className="btn ghost small pc-hub-dismiss" onClick={() => showPreview(n)}>Show me here</button>}
+        {framed && shows && drop && !isTaken(drop) && (
           <button type="button" className={typed ? 'btn ghost small pc-hub-dismiss pc-hub-option' : 'btn pc-hub-option'} onClick={() => showPreview(show!)}>{opened?.n === show ? `Showing: ${shows.name}` : 'Show me here'}</button>
         )}
         {restored && <span className="note pc-hub-restored">Restored after restart</span>}

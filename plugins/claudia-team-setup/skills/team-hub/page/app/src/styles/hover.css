@@ -87,6 +87,20 @@
 :root .pc-attach-ic { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--tint); }
 :root .pc-danger .pc-attach-ic { color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
 :root .pc-attach-ic:not(:where(.pc-danger *, .pc-swipe-icon *, .pc-mine-row *)) { color: var(--bg); background-color: var(--panda-fill); background-image: var(--panda-face); box-shadow: var(--panda-shadow-small); }
+@media (hover: hover) and (pointer: fine) {
+  :root :is(.pc-chat-header .icon-btn, .pc-leftbar .icon-btn.pc-leftbar-open, .pc-sheet-left .icon-btn.pc-drawer-close, .pc-app-header .icon-btn.pc-side-open, .pc-rail .icon-btn.pc-rail-close, .pc-members-head .icon-btn.pc-rail-close):not(.pc-bg ~ .pc-chat-header *, :disabled, [aria-disabled="true"]):hover,
+  :root :is(a, button, label):not(:disabled, [aria-disabled="true"]):hover .pc-attach-ic:not(:where(.pc-danger *, .pc-swipe-icon *, .pc-mine-row *)),
+  :root .pc-rail .pc-rail-more:hover .pc-rail-more-n { background-color: var(--panda-fill-hover); }
+}
+:root :is(.pc-chat-header .icon-btn, .pc-leftbar .icon-btn.pc-leftbar-open, .pc-sheet-left .icon-btn.pc-drawer-close, .pc-app-header .icon-btn.pc-side-open, .pc-rail .icon-btn.pc-rail-close, .pc-members-head .icon-btn.pc-rail-close):not(.pc-bg ~ .pc-chat-header *, :disabled, [aria-disabled="true"]):focus-visible,
+:root :is(a, button, label):not(:disabled, [aria-disabled="true"]):focus-visible .pc-attach-ic:not(:where(.pc-danger *, .pc-swipe-icon *, .pc-mine-row *)),
+:root .pc-rail .pc-rail-more:focus-visible .pc-rail-more-n { background-color: var(--panda-fill-hover); }
+:root :is(.pc-chat-header .icon-btn, .pc-leftbar .icon-btn.pc-leftbar-open, .pc-sheet-left .icon-btn.pc-drawer-close, .pc-app-header .icon-btn.pc-side-open, .pc-rail .icon-btn.pc-rail-close, .pc-members-head .icon-btn.pc-rail-close):not(.pc-bg ~ .pc-chat-header *, :disabled, [aria-disabled="true"]):active,
+:root :is(a, button, label):not(:disabled, [aria-disabled="true"]):active .pc-attach-ic:not(:where(.pc-danger *, .pc-swipe-icon *, .pc-mine-row *)),
+:root .pc-rail .pc-rail-more:active .pc-rail-more-n { background-color: var(--panda-fill-hover); }
+:root :is(.pc-chat-header .icon-btn, .pc-leftbar .icon-btn.pc-leftbar-open, .pc-sheet-left .icon-btn.pc-drawer-close, .pc-app-header .icon-btn.pc-side-open, .pc-rail .icon-btn.pc-rail-close, .pc-members-head .icon-btn.pc-rail-close):not(.pc-bg ~ .pc-chat-header *, :disabled, [aria-disabled="true"]):is(.is-held),
+:root :is(a, button, label):not(:disabled, [aria-disabled="true"]).is-held .pc-attach-ic:not(:where(.pc-danger *, .pc-swipe-icon *, .pc-mine-row *)),
+:root .pc-rail .pc-rail-more.is-held .pc-rail-more-n { background-color: var(--panda-fill-hover); }
 :root .pc-me-panel .pc-switch-row { justify-content: flex-start; }
 :root .pc-me-panel .pc-switch { margin-left: auto; }
 :root .pc-attach-row { overflow: visible; }
@@ -126,9 +140,9 @@
 :root :is(.pc-msg-card .pc-menu, .pc-hover-card .pc-hover-menu) { margin-inline: -12px; }
 @media (max-width: 359px) { :root .pc-msg-card .pc-menu { margin-inline: -8px; } }
 @media (hover: hover) and (pointer: fine) {
-  :root .pc-composer-row:not(:has(textarea:focus, [aria-expanded="true"])):hover::after { box-shadow: inset 0 1px 0 var(--gloss-strong), var(--glow), 0 8px 18px color-mix(in srgb, var(--accent) 30%, transparent); }
+  :root .pc-composer-row:not(:has(textarea:focus, [aria-expanded="true"])):hover::after { box-shadow: inset 0 1px 0 var(--gloss-strong), var(--composer-halo); }
 }
-:root .pc-composer-row:not(:has(textarea:focus, [aria-expanded="true"])):has(textarea.is-held)::after { box-shadow: inset 0 1px 0 var(--gloss-strong), var(--glow), 0 8px 18px color-mix(in srgb, var(--accent) 30%, transparent); }
+:root .pc-composer-row:not(:has(textarea:focus, [aria-expanded="true"])):has(textarea.is-held)::after { box-shadow: inset 0 1px 0 var(--gloss-strong), var(--composer-halo); }
 @media (prefers-reduced-motion: no-preference) {
   :root .pc-composer-row { transition: translate .25s cubic-bezier(.3, 1.8, .5, 1); }
   @media (hover: hover) and (pointer: fine) { :root .pc-composer-row:not(:has(textarea:focus, [aria-expanded="true"])):hover { translate: 0 -2px; } }

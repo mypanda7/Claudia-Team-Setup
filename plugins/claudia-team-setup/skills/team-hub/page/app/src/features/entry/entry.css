@@ -97,7 +97,7 @@ fieldset.field { border: 0; }
 .pc-rail a[aria-current="page"] { border: 1px solid transparent; }
 .pc-rail .pc-mine-row { min-height: 44px; }
 .pc-rail .pc-rail-more { width: 100%; padding: 8px; border: 0; background: none; color: inherit; font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
-.pc-rail-more-n { width: 40px; height: 40px; font-size: .8rem; font-weight: 600; color: var(--muted); text-shadow: none; }
+.pc-rail .pc-rail-more-n { width: 40px; height: 40px; font-size: .8rem; font-weight: 600; color: var(--bg); text-shadow: none; background-color: var(--panda-fill-text); background-image: var(--panda-face); border-color: var(--panda-line); box-shadow: var(--panda-shadow-small); }
 .pc-rail-more[aria-expanded="true"] .pc-rail-more-n svg { rotate: -90deg; }
 .pc-rail h2.pc-fold { padding-inline: 0; }
 .pc-fold button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 8px; border: 0; border-radius: 12px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
