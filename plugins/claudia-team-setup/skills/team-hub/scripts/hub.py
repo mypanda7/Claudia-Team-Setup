@@ -17521,7 +17521,10 @@ def phone_selftest(tmp):
         r = cli("close")
         assert (r.returncode, r.stdout.strip()) == (0, "phone door: closed"), r
         assert cli("on", "--host", host).returncode != 0 and cli("on", "--host", host, "--port", str(door)).returncode == 0
-        assert phone_setting(path) == (host, door) and cli("status").returncode == 1
+        kept_as = next((s for s in (phone_setting(path) or time.sleep(0.1) for _ in range(30)) if s), None)  # None too while a scanner holds the new file
+        assert kept_as == (host, door), "phone on did not write its setting: %s" % (kept_as,)
+        r = cli("status")
+        assert r.returncode == 1, r
 
         # the 30 minutes with no session: the hub leaves, but not while the door is on
         class Quiet:
@@ -18504,7 +18507,7 @@ def phone_ping_selftest(tmp):
     fields = ("endpoint", "p256dh", "auth")
     subbed = lambda endpoint: dict(zip(fields, (endpoint, point(), url64(secrets.token_bytes(16)))))
     pair = dict(zip(("publicKey", "privateKey"), (point(), url64(secrets.token_bytes(32)))))
-    names = [n for n in ("ping_help", "ping_parts", "PING_LINE", "PING_SECS") if n in globals()]
+    names = [n for n in ("ping", "ping_help", "ping_parts", "PING_LINE", "PING_SECS") if n in globals()]
     real = {n: globals()[n] for n in names}
     given, lines, got, answers = [], [], [], {}
     bend, during = [None], [None]  # what the helper's next results become; what happens while it works
@@ -18697,11 +18700,23 @@ def phone_ping_selftest(tmp):
             answers.clear()
 
             # removed, switched off or closed: nothing more, also when it happens while the ping is made
-            for act in (lambda: op(a, "unsubscribe"), lambda: cs.phone_remove(a.id)):
+            ended = []
+
+            def whole(*a):
+                try:
+                    return real["ping"](*a)
+                finally:
+                    ended.append(1)
+
+            globals()["ping"] = whole
+            for act, answer in ((lambda: op(a, "unsubscribe"), (200, {})), (lambda: cs.phone_remove(a.id), True)):
                 assert op(a, "subscribe", **good)[0] == 200
-                n, during[0] = len(given), act
+                n, acted, during[0] = len(given), [], lambda: acted.append(act())
+                ended.clear()
                 cs.phones.ping("a test")
-                assert until(lambda: len(given) > n, 30) and not time.sleep(0.5) and not got, "a phone that is gone got a ping"
+                # the whole ping, however slow the act: the next turn subscribes this phone again
+                assert until(lambda: ended, 30) and len(given) == n + 1 and acted == [answer], "no ping was under way, or the phone did not go: %s %s" % (ended, acted)
+                assert not time.sleep(0.5) and not got, "a phone that is gone got a ping"
             during[0] = None
             assert op(b, "subscribe", **subbed("https://updates.push.services.mozilla.com/for-b"))[0] == 200
             cs.phones.ping("a test")
