@@ -39,7 +39,7 @@ These apply once Team Hub's session hooks are installed (P205).
   has an open question that session should check the chatbox if there is an open question in the chatbox, and send
   the oldest question to the chatbox." And (2026-12-18, P271): "moving forward all questions go to claudia". Plain
   rule text, not their words: a session sends each question to the
-  hub as it arises, oldest first, one at a time: mark the next on its card as `(question queued: <session>)` (M0899) and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27). A question waiting in its own window or box while the hub is up is held
+  hub as it arises, in the order of "Next open item" below, one at a time: mark the next on its card as `(question queued: <session>)` (M0899) and ask it after the answer is read (owner, 2026-12-23, again 2026-12-27). A question waiting in its own window or box while the hub is up is held
   too and moves to Claudia, except one the owner asked in his own words to be asked there (PS12). The session notes each question's words, id and card until its answer is received ("Held questions" below, PS60). One the hub did not take is marked on its card the same way: exit 3 is asked after the open one's answer is read, and exit 1 "too many questions" is tried again at the next idle check, never in the
   window (P271). The questions that stay in their own session are the ones named above (P205, P214).
   The owner said: "All questions should now go through claudia, unless I specifically ask claude to ask me in claude." (owner, 2026-12-22, PS12)
@@ -66,8 +66,13 @@ These apply once Team Hub's session hooks are installed (P205).
   since reading a chat can clear the owner's unread mark.
 - Next open item. "make sure your raise open items to me when you no longer have any question queued for me." (owner,
   2026-12-25, PS72) The rest of this item is plain rule text, not their words, and it holds for every session (PS72). When
-  none of a session's questions is open with the owner, it raises its next one at that same idle check: the oldest held
-  question first, then an open item of its own that needs the owner. Records first: an item the records settle is closed
+  none of a session's questions is open with the owner, it raises its next one at that same idle check: the held question
+  that unblocks the most first, then the oldest, then an open item of its own that needs the owner. Its place is the card, never a
+  session's notes alone: `<topic>, needs your answer (question queued: <session>).` in the current part of Stage; once asked, the
+  question's id replaces the mark, and once answered, the mark comes off the same turn (card 990). Its moment: with the owner's answer,
+  and after a `hub.py withdraw` that closed a question, the hub names up to three of those cards, in board order, in one line of its own, `Your next topics for the
+  owner: cards ...`, when nothing else of the session's is open with the owner. Ask then, not at the next idle check; the line is no
+  owner word and no approval (card 990). Records first: an item the records settle is closed
   with one line, not asked ("Closing a topic", PS60). One at a time. Nothing open: it says nothing.
 - Answered in Claude. When the owner answers in Claude a question this session has open in Claudia, the same turn the
   session runs `hub.py withdraw --answered <question id>` with one short line on stdin (a quoted heredoc) saying it was
