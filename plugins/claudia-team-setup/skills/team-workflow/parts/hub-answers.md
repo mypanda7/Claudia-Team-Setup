@@ -66,8 +66,13 @@ These apply once Team Hub's session hooks are installed (P205).
   since reading a chat can clear the owner's unread mark.
 - Next open item. "make sure your raise open items to me when you no longer have any question queued for me." (owner,
   2026-12-25, PS72) The rest of this item is plain rule text, not their words, and it holds for every session (PS72). When
-  none of a session's questions is open with the owner, it raises its next one at that same idle check: the oldest held
-  question first, then an open item of its own that needs the owner. Records first: an item the records settle is closed
+  none of a session's questions is open with the owner, it raises its next one at that same idle check: the held question
+  that unblocks the most first, then the oldest, then an open item of its own that needs the owner. Its place is the card, never a
+  session's notes alone: `<topic>, needs your answer (question queued: <session>).` in the current part of Stage; once asked, the
+  question's id replaces the mark, and once answered, the mark comes off the same turn (card 990). Its moment: with the owner's answer,
+  and after a `hub.py withdraw` that closed a question, the hub names those cards in one line of its own, `Your next topics for the
+  owner: cards ...`, when nothing else of the session's is open with the owner. Ask then, not at the next idle check; the line is no
+  owner word and no approval (card 990). Records first: an item the records settle is closed
   with one line, not asked ("Closing a topic", PS60). One at a time. Nothing open: it says nothing.
 - Answered in Claude. When the owner answers in Claude a question this session has open in Claudia, the same turn the
   session runs `hub.py withdraw --answered <question id>` with one short line on stdin (a quoted heredoc) saying it was

@@ -129,7 +129,8 @@ Subcommands:
                                            open (M0855, M0899), and `owner, not due:`, the ones marked as not due yet and push holds (M0899) (exit 0 nothing stalled, 1 something is, 3 no
                                            reading or one over 5 minutes old) (card 772)
   withdraw [--project P] [--state-dir D]   run by a session: close its own open question, if any (stdin not read) (P258)
-                                           the next one it has waiting then opens (card 772)
+                                           the next one it has waiting then opens (card 772); after any withdraw that closed one and left none
+                                           open, a second line names the cards with a question queued for this session, if any (card 990)
                                            (exit 0 withdrawn or none open, 1 not done: the hub is not running; 1 also when its answer is
                                            not proven: it may have closed the question, so check Claudia) (P258) (PS62)
   withdraw --id ID [--project P] [--state-dir D]
@@ -2732,14 +2733,15 @@ class Stall:
             return got
 
 
-def owner_unasked(state_dir, project):
+def owner_unasked(state_dir, project, row=None):
     """(M0855, M0899) `stall-check`'s last lines, none when no card waits for the owner: `Hold: owner`, "Waiting for: owner", a sentence of owner_waits,
-    or one that WAITS_OWNER reads and the board save lets through for its queued or "not due" mark.
+    one that WAITS_OWNER reads and the board save lets through for its "not due" mark, or one with a queued mark, whatever its words (card 990).
     `owner, no question:` has the cards with no mark on that wait, with an id that is neither an open or kept question nor an answer still to be handed
     over, or with a question queued for a session that has nothing open; what else its session has open does not matter. `owner, not due:` has
     the others that are not due yet, push holds too. A card whose question is open is on neither. An unreadable board, session list or queue is
-    "not proven". Card numbers and row keys only."""
-    unknown = ["owner, no question: not proven"]
+    "not proven". Card numbers and row keys only. With `row` (card 990): only the first OWN_CARDS cards with a question queued for that session, none
+    while it has one open or waiting, or when something cannot be read."""
+    unknown = ["owner, no question: not proven"] if row is None else []
     reg, doc = load_registry(project), board_doc(project)
     if reg is None or doc["state"] != "ok":
         return unknown
@@ -2761,7 +2763,7 @@ def owner_unasked(state_dir, project):
     held = [m for m in held if m["q"]]
     asked = {q["row"] for q in opened} | {m["row"] for m in held}
     ids = {q["q"] for part in (opened, *kept) for q in part} | {m["q"]["q"] for m in held}
-    miss, later = {}, {}
+    miss, later, mine = {}, {}, []
     for r in doc["rows"]:
         if r["col"] in ("done", "good") or not r["n"]:  # as card_mover, but a card in Ready to push has a push hold to list
             continue
@@ -2777,7 +2779,7 @@ def owner_unasked(state_dir, project):
         for parts in (sentences(stage), sentences(nxt)):  # "Waiting for: ... owner" may run over more than one sentence
             spans, at = [m.span() for m in WAITS_OWNER.finditer(" ".join(parts))], 0
             for s in parts:
-                if (QUEUED_MARK.search(s) or LATER_MARK.search(s)) and any(a < at + len(s) and at < b for a, b in spans):
+                if QUEUED_MARK.search(s) or LATER_MARK.search(s) and any(a < at + len(s) and at < b for a, b in spans):
                     more.append(s)
                 at += len(s) + 1
         if "owner" in (x.strip().casefold() for x in who.split(",")) and not push:
@@ -2801,14 +2803,32 @@ def owner_unasked(state_dir, project):
         lost = lambda said: [key for key in (titles.get(x.strip().casefold()) for x in said) if key not in asked]
         keys += lost(sessions)
         due = due or any(LATER_MARK.search(s) for s in more)
+        marked = [x for s in more if not LATER_MARK.search(s) for x in QUEUED_MARK.findall(s)]
+        if row in [titles.get(x.strip().casefold()) for x in marked]:
+            mine.append(r["n"])
         # these only add a card that is not listed yet, once
-        keys = keys or (spare + lost(x for s in more if not LATER_MARK.search(s) for x in QUEUED_MARK.findall(s)))[:1]
+        keys = keys or (spare + lost(marked))[:1]
         for key in dict.fromkeys(keys):
             miss.setdefault(key, []).append(r["n"])
         if due and not keys:
             later.setdefault(own, []).append(r["n"])
+    if row is not None:
+        return [] if row in asked | {q["row"] for part in kept for q in part} else mine[:OWN_CARDS]
     return ["owner, %s: %s" % (what, "; ".join("%s cards=%s" % (key or "no session", ",".join(cards)) for key, cards in got.items()))
             for what, got in (("no question", miss), ("not due", later)) if got]
+
+
+def next_topics(sid, host, project, state_dir):
+    """(card 990) The hub's own line for a session whose question just closed: its cards with a question queued for the owner, numbers only; "" when
+    there is none or anything cannot be read. The answer or the withdraw it stands with is done by then, so no error may leave here."""
+    try:
+        rows = ([e["row"] for e in read_started(started_file(state_dir, project))["live"] if e["sid"] == sid] if host == STARTED else
+                [k for k, v in load_registry(project).items() if isinstance(v, dict) and v.get("id") == host])
+        cards = owner_unasked(state_dir, project, rows[0])
+    except Exception:
+        return ""
+    return ("Team Hub reminder, written by the hub; nobody typed it. Your next topics for the owner: cards %s. Ask the one that unblocks the most, "
+            "one question at a time.\n" % ", ".join(cards)) if cards else ""
 
 
 def stall_check(state_dir, project, now=None):
@@ -9147,7 +9167,7 @@ def listen_hook(data, host, project, state_dir, pause=10, limit=WAIT_MAX, retry=
                               quote=m.get("quote"), room=m.get("room"), card=m.get("card"), react=m.get("react"),
                               unconfirmed=m.get("unconfirmed") is True, result=m.get("result") is True,
                               early=m.get("early") is True, again=m.get("again") is True,
-                              standin=m.get("standin") is True)
+                              standin=m.get("standin") is True) + (next_topics(sid, host, project, state_dir) if m.get("ask") else "")
             if rows:
                 return 2, wake_text(rows)
             if group:  # the hub's fixed Community notice; the work is read with `group searches` and `group answers`
@@ -9502,8 +9522,8 @@ def delivery_check(state_dir, project, now=None):
 
 
 def withdraw_hub(sid, host, project, state_dir, answered=None, line="", which=None):
-    """(exit code, the one line printed). As ask_hub: the hub proves itself first and the key is never sent (P258). With
-    `answered` (a question id), `line` is shown in the chat, the secret shapes the check knows hidden before it is sent, as in a reply (PS62).
+    """(exit code, the line printed, and a second one, next_topics, after a question that closed). As ask_hub: the hub proves itself first and the key
+    is never sent (P258). With `answered` (a question id), `line` is shown in the chat, the secret shapes the check knows hidden before it is sent, as in a reply (PS62).
     `which` (a question id): that one alone, open or still waiting, with no line (card 772)."""
     about = {} if which is None else {"id": which}
     if answered is not None:
@@ -9527,7 +9547,7 @@ def withdraw_hub(sid, host, project, state_dir, answered=None, line="", which=No
         return 1, "NOT withdrawn: not an open question of this session; nothing posted"
     if which is not None and not d.get("q"):
         return 1, "NOT withdrawn: not an open or waiting question of this session"
-    return 0, "question %s withdrawn" % d["q"] if d.get("q") else "no open question"
+    return 0, ("question %s withdrawn\n%s" % (d["q"], next_topics(sid, host, project, state_dir))).strip() if d.get("q") else "no open question"
 
 
 def preview_hub(name, url, sid, host, project, state_dir):
@@ -20812,6 +20832,7 @@ def run_selftest():
         was_done_selftest(tmp)
         stated_column_selftest(tmp)
         owner_unasked_selftest(tmp)
+        next_topics_selftest(tmp)
         priority_selftest(tmp)
         silent_stdin_selftest(tmp)
         ensure_selftest(tmp)
@@ -27614,6 +27635,13 @@ def owner_unasked_selftest(tmp):
                 ("in build", "It waits for your yes (question queued: Cy). Assigned: Ann", none("no session")),
                 ("queued. Hold: session Ann (question queued)", "It waits for your yes. Assigned: Bob", None),
                 ("queued. Hold: session Bob (question queued)", "", none("qa")),
+                # (card 990) a queued mark counts whatever words stand around it, in the current part alone
+                ("in build. The new name (question queued: Bob)", "Assigned: Ann", none("qa")), ("in build", "(question queued: Bob). Assigned: Ann", none("qa")),
+                ("in build. The new name (question queued: Ann)", "Assigned: Bob", None),
+                ("in build. Was: the new name (question queued: Bob)", "Assigned: Ann", None),
+                ("in build", "The fix. Was: the new name (question queued: Bob)", None),
+                ("live. The new name (question queued: Bob)", "", None), ("queued on the Wishlist. The new name (question queued: Bob)", "", None),
+                ("in build. The new name (question queued: Bob)", "The new icon (question queued: Bob). Assigned: Ann", none("qa")),
                 ("in build", "It needs your word (not due: planning). Assigned: Ann", later("designer")),
                 ("in build", "By your 1 (%s) it needs your word (not due: only if Bob finds a fault). Assigned: Bob" % gone, later("qa")),
                 ("in build. Hold: owner (not due: push word in Bob)", "Assigned: Bob", later("qa")),
@@ -27665,6 +27693,97 @@ def owner_unasked_selftest(tmp):
         for mark in ("(question queued: Ann)", "(not due: planning)", "(not due: only if the app is live)", "(not due: push word in Bob)"):
             text = base.replace(".", " " + mark + ".", 1) if "." in base else base + " " + mark
             assert stage_col(text) == stage_col(base), (text, stage_col(text), stage_col(base))
+
+
+def next_topics_selftest(tmp):
+    """(card 990) A session whose last question closed is told its queued cards, once with the answer and once after `withdraw`; with none queued, another
+    one open or anything unreadable both come through as before. A hub of its own with a saved queue, as the real one has; invented data only."""
+    base, uid = os.path.join(os.path.realpath(tmp), "topics"), lambda n: "local_%08x-0000-0000-0000-%012x" % (n, n)
+    pj, tx = os.path.join(base, "proj"), os.path.join(base, "tx")
+    turn, notes = os.path.join(pj, ".handoff", "20260101-000000-topics"), os.path.join(pj, ".handoff", "checkpoints")
+    for d in (turn, notes, os.path.join(tx, "p")):
+        os.makedirs(d)
+    board, team = os.path.join(turn, "tasks.md"), os.path.join(pj, ".handoff", "team-sessions.json")
+    put = lambda path, text: pathlib.Path(path).write_text(text, encoding="utf-8")
+    reg = {"designer": {"id": uid(1), "title": "Ann"}, "qa": {"id": uid(2), "title": "Bob"}, "tech-lead": {"id": uid(3), "title": "AI Tech Lead"}}
+    put(os.path.join(notes, "tech-lead.md"), "Turn folder: .handoff/%s/\n" % os.path.basename(turn))
+    put(os.path.join(tx, "p", "s-designer.jsonl"), json.dumps({"type": "assistant", "message": {"content": "work"}}) + "\n")
+    agents = [{"kind": "interactive", "name": v["title"], "cwd": pj, "sessionId": "s-" + k, "status": "idle"} for k, v in reg.items()]
+    hub = Hub(pj, secrets.token_urlsafe(16), TaskStore(os.path.join(base, "tasks"), "t"), lambda: agents)
+    hub.transcripts, hub.hold, hub.tick = tx, 0.05, 0.01
+    srv = make_server(hub, 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    mark = "in build. The new name (question queued: %s)"
+    others = [("4", mark % "Bob"), ("5", "in build. Was: the new name (question queued: Ann)"), ("6", "queued on the Wishlist. A name (question queued: Ann)"),
+              ("7", "live. A name (question queued: Ann)"), ("8", "in build. A name (question queued: Ann) (not due: planning)"), ("9", "in build")]
+    mine = [("2", mark % "ann"), ("3", "queued. Hold: owner. It needs your yes (question queued: Ann)")]
+    line = ("Team Hub reminder, written by the hub; nobody typed it. Your next topics for the owner: cards %s. Ask the one that unblocks the most, "
+            "one question at a time.\n")
+    sd = os.path.join(base, "state")
+    os.makedirs(sd)
+    write_state(state_file(sd, pj), {"project": norm(pj), "port": srv.server_address[1], "key": hub.key})
+    cs, db = ChatStore(project=pj), Db(db_file(sd, pj))
+    hub.chat, cs.db = cs, db
+    cs.restore(waiting_file(sd, pj), set(reg), history_file(sd, pj))
+    pair, ann = cs.pair(cs.new_code("n")[1]["code"])[1]["pair"], uid(1)
+
+    def told(cards, text="yes", spoil=lambda: None):
+        """What the session is shown after the frame of the owner's answer, and what `withdraw` prints after its own line."""
+        got = []
+        for end in ("answer", "withdraw"):
+            for kept in (cs.questions, cs.convs, cs.flight, cs.awaiting, cs.asked, cs.sent):
+                kept.clear()
+            put(board, "| # | Piece | Stage | Next |\n|---|---|---|---|\n" + "".join("| %s | Card | %s | Assigned: Ann |\n" % c for c in cards))
+            q = cs.ask("designer", "Which one?", None, "s-designer")[1]["q"]
+            if end == "answer":
+                if text != "yes":  # nothing is open, yet no question of this session's closed with it
+                    cs.questions.clear()
+                m = cs.send("designer", text, set(reg), pair, q=q if text == "yes" else None)[1]["msg"]
+                spoil()
+                code, said = wait_hook({"session_id": "s-designer"}, ann, pj, sd, pause=0.02, limit=20)
+                assert code == 2 and "(id %s)" % m["id"] in said and cs.flight[m["id"]]["state"] == "out", (code, said, cs.flight)
+                before, _, more = said.rpartition(re.findall(r"-----[0-9a-f]{16}-----\n", said)[-1])  # after the owner's text, outside its boundary
+                assert before.endswith("\n%s\n" % text) and "next topics" not in before, said
+            else:
+                spoil()
+                code, said = withdraw_hub("s-designer", ann, pj, sd)
+                first, _, more = (said + "\n").partition("\n")
+                assert (code, first) == (0, "question %s withdrawn" % q) and q not in [x["q"] for x in cs.questions], (code, said)
+            got.append(more)
+        return got
+
+    def another():  # saved with the hand-over or the withdraw
+        cs.questions.append({"q": secrets.token_hex(8), "row": "designer", "text": "And this?", "state": "open", "at": utc()})
+
+    def boom(*_a):
+        raise ValueError("x")
+
+    put(team, json.dumps(reg))
+    real = globals()["read_queue"]
+    try:
+        assert told(others[:2] + mine + others[2:]) == [line % "2, 3"] * 2, told(others + mine)
+        assert told(mine, "a plain message")[0] == "", "a message that answers no question got the line"
+        assert told([(str(n), mark % "Ann") for n in range(11, 20)]) == [line % "11, 12, 13"] * 2
+        assert told(others) == ["", ""], "a line with no card queued for this session"
+        assert told(mine, spoil=another) == ["", ""], "a line while another question is open"
+        assert told(mine, spoil=lambda *_: pathlib.Path(board).write_bytes(b"\xff\xfe")) == ["", ""], "an unreadable board"
+        for broken in (lambda *_: None, boom):
+            globals()["read_queue"] = broken
+            assert told(mine) == ["", ""], "an unreadable queue"
+        globals()["read_queue"] = lambda *_: ([], [], [{"q": "0" * 16, "row": "designer"}])
+        assert told(mine) == ["", ""], "a line while another question waits"
+        globals()["read_queue"] = lambda *_: ([], [], [])
+        put(started_file(sd, pj), json.dumps({"starts": [], "live": [{"row": "designer", "sid": "s-own", "id": "0" * 8, "at": 1}]}))
+        assert next_topics("s-own", STARTED, pj, sd) == line % "2, 3", "a session the hub started"
+        assert next_topics("s-gone", STARTED, pj, sd) == next_topics("s-designer", uid(9), pj, sd) == ""
+        put(team, "{")  # the session list
+        assert next_topics("s-own", STARTED, pj, sd) == next_topics("s-designer", uid(1), pj, sd) == ""
+    finally:
+        globals()["read_queue"] = real
+        srv.shutdown()
+        srv.server_close()
+        cs.close()
+        db.close()
 
 
 def stall_selftest(hub, port, req, proj, tmp):
