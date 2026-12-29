@@ -74,8 +74,8 @@ never build, commit, push or deploy, and you never start any other session (P175
 - `RULE:` notices (second line) are never triaged: follow the rule from then on and reply nothing.
 - Workflow changes, yours or the owner's, go to AI Team Optimization as `WORKFLOW CHANGE:` with the owner's words quoted
   exactly (P170). Replies to the owner are short, result first, with the numbered options listed.
-- Checkpoint `.handoff/checkpoints/advisor.md` (30 lines at most) at each task close; clear yourself only when nothing
-  is ongoing (a task out with a sub session, an open question, a timer). Read your `label` with `get_session` first.
+- Checkpoint `.handoff/checkpoints/advisor.md` (30 lines at most) at each task close; clear yourself as
+  `team-workflow`, "Step 12, clears" and "Threshold", say. Read your `label` with `get_session` first.
 - Final line when all done: "All tasks complete." or "All tasks complete, here's the first open question:" (P163).
 
 ## Lessons

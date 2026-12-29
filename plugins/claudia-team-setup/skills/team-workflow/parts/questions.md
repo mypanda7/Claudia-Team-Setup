@@ -61,8 +61,8 @@
    session and starts one immediately; the only time it rests is when it has completed all the tasks queued in
    its session (owner, 2026-12-11, P146). Its queue is every task of its own not completed yet, wherever it
    came from, including those in the summary's open items, its checkpoint, the open task boards and its task
-   list, and what it sent out that has not come back (P146). A queued task counts as ongoing before a clear at close or
-   past the Threshold, so neither happens while one is queued (P146). A session never gets stuck while waiting: it goes on with its next piece (owner, 2026-12-12, P150). That includes waiting for QA or an audit: it starts the next piece even when it builds on a piece still in QA, and takes QA's findings as fixes when they come; waiting for the owner's answer parks only the task that needs it (P150, P219).
+   list, and what it sent out that has not come back (P146). A queued task holds up a clear at close,
+   never one past the Threshold (P146, card 990). A session never gets stuck while waiting: it goes on with its next piece (owner, 2026-12-12, P150). That includes waiting for QA or an audit: it starts the next piece even when it builds on a piece still in QA, and takes QA's findings as fixes when they come; waiting for the owner's answer parks only the task that needs it (P150, P219).
    Idle check. The owner (2026-12-22, P283): "remember never allow idle tasks". Plain rule text, not their words: before a turn
    ends, start every step of your own that can start, follow up what you wait on, and say what is held and what each hold waits
    for (P185, P216, P221); with a row of your own queued, or a piece or another session awaited, never write "All tasks complete"

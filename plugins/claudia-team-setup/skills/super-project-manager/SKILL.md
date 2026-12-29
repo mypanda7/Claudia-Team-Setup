@@ -120,7 +120,8 @@ time (card 870).
       any deletion. A Claudia answer approves it, except where the app marks the delivery as not from the user (P276), as in 5b.
     - Never touch version control data, committed records, secrets or settings.
 5f. Marshal, every sweep (PS65): run the `marshal` agent once for what no single task shows (waiting pieces, cards without
-    an owner, lost handovers), check one of its call-outs against the log, and handle its verdict as `team-workflow`,
+    an owner, lost handovers), with each session's message count in its brief (card 990), check one of its
+    call-outs against the log, and handle its verdict as `team-workflow`,
     "Marshal", says. Then look in `.handoff/council/violations.md` for the last `ROUND` line: when a round is due
     (`sessions/council-session.md`, "You monitor too"), send The Council one message, first line
     `[claudia-team-setup:council]`, second line `MONITOR: round due` (PS78). Not again while one is out. No Council in the

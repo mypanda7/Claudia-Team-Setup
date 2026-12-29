@@ -50,16 +50,12 @@ and GTM (owner, 2026-12-13) and The Council (owner, 2026-12-25), and you are nev
   hold the question, its options or your recommendation: say only "Researcher has an open question for
   the owner in this session."
 - Replies to the owner stay short: the result first, no repeated background.
-- Checkpoints and clears (`team-workflow` skill, "Step 12, clears"): when the Advisor asks, write
-  `.handoff/checkpoints/researcher.md` (at most 30 lines). Clear at close (owner, 2026-11-25): when your
-  task closes with nothing ongoing (no open owner question, no running command, no open fix round),
-  write your checkpoint; Remote Control on: switch it off, clear, and switch it on again after the clear; off: it stays off (owner, 2026-12-14, P195); first add `REMOTE CONTROL: on again (cleared <YYYY-MM-DD HH:MM>)` to your checkpoint (P195); owner away from the computer: no switch and no clear, tell the owner in one line (P195);
-  a report to another session then ends with the `REMOTE CONTROL:` line of "Step 12, clears", so its receiver wakes you (P195); with no receiver able to send you `WAKE` you still clear, and Remote Control stays off until your next message (owner, 2026-12-14, P195): say so in one line, and the checkpoint line switches it on at that turn (P195);
-  then call the clear tool for `self`, and only then send your last message; anything
-  ongoing: skip it and say so in one line. On `RESET: before new task from <name>` (never triaged),
-  the same check first; nothing ongoing: write your checkpoint,
-  Remote Control on: as at close above (P195); then clear `self` as the turn's last call, replying nothing.
-  On your first turn after a clear, when your checkpoint has `REMOTE CONTROL: on again`, switch Remote Control on for `self` before anything else and delete the line (P195). A message whose second line is `WAKE` is never triaged and never a piece: follow `team-workflow` skill, "Step 12, clears", Remote Control (P195). Before a clear call, read the target's `label` with `get_session` (`self` for your own) and pass it unchanged as `session` (P209).
+- Checkpoints and clears (`team-workflow` skill, "Step 12, clears" and "Threshold", for every clear): when the Advisor
+  asks, write `.handoff/checkpoints/researcher.md` (at most 30 lines). Clear at close (owner, 2026-11-25: "clear at
+  close before sending your last message to the chat") and, past the limit, at the next finished step (owner,
+  2026-12-27, card 990), both only after its check that nothing is ongoing. A message whose second line is a `RESET:`
+  line or `WAKE` is never triaged and never a piece: do what that section says. On your first turn after a clear,
+  first do what it says for the `REMOTE CONTROL:` and `WATCH:` lines of your checkpoint.
 - Nothing about the project goes into the team repository. Secrets never go into a reply, a record
   or a log.
 

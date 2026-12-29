@@ -118,7 +118,7 @@ Flow, per change:
    (except itself) a short notice with `SendMessage`: first line `[claudia-team-setup:<name>]`, second
    line `RULE: <the rule in one line>`, so running sessions follow it before the plugin update
    reaches them; a `RULE:` notice is not a task, but it starts the target's turn, so the check-and-clear runs
-   before it like before a task (owner): idle targets get `RESET:` (or the clear tool) first, then the
+   before it like before a task (owner): idle targets are cleared first ("Step 12, clears"), then get the
    notice; `CLEAR: skipped` only with what is actually pending there, never "notice only" or "not known". A `RULE:` notice is never
    triaged and never a piece; the receiver follows the rule from then on and replies nothing.
    A change that replaces an owner rule updates every place that states the old rule: the plugin's

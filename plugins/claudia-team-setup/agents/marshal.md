@@ -59,7 +59,8 @@ The one exception to sending is the reminder to a session or agent with a queue 
 
 **When you run**
 - Per task, before it is called done.
-- Once per sweep, for what no single task shows: waiting pieces, cards without an owner, lost handovers.
+- Once per sweep, for what no single task shows: waiting pieces, cards without an owner, lost handovers, and each session
+  whose message count, given in your brief, is past the limit (`team-workflow`, "Threshold"; card 990).
 - Before every release is shown for a push, and once a day, for finished work that never went live (C, point 5; PS82).
 
 **Every run, whatever your brief limits you to** (card 857): run
