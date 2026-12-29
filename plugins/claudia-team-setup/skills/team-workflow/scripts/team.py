@@ -2085,10 +2085,12 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     # an id in the subject of a COMMIT line that opens with its own id is only named there
     own = " ".join(" ".join(lead + BASE.findall(v.lower())) if k.lower() != "fix" and (lead := lead_ids(v)) else v
                    for k, v in red_values(text, ID_HEAD))
-    theirs = {full(s) for s, proofs in claimed if full(s) in map(full, proofs)} - set(mentions(own)[0])
+    ours = set(mentions(own)[0])
+    theirs = {full(s) for s, _ in claimed} - ours  # proven or not, none of them excuses a base here
+    covered = {full(s) for s, proofs in claimed if full(s) in map(full, proofs)} - ours
     out = [f"{s} names more than one commit in {n}: write more of its id" for s in unclear]
     for sha, repo in found.items():
-        if sha in proven or sha in theirs:
+        if sha in proven or sha in covered:
             continue
         pushed = run_git(repo, "branch", "-r", "--contains", sha, check=False).strip()
         if pushed and sha not in lined[0]:
@@ -2984,13 +2986,11 @@ OUTCOME = re.compile(r"(?i)->|\bexit(?: code)?:? *\d|\b(?:un)?(?:pass(?:ed|es)?|
 
 
 def only_instructs(text: str) -> bool:
-    """Whether the VERIFY line `text` opens with, wrapped lines included, tells what to run and claims no run: no outcome word, no
-    commit id, no number outside backticks but a round's, and no OUTPUT field before the next blank line or heading.
+    """Whether the paragraph `text` opens with, a VERIFY line and all to the next blank line or heading, tells what to run and
+    claims no run: no outcome word, no commit id, and no number outside backticks but a round's.
     shortcut: an outcome in other words, such as "all fine", is not seen."""
-    said = " ".join(red_values(text, VERIFY_HEAD)[0])
-    if re.search(r"(?im)^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?\**OUTPUT\b[^:\n]*:", re.split(r"\n[ \t]*(?:\n|#)", text)[0]):
-        return False
-    return not (OUTCOME.search(said) or COMMIT_ID.search(said.lower()) or re.search(r"\d", re.sub(r"`[^`]*`|(?i:\bround \d+\b)", "", said)))
+    said = re.split(r"\n[ \t]*(?:\n|#)", text)[0]
+    return not (OUTCOME.search(said) or COMMIT_ID.search(said.lower()) or re.search(r"\d", re.sub(r"`[^`\n]*`|(?i:\bround\s+\d+\b)", "", said)))
 
 
 def tool_lines(r: Path, n: str, text: str) -> tuple:
@@ -4252,7 +4252,8 @@ def tool_lines_selftest() -> None:
                           "## Round 2 brief, done", "## Round 2 brief\n### Result, round 2"):
             variant(f"results under {head_line}", after(f"{head_line}\n{built}"), wrote)
         for line in ("npm test, 14 done, all fine", "npm test, 2 broken", "npm test, all passed", "`npm test, passed`", "npm test\n  14 done", f"npm test on {sha}",
-                     "`npm test`\nOUTPUT: 3 passed", "`npm test`\nOUTPUT: 2 failed, exit 1", "`npm test`\nWHERE: here\n- **Output** (short): all fine",
+                     "`npm test`\nOUTPUT: 3 passed", "`npm test`\nOUTPUT: 2 failed, exit 1", "`npm test`\nWHERE: here\n- **Output** (short): 3 rows",
+                     "`npm test`\nResult: 3 passed", "`npm test`\nTests: 2 broken", "`npm test`\n- 3 passed", f"`npm test`\nON: {sha}", "`npm test\n14 done\n`x`",
                      "the commands of round 1, 3 broken"):
             variant(f"a result there: {line}", after(f"## Round 2 brief and what was built\nVERIFY: {line}"), wrote)
         side = commit("b.test.ts", "expect(2)\n")
@@ -5357,6 +5358,10 @@ def rec_git_selftest() -> None:
             if not any(f"commit {side} adds tests" in x for x in red_line_problems(r, n, rows896[0][0])):
                 excused.append(where)
         assert not excused, ("card 896: claimed outside ## Result", excused)
+        # nor does one whose record has no proof for it
+        other.write_text(f"## Result\nCOMMIT: team {joined}\n{na}", encoding="utf-8")
+        got = [body for body, sha, _ in rows896 if joined in body and not any(f"commit {side} adds tests" in x for x in red_line_problems(r, n, body))]
+        assert not got, ("card 896: an unproven claim excuses a base", got)
         # the other record's claim counts in any round's Result block, and only with its red line there
         for text, asked in ((f"## Result\nCOMMIT: {tests} x\n\n## Result, round 3\nCOMMIT: {side} x\n{proof}", False),
                             (f"## Result\nCOMMIT: {side} x\n{red(f'{side}: none: it already worked')}", False),
