@@ -47,6 +47,9 @@ highest model (owner, 2026-12-12, P151).
 - The brief holds the task, the error and what was tried (P151). No question to the owner comes first, and
   the record names each cycle's model, effort and error (P151).
 - `fable` at `max` effort is only the last step of this ladder, never the starting choice for a build (owner, 2026-12-25, PS86).
+- A build that touches permissions, privacy or people's data starts on Opus (owner, 2026-12-29, card 990): its `executor` is
+  started with `model: "opus"`, sign-in included. Every other build starts on sonnet, payments too. This narrows, for those
+  builds only, "auth, payments and data builds run on sonnet too" (owner, 2026-12-07). The steps after a failure stay as above.
 - A failed gateway launch follows the gateway rules first (a retry, another model); this ladder starts when
   those are used up (P151). Each role's own limits stay (P151).
 - Every session and agent applies this ladder and the redo of "Wrong answer, higher model" on its own, without

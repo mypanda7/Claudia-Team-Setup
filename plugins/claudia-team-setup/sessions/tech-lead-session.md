@@ -250,7 +250,7 @@ once, in its final wording. Ideas the owner did not ask for go under PROPOSALS.
 - HERE: built by `executor` from a brief. When the project has a Lead Developer sub session, the main
   session sends the piece there instead of opening an executor role session; name the agent
   `executor` either way. The Lead Developer session runs on sonnet with the advisor (owner,
-  2026-12-07); a piece whose brief names a stronger model, a step up from attempt 3 (P200),
+  2026-12-07); a piece whose brief names a stronger model, a step up from attempt 3 (P200) or `model: "opus"` from the start ("Model floors"),
   is built there by an `executor` sub-agent started with that model (P105).
 - QA: `qa`, after the build and before the audit, in every turn that changed behaviour. One
   round per card, when its last piece is committed and the check is clean (`team-workflow` skill, "Check, QA, audit", item 20, card 842).
@@ -301,8 +301,8 @@ gateway and check the combined output once. For whole pieces:
 
 ## Model floors (never go below; going above needs a one-line MODEL-REASON)
 You name the agent and the model for EVERY piece; the main session starts exactly that.
-- executor: sonnet for every build (P105). Auth, payments and data builds run on sonnet too (owner,
-  2026-12-07); permissions, migrations and shared infrastructure go with them (P105).
+- executor: `model: "opus"` for a build that touches permissions (sign-in too), privacy or people's data (owner, 2026-12-29, card 990; `team-workflow` skill,
+  "Failure, retry, higher model"); sonnet for every other build (P105), payments (owner, 2026-12-07), migrations and shared infrastructure (P105) included.
 - architect and auditor: you, in this session, on sonnet with the advisor (owner, 2026-12-07).
   An `architect` or `auditor` agent run keeps its file's model (P104).
 - designer: sonnet. qa: sonnet (opus for auth, payments or data-loss paths). auditor: opus. devops: opus. security: opus. skill-sub: haiku. marshal: sonnet.
