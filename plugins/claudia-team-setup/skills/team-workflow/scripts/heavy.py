@@ -19,6 +19,9 @@ shortcut: "quick" is the caller's word, and a stream of quick jobs delays the ot
 run on a newer commit already covers, are not caught (card 905).
 On Windows with LOCALAPPDATA set, each job's TEMP and TMP are set to the normal temp folder; elsewhere they are left as
 they are (PS90, M0759).
+A file `heavy-temp-dir` beside the queue folder names another folder for them in its first line, on any system, and for
+TMPDIR where the caller set it; the `check --commit` copy is made there too, and a file that names no existing folder
+stops the job (M0914).
 shortcut: a hung job holds the queue until it is reported and stopped, and a heavy.py killed on its own leaves its
 command running while the next one starts; add a time limit or a process group if either happens (PS90).
 shortcut: an older copy's ticket has no random value, so a leftover CLAUDIA_HEAVY_TICKET naming a live one still skips
@@ -312,7 +315,7 @@ def check_commit(commit_id: str, command: list) -> int:
         return 2
     back, code = os.getcwd(), 2
     # it does not follow a link or junction, and removes read-only files
-    with tempfile.TemporaryDirectory(prefix="heavy-commit-", ignore_cleanup_errors=True) as made:
+    with tempfile.TemporaryDirectory(prefix="heavy-commit-", dir=named_temp(), ignore_cleanup_errors=True) as made:
         try:
             git("clone", "-q", "--shared", "--no-checkout", top, made)
             os.chdir(made)
@@ -335,8 +338,25 @@ def check_commit(commit_id: str, command: list) -> int:
     return code
 
 
+def named_temp():
+    """The temp folder that this machine's `heavy-temp-dir` file names; None without the file (M0914)."""
+    file = queue_dir().parent / "heavy-temp-dir"
+    try:
+        name = file.read_text("utf-8-sig", "replace").partition("\n")[0].strip()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        stop(f"cannot read {file}: {error}")
+    if not (os.path.isabs(name) and os.path.isdir(name)):
+        stop(f'{file} names the temp folder "{name}", which is not the full path of an existing folder')
+    return Path(name)
+
+
 def normal_temp():
-    """The machine's own temp folder, whatever the caller set; None off Windows (PS90, M0759)."""
+    """The named temp folder, else the machine's own, whatever the caller set; None off Windows (PS90, M0759, M0914)."""
+    named = named_temp()
+    if named:
+        return named
     local = os.environ.get("LOCALAPPDATA", "")
     return Path(local, "Temp") if local and Path(local, "Temp").is_dir() else None
 
@@ -352,6 +372,7 @@ def run(command: list, job=subprocess.call, quick: bool = False) -> int:
         return 2
     if inside(folder, Path(os.environ.get(HELD, ""))):
         return job(command)
+    named_temp()  # a bad file stops here, not after the wait (M0914)
     nonce = secrets.token_hex(8)
     # a check's identity is where its pass would be saved; None for any other job, or a tree that cannot save one
     log = saved_path(command)[1] if job is checked else None
@@ -406,6 +427,8 @@ def run(command: list, job=subprocess.call, quick: bool = False) -> int:
         temp = normal_temp()
         if temp:
             env.update(TEMP=str(temp), TMP=str(temp))
+        if "TMPDIR" in env and named_temp():  # programs such as Python read it before TEMP (M0914)
+            env["TMPDIR"] = str(temp)
         return job(command, env=env)
     finally:
         with gate(folder):
@@ -415,12 +438,12 @@ def run(command: list, job=subprocess.call, quick: bool = False) -> int:
 
 
 # A selftest job writes its name when it starts and "name." when it ends, and ends when go-<name> appears (PS90).
-JOB = """import os, pathlib, sys, time
+JOB = """import os, pathlib, sys, tempfile, time
 home, name = pathlib.Path(sys.argv[1]), sys.argv[2]
 def say(text):
     with open(home / "order", "a") as log:
         log.write(text + " ")
-(home / ("temp-" + name)).write_text(os.environ.get("TEMP", ""))
+(home / ("temp-" + name)).write_text("\\n".join([os.environ.get("TEMP", ""), os.environ.get("TMP", ""), tempfile.gettempdir()]))
 say(name)
 end = time.time() + 60
 while not (home / ("go-" + name)).exists() and time.time() < end:
@@ -670,6 +693,15 @@ def commit_selftest(home: Path, env: dict, me: str) -> None:
         done = expect(plain, "job.py", 0, True, "a pass, then the saved one")
         assert f"commit {plain} exit 0" in done.stdout, done
     assert "reused" in done.stderr, done
+    settings = home / ".claude" / "claudia-team-setup" / "heavy-temp-dir"
+    settings.write_text(str(kept))
+    try:  # the copy is made in the named folder too (M0914)
+        done = expect(commit("import os\nprint('ran the check in', os.getcwd())\n"), "job.py", 0, True, "a named temp folder")
+        where = re.search("ran the check in (.*)", done.stdout)[1]
+        assert os.path.realpath(os.path.dirname(where)) == os.path.realpath(kept), f"the copy was made in {where}, not in {kept}"
+        assert [path.name for path in kept.iterdir()] == ["file"], "the copy was left in the named folder"
+    finally:
+        settings.unlink()
 
 
 def quick_selftest(home: Path, me: str, until) -> None:
@@ -696,7 +728,8 @@ def quick_selftest(home: Path, me: str, until) -> None:
 
 def single_selftest(home: Path, me: str, until) -> None:
     """A second job waits for the running one, also with the file an older version read a second temp folder from, and
-    both get the normal temp folder (M0885)."""
+    both get the normal temp folder (M0885), a quick job too; with `heavy-temp-dir` a run and a quick job get the folder it
+    names (M0914)."""
     with waiting_jobs(home, me, until, "single") as (home, queue, job, order):
         (home / "spill").mkdir()
         (queue.parent / "heavy-spill-dir").write_text(str(home / "spill"))
@@ -709,9 +742,38 @@ def single_selftest(home: Path, me: str, until) -> None:
         until(lambda: "j" in order(), "the second job did not start when the first ended")
         (home / "go-j").touch()
         assert (first.wait(30), second.wait(30)) == (0, 0) and order() == "i i. j j. ", order()
+
+        def places(names: str) -> list:
+            return [(home / f"temp-{name}").read_text().splitlines() for name in names]
+
+        def alone(how: str, name: str) -> None:
+            process = job(how, name)
+            (home / ("go-" + name)).touch()
+            assert process.wait(30) == 0, f"job {name} failed"
+
+        alone("quick", "k")
+        assert [place[2] for place in places("ijk")] == [str(home / "tmpdir")] * 3, f"TMPDIR was changed: {places('ijk')}"
         if os.name == "nt":
-            places = [(home / f"temp-{name}").read_text() for name in "ij"]
-            assert places == [str(home / "local" / "Temp")] * 2, f"wrong TEMP: {places}"
+            assert [place[:2] for place in places("ijk")] == [[str(home / "local" / "Temp")] * 2] * 3, \
+                f"wrong TEMP and TMP: {places('ijk')}"
+        (home / "named").mkdir()
+        (queue.parent / "heavy-temp-dir").write_text(f"{home / 'named'}\n", encoding="utf-8-sig")  # as PowerShell writes it
+        alone("run", "m")
+        alone("quick", "n")
+        assert places("mn") == [[str(home / "named")] * 3] * 2, f"not the named folder: {places('mn')}"
+
+
+def missing_selftest(home: Path, me: str) -> None:
+    """A `heavy-temp-dir` that names no existing folder stops the job before it queues (M0914)."""
+    env, queue = own_home(home, "missing")
+    file, ran = queue.parent / "heavy-temp-dir", Path(env["HOME"]) / "ran"
+    (queue / "paused").touch()  # a stop that came only at the job's turn would time out here
+    for named in (str(home / "gone"), "", "."):
+        file.write_text(named)
+        for how in ("run", "quick", "check"):
+            code, err = finished(me, env, how, sys.executable, "-c", "open('ran', 'w').close()", seconds=20)
+            assert code == 2 and str(file) in err and named in err and not ran.exists() and not list(queue.glob("*.job")), \
+                f"{how} with {named!r} as temp folder: exit {code}, ran {ran.exists()}: {err[-300:]}"
 
 
 @contextlib.contextmanager
@@ -721,6 +783,8 @@ def waiting_jobs(home: Path, me: str, until, name: str):
     home, started = Path(env["HOME"]), []
     (home / "local" / "Temp").mkdir(parents=True)
     env["LOCALAPPDATA"] = str(home / "local")
+    (home / "tmpdir").mkdir()
+    env["TMPDIR"] = str(home / "tmpdir")  # Python reads it before TEMP and TMP
 
     def job(how: str, name: str) -> subprocess.Popen:
         before = len(list(queue.glob("*.job")))
@@ -936,7 +1000,7 @@ def selftest() -> None:
             commit_selftest(home, env, me)
             quick_selftest(home, me, until)
             single_selftest(home, me, until)
-            for test in (ticket_selftest, stray_selftest, lock_selftest):
+            for test in (missing_selftest, ticket_selftest, stray_selftest, lock_selftest):
                 test(home, me)
             assert not list(folder.glob("*.job")), "tickets left behind"
         finally:
