@@ -4585,6 +4585,7 @@ def board_part_selftest() -> None:
             p = subprocess.run([sys.executable, *how, "git", "records-commit", name, "-m", "Team records"], cwd=r,
                                capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"})
             assert p.returncode == 0 and g("rev-parse", "HEAD") != was, ("the save did not go through", new, p.stdout, p.stderr)
+            assert not p.stdout or p.stdout.splitlines()[-1].startswith("committed "), p.stdout
             return [x for x in p.stdout.splitlines() if x.startswith("warning: ") and "(card 985)" in x]
 
         def one(old: str, new: str, *want: str) -> None:
@@ -4650,6 +4651,21 @@ def board_part_selftest() -> None:
         assert len(got) == 2 and "#7 list \u2192 tile \U0001f43c (proof" in got[0] and "#8 [Kitchen] \u2192 \U0001f43c thing 8" in got[1], got
         mute = "import runpy, sys; sys.stdout = None; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
         assert saves(named(two, odd), named(shut, odd), ("-c", mute, __file__)) == []
+        # a reader that is gone after the first line of a long print stops nothing: the save is made before it is printed
+        many = [f"[ ] #7 {'wide ' * 150}{n}" for n in range(100)]
+        for new, code in ((board(shut, *many), None), (board(shut, tile).replace("work. Assigned: Builder", "work"), 5)):
+            (r / name).write_text(board(two, *(many if code is None else [tile])), encoding="utf-8")
+            g("commit", "-qam", "old")
+            was = g("rev-parse", "HEAD")
+            (r / name).write_text(new, encoding="utf-8")
+            p = subprocess.Popen([sys.executable, __file__, "git", "records-commit", name, "-m", "Team records"], cwd=r, text=True,
+                                 encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            said = [p.stdout.readline()] + (p.stdout.readlines() if code else [])
+            p.stdout.close()
+            assert p.wait() == code or code is None, (p.returncode, said)
+            assert said[0].startswith("warning: ") and (g("rev-parse", "HEAD") != was) == (code is None), ("the save and its reader", code, said[-1])
+            assert g("diff", "--cached", "--name-only") == "", "nothing stays staged"
+            assert not code or [x[:9] for x in said] == ["warning: ", *["board row"] * (len(said) - 2), "STOP: do "], said  # a stop prints as before
         got = saves("not a board\n", board(two, tile))
         assert len(got) == 1 and "could not be read" in got[0], got
         hub, real = hub_module(), hub_module().SUB_RE
@@ -5897,10 +5913,8 @@ def git_records_commit(a) -> None:
         checked = staged_entries(r, mine)
         probs = commit_problems(r)  # again only when the first run found a secret shape (P191, PS76)
     WARNINGS.extend(f"warning: {x}" for x in piece_problems(r, a.message))
-    for x in WARNINGS:  # P203
-        print(x)
     if probs:
-        for x in probs:
+        for x in WARNINGS + probs:  # P203
             print(x)
         print(stop_line(probs), flush=True)
         if any(p.startswith("board row ") for p in probs):  # left staged, the board would stop every other save too (PS76)
@@ -5908,14 +5922,18 @@ def git_records_commit(a) -> None:
             for i in range(0, len(new), 100):  # a command line has a length limit
                 run_git(r, "--literal-pathspecs", "reset", "-q", "--", *new[i:i + 100])
         sys.exit(5)
-    name = run_git(r, "log", "-1", "--format=%an").strip()
-    mail = run_git(r, "log", "-1", "--format=%ae").strip()
-    msg = a.message + ("\n\n" + a.trailer if a.trailer else "")
-    if not checked:  # a redaction may have left the named files as they were
-        raise SystemExit("STOP: the named files have no changes; commit nothing")
-    commit_entries(r, mine, checked, "-c", f"user.name={name}", "-c", f"user.email={mail}", "commit", "-q", "-m", msg)
+    try:
+        name = run_git(r, "log", "-1", "--format=%an").strip()
+        mail = run_git(r, "log", "-1", "--format=%ae").strip()
+        msg = a.message + ("\n\n" + a.trailer if a.trailer else "")
+        if not checked:  # a redaction may have left the named files as they were
+            raise SystemExit("STOP: the named files have no changes; commit nothing")
+        commit_entries(r, mine, checked, "-c", f"user.name={name}", "-c", f"user.email={mail}", "commit", "-q", "-m", msg)
+        void_receipts(r)
+    finally:  # after the commit, as a reader that stops early ends the print (card 985)
+        for x in WARNINGS:  # P203
+            print(x)
     print("committed " + run_git(r, "rev-parse", "--short", "HEAD").strip() + " (local, not pushed)")
-    void_receipts(r)
 
 
 def word_hits(text: str, words_file) -> int:
