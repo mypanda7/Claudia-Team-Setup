@@ -139,7 +139,7 @@ Long histories are re-read on every turn, so sessions stay short and the detail 
   owner still waits, and it clears as soon as that is done (owner, 2026-12-27, card 990). The steps are those of "Step 12,
   clears", Remote Control included. Marshal checks the limit on every sweep and names each session over it; whoever keeps
   the sweep sends `WAKE` to a cleared session whose checkpoint has a `WATCH:` line
-  (owner, 2026-12-27, card 990) or still names steps it can go on with, never one on a standing hold (owner, 2026-12-30,
+  (owner, 2026-12-27, card 990) or still names open steps, never one on a standing hold (owner, 2026-12-30,
   card 990); steps that wait for the owner or another session do not count, and the woken session goes on with the rest
   (card 990). `list_events` prints "showing N of M messages", and M is the count; it cannot read the
   calling session itself, so at each task close the main session also checks every standing sub session and the OTHER
