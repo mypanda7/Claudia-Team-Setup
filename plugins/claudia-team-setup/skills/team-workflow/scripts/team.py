@@ -2037,7 +2037,8 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     proof is a RED_PROOF line naming the commit (P178), or a NONE_PROOF line naming it (P182) where none_ok allows it.
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
     in the file whose commit is on no remote (P178). One is left out only when a COMMIT line in another record's ## Result claims it
-    and no FIX or COMMIT line here names it (card 896): that record owes its proof. Ids are compared
+    and here no FIX line names it and no COMMIT line has it as its first commit or after "on top of" (card 896; any other id
+    there is a mention, as in a merge line): that record owes its proof. Ids are compared
     in full. One that names two commits is a problem on a FIX, COMMIT or RED WITHOUT FIX line; in prose each of the two is
     checked, and it is never a base or a proof (card 906). An id after "on top of" is a base and is not asked, only when,
     where its ids are read from (the whole file for a commit on no remote, the FIX and COMMIT lines for a pushed one),
@@ -2070,7 +2071,9 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     lined, every = mentions(id_lines), mentions(text)
     found = {c: home[c] for c in every[0]}
     sure = {full(x) for x in here}
-    theirs = {full(s) for s in claimed} - set(lined[0])
+    own = " ".join(v if k.lower() == "fix" else " ".join([*[x for x in ids_in(v) if names.get(x)][:1], *BASE.findall(v.lower())])
+                   for k, v in red_values(text, ID_HEAD))
+    theirs = {full(s) for s in claimed} - set(mentions(own)[0])
     out = [f"{s} names more than one commit in {n}: write more of its id" for s in unclear]
     for sha, repo in found.items():
         if sha in proven or sha in theirs:
@@ -5376,6 +5379,11 @@ def rec_git_selftest() -> None:
             f"DEVIATION: tests added in {more}.\n", f"Follow-up commit: {more}\n",
             f"COMMITS (second round):\n\n- {more} more tests\n", "FIX answers QA B1" + own_later,
             "Fix: answers QA B1." + own_later, f"FIX: QA finding on {tests}.\n\n- fixed in {more}\n")]
+        # a COMMIT line's own id is the one it opens with: a later one is a mention, as in a merge line
+        rows896 += [(f"COMMIT: {more} Merge of {side} (another piece)\n{okm}", side, False),
+                    (f"COMMIT: {tests} Merge of {more} (another piece)\n{ok}", more, True),  # no other record claims it
+                    (mine + f"FIX: QA finding on {tests}, fixed in {side}\n", side, True),  # a FIX line keeps every id
+                    (mine + f"COMMIT: 20261230 Merge of {side}\n", side, True)]  # the first id that is a commit
         bad = [i for i, (body, sha, asked) in enumerate(rows896)
                if any(f"commit {sha} adds tests" in x for x in red_line_problems(r, n, body)) != asked]
         assert not bad, ("card 896 rows", bad)
