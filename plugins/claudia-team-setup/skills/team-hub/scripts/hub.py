@@ -10076,6 +10076,18 @@ def csp_for(page):
 
 # ---------- the door ----------
 
+def came(mark, raw):
+    """(card 990) True when this transcript line shows the mark, unless it is the note of a hook that failed: the app files a listener's text
+    there without waking the session. A line of any other or unknown form counts."""
+    if mark not in raw:
+        return False
+    try:
+        d = json.loads(raw)
+        return not (d["type"] == "attachment" and d["attachment"]["type"] == "hook_non_blocking_error")
+    except Exception:  # nothing of a transcript may reach a log or a trace (Security C3)
+        return True
+
+
 class Hub:
     def __init__(self, project, key, store, fetch, ui=None, files=None):
         self.project, self.key, self.store, self.fetch, self.ui = project, key, store, fetch, ui
@@ -10227,17 +10239,14 @@ class Hub:
         cannot be told. Only this leaves the function: nothing of the transcript, its path or its size is logged (Security 1)."""
         if off < 0:
             return None
-        mark, last = b"(id %s)" % mid.encode("ascii"), b""
+        mark = b"(id %s)" % mid.encode("ascii")
         try:
-            with open(self.tape(sid), "rb") as f:
+            with open(self.tape(sid), "rb", HAND_BLOCK) as f:
                 if f.seek(0, os.SEEK_END) < off:
                     return None
                 f.seek(off)
-                for block in iter(lambda: f.read(HAND_BLOCK), b""):
-                    if mark in last + block:
-                        return True
-                    last = block[-len(mark):]
-            return False
+                # a last line still being written is judged at a later look
+                return any(raw.endswith(b"\n") and came(mark, raw) for raw in f)
         except Exception:
             return None
 
@@ -10623,7 +10632,7 @@ class Hub:
         mark, end = b"(id %s)" % mid.encode("ascii"), time.monotonic() + secs
         try:
             while True:
-                kinds = [kind for kind, _, raw in self._tail(sid) if mark in raw]
+                kinds = [kind for kind, _, raw in self._tail(sid) if came(mark, raw)]
                 if ("queue-operation", "enqueue") not in kinds or any(k[0] in ("user", "attachment") or k == ("queue-operation", "remove") for k in kinds):
                     return False
                 if time.monotonic() >= end:
@@ -10638,7 +10647,7 @@ class Hub:
         mark = b"(id %s)" % mid.encode("ascii")
         try:
             read = [datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp() for kind, d, raw in self._tail(sid)
-                    if mark in raw and (kind[0] in ("user", "attachment") or kind == ("queue-operation", "remove"))]
+                    if came(mark, raw) and (kind[0] in ("user", "attachment") or kind == ("queue-operation", "remove"))]
             return bool(read) and min(read) > when
         except Exception:  # nothing of a transcript may reach a log or a trace (Security C3)
             return False
@@ -25653,6 +25662,15 @@ def late_reply_selftest(hub, port, req, proj, tmp):
             killed("whose turn", 1)
             assert left() and wait() == (0, "") and len(said()) == count + want and not left(), ("the read time was not looked at", ago)
 
+        # (card 990) an error note from before the turn ended is no reading of it: the real line came after
+        mid, count = owe(), len(said())
+        stamp = lambda ago: datetime.fromtimestamp(time.time() - ago, timezone.utc).isoformat()
+        with open(os.path.join(tx, "p", "s-lead.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "attachment", "timestamp": stamp(50), "attachment": {"type": "hook_non_blocking_error", "stderr": "(id %s)" % mid}}) + "\n"
+                    + json.dumps({"type": "user", "timestamp": stamp(0), "message": {"content": "(id %s)" % mid}}) + "\n")
+        killed("a turn before it was read", 1)
+        assert left() and wait() == (0, "") and len(said()) == count and not left(), "an error note was taken for the reading of the message"
+
         # a message taken by this same wait: its print is not held up, and the file goes
         chat.awaiting.clear()
         chat.waiters.clear()
@@ -31503,6 +31521,12 @@ def rest_selftest(hub, port, req, proj, tmp, only=None):
             answer("the answer")
             assert said() == ["the answer"] and owed() is None, said()
 
+    def an_error_note_is_no_reading():  # (card 990)
+        m = owes()
+        tape(put(m), line("attachment", 12, attachment={"type": "hook_non_blocking_error", "stderr": named(m), "exitCode": 2}), done(10))
+        answer("a helper's report")
+        assert not said() and owed() == m["id"], "an error note was taken for the reading of the message"
+
     def a_late_line_is_waited_for():
         m = owes()
         tape(put(m), done(14))
@@ -31597,7 +31621,7 @@ def rest_selftest(hub, port, req, proj, tmp, only=None):
              only_a_session_listed_as_busy_counts, only_whole_lines_and_their_own_fields_decide, a_stop_that_went_on_is_no_rest,
              a_turn_that_begins_while_it_listens, a_press_is_not_passed_or_lost, notices_and_a_push_result_wait_for_idle,
              a_session_claudia_started_waits_for_idle, no_second_message_before_the_first_is_read, the_owed_message_is_looked_at_again_in_the_claim,
-             an_unconfirmed_message_keeps_its_frame, the_end_of_a_helpers_turn_is_no_answer, a_late_line_is_waited_for,
+             an_unconfirmed_message_keeps_its_frame, the_end_of_a_helpers_turn_is_no_answer, an_error_note_is_no_reading, a_late_line_is_waited_for,
              a_read_message_or_any_doubt_is_answered, only_the_resting_row_gets_its_message, nothing_of_a_transcript_gets_out, it_looks_in_claudes_own_folder)
     names = ("load_registry", "push_enabled", "still_ready")
     was, real = (hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path, hub.transcripts), [globals()[n] for n in names]
@@ -31884,6 +31908,57 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
             tape(other(), *[shows(m)] if there else [], key="new")
             assert bool(poll(sid="s-new")) is not there, ("the new session", there)
 
+    # (card 990) a listener's text the app filed as a hook error, as its transcript line
+    note = lambda m: json.dumps({"type": "attachment", "attachment": {"type": "hook_non_blocking_error", "hookName": "SessionStart:startup",
+                                 "stderr": "Team Hub message typed by the owner (id %s)." % m["id"], "stdout": "", "exitCode": 2}})
+
+    def an_error_note_is_no_arrival():
+        for when in ("before the looks", "after it was queued again"):
+            rig()
+            m = send()
+            assert given(take()) == m["id"]
+            tape(note(m) if when == "before the looks" else other())
+            answer("words of another turn")
+            assert said() == [], (when, "another turn was posted as its answer", said())
+            looks()
+            assert m["state"] == "queued" and "tech-lead" in hub.chat.notices, (when, "an error note counted as its arrival")
+            if when != "before the looks":
+                tape(note(m))
+            code, text = hook()
+            assert code == 2 and again(m["id"]) in text, (when, "not given again, or without saying so", text)
+            tape(shows(m))
+            looks()
+            assert take() is None and m["state"] == "sent" and state(m) is None, (when, "a third one")
+
+    def an_error_note_hides_no_arrival():
+        odd = lambda m, **kw: json.dumps(dict({"text": "hook_non_blocking_error (id %s)" % m["id"]}, **kw))
+        for why, lines in (("a real wake after it", lambda m: (note(m), shows(m))), ("a message that quotes it", lambda m: (json.dumps({"type": "user", "message": {"content": note(m)}}),)),
+                           ("another attachment", lambda m: (odd(m, type="attachment", attachment={"type": "hook_blocking_error"}),)),
+                           ("its fields on another line", lambda m: (odd(m, type="user", attachment={"type": "hook_non_blocking_error"}),)),
+                           ("a changed format", lambda m: (odd(m, type="attachment", attachment="hook_non_blocking_error"),)),
+                           ("no object", lambda m: ("[%s]" % note(m),)), ("a broken line", lambda m: (note(m)[1:],))):
+            rig()
+            m = send()
+            assert given(take()) == m["id"]
+            tape(*lines(m))
+            looks()
+            assert take() is None and m["state"] == "sent" and state(m) is None, (why, "given again after it arrived")
+
+    def half_a_last_line_is_not_judged_yet():
+        for line, came in ((note, False), (shows, True)):
+            rig()
+            m = send()
+            assert given(take()) == m["id"]
+            path = os.path.join(tx, "p", "s-tech-lead.jsonl")
+            with open(path, "ab") as f:
+                f.write(line(m)[:-1].encode("utf-8"))
+            later(5)
+            assert state(m) == "out", "half a line was judged"
+            with open(path, "ab") as f:
+                f.write(b"}\n")
+            looks()
+            assert (state(m) is None and take() is None) if came else state(m) == "back", ("the whole line", came, state(m))
+
     def in_doubt_nothing_is_sent_again():
         for how in ("no file", "two files", "a shorter file", "an unreadable file"):
             rig(transcripts=how != "no file")
@@ -32079,7 +32154,8 @@ def handover_selftest(hub, port, req, proj, tmp, only=None):
 
     cases = (the_log_names_who_took_it, a_lost_one_is_given_once_more, a_restart_changes_nothing, an_unrelated_turn_is_no_answer_to_a_lost_one,
              lost_twice_waits_for_try_again, the_next_one_waits_for_the_first, a_late_hook_prints_nothing, the_log_says_what_became_of_it,
-             one_that_arrived_stays_arrived, one_that_shows_up_late_is_not_sent_again, in_doubt_nothing_is_sent_again,
+             one_that_arrived_stays_arrived, one_that_shows_up_late_is_not_sent_again, an_error_note_is_no_arrival,
+             an_error_note_hides_no_arrival, half_a_last_line_is_not_judged_yet, in_doubt_nothing_is_sent_again,
              one_absent_look_is_not_enough, only_typed_messages_are_looked_after, a_cleared_chat_loses_nothing_on_its_way,
              the_commands_read_as_before, a_failed_save_or_a_bad_record_sends_nothing_twice, devops_is_never_sent_again_by_itself,
              a_removed_browser_gets_nothing_again)
