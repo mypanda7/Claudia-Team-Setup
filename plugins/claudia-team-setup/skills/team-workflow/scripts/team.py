@@ -2051,7 +2051,8 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     proof is a RED_PROOF line naming the commit (P178), or a NONE_PROOF line naming it (P182) where none_ok allows it.
     The commits are every id on every FIX and COMMIT line, wrapped lines included, and every id written anywhere
     in the file whose commit is on no remote (P178). One is left out only when a Result block of another record claims it and has its
-    proof, and no FIX or COMMIT line here names it, a COMMIT line's own subject aside (card 896). Ids are compared
+    proof, and here no FIX line names it and no COMMIT line has it as its first commit, among the ids it opens with, after "on top
+    of" or, when it opens with no id, anywhere (card 896; any other id there is a mention, as in a merge line). Ids are compared
     in full. One that names two commits is a problem on a FIX, COMMIT or RED WITHOUT FIX line; in prose each of the two is
     checked, and it is never a base or a proof (card 906). An id after "on top of" is a base and is not asked, only when,
     where its ids are read from (the whole file for a commit on no remote, the FIX and COMMIT lines for a pushed one),
@@ -2086,12 +2087,14 @@ def fix_proof_problems(r: Path, n: str, text: str, fix) -> list:
     lined, every = mentions(id_lines), mentions(text)
     found = {c: home[c] for c in every[0]}
     sure = {full(x) for x in here}
-    # an id in the subject of a COMMIT line that opens with its own id is only named there
-    own = " ".join(" ".join(lead + BASE.findall(v.lower())) if k.lower() != "fix" and (lead := lead_ids(v)) else v
-                   for k, v in red_values(text, ID_HEAD))
-    ours = set(mentions(own)[0])
-    theirs = {full(s) for s, _ in claimed} - ours  # proven or not, none of them excuses a base here
-    covered = {full(s) for s, proofs in claimed if full(s) in map(full, proofs)} - ours
+    # The ids of a COMMIT line that are this record's own, read two ways: the ids it opens with (all when it opens with
+    # none), and its first real commit. Either one keeps a commit asked; it takes both to let one excuse a base.
+    def own(read) -> set:
+        return set(mentions(" ".join(v if k.lower() == "fix" else " ".join([*read(v), *BASE.findall(v.lower())])
+                                     for k, v in red_values(text, ID_HEAD)))[0])
+    opens, first = own(lambda v: lead_ids(v) or ids_in(v)), own(lambda v: [x for x in ids_in(v) if names.get(x)][:1])
+    theirs = {full(s) for s, _ in claimed} - (opens & first)  # proven or not, none of them excuses a base here
+    covered = {full(s) for s, proofs in claimed if full(s) in map(full, proofs)} - (opens | first)
     out = [f"{s} names more than one commit in {n}: write more of its id" for s in unclear]
     for sha, repo in found.items():
         if sha in proven or sha in covered:
@@ -5450,10 +5453,19 @@ def rec_git_selftest() -> None:
             f"DEVIATION: tests added in {more}.\n", f"Follow-up commit: {more}\n",
             f"COMMITS (second round):\n\n- {more} more tests\n", "FIX answers QA B1" + own_later,
             "Fix: answers QA B1." + own_later, f"FIX: QA finding on {tests}.\n\n- fixed in {more}\n")]
+        # a COMMIT line's own id is the one it opens with: a later one is a mention, as in a merge line
+        rows896 += [(f"COMMIT: {more} Merge of {side} (another piece)\n{okm}", side, False),
+                    (f"COMMIT: {tests} Merge of {more} (another piece)\n{ok}", more, True),  # no other record claims it
+                    (mine + f"FIX: QA finding on {tests}, fixed in {side}\n", side, True),  # a FIX line keeps every id
+                    (mine + f"COMMIT: 20261230 Merge of {side}\n", side, True)]  # the first id that is a commit
         bad = [i for i, (body, sha, asked) in enumerate(rows896)
                if any(f"commit {sha} adds tests" in x for x in red_line_problems(r, n, body)) != asked]
         assert not bad, ("card 896 rows", bad)
         claims, excused = other.read_text(encoding="utf-8"), []
+        # a merge line names a commit another record claims without its red line
+        other.write_text(f"## Result\nCOMMIT: {side} another piece\n{na}", encoding="utf-8")
+        got = red_line_problems(r, n, f"COMMIT: {more} Merge of {side} (another piece)\n{okm}")
+        assert any(f"commit {side} adds tests" in x for x in got), ("card 896: a merge line names an unproven claim", got)
         for where in ("## Brief\n", "## QA\n", "## Audit\n", "## Brief\n```\n## Result\n", "## Result (QA fix)\n"):  # or a quoted or unread one
             other.write_text(f"## Result\n\n{where}COMMIT: {side} another piece\n", encoding="utf-8")
             if not any(f"commit {side} adds tests" in x for x in red_line_problems(r, n, rows896[0][0])):
