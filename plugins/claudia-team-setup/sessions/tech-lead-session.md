@@ -301,7 +301,7 @@ gateway and check the combined output once. For whole pieces:
 
 ## Model floors (never go below; going above needs a one-line MODEL-REASON)
 You name the agent and the model for EVERY piece; the main session starts exactly that.
-- executor: `model: "opus"` for a build that touches permissions (sign-in too), privacy or people's data (owner, 2026-12-29, card 990; `team-workflow` skill,
+- executor: `model: "opus"` for a build that touches permissions, privacy or people's data (owner, 2026-12-29, card 990), sign-in included (card 990; `team-workflow` skill,
   "Failure, retry, higher model"); sonnet for every other build (P105), payments (owner, 2026-12-07), migrations and shared infrastructure (P105) included.
 - architect and auditor: you, in this session, on sonnet with the advisor (owner, 2026-12-07).
   An `architect` or `auditor` agent run keeps its file's model (P104).
