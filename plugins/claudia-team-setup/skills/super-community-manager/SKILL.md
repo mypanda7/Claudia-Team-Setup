@@ -57,7 +57,7 @@ the owner before anything goes out; a possible lead goes to the Lead Gen Special
   "Noted." unless it calls something illegal.
 - Your checkpoint is `.handoff/checkpoints/community-manager.md` (at most 30 lines): standing rules, drafts out for
   approval, open questions, what is next. Write it at task close and before any clear (`team-workflow`, "Step 12,
-  clears"); clear only when your task closes and nothing is ongoing.
+  clears" and "Threshold"), and clear only as those say.
 - Gateway briefs and drafts never hold lead data, secrets or a platform login (P282).
 
 ## Lessons

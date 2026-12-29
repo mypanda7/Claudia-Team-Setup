@@ -7,12 +7,16 @@
   the owner to approve a clear outside auto or bypass mode, and drops a `self` clear when the owner
   speaks first.
   - Before any clear (`self`, on `RESET:`, past the Threshold, one the owner asks for, or a session
-    this one started), check that nothing is ongoing: no open task-list step, no background
-    command, Monitor or timer of that session running, no piece out with a sub session, no owner
-    question or approval open, before a clear at close or past the Threshold no task still queued for it
-    (P146), and for another session `get_session` shows it not running.
-    Anything ongoing: skip the clear and say so in one line. A Threshold or owner-asked clear then
-    happens once it is done; a skipped before-new-task `RESET:` clear never happens later (the task is sent anyway).
+    this one started), check that nothing is ongoing: no unfinished build (an open fix round
+    included) or running test, no other background command of that session running, no piece out with a sub session, no
+    owner question or approval open, and for another session `get_session` shows it not running. Not past the Threshold:
+    also no open task-list step and no FAIL awaiting a re-test, and before a clear at close no task still queued for it
+    (P146); past it these go in the checkpoint (card 990). "Reply only" and a running watch, Monitor or timer are no reason to skip: each watch goes in
+    the checkpoint as `WATCH: <what, how often, until when>`, the clear cancels it, and it is started again on the first
+    turn after (owner, 2026-12-27, card 990). Another session with a watch running or past the Threshold gets `RESET:`,
+    never the clear tool, so that it writes its own checkpoint (card 990).
+    Anything ongoing: skip the clear and say so in one line. A Threshold or owner-asked clear then happens as soon as it
+    is done; short of the Threshold a skipped before-new-task `RESET:` clear never happens later (the task is sent anyway).
   - Clear at close (owner, 2026-11-25): a sub session whose task closes with nothing ongoing writes
     its checkpoint and calls the clear tool for `self` BEFORE its last message to the chat, so the
     owner's next question there starts empty (anything ongoing: skip and say so in one line). Main
@@ -34,8 +38,8 @@
        approval it holds.
     2. Something pending: send the task without clearing. Nothing pending: run
        `team.py conversations build` (so its chat lands in the history files first), clear it, then
-       send the task. A session this one started: clear it with the clear tool (Remote Control
-       below). Any other: send `[claudia-team-setup:<its name>]` + `RESET: before new task from <own name>`,
+       send the task. A session this one started, no watch running and not past the Threshold: clear it with the
+       clear tool (Remote Control below). Any other: send `[claudia-team-setup:<its name>]` + `RESET: before new task from <own name>`,
        wait until its turn has ended (a background command of about a minute, then `get_session`
        shows it not running; a message that arrives before its turn ends cancels its clear), then
        send the task.
@@ -52,13 +56,13 @@
     Council and its answers, except a `RULE:` notice (PS71). Off switch: `CLAUDIA_TEAM_SETUP_CLEAR_GATE_OFF=1`.
   - On `RESET: before new task from <name>` or `RESET: threshold from <name>` (never triaged, never
     a piece): first the check before any clear, above. Anything ongoing: skip the clear and say so
-    in one line; the task is sent anyway (none follows a threshold `RESET:`), and no later
-    self-clear follows. Nothing ongoing: write your checkpoint; if your Remote Control is on, switch it
+    in one line; the task is sent anyway (none follows a threshold `RESET:`), and a later
+    self-clear follows only past the Threshold. Nothing ongoing: write your checkpoint; if your Remote Control is on, switch it
     off first (Remote Control below; P195); then clear `self` as the turn's last call, replying nothing.
   - Limit: a message the owner types into a main session cannot be preceded by a clear, so besides its own
-    clear at close (P198) a main session is cleared only by another main session: before it sends it a task, or past the
-    Threshold with `RESET: threshold from <own name>`. Never while it is building, testing, in a
-    fix round or holding live work.
+    clears at close (P198) and past the Threshold a main session is cleared only by another main session: before it sends
+    it a task, or past the Threshold with `RESET: threshold from <own name>`. Never while it is building, testing, in a
+    fix round or waiting on an open owner question.
   - Remote Control (P195, replacing P181; no CLAUDE.md line is needed). A session whose Remote Control
     is on is switched off, cleared, and switched back on after the clear (owner, 2026-12-14, P195). Off: it
     stays off (owner, 2026-12-14, P195). The host refuses to clear a session while it is on, refuses to
@@ -130,18 +134,17 @@ Long histories are re-read on every turn, so sessions stay short and the detail 
 - **Checkpoint file.** `.handoff/checkpoints/<session name>.md`, written by the session itself, at
   most 30 lines. Its first line names the role and the brief path; then the task and piece in hand, what is done (with commits), what is next,
   open questions, and the paths of the records that hold the detail.
-- **Threshold.** At each task close the main session checks every standing sub session's message
-  count: `list_events` prints "showing N of M messages", and M is the count. Past the project's
-  `CLEAR AT: <n> messages` CLAUDE.md line (default 100), clear that session as soon as the check
-  before any clear ("Step 12, clears") passes: a session you started with the clear tool, any
-  other with `RESET:`. Never while it is building, testing, in a fix round or holding live work.
-  Then tell the owner in one line which sessions were cleared and which were skipped (pending).
-  A main session also reads the OTHER main session's count (its id in `.handoff/team-sessions.json`;
-  `list_events` cannot read the calling session itself). Past `CLEAR AT`, with `get_session`
-  showing it not running and its checkpoint showing no open piece, question or approval, send it
-  `[claudia-team-setup:<its name>]` + `RESET: threshold from <own name>`; it runs the `RESET:` flow
-  ("Step 12, clears", Remote Control included) and the next message wakes it. Pending: skip it, say
-  so in one line, and try again at the next task close.
+- **Threshold.** Past the project's `CLEAR AT: <n> messages` CLAUDE.md line (default 100) a session writes its
+  checkpoint and clears itself at the next finished step; an unfinished build, a running test or an open question to the
+  owner still waits, and it clears as soon as that is done (owner, 2026-12-27, card 990). The steps are those of "Step 12,
+  clears", Remote Control included. Marshal checks the limit on every sweep and names each session over it; whoever keeps
+  the sweep sends `WAKE` to a cleared session whose checkpoint has a `WATCH:` line
+  (owner, 2026-12-27, card 990). `list_events` prints "showing N of M messages", and M is the count; it cannot read the
+  calling session itself, so at each task close the main session also checks every standing sub session and the OTHER
+  main session (its id in `.handoff/team-sessions.json`). One that is past the limit and passes the check before any
+  clear is sent `[claudia-team-setup:<its name>]` + `RESET: threshold from <own name>`, also when you started it (card 990);
+  it runs the `RESET:` flow and the next message wakes it. Then tell the owner in one line which sessions were cleared
+  and which were skipped (pending).
 - **Pointer brief.** The message that starts a piece is the brief, under `[claudia-team-setup:<name>]`:
   the role, the brief path, the agent file path, the checkpoint path,
   `.handoff/conversations/SUMMARY.md`, the record paths, "find more with `team.py records find

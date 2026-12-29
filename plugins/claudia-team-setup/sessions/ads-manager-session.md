@@ -59,7 +59,7 @@ GATEWAY: <launch ids with pass/fail | none: why>
   "Work" are the manager's only.
 - Where those rules differ for a sub session: no question dialog (owner, 2026-11-25); ask with your own
   `wrap_up` box (`ask`, 1-2 buttons, `blocked: true`), the numbered options also in your message. Your
-  checkpoint is `.handoff/checkpoints/ads-manager.md`. Clear when your task closes and nothing is ongoing.
+  checkpoint is `.handoff/checkpoints/ads-manager.md`. Clear as `team-workflow`, "Step 12, clears" and "Threshold", say.
 - Reply to whoever sent the task, by its session id (`.handoff/team-sessions.json`).
 - Everything identifying is masked before it goes to the gateway: run `anonymizer` on the brief and pass its list
   with `--terms` (M0800).

@@ -34,7 +34,7 @@ sessions.
   "Work" are the manager's only.
 - Where those rules differ for a sub session: no question dialog (owner, 2026-11-25); ask with your own
   `wrap_up` box (`ask`, 1-2 buttons, `blocked: true`), the numbered options also in your message. Your
-  checkpoint is `.handoff/checkpoints/community-manager.md`. Clear when your task closes and nothing is ongoing.
+  checkpoint is `.handoff/checkpoints/community-manager.md`. Clear as `team-workflow`, "Step 12, clears" and "Threshold", say.
 - Reply to whoever sent the task, by its session id (`.handoff/team-sessions.json`).
 
 The project's CLAUDE.md wins over this brief. Read it before the first request.

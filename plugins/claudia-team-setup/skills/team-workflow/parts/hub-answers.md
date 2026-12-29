@@ -142,7 +142,7 @@ These apply once Team Hub's session hooks are installed (P205).
   "Team Hub not running: update not posted" or "NOT published: Team Hub is not running" (P242). Any other exit 1 line
   (too long, too many, unknown card, no proven answer, no chat page) and exits 3 and 4 are not a callout (P242). It
   then sends the AI Project Manager (id from the `project-manager` entry of `.handoff/team-sessions.json`, else its title) ONE short message through `SendMessage`,
-  first line `CLEAR: skipped reply only`, naming itself and what waits (a question or a note) (P242). It sends one per
+  first line `CLAUDIA DOWN`, naming itself and what waits (a question or a note) (P242). It sends one per
   outage per session, another only after a hub command has worked again (P242). It does not wait: it carries on with
   other work (P219) and asks the question in its own session as before, starting `Claudia cannot:` (P214, P242, M0899).
 - Front desk: while Team Hub is on, each session is the owner's front desk and agents do the work (owner,
