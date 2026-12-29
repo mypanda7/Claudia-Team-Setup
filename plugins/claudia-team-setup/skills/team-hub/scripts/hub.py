@@ -17179,6 +17179,18 @@ def web_retry_selftest(tmp):
         os.environ.pop("TEAM_HUB_START", None)
 
 
+def log_lines(sd, kind):
+    """The ensure log's lines of this kind, for a test that polls it. Windows refuses an open while ensure_log puts the new file in place: look again, for 3 seconds at most."""
+    for i in range(30):
+        try:
+            with open(sd + "-ensure.log", encoding="utf-8") as f:
+                return [l.split(" ", 1)[1] for l in f.read().splitlines() if " %s " % kind in l]
+        except PermissionError:
+            if i == 29:
+                raise
+            time.sleep(0.1)
+
+
 def phone_selftest(tmp):
     """(card 947) The door for phones: today's port refuses what came through a tunnel; no setting means no door; an open one gives
     everyone the stub page and `closed`, and nothing of today's port; `phone on`, `phone status` and `phone close`; the caps; the 30 minutes."""
@@ -17496,7 +17508,7 @@ def phone_selftest(tmp):
         finally:
             stranger.communicate(b"\n", timeout=10)
         assert until(lambda: not port_free(door), 5) and ask(door, "GET", "/")[0] == 200, "a port let go was never taken"
-        said = lambda: [l.split(" ", 1)[1] for l in open(sd + "-ensure.log", encoding="utf-8").read().splitlines() if " phone door " in l]
+        said = lambda: log_lines(sd, "phone door")
         assert until(lambda: said()[-1] == "phone door open", 3), said()
         log = said()
         assert sum(l.startswith("phone door failed: errno") for l in log) == 1, log
@@ -18496,7 +18508,7 @@ def phone_ping_selftest(tmp):
     real = {n: globals()[n] for n in names}
     given, lines, got, answers = [], [], [], {}
     bend, during = [None], [None]  # what the helper's next results become; what happens while it works
-    log = lambda: [l.split(" ", 1)[1] for l in open(sd + "-ensure.log", encoding="utf-8").read().splitlines() if " phone pings " in l]
+    log = lambda: log_lines(sd, "phone pings")
 
     def helper(project, data):
         given.append(json.loads(json.dumps(data)))
