@@ -2985,8 +2985,11 @@ OUTCOME = re.compile(r"(?i)->|\bexit(?: code)?:? *\d|\b(?:un)?(?:pass(?:ed|es)?|
 
 def only_instructs(text: str) -> bool:
     """Whether the VERIFY line `text` opens with, wrapped lines included, tells what to run and claims no run: no outcome word, no
-    commit id, and no number outside backticks but a round's. shortcut: an outcome in other words, such as "all fine", is not seen."""
+    commit id, no number outside backticks but a round's, and no OUTPUT field before the next blank line or heading.
+    shortcut: an outcome in other words, such as "all fine", is not seen."""
     said = " ".join(red_values(text, VERIFY_HEAD)[0])
+    if re.search(r"(?im)^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?\**OUTPUT\b[^:\n]*:", re.split(r"\n[ \t]*(?:\n|#)", text)[0]):
+        return False
     return not (OUTCOME.search(said) or COMMIT_ID.search(said.lower()) or re.search(r"\d", re.sub(r"`[^`]*`|(?i:\bround \d+\b)", "", said)))
 
 
@@ -4236,6 +4239,7 @@ def tool_lines_selftest() -> None:
         for ask_line in asks:
             variant(f"instruction: {ask_line}", after(f"## Round 2 brief (QA's B1 and B2)\nVERIFY: {ask_line}"), "hand-off ok", 0)
         told = "VERIFY: " + asks[0]
+        variant("an OUTPUT after a blank line", after(f"## Round 2 brief\n{told}\n\nOUTPUT: as in round 1"), "hand-off ok", 0)
         for head_line in ("## Brief, round 3 (the results of round 2)", "## round 2 BRIEF"):
             variant(f"brief block {head_line}", after(f"{head_line}\n{told}"), "hand-off ok", 0)
             variant(f"after {head_line}", after(f"{head_line}\n{told}\n\n## Result, round 2\n{told}"), wrote)
@@ -4248,6 +4252,7 @@ def tool_lines_selftest() -> None:
                           "## Round 2 brief, done", "## Round 2 brief\n### Result, round 2"):
             variant(f"results under {head_line}", after(f"{head_line}\n{built}"), wrote)
         for line in ("npm test, 14 done, all fine", "npm test, 2 broken", "npm test, all passed", "`npm test, passed`", "npm test\n  14 done", f"npm test on {sha}",
+                     "`npm test`\nOUTPUT: 3 passed", "`npm test`\nOUTPUT: 2 failed, exit 1", "`npm test`\nWHERE: here\n- **Output** (short): all fine",
                      "the commands of round 1, 3 broken"):
             variant(f"a result there: {line}", after(f"## Round 2 brief and what was built\nVERIFY: {line}"), wrote)
         side = commit("b.test.ts", "expect(2)\n")
