@@ -20,6 +20,8 @@ A new key on every start, so a hub that has just started opens a window itself (
 `open` started it). Automatic opens: one a minute, 3 per run and 3 an hour across runs, never in an SSH or cloud session.
 Else reopen the page with `hub.py open` (P202).
 It starts a session only on a start request (the Start button, row 625), never for a waiting message (P272); a chat message reaches one only when that session's own `wait` hook asks for it.
+When the stand-ins it starts for held messages (card 792) cannot sign in (`claude auth status` says so, or one failed at it), it starts none, tells the page
+`signInOut` and sends each held message once when the sign-in is back or the owner's Try again finds it so (card 999).
 A built page is served only from <state-dir>/<first 16 hex of sha(project)>-ui/ (hub.html and assets/), and only when
 that folder is outside the project and nothing on the way to the file is a link. Otherwise the page that ships with the
 plugin (../page-dist, the same tests), which reads its project from the <html data-project> the hub writes. Otherwise the built-in index.html.
@@ -1511,6 +1513,17 @@ def run_start(argv, cwd, env):
     except (OSError, subprocess.SubprocessError):
         return 1, ""
     return r.returncode, (r.stdout + b"\n" + r.stderr).decode("utf-8", "replace")
+
+
+def run_auth(argv, cwd, env):
+    """(card 999) True or False, as `claude auth status` says whether its sign-in works; None when that cannot be told (no answer in time, an
+    older claude). It also prints how and where he is signed in: only the one yes or no leaves this function."""
+    try:
+        said = json.loads(subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                         timeout=15, creationflags=0x08000000 if WIN else 0).stdout)["loggedIn"]  # signed out it exits 1
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return said if isinstance(said, bool) else None
 
 
 def background(listed, short, project):
@@ -4991,6 +5004,20 @@ def parse_senders(text):
         return None
 
 
+SIGN_NONE = b'{"ids": [], "out": null}'
+
+
+def parse_signin(text):
+    """(card 999) (out, message ids) as saved; (None, no ids) when it is not what the hub writes: then a restored message waits for Try again."""
+    try:
+        d = json.loads(text)
+        if d["out"] in (None, "status", "run") and all(TID_RE.fullmatch(i) for i in d["ids"]):
+            return d["out"], set(d["ids"])
+    except (ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return None, set()
+
+
 def parse_next(text):
     """(card 772) The questions waiting behind an open one, oldest first, or None when they are not exactly what the hub writes. `n`: the card, or None."""
     try:
@@ -6024,6 +6051,9 @@ class ChatStore:
         # message id -> [window, browser] that sent it: a restart forgets the windows, so it is saved with the queue (meta row `senders`,
         # which an older hub leaves alone)
         self.senders, self.senders_kept = {}, b"{}"
+        # (card 999) stand-ins cannot sign in: None, "status" (the check says so) or "run" (one failed though the check does not); sign_ids: the
+        # messages held for it, which may still go to a stand-in; what decides is their own state, "queued". Saved with the queue (meta row `signin`)
+        self.sign_out, self.sign_ids, self.sign_kept = None, set(), SIGN_NONE
         # memory only (P272): row -> notice, which only a save that runs _notices_gc writes to the notices export (P266); when notices were made (hourly cap); when a row's notice was last made or moved by a send;
         # how often _notice has returned at the hourly cap; _notices_gc sets it back to 0 before its own _notice calls (P272)
         self.notices, self.notice_log, self.notice_at, self.dropped = {}, collections.deque(), {}, 0
@@ -6149,6 +6179,9 @@ class ChatStore:
             return "stop", None
         self.flight, self.handed_kept = records, (held[0][0] if held else "{}").encode("utf-8")
         self.senders, self.senders_kept = senders, (said[0][0] if said else "{}").encode("utf-8")
+        sign = self.db.read("SELECT v FROM meta WHERE k = 'signin'")
+        self.sign_kept = sign[0][0].encode("utf-8") if sign else SIGN_NONE
+        self.sign_out, self.sign_ids = parse_signin(self.sign_kept)
         self.behind, self.behind_kept = collections.deque(behind), (later[0][0] if later else "[]").encode("utf-8")
         self.wdb, self.keep, self.noexport = self.db, path, blocked
         return "db", got[0] if got else None
@@ -6205,6 +6238,7 @@ class ChatStore:
         have = {m["id"] for conv in self.convs.values() for m in conv}  # (row 840 P4) a record with no saved message goes, unless unproven
         self.flight = {i: r for i, r in self.flight.items() if i in have or r["state"] == "unproven" and self.wall() - r["at"] < HAND_KEEP}
         self.senders = {i: w for i, w in self.senders.items() if i in have}
+        self.sign_ids &= have
         for s in questions:  # a question has no time limit; one dated in the future was not written by the hub
             if (not rows or s["row"] in rows) and saved_epoch(s["at"]) <= wall and all(x["row"] != s["row"] for x in self.questions):  # one per row (P247)
                 self.questions.append(dict(s, state="open", restored=True))
@@ -6984,7 +7018,10 @@ class ChatStore:
             records = json.dumps(self.flight, sort_keys=True).encode("utf-8")
             senders = json.dumps({m["id"]: self.senders[m["id"]] for m in messages if m["id"] in self.senders}, sort_keys=True).encode("utf-8")
             behind = json.dumps(list(self.behind), ensure_ascii=False).encode("utf-8")
-            if data != self.kept or records != self.handed_kept or senders != self.senders_kept or behind != self.behind_kept:
+            sign_ids = self.sign_ids & {m["id"] for _, m in self._waiting()}
+            sign = json.dumps({"ids": sorted(sign_ids), "out": self.sign_out}, sort_keys=True).encode("utf-8")
+            if (data != self.kept or records != self.handed_kept or senders != self.senders_kept or behind != self.behind_kept
+                    or sign != self.sign_kept):
                 def put(c):  # one transaction: the queue and what was handed out of it
                     doc_put(c, "waiting", data)
                     if records != self.handed_kept:
@@ -6993,9 +7030,12 @@ class ChatStore:
                         c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('senders', ?)", (senders.decode("utf-8"),))
                     if behind != self.behind_kept:
                         c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('next', ?)", (behind.decode("utf-8"),))
+                    if sign != self.sign_kept:
+                        c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('signin', ?)", (sign.decode("utf-8"),))
                 if not self.wdb.write(put):
                     return False
                 self.kept, self.handed_kept, self.senders_kept, self.behind_kept = data, records, senders, behind
+                self.sign_ids, self.sign_kept = sign_ids, sign  # only now: a hand-out whose save failed stays listed
             self._export()
             return True
         if self.notices:  # keys only when there is something to say: the file stays as it was otherwise
@@ -7500,9 +7540,20 @@ class ChatStore:
         # what was typed before it: the owner's own typed words alone, and only after a confirmed window's Start (Security S1)
         return self._before(m, sid) and (sid not in self.lifted or bool(m.get("unconfirmed") or "via" in m or m.get("react")))
 
-    def _plain(self, m):  # lock held. (owner, 2026-12-26; plan 792 F1) what a stand-in may be granted: typed words, never restored and never an answer
+    def _plain(self, m):
+        # lock held. (owner, 2026-12-26; plan 792 F1) what a stand-in may be granted: typed words, never restored and never an answer. A message
+        # held because the sign-in ran out (card 999) may be restored: he is told it goes out by itself, also after a hub restart
         return not (m["id"] in self.presses or "via" in m or m.get("result") or m.get("react") or m.get("unconfirmed")
-                    or m.get("restored") or self.meta[m["id"]][3] or self._in(m, "held"))
+                    or m.get("restored") and m["id"] not in self.sign_ids or self.meta[m["id"]][3] or self._in(m, "held"))
+
+    def _marked(self, row, mid, marks):
+        # lock held. A stand-in was already started for it. One held for the sign-in gets one more (card 999), and none beside a grant that
+        # still stands: a stand-in that went by itself is not followed by another and another
+        return mid in marks and (mid not in self.sign_ids or row in self.grants)
+
+    def _unlist(self, row):  # lock held. (card 999) its stand-in did not start, or ended, for another reason: from here on as any held message
+        self.sign_ids -= {m["id"] for m in self.convs.get(row, [])}
+        self._save()
 
     def _standin_rows(self, now):  # lock held: row -> the ids a stand-in may be started for, oldest first; never DevOps (F3)
         out = {}
@@ -7525,9 +7576,9 @@ class ChatStore:
 
     def _granted(self, row, m):
         # lock held. (plan 792 F1) covered by the row's grant: the message it was made for, whatever its age, and those that came no
-        # earlier than STANDIN_GRANT before it was made
+        # earlier than STANDIN_GRANT before it was made; and all of the row held for the sign-in, however old (card 999)
         g = self.grants.get(row)
-        return (bool(g) and self.clock() < g["until"] and (g["mid"] == m["id"] or self.meta[m["id"]][0] >= g["from"])
+        return (bool(g) and self.clock() < g["until"] and (g["mid"] == m["id"] or self.meta[m["id"]][0] >= g["from"] or m["id"] in self.sign_ids)
                 and row != "devops" and self._plain(m))
 
     def _listened(self, row, sid, used=False):  # lock held. used: a hand-out or an answer, which moves the end of the grant on
@@ -7552,6 +7603,7 @@ class ChatStore:
             self.tried[sid] = now
             if drop and mine:
                 del self.grants[row]
+                self._unlist(row)
             return True
 
     def standin_due(self):
@@ -7567,7 +7619,7 @@ class ChatStore:
             for row, ids in self._standin_rows(now).items():
                 mid, g = ids[-1], self.grants.get(row)
                 if (g and now < g["until"] or self._just_told(row, now) or not self._settled(mid, now)
-                        or mid not in self.again and mid in marks or now - self.tried.get(mid, -1e9) < STANDIN_AGAIN):
+                        or mid not in self.again and self._marked(row, mid, marks) or now - self.tried.get(mid, -1e9) < STANDIN_AGAIN):
                     continue
                 self.tried[mid] = now
                 return row, mid
@@ -7582,7 +7634,7 @@ class ChatStore:
             if self.closed or not (ids and ids[-1] == mid and self._settled(mid, now) and self._quiet(now) and not self._just_told(row, now) and (again or all_off)):
                 return False
             marks = read_marks(self.auto_file)
-            if marks is None or mid in marks and not again:
+            if marks is None or self._marked(row, mid, marks) and not again:
                 return False
             if not again and not count_retry(self.retry_file, row):  # a press was counted when it was taken
                 return False
@@ -7600,6 +7652,68 @@ class ChatStore:
     def grant_drop(self, row):
         with self.lock:
             self.grants.pop(row, None)
+            self._unlist(row)
+
+    def sign_in_held(self, row):
+        """(card 999) A stand-in for the row could not sign in, so none was started: its messages stay held, and listed."""
+        with self.lock:
+            if not self.closed:
+                self.sign_out = self.sign_out or "status"
+                self.sign_ids.update(self._standin_rows(self.clock()).get(row, ()))
+                self._save()
+
+    def sign_in_said(self, ok, pressed=False):
+        """(card 999) What the check answered while the sign-in was out. After a stand-in failed though it says fine ("run"), only his press or a
+        no and then a yes ends it, so nothing loops. What is held is then looked at at once; the 5 second look does the starting."""
+        with self.lock:
+            if self.closed or not self.sign_out:
+                return
+            if ok is False:
+                self.sign_out = "status"
+            elif pressed or ok and self.sign_out == "status":
+                self.sign_out = None
+                for row, ids in self._standin_rows(self.clock()).items():
+                    if self.sign_ids.intersection(ids):
+                        self.tried.pop(ids[-1], None)
+                        if pressed and count_retry(self.retry_file, row):
+                            self.again[ids[-1]] = self.clock()
+            self._save()
+
+    def sign_in_early(self, row, mid):
+        """(card 999) The message was handed out and its turn does not show yet: lines are written late, and one on its way is settled by looked()."""
+        with self.lock:
+            rec, owed = self.flight.get(mid), self.awaiting.get(row)
+            return bool(rec and rec["state"] == "out" or owed and self.clock() - owed[2] < HAND_LOST)
+
+    def sign_in_failed(self, row, sid, mid, told, out):
+        """(card 999) This stand-in's sign-in did not work. mid: the message it owes an answer to, or None. Only one it never began ("untouched")
+        is held again; any other is never sent a second time. False: it changed meanwhile or could not be saved, so it is looked at again."""
+        with self.lock:
+            if self.closed or mid != self._owed(row, sid):
+                return False
+            if not (mid or row in self.grants):  # an old one, seen again after a hub restart: it says nothing on the sign-in now
+                return True
+            m = self._msg(mid) if told == "untouched" else None
+            if m and m["state"] != "sent":
+                m = None
+            was = dict(self.flight), dict(self.looks), dict(self.awaiting), self.sign_out, set(self.sign_ids)
+            if told != "wait":  # its line is there, so it arrived. Never "back": last_look would find that line and settle it as delivered
+                self.flight.pop(mid, None)
+                self.looks.pop(mid, None)
+            if mid:
+                del self.awaiting[row]
+            if m:
+                m["state"] = "queued"
+                self.sign_ids.add(mid)
+            self.sign_ids.update(self._standin_rows(self.clock()).get(row, ()))
+            self.sign_out = out
+            if not self._save():
+                self.flight, self.looks, self.awaiting, self.sign_out, self.sign_ids = was
+                if m:
+                    m["state"] = "sent"
+                return False
+            self.grants.pop(row, None)
+            return True
 
     def claim(self, row, waiter, idle, wake=False, marks=False, group=False, results=False, off=(), rest=False, owed=None, tape=None,
               looked=(), busy=(), stall=False):
@@ -7906,15 +8020,19 @@ class ChatStore:
                 out[r]["limit"] = True  # (card 792; owner, 2026-12-26) a word alone: no id, no name, no count
         return out
 
+    def _no_retry(self, me):  # lock held: the refusal of a Try again from this window, or None
+        if self.closed:
+            return 503, {"error": "closing"}
+        return None if self._confirmed(me) else (403, {"error": "confirm"})
+
     def retry(self, mid, me):
         """(Security A3) The owner's Try again: a typed message still held gets a fresh set of tells. No copy. It may also start the
         row's stand-in, when nobody listens (plan 792 B).
         One lost twice, or one for DevOps lost once, is given out again by this press alone (row 840 P4)."""
         with self.lock:
-            if self.closed:
-                return 503, {"error": "closing"}
-            if not self._confirmed(me):
-                return 403, {"error": "confirm"}
+            no = self._no_retry(me)
+            if no:
+                return no
             row = next((r for r, m in self._typed() if m["id"] == mid), None)
             if row is None:
                 return 422, {"error": "unknown_message"}
@@ -8310,6 +8428,8 @@ class ChatStore:
                 doc.setdefault("next", {}).setdefault(q["row"], []).append({"q": q["q"], "text": untyped(q["text"]), "at": q["at"]})
             if self.restore_failed:
                 doc["restoreFailed"] = True
+            if self.sign_out:  # (card 999) one word: neither why nor for whom
+                doc["signInOut"] = True
             if self.hist_note:
                 doc["history"] = self.hist_note
             return 200, doc
@@ -10099,6 +10219,8 @@ class Hub:
         self.run, self.hold, self.tick = secrets.token_hex(8), WAIT_HOLD, 0.5  # run: new for every serve
         # (row 625) serve sets these: the record file, the claude it may start and the folder of the role files
         self.started_path, self.claude, self.launch = None, None, run_start
+        # (card 999) the sign-in check, held while it is asked and its answer acted on; failed: the stand-ins whose sign-in did not work
+        self.auth, self.auth_lock, self.auth_at, self.failed = run_auth, threading.Lock(), -1e9, set()  # auth_at: the minute's last look
         self.roles, self.start_lock = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "sessions"), threading.Lock()
         self.transcripts = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"), "projects")
         self.log_dir, self.refused_at = None, {}  # (P267) serve gives the state folder; a refusal is logged once a minute per reason
@@ -10386,7 +10508,9 @@ class Hub:
             up = {x["sid"] for x in d["live"]}
             self.chat.started = {r: s for r, s in self.chat.started.items() if s in up}
             # (card 792) nor does the grant of one that is gone hold its row; by its start, as its sid is written later than the entry
-            self.chat.grants = {r: g for r, g in self.chat.grants.items() if not g["sid"] or any(x["at"] == g["at"] for x in d["live"])}
+            for r in [r for r, g in self.chat.grants.items() if g["sid"] and all(x["at"] != g["at"] for x in d["live"])]:
+                del self.chat.grants[r]
+                self.chat._unlist(r)
         mine = {e["row"]: e for e in d["live"]}
         can = start_claude(self.claude, self.project)
         for r in doc["rows"]:
@@ -10418,6 +10542,7 @@ class Hub:
     def stand_in(self):
         """(owner, 2026-12-26; plan 792 piece B, S0 FAIL) At most one background stand-in, for one held message nobody can be woken for. All that runs is
         fixed here; the message itself reaches it only through claim()."""
+        self.sign_in_look()
         if self.end_standin():  # the list may still name it: the next look starts
             return
         due = self.started_path and self.chat.standin_due()
@@ -10437,6 +10562,11 @@ class Hub:
         marked, code = [], None
 
         def mark(at):
+            if all_off or mid in self.chat.again:  # (card 999) else nothing starts, and nothing is asked
+                with self.auth_lock:
+                    if self.chat.sign_out or self.sign_in() is False:  # before the grant: no mark and no count is used up
+                        self.chat.sign_in_held(row)
+                        return False
             marked.append(self.chat.grant_one(row, mid, at, all_off))
             return marked[0]
         try:
@@ -10446,13 +10576,73 @@ class Hub:
             if code != 200 and marked == [True]:
                 self.chat.grant_drop(row)  # the launch failed: the message stays held, marked (Security T3)
 
+    def sign_in(self):
+        """(card 999) Whether the claude that stand-ins run can sign in: True, False, or None when that cannot be told."""
+        exe = start_claude(self.claude, self.project)
+        return self.auth([exe, "auth", "status"], self.project, start_env()) if exe else None
+
+    def sign_in_look(self):
+        """(card 999) Was a stand-in handed a message and could not sign in? And, while the sign-in is out, once a minute: is it back?"""
+        d = self._record() if self.started_path else None
+        for e in d["live"] if d else ():
+            row, sid = e["row"], e["sid"]
+            if not sid or sid in self.failed or self._status(sid) == "busy" or not self._own_standin(e):
+                continue
+            mid = self.chat.awaited(row, sid)
+            told = self._sign_in_lost(sid, mid)
+            if not told or told == "wait" and self.chat.sign_in_early(row, mid):
+                continue
+            with self.auth_lock:
+                if self.chat.sign_in_failed(row, sid, mid, told, "status" if self.sign_in() is False else "run"):
+                    self.failed.add(sid)
+        if self.chat.sign_out and self.chat.clock() - self.auth_at >= STANDIN_AGAIN:
+            with self.auth_lock:
+                self.auth_at = self.chat.clock()
+                self.chat.sign_in_said(self.sign_in())
+
+    def _sign_in_lost(self, sid, mid):
+        """(card 999) None: the newest answer in the session's transcript is no failed sign-in, or that cannot be told. Else what became of the message
+        it was handed: "untouched" (nothing but such failures after its line), "touched", or "wait" (its line or its turn's end is not there
+        yet). A line's own fields say what it is, never its words, which an answer can quote."""
+        def failure(d):
+            return d.get("type") == "assistant" and d.get("isApiErrorMessage") is True and d.get("error") == "authentication_failed"
+        try:
+            if not failure(next(d for _, d, _ in self._tail(sid) if d.get("type") == "assistant")):
+                return None
+            if not mid:
+                return "touched"
+            mark, after = b"(id %s)" % mid.encode("ascii"), None
+            with open(self.tape(sid), "rb") as f:
+                for raw in f:  # from its first line on: a later one can repeat its text
+                    if after is None:
+                        after = [] if came(mark, raw) else None
+                    else:
+                        d = json.loads(raw)
+                        after += [failure(d)] if d.get("type") == "assistant" else []
+            return "wait" if not after else "untouched" if all(after) else "touched"
+        except Exception:  # nothing of a transcript may reach a log or a trace (Security C3)
+            return None
+
+    def sign_in_again(self, me):
+        """(card 999) The owner's Try again on the sign-in line: the check runs once more; what is held then goes out at the next look."""
+        with self.chat.lock:
+            no = self.chat._no_retry(me)
+        if no:
+            return no
+        with self.auth_lock:
+            if self.chat.sign_out:  # a second press finds it done
+                self.chat.sign_in_said(self.sign_in(), True)
+        return 200, {}
+
     def end_standin(self):
-        """(card 792) Ends at most one session, and only one this hub started as a stand-in: idle, and standin_over(). True when one was told to
+        """(card 792) Ends at most one session, and only one this hub started as a stand-in: idle (or, once its sign-in failed, anything but
+        busy, card 999), and standin_over(). True when one was told to
         stop. It is dropped from the record by the list alone, so a stop that failed is tried again."""
         d, exe = self._record() if self.started_path else None, start_claude(self.claude, self.project)
         for e in d["live"] if d and exe else ():
             row, sid = e["row"], e["sid"]
-            if not (sid and e["id"] and self._own_standin(e) and self.chat.standin_over(row, sid, e["at"]) and self.idle(sid)
+            if not (sid and e["id"] and self._own_standin(e) and self.chat.standin_over(row, sid, e["at"])
+                    and (self.idle(sid) or sid in self.failed and self._status(sid) != "busy")
                     and self.start_lock.acquire(blocking=False)):
                 continue
             try:
@@ -10460,7 +10650,8 @@ class Hub:
                     continue
                 listed = self._listed()
                 mine = [a for a in listed or [] if isinstance(a, dict) and a.get("sessionId") == sid]
-                if mine != [background(listed, e["id"], self.project)] or mine[0].get("id") != e["id"] or mine[0].get("status") != "idle":
+                if mine != [background(listed, e["id"], self.project)] or mine[0].get("id") != e["id"] or not (
+                        mine[0].get("status") == "idle" or sid in self.failed and mine[0].get("status") != "busy"):
                     continue
                 code = self.launch([exe, "stop", e["id"]], self.project, start_env())[0]
                 print("team-hub: %s stand-in %s" % (row, "not stopped, tried again later" if code else "stopped"))
@@ -10588,6 +10779,10 @@ class Hub:
         up = {e["row"] for e in d["live"]}
         return {r["key"] for r in team_rows(load_registry(self.project), fresh_agents(self), self.project)
                 if r["status"] == "off" and r["key"] in rows and r["key"] not in up}
+
+    def _status(self, sid):  # (card 999) as the list says; "busy" for one that is not on it
+        return next((a.get("status") for a in getattr(self.fetch, "current", self.fetch)() or []
+                     if isinstance(a, dict) and a.get("sessionId") == sid), "busy")
 
     def idle(self, sid):
         return any(isinstance(a, dict) and a.get("sessionId") == sid and a.get("status") == "idle"
@@ -11366,6 +11561,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.js(*hub.chat.discard(op["id"]))
         if path == "/api/chat/retry" and strings("id"):
             return self.js(*hub.chat.retry(op["id"], me))
+        if path == "/api/chat/retry" and set(op) == {"signIn"} and op["signIn"] is True:  # (card 999)
+            return self.js(*hub.sign_in_again(me))
         if (path == "/api/chat/media" and set(op) == {"row", "message", "index"} and isinstance(op["row"], str)
                 and isinstance(op["message"], str) and type(op["index"]) is int):
             found = hub.chat.media(op["row"], op["message"], op["index"])
@@ -30671,6 +30868,21 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
         poll("project-manager")
         assert held("developer") == {"id": dev["id"], "state": "waking"}, held("developer")
 
+    def a_sign_in_press_is_refused_too():  # (card 999) the same route, its second body
+        cs, asks = rig(), []
+        hub.auth, hub.claude = lambda *a: asks.append(1), sys.executable
+        cs.sign_out = "status"
+        real, ChatStore._confirmed = ChatStore._confirmed, REAL_CONFIRMED
+        try:
+            assert again({"signIn": True}, dict(page, Origin=own)) == (403, {"error": "confirm"}) and not asks, "a browser with no link had the check run"
+        finally:
+            ChatStore._confirmed = real
+        for bad in ({"signIn": 1}, {"signIn": False}, {"signIn": True, "id": "0" * 16}):
+            assert again(bad) == (400, {"error": "bad_request"}), bad
+        c, d, _ = req("GET", "/api/chat", page)
+        assert json.loads(d).get("signInOut") is True and not asks
+        assert again({"signIn": True}) == (200, {}) and asks and not cs.sign_out and "signInOut" not in json.loads(req("GET", "/api/chat", page)[1])
+
     def it_is_handed_out_once():
         cs = rig()
         m = send("developer")
@@ -30684,9 +30896,9 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
         assert poll("developer") is None and not cs.notices and held("developer") is None, "one message, two deliveries"
 
     cases = (off_row_is_told_at_10_s, later_messages_do_not_hold_it_back, a_press_or_room_copy_beside_it_does_not_hide_it, only_an_off_row_is_faster,
-             only_a_typed_message_is_faster, the_page_is_told_a_state, a_retry_tells_again, a_retry_is_refused, retries_are_capped,
+             only_a_typed_message_is_faster, the_page_is_told_a_state, a_retry_tells_again, a_retry_is_refused, a_sign_in_press_is_refused_too, retries_are_capped,
              the_page_is_told_the_running_limit, it_is_handed_out_once)
-    was, real = (hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path), globals()["load_registry"]
+    was, real = (hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path, getattr(hub, "auth", None), hub.claude), globals()["load_registry"]
     hub.hold, hub.tick = 0, 0.01
     globals()["load_registry"] = lambda project: reg
     try:
@@ -30695,7 +30907,7 @@ def quick_wake_selftest(hub, port, req, proj, tmp, only=None):
                 now[0] = 5000.0
                 case()
     finally:
-        hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path = was
+        hub.chat, hub.fetch, hub.hold, hub.tick, hub.started_path, hub.auth, hub.claude = was
         globals()["load_registry"] = real
 
 
@@ -30714,7 +30926,15 @@ def standin_selftest(tmp, only=None):
         ("tech-lead", "Lead"), ("developer", "Builder"), ("designer", "Drawer"), ("devops", "Shipper"), ("security", "Guard"),
         ("qa", "Checker"), ("project-manager", "Manager")), 1)}
     rows, now, agents, calls, fail, stops = set(reg), [5000.0], [], [], [], []
+    signed, asks = [True], []  # (card 999) what the sign-in check answers, and how often it was asked
     hub = Hub(proj, secrets.token_urlsafe(16), TaskStore(os.path.join(base, "tasks"), "ab" * 8), lambda: list(agents))
+    hub.transcripts = os.path.join(base, "projects")
+
+    def auth(argv, cwd, env):
+        assert argv == [os.path.realpath(exe), "auth", "status"] and cwd == proj, argv
+        asks.append(1)
+        return signed[0]
+    hub.auth = auth
     desk = lambda k, status="idle": {"kind": "interactive", "name": reg[k]["title"], "cwd": proj, "sessionId": "s-" + k, "status": status}
 
     def launch(argv, cwd, env):
@@ -30738,8 +30958,10 @@ def standin_selftest(tmp, only=None):
     def rig():
         for name in os.listdir(sd):
             os.remove(os.path.join(sd, name))
-        del agents[:], calls[:], fail[:], stops[:]
-        now[0] = 5000.0
+        del agents[:], calls[:], fail[:], stops[:], asks[:]
+        now[0], signed[0] = 5000.0, True
+        hub.failed, hub.auth_at = set(), -1e9
+        shutil.rmtree(hub.transcripts, ignore_errors=True)
         hub.fetch = lambda: list(agents)
         hub.started_path, hub.claude, hub.launch = os.path.join(sd, "started.json"), exe, launch
         return boot()
@@ -31240,7 +31462,126 @@ def standin_selftest(tmp, only=None):
         finally:
             globals()["write_state"] = real
 
-    cases = (one_talk_one_start, an_old_message_starts_one_and_is_given_to_it, never_handed_to_it, ended_once_and_the_row_is_free,
+    stores = []
+
+    def restart():  # (card 999) a hub start on the same database; the store before it is closed first
+        if stores:
+            stores.pop().close()
+        cs = boot()
+        stores.append(cs)
+        cs.db = Db(db_file(kept[0], proj))
+        cs.restore(waiting_file(kept[0], proj), rows)
+        return cs
+
+    kept = [None]
+    out = lambda: hub.chat.view(None)[1].get("signInOut")
+    expired = json.dumps({"type": "assistant", "isApiErrorMessage": True, "error": "authentication_failed", "message": {"content": "Login expired"}})
+    real_line = lambda text: json.dumps({"type": "assistant", "message": {"content": text}})
+    shown = lambda m: json.dumps({"type": "user", "message": {"content": "Team Hub message typed by the owner (id %s)." % m["id"]}})
+    named_last = lambda m: json.dumps({"type": "last-prompt", "lastPrompt": "Team Hub message typed by the owner (id %s)." % m["id"]})
+
+    def tape(sid, *lines):  # more lines of a stand-in's transcript
+        os.makedirs(os.path.join(hub.transcripts, "p"), exist_ok=True)
+        with open(os.path.join(hub.transcripts, "p", sid + ".jsonl"), "ab") as f:
+            f.write("".join(x + "\n" for x in lines).encode("utf-8"))
+
+    def later_start():  # the row is out of the start record's first two minutes and of the caps
+        d = read_started(hub.started_path)
+        for e in d["live"]:
+            e["at"] -= START_PENDING + 1
+        write_state(hub.started_path, d)
+        os.remove(os.path.join(sd, "retries.json"))
+
+    def signed_out_holds_and_sends_each_once():
+        rig()
+        kept[0] = tempfile.mkdtemp(dir=base)
+        try:
+            restart()
+            signed[0] = False
+            ids = {r: send(r)["id"] for r in ("developer", "designer")}
+            assert not look() and not look(5), "started while signed out"
+            assert out() is True and not hub.chat.grants and not os.path.exists(os.path.join(sd, "autostarts.json")), "the page is not told, or a start was used up"
+            restart()
+            assert out() is True, "a hub restart lost the line"
+            assert not look() and not look(61) and out() is True, "started while signed out, after a restart"
+            signed[0], go = True, threading.Barrier(2)
+            press = lambda me: (go.wait(5), hub.sign_in_again(me))
+            two = [threading.Thread(target=press, args=(window(),)) for _ in range(2)]
+            for t in two:
+                t.start()
+            for t in two:
+                t.join(10)
+            assert out() is None and not calls, "the line stays, or the press itself started something"
+            got = {}
+            for _ in range(2):
+                assert look(5) == 1, "a held message did not go out within one look of the press"
+                row = hub.bound(agents[-1]["sessionId"], STARTED)[0]
+                got[row] = take()["id"]
+            assert got == ids, (got, ids)
+            assert not look() and not look(3600) and [take(n) for n in range(len(agents))] == [None] * len(agents), "handed out twice"
+            restart()
+            assert not look() and not look(3600) and out() is None and len(calls) == 2, "handed out again after a restart"
+            signed[0] = False  # by itself, with no press: the minute's look finds it back
+            m = send("security")
+            for a in agents:
+                a["status"] = "busy"
+            del agents[:]
+            later_start()
+            assert not look() and out() is True
+            signed[0] = True
+            assert look(61) == 1 and out() is None and take()["id"] == m["id"], "it did not go out by itself"
+        finally:
+            stores.pop().close()
+
+    def words_in_an_answer_are_no_failure():
+        cs = rig()
+        m = send("developer")
+        assert look() == 1
+        sid, got = ask()
+        assert got["id"] == m["id"]
+        tape(sid, shown(m), real_line("Login expired, run /login. " + expired), json.dumps({"type": "user", "message": {"content": expired}}))
+        assert not look(5) and not look(HAND_LOST) and out() is None and m["state"] == "sent" and not cs.sign_ids and not stops, "a quote was taken for a failed sign-in"
+
+    def a_failed_helper_gives_back_only_what_it_never_began():
+        for how in ("begun", "never begun", "not answered yet", "never shown"):
+            cs = rig()
+            m = send("developer")
+            assert look() == 1
+            sid = agents[-1]["sessionId"]
+            tape(sid, expired)  # its own start fails first, then its listener is handed the message
+            sid, got = ask()
+            assert got["id"] == m["id"]
+            other = send("developer", "typed after it")
+            agents[-1]["status"], signed[0] = "failed", False
+            if how != "never shown":
+                tape(sid, shown(m))
+                assert not look(5) and out() is None and m["state"] == "sent", "taken back before its turn ended"
+            if how == "begun":
+                tape(sid, real_line("Half an answer"))
+            if how[-5:] == "begun":
+                tape(sid, expired, named_last(m))
+            look(5 if how[-5:] == "begun" else HAND_LOST)
+            assert out() is True and stops == [sid[:8]], (how, "the page is not told, or the failed one stays", stops)
+            assert (m["state"], other["state"]) == ("queued" if how == "never begun" else "sent", "queued"), (how, m["state"], other["state"])
+            assert not look(61) and len(calls) == 1, (how, "started while signed out")
+            signed[0] = True
+            later_start()
+            assert look(61) == 1 and out() is None, (how, "what is held did not go out")
+            again = [x and x["id"] for x in (take(), take(), take())]
+            assert again == ([m["id"], other["id"], None] if how == "never begun" else [other["id"], None, None]), (how, "not each once, in order", again)
+        # it failed though the check says fine: nothing starts by itself until a press
+        rig()
+        m = send("developer")
+        assert look() == 1
+        sid = ask()[0]
+        tape(sid, shown(m), expired)
+        assert not look(5) and out() is True and m["state"] == "queued"
+        later_start()
+        assert not look(61) and not look(61) and out() is True and len(calls) == 1, "a loop of failing starts"
+        assert hub.sign_in_again(window()) == (200, {}) and look(5) == 1 and take()["id"] == m["id"] and take() is None
+
+    cases = (signed_out_holds_and_sends_each_once, words_in_an_answer_are_no_failure, a_failed_helper_gives_back_only_what_it_never_began,
+             one_talk_one_start, an_old_message_starts_one_and_is_given_to_it, never_handed_to_it, ended_once_and_the_row_is_free,
              a_stop_that_fails_is_tried_again_slowly, nothing_else_is_ended, the_reply_it_owes_gets_through,
              one_grant_one_message, two_messages_close_together, a_follow_up_is_answered_and_the_rest_stays_held,
              a_broken_start_keeps_no_grant, a_blocked_press_waits_a_minute_between_looks, never_starts_for, only_when_nobody_is_up, a_failed_start_is_not_repeated,

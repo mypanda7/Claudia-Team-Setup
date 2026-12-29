@@ -197,6 +197,10 @@ that same held message a fresh set of tells; it makes no copy (Security A3). Whe
 hour over all rows, counted apart from the Start button in `<state-dir>/<first 16 hex>-retries.json`, which a hub restart keeps; a file that
 cannot be read or written refuses it (Security C1, C2). When a session is told, and how often: `team-workflow`, "Waking a session".
 
+While stand-ins cannot sign in (`claude auth status` says so, or one failed at it), none is started, `/api/chat` has `signInOut` (true), and the messages they were for
+stay held, also over a hub restart (card 999). The hub checks again once a minute; a signed `POST /api/chat/retry` with `{"signIn": true}`, from a confirmed window only, checks at once.
+When the sign-in is back each goes out once; one whose answer had begun is never sent again. When a stand-in failed though the check says fine, only that press, or a no and then a yes, ends the hold.
+
 ## Following the project
 
 No update goes from Claudia to the project's product: Claudia follows the product, and a change in the product is
