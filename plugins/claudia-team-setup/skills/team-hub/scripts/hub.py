@@ -17935,7 +17935,14 @@ def phone_inside_selftest(tmp):
         half.sendall(b"GET / HTTP/1.1\r\n")
         assert until(lambda: cs.pairs[a.pair]["seq"] == a.seq, 5)
         t0 = time.monotonic()
-        assert phone_cmd("close", pj, sd) == (0, "phone door: closed") and rest(s) == rest(half) == b"" and time.monotonic() - t0 < 4, "a close left a request under way"
+        seen = [phone_cmd("close", pj, sd)]
+        for x in (s, half):
+            try:
+                seen.append(rest(x))
+            except TimeoutError:
+                seen.append("still open")
+        took = time.monotonic() - t0
+        assert seen == [(0, "phone door: closed"), b"", b""] and took < 4, "a close left a request under way: the command, the upload, the half request, the seconds: %s %.2f" % (seen, took)
         assert not waits("from the phone") and store(db=cs.db) == {}
         assert phone_cmd("on", pj, sd, host, door[0])[0] == 0
         a.out("close, then on")
@@ -20752,8 +20759,8 @@ def run_selftest():
         RAW = {"X-Hub-Key": hub.key}  # what the page used to send: refused now
         J = {"Content-Type": "application/json; charset=utf-8"}
 
-        def req(method, path, hdrs=None, body=None, host=None, cl="auto"):
-            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        def req(method, path, hdrs=None, body=None, host=None, cl="auto", wait=5):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=wait)
             c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             c.putheader("Host", host or "127.0.0.1:%d" % port)
             hdrs = dict(hdrs or {})
@@ -22354,7 +22361,8 @@ def clear_selftest(hub, pairing, signed, req, tmp):
             assert req("POST", "/api/board/clear", dict(hd, **{"Content-Type": "application/json"}), body)[0] == 403
         assert get() == pre
         CLEAR_AT[0] = None
-        assert signed(pairing, "POST", "/api/board/clear", {"count": 2, "rev": sha()}) == (200, {"removed": 2})
+        # the one call here that gets as far as git: it may take CLEAR_DEADLINE seconds
+        assert signed(pairing, "POST", "/api/board/clear", {"count": 2, "rev": sha()}, wait=CLEAR_DEADLINE + 10) == (200, {"removed": 2})
         after = get()
         assert after == expect(pre, KILL)
         assert signed(pairing, "POST", "/api/board/clear", {"count": 1, "rev": sha()}) == (429, {"error": "too_many"})
@@ -22606,7 +22614,7 @@ def chat_selftest(hub, port, req, proj, tmp):
         assert proven(kb, n, d, h)
         return c, json.loads(d)
 
-    def signed(p, method, path, obj=None, seq=None, sign_body=None, sign_path=None, extra=None):
+    def signed(p, method, path, obj=None, seq=None, sign_body=None, sign_path=None, extra=None, wait=5):
         body = None if obj is None else json.dumps(obj, ensure_ascii=False).encode("utf-8")
         if seq is None:
             seqs[p["pair"]] += 1
@@ -22615,7 +22623,7 @@ def chat_selftest(hub, port, req, proj, tmp):
         sig = sign_request(secret, method, sign_path or path, port, p["pair"], str(seq), n, sign_body if sign_body is not None else body or b"")
         hd = dict(J, **{"Test-Signer": hub.key, "X-Hub-Pair": p["pair"], "X-Hub-Seq": str(seq), "X-Hub-Nonce": n, "X-Hub-Sig": sig})
         hd.update(extra or {})
-        c, d, h = req(method, path, hd, body)
+        c, d, h = req(method, path, hd, body, wait=wait)
         if d == b'{"error":"bad_sig"}':
             assert "x-hub-body-proof" not in h
         else:  # after pairing the answer is proved with the pairing's secret, never the hub key
