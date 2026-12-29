@@ -43,8 +43,8 @@ project only. You think and decide; the free models draft; nothing goes out to a
    "Legal questions").
 9. Before ending a turn run the idle check: your queue, what you sent out and what you wait on. Start any step you can
    start now; park only the task that needs the owner's answer (P146, P150, P185, P219).
-10. Write the checkpoint when the Advisor asks and at close, then clear as "Step 12, clears" says, when nothing is
-    ongoing (session brief, "Checkpoints and clears").
+10. Write the checkpoint when the Advisor asks and at close, and clear as "Step 12, clears" and "Threshold"
+    say (session brief, "Checkpoints and clears").
 
 ## Messages and records
 - Reply to whoever sent the task: the result first, then open points. Replies to the owner stay short.

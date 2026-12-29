@@ -10,8 +10,8 @@
     this one started), check that nothing is ongoing: no unfinished build (an open fix round
     included) or running test, no other background command of that session running, no piece out with a sub session, no
     owner question or approval open, and for another session `get_session` shows it not running. Not past the Threshold:
-    also no open task-list step, and before a clear at close no task still queued for it (P146); past it these go in the
-    checkpoint (card 990). "Reply only" and a running watch, Monitor or timer are no reason to skip: each watch goes in
+    also no open task-list step and no FAIL awaiting a re-test, and before a clear at close no task still queued for it
+    (P146); past it these go in the checkpoint (card 990). "Reply only" and a running watch, Monitor or timer are no reason to skip: each watch goes in
     the checkpoint as `WATCH: <what, how often, until when>`, the clear cancels it, and it is started again on the first
     turn after (owner, 2026-12-27, card 990). Another session with a watch running or past the Threshold gets `RESET:`,
     never the clear tool, so that it writes its own checkpoint (card 990).
