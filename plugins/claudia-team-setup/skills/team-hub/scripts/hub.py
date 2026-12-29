@@ -21,7 +21,7 @@ A new key on every start, so a hub that has just started opens a window itself (
 Else reopen the page with `hub.py open` (P202).
 It starts a session only on a start request (the Start button, row 625), never for a waiting message (P272); a chat message reaches one only when that session's own `wait` hook asks for it.
 When the stand-ins it starts for held messages (card 792) cannot sign in (`claude auth status` says so, or one failed at it), it starts none, tells the page
-`signInOut` and sends each held message once when the sign-in is back or the owner's Try again finds it so (card 999).
+`signInOut` and keeps their messages; when the sign-in is back or the owner's Try again finds it so, each may go out once, within the limits of card 792 (card 999).
 A built page is served only from <state-dir>/<first 16 hex of sha(project)>-ui/ (hub.html and assets/), and only when
 that folder is outside the project and nothing on the way to the file is a link. Otherwise the page that ships with the
 plugin (../page-dist, the same tests), which reads its project from the <html data-project> the hub writes. Otherwise the built-in index.html.
@@ -7018,7 +7018,7 @@ class ChatStore:
             records = json.dumps(self.flight, sort_keys=True).encode("utf-8")
             senders = json.dumps({m["id"]: self.senders[m["id"]] for m in messages if m["id"] in self.senders}, sort_keys=True).encode("utf-8")
             behind = json.dumps(list(self.behind), ensure_ascii=False).encode("utf-8")
-            sign_ids = self.sign_ids & {m["id"] for _, m in self._waiting()}
+            sign_ids = self.sign_ids & {m["id"] for _, m in self._unsettled()}  # one on its way may come back
             sign = json.dumps({"ids": sorted(sign_ids), "out": self.sign_out}, sort_keys=True).encode("utf-8")
             if (data != self.kept or records != self.handed_kept or senders != self.senders_kept or behind != self.behind_kept
                     or sign != self.sign_kept):
@@ -10624,7 +10624,7 @@ class Hub:
             return None
 
     def sign_in_again(self, me):
-        """(card 999) The owner's Try again on the sign-in line: the check runs once more; what is held then goes out at the next look."""
+        """(card 999) The owner's Try again on the sign-in line: the check runs once more; what is held may then go out, within the limits of a stand-in."""
         with self.chat.lock:
             no = self.chat._no_retry(me)
         if no:
@@ -31580,7 +31580,40 @@ def standin_selftest(tmp, only=None):
         assert not look(61) and not look(61) and out() is True and len(calls) == 1, "a loop of failing starts"
         assert hub.sign_in_again(window()) == (200, {}) and look(5) == 1 and take()["id"] == m["id"] and take() is None
 
-    cases = (signed_out_holds_and_sends_each_once, words_in_an_answer_are_no_failure, a_failed_helper_gives_back_only_what_it_never_began,
+    def a_lost_hand_out_after_a_restart_is_given_again():
+        rig()
+        kept[0], real_time = tempfile.mkdtemp(dir=base), time.time
+        try:
+            restart()
+            signed[0] = False
+            m = send("developer")
+            assert not look() and out() is True
+            cs = restart()
+            m = cs.convs["developer"][0]
+            cs.wall = lambda: real_time() + now[0]
+            signed[0] = True
+            assert hub.sign_in_again(window()) == (200, {}) and look() == 1
+            sid = agents[-1]["sessionId"]
+            tape(sid, real_line("something else"))
+
+            def asks_again():
+                w = listen("developer", hub.bound(sid, STARTED) and sid)
+                return cs.claim("developer", w, True, tape=hub.tape_size(sid), looked=hub.last_look("developer", sid))[1]
+            assert asks_again()["id"] == m["id"]
+            for secs in (HAND_LOST, HAND_LOOK):  # the two looks that prove it absent
+                now[0] += secs
+                hub.receipts()
+            assert m["state"] == "queued", m["state"]
+            got = asks_again()
+            assert got and got["id"] == m["id"] and got.get("again") is True, "a held message kept over a restart was lost with its hand-out"
+            tape(sid, shown(m))
+            now[0] += HAND_LOOK
+            hub.receipts()
+            assert m["state"] == "sent" and not cs.flight and not cs.sign_ids and asks_again() is None, "given a third time"
+        finally:
+            stores.pop().close()
+
+    cases = (signed_out_holds_and_sends_each_once, a_lost_hand_out_after_a_restart_is_given_again, words_in_an_answer_are_no_failure, a_failed_helper_gives_back_only_what_it_never_began,
              one_talk_one_start, an_old_message_starts_one_and_is_given_to_it, never_handed_to_it, ended_once_and_the_row_is_free,
              a_stop_that_fails_is_tried_again_slowly, nothing_else_is_ended, the_reply_it_owes_gets_through,
              one_grant_one_message, two_messages_close_together, a_follow_up_is_answered_and_the_rest_stays_held,

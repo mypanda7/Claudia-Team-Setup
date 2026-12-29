@@ -199,7 +199,7 @@ cannot be read or written refuses it (Security C1, C2). When a session is told, 
 
 While stand-ins cannot sign in (`claude auth status` says so, or one failed at it), none is started, `/api/chat` has `signInOut` (true), and the messages they were for
 stay held, also over a hub restart (card 999). The hub checks again once a minute; a signed `POST /api/chat/retry` with `{"signIn": true}`, from a confirmed window only, checks at once.
-When the sign-in is back each goes out once; one whose answer had begun is never sent again. When a stand-in failed though the check says fine, only that press, or a no and then a yes, ends the hold.
+When the sign-in is back each may go out once, within card 792's limits: no team session open (after that press one may be), 3 background sessions at most, one start per row in 5 minutes, 6 an hour; one whose answer had begun is never sent again. When a stand-in failed though the check says fine, only that press, or a no and then a yes, ends the hold.
 
 ## Following the project
 
