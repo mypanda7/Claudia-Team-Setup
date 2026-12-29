@@ -29,6 +29,7 @@ import collections
 import datetime
 import functools
 import hashlib
+import html
 import importlib.util
 import json
 import os
@@ -38,8 +39,9 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 KINDS = ("owner-answer", "fact", "open-item", "pointer", "learned", "setup-change")
 # The one list of real key formats (card 871). KEY_FORMAT is this list alone: these still stop where a made-up value
@@ -1216,7 +1218,8 @@ def staged_problems(r: Path) -> list:
         elif BLOCKED_STAGED.search(n):
             out.append(f"blocked name: {n}{owner_hint(r, n)}")
     diff = run_git(r, "diff", "--cached", "-U0", check=False)
-    for fname, at in shaped_lines(r, 0, "-U0").items():
+    hints = []
+    for fname, at in shaped_lines(r, 0, "-U0", hints=hints).items():
         out.append(f"secret shape in {fname}{owner_hint(r, fname)}: {at}")  # the value itself is never printed
     names = [n for n in names if n]
     stops, soft = [], record_problems(r, names)
@@ -1230,6 +1233,7 @@ def staged_problems(r: Path) -> list:
         held, unchecked = board_hold_problems(r, old, new)
         stops, soft = stops + held, soft + unchecked
     WARNINGS.extend(f"warning: {x}" for x in sorted(set(soft)))
+    WARNINGS.extend(hints)  # card 990: printed with the stop
     out += stops
     return sorted(set(out))
 
@@ -2490,6 +2494,91 @@ def unreviewed(code: str, repo, at: str = "") -> list:
     return new
 
 
+# Card 990: a line that stops for the loose word guess alone passes once QA and the auditor both read it: one row
+# `<fingerprint> <path> QA AUDIT` ("#" starts a comment) in the list the project's main checkout has committed. Never
+# listed away: ALWAYS_STOP, and any value of the repo's or the project's secret settings files.
+# shortcut: a real password that both readers take for harmless passes; nothing here can tell it apart.
+# shortcut: a local save in a work copy of someone's own clone can pass on that clone's list; its push stops, unless a false
+# project is named to it, which gets past the private-word check too.
+CHECKED_LIST = ".handoff/checked-lines.txt"
+# shortcut: as SHAPES, a bearer value of under 16 characters is not told; shorten it there first.
+ALWAYS_STOP = re.compile(rf"{KEY_FORMATS}|\bbearer\s+[A-Za-z0-9._~+/=\-]{{16,}}"
+                         r"|://.*@", re.I)  # wider than SHAPES: any "@" after "://" may close a password
+# a settings value can hide behind a backslash form, an HTML entity or Kotlin's quoted dollar
+SOURCE_ESCAPE = re.compile(r"\\|&#?\w|\$\{\s*['\"]")
+
+
+BACKSLASHED = re.compile(r"\\(?:u([0-9a-f]{4})|u\{([0-9a-f]{1,5})\}|U([0-9a-f]{8})|x([0-9a-f]{2})|([0-7]{1,3})|(.))", re.I)
+
+
+def unslashed(m) -> str:
+    number = next((int(x, 16) for x in m.groups()[:4] if x), int(m[5], 8) if m[5] else None)
+    return (" " if m[6] in "abefnrtv" else m[6]) if number is None else chr(min(number, 0x10FFFF))
+
+
+def decoded(text: str) -> set:
+    """The text as written and with its percent, HTML and backslash forms undone, up to three deep."""
+    out = {text}
+    for _ in range(3):
+        out |= {f(x) for x in out for f in (unquote, lambda x: unquote(x, "latin-1"), html.unescape, lambda x: BACKSLASHED.sub(unslashed, x))}
+    return out
+
+
+def spelled_values(text: str) -> set:
+    """The values both readers find in one settings file, decoded, and an address password that holds an "@"."""
+    found = {d for v in setting_values(text) | project_values(text) for d in decoded(v)}
+    found |= {d for v in found for p in re.findall(r"://[^:\s]*:(\S+)@", v) for d in decoded(p)}
+    return {v for v in found if len(v) >= 4}
+
+
+def letters(text: str) -> str:
+    """Only the letters and digits, without case or accents."""
+    return "".join(x for x in unicodedata.normalize("NFKD", text) if x.isalnum()).casefold()
+
+
+def holds_setting(text: str, repos_read) -> bool:
+    """A value of the secret settings files stands in the line, in any spelling: letters and digits are compared, of the line and of
+    its strings joined; a value that keeps under 4 of them, or is itself only letters and under 8, is compared as written and decoded."""
+    # shortcut: a value in hex, character numbers or twice base64, turned round, with another string between its parts, or cut over
+    # two lines is not seen, nor a plain word (under 8 letters and nothing else) in another case or with marks between.
+    seen = decoded(text) | {"".join(m[2] for m in re.finditer(r"""(["'`])(.*?)\1""", text))}
+    bare = {letters(x) for x in seen}
+    for value in {v for x in repos_read for v in settings_values(str(x), spelled_values)}:
+        core, word = letters(value), re.fullmatch(r"""(["']?)(\w{1,7})\1,?""", value)  # a settings line is read with its quotes and comma
+        plain = word and word[2].isalpha()
+        if any(value in x for x in seen) or len(core) >= 4 and not plain and any(core in x for x in bare):
+            return True
+    return False
+
+
+def line_mark(text: str, path: str, repo, project, at: str = "") -> tuple:
+    """(fingerprint, listed) of one exact line of program source, without the diff's "+", that the loose guess stopped;
+    ("", False) where no list can excuse it. With no project named, a local save takes own_project's and a push (`at`) none."""
+    listable = SOURCE_FILE.search(path) or path.endswith((".mts", ".cts"))  # here only: the check's other exceptions stay as narrow
+    if text is None or repo is None or not listable or "\ufffd" in text or SOURCE_ESCAPE.search(text):  # \ufffd: no exact text
+        return "", False
+    project = project or (None if at else own_project(repo))
+    if not project:
+        return "", False
+    common = Path(run_git(project, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False).strip() or ".")
+    if common.name != ".git":  # no git folder, or no main checkout: no project known
+        return "", False
+    views = {text, text.replace("\0", "")}
+    values = [settings_values(str(x), read) for x in (repo, project) for read in (setting_values, project_values)]
+    if any(ALWAYS_STOP.search(x) or any(v in x for found in values for v in found) or holds_setting(x, (repo, project)) for x in views):
+        return "", False
+    mark = hashlib.sha256(f"{path}\0{text}".encode()).hexdigest()[:32]
+    rows = subprocess.run(["git", "--no-replace-objects", "-C", str(common.parent), "cat-file", "blob", f"HEAD:{CHECKED_LIST}"],
+                          capture_output=True).stdout.decode("utf-8", errors="replace").splitlines()
+    return mark, any(row.split("#")[0].strip() == f"{mark} {path} QA AUDIT" for row in rows)
+
+
+def unlisted(path: str, number, mark: str) -> str:
+    """What a stop says of a line only the loose guess stopped (card 990): never the line itself."""
+    return (f"checked list: {path}, line {number}, fingerprint {mark}: QA reads the line in the file and lists it in the "
+            f"project's {CHECKED_LIST}, the auditor marks it; nobody rewrites the line")
+
+
 def added_by_file(diff: str):
     """(file, added line) pairs of a git diff, as numbered_added."""
     return ((name, line) for name, _, line in numbered_added(diff))
@@ -2540,14 +2629,16 @@ def added_pieces(repo, *args, at: str = ""):
     return ((name, piece) for name, _, piece in numbered_pieces(repo, *args, at=at))
 
 
-def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: list = None, at: str = "") -> bool:
+def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: list = None, at: str = "", text: str = None,
+                  marks: list = None) -> bool:
     """A secret shape in one added line, as both commit guards read it: a full id git proves to be a commit is not one (hide_commits),
     nor is a line that only reads a password from the environment (owner, 2026-12-09), nor a value written as
     code (P120, limits above CODE_VALUE). Where a made-up value may stand, such a line is one only if it holds
     a real key format or a value from the repo's secret settings files (owner, 2026-12-09, P124). Those places
     are the MADE_UP_OK paths, and only with the repo given (P124). A commit id in a web link's path is not one
     either (URL_SHA, P158). Nor is a bare literal or a quote-free call (P196, above LITERAL). The built page has
-    its own narrow exceptions (card 723, above BUILT_HASH), read from the index or from the commit `at` (card 871)."""
+    its own narrow exceptions (card 723, above BUILT_HASH), read from the index or from the commit `at` (card 871).
+    `text` is the file's exact line, for the checked list (card 990, line_mark); `marks` gets the fingerprint of one not listed."""
     if path == PAGE + "/sync-manifest.json" and (MANIFEST_HASH.fullmatch(line) or proven_watched(line, repo, project, at)):
         return False
     packed = False
@@ -2588,17 +2679,22 @@ def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: lis
     if not SHAPES.search(code):
         return False
     if repo is None or not MADE_UP_OK.search(path):
-        return True
+        mark, listed = line_mark(text, path, repo, project, at)
+        if mark and not listed and marks is not None:
+            marks.append(mark)
+        return not listed
     return bool(KEY_FORMAT.search(line)) or any(v in line for v in settings_values(str(repo)))
 
 
-def shaped_lines(repo, cut: int, *args, project=None, notes=None) -> dict:
+def shaped_lines(repo, cut: int, *args, project=None, notes=None, hints=None) -> dict:
     """{file: "line 2, 4"} of the refused lines of the staged diff, every line read, for the notes. `cut` is what the caller's
-    check drops from a diff line (0: nothing, 1: the "+")."""
-    found = {}
+    check drops from a diff line (0: nothing, 1: the "+"). `hints` gets an `unlisted` line for each one the checked list could hold."""
+    found, hints = {}, [] if hints is None else hints
     for name, number, line in numbered_pieces(repo, "--cached", *args):
-        if shaped_secret(line[cut:], name, repo, project, notes):
+        marks = []
+        if shaped_secret(line[cut:], name, repo, project, notes, text=line[1:], marks=marks):
             found.setdefault(name, {})[str(number)] = True  # a line can come in several pieces
+            hints += [x for x in (unlisted(name, number, m) for m in marks) if x not in hints]
     return {n: "line " + ", ".join(x) for n, x in found.items()}
 
 
@@ -3288,9 +3384,11 @@ def practice_push(top: str, sha: str, record: Path) -> list:
         names = [n for n in run_git(repo, "diff", "--name-only", base, sha).splitlines() if BLOCKED_STAGED.search(n)]
         if names:
             stops.append(f"blocked file name(s) {', '.join(names[:5])}: take it out of the commits")
-        shaped = outgoing_secrets(repo, base, sha, folder)
+        hints = []
+        shaped = outgoing_secrets(repo, base, sha, folder, hints)
         if shaped:
-            stops.append(f"secret shape in {', '.join(shaped[:5])}: take it out of that commit itself, a later commit does not help")
+            stops.append(f"secret shape in {', '.join(shaped[:5])}: take it out of that commit itself, a later commit does not help"
+                         + "".join(f"\n{x}" for x in hints))
         if unfit:
             print("".join(f"seen: {x}\n" for x in stops), end="")
             return []
@@ -6205,16 +6303,32 @@ def words_project(words_file):
     return words.parent.parent if words and words.parent.name == ".handoff" else None
 
 
-def outgoing_secrets(repo: Path, base: str, sha: str, project) -> list:
+def own_project(repo: Path):
+    """Card 990: with no project named it is the main checkout behind a linked work copy, when that holds a .handoff. A plain
+    clone or a main checkout names none: it would approve its own lines. Nor does the team repo."""
+    own, common = (Path(x) for x in run_git(repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").splitlines())
+    linked = own != common and common.name == ".git" and (common.parent / ".handoff").is_dir()
+    return common.parent if linked and not repo_top(repo)[1] else None
+
+
+def outgoing_secrets(repo: Path, base: str, sha: str, project, hints: list) -> list:
     """Card 871: "<commit> <file>" for each file of each commit in base..sha that adds a secret shape, read as commit-team
     reads it, so one taken out again later is seen too. Of a merge only what no parent holds is read: the rest is a
-    parent's own commit, or already pushed. The value is never in it."""
+    parent's own commit, or already pushed. The value is never in it. `hints` as in shaped_lines."""
     found = []
     for row in run_git(repo, "rev-list", "--reverse", "--topo-order", "--parents", f"{base}..{sha}").splitlines():
         c, *parents = row.split()
         parents = parents or [run_git(repo, "hash-object", "-t", "tree", "/dev/null").strip()]  # a first commit: against nothing
         added = set.intersection(*(set(added_pieces(repo, p, c, at=c)) for p in parents))
-        found += [f"{c[:7]} {n}" for n in sorted({n for n, l in added if shaped_secret(l[1:], n, repo, project, at=c)})]
+        stopped = {}
+        for n, l in added:
+            marks = []
+            if shaped_secret(l[1:], n, repo, project, at=c, text=l[1:], marks=marks):
+                stopped[n, l] = marks
+        found += [f"{c[:7]} {n}" for n in sorted({n for n, _ in stopped})]
+        if any(stopped.values()):
+            hints += dict.fromkeys(unlisted(n, number, m) for n, number, l in numbered_pieces(repo, parents[0], c, at=c)
+                                   for m in stopped.get((n, l), ()))
     return found
 
 
@@ -6236,14 +6350,16 @@ def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool, p
     if blocked:
         raise SystemExit("STOP: blocked file(s) in the range: " + ", ".join(blocked[:5]))
     text = added_lines(run_git(repo, "diff", base, sha)) + "\n" + run_git(repo, "log", "--format=%B", f"{base}..{sha}")
-    own = own_list(repo, words_file)
-    hits = 0 if own else word_hits(text, words_file)
+    skip = own_list(repo, words_file)
+    hits = 0 if skip else word_hits(text, words_file)
     if hits:
         raise SystemExit(f"STOP: {hits} private-word hit(s); nothing pushed")
-    shaped = outgoing_secrets(repo, base, sha, words_project(words_file) or project)
+    hints = []
+    shaped = outgoing_secrets(repo, base, sha, words_project(words_file) or project, hints)
     if shaped:
         raise SystemExit(f"STOP: secret shape in {len(shaped)} file(s) of the outgoing commits: {', '.join(shaped[:5])}; nothing "
-                         "pushed. A later commit that takes it out does not help: the push would carry the earlier one too")
+                         "pushed. A later commit that takes it out does not help: the push would carry the earlier one too"
+                         + "".join(f"\n{x}" for x in hints))
     review_gate(repo, base, sha, project, anyway)
     if anyway is None:
         cover_gate(repo, base, sha, project)
@@ -6253,7 +6369,7 @@ def push_checked(repo: Path, sha: str, branch: str, words_file, dry_run: bool, p
             receipt.parent.mkdir(exist_ok=True)
             receipt.write_text(json.dumps({"sha": sha, "branch": branch, "base": base}),
                                encoding="utf-8")
-        checked = "own word list not applied" if own else "0 private-word hits"
+        checked = "own word list not applied" if skip else "0 private-word hits"
         print(f"ready: {sha[:7]} ({n} commit(s)) fast-forward of {onto}, {checked} (dry run, nothing pushed)")
         if branch == "main" and anyway is None:  # card 887
             print(f"next: the card's Stage names its commit ids, so it shows in Ready to push (with `Push to Prod runs: in "
@@ -6721,8 +6837,8 @@ def git_commit_team(a) -> None:
     diff = run_git(repo, "diff", "--cached")
     hits = 0 if own_list(repo, a.words) else word_hits(added_lines(diff) + "\n" + msg, a.words)
     project = words_project(a.words)
-    notes = []
-    shaped = shaped_lines(repo, 1, project=project, notes=notes)
+    notes, hints = [], []
+    shaped = shaped_lines(repo, 1, project=project, notes=notes, hints=hints)
     if blocked or hits or shaped:
         why = [x for x in (blocked and "blocked name", hits and f"{hits} private-word hit(s)", shaped and "secret shape") if x]
         run_git(repo, "reset", "-q", "--", *files, check=False)
@@ -6731,6 +6847,8 @@ def git_commit_team(a) -> None:
             print(f"{f}: {at}")
         for note in notes:
             print(f"unreviewed match: {note} (look at it, then add the short hash to {PAGE}-reviewed.txt)")
+        for x in hints:
+            print(x)
         sys.exit(5)
     name = run_git(repo, "log", "-1", "--format=%an").strip()
     mail = run_git(repo, "log", "-1", "--format=%ae").strip()
@@ -8313,10 +8431,272 @@ def guard_selftest(only=None) -> None:
             subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
             assert not wrong, ("871 commit ids", wrong)
 
+        def checked_list() -> None:  # card 990: a harmless line passes once QA and the auditor both marked its fingerprint
+            words = Path(tmp) / "listed" / ".handoff" / "private-words.txt"
+            home, away, rel = words.parent.parent, Path(tmp) / "listed-copy", ".handoff/checked-lines.txt"
+            words.parent.mkdir(parents=True)
+            words.write_text("zqbrand\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", "-b", "main", str(home)], check=True)
+            mark = lambda path, text: hashlib.sha256(f"{path}\0{text}".encode()).hexdigest()[:32]
+            show = lambda where: lambda text: subprocess.run(["git", "-C", str(where), *text], check=True, capture_output=True)
+
+            def listing(*rows: str, where: Path = home, step: str = "commit") -> None:
+                (where / rel).parent.mkdir(exist_ok=True)
+                (where / rel).write_text("# read by both\n" + "".join(f"{x}\n" for x in rows), encoding="utf-8")
+                if step != "write":
+                    show(where)(["add", "-f", "--", rel])
+                if step == "commit":
+                    show(where)(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "list", "--allow-empty"])
+
+            def saves(path: str, text: str, project=home) -> tuple:
+                """(passes, what the stops said): commit-team and the push must agree on the line."""
+                subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+                (c / path).parent.mkdir(parents=True, exist_ok=True)
+                (c / path).write_bytes(f"x\n{text}\n".encode())
+                out, by = io.StringIO(), project and str(project / ".handoff" / "private-words.txt")
+                try:
+                    with contextlib.redirect_stdout(out):
+                        git_commit_team(argparse.Namespace(repo=str(c), files=[path], message="m", bump=False, words=by, trailer=""))
+                    passed = True
+                except SystemExit:
+                    passed = False
+                subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+                commit({path: f"x\n{text}\n"})
+                pushed = push(project and str(project))
+                assert passed == ("ready: " in pushed), ("990 the commit and the push differ", path)
+                assert passed or "secret shape" in out.getvalue() and pushed.startswith("STOP: secret shape"), "990 another stop"
+                said = out.getvalue() + pushed
+                assert text not in said and made not in said, "990 a stop shows the line"
+                subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+                return passed, said
+
+            subprocess.run(g + ["reset", "-q", "--hard", first], check=True)
+            subprocess.run(g + ["push", "-q", "-f", "origin", "main"], check=True, capture_output=True)
+            src, line = "s/my page.ts", f'const {kw} = "{made}";'
+            entry = f"{mark(src, line)} {src}"
+            show(home)(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "start", "--allow-empty"])
+            passed, said = saves(src, line)  # no list yet: how a first entry is made
+            assert not passed and said.count(mark(src, line)) == 2 and said.count(f"{src}, line 2") == 2, \
+                "990 both stops name the file, the line number and the fingerprint"
+            listing(f"{entry} QA AUDIT  # read")
+            assert saves(src, line)[0], "990 a line with both marks passes"
+            for n, (path, text) in enumerate(((src, line.replace("-1", "-2")), (src, line + " "), (src, "+" + line), ("s/other.ts", line),
+                                              ("s/my page.tsx", line), ("s/my page.md", line), ("s/my page.yml", line))):
+                marks = []
+                assert shaped_secret(text, path, c, home, text=text, marks=marks), ("990 another line or file stops", n)
+                assert marks == ([mark(path, text)] if path[-3:] in (".ts", "tsx") else []), ("990 only program source gets a fingerprint", n)
+            assert not saves(src, line.replace("-1", "-2"))[0], "990 one letter changed"
+            passed, said = saves(src, line, None)
+            assert not passed and "fingerprint" not in said, "990 with no project it stops as before"
+            assert shaped_secret(line, src, c, Path(tmp), text=line), "990 a project folder git does not know"
+            assert shaped_secret(line, src, None, home, text=line) and shaped_secret(line, src, c, home), "990 nothing to go by"
+            for n, row in enumerate((f"{entry} QA", f"{entry} AUDIT", entry, f"{entry} QA QA", f"# {entry} QA AUDIT", f"{entry} QA # AUDIT",
+                                     f"{mark(src, line)} s/other.ts QA AUDIT", f"{mark(src, line)[:31]} {src} QA AUDIT", mark(src, line))):
+                listing(row)
+                assert shaped_secret(line, src, c, home, text=line), ("990 an entry that is not whole", n)
+            listing(f"{entry} QA")
+            assert not saves(src, line)[0], "990 one mark is not enough"
+            # only what the project's main checkout has committed counts
+            for step in ("write", "add"):
+                listing(f"{entry} QA AUDIT", step=step)
+                assert not saves(src, line)[0], ("990 an entry not committed yet", step)
+            show(home)(["reset", "-q", "--hard"])
+            show(home)(["worktree", "add", "-q", "-b", "aside", str(away)])
+            listing(f"{entry} QA AUDIT", where=away)
+            (away / ".handoff" / "private-words.txt").write_text("zqbrand\n", encoding="utf-8")
+            assert not saves(src, line)[0] and not saves(src, line, away)[0], "990 a work copy cannot approve its own line"
+            theirs, ours = (run_git(home, "rev-parse", f"{x}:{rel}").strip() for x in ("aside", "main"))
+            show(home)(["replace", ours, theirs])
+            assert not saves(src, line)[0], "990 a replace ref cannot stand in for the list"
+            show(home)(["replace", "-d", ours])
+            commit({rel: f"{entry} QA AUDIT\n", src: line + "\n"})
+            assert push(str(home)).startswith("STOP: secret shape"), "990 a list in the pushed commits themselves"
+            listing(f"{entry} QA AUDIT")
+            assert saves(src, line)[0] and saves(src, line, away)[0], "990 the main checkout's list counts from a work copy too"
+
+            def helper(*rows: str) -> tuple:  # a commit in a linked work copy with no words file; its own branch holds a full entry
+                listing(*rows)
+                (away / "s").mkdir(exist_ok=True)
+                (away / src).write_text(line + "\n", encoding="utf-8")
+                head, out = run_git(away, "rev-parse", "HEAD"), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.suppress(SystemExit):
+                    git_commit_team(argparse.Namespace(repo=str(away), files=[src], message="m", bump=False, words=None, trailer=""))
+                made_one = run_git(away, "rev-parse", "HEAD") != head
+                if made_one:
+                    show(away)(["reset", "-q", "--hard", "HEAD~1"])
+                return made_one, out.getvalue()
+
+            saved, said = helper(f"{entry} QA")
+            assert not saved and mark(src, line) in said, "990 a work copy with no words file: one mark stops"
+            assert helper(f"{entry} QA AUDIT")[0], "990 a work copy with no words file finds the main checkout's list"
+            (away / ".claude-plugin").mkdir()
+            (away / ".claude-plugin" / "marketplace.json").write_text("{}", encoding="utf-8")
+            saved, said = helper(f"{entry} QA AUDIT")
+            assert not saved and "secret shape" in said and "fingerprint" not in said, "990 the team repo names no project by itself"
+            shutil.rmtree(away / ".claude-plugin")
+            # these stop, listed or not, and get no fingerprint
+            value, other, plain = "zq/real pw+9x7?", "zq-real-9x7", "zqplainmode"
+            (c / ".env").write_text(f"DB_PW={value}\n", encoding="utf-8")
+            (home / ".env").write_text(f"APP_PW={other}\nMODE={plain}\n", encoding="utf-8")
+            settings_values.cache_clear()
+            b64 = lambda x: base64.b64encode(x.encode()).decode()
+            holds = [*(f"x('{k}')" for k in (key, google, client, "ab" * 20, first, "AK" + "IA" + "A1" * 8)),
+                     *(f"x('{f(v)}')" for v in (value, other) for f in (str, b64, lambda v: b64("u:" + v), lambda v: quote(v, safe=""))),
+                     f"x('{plain}')", f"x('{'Bear' + 'er'} {'a1' * 10}')", f"x('https://u:{'zq-link-6'}@h/')", f"x('db://:{'zq-link-6'}@h/')",
+                     f"x('https://h/{first}/x')", f"x('\0{key}')", f"x('{chr(0).join(key)}')"]
+            rows = [f"{entry} QA AUDIT"]
+            for n, more in enumerate(holds):
+                rows += [f"{mark(src, x)} {src} QA AUDIT" for x in (f"{line} {more}", f"{line} {more}".replace("\0", ""))]
+            listing(*rows)
+            for n, more in enumerate(holds):
+                for text in (f"{line} {more}", f"{line} {more}".replace("\0", "")):
+                    marks = []
+                    assert shaped_secret(text, src, c, home, text=text, marks=marks) and not marks, ("990 always stops, with no fingerprint", n)
+            for n in (0, 6, 10):  # a key format, a value of the repo's settings and one of the project's, through both checks
+                passed, said = saves(src, f"{line} {holds[n]}")
+                assert not passed and "fingerprint" not in said and holds[n] not in said, ("990 both stops stay plain", n)
+            broken = line + " // \ufffd"
+            listing(f"{mark(src, broken)} {src} QA AUDIT")
+            assert not saves(src, broken)[0], "990 text git cannot decode has no exact line"
+            assert not shaped_secret(f"+x {first}", src, c, home, text=f"x {first}"), "990 a proven commit id alone still passes"
+            (c / ".env").unlink()
+            (home / ".env").unlink()
+            settings_values.cache_clear()
+            # QA's findings on the first round; `wrong` names every case that is not right
+            far, wrong = Path(tmp) / "listed.git", []
+            subprocess.run(["git", "init", "-q", "--bare", str(far)], check=True)
+            listing()
+            show(home)(["remote", "add", "origin", str(far)])
+            show(home)(["push", "-q", "origin", "main"])
+
+            def told(run, **more) -> str:
+                out = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(out):
+                        run(argparse.Namespace(**more))
+                except SystemExit as e:
+                    return f"{out.getvalue()} refused {e}"
+                return out.getvalue()
+
+            save = lambda where, name, by=None: told(git_commit_team, repo=str(where), files=[name], message="m", bump=False, words=by, trailer="")
+            sends = lambda where, by=None: told(git_push_project, repo=str(where), branch="main", sha=None, words=by, dry_run=True, ship_anyway="ship anyway")
+            twin = Path(tmp) / "listed-twin"  # B1: a plain clone is its own main checkout, so it must name the project
+            subprocess.run(["git", "clone", "-q", "-b", "main", str(far), str(twin)], check=True, capture_output=True)
+            (twin / "s").mkdir()
+            (twin / src).write_text(line + "\n", encoding="utf-8")
+            said = save(twin, src)
+            if "secret shape" not in said or "fingerprint" in said:
+                wrong.append("B1 the first stop")
+            listing(f"{entry} QA AUDIT", where=twin)
+            if "secret shape" not in save(twin, src):
+                wrong.append("B1 the clone approves its own save")
+            if mark(src, line) not in save(twin, src, str(words)):
+                wrong.append("B1 the project named: its list, not the clone's")
+            show(twin)(["add", "--", src])
+            show(twin)(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "line", "--allow-empty"])
+            for by in (None, str(words)):
+                if "STOP: secret shape" not in sends(twin, by):
+                    wrong.append(f"B1 the push takes the list it carries, project named: {bool(by)}")
+            third = Path(tmp) / "listed-third"  # B5: linked to that clone, it may save there, but its push must name the project
+            show(twin)(["worktree", "add", "-q", "-b", "third", str(third)])
+            for by in (None, str(words)):
+                if "STOP: secret shape" not in (said := sends(third, by)) or not by and "fingerprint" in said:
+                    wrong.append(f"B5 a work copy of the clone pushes, project named: {bool(by)}")
+            quoted, slashed, dollar = 'zq"real"9x7', "zq\\real\\9x7", "zq$real9x7"
+            (home / ".env").write_text(f"A_PW={quoted}\nB_PW={slashed}\nC_PW={dollar}\n", encoding="utf-8")
+            settings_values.cache_clear()
+            escaped = lambda v: "".join(f"\\{x}" if x in '"\\' else x for x in v)
+            coded = lambda form: "".join(form(x) if x in '"\\' else x for x in quoted)
+            for name, held in (("B2 a quote", escaped(quoted)), ("B2 a backslash", escaped(slashed)), ("B2 hex", coded(lambda x: f"\\x{ord(x):02x}")),
+                               ("B2 an HTML entity", coded(lambda x: "&quot;")), ("B2 an HTML number", coded(lambda x: f"&#{ord(x)};")),
+                               ("B2 a quoted dollar", dollar.replace("$", "${'$'}")), ("B2 a dollar", dollar),
+                               ("B4 an @ in the user name", "db://a@b:" + "zq-link-6@h/d"), ("B4 an opening brace", "db://u:{" + "zq-link-6@h/d"),
+                               ("B4 an early @", "db://u:z@" + "q-link-6@h/d")):
+                marks, text = [], f'const {kw} = "{held}";'
+                if not shaped_secret(text, src, c, home, text=text, marks=marks) or marks:
+                    wrong.append(name)
+            # the audit's finding: the settings file and the source spell one value differently; both marks do not help
+            (home / ".env").write_text('LINK=db:/' '/u:' 'zq%40link9x7@h/d\nA_' 'PW="zq\\"quote9x7"\nB_PW=zq{brace9x7\nC_PW=zq%parts9x7\nD_PW=zq$money9x7\n'
+                                       "E_PW=zq-joined-9x7\nF_PW=caf%E9-zq-9x7\nLONG=db://u:zq@early@9x7@h/d\nG_PW=a-!-!-b\n", encoding="utf-8")
+            (home / "settings.local.json").write_text('{"a_pw": "zq\\"json9x7", "b_pw": "zq\\u0021code9x7", "c_pw": "zqlong\\ttab9x7"}', encoding="utf-8")
+            settings_values.cache_clear()
+            spelled = {"an address, percent form": "'zq@link9x7'", "a quoted setting": "'zq\"quote9x7'", "JSON, a quote": "'zq\"json9x7'",
+                       "JSON, a unicode form": '"zq!code9x7"', "a doubled brace": 'f"zq{{brace9x7"', "a doubled percent": '"zq%%parts9x7" % x',
+                       "a dollar in backticks": "`zq${`$`}money9x7`", "two strings": '"zq-joi" + "ned-9x7"', "two strings, a letter between": '"zq-joi" f"ned-9x7"',
+                       "a list of strings": '["zq-joi", x, "ned-9x7"]', "part percent form": '"zq%2djoined%2d9x7"', "other case": '"ZQ-JOINED-9X7"',
+                       "an accent": '"caf\u00e9-zq-9x7"', "an accent in two characters": '"cafe\u0301-zq-9x7"', "JSON, a tab": '"zqlong\ttab9x7"',
+                       "an address with an early @": '"zq@early@9x7"', "base64 of the decoded value": f'"{base64.b64encode(b"zq@link9x7").decode()}"',
+                       "under 4 letters": '"a-!-!-b"'}
+            spelled = {n: f"const {kw} = {x};" for n, x in spelled.items()}
+            listing(*(f"{mark(src, x)} {src} QA AUDIT" for x in (line, *spelled.values())))
+            for name, text in spelled.items():
+                marks = []
+                if not shaped_secret(text, src, c, home, text=text, marks=marks) or marks:
+                    wrong.append(f"T1 {name}")
+            if shaped_secret(line, src, c, home, text=line):
+                wrong.append("T1 a harmless line")
+            word, module = "zqs" + "un", src[:-2] + "mts"  # round 5: a plain short word of the settings, and the two module endings
+            signs = {x: f"zq{x}{end}" for x, end in (("{", "ab-cd"), ("%", "ef-gh"), ("$", "ij-kl"))}  # B6: letters and signs, no digit
+            (home / ".env").write_text("".join(f'{n}_{"P" + "W"}="{v}"\n' for n, v in zip("ABCDE", (word, word + "7", *signs.values()))),
+                                       encoding="utf-8")
+            (home / "settings.local.json").write_text('{\n"x": false,\n"y": 1\n}\n', encoding="utf-8")
+            settings_values.cache_clear()
+            plain, digit, held = f"{line} // {word}", f"{line} // {word}7", f"{line} x('{key}')"
+            respelled = [f"{line} // " + signs[x].replace(x, y) for x, y in (("{", "{{"), ("%", "%%"), ("$", "${`$`}"))]
+            listing(*(f"{mark(module, x)} {module} QA AUDIT" for x in (line, held)), *(f"{mark(src, x)} {src} QA AUDIT" for x in respelled))
+            for name, path, text, want in (("a plain short word", src, plain, [mark(src, plain)]), ("the word with a digit", src, digit, []),
+                                           (".mts, listed", module, line, None), (".mts, not listed", module, plain, [mark(module, plain)]),
+                                           (".cts, not listed", module[:-3] + "cts", line, [mark(module[:-3] + "cts", line)]),
+                                           (".mts, a key format", module, held, []),
+                                           ("a JSON word with its comma", src, line + " || false", [mark(src, line + " || false")]),
+                                           *((f"B6 signs, form {n}", src, x, []) for n, x in enumerate(respelled))):
+                marks = []
+                if shaped_secret(text, path, c, home, text=text, marks=marks) != (want is not None) or marks != (want or []):
+                    wrong.append(f"R5 {name}")
+            if SOURCE_FILE.search(module):
+                wrong.append("R5 the other exceptions reach .mts")
+            (home / ".env").unlink()
+            (home / "settings.local.json").unlink()
+            settings_values.cache_clear()
+            assert not wrong, ("990 QA's and the audit's findings", wrong)
+            # in a linked work copy the records check reads the main checkout's list with nothing named, a push only with it named
+            note, plus = ".handoff/t/x.mjs", "+ " + line
+            listing(f"{mark(note, plus)} {note} QA AUDIT")
+            show(home)(["push", "-q", "origin", "main"])
+            show(away)(["reset", "-q", "--hard", "main"])
+
+            def records(text: str, where: Path = away) -> tuple:
+                (where / note).parent.mkdir(exist_ok=True)
+                (where / note).write_text(f"x\n{text}\n", encoding="utf-8")
+                show(where)(["add", "-f", "--", note])
+                probs, notes = commit_problems(where), "\n".join(WARNINGS)
+                assert made not in "\n".join(probs) + notes, "990 a records stop shows the line"
+                WARNINGS.clear()
+                show(where)(["reset", "-q", "--", note])
+                return probs, notes
+
+            stop = [f"secret shape in {note}: line 2"]
+            probs, notes = records(line)
+            assert probs == stop and f"{note}, line 2" in notes and mark(note, line) in notes, "990 the records stop names the fingerprint"
+            probs, notes = records(plus, home)
+            assert probs == stop and "fingerprint" not in notes, "990 a main checkout with nothing named has no list"
+            (home / note).unlink()
+            assert records(plus)[0] == [], "990 the records check honours the list, a plus sign included"
+            show(away)(["add", "-f", "--", note])
+            show(away)(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "note"])
+            assert "ready: " in sends(away, str(words)), "990 the push passes what the records check let through"
+            said = sends(away)
+            assert "STOP: secret shape" in said and "fingerprint" not in said, "990 a push with nothing named has no list"
+            show(home)(["merge", "-q", "--ff-only", "aside"])
+            assert "ready: " in sends(home, str(words)), "990 the main checkout pushes it with the project named"
+            assert "STOP: secret shape" in sends(home), "990 and stops with nothing named"
+            listing()
+            assert "STOP: secret shape" in sends(away, str(words)), "990 an entry taken out again stops"
+
         def page_build() -> None:  # item 2
             page_build_selftest(Path(tmp) / "b")
 
-        for case in (formats, line_ends, encoded, outgoing, colored, commit_ids, page_build):
+        for case in (formats, line_ends, encoded, outgoing, colored, commit_ids, checked_list, page_build):
             if only in (None, case.__name__):
                 case()
 

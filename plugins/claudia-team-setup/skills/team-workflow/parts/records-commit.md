@@ -62,6 +62,7 @@
   project's files the values under secret-like names, web address passwords and unnamed values (card 723). A line
   that only reads a password from the environment is no secret shape, and a typed-in value is still
   stopped (owner, 2026-12-09). Such a line is just the name, the read and its closing comma or semicolon.
+  A stopped line of program source passes only when QA and the auditor both marked its fingerprint in the project's committed `.handoff/checked-lines.txt`; a push reads that list only when the project is named to it, by `--words` or the project folder it is given (card 990). Neither commits it: the session that runs the piece saves the list with the records, and only after the audit (card 990).
   In test files and notes, made-up values pass, while real key formats and any value from the project's secret
   settings files still stop (owner, 2026-12-09, P124). Both commit checks do this (P124). "Still" means a line the check
   already stopped: a value on a line with no password-like word and no earlier key shape is not looked for there,
