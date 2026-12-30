@@ -86,6 +86,11 @@
    busy session sends that line when its next tool round starts. The "Got it:" line comes first: a "Read from summary:"
    block, a hello or an introduction goes underneath it (owner, 2026-12-23). A message that only starts a RESET, RULE or
    WAKE turn is not an owner message and needs no "Got it".
+   When the message is an order to keep (a "do this", a "not now", an "always"), the "Got it:" line also names its
+   home: a card, `.handoff/orders.md` or a sweep step; a message that is only a question or an answer needs no home.
+   A hold (a "don't", a "not now") is written there as `Hold: X. Look: <what must be true>. Ends: <when>.`; the board's
+   own `Hold:` tag on a card stays as it is. The session that got the order looks at once, and again after its own start, clear or
+   summary; the project manager looks at every sweep. No other session gets a new duty (M0926).
    One decision sheet per piece (owner, 2026-12-14, P190). A piece's open choices are put
    together in one place and asked one at a time, as above (P190). That place is `choices-<piece>.md` in the turn
    folder: each session adds its own there and still asks only its own, in its own session; the sheet never
