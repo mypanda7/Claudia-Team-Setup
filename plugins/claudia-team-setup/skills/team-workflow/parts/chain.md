@@ -47,7 +47,8 @@
    `team.py records run`, which saves the output and writes the record's VERIFY line with the commit id (card 912). Before a whole test started with
    `heavy.py run` on the named commit it does a practice push (1 to 3 minutes more): a missing COMMIT line or another push stop shows then, not after the test (card 945). A red is not handed to QA (PS53).
    One exception (card 1013): QA may test a single app card before its full check. `records handoff` decides which card that is, and then says
-   `warning: ... full check owed on the release join` where it would stop: the record is no `record-REL-` one and has no `RUN WITHDRAWN` line; its
+   `warning: ... full check owed on the release join` where it would stop: the record is no `record-REL-` one, has no `release` or `join` in its
+   file name and no `RUN WITHDRAWN` line; its
    newest commit is in the project's own repository and changes nothing under `plugins/`; and of the commits between the live version
    (`origin/main`) and that one, at least one, none is a merge and each opens a `COMMIT:` line under the record's own `## Result`. In any doubt it
    stops. The brief's own checks are still run and shown. Joins, releases and team-tool cards keep the full check first. The full check

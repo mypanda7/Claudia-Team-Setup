@@ -2882,6 +2882,8 @@ def owed_on_release(r: Path, n: str, result: str) -> bool:
     """card 1013: a single app card, whose full check runs once on the release join: plain commits on top of the live version,
     each on a COMMIT line of this Result. In any doubt False, so the stop stays."""
     built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", result)
+    if re.search(r"(?i)release|join", Path(n).name):  # made with cherry-pick, no merge commit shows it
+        return False
     if is_release(n) or not built or re.search(r"(?m)^RUN WITHDRAWN\b", result):  # the withdrawn run can be a red full check
         return False
     try:
@@ -4259,6 +4261,8 @@ def handoff_selftest() -> None:
         stopped("one named only as its base", second, extra=f"FILES: d.txt (on top of {first})\n")
         stopped("the newest commit is not the last one", second, first)
         stopped("a release", first, second, name="REL-2")
+        for name in ("release-x3", "x-Join"):  # made with cherry-pick, so no merge commit shows it
+            stopped(name, first, second, name=name)
         red_run = ran(second, "npm test", "P7", ok=False)
         log = re.search(r"runs/(\w+)", red_run)[1]
         stopped("a red run", first, second, want="did not pass")
