@@ -6239,7 +6239,8 @@ def repo_top(repo: Path):
 
 
 def record_files(folder: Path):
-    return (f for pattern in ("record-*.md", "qa-*.md", "audit*.md") for f in folder.glob(".handoff/*/" + pattern))
+    return (f for pattern in ("record-*.md", "qa-*.md", "audit*.md") for f in folder.glob(".handoff/*/" + pattern)
+            if f.parent.name != "conversations")  # a saved chat is no record (card 990)
 
 
 def review_gate(repo: Path, base: str, sha: str, project, anyway) -> None:
@@ -7316,6 +7317,21 @@ def push_gate_selftest() -> None:
             records(proj, record_p=bad, record_q=tip_rec)
             got = push(proj)
             assert got.startswith("STOP: ") and first[:7] in got, ("the later-block commit must still stop", bad, got)
+
+        # card 990: a saved chat repeats verdicts and is no record; the same words in a turn folder's file count
+        chats, wrong = proj / ".handoff" / "conversations", []
+        chats.mkdir()
+        for case, chat, turn, want in (
+                ("a FAIL of a lower commit in a chat", f"QA: FAIL {first}\n", {"record_p": later, "record_q": tip_rec}, "ready"),
+                ("a FAIL of the tip in a chat", f"QA: FAIL {tip}\n", {"record_p": later, "record_q": tip_rec}, "ready"),
+                ("a PASS only in a chat", f"{qa}\n", {"audit": f"{audit}\n"}, "STOP: no QA PASS naming"),
+                ("a FAIL in a turn folder", "", {"record_p": later, "record_q": tip_rec, "qa_x": f"QA: FAIL {first}\n"}, "/t/qa-x.md")):
+            (chats / "qa-x.md").write_text(chat, encoding="utf-8")
+            records(proj, **turn)
+            got = push(proj)
+            if not (ready(got) if want == "ready" else got.startswith("STOP: ") and want in got):
+                wrong.append(case)
+        assert not wrong, f"card 990: {', '.join(wrong)}"
 
 
 def ready_selftest(only=None) -> None:
