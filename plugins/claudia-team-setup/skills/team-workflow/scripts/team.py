@@ -8179,6 +8179,12 @@ def git_selftest() -> None:
         (c / "sub" / "s.txt").write_text("s\n", encoding="utf-8")
         git_commit_team(ns(repo=str(c), files=["sub\\s.txt"], message="add s", bump=False, words=str(words), trailer=""))
         assert "sub/s.txt" in run_git(c, "ls-files"), "backslash path committed"
+        named = "Co-Authored-By: Claude Some 1.2 <noreply@anthropic.com>"
+        for n, (given, credit) in enumerate((([], "Co-Authored-By: Claude <noreply@anthropic.com>"), (["--trailer", named], named))):
+            (c / "sub" / f"credit{n}.txt").write_text("x\n", encoding="utf-8")  # from the command line, where the default is (card 990)
+            subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "git", "commit-team", f"sub/credit{n}.txt", "--repo", str(c),
+                            "-m", "credit", "--words", str(words), *given], cwd=c, capture_output=True, check=True)
+            assert run_git(c, "log", "-1", "--format=%B").strip() == f"credit\n\n{credit}", ("990 credit line", given)
         before = (c / "plugins/p/.claude-plugin/plugin.json").read_text(encoding="utf-8")
         try:
             git_commit_team(ns(repo=str(c), files=["nope.txt"], message="x", bump=True, words=str(words), trailer=""))
@@ -8933,7 +8939,7 @@ def main() -> None:
     gr = g.add_parser("records-commit", help="stage, check (placeholders for secret shapes), commit locally")
     gr.add_argument("files", nargs="+")
     gr.add_argument("--message", "-m", required=True)
-    gr.add_argument("--trailer", default="Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
+    gr.add_argument("--trailer", default="Co-Authored-By: Claude <noreply@anthropic.com>")
     gr.set_defaults(fn=git_records_commit)
     gp = g.add_parser("push-team", help="only after the owner's push word")
     gp.add_argument("sha")
@@ -8950,7 +8956,7 @@ def main() -> None:
     gc.add_argument("--message", "-m", required=True)
     gc.add_argument("--words", help="the project's private-words file (always for the team repo)")
     gc.add_argument("--bump", action="store_true", help="raise the plugin's patch version and add it")
-    gc.add_argument("--trailer", default="Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
+    gc.add_argument("--trailer", default="Co-Authored-By: Claude <noreply@anthropic.com>")
     gc.set_defaults(fn=git_commit_team)
     gq = g.add_parser("push-project", help="after the owner's push word or 1")
     gq.add_argument("sha", nargs="?")
