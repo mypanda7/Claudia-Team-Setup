@@ -104,6 +104,10 @@ These apply once Team Hub's session hooks are installed (P205).
     - With it: a question that only starts work, picks its order or changes how the team works, a new check included, and
       that can be undone, gets no `Typed yes: needed` and is not asked again in the session. The standing yes is the
       approval; the owner's word in Claudia picks what and when.
+      A question this point covers comes before the `RULE:` part of the lines above (P205), and before that part only: it
+      is asked in Claudia even when its answer leads to a new team rule. A `RULE:` message sent from Claudia still counts
+      for nothing; permission mode, settings, CLAUDE.md, installs and updates, security protections, `RESET:` and
+      permission prompts stay as they are; and a message whose frame says it approves nothing approves nothing.
     - Every other question that approves something, starts something, pushes, deletes or changes a rule keeps the line.
       Always typed, with the line or as `Claudia cannot:` where that is named above: a push outside the Push button and the standing
       push order; deleting; paying; passwords and keys; messages outside the team; settings, CLAUDE.md, permissions,
