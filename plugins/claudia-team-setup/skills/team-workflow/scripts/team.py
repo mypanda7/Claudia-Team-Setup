@@ -3052,9 +3052,15 @@ def run_receipts(names: str) -> list:
     return [json.loads(f.read_text(encoding="utf-8")) for f in runs_dir().glob(names)]
 
 
+# the version folder of the installed plugin, in an argument that is a path into it
+PLUGIN_VERSION = re.compile(r"^((?:[A-Za-z]:)?[\\/](?:[^\\/:]+[\\/])*?plugins[\\/]cache[\\/]claudia-team-setup[\\/]claudia-team-setup[\\/])"
+                            r"[0-9]+\.[0-9]+\.[0-9]+(?=[\\/])")
+
+
 def run_key(x: dict) -> tuple:
-    """What makes two runs the same check: the command, with the commit it ran on left open."""
-    return tuple(COMMIT_ID.sub(lambda m: "<commit>" if x["commit"].startswith(m[0]) else m[0], arg) for arg in x["argv"])
+    """What makes two runs the same check: the command, with the commit it ran on and the installed plugin's version left open (card 990)."""
+    return tuple(PLUGIN_VERSION.sub(r"\1<version>", COMMIT_ID.sub(lambda m: "<commit>" if x["commit"].startswith(m[0]) else m[0], arg))
+                 for arg in x["argv"])
 
 
 def own_command(args) -> set:
@@ -4425,6 +4431,56 @@ def tool_lines_selftest() -> None:
         now = lines("record-again.md")
         expect("N5", len(now) == 3 and now[:2] == [failed[1], mine] and "-> exit 0" in now[2] and path.read_text(encoding="utf-8").endswith(failed[0] + "\n")
                and len(list(runs.iterdir())) == kept + 2, now, failed)
+        # card 990: a script of the installed plugin is the same check after an update of the plugin; nothing else about it is left open
+        shelf = Path(tmp) / "some one" / "plugins" / "cache" / "claudia-team-setup" / "claudia-team-setup"
+        other_shelf = Path(tmp) / "some one" / "tools"
+        for folder in (shelf / "1.2.3", shelf / "1.2.4", other_shelf / "1.2.3", other_shelf / "1.2.4"):
+            (folder / "scripts").mkdir(parents=True)
+            for name in ("probe.py", "other.py"):
+                shutil.copy(r / "check.py", folder / "scripts" / name)
+        probe = lambda version, name="probe.py", at=shelf: str(at / version / "scripts" / name)
+
+        def updated(name: str, before: list, after: list) -> None:
+            """A new record with `before` failed, then `after` passed."""
+            fresh(name)
+            for end, argv in (("1", before), ("0", after)):
+                state.write_text(end, encoding="utf-8")
+                code, said = run(name, py, *argv, "state", str(state))
+                expect(f"990 {name}, exit {end}", code == int(end), code, said)
+        updated("record-update.md", [probe("1.2.3"), "x"], [probe("1.2.4"), "x"])
+        handoff("record-update.md", 0, "hand-off ok", "990 a fail, then a pass under a later version")
+        expect("990 the failed line is taken out", "-> FAILED" not in result_of("record-update.md"), lines("record-update.md"))
+        for name, before, after in (("record-update-script.md", [probe("1.2.3"), "x"], [probe("1.2.4", "other.py"), "x"]),
+                                    ("record-update-words.md", [probe("1.2.3"), "x"], [probe("1.2.4"), "y"]),
+                                    ("record-update-folder.md", [probe("1.2.3", at=other_shelf), "x"], [probe("1.2.4", at=other_shelf), "x"])):
+            updated(name, before, after)
+            handoff(name, 5, "did not pass", f"990 another check, {name}")
+            expect(f"990 {name} keeps its failed line", "-> FAILED" in result_of(name), lines(name))
+        fresh("record-update-red.md")
+        state.write_text("1", encoding="utf-8")
+        run("record-update-red.md", py, probe("1.2.3"), "x", "state", str(state))
+        handoff("record-update-red.md", 5, "did not pass", "990 a fail nothing replaces")
+        run("record-update.md", py, probe("1.2.3"), "x", "state", str(state))
+        handoff("record-update.md", 5, "did not pass", "990 a newer fail under another version replaces the pass")
+        state.write_text("0", encoding="utf-8")
+        in_cache = "C:/some one/plugins/cache/claudia-team-setup/claudia-team-setup/"
+        for case, a, b, same_check in (
+                ("forward slashes", in_cache + "1.2.3/scripts/a.py", in_cache + "10.20.30/scripts/a.py", True),
+                ("backslashes", (in_cache + "1.2.3/scripts/a.py").replace("/", "\\"), (in_cache + "1.2.4/scripts/a.py").replace("/", "\\"), True),
+                ("a home folder", "/home/x/.claude" + in_cache[11:] + "1.2.3/a.py", "/home/x/.claude" + in_cache[11:] + "1.2.4/a.py", True),
+                ("a version folder further down", in_cache + "1.2.3/lib/2.0.0/a.py", in_cache + "1.2.3/lib/2.0.1/a.py", False),
+                ("two numbers", in_cache + "1.2/a.py", in_cache + "1.3/a.py", False),
+                ("four numbers", in_cache + "1.2.3.4/a.py", in_cache + "1.2.3.5/a.py", False),
+                ("a word after the numbers", in_cache + "1.2.3-old/a.py", in_cache + "1.2.4-old/a.py", False),
+                ("no path behind it", in_cache + "1.2.3", in_cache + "1.2.4", False),
+                ("another plugin", in_cache[:-19] + "other/1.2.3/a.py", in_cache[:-19] + "other/1.2.4/a.py", False),
+                ("another source", in_cache.replace("cache/claudia-team-setup", "cache/other") + "1.2.3/a.py",
+                 in_cache.replace("cache/claudia-team-setup", "cache/other") + "1.2.4/a.py", False),
+                ("a longer folder name", in_cache.replace("/plugins", "/my-plugins") + "1.2.3/a.py", in_cache.replace("/plugins", "/my-plugins") + "1.2.4/a.py", False),
+                ("a path inside code", f"open('{in_cache}1.2.3/a.py')", f"open('{in_cache}1.2.4/a.py')", False),
+                ("a path behind a flag", f"--file={in_cache}1.2.3/a.py", f"--file={in_cache}1.2.4/a.py", False)):
+            keys = [run_key({"argv": ["python", x], "commit": "0" * 40}) for x in (a, b)]
+            expect(f"990 key, {case}", (keys[0] == keys[1]) == same_check, *keys)
         # a kill of the check, and of the tool itself with an older pass on record
         fresh("record-kill.md")
         code, said = run("record-kill.md", py, "check.py", "exit 0", "kill")
