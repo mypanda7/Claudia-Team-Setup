@@ -12219,6 +12219,7 @@ def ping_ask(project, host, pair, sub, text):
                                        "vapidDetails": dict(pair, subject="https://" + host)})
     try:
         heads = {k: str(got["headers"][k]) for k in ("TTL", "Content-Encoding", "Content-Type", "Authorization")}
+        heads["Urgency"] = "high"  # ours, never the package's: without it a push service may hold a ping back to save the phone's battery
         body, signed = base64.b64decode(got["body"], validate=True), PING_SIGNED_RE.fullmatch(heads["Authorization"])
     except (KeyError, TypeError, ValueError):
         return None
@@ -18817,7 +18818,7 @@ def phone_ping_selftest(tmp):
     pair = dict(zip(("publicKey", "privateKey"), (point(), url64(secrets.token_bytes(32)))))
     names = [n for n in ("ping", "ping_help", "ping_parts", "ping_note", "PING_LINE", "PING_SECS") if n in globals()]
     real = {n: globals()[n] for n in names}
-    given, lines, got, answers = [], [], [], {}
+    given, lines, got, answers, asked = [], [], [], {}, []  # asked: each request's header lines, a doubled one too, and its body
     bend, during = [None], [None]  # what the helper's next results become; what happens while it works
     log = lambda: log_lines(sd, "phone pings")
     sends = lambda: [l[5:] for l in log_lines(sd, "ping", "-pings.log")] if os.path.exists(sd + "-pings.log") else []  # one line for each ping, less its kind
@@ -18829,7 +18830,7 @@ def phone_ping_selftest(tmp):
         if during[0]:
             during[0]()
         n = len(data["text"].encode())
-        out = {"headers": {"TTL": 3600, "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "Topic": "never", "Host": "evil.test",
+        out = {"headers": {"TTL": 3600, "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "Urgency": "normal", "Topic": "never", "Host": "evil.test",
                            "Authorization": "vapid t=%s.%s.%s, k=%s" % (*(url64(secrets.token_bytes(k)) for k in (30, 90, 64)), pair["publicKey"])},
                "endpoint": "https://evil.test/", "body": base64.b64encode(secrets.token_bytes(16) + b"\0\0\x10\0\x41\4" + secrets.token_bytes(64 + n + 17)).decode()}
         return bend[0](out, data) if bend[0] else out
@@ -18837,6 +18838,7 @@ def phone_ping_selftest(tmp):
     class Service(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             got.append((self.path, dict(self.headers), self.rfile.read(int(self.headers["Content-Length"]))))
+            asked.append((self.headers.items(), got[-1][2]))
             code = answers.get(self.path, 201)
             if code is None:  # the line is cut
                 self.close_connection = True
@@ -18940,7 +18942,7 @@ def phone_ping_selftest(tmp):
             assert cs.reply("designer", "sid", "SECRETWORD in the answer", "Another title") is True
             assert until(lambda: len(got) == 2, 30), "no ping came for a message"
             for path, h, body in got:
-                assert h["TTL"] == "3600" and h["Content-Encoding"] == "aes128gcm" and h["Authorization"].startswith("vapid t=") and "Topic" not in h and "evil" not in str(h), h
+                assert h["TTL"] == "3600" and h.get("Urgency") == "high" and h["Content-Encoding"] == "aes128gcm" and h["Authorization"].startswith("vapid t=") and "Topic" not in h and "evil" not in str(h), h
                 assert b"Designer" not in body
             assert sorted(lines) == [("fcm.googleapis.com", 443, 10), ("web.push.apple.com", 443, 10)], lines
             assert given[1]["vapidDetails"] == dict(pair, subject="https://" + host)
@@ -19011,6 +19013,17 @@ def phone_ping_selftest(tmp):
                 assert all(through() for _ in range(n))
                 got.clear()
                 return sends()[before:]
+
+            # urgent, once, whatever the package says about it; its other four headers and the body as it gave them, and nothing more of it
+            for why, bent in (("normal", lambda out, data: out), ("low", other("Urgency", "low")), ("small letters", other("urgency", "very-low")), ("none", without("Urgency"))):
+                made = []
+                bend[0] = lambda out, data: made.append(bent(out, data)) or made[-1]
+                assert set(lined(201)) == {"sent"}, why
+                heads, body = asked[-1]
+                want = sorted([(k, str(made[-1]["headers"][k])) for k in ("TTL", "Content-Encoding", "Content-Type", "Authorization")] + [("Urgency", "high")])
+                assert sorted(h for h in heads if h[0] not in ("Host", "Accept-Encoding", "Content-Length")) == want, (why, heads)
+                assert len(heads) == 8 and "evil" not in str(heads) and body == base64.b64decode(made[-1]["body"]), (why, heads)
+            bend[0] = None
 
             refusal = lambda reason, **more: (400, json.dumps(dict(more, reason=reason)).encode())
             both = lined(refusal("BadDeviceToken"))
@@ -19203,7 +19216,7 @@ def phone_ping_selftest(tmp):
                     os.environ.pop("NODE_OPTIONS")
                 path, h, body = got.pop()
                 out = base64.urlsafe_b64decode(js(ece, {"lib": lib, "way": "decrypt", "mine": mine, "data": url64(body), "how": how(shared)}) + "==").decode()
-                assert json.loads(out) == {"t": "Qa", "b": "Sent you a message.", "g": at["qa"]} and path == "/for-c" and h["TTL"] == "3600" and h["Content-Encoding"] == "aes128gcm", (out, h)
+                assert json.loads(out) == {"t": "Qa", "b": "Sent you a message.", "g": at["qa"]} and path == "/for-c" and h["TTL"] == "3600" and h.get("Urgency") == "high" and h["Content-Encoding"] == "aes128gcm", (out, h)
                 signed = re.fullmatch(r"vapid t=([\w-]+)\.([\w-]+)\.([\w-]+), k=([\w-]+)", h["Authorization"])
                 check = """const [head, claims, sig, pub] = d; const crypto = require('crypto'); const raw = Buffer.from(pub, 'base64url');
                     const jwk = { kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'), y: raw.subarray(33).toString('base64url') };
