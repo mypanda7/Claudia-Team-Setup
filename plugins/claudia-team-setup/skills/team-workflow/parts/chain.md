@@ -50,9 +50,9 @@
    `warning: ... full check owed on the release join` where it would stop: the record is no `record-REL-` one, has no `release` or `join` in its
    file name and no `RUN WITHDRAWN` line; its
    newest commit is in the project's own repository and changes nothing under `plugins/`; and of the commits between the live version
-   (`origin/main`) and that one, at least one, none is a merge and each opens a `COMMIT:` line under the record's own `## Result`. In any doubt it
-   stops. The brief's own checks are still run and shown. Joins, releases and team-tool cards keep the full check first. The full check
-   still runs once, on the release join, before anything goes live.
+   (`origin/main`) and that one, at least one, none is a merge and each opens a `COMMIT:` line under the record's own `## Result`; and the newest
+   commit holds every other one those lines name. In any doubt it stops. The brief's own checks are still run and shown. Joins, releases and team-tool cards keep the full check first. The full check
+   still runs once, on the release join, before anything goes live: only the run before QA falls away, never the one before a push.
    The builder reports the commit id before its long tests (owner, 2026-12-25, PS88): right after the commit it writes
    the `COMMIT:` line under the record's `## Result` and, where the piece has a security check and it has a message tool,
    sends the id in one line to whoever briefed it (PS88). An `executor` run has no such tool, so a session that runs one

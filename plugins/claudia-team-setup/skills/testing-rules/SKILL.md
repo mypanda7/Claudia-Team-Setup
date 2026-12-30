@@ -43,8 +43,8 @@ system.
    once; the spec replays it.
 4. **Compile and the whole suite**: add a compile and full-suite check before any hand-off to QA
    (owner, 2026-12-24, PS53), as the check command on a clean copy of the exact commit ("Check, QA, audit" in the
-   `team-workflow` skill, PS54); it also runs before any push (PS54). A single app
-   card's runs on the release join instead (`parts/chain.md` there, step 6, card 1013).
+   `team-workflow` skill, PS54). Only that run before QA falls
+   away for a single app card (`parts/chain.md` there, step 6, card 1013). It also runs before any push, for every card (PS54).
 5. Do not push to learn whether something works. CI confirms; it is not the first reader.
 
 A fix for a production problem: reproduce it locally with data shaped like the report, fix until

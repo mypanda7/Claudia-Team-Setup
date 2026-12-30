@@ -2893,7 +2893,8 @@ def owed_on_release(r: Path, n: str, result: str) -> bool:
         last = ids[-1]
         if any(commit_repo(x, last) for x in repos(r)[1:]):
             return False
-        if any(run_git(r, "rev-list", "--ancestry-path", f"{last}..{x}") for x in ids):  # a later commit is listed above it
+        said = COMMIT_ID.findall(" ".join(re.findall(r"(?m)^COMMIT:.*", result)))
+        if run_git(r, "rev-list", "--max-count=1", *said, "^" + last):  # one the newest does not hold: QA would test only a part
             return False
         between = [x.split() for x in run_git(r, "rev-list", "--parents", f"refs/remotes/origin/main..{last}").splitlines()]
         return bool(between) and all(len(x) == 2 and x[0] in ids for x in between) and not run_git(
@@ -4278,6 +4279,8 @@ def handoff_selftest() -> None:
         shutil.rmtree(r / ".claude-plugin")
         subprocess.run(git + ["checkout", "-q", "-b", "side", base], check=True)
         side = commit("e.txt", "side\n")
+        for ids in ((first, second, side), (side, first, second), (f"{first}, {side}", second)):  # QA would test only a part
+            stopped("a named commit the newest one does not hold", *ids, name="P8")
         subprocess.run(git + ["checkout", "-q", "-"], check=True)
         subprocess.run(git + ["merge", "-q", "--no-ff", "-m", "a join", "side"], check=True)
         join = run_git(r, "rev-parse", "HEAD").strip()[:9]

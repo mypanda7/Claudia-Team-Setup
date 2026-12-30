@@ -129,7 +129,7 @@ brief names.
    `team.py records run` (step 7), which writes its line; the runs of step 3 are not proof (card 912). Where the piece has a security check and you have
    a message tool, also send the id in one line to whoever briefed you, so that check can start (PS88). QA still waits for
    the check command's clean run (PS53).
-   Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53); a single app card's full check runs once on the release join instead, and QA does not wait for it (`team-workflow` skill, `parts/chain.md`, step 6, card 1013). How: after the commit, run the check
+   Add a compile and full-suite check before any hand-off to QA (owner, 2026-12-24, PS53); for a single app card QA does not wait for it, and it runs once on the release join, before any push (`team-workflow` skill, `parts/chain.md`, step 6, card 1013). How: after the commit, run the check
    command on a clean copy of that exact commit (`heavy.py check --commit <id> <command>` makes and removes it, PS53; the
    copy has no `node_modules` or ignored files such as `.env`, and a project with its own clean check keeps using it), through the
    project's test queue where it has one (PS54; `heavy.py check`, so a pass is saved and reused, card 845). It is one check command (typecheck, server tests, app checks, build)
