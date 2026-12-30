@@ -1750,13 +1750,14 @@ def board_part_problems(hub, old: str, new: str) -> list:
     held = lambda name: re.sub(r"^([^:()]+) \(from [^()]*\): ", r"\1: ", part(name))
     core = lambda name: re.sub(r"(?:\s*\([^()]*\))+$", "", name) or name
     ids = lambda name: {*hub.QUESTION_ID.findall(part(name)), *re.findall(r"\(was #\w+\)", part(name))}
-    pairs, lost, fresh = [], before, after[:]
+    # a ticked line looks first, and each for one with its own tick first: an open line never takes a ticked one's successor unseen
+    pairs, lost, fresh = [], sorted(before, key=lambda a: a[0] != "x"), after[:]
     for same in (lambda a, b: a[1:] == b[1:], lambda a, b: a[2] == b[2], lambda a, b: a[1] == b[1] and part(a[2]) == part(b[2]),
                  lambda a, b: a[1] == b[1] and held(a[2]) == PART_FROM.sub(r"\1: ", part(b[2]), count=1),
                  lambda a, b: a[1] == b[1] and core(a[2]) in part(b[2]), lambda a, b: ids(a[2]) & ids(b[2]), lambda a, b: core(a[2]) in part(b[2])):
         lost, tried = [], lost
         for a in tried:
-            b = next((b for b in fresh if same(a, b)), None)
+            b = next((b for b in sorted(fresh, key=lambda b: b[0] != a[0]) if same(a, b)), None)
             if b:
                 fresh.remove(b)
                 pairs.append((a, b))
@@ -4978,6 +4979,14 @@ def board_part_selftest() -> None:
                          ("Builder: tile", "Painter (from Builder): bell"), ("web: tile -> asked", "phone: tile -> asked")):
             one(board(two, f"[ ] #7 {was}"), board(two, f"[ ] #7 {now}"), "vanished", f"`- [ ] #7 {was}`")
         one(board(two, "[ ] #7 tile -> asked", "[ ] #7 tile -> not due"), board(two, "[ ] #7 tile -> live"), "vanished")  # two lines never become one
+        # nor an open one and a ticked one, whichever stands first: the ticked line keeps its own successor
+        twins = ["[ ] #7 tile -> web", f"[x] #7 tile -> phone, {sha}"]
+        later = [f"[x] #7 tile -> phone, live in {sha}", f"[x] #7 Painter (from Builder): tile -> live in {sha}"]
+        for lines in (twins, twins[::-1]):
+            one(board(two, *lines), board(two, later[0]), "vanished", "`- [ ] #7 tile -> web`")
+            one(board(two, *(x.replace("tile", "Builder: tile") for x in lines)), board(two, later[1]), "vanished", "`- [ ] #7 Builder: tile -> web`")
+            for kept in (["[ ] #7 tile -> asked", "[x] #7 tile -> phone, seen"], ["[x] #7 tile -> phone, seen", "[ ] #7 tile -> asked"]):
+                none(board(two, *lines), board(two, *kept))
         one(board(two, "[ ] #7 tile -> asked"), board(two, "[x] #7 tile -> done"), "ticked without proof")
         # a tick may name the card it went to in words, also one the part named before
         for more in (" moved to card 8", " -> cards 9 and 8", " -> Cards #9, 8"):
