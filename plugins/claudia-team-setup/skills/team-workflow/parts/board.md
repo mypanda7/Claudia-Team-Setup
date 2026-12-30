@@ -73,10 +73,14 @@ session. The grouped view is a file beside the board (P270).
   - The push hold does not take a card out of Ready to push, as the wait for the push word does not (PS59).
 - Every approved part has its own tick line under `## Subtasks` (card 985): `- [ ] #<card> <part> (<question id>)`, written by the
   session that asks, when it asks; a yes typed in a session gets its line in the same turn. It is ticked only with a commit, a record
-  (`record-<x>.md`), the new card (`#<n>`) or the owner's words in quotes. `records-commit` prints, and never stops on, an open line that
-  vanishes, a tick without that proof, a line still open on a card that closes or leaves the board (each with the line to paste), and, in one
-  line a save, the cards that close with no such line, or leave the board so without having shown closed. A card closes when its current
-  Stage starts with live, pushed, closed, "done in" or "done live" (after a date and its source at most; "done" alone does not count), or
-  Claudia moved it to Live / Done, and that part has none of the words the check knows for a hold or for something open, waiting or in work.
+  (`record-<x>.md`), the new card (`#<n>`, `card <n>` or `cards <n> and <n>`, on the board) or the owner's words in quotes.
+  `records-commit` prints, and never stops on, an open line that vanishes, a tick without that proof, a line still open on a card that closes or leaves the board (each with the line to paste), and, in one
+  line a save, the cards that close with no such line, or leave the board so without having shown closed. These lines come last, right
+  before `committed ...` or the STOP line. The part is the words before " -> ", its status what follows: a line whose status alone changed, or
+  that another session took over (`<session>: <part>`, then `<other session> (from <session>, <date>): <part>`), has not vanished,
+  nor has one that keeps its question id, however it is reworded.
+  A card closes when its current Stage starts with `Column: Done.`, or with live, pushed, closed, "done in" or "done live" (after a date and
+  its source at most; "done" alone does not count), or Claudia moved it to Live / Done, and that part has none of the words the check knows
+  for a hold or for something open, waiting or in work ("next builds" is none).
   So the close of a mixed Stage can be missed, and one whose leftover is told in other words still prints. A question id alone is no proof.
   Lines of a card gone before the save are not read (card 985).
