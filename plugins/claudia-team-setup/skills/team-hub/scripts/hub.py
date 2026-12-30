@@ -11858,10 +11858,13 @@ class PhoneHandler(Handler):
             if origins != [self.scheme + host]:
                 return self.refuse(403)
             if self.headers.get("X-Hub-Phone") is None:
-                said = "open" if hub.chat.phones.accepting() else "closed"
-            else:
-                claim = self.claim()
-                said = hub.chat.phones.state(*claim) if claim else "out"
+                if self.read_body(0) is None:
+                    return
+                said = b'{"state":"open"}' if hub.chat.phones.accepting() else b'{"state":"closed"}'
+                # no key here: this browser's page cookie ends, else `/` stays a page it cannot use; the cookie stays good for the phone's other window
+                return self.out(200, said, "application/json", more=(("Set-Cookie", "__Host-page=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict"),))
+            claim = self.claim()
+            said = hub.chat.phones.state(*claim) if claim else "out"
             return self.js(200, {"state": said}) if self.read_body(0) is not None else None
         if method == "POST" and path == "/api/phone/ask":
             if origins != [self.scheme + host]:
@@ -17875,6 +17878,8 @@ def phone_rig(tmp):
         finally:
             c.close()
         if p == door[0]:
+            ends = path == "/api/phone/state" and got[0] == 200 and hd.get("X-Hub-Phone") is None
+            assert ("set-cookie" in got[1]) == (ends or path == "/api/phone/login" and got[0] == 200), "a page cookie is set or ended where it should not be, or is not: %s %s %s" % (method, path, got)
             assert got[1].get("cache-control") == "no-store" and got[1].get("server", "").strip() == "web", (method, path, got[1])
             assert hubs[-1].key.encode() not in got[2] and hubs[-1].key not in str(got[1]), "the hub key went to the phone door: " + path
         return got
@@ -18103,6 +18108,20 @@ def phone_inside_selftest(tmp):
         assert ask(door[0], "POST", "/api/phone/ask", b"{}")[2] == b'{"state":"closed"}'
         assert (len(cs.nonces), a.seq) == seen, "a caller nobody approved, `state` or `ask` wrote the shared nonce store"
         Handler.read_body = read
+
+        # who holds no key and asks how it stands: the answer ends that browser's page cookie, whatever came along, and the cookie stays good for the phone's other window
+        told = []
+        for heads in (a.cookie, {"Cookie": "__Host-page=" + "0" * 64}, None):
+            code, h, body = ask(door[0], "POST", "/api/phone/state", heads=heads)
+            name, *flags = h.get("set-cookie", "").split("; ")
+            assert name == "__Host-page=" and sorted(flags) == ["HttpOnly", "Max-Age=0", "Path=/", "SameSite=Strict", "Secure"], "a phone without its key keeps its page cookie: %s" % h
+            told.append((code, {k: v for k, v in h.items() if k != "date"}, body))
+        assert told[0] == told[1] == told[2] and told[0][::2] == (200, b'{"state":"closed"}'), "the answer tells what cookie came along: %s" % told
+        assert b"Private space" in ask(door[0], "GET", "/")[2], "without the cookie it is not the request page"
+        assert b'data-door="phone"' in ask(door[0], "GET", "/", heads=a.cookie)[2] and ask(door[0], "GET", asset, heads=a.cookie)[0] == 200, "the phone's other window was shut out"
+        for heads, body, want in (({"Origin": "https://evil.test"}, b"", 403), ({"Origin": None}, b"", 403), ({"Host": "evil.test"}, b"", 403), ({}, b"{}", 413)):
+            code, h, _ = ask(door[0], "POST", "/api/phone/state", body, dict(a.cookie, **heads), cut=want)
+            assert code == want and "set-cookie" not in h, "a refused request ended the page cookie: %s %s" % (code, h)
 
         # once each: a sign-in, a signed request; and the body is the one that was signed
         again = a.prove("/api/phone/login")
