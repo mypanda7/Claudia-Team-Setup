@@ -12228,22 +12228,44 @@ def ping_ask(project, host, pair, sub, text):
 
 
 def ping_send(to, heads, body):
-    """Sends it. What the service said, in the log's fixed words: `sent`, `gone`, or `failed: <service> <status>` with its reason when it gives one, by name only from PING_WHY."""
-    c = PING_LINE(to[0], 443, timeout=PING_SECS)
+    """Sends it. What the service said, in the log's fixed words: `sent`, `gone`, or `failed: <service> <status>` with its reason when it gives one, by name only from PING_WHY.
+    The whole answer has PING_SECS from the request on, then the line is cut: the timeout alone starts again with each piece."""
+    c, late, limit = PING_LINE(to[0], 443, timeout=PING_SECS), [], None
+
+    def cut():
+        late.append(True)
+        try:
+            socket.socket.shutdown(line, socket.SHUT_RDWR)  # past SSLSocket's own, which takes the TLS state from under a read
+        except OSError:
+            pass
+
     try:
         c.request("POST", to[1], body, heads)
-        r = c.getresponse()
-        if 200 <= r.status < 300:
-            return "sent"
-        if r.status in (404, 410):
-            return "gone"
-        said = "failed: %s %d" % (next(s for s in ("apple", "google", "mozilla") if s in to[0]), r.status)
-        try:
-            why = json.loads(r.read(1024))["reason"]
-        except (OSError, ValueError, LookupError, TypeError, RecursionError, http.client.HTTPException):
-            return said
-        return said + " " + (why if why in PING_WHY else "other")
+        line, limit = c.sock, threading.Timer(PING_SECS, cut)  # the socket itself: http.client lets go of it when the answer closes the line
+        limit.daemon = True
+        limit.start()
+        with http.client.HTTPResponse(line, method="POST") as r:  # not getresponse: it keeps no status when the header lines break off
+            try:
+                r.begin()
+            except (OSError, http.client.HTTPException):
+                if not isinstance(r.status, int):
+                    if late:
+                        raise TimeoutError from None
+                    raise
+                r.close()  # nothing more to read
+            if 200 <= r.status < 300:
+                return "sent"
+            if r.status in (404, 410):
+                return "gone"
+            said = "failed: %s %d" % (next(s for s in ("apple", "google", "mozilla") if s in to[0]), r.status)
+            try:
+                why = json.loads(r.read(1024))["reason"]
+            except (OSError, ValueError, LookupError, TypeError, RecursionError, http.client.HTTPException):
+                return said
+            return said + " " + (why if why in PING_WHY else "other")
     finally:
+        if limit:
+            limit.cancel()
         c.close()
 
 
@@ -12864,7 +12886,7 @@ def ensure_action(hl, version):
 def ensure_last(state_dir, name="-ensure.log"):
     """The text after the timestamp of the last ensure log line, or "" (P234)."""
     try:
-        with open(os.path.abspath(state_dir) + name, encoding="utf-8") as f:
+        with open(os.path.abspath(state_dir) + name, encoding="utf-8", errors="replace") as f:
             return f.read().splitlines()[-1].split(" ", 1)[1]
     except (OSError, IndexError, ValueError):
         return ""
@@ -12889,7 +12911,7 @@ def ensure_log(state_dir, kind, reason, once=False, name="-ensure.log"):
     tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
     try:
         try:
-            with open(path, encoding="utf-8") as f:
+            with open(path, encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
         except FileNotFoundError:
             lines = []
@@ -18819,6 +18841,15 @@ def phone_ping_selftest(tmp):
             if code is None:  # the line is cut
                 self.close_connection = True
                 return
+            if isinstance(code, list):  # raw pieces, each after its wait
+                self.close_connection = True
+                try:
+                    for wait, piece in code:
+                        time.sleep(wait)
+                        self.wfile.write(piece)
+                except OSError:  # the other side has cut the line
+                    pass
+                return
             code, said = code if isinstance(code, tuple) else (code() if callable(code) else code, b"")
             self.send_response(code)
             self.send_header("Location", "http://127.0.0.1:%d/followed" % service.server_address[1])
@@ -18995,7 +19026,35 @@ def phone_ping_selftest(tmp):
             said = lined(None)
             assert len(said) == 1 and re.fullmatch(r"failed: no line, [A-Za-z]+", said[0]), "a line that is cut: %s" % said
             assert lined(201) == ["sent"], "no ping after a line that was cut"
+            # an answer that comes in slowly has one time for all of it; a quick one in two pieces is read whole
+            globals()["PING_SECS"] = 2
+            head = b"HTTP/1.1 400 Bad\r\nContent-Length: 500\r\n"
+            for why, answer, want in (("text", [(0, head + b"\r\n")] + [(0.3, b"x")] * 40, "apple 400"), ("header lines", [(0, head)] + [(0.3, b"X-%d: y\r\n" % i) for i in range(40)], "apple 400"),
+                                      ("first line", [(0.3, b"H")] * 40, "no line, TimeoutError"), ("answer", [(12, b"")], "no line, TimeoutError")):
+                t0 = time.monotonic()
+                said, took = lined(answer), time.monotonic() - t0
+                assert took < 7, "a slow %s held the pings %.1f seconds, with 2 for all of it" % (why, took)
+                assert said == ["failed: " + want], (why, said)
+                assert lined(201) == ["sent"], "no ping after a slow " + why
+            globals()["PING_SECS"] = 10
+            said = lined([(0, b'HTTP/1.1 400 Bad\r\nContent-Length: 27\r\n\r\n{"reason":"Bad'), (0.5, b'DeviceToken"}')])
+            assert said == ["failed: apple 400 BadDeviceToken"], said
+            assert until(lambda: not [t for t in threading.enumerate() if isinstance(t, threading.Timer) and "ping_send" in t.function.__qualname__], 3), "a ping's timer was left behind"
+            # bytes that are no text in the log: the pings go on, and so do the lines
             answers.clear()
+            with open(sd + "-pings.log", "rb") as f:
+                clean = f.read()
+            with open(sd + "-pings.log", "ab") as f:
+                f.write(b"\xff\xfe\n")
+            before = clean.decode().splitlines()
+            assert through() and through(), "bytes that are no text in the log ended the pings"
+            got.clear()
+            with open(sd + "-pings.log", encoding="utf-8") as f:
+                text = f.read().splitlines()
+            assert text[:len(before)] == before and [l.split(" ", 1)[1] for l in text[len(before) + 1:]] == ["ping sent"] * 2, text
+            assert ensure_last(sd, "-pings.log") == "ping sent"
+            with open(sd + "-pings.log", "wb") as f:
+                f.write(clean)
             globals()["ping_note"], before = lambda *a: {}["SECRETWORD"], len(sends())
             try:
                 cs.phones.ping("a test")
