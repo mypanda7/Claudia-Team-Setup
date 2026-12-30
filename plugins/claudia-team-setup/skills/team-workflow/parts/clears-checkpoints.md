@@ -104,7 +104,7 @@
       switches Remote Control on at that turn (P195).
     - A `WAKE` request is never triaged and never a task: the asked session sends that `WAKE` and does nothing
       else (P198). Neither that turn nor a turn `WAKE` started is a task close, so no clear follows it (P198).
-    - `WAKE` is never triaged, never a piece and needs no reply (P195).
+    - `WAKE` is never triaged, never a piece and needs no reply (P195); open steps: see "Threshold" (card 990).
   - Waking a closed session can switch its Remote Control on by itself: note its state before you
     wake it, and switch it off again if it was off (P195).
   - Each switch may need the owner's approval in the app, and switching on may need them at the
@@ -139,7 +139,9 @@ Long histories are re-read on every turn, so sessions stay short and the detail 
   owner still waits, and it clears as soon as that is done (owner, 2026-12-27, card 990). The steps are those of "Step 12,
   clears", Remote Control included. Marshal checks the limit on every sweep and names each session over it; whoever keeps
   the sweep sends `WAKE` to a cleared session whose checkpoint has a `WATCH:` line
-  (owner, 2026-12-27, card 990). `list_events` prints "showing N of M messages", and M is the count; it cannot read the
+  (owner, 2026-12-27, card 990) or still names open steps, never one on a standing hold (owner, 2026-12-30,
+  card 990); steps that wait for the owner or another session do not count, and the woken session goes on with the rest
+  (card 990). `list_events` prints "showing N of M messages", and M is the count; it cannot read the
   calling session itself, so at each task close the main session also checks every standing sub session and the OTHER
   main session (its id in `.handoff/team-sessions.json`). One that is past the limit and passes the check before any
   clear is sent `[claudia-team-setup:<its name>]` + `RESET: threshold from <own name>`, also when you started it (card 990);
