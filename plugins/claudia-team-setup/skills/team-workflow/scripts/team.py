@@ -2305,11 +2305,6 @@ def hide_commits(line: str, repo, project=None) -> str:
                        and not ID_AS_VALUE.search(line[:m.start()]) else m[0], line)
 
 
-# P158 (owner, 2026-12-12): nor is one that is a middle part of a web link's path (a source permalink); a token
-# after "?", "#" or "=" is still stopped. The builder's limits, not the owner's: the link ending just before the id
-# is plain (no port, "user@" or "%"), and no "?", "#" or "=" stands anywhere before it in its unbroken word, so one
-# typed inside another link's query or fragment does not count, quoted or bracketed there or not.
-URL_SHA = re.compile(r"(?<!\S)([^\s?#=]*https?://[\w.-]+(?:/[\w.~+-]+)*/)[0-9a-f]{40}(?=/[\w.~+-])")
 # A line that is only a name, a password read from the environment and its "," or ";". Nothing else may stand on
 # it, so no typed value rides along; the closing mark keeps a fallback typed on the next line from continuing it.
 # Only the word and its separator are dropped, so the names stay on the line for the other shapes.
@@ -2655,12 +2650,11 @@ def added_pieces(repo, *args, at: str = ""):
 
 def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: list = None, at: str = "", text: str = None,
                   marks: list = None) -> bool:
-    """A secret shape in one added line, as both commit guards read it: a full id git proves to be a commit is not one (hide_commits),
+    """A secret shape in one added line, as both commit guards read it: a full id, in a link too, is not one when git proves it is a commit (hide_commits),
     nor is a line that only reads a password from the environment (owner, 2026-12-09), nor a value written as
     code (P120, limits above CODE_VALUE). Where a made-up value may stand, such a line is one only if it holds
     a real key format or a value from the repo's secret settings files (owner, 2026-12-09, P124). Those places
-    are the MADE_UP_OK paths, and only with the repo given (P124). A commit id in a web link's path is not one
-    either (URL_SHA, P158). Nor is a bare literal or a quote-free call (P196, above LITERAL). The built page has
+    are the MADE_UP_OK paths, and only with the repo given (P124). Nor is a bare literal or a quote-free call one (P196, above LITERAL). The built page has
     its own narrow exceptions (card 723, above BUILT_HASH), read from the index or from the commit `at` (card 871).
     `text` is the file's exact line, for the checked list (card 990, line_mark); `marks` gets the fingerprint of one not listed."""
     if path == PAGE + "/sync-manifest.json" and (MANIFEST_HASH.fullmatch(line) or proven_watched(line, repo, project, at)):
@@ -2679,7 +2673,6 @@ def shaped_secret(line: str, path: str = "", repo=None, project=None, notes: lis
                 line = f"{m[1]}  {m[3]}"
         packed = re.fullmatch(r"assets/[^/]+\.js", name)
     raw = line
-    line = URL_SHA.sub(r"\1gitsha", line)
     line = hide_commits(line, repo, project)
     source = SOURCE_FILE.search(path)
     py = path.endswith(".py")
@@ -7881,17 +7874,19 @@ def git_selftest() -> None:
                     f"{tk}: v.literal('{typed}'),", f"{tk}: v.text()", f"{tk}: ab.cdefgh.ijklmn,",
                     f"{tk}: v.text(), {kw}: '{typed}',", f"{tk}: v.text(),{typed}", f"{tk}: a.b(123456789),"):
             assert shaped_secret("+" + bad), ("P120 stops", bad)
-        sha = "ab12" * 10  # P158: built here, so this file holds no 40-hex
+        sha = "ab12" * 10  # card 990: a full id in a link passes only when git proves it; built here, so this file holds no 40-hex
+        real = run_git(c, "rev-parse", "HEAD").strip()
         link = "+# https://example.com/a/+/"
-        for ok in (f"{link}{sha}/f.cpp#61", f"+https://example.com/{sha}/f", f"+see [x](https://example.com/{sha}/f)",
-                   f"+**https://example.com/{sha}/f**"):
-            assert not shaped_secret(ok), ("P158: a commit id inside a link path passes", ok)
+        for form in (link + "%s/f.cpp#61", "+https://example.com/%s/f", "+see [x](https://example.com/%s/f)",
+                     "+**https://example.com/%s/f**"):
+            assert shaped_secret(form % sha, "a.md", c), ("990: a made-up id in a link stops", form)
+            assert not shaped_secret(form % real, "a.md", c), ("990: a real commit in a link passes", form)
         for bad in (f"{link}f?id={sha}/x", f"{link}f#{sha}/x", f"{link}id={sha}/x", f"{link}{sha}",
                     f"{link}f?u=https://e.io/{sha}/x", f"{link}f?u='https://e.io/{sha}/x",
                     f"{link}f?u=(https://e.io/{sha}/x)", f"{link}f#<https://e.io/{sha}/x",
                     f"+id=https://e.io/{sha}/x", f'+href="https://e.io/{sha}/x"', f"+https://u:{sha}/x@example.com",
                     f"{link}{sha}/f {tk}={typed}"):
-            assert shaped_secret(bad), ("P158 stops", bad)
+            assert shaped_secret(bad), ("a code in a link stops", bad)
         # P196: a bare literal is no secret, nor in program source a call with no quoted text
         sc = "sec" + "ret"
         for path, ok in (("a.ts", f"const needs{big} = false;"), ("a.ts", f"  has{kw.title()}: false,"),
