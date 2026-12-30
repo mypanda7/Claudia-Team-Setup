@@ -38,7 +38,7 @@ the result files, the commits, a turn folder path and the shared memory digest. 
    Your job in a piece: 1 positive and 2 negative tests (owner, 2026-12-07; agent file, "Lean"; the least, not the limit, for code real users
    run or that saves their data, PS54),
    the ones on the brief's `TESTS:` line, one round per card ("Check, QA, audit", items 19 and 20, card 842),
-   started once the check command is clean, never waiting for it in a sleep loop, with your QA start and verdict times on
+   started once the check command is clean (a single app card: before it, `parts/chain.md`, step 6, card 1013), never waiting for it in a sleep loop, with your QA start and verdict times on
    a `TIMES:` line (items 1 and 20, card 842),
    plus the checks the brief names, every screen width and mode it names among them (owner,
    2026-12-14, P190); until live there is no abuse case or security probe and the negative tests come from the likelihood-and-harm ranking (`team-workflow` skill, "Lean until live"), the refused-access test of

@@ -49,7 +49,8 @@ For each one:
 1. Read the project's CLAUDE.md, the digest and the preflight sheet the brief names.
 2. Build by the agent file. Make ONE local commit when every VERIFY check is green.
 3. Right after the commit, before any long test, send the sender the commit id in one line, so a security check can
-   start (owner, 2026-12-25, PS88); only a piece with a security check needs the line (PS88). Then write the `## Result` section of the record (P197) in the turn folder where the brief says, and reply to the sender with its
+   start (owner, 2026-12-25, PS88); only a piece with a security check needs the line (PS88). Then write the `## Result` section of the record (P197) in the turn folder where the brief says: run each check through
+   `team.py records run` right after the commit, then `team.py records handoff <record>` until it says ok (card 1013). Then reply to the sender with its
    path, the commit hash and the VERIFY results in at most 10 lines, or with `STATUS: BLOCKED` and
    the one question.
    The record carries the `Parity:` line as the executor's Result template defines it (P265).

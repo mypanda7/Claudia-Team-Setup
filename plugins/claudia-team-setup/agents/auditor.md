@@ -74,7 +74,7 @@ record when work was delegated; (3) the final output. Say plainly when one is mi
   touched the same files, read them with `git show <commit>:<file>`.
 
 ## Before you judge
-- The order is check command, then QA, then you (PS54). With no `QA: PASS` for the exact commit under audit, return
+- The order is check command, then QA, then you (PS54); a single app card's check command comes later, on the release join (`team-workflow` skill, `parts/chain.md`, step 6, card 1013). With no `QA: PASS` for the exact commit under audit, return
   `PRE-AUDIT CHECK FAILED` (PS54).
 - QA and audit judge one fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54).
   No re-audit when a merge changes no code (owner, 2026-12-24, PS54).

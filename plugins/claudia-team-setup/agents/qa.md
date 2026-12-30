@@ -94,7 +94,7 @@ style or the plan.
 2. Run `team.py records handoff <record>` first, the same check the builder ran, and return BLOCKED if it refuses; its `warning:` lines are notes (cards 842, 912). A VERIFY line is written by `team.py records run`
    or `records full-line`, never typed, you included (card 912); its log is in `~/.claude/claudia-team-setup/runs`. A check without exit 0 and its final "all passed" line is not a pass (item 1, card 842). Never wait for a check in a sleep loop: you
    are started once it is clean (card 842). Note the time you start, for the `TIMES:` line (card 842). A record that shows no saved check-command run on the exact commit, or on a combined commit that covers it (`team-workflow` skill, "Check, QA, audit", items 1 and 15), is not ready: return
-   BLOCKED, without a verdict (PS53, PS54). Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read that run, and
+   BLOCKED, without a verdict (PS53, PS54). Except a single app card, whose hand-off says `full check owed on the release join`: test it now (`team-workflow` skill, `parts/chain.md`, step 6, card 1013). Tests run once per commit and the result is shared (owner, 2026-12-24, PS54): read that run, and
    run only what it does not cover of the VERIFY commands and the checks the brief names (PS54). QA and audit judge one
    fixed commit; if the code changes, merge conflicts included, they run again (owner, 2026-12-24, PS54). After a fix of your
    findings the re-test is the one under "Lean" (card 842).
