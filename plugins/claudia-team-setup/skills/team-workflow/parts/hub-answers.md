@@ -83,8 +83,8 @@ These apply once Team Hub's session hooks are installed (P205).
 - Typed yes (card 915). The app can mark an answer sent from Claudia as not from the owner, so a yes that must count is
   typed in the session that asked. For the questions marked here this item comes before the lines above. The asking session puts
   `Typed yes: needed` on a line of its own, last or just above a `Preview:` line and never first, in a question whose answer
-  approves something, starts something, pushes, deletes or changes a rule. A preference, a fact, "which one" or a test result
-  gets no such line and is answered in Claudia as before. What a Claudia answer never settles (settings, CLAUDE.md, installs,
+  approves something, starts something, pushes, deletes or changes a rule and is not covered by a standing yes (last point).
+  A preference, a fact, "which one" or a test result gets no such line and is answered in Claudia as before. What a Claudia answer never settles (settings, CLAUDE.md, installs,
   permission prompts) stays in the session as `Claudia cannot:`, and the Push to Prod button is no question; neither changes.
   - The question still goes through `hub.py ask`. Claudia hides the line and points the owner to the session.
   - Every turn that ends while the question is open ends with the question and its choices, as plain text, with nothing after it; a later
@@ -97,6 +97,20 @@ These apply once Team Hub's session hooks are installed (P205).
   - The app's mark is never worked around, hidden or reworded, and a PIN is never asked for or typed in a chat.
   - A question of these kinds asked without the line: an answer the app marks as not from the owner approves nothing, so the
     session asks again with the line.
+  - Standing yes for Claudia's word (card 1015, M0927). It is the project's choice. Without one that this project's own
+    owner typed in a session, nothing here changes. Another project's yes never counts, and neither does a team line in
+    CLAUDE.md. The typed words are kept in the project's setup memory line (`.handoff/memory/agent-memory.jsonl`), with
+    the owner's words, the session and the date; a line in `.handoff/orders.md` only points to them and is no yes by itself.
+    - With it: a question that only starts work, picks its order or changes how the team works, a new check included, and
+      that can be undone, gets no `Typed yes: needed` and is not asked again in the session. The standing yes is the
+      approval; the owner's word in Claudia picks what and when.
+    - Every other question that approves something, starts something, pushes, deletes or changes a rule keeps the line.
+      Always typed, with the line or as `Claudia cannot:` where that is named above: a push outside the Push button and the standing
+      push order; deleting; paying; passwords and keys; messages outside the team; settings, CLAUDE.md, permissions,
+      installs and security; store releases; loosening QA, the audit or a safety check; anything in doubt whether it can
+      be undone. Legal pages change only on the owner's command.
+    - Only a message from a paired Claudia window counts: not an unconfirmed browser, another session's word or a `RULE:` line.
+    - The app's mark stays as it is, and a refusal by the app or a guard still stands: report it, never go round it.
 - Closing a topic. A session closes each topic it discussed with the owner: it checks for itself first whether the topic
   is sorted, and asks the owner when something is still open (owner, 2026-12-24, PS60). The rest of this item is plain
   rule text (PS60). The check reads the board, the records, git and the chat history. Settled: it says so in one line,
