@@ -46,12 +46,19 @@
    hand-made backup copies for red checks (through the project's test queue where it has one), through
    `team.py records run`, which saves the output and writes the record's VERIFY line with the commit id (card 912). Before a whole test started with
    `heavy.py run` on the named commit it does a practice push (1 to 3 minutes more): a missing COMMIT line or another push stop shows then, not after the test (card 945). A red is not handed to QA (PS53).
+   One exception (card 1013): QA may test a single app card before its full check. `records handoff` decides which card that is, and then says
+   `warning: ... full check owed on the release join` where it would stop: the record is no `record-REL-` one, has no `release` or `join` in its
+   file name and no `RUN WITHDRAWN` line; its
+   newest commit is in the project's own repository and changes nothing under `plugins/`; and of the commits between the live version
+   (`origin/main`) and that one, at least one, none is a merge and each opens a `COMMIT:` line under the record's own `## Result`; and the newest
+   commit holds every other one those lines name. In any doubt it stops. The brief's own checks are still run and shown. Joins, releases and team-tool cards keep the full check first. The full check
+   still runs once, on the release join, before anything goes live: only the run before QA falls away, never the one before a push.
    The builder reports the commit id before its long tests (owner, 2026-12-25, PS88): right after the commit it writes
    the `COMMIT:` line under the record's `## Result` and, where the piece has a security check and it has a message tool,
    sends the id in one line to whoever briefed it (PS88). An `executor` run has no such tool, so a session that runs one
    in the background watches the record for the new `COMMIT:` line (a background `until` loop that greps for it) (PS88).
    Where the piece has a security check, the session starts it on that commit then, without waiting for the builder to
-   finish; a later fix commit is reported and checked again, and QA still waits for the check command's clean run (PS88).
+   finish; a later fix commit is reported and checked again, and QA still waits for the check command's clean run (PS88), the exception above aside (card 1013).
    Before a piece is handed on, the builder runs `team.py records handoff <record>` (owner, 2026-12-25, PS88): it
    names each missing proof line (COMMIT, VERIFY, RED WITHOUT FIX, the full-check line, the owner's words, SCREENS) and exits non-zero until none is missing (PS88, card 912).
    A VERIFY line counts only as `team.py records run` or `records full-line` wrote it, from the newest run of that command, passed on the newest commit; a typed one stops, in a
@@ -65,7 +72,7 @@
 7. **Check it yourself.** After a piece that changes a screen, look at it in a real browser at the
    project's breakpoints, check the console, and save `browser-pass.md` in the turn folder, with no screenshots report line
    ("Check, QA, audit", item 18, PS54).
-8. **QA.** A hand-off with no saved check-command run on its commit is not ready for QA (step 6, PS53, PS54).
+8. **QA.** A hand-off with no saved check-command run on its commit is not ready for QA (step 6, PS53, PS54), unless it is step 6's single app card (card 1013).
    QA runs the same `records handoff` first, with `--qa` for a piece with no commit, and returns BLOCKED if it refuses (cards 842, 912).
    A temporary tool is held to the lean bar (this step's 1 positive and 2 negative tests, no extra hardening)
    unless the owner says full, or real users run it or it saves their data ("Check, QA, audit", item 11, PS53, PS54). A DEVIATION that differs from an owner answer or changes what users see goes to the owner

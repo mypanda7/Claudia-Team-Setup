@@ -2878,17 +2878,45 @@ def brief_problems(n: str, parts: dict) -> list:
     return out
 
 
-def qa_start_problems(r: Path, n: str, text: str, qa: bool) -> list:
-    """card 842 step 3: testing starts only with a clean full check on the newest commit, the owner's words and the
-    screens to check on record. rec_handoff judges the proof lines. It reads the record and looks up no saved run.
-    A piece with no commit owes the full check only with `--qa` (card 912)."""
+def owed_on_release(r: Path, n: str, result: str) -> bool:
+    """card 1013: a single app card, whose full check runs once on the release join: plain commits on top of the live version,
+    each on a COMMIT line of this Result. In any doubt False, so the stop stays."""
+    built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", result)
+    if re.search(r"(?i)release|join", Path(n).name):  # made with cherry-pick, no merge commit shows it
+        return False
+    if is_release(n) or not built or re.search(r"(?m)^RUN WITHDRAWN\b", result):  # the withdrawn run can be a red full check
+        return False
+    try:
+        if repo_top(r)[1]:
+            return False
+        ids = [run_git(r, "rev-parse", "--verify", x + "^{commit}").strip() for x in built]
+        last = ids[-1]
+        if any(commit_repo(x, last) for x in repos(r)[1:]):
+            return False
+        said = COMMIT_ID.findall(" ".join(re.findall(r"(?m)^COMMIT:.*", result)))
+        if run_git(r, "rev-list", "--max-count=1", *said, "^" + last):  # one the newest does not hold: QA would test only a part
+            return False
+        between = [x.split() for x in run_git(r, "rev-list", "--parents", f"refs/remotes/origin/main..{last}").splitlines()]
+        return bool(between) and all(len(x) == 2 and x[0] in ids for x in between) and not run_git(
+            r, "diff", "--name-only", "--no-renames", last + "^1", last, "--", "plugins/")
+    except SystemExit:  # no live version, or git cannot read a commit
+        return False
+
+
+def qa_start_problems(r: Path, n: str, text: str, qa: bool) -> tuple:
+    """(stops, notes). card 842 step 3: testing starts only with a clean full check on the newest commit, the owner's words
+    and the screens to check on record. rec_handoff judges the proof lines. It reads the record and looks up no saved run.
+    A piece with no commit owes the full check only with `--qa` (card 912); a single app card's is a note (card 1013)."""
     parts = sections(text)
     built = re.findall(r"(?m)^COMMIT:[ \t]*`?([0-9a-f]{7,40})\b", parts["Result"])
     repo = commit_repo(r, built[-1]) if built else None
-    out = []
+    out, notes = [], []
     if (qa or not no_commit(parts["Result"])) and not (repo and full_run_on(parts["Result"], repo, built[-1], part=not is_release(n))):
-        out.append(f"QA cannot start: no clean full check on the newest commit in {n}: run it, then write {FULL_RUN_FORM}")
-    return out + brief_problems(n, parts)
+        if owed_on_release(r, n, parts["Result"]):
+            notes.append(f"no full check on {built[-1][:9]} in {n}: full check owed on the release join")
+        else:
+            out.append(f"QA cannot start: no clean full check on the newest commit in {n}: run it, then write {FULL_RUN_FORM}")
+    return out + brief_problems(n, parts), notes
 
 
 def owed_problems(r: Path, parts: dict, text: str) -> list:
@@ -3191,7 +3219,9 @@ def rec_handoff(a) -> None:
         probs += stops
         record = p.name.startswith("record-") and text
         if a.qa or record:  # card 912: one check, so the builder sees what QA would, save the full check of a piece with no commit
-            probs += qa_start_problems(r, n, text, a.qa)
+            stops, soft = qa_start_problems(r, n, text, a.qa)
+            probs += stops
+            notes += soft
         if record:
             parts = sections(text)
             owed = owed_problems(r, parts, text)
@@ -3751,22 +3781,22 @@ def handoff_selftest() -> None:
 
         sha, later = commit("a.test.ts", "expect(1)\n"), commit("b.txt", "a fix\n")
 
-        def handoff_of(result: str, qa: str = "", brief: str = "", name: str = "P1") -> tuple:
+        def handoff_of(result: str, qa: str = "", brief: str = "", name: str = "P1", more: tuple = ()) -> tuple:
             (r / ".handoff" / "t1" / f"record-{name}.md").write_text(
                 "# Record P1\n\n## Owner words\nMake it red.\n\n## Brief\nSCREENS: none: a script\nCOMMIT: 1234abc\n" + brief + "\n## Result\n" + result + "\n## QA\n" + qa, encoding="utf-8")
-            p = subprocess.run([sys.executable, __file__, "records", "handoff", f".handoff/t1/record-{name}.md"], cwd=r,
+            p = subprocess.run([sys.executable, __file__, "records", "handoff", f".handoff/t1/record-{name}.md", *more], cwd=r,
                                capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, CLAUDE_PROJECT_DIR=tmp))
             return p.returncode, p.stdout + p.stderr
 
-        def ran(on: str, what: str = "check", name: str = "P1") -> str:
+        def ran(on: str, what: str = "check", name: str = "P1", ok: bool = True, at: Path = r) -> str:
             """A VERIFY line with its log and receipt, as `records run` or, for a label with a space, `records full-line` leaves them."""
             log, place = f"run_{secrets.token_hex(4)}", record_place(r / ".handoff" / "t1" / f"record-{name}.md")
             full = what in ("full check", "own selftests")
             line = f"VERIFY: {what if full else f'`{what}`'} on {on[:7]} -> exit 0" + ', "ALL PASSED of 15"' * full + f" (runs/{log}.log)"
             (runs_dir() / f"{log}.log").write_bytes(b"x")
             save_receipt(f"{receipt_tag(place)}-{log}", {
-                "record": place[1], "root": place[2], "argv": [log] if full else what.split(), "commit": run_git(r, "rev-parse", on).strip(), "order": time.time_ns(),
-                "log": log, "exit": 0, "ok": True, "sha256": hashlib.sha256(b"x").hexdigest(), "line": line, "full": full})
+                "record": place[1], "root": place[2], "argv": [log] if full else what.split(), "commit": run_git(at, "rev-parse", on).strip(), "order": time.time_ns(),
+                "log": log, "exit": 0, "ok": ok, "sha256": hashlib.sha256(b"x").hexdigest(), "line": line, "full": full})
             return line + "\n"
 
         one = f"COMMIT: {sha} a test\n"
@@ -4210,6 +4240,63 @@ def handoff_selftest() -> None:
                 (good, one, (".handoff/t1/answers.md",), "not a record")):
             code, out, before, now = fill(said, record, *more)
             assert code == 5 and want in out and "nothing written" in out and before == now, (said, record, want, code, out)
+
+        # card 1013: a single app card owes the full check to the release: a warning, and a stop in any doubt
+        live = "refs/remotes/origin/main"
+        base = run_git(r, "rev-parse", "HEAD").strip()
+        run_git(r, "update-ref", live, base)
+        first, second = commit("c.txt", "one\n"), commit("d.txt", "two\n")
+
+        def card(*ids, name: str = "P7", at: Path = r, extra: str = "", more: tuple = ()) -> tuple:
+            return handoff_of("".join(f"COMMIT: {x} a part\n" for x in ids) + extra + ran(ids[-1], name=name, at=at)
+                              + "RED WITHOUT FIX: not applicable: no test in it\nCLEAN-UP: none\n", name=name, more=more)
+
+        def stopped(case: str, *ids, want: str = "no clean full check", **how) -> None:
+            code, said = card(*ids, **how)
+            assert code == 5 and want in said and "Traceback" not in said, (case, code, said)
+
+        for more in ((), ("--qa",)):
+            code, said = card(first, second, more=more)
+            assert code == 0 and "hand-off ok" in said and re.search(rf"(?m)^warning: .*{second}.*full check owed on the release join", said), (more, code, said)
+        stopped("a commit in between that no COMMIT line names", second)
+        stopped("one named only as its base", second, extra=f"FILES: d.txt (on top of {first})\n")
+        stopped("the newest commit is not the last one", second, first)
+        stopped("a release", first, second, name="REL-2")
+        for name in ("release-x3", "x-Join"):  # made with cherry-pick, so no merge commit shows it
+            stopped(name, first, second, name=name)
+        red_run = ran(second, "npm test", "P7", ok=False)
+        log = re.search(r"runs/(\w+)", red_run)[1]
+        stopped("a red run", first, second, want="did not pass")
+        stopped("a red run that was withdrawn", first, second, extra=f"RUN WITHDRAWN: runs/{log}: it was red\n")
+        run_git(r, "update-ref", live, second)
+        stopped("already live", first, second, name="P8")
+        run_git(r, "update-ref", "-d", live)
+        stopped("no live version", first, second, name="P8")
+        run_git(r, "update-ref", live, base)
+        (r / ".claude-plugin").mkdir()
+        (r / ".claude-plugin" / "marketplace.json").write_text("{}", encoding="utf-8")
+        stopped("the project is the team repo", first, second, name="P8")
+        shutil.rmtree(r / ".claude-plugin")
+        subprocess.run(git + ["checkout", "-q", "-b", "side", base], check=True)
+        side = commit("e.txt", "side\n")
+        for ids in ((first, second, side), (side, first, second), (f"{first}, {side}", second)):  # QA would test only a part
+            stopped("a named commit the newest one does not hold", *ids, name="P8")
+        subprocess.run(git + ["checkout", "-q", "-"], check=True)
+        subprocess.run(git + ["merge", "-q", "--no-ff", "-m", "a join", "side"], check=True)
+        join = run_git(r, "rev-parse", "HEAD").strip()[:9]
+        stopped("a join", first, second, side, join, name="P8")
+        stopped("a join below the newest commit", first, second, side, join, commit("f.txt", "three\n"), name="P8")
+        subprocess.run(git + ["checkout", "-q", "--detach", second], check=True)
+        (r / "plugins").mkdir(exist_ok=True)
+        stopped("a plugin file", first, second, commit("plugins/g.txt", "x\n"), name="P8")
+        team = r / ".handoff" / "team"
+        subprocess.run(["git", "clone", "-q", tmp, str(team)], check=True)
+        run_git(team, "update-ref", live, second)
+        run_git(team, "checkout", "-q", "--detach", second)
+        run_git(team, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "a text")
+        (r / "CLAUDE.md").write_text(f"- TEAM REPO CLONE: {team.as_posix()}\n", encoding="utf-8")
+        stopped("a team repo commit", run_git(team, "rev-parse", "HEAD").strip()[:9], name="P8", at=team)
+        stopped("a commit both repos hold", first, second, name="P8")
 
 
 def tool_lines_selftest() -> None:

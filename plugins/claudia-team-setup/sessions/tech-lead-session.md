@@ -325,7 +325,7 @@ section); STATE YOU BUILD ON (facts as facts: signatures, payload keys, the star
 tool calls; the memory digest, trimmed to the lines the task's words touch.
 - Every brief sent to the Lead Developer carries a `VERIFY WITH:` line (owner, 2026-12-13, P188).
 - VERIFY is the narrow run (the changed tests or modules). The builder also runs the check command on a clean copy
-  of its commit before every hand-off to QA (`team-workflow` skill, "Check, QA, audit", PS53, PS54). Add the project's notes or docs
+  of its commit before every hand-off to QA (`team-workflow` skill, "Check, QA, audit", PS53, PS54), except for a single app card, whose full check runs on the release join (`parts/chain.md`, step 6, card 1013). Add the project's notes or docs
   check when the piece edits notes and CLAUDE.md names one.
 - Notes a feature owes go into ONE closing docs piece. A root-cause rule that must land with its
   code stays in that piece. A note that states a mechanism cites the source line that proves it.

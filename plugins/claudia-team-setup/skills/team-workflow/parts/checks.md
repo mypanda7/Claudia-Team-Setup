@@ -3,7 +3,8 @@
 ## Check, QA, audit
 The owner typed (in AI Project Manager, 2026-12-24): "let's implement all and add it to skill files so that we remember." (owner, 2026-12-24, PS54)
 
-The order is a rule (PS54): the check command, then QA, then the audit, all on one commit. The audit starts only
+The order is a rule (PS54): the check command, then QA, then the audit, all on one commit. One exception, for items 1, 4 and 20: a single app
+card's full check comes later, once on the release join and always before a push (item 2; `parts/chain.md`, step 6, card 1013). The audit starts only
 after QA passed that same commit (PS54). Where an older sentence in this skill or in an agent or session file
 disagrees with this list, the list wins (PS54).
 
