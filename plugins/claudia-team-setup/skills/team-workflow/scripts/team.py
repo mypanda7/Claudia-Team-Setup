@@ -1750,31 +1750,33 @@ def board_part_problems(hub, old: str, new: str) -> list:
     held = lambda name: re.sub(r"^([^:()]+) \(from [^()]*\): ", r"\1: ", part(name))
     core = lambda name: re.sub(r"(?:\s*\([^()]*\))+$", "", name) or name
     ids = lambda name: {*hub.QUESTION_ID.findall(part(name)), *re.findall(r"\(was #\w+\)", part(name))}
-    # a ticked line looks first, and each for one with its own tick first: an open line never takes a ticked one's successor unseen
-    pairs, lost, fresh = [], sorted(before, key=lambda a: a[0] != "x"), after[:]
-    for same in (lambda a, b: a[1:] == b[1:], lambda a, b: a[2] == b[2], lambda a, b: a[1] == b[1] and part(a[2]) == part(b[2]),
-                 lambda a, b: a[1] == b[1] and held(a[2]) == PART_FROM.sub(r"\1: ", part(b[2]), count=1),
-                 lambda a, b: a[1] == b[1] and core(a[2]) in part(b[2]), lambda a, b: ids(a[2]) & ids(b[2]), lambda a, b: core(a[2]) in part(b[2])):
-        lost, tried = [], lost
-        for a in tried:
-            b = next((b for b in sorted(fresh, key=lambda b: b[0] != a[0]) if same(a, b)), None)
-            if b:
-                fresh.remove(b)
-                pairs.append((a, b))
-            else:
-                lost.append(a)
 
     def proof(name, card):
         named = " ".join([name, *("#" + n for x in PART_CARDS.findall(name) for n in re.findall(r"[0-9]+[a-z]?", x))])
         return {*(x for x in COMMIT_ID.findall(name) if not hub.QUESTION_ID.fullmatch(x)), *PART_PROOF.findall(name),
                 *(n for n in re.findall(r"(?<!was )#([0-9]+[a-z]?)\b", named) if n in now and n != card)}
 
+    # a ticked line looks first, and each for one with its own tick first, then its own proof: an open line never takes a ticked one's successor unseen
+    pairs, lost, fresh = [], sorted(before, key=lambda a: a[0] != "x"), after[:]
+    for same in (lambda a, b: a[1:] == b[1:], lambda a, b: a[2] == b[2], lambda a, b: a[1] == b[1] and part(a[2]) == part(b[2]),
+                 lambda a, b: a[1] == b[1] and held(a[2]) == PART_FROM.sub(r"\1: ", part(b[2]), count=1),
+                 lambda a, b: a[1] == b[1] and core(a[2]) in part(b[2]), lambda a, b: ids(a[2]) & ids(b[2]), lambda a, b: core(a[2]) in part(b[2])):
+        lost, tried = [], lost
+        for a in tried:
+            b = min((b for b in fresh if same(a, b)), key=lambda b: (b[0] != a[0], not proof(a[2], a[1]) & proof(b[2], b[1])), default=None)
+            if b:
+                fresh.remove(b)
+                pairs.append((a, b))
+            else:
+                lost.append(a)
+
     line = lambda tick, n, name: f"`- [{tick}] #{n} {name}`"
     out = [f"card {n}: an open part vanished; put it back, or tick it with its proof: {line(' ', n, name)} (card 985)"
            for tick, n, name in lost if tick == " " and n in was]
     for (tick, _, had), (ticked, n, name) in pairs + [((" ", "", ""), b) for b in fresh]:
-        if tick == " " and ticked == "x" and (n in was or n in now) and not (
-                proof(name, n) - proof(had, n) or proof(status(name), n) - proof(status(had), n)):  # a new status may name what the part named before
+        twin = {x for t, c, text in before if t == "x" and c == n and part(text) == part(had) for x in proof(text, n)}  # shown before, for another line
+        if tick == " " and ticked == "x" and (n in was or n in now) and not (  # a new status may name what the part named before
+                proof(name, n) - proof(had, n) | proof(status(name), n) - proof(status(had), n)) - twin:
             out.append(f"card {n}: a part is ticked without proof; write {line('x', n, name + ' ' + PART_ASK)} (card 985)")
     out += [f"card {n} closes or leaves the board with a part still open; when it is built, moved or dropped write "
             f"{line('x', n, name + ' ' + PART_ASK)} (card 985)" for tick, n, name in after if tick == " " and n in closing]
@@ -4987,6 +4989,11 @@ def board_part_selftest() -> None:
             one(board(two, *(x.replace("tile", "Builder: tile") for x in lines)), board(two, later[1]), "vanished", "`- [ ] #7 Builder: tile -> web`")
             for kept in (["[ ] #7 tile -> asked", "[x] #7 tile -> phone, seen"], ["[x] #7 tile -> phone, seen", "[ ] #7 tile -> asked"]):
                 none(board(two, *lines), board(two, *kept))
+            # the open one is ticked in the same save: the twin's old proof is not its own, a new one is
+            for more, prints in ((", done", True), (f", {sha}", True), (f", {other[:6]}b", False), (" in record-7-web.md", False)):
+                ticks = [f"[x] #7 tile -> web{more}", later[0]]
+                for new in (ticks, ticks[::-1]):
+                    (lambda *b: one(*b, "ticked without proof") if prints else none(*b))(board(two, *lines), board(two, *new))
         one(board(two, "[ ] #7 tile -> asked"), board(two, "[x] #7 tile -> done"), "ticked without proof")
         # a tick may name the card it went to in words, also one the part named before
         for more in (" moved to card 8", " -> cards 9 and 8", " -> Cards #9, 8"):
