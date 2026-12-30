@@ -12048,13 +12048,18 @@ def phone_ok(host, port):
 
 
 def phone_setting(path):
-    """(host, port), or None for no door: no file, or one that is not what `phone on` writes."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            d = json.load(f)
-        return (d["host"], d["port"]) if set(d) == {"host", "port"} and phone_ok(d["host"], d["port"]) else None
-    except (OSError, ValueError, TypeError):
-        return None
+    """(host, port), or None for no door: no file, one that is not what `phone on` writes, or one Windows still refuses after half a second of tries."""
+    for i in range(6):
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+            return (d["host"], d["port"]) if set(d) == {"host", "port"} and phone_ok(d["host"], d["port"]) else None
+        except PermissionError:  # a scanner or a writer can hold the file for a moment
+            if i < 5:
+                time.sleep(0.1)
+        except (OSError, ValueError, TypeError):
+            return None
+    return None
 
 
 def keep_phone(hub, path, state_dir, stop):
@@ -17425,6 +17430,36 @@ def phone_selftest(tmp):
     with open(os.path.join(pj, ".handoff", "team-sessions.json"), "w") as f:
         f.write("{}")
     host, ver, res, hubs, reached, doors = "claudia.example.test", [""], {}, [], [], []
+
+    # a look that is refused for a moment is tried again; one that stays refused, no file and a wrong content are no door
+    opens = []
+
+    def looked(refused, text='{"host": "%s", "port": 8080}' % host):
+        """What phone_setting gives when the first `refused` opens are refused, then the file holds `text`, or is not there with None. No real file: a scanner
+        could hold that one too. `opens` then holds one item per open."""
+        def stand_in(f, *a, **k):
+            if f != "look.json":
+                return open_file(f, *a, **k)
+            opens.append(f)
+            if len(opens) <= refused:
+                raise PermissionError(13, "held")
+            if text is None:
+                raise FileNotFoundError(2, "none")
+            return io.StringIO(text)
+
+        del opens[:]
+        open_file, globals()["open"] = open, stand_in
+        try:
+            return phone_setting("look.json")
+        finally:
+            del globals()["open"]
+
+    for n in (1, 2):
+        assert looked(n) == (host, 8080) and len(opens) == n + 1, "a setting refused %d times, then fine, was read as no door" % n
+    began = time.monotonic()
+    assert looked(99) is None and 1 < len(opens) < 10 and time.monotonic() - began < 2, "a refusal that lasts: %d opens" % len(opens)  # 2: a busy PC
+    for text in (None, '{"host": "x"}', ""):
+        assert looked(0, text) is None and len(opens) == 1, "looked at again without a refusal: %r" % text
     names = ("WEB_RETRY", "HOUSEKEEP_EVERY", "HOUSEKEEP_POLL", "VERSION", "find_claude", "installed", "Hub", "PhoneServer")
     real, clock = {n: globals()[n] for n in names}, time.monotonic
     inner = ("route", "session", "post", "device_login", "device_password", "password_set")
