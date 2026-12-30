@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChatEvent, ChildRequestCard, GroupDetail, JoinRequestInfo, MessageInfo, RoomEditInfo, SyncResponse, UserStatus, VoteInfo } from '@app/shared';
-import { withLine } from '@app/shared';
+import type { ChatEvent, ChildRequestCard, GroupDetail, HistoryCheckResponse, JoinRequestInfo, MessageInfo, RoomEditInfo, SyncResponse, UserStatus, VoteInfo } from '@app/shared';
+import { messageCode, withLine } from '@app/shared';
 import { acceptedKey } from './inviteText';
 import { leaveOut } from './hides';
 import { withEdited } from './edits';
 import { reconcilePlan } from './reconcile';
 import { keepUnsent, placeLines, systemItem, unsentQuotes } from './unsent';
 import { tapMissed } from './gone';
-import { api, ApiError, uuid } from '../../lib/api';
+import { knownEmpty } from './knownEmpty';
+import { api, API_BASE, ApiError, uuid } from '../../lib/api';
+import { dropSaved, readSaved, saveSoon, type SavedChat } from '../../lib/savedChats';
 import { useSession } from '../../lib/sessionContext';
 import { chime, othersActivity } from '../../lib/sound';
 import { bounceRoom, roomMoved } from '../entry/roomActivity';
@@ -22,6 +24,7 @@ export interface Draft {
   replyTo?: MessageInfo | null;
   gif?: { url: string; source: 'giphy' | 'tenor'; alt?: string };
   previewUrl?: string;
+  previewSize?: { width?: number; height?: number };
   voteReply?: boolean;
   as?: 'real' | 'anon';
 }
@@ -45,6 +48,27 @@ export function mergeItems(prev: Item[], msgs: MessageInfo[], hasOlder: boolean)
 
 const msgIds = (list: Item[]) => list.flatMap((x) => (x.kind === 'message' && x.m.id > 0 ? [x.m.id] : []));
 
+type History = { messages: MessageInfo[]; lines?: ChatEvent[]; cursor: number; more?: boolean };
+
+const savedCode = (m: MessageInfo) =>
+  messageCode(JSON.parse(JSON.stringify(m), (_, v: unknown) => {
+    const path = typeof v === 'string' && API_BASE && v.startsWith(`${API_BASE}/api/`) ? v.slice(API_BASE.length) : v;
+    return typeof path === 'string' && path.startsWith('/api/') ? path.replace(/[?&]ads=1$/, '') : v;
+  }) as MessageInfo);
+
+async function checkSaved(groupId: number, saved: SavedChat): Promise<History> {
+  const url = `/api/groups/${groupId}/history`;
+  try {
+    const r = await api.post<HistoryCheckResponse>(url, { limit: 45, have: saved.messages.map((m) => [m.id, savedCode(m)]) });
+    const known = new Map([...saved.messages, ...r.messages].map((m) => [m.id, m]));
+    return { ...r, messages: r.ids.map((id) => known.get(id)!) };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 0) throw e;
+    return api.get<History>(`${url}?limit=50`);
+  }
+}
+
+const BLINK_MS = 2000;
 const POLL_MS = 2500;
 const HIDDEN_POLL_MS = 10000;
 
@@ -58,6 +82,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   const reloadRef = useRef<(() => Promise<void>) | null>(null);
   const itemsRef = useRef<Item[]>([]);
   itemsRef.current = items;
+  const [olderBusy, setOlderBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [roomRev, setRoomRev] = useState(0);
   const [synced, setSynced] = useState(false);
@@ -88,10 +113,15 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     older.current = v;
     setHasOlderState(v);
   }, []);
+  const asked = useRef(15);
+  const olderRun = useRef<Promise<void> | null>(null);
+  const olderFailed = useRef(false);
+  const [olderRound, setOlderRound] = useState(0);
   const [lastVoteResult, setLastVoteResult] = useState<{ outcome: string; targetUserId: number } | null>(null);
   const [cancelledRequests, setCancelledRequests] = useState<string[]>([]);
   const cursor = useRef<number | null>(null);
   const started = useRef(false);
+  const checkedAt = useRef(0);
   const { refresh } = useSession();
   useOpenDirect(direct ? groupId : null);
   const live = useRef(false);
@@ -135,7 +165,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
       const g = await api.get<GroupDetail & { deleted: boolean; removed: boolean }>(`/api/groups/${groupId}`);
       if (open()) setDetail(g);
     } catch (e) {
-      if (open() && e instanceof ApiError && e.status === 404) setNotFound(true);
+      if (open() && e instanceof ApiError && e.status === 404) (setNotFound(true), void dropSaved(groupId));
     }
   }, [groupId, direct, sameVisit]);
 
@@ -145,6 +175,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
       const h = await api.get<{ messages: MessageInfo[]; lines?: ChatEvent[]; cursor: number; more?: boolean }>(`/api/groups/${groupId}/history`);
       if (!open()) return;
       const more = h.more ?? h.messages.length === 50;
+      asked.current = 50;
       setItems((prev) => placeLines(keepUnsent(prev, h.messages), h.lines, more));
       setHasOlder(more);
       cursor.current = h.cursor;
@@ -158,7 +189,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     try {
       const h = await api.get<{ messages: MessageInfo[]; cursor: number; more?: boolean }>(`/api/groups/${groupId}/history`);
       if (!open()) return;
-      const plan = reconcilePlan(msgIds(itemsRef.current), noted, h.messages);
+      const plan = reconcilePlan(msgIds(itemsRef.current), noted, h.messages, older.current);
       if (plan.reload) return void reloadHistory();
       const drop = new Set(plan.drop), put = h.messages.filter((m) => plan.put.includes(m.id));
       if (drop.size || put.length || itemsRef.current.some((x) => x.kind === 'message' && x.pending)) setItems((prev) => mergeItems(unsentQuotes(prev.filter((x) => !(x.kind === 'message' && drop.has(x.m.id))), h.messages), put, false));
@@ -179,7 +210,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   const goneAsked = useRef(false);
   const sync = useCallback(async () => {
     const open = sameVisit();
-    if (!open()) return;
+    if (!open() || (!started.current && cursor.current === null)) return;
     try {
       const qs = [cursor.current === null ? '' : `after=${cursor.current}`, Date.now() - typedAt.current < 2500 ? 'typing=1' : '', document.visibilityState === 'visible' && document.hasFocus() ? 'seen=1' : '', !__HUB__ && document.visibilityState === 'visible' && document.hasFocus() && atEnd.current ? 'read=1' : '', Date.now() - typedAt.current < 2500 ? `typed=${Date.now() - typedAt.current}` : ''].filter(Boolean).join('&');
       const r = await api.get<SyncResponse>(`/api/groups/${groupId}/sync${qs && `?${qs}`}`);
@@ -196,7 +227,9 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
       setRetryAt(r.retryAt ?? null);
       setJoinAgain(r.joinAgain);
       setParentNeeded(Boolean(r.parentNeeded));
-      if (r.myState !== 'member') return;
+      if (r.myState !== 'member') return void ((checkedAt.current = 0), dropSaved(groupId));
+      checkedAt.current = Date.now();
+      if (olderFailed.current) (olderFailed.current = false, setOlderRound((n) => n + 1));
       cursor.current = r.lastEventId;
       setTyping(Boolean(r.typing));
       if (live.current && othersActivity(r.events)) (chime(), (direct ? bounceDirect : bounceRoom)(groupId));
@@ -235,6 +268,8 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
       }
       else if (e instanceof ApiError && e.status === 401) void refresh().catch(() => undefined);
       else if (e instanceof ApiError && e.status === 404) {
+        checkedAt.current = 0;
+        void dropSaved(groupId);
         setMyState('not_member');
         if (asking.current) (asking.current = false, setMyRequest(null), void loadDetail());
         else if (direct && !goneAsked.current) (goneAsked.current = true, void loadDetail());
@@ -247,9 +282,11 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   useEffect(() => {
     if (!meId) return;
     let stop = false;
+    let blink: ReturnType<typeof setTimeout> | undefined;
     started.current = false;
     live.current = false;
     cursor.current = null;
+    checkedAt.current = 0;
     typedAt.current = 0;
     setTyping(false);
     setNotFound(false);
@@ -260,6 +297,10 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     setItems([]);
     setHiddenIds(new Set());
     setReady(false);
+    setOlderBusy(false);
+    asked.current = 15;
+    olderRun.current = null;
+    olderFailed.current = false;
     setSynced(false);
     setVote(null);
     setChildRequests([]);
@@ -272,25 +313,73 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     setTypers(new Set());
     setCancelledRequests([]);
     void (async () => {
+      let saved: SavedChat | null = null;
+      const hide = () => setItems((prev) => keepUnsent(prev, []));
+      const arm = () => (clearTimeout(blink), (blink = setTimeout(() => navigator.onLine !== false && hide(), BLINK_MS)));
+      const paint = async () => {
+        saved = __HUB__ ? null : await readSaved(groupId);
+        if (stop || !saved) return;
+        const { messages } = saved;
+        setItems((prev) => keepUnsent(prev, messages));
+        setHasOlder(saved.more);
+        arm();
+      };
+      if (!direct) await paint();
       await loadDetail();
-      try {
-        const h = await api.get<{ messages: MessageInfo[]; lines?: ChatEvent[]; cursor: number; more?: boolean }>(`/api/groups/${groupId}/history`);
-        if (stop) return;
-        const more = h.more ?? h.messages.length === 50;
-        setItems(placeLines(h.messages.map((m) => ({ kind: 'message', m })), h.lines, more));
-        setHasOlder(more);
-        cursor.current = h.cursor;
-      } catch {
+      if (direct) await paint();
+      let retried = false;
+      while (!stop) {
+        try {
+          const h = saved ? await checkSaved(groupId, saved) : await api.get<History>(`/api/groups/${groupId}/history?limit=15`);
+          if (stop) return;
+          clearTimeout(blink);
+          const limit = saved ? 45 : 15;
+          const more = h.more ?? h.messages.length >= limit;
+          asked.current = limit;
+          setItems((prev) => placeLines(keepUnsent(prev, h.messages), h.lines, more));
+          setHasOlder(more);
+          cursor.current = h.cursor;
+          checkedAt.current = Date.now();
+          if (retried) void loadDetail();
+        } catch (e) {
+          if (stop) return;
+          if (saved) {
+            const status = e instanceof ApiError ? e.status : undefined;
+            clearTimeout(blink);
+            if (status !== 401 && status !== 403 && status !== 404 && status !== 410) {
+              retried = true;
+              if (status === 0) {
+                const { messages } = saved;
+                setItems((prev) => keepUnsent(prev, messages));
+                setOffline(true);
+              } else hide();
+              await new Promise((r) => setTimeout(r, POLL_MS));
+              if (status === 0 && !stop) arm();
+              continue;
+            }
+            if (status !== 401) void dropSaved(groupId);
+            hide();
+          }
+        }
+        break;
       }
       if (stop) return;
       setReady(true);
+      knownEmpty.delete(groupId);
       started.current = true;
       await sync();
     })();
     return () => {
       stop = true;
+      clearTimeout(blink);
     };
   }, [groupId, meId, loadDetail, sync, setHasOlder]);
+
+  useEffect(() => {
+    if (__HUB__ || !ready || !checkedAt.current) return;
+    const messages = leaveOut(items, hiddenIds).flatMap((x) => (x.kind === 'message' && !x.pending && x.m.id > 0 ? [x.m] : []));
+    saveSoon({ id: groupId, messages, more: hasOlder, checkedAt: checkedAt.current });
+  }, [groupId, ready, items, hiddenIds, hasOlder]);
 
   useEffect(() => {
     if (!meId) return;
@@ -320,16 +409,31 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   syncRef.current = sync;
   useEffect(() => { typedAt.current = 0; }, [detail?.anon]);
 
-  const loadOlder = useCallback(async () => {
-    const first = items.find((x) => x.kind === 'message' && x.m.id > 0);
-    if (!first || first.kind !== 'message') return;
+  const loadOlder = useCallback((limit = 30): Promise<void> => {
+    if (olderRun.current) return olderRun.current;
+    const oldest = () => msgIds(itemsRef.current)[0];
+    const first = oldest();
+    if (first === undefined || olderFailed.current) return Promise.resolve();
     const open = sameVisit();
-    const h = await api.get<{ messages: MessageInfo[]; lines?: ChatEvent[]; more?: boolean }>(`/api/groups/${groupId}/history?before=${first.m.id}`);
-    if (!open()) return;
-    const more = h.more ?? h.messages.length === 50;
-    setHasOlder(more);
-    setItems((prev) => placeLines([...h.messages.map((m) => ({ kind: 'message' as const, m })), ...prev], h.lines, more));
-  }, [groupId, items, setHasOlder, sameVisit]);
+    setOlderBusy(true);
+    return (olderRun.current = (async () => {
+      try {
+        const h = await api.get<{ messages: MessageInfo[]; lines?: ChatEvent[]; more?: boolean }>(`/api/groups/${groupId}/history?before=${first}&limit=${limit}`);
+        if (!open() || oldest() !== first) return;
+        const more = h.more ?? h.messages.length >= limit;
+        asked.current = limit;
+        setHasOlder(more);
+        setItems((prev) => {
+          const have = new Set(msgIds(prev));
+          return placeLines([...h.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: 'message' as const, m })), ...prev], h.lines, more);
+        });
+      } catch {
+        if (open()) olderFailed.current = true;
+      } finally {
+        if (open()) (olderRun.current = null, setOlderBusy(false));
+      }
+    })());
+  }, [groupId, setHasOlder, sameVisit]);
 
   const send = useCallback(
     async (d: Draft, me: { id: number; handle: string; avatar: string; avatarUrl: string | null }, retryClientId?: string) => {
@@ -343,7 +447,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
         avatarUrl: me.avatarUrl,
         body: d.body ?? null,
         replyTo: d.replyTo ? { id: d.replyTo.id, handle: d.replyTo.handle, body: d.replyTo.body, deleted: false, removedByStaff: false } : null,
-        media: d.previewUrl ? { url: d.previewUrl, alt: d.gif?.alt ?? '', kind: 'gif', source: d.gif?.source, nudity: false } : null,
+        media: d.previewUrl ? { url: d.previewUrl, alt: d.gif?.alt ?? '', kind: 'gif', source: d.gif?.source, nudity: false, ...(d.previewSize?.width && d.previewSize.height ? d.previewSize : {}) } : null,
         mediaHidden: false,
         isVoteReply: Boolean(d.voteReply),
         reactions: [],
@@ -397,6 +501,6 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
 
   return {
     detail, setDetail, notFound, items: leaveOut(items, hiddenIds), hide: setHiddenIds, ready, synced, vote, edit, background, deletion, deletedByVote, requests, childRequests, counts, statuses, reads, typers, atEnd, myState, myRemoval, canJoin, joinAs, retryAt, joinAgain, parentNeeded, myRequest, offline, hasOlder,
-    lastVoteResult, cancelledRequests, roomRev, sync, typing, noteTyping, stopTyping, loadOlder, send, reload: loadDetail, reloadHistory, quiet,
+    lastVoteResult, cancelledRequests, roomRev, sync, typing, noteTyping, stopTyping, loadOlder, olderBusy, olderRound, asked, send, reload: loadDetail, reloadHistory, quiet,
   };
 }

@@ -1,3 +1,5 @@
+import { Loading, Pic } from '../../components/Loading';
+import { placeOffRow } from './readers';
 import { DownloadIcon, MenuIcon } from '../../components/icons';
 import { useDownload } from './reveal';
 import { usePhotoSave } from './usePhotoSave';
@@ -203,6 +205,7 @@ export function EditsSheet({ messageId, onClose }: { messageId: number | null; o
   return (
     <Sheet open={messageId != null} onClose={onClose} title={copy.chat.editsTitle}>
       {failed && <p className="msg err" role="status">{copy.errors.generic}</p>}
+      {!rows && !failed && <Loading size={56} />}
       {rows && (
         <ul className="pc-vers">
           {rows.map((v, i) => (
@@ -475,7 +478,7 @@ let cardPinned = false;
 
 export function useMemberHover(resetKey: unknown) {
   const { me } = useSession();
-  const [shown, setShown] = useState<{ m: MemberInfo; rect: DOMRect; pinned?: boolean } | null>(null);
+  const [shown, setShown] = useState<{ m: MemberInfo; rect: DOMRect; pinned?: boolean; held?: boolean; off?: boolean; from?: HTMLElement } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const from = useRef<HTMLElement | null>(null);
   const close = () => {
@@ -488,13 +491,13 @@ export function useMemberHover(resetKey: unknown) {
     }
     setShown(null);
   };
-  const pin = (m: MemberInfo, el: HTMLElement) => {
+  const pin = (m: MemberInfo, el: HTMLElement, held?: boolean) => {
     clearTimeout(timer.current);
     closeOpenCard?.();
     closeOpenCard = close;
     from.current = el;
     cardPinned = true;
-    setShown({ m, rect: el.getBoundingClientRect(), pinned: true });
+    setShown({ m, rect: el.getBoundingClientRect(), pinned: true, held });
   };
   const later = (run: () => void, ms: number) => {
     clearTimeout(timer.current);
@@ -508,7 +511,7 @@ export function useMemberHover(resetKey: unknown) {
     pin,
     leave,
     stay: (e: React.PointerEvent) => e.pointerType === 'mouse' && clearTimeout(timer.current),
-    trigger: (get: () => MemberInfo | null | undefined) => ({
+    trigger: (get: () => MemberInfo | null | undefined, off?: boolean) => ({
       onPointerEnter: (e: React.PointerEvent<HTMLElement>) => {
         if (e.pointerType !== 'mouse' || !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
         const el = e.currentTarget;
@@ -517,8 +520,8 @@ export function useMemberHover(resetKey: unknown) {
           if (cardPinned || !m || isMine(me, m.id) || !el.isConnected) return;
           if (closeOpenCard !== close) closeOpenCard?.();
           closeOpenCard = close;
-          setShown({ m, rect: el.getBoundingClientRect() });
-        }, 300);
+          setShown({ m, rect: el.getBoundingClientRect(), off, from: off ? el : undefined });
+        }, off && shown?.off ? 0 : 300);
       },
       onPointerLeave: leave,
     }),
@@ -537,10 +540,14 @@ export function MemberHoverCard({ hover, side, member, groupId, live, meId, chil
   const ref = useRef<HTMLDivElement>(null);
   const rect = hover.shown?.rect;
   const pinned = Boolean(hover.shown?.pinned);
+  const held = Boolean(hover.shown?.held);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !rect) return;
     if (!el.matches(':popover-open')) el.showPopover();
+    el.style.bottom = el.style.maxHeight = '';
+    if (held) return void (el.style.left = el.style.top = el.style.transformOrigin = '');
+    if (hover.shown?.off) return placeOffRow(el, rect);
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     const x = side === 'left' ? rect.left - 8 - w : rect.right + 8;
@@ -559,9 +566,11 @@ export function MemberHoverCard({ hover, side, member, groupId, live, meId, chil
     const onScroll = (e: Event) => !pinned && !ref.current?.contains(e.target as Node) && hover.close();
     const onOutside = (e: MouseEvent) => {
       const t = e.target as Element;
-      if (!pinned || ref.current?.contains(t)) return;
+      const r = held && t === ref.current ? ref.current.getBoundingClientRect() : null;
+      const dim = r && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+      if (!pinned || (!dim && ref.current?.contains(t))) return;
       hover.close();
-      if (ref.current?.closest('.pc-sheet-backdrop') && !t.closest('.pc-member')) {
+      if (held || (ref.current?.closest('.pc-sheet-backdrop') && !t.closest('.pc-member'))) {
         e.stopPropagation();
         e.preventDefault();
       }
@@ -575,12 +584,15 @@ export function MemberHoverCard({ hover, side, member, groupId, live, meId, chil
       document.removeEventListener('scroll', onScroll, true);
     };
   }, [rect]);
+  useEffect(() => {
+    if (hover.shown?.from?.isConnected === false && !ref.current?.matches(':hover')) hover.close();
+  });
   if (!member || !rect) return null;
   return (
     <div
       ref={ref}
       popover="manual"
-      className="pc-hover-card"
+      className={held ? 'pc-hover-card is-held-open' : 'pc-hover-card'}
       role={pinned ? 'dialog' : undefined}
       aria-label={pinned ? member.handle : undefined}
       onPointerEnter={hover.stay}
@@ -685,7 +697,7 @@ export function MemberPop({ who, gone, groupId, meId, status, muted, blocked, on
   );
 }
 
-interface Gif { id: string; url: string; preview: string; still?: string; alt: string; source: 'giphy' | 'tenor' }
+interface Gif { id: string; url: string; preview: string; still?: string; alt: string; source: 'giphy' | 'tenor'; width?: number; height?: number   }
 
 function videoMeta(f: File): Promise<{ seconds: number; side: number }> {
   return new Promise((resolve) => {
@@ -784,10 +796,11 @@ export function GifSheet({ open, chatId, onClose, onGif }: { open: boolean; chat
       {sources && !sources.giphy && <p className="muted">{copy.chat.gifsNotSetUp}</p>}
       {results && results.length === 0 && !error && sources?.giphy && <p className="muted">{copy.chat.noGifs}</p>}
       {!typed && results && results.length > 0 && <p className="note">{copy.chat.gifsTrending}</p>}
+      {!results && !error && <Loading size={56} />}
       <div className="pc-gif-grid">
         {results?.map((g) => (
           <button key={g.id} className="pc-gif" onClick={() => (onGif(g), onClose())} aria-label={g.alt}>
-            <img src={still() && g.still ? g.still : g.preview} alt="" loading="lazy" />
+            <Pic size={56} src={still() && g.still ? g.still : g.preview} alt="" loading="lazy" />
           </button>
         ))}
       </div>
@@ -865,7 +878,7 @@ export function ImageViewer({ src, fallback, alt, onClose }: { src: string | nul
   return (
     <ViewerShell className="pc-viewer" label={alt} onClose={onClose}>
       <button type="button" className="btn ghost pc-viewer-close" onClick={onClose}>{copy.chat.close}</button>
-      <img src={src} alt={alt} onError={(e) => fallback && e.currentTarget.getAttribute('src') !== fallback && (e.currentTarget.src = fallback)} />
+      <Pic src={src} alt={alt} onError={(e) => fallback && e.currentTarget.getAttribute('src') !== fallback && (e.currentTarget.src = fallback)} />
     </ViewerShell>
   );
 }
@@ -1086,6 +1099,7 @@ function InviteBody({ groupId, confidential, onClose }: { groupId: number; confi
 
       {peopleErr && <p className="msg err" role="status">{copy.errors.generic}</p>}
 
+      {!people && !peopleErr && <Loading size={56} />}
       {people && people.length === 0 && <p className="note">{copy.chat.noContacts}</p>}
 
       {people && people.length > 0 && (

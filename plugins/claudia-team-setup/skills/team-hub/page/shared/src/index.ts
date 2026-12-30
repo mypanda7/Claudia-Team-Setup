@@ -76,6 +76,19 @@ export const FAMILY_LINE_KEYS = ['parentSaidYes', 'parentSaidYesMessage', 'paren
 
 export const FAMILY_CONTROL_LABELS: Record<FamilyControl, string> = { approve: 'Requires Approval', notify: 'Notify Parent', view: 'View Only', none: 'Independent Child' };
 
+export interface LimitValues {
+  accounts: number | null;
+  app: number | null;
+  guests: number | null;
+}
+
+export interface AdminLimits {
+  limits: LimitValues;
+  counts: { accounts: number; app: number; guests: number };
+}
+
+export type Wait = 'app' | 'guests' | null;
+
 export interface Me {
   anon?: AnonProfile;
   id: number;
@@ -380,7 +393,7 @@ export interface MessageInfo {
   replyTo: { id: number; handle: string | null; body: string | null; deleted: boolean; removedByStaff: boolean; hidden?: true; before?: true } | null;
   editedAt?: string;
   earlier?: { text: string; at: string }[];
-  media: { url: string; alt: string; kind: 'upload' | 'gif' | 'video' | 'file'; source?: 'giphy' | 'tenor'; nudity: boolean; fullUrl?: string; posterUrl?: string  ; name?: string; bytes?: number   } | null;
+  media: { url: string; alt: string; kind: 'upload' | 'gif' | 'video' | 'file'; source?: 'giphy' | 'tenor'; nudity: boolean; fullUrl?: string; posterUrl?: string  ; name?: string; bytes?: number  ; width?: number; height?: number   } | null;
   mediaHidden: boolean;
   preview?: LinkPreview;
   videoHidden?: true;
@@ -393,6 +406,36 @@ export interface MessageInfo {
   removedByStaff: boolean;
   removal: { reason: StaffRemovalReason; note: string | null } | null;
   ai: { owner: string | null } | null;
+}
+
+export interface HistoryCheckRequest {
+  limit?: number;
+  have: [number, string][];
+}
+
+export interface HistoryCheckResponse {
+  ids: number[];
+  messages: MessageInfo[];
+  lines?: ChatEvent[];
+  more: boolean;
+  cursor: number;
+  lastReadEventId: number;
+}
+
+export function messageCode(m: MessageInfo): string {
+  const text = JSON.stringify(m, (k, v: unknown) =>
+    k === 'clientId' ? undefined : v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((key) => [key, (v as Record<string, unknown>)[key]])) : v,
+  );
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
 
 export interface VoteInfo {

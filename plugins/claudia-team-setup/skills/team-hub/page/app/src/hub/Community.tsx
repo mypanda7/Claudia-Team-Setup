@@ -2,6 +2,7 @@ import { useLocation } from 'react-router';
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { ExpandIcon, GearIcon } from '../components/icons';
 import { Dashboard, countBy, daysAgo, type Tile } from './Dashboard';
+import { Loading } from '../components/Loading';
 import { Chip, RetryButton, Sheet, toast } from '../components/ui';
 import { ApiError } from './api';
 import { FlagTag, Working, useWide } from './Board';
@@ -193,7 +194,7 @@ export function Community() {
       {!isRestarted() && <RetryButton onClick={() => void load()} />}
     </div>
   );
-  if (!doc) return banner || <p className="note" role="status">Loading the groups…</p>;
+  if (!doc) return banner || <Loading />;
 
   const rows = doc.rows;
   if (dashboard) {

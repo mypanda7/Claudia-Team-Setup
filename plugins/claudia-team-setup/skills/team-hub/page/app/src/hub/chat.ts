@@ -31,6 +31,7 @@ export interface Chats {
   held?: Record<string, { id: string; state?: string; restored?: true; unconfirmed?: true; skipped?: true; limit?: true; standin?: true; lost?: true }>;
   history?: 'aside' | 'blocked' | 'full' | 'write_failed';
   restoreFailed?: true;
+  signInOut?: true;
   password?: boolean;
   noPassword?: boolean;
   update?: { state: null | 'running' | 'updated' | 'latest' | 'failed' | 'page'; version: string };
@@ -393,6 +394,7 @@ export const askUpdate = () => pushPost('/api/update', {});
 export const dismiss = (q: string) => act('/api/chat/drop', { q });
 export const discard = async (id: string) => (await act('/api/chat/discard', { id }), gone(num(id)));
 export const retry = (id: string) => act('/api/chat/retry', { id });
+export const signInAgain = () => act('/api/chat/retry', { signIn: true });
 
 interface Question { q: string; line: string }
 const asks = new Map<number, { open?: Question; shown?: Question; cancelled?: string; all?: Question[]; picked?: string }>();

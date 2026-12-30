@@ -2,6 +2,7 @@ import { useLocation } from 'react-router';
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { ExpandIcon, GearIcon } from '../components/icons';
 import { Dashboard, countBy, daysAgo, today, type Tile } from './Dashboard';
+import { Loading } from '../components/Loading';
 import { Chip, RetryButton, Sheet, toast } from '../components/ui';
 import { ApiError } from './api';
 import { FlagTag, useWide } from './Board';
@@ -169,7 +170,7 @@ export function Sales() {
       {!isRestarted() && <RetryButton onClick={() => void load()} />}
     </div>
   );
-  if (!rows) return banner || <p className="note" role="status">Loading the leads…</p>;
+  if (!rows) return banner || <Loading />;
 
   if (dashboard) {
     return (

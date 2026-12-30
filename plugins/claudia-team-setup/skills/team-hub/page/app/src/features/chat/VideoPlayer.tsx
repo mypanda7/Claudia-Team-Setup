@@ -1,3 +1,4 @@
+import { Loading } from '../../components/Loading';
 import { memo, useEffect, useRef, useState } from 'react';
 import { copy } from '../../copy';
 
@@ -12,6 +13,9 @@ export const VideoPlayer = memo(function VideoPlayer({ url, label, poster }: { u
   const [near, setNear] = useState(false);
   const [started, setStarted] = useState(false);
   const [broken, setBroken] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [sized, setSized] = useState(false);
+  const [small, setSmall] = useState(false);
   const playing = useRef(false);
   const retried = useRef(0);
   const src = `${url}#t=0.1`;
@@ -29,13 +33,26 @@ export const VideoPlayer = memo(function VideoPlayer({ url, label, poster }: { u
     };
   }, []);
 
+  useEffect(() => {
+    if (!near || !poster) return;
+    const i = new Image();
+    const done = () => {
+      if (!playing.current) setBusy(false);
+    };
+    i.onload = () => (setSized(true), done());
+    i.onerror = done;
+    i.src = poster;
+  }, [near, poster]);
+
   const play = () => {
     const v = video.current;
     if (!v) return;
     v.muted = false;
     setStarted(true);
+    setSmall((box.current?.clientWidth ?? 120) < 120);
+    if (v.readyState < 3) setBusy(true);
     v.focus();
-    void v.play().catch(() => undefined);
+    void v.play().catch(() => setBusy(false));
   };
   const reload = () => {
     const v = video.current!;
@@ -54,7 +71,7 @@ export const VideoPlayer = memo(function VideoPlayer({ url, label, poster }: { u
   };
 
   return (
-    <div className="pc-video" ref={box}>
+    <div className={sized ? 'pc-video' : 'pc-video pc-unsized'} ref={box}>
       {near && (
         <video
           ref={video}
@@ -65,15 +82,20 @@ export const VideoPlayer = memo(function VideoPlayer({ url, label, poster }: { u
           muted={!started}
           controls={started}
           aria-label={label}
-          onError={failed}
+          onError={() => (setBusy(false), failed())}
+          onLoadedMetadata={() => (setSized(true), !playing.current && setBusy(false))}
+          onSuspend={() => !poster && !playing.current && setBusy(false)}
+          onWaiting={() => setBusy(true)}
+          onPlaying={() => setBusy(false)}
           onPlay={(e) => {
             if (current && current !== e.currentTarget) current.pause();
             current = e.currentTarget;
             playing.current = true;
           }}
-          onPause={() => (playing.current = false)}
+          onPause={() => ((playing.current = false), setBusy(false))}
         />
       )}
+      {started && busy && !broken && <Loading over size={small ? 36 : 56} />}
       {broken ? (
         <button type="button" className="pc-video-over msg err" onClick={() => ((retried.current = Date.now()), setBroken(false), reload())}>
           {copy.errors.generic}
@@ -81,7 +103,7 @@ export const VideoPlayer = memo(function VideoPlayer({ url, label, poster }: { u
       ) : (
         !started && (
           <button type="button" className="pc-video-over" aria-label={label} onClick={play}>
-            <span aria-hidden="true">{'▶︎'}</span>
+            <span className={busy ? 'pc-wait-ring' : undefined} aria-hidden="true">{'▶︎'}</span>
           </button>
         )
       )}

@@ -1,3 +1,4 @@
+import { Pic } from '../../components/Loading';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { MessageInfo } from '@app/shared';
 import { REACTIONS } from '@app/shared';
@@ -193,10 +194,10 @@ function Slide({ m, v, current, near, reader, setOpen, onAccept, onReport, onEmp
     );
   } else if (media.kind === 'video') {
     const poster = media.posterUrl && shownUrl(media.posterUrl, v.hold);
-    body = current ? <VideoPlayer url={shownUrl(media.url, v.hold)} label={altOf(m)} poster={poster} /> : near && poster ? <img src={poster} alt={altOf(m)} /> : null;
+    body = current ? <VideoPlayer url={shownUrl(media.url, v.hold)} label={altOf(m)} poster={poster} /> : near && poster ? <Pic src={poster} alt={altOf(m)} /> : null;
   } else if (near) {
     const small = shownUrl(media.url, v.hold);
-    body = <img src={shownUrl(src, v.hold)} alt={altOf(m)} onError={(e) => e.currentTarget.getAttribute('src') !== small && (e.currentTarget.src = small)} />;
+    body = <Pic src={shownUrl(src, v.hold)} alt={altOf(m)} onError={(e) => e.currentTarget.getAttribute('src') !== small && (e.currentTarget.src = small)} />;
   }
   return (
     <div className="pc-slide" data-id={m.id} inert={!current} onClick={onEmpty}>
@@ -218,7 +219,7 @@ function Thumb({ m, v, current, label, onClick }: { m: MessageInfo; v: Viewing; 
         <FileIcon size={20} />
       ) : (
         <>
-          {src && <img src={shownUrl(src, v.hold)} alt="" loading="lazy" />}
+          {src && <Pic size={28} src={shownUrl(src, v.hold)} alt="" loading="lazy" />}
           {video && <span aria-hidden="true">{'▶︎'}</span>}
         </>
       )}

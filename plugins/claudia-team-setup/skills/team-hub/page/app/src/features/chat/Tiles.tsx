@@ -1,3 +1,4 @@
+import { Loading, Pic } from '../../components/Loading';
 import { useRef } from 'react';
 import type { MessageInfo } from '@app/shared';
 import { EyeOffIcon, FileIcon } from '../../components/icons';
@@ -77,7 +78,9 @@ function Tile({ m, ids, rest, mine, teen, hold, onMenu, onReply, onOpen }: Omit<
         if (!touched.current) onMenu(m, e.currentTarget);
       }}
     >
-      {covered ? (
+      {look === 'checking' ? (
+        <Loading over quiet size={ids.length === 3 && ids[0] !== m.id ? 36 : 56} />
+      ) : covered ? (
         <EyeOffIcon size={24} />
       ) : file ? (
         <>
@@ -87,7 +90,7 @@ function Tile({ m, ids, rest, mine, teen, hold, onMenu, onReply, onOpen }: Omit<
         </>
       ) : (
         <>
-          {src && <img src={shownUrl(src, hold)} alt="" loading="lazy" />}
+          {src && <Pic size={ids.length === 3 && ids[0] !== m.id ? 36 : 56} src={shownUrl(src, hold)} alt="" loading="lazy" />}
           {video && <span className="pc-tile-play" aria-hidden="true">{'▶︎'}</span>}
         </>
       )}

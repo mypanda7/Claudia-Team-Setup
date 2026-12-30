@@ -1,3 +1,4 @@
+import { Loading } from '../../components/Loading';
 import { ChatFrame } from './ChatLayout';
 import { dropPage } from '../../lib/pageHistory';
 import { useTitle } from '../../lib/useTitle';
@@ -50,6 +51,7 @@ export function InviteScreen({ address }: { address?: string } = {}) {
   const [dead, setDead] = useState(false);
   const [again, setAgain] = useState(0);
   const asked = useRef(false);
+  const [signing, setSigning] = useState(false);
   const wasIn = useRef(false);
   const [askAs, setAskAs] = useState<boolean | null>(null);
   const [report, setReport] = useState<ReportTarget | null>(null);
@@ -74,7 +76,9 @@ export function InviteScreen({ address }: { address?: string } = {}) {
         if (asked.current) return;
         asked.current = true;
         const title = i.ageNeeded ? copy.signIn.heading : fill(copy.signIn.join, { group: i.groupName });
-        if (!(await ensure({ title, next: back, guestFirst: true }))) navigate('/', { replace: true });
+        setSigning(true);
+        const m = await ensure({ title, next: back, guestFirst: true }).finally(() => setSigning(false));
+        if (!m) navigate('/', { replace: true });
         return;
       }
       asked.current = false;
@@ -118,7 +122,7 @@ export function InviteScreen({ address }: { address?: string } = {}) {
   };
 
   if (dead) return <Centered title={copy.teen.inviteDead} action={<Link className="btn" to="/">{copy.inactive.find}</Link>} />;
-  if (!room || Boolean(room.peek) === ready) return <AppHeader />;
+  if (!room || Boolean(room.peek) === ready) return <><AppHeader />{!signing && <Loading full />}</>;
   if (room.peek) {
     const enter = async () => {
       asked.current = true;
@@ -270,6 +274,8 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
   const lastTop = useRef(0);
   const hasOlder = useRef(false);
   const loadingOlder = useRef(false);
+  const olderFailed = useRef(false);
+  const [olderBusy, setOlderBusy] = useState(false);
   const fromBottom = useRef<number | null>(null);
   const held = useRef<{ id: string; top: number }[]>([]);
   const visit = useRef(0);
@@ -292,6 +298,8 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
     setFresh(false);
     stick.current = true;
     loadingOlder.current = false;
+    olderFailed.current = false;
+    setOlderBusy(false);
     const at = visit.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let busy = false;
@@ -302,6 +310,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
       try {
         const p = await api.get<Page>(messages);
         if (visit.current !== at) return;
+        olderFailed.current = false;
         setGlass(p.view === 'glass');
         setBackground(p.background);
         if (p.view === 'glass') return setItems(null);
@@ -376,14 +385,20 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
       setFresh(false);
     } else if (el.scrollTop < lastTop.current) stick.current = false;
     lastTop.current = el.scrollTop;
+    askOlder();
+  };
+  const askOlder = () => {
+    const el = listRef.current!;
     const first = items?.[0];
-    if (peek || el.scrollTop >= 60 || !hasOlder.current || loadingOlder.current || first?.kind !== 'message') return;
+    if (peek || el.scrollTop >= 60 || !hasOlder.current || loadingOlder.current || olderFailed.current || first?.kind !== 'message') return;
     loadingOlder.current = true;
+    setOlderBusy(true);
     const at = visit.current;
     api.get<Page>(`${messages}?before=${first.m.id}`).then(
       (p) => {
         if (visit.current !== at) return;
         loadingOlder.current = false;
+        setOlderBusy(false);
         setItems((prev) => {
           if (prev?.[0]?.kind !== 'message' || prev[0].m.id !== first.m.id) return prev;
           hasOlder.current = p.messages.length === 50;
@@ -394,6 +409,8 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
       (e) => {
         if (visit.current !== at) return;
         loadingOlder.current = false;
+        olderFailed.current = true;
+        setOlderBusy(false);
         refused(e);
       },
     );
@@ -472,7 +489,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
     <ChatFrame kind={head ? 'pc-dm' : 'pc-panel-off'} room={!head}>
       <main className="pc-chat" id="main" ref={chatBox}>
         { }
-        <ChatBackground url={background} teen />
+        <ChatBackground url={background} teen hold={!items?.length} />
         {head ?? <header className="pc-chat-header pc-room-header">
           <ChatExpand />
           <div className="pc-chat-title pc-title-block">
@@ -482,10 +499,12 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
             </div>
           </div>
         </header>}
-        <div className={`pc-list${glass ? ' pc-peek-frost' : ''}`} aria-hidden={glass || undefined} ref={listRef} onScroll={onScroll} style={peek ? { overflowAnchor: 'none' } : undefined}>
+        {!items && !failed && !glass && <Loading over />}
+        <div className={`pc-list${glass ? ' pc-peek-frost' : ''}`} aria-hidden={glass || undefined} ref={listRef} onScroll={onScroll} onWheel={askOlder} onTouchEnd={askOlder} onKeyUp={askOlder} style={peek ? { overflowAnchor: 'none' } : undefined}>
           <div className="pc-list-inner" role="log" aria-label={name}>
             {glass && <Frost />}
             {failed && !items && !glass && <p className="msg err" role="status">{copy.errors.generic}</p>}
+            {olderBusy && <div className="pc-older"><Loading size={36} /></div>}
             {items?.length === 0 && <><span className="pc-panda" aria-hidden="true">🐼</span><p className="pc-system">{copy.chat.empty}</p></>}
             {groups.map((rows) => {
               const { item, first } = rows[0]!;

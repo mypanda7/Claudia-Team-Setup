@@ -18,6 +18,26 @@ export function placeReaders(
   return out;
 }
 
+export const newestRead = (at: ReadonlyMap<number, unknown>): number | null => (at.size ? Math.max(...at.keys()) : null);
+export const WORD = 44;
+export const nearest = (centres: readonly number[], x: number) => centres.reduce((best, c, i) => (Math.abs(c - x) < Math.abs(centres[best]! - x) ? i : best), 0);
+
+export function offRow(pic: { left: number; top: number; bottom: number }, w: number, h: number, vw: number, vh: number, ceiling: number) {
+  const above = pic.top - 8 - ceiling;
+  const below = vh - pic.bottom - 16;
+  const up = h <= above || (h > below && above >= below);
+  return { left: Math.max(8, Math.min(pic.left, vw - w - 8)), top: up ? null : pic.bottom + 8, bottom: up ? vh - pic.top + 8 : null, max: up ? above : below };
+}
+export function placeOffRow(el: HTMLElement, pic: DOMRect) {
+  el.style.bottom = el.style.maxHeight = '';
+  const at = offRow(pic, el.offsetWidth, el.offsetHeight, innerWidth, innerHeight, Math.max(8, document.querySelector('.pc-chat-header')?.getBoundingClientRect().bottom ?? 0));
+  el.style.left = `${at.left}px`;
+  el.style.top = at.top == null ? 'auto' : `${at.top}px`;
+  el.style.bottom = at.bottom == null ? '' : `${at.bottom}px`;
+  el.style.maxHeight = `${at.max}px`;
+  el.style.transformOrigin = `${Math.max(0, pic.left + pic.width / 2 - at.left)}px ${at.bottom == null ? 'top' : 'bottom'}`;
+}
+
 export const PIC = 24;
 export const STEP = 16;
 export const CHIP = 36;

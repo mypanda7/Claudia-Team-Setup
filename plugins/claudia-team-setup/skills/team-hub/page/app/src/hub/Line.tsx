@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { copy } from '../copy';
 import { Sheet, toast } from '../components/ui';
 import { GearIcon, MenuIcon } from '../components/icons';
@@ -7,11 +7,11 @@ import { CopyCommand } from './CopyCommand';
 import { hubPost, isRestarted } from './link';
 import { canHold, Confirm, endHold, HELD, useConfirmed } from './Confirm';
 import { notices } from './notices';
-import { answering, cancelAnswer, clearAll, onAnswering, retry, type Chats, type HubMessage } from './chat';
+import { answering, cancelAnswer, clearAll, onAnswering, retry, signInAgain, type Chats, type HubMessage } from './chat';
 
 interface State {
   name: string; status: string; link?: string; readable: boolean; row?: string; canStart?: boolean; attach?: string;
-  last?: Pick<HubMessage, 'id' | 'from' | 'state' | 'unconfirmed'>; history?: Chats['history']; restoreFailed?: true;
+  last?: Pick<HubMessage, 'id' | 'from' | 'state' | 'unconfirmed'>; history?: Chats['history']; restoreFailed?: true; signInOut?: true;
   wake?: { state?: string; restored?: true; skipped?: true; limit?: true; standin?: true; lost?: true };
   tellsHeld?: boolean;
   unconfirmed?: boolean;
@@ -72,6 +72,16 @@ export async function tryAgain(chatId: number, id: string) {
     if (states.get(chatId)?.last?.id === id) set('refused');
     else (retries.delete(chatId), changed());
   }
+}
+
+let signingIn = false;
+export async function signInTry() {
+  if (signingIn) return;
+  signingIn = true;
+  changed();
+  await signInAgain().catch(() => undefined);
+  signingIn = false;
+  changed();
 }
 
 interface Offer { text: string; control?: 'start' | 'starting' | 'retry' | 'retrying'; dot?: 'pulse' | 'still'; command?: string }
@@ -192,10 +202,11 @@ const KEEP_WORDS = {
   write_failed: "Messages aren't being saved right now. They stay here until you close this page.",
   blocked: "Messages aren't kept on this PC. They stay here until you close this page.",
 };
-function Banner({ words, dismiss }: { words: string; dismiss?: () => void }) {
+function Banner({ words, dismiss, role = 'status', action }: { words: ReactNode; dismiss?: () => void; role?: 'status' | 'alert'; action?: ReactNode }) {
   return (
-    <div className="pc-banner row spread wrap-row" role="status">
+    <div className="pc-banner row spread wrap-row" role={role}>
       <span>{words}</span>
+      {action}
       {dismiss && <button type="button" className="text-btn" onClick={dismiss}>Dismiss</button>}
     </div>
   );
@@ -221,7 +232,9 @@ function useFull(on: boolean) {
 }
 
 export function Strips({ chatId }: { chatId: number }) {
-  const state = useSyncExternalStore(subscribe, () => JSON.stringify(states.get(chatId) ?? null));
+  const read = () => JSON.stringify(states.get(chatId) ?? null);
+  const state = useSyncExternalStore(subscribe, read, read);
+  const trying = useSyncExternalStore(subscribe, () => signingIn, () => signingIn);
   const now = JSON.parse(state) as State | null;
   useFull(now?.history === 'full');
   const [, again] = useState(0);
@@ -230,6 +243,17 @@ export function Strips({ chatId }: { chatId: number }) {
   const banners = bannersFor(now?.history, !!now?.readable, { aside: asideDismissed, notSaved: !!notSaved && savingDismissed[notSaved], first: notices.seen('kept-here'), restore: restoreDismissed }, now?.restoreFailed);
   return (
     <>
+      { }
+      {now?.signInOut && (
+        <Banner role="alert"
+          words={<>I can&apos;t wake the team right now 🐼 My sign-in on this PC ran out. Open a terminal here, type <strong>claude</strong>, then <strong>/login</strong>. Your message is safe with me and goes out once I&apos;m back in.</>}
+          action={!now.unconfirmed && (
+            <button type="button" className="btn ghost small" disabled={trying} aria-busy={trying} onClick={(e) => {
+              if (!e.detail) document.getElementById('composer')?.focus();
+              void signInTry();
+            }}>Try again</button>
+          )} />
+      )}
       {banners.restore && (
         <Banner words="Messages waiting before the restart couldn't be restored. Send them again." dismiss={dismiss(() => (restoreDismissed = true))} />
       )}

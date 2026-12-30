@@ -13,6 +13,8 @@ export class ApiError extends Error {
 }
 
 import { accepted, isAction } from './held.ts';
+import { askWho, holdSaved } from './savedChats.ts';
+import { atDoor, whyFull } from './door.ts';
 import { adUrls, API_BASE, apiUrl, nativeUrls } from './native.ts';
 
 export { API_BASE, apiUrl };
@@ -22,6 +24,8 @@ const adHeader = (): Record<string, string> => (adPage ? { 'x-pc-ads': '1' } : {
 
 let actId = 0;
 export const setActId = (id: number) => void (actId = id);
+
+const waiting = new Map<string, Promise<unknown>>();
 
 async function request<T>(method: string, path: string, body?: unknown, again = false): Promise<T> {
   const init: RequestInit = { method, credentials: API_BASE ? 'include' : 'same-origin', headers: adHeader() };
@@ -33,11 +37,15 @@ async function request<T>(method: string, path: string, body?: unknown, again = 
     (init.headers as Record<string, string>)['Content-Type'] = 'application/json';
   }
   if (actId && method !== 'GET') (init.headers as Record<string, string>)['x-pc-act'] = String(actId);
+  const whoMayChange = method !== 'GET' && /^\/api\/(auth\/|acting\/|me\/delete$|admin\/people\/\d+\/act$)/.test(path);
+  if (whoMayChange) await holdSaved();
   let res: Response;
   try {
     res = await fetch(apiUrl(path), init);
   } catch {
     throw new ApiError(0, 'network');
+  } finally {
+    if (whoMayChange) await holdSaved();
   }
   const text = await res.text();
   const data = text ? (JSON.parse(text, API_BASE ? nativeUrls(API_BASE) : adPage ? adUrls : undefined) as unknown) : null;
@@ -50,6 +58,19 @@ async function request<T>(method: string, path: string, body?: unknown, again = 
     location.reload();
     return new Promise<T>(() => undefined);
   }
+  if (code === 'signups_paused') dispatchEvent(new Event('pc-signups-paused'));
+  const why = whyFull(code);
+  if (why && path !== '/api/here') {
+    const same = method === 'GET' ? waiting.get(path) : undefined;
+    if (same) return same as Promise<T>;
+    const held = atDoor(path, why).then((yes) => {
+      waiting.delete(path);
+      if (!yes) throw new ApiError(res.status, code!, data);
+      return request<T>(method, path, body, again);
+    });
+    if (method === 'GET') waiting.set(path, held);
+    return held;
+  }
   if (!again && isAction(method, path) && (await accepted(res.status, code))) return request(method, path, body, true);
   if (!res.ok) throw new ApiError(res.status, code ?? 'server', data);
   if (method !== 'GET') globalThis.dispatchEvent?.(new CustomEvent('pc-did', { detail: `${method} ${path}` }));
@@ -57,7 +78,7 @@ async function request<T>(method: string, path: string, body?: unknown, again = 
 }
 
 export const api = {
-  get: <T>(p: string) => request<T>('GET', p),
+  get: <T>(p: string) => (p === '/api/me' && !(typeof __HUB__ !== 'undefined' && __HUB__) ? (askWho(() => request('GET', p)) as Promise<T>) : request<T>('GET', p)),
   post: <T>(p: string, b?: unknown) => request<T>('POST', p, b),
   patch: <T>(p: string, b?: unknown) => request<T>('PATCH', p, b),
   put: <T>(p: string, b?: unknown) => request<T>('PUT', p, b),

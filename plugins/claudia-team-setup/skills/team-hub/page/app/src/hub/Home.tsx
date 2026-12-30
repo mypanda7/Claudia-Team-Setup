@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { Loading } from '../components/Loading';
 import { Avatar, RetryButton } from '../components/ui';
 import { contacts, type Contact } from './api';
 import { downWords, hubGet, hubTask, isRestarted } from './link';
@@ -181,14 +182,16 @@ export function Home() {
         <p className="note">You can still pick a session on the left.</p>
       </>
     );
-  } else if (data && !rows.length) {
+  } else if (!data) {
+    body = <Loading />;
+  } else if (!rows.length) {
     body = (
       <>
         <h1>No team yet</h1>
         <p className="note">In Claude, open your project and run <code>/claudia-team-setup:start-team</code>. Your sessions show up here.</p>
       </>
     );
-  } else if (data) {
+  } else {
     body = (
       <>
         <h1>{waiting.length === 1 ? '1 session needs you' : waiting.length ? `${waiting.length} sessions need you` : 'Nobody needs you right now'}</h1>

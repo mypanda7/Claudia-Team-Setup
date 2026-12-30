@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { ExpandIcon, GearIcon } from '../components/icons';
 import { archivedOf, loadKeep } from './archive';
 import { found, numberOf } from './find';
+import { Loading } from '../components/Loading';
 import { Chip, RetryButton, toast } from '../components/ui';
 import { ApiError, contacts, initials } from './api';
 import { chats, isOpen as isAsking } from './chat';
@@ -360,7 +361,7 @@ export function Board() {
       {!isRestarted() && <RetryButton onClick={() => void load()} />}
     </div>
   );
-  if (!doc) return banner || <p className="note" role="status">Loading the board…</p>;
+  if (!doc) return banner || <Loading />;
   if (doc.state === 'none') return <NoBoard banner={banner} />;
 
   const cards = withIds(doc.rows);

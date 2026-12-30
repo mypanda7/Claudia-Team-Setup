@@ -1,3 +1,4 @@
+import { Loading } from '../../components/Loading';
 import { ChatFrame } from '../chat/ChatLayout';
 import { dropPage } from '../../lib/pageHistory';
 import { useTitle } from '../../lib/useTitle';
@@ -23,6 +24,7 @@ import { useChat } from '../chat/useChat';
 import { ReportSheet, type ReportTarget } from '../chat/sheets';
 import { BackgroundItems } from '../chat/Background';
 import { inviteWords, noParentYet, ownAsk, ParentAsk } from '../entry/FamilyPage';
+import { dropSaved } from '../../lib/savedChats';
 import '../chat/chat.css';
 
 const POLL_MS = 5000;
@@ -45,7 +47,9 @@ function DirectPerson({ chatId }: { chatId: number }) {
   was.current = view?.state;
 
   const home = () => (shown.current = false, refreshDirect(), void dropPage().then(() => navigate('/', { replace: true })));
+  const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
+    setFailed(false);
     try {
       if (chatId < 0) {
         const list = await api.get<DirectSummary[]>('/api/direct');
@@ -66,7 +70,8 @@ function DirectPerson({ chatId }: { chatId: number }) {
       setView(v);
       shown.current = !closed;
     } catch (e) {
-      if (!(e instanceof ApiError && (e.status === 400 || e.status === 404 || e.status === 422))) return;
+      if (!(e instanceof ApiError && (e.status === 400 || e.status === 404 || e.status === 422))) return setFailed(true);
+      void dropSaved(chatId);
       if (shown.current && !whyOpen.current) return home();
       setNotFound(true);
     }
@@ -106,10 +111,10 @@ function DirectPerson({ chatId }: { chatId: number }) {
     return () => clearInterval(t);
   }, [pending, load]);
 
-  if (!me) return <AppHeader />;
+  if (!me) return <><AppHeader />{loading && <Loading full />}</>;
   const sheet = why != null && <WhyNotSheet name={why} noNote={ageBand === 'teen'} send={(reason, note) => api.post(DOORS.reason, reasonBody({ chatId }, reason, note))} onClose={() => (setWhy(null), navigate('/', { replace: true }))} />;
   if (notFound) return <><Centered title={copy.list.notFound} action={<Link className="btn" to="/">{copy.inactive.find}</Link>} />{sheet}</>;
-  return <><DirectChat view={view} chatId={chatId} reload={load} askWhy={setWhy} />{sheet}</>;
+  return <><DirectChat view={view} failed={failed} chatId={chatId} reload={load} askWhy={setWhy} />{sheet}</>;
 }
 
 function OpenChat({ chatId, reload, head, otherId, sheets, ...bits }: { chatId: number; reload: () => Promise<void>; head: (status: UserStatus | null) => React.ReactNode; otherId: number | null; foot: React.ReactNode | null; note?: React.ReactNode; noAttach?: string; sheets: (chat: ReturnType<typeof useChat>) => React.ReactNode; empty?: React.ReactNode; declined?: boolean; mutedIds: number[]; other?: { id: number | null; handle: string | null; avatar: string | null; avatarUrl: string | null }; starterId: number | null; shoutOut: string | null; stars?: number; name: string; anon?: true }) {
@@ -121,7 +126,7 @@ function OpenChat({ chatId, reload, head, otherId, sheets, ...bits }: { chatId: 
 
 const waitParts = (email: string) => { const [a = '', b = ''] = copy.direct.waitingEmail.split('[email]'); return <>{a}<bdi>{email}</bdi>{b}</>; };
 
-function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null; chatId: number; reload: () => Promise<void>; askWhy: (name: string) => void }) {
+function DirectChat({ view, failed, chatId, reload, askWhy }: { view: DirectView | null; failed: boolean; chatId: number; reload: () => Promise<void>; askWhy: (name: string) => void }) {
   useTellPill(view ? Boolean(view.anon) : null);
   const navigate = useNavigate();
   const [more, setMore] = useState(false);
@@ -448,6 +453,7 @@ function DirectChat({ view, chatId, reload, askWhy }: { view: DirectView | null;
     <ChatFrame kind="pc-dm">
       <main className="pc-chat" id="main">
         {head(view?.other.status ?? null)}
+        {!view && !failed && <Loading over />}
         { }
         {family ? <><div className="pc-list" /><div className="pc-composer">{stateBlock}</div></> : checkBlock ? <><div className="pc-list" /><div className="pc-composer">{checkBlock}</div></> : <div className="pc-list">{stateBlock}</div>}
       </main>

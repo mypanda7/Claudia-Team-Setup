@@ -14,6 +14,7 @@ export interface EntryRequest {
   next?: string;
   google?: GooglePending;
   again?: boolean;
+  fromDoor?: boolean;
 }
 
 export interface GooglePending {
@@ -23,7 +24,7 @@ export interface GooglePending {
   age: number | null;
   hasPhoto: boolean;
   fromGoogle: boolean;
-  earlier: { handle: string | null; age: number | null; avatar: string | null };
+  earlier: { handle: string | null; avatar: string | null };
 }
 
 export interface SessionValue {

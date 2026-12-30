@@ -36,7 +36,7 @@ fieldset.field { border: 0; }
 .pc-group-card > p { overflow-wrap: anywhere; }
 .pc-card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .pc-card-top .meta { margin-left: auto; text-align: right; }
-.pc-card-top h3 > .pc-avatar { border-radius: 18px; background: var(--tint); transform: rotate(-2deg); }
+.pc-card-top h3 > .pc-avatar, .pc-card-top h3 > pc-pic > .pc-avatar { border-radius: 18px; background: var(--tint); transform: rotate(-2deg); }
 .pc-online { white-space: nowrap; }
 .pc-online-dot { display: inline-block; width: 8px; height: 8px; margin: 0 6px 0 3px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
 .pc-group-card[data-tap] { cursor: pointer; }

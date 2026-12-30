@@ -1,6 +1,7 @@
 import { MenuIcon } from '../../components/icons';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { RoomEditInfo } from '@app/shared';
+import { Loading } from '../../components/Loading';
 import { api, ApiError } from '../../lib/api';
 import { useSession } from '../../lib/sessionContext';
 import { imgCors } from '../../lib/native';
@@ -22,20 +23,24 @@ function mainColour(img: HTMLImageElement): string | null {
   return `rgb(${r} ${g} ${b})`;
 }
 
-export function ChatBackground({ url, teen }: { url: string | null | undefined; teen: boolean }) {
+export function ChatBackground({ url, teen, hold }: { url: string | null | undefined; teen: boolean; hold: boolean }) {
   const check = usePhotoCheck(teen ? (url ?? null) : null);
   const show = url && check === 'ok' ? url : null;
   const [ready, setReady] = useState<{ url: string; tint: string | null } | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     if (!show) return;
     let live = true;
     const img = new Image();
     img.crossOrigin = imgCors(show);
     img.src = show;
-    img.decode().then(() => live && setReady({ url: show, tint: mainColour(img) }), () => undefined);
+    img.decode().then(() => live && setReady({ url: show, tint: mainColour(img) }), () => live && setFailed(show));
     return () => void (live = false);
   }, [show]);
-  if (!show || ready?.url !== show) return null;
+  if (!show || ready?.url !== show) {
+    const coming = url && !hold && (check === 'checking' || (show && failed !== show));
+    return coming ? <div className="pc-bg-wait"><Loading over size={56} /></div> : null;
+  }
   return (
     <div className="pc-bg" aria-hidden="true" style={{ '--bg-pic': `url("${show}")`, '--bg-tint': ready.tint ?? 'var(--bg)' } as CSSProperties} />
   );
@@ -98,6 +103,7 @@ export function Preview({ url, teen, onReport, alt = copy.background.preview, cl
   return (
     <div className="pc-media-hidden">
       <p>{copy.teen[check === 'flagged' ? 'nudity' : check]}</p>
+      {check === 'checking' && <Loading quiet size={56} />}
       {check !== 'checking' && (
         <div className="row wrap-row">
           <button type="button" className="btn ghost small" onClick={() => onReport(check === 'flagged')}>{check === 'flagged' ? copy.teen.reportChild : copy.chat.menu.report}</button>

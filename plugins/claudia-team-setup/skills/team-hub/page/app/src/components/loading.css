@@ -1,0 +1,53 @@
+.pc-loading { --s: var(--size); display: grid; justify-items: center; align-content: center; gap: 8px; pointer-events: none; animation: pc-loading-in .2s .4s ease-out both; }
+.pc-loading.over { position: absolute; inset: 0; z-index: 2; margin: 0; container: pc-sign / size; }
+.pc-loading.full { min-height: calc(100dvh - 57px - var(--inset-top)); }
+:where(:has(> .pc-loading.over)) { position: relative; }
+pc-pic { display: contents; }
+pc-pic[data-wait] { display: inline-grid; position: relative; flex: none; width: fit-content; height: fit-content; }
+.pc-media.sized > img { width: 100%; height: 100%; max-height: none; object-fit: contain; }
+.pc-media.contain { width: 160px; height: 120px; }
+.pc-media.contain > img { width: 100%; height: 100%; object-fit: contain; }
+.pc-media:where(:not(.sized, .contain)):has(> .pc-loading) { min-width: 160px; min-height: 120px; }
+.pc-media-hidden.sized { max-width: 100%; grid-template-rows: auto 1fr; position: relative; container: pc-check / size; }
+.pc-media-hidden.sized p { overflow-wrap: normal; }
+.pc-bubble-wrap:has(.sized), .pc-bubble:has(> .sized) { grid-template-columns: minmax(0, auto); }
+.pc-qr-wait { position: absolute; inset: 100px; }
+.pc-bg-wait { position: absolute; inset: var(--hdr) 0 calc(68px + env(safe-area-inset-bottom)); z-index: 2; pointer-events: none; }
+.pc-older { display: grid; place-items: center; flex: none; height: 60px; }
+.pc-list[data-older] .pc-older { position: relative; z-index: 1; height: 0; margin-bottom: -2px; pointer-events: none; align-content: center; }
+.pc-banner ~ .pc-list[data-older] .pc-older, .pc-list[data-older].pc-voting .pc-older, .pc-list[data-older] .pc-inactive + .pc-older { align-content: start; }
+.pc-loading > .pc-loading-ring { position: relative; width: var(--s); height: var(--s); display: grid; place-items: center; border-radius: 50%; background: radial-gradient(farthest-side, var(--accent) calc(100% - var(--s) * .06 - 2px), transparent calc(100% - var(--s) * .06 - 1px)); box-shadow: 0 8px 22px rgb(0 0 0 / .28); }
+.pc-loading-ring::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 calc(var(--s) * .06) color-mix(in srgb, var(--fg) 14%, transparent); }
+.pc-loading-ring::before { content: ''; position: absolute; inset: 0; z-index: 1; border-radius: 50%; background: var(--pc-arc); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--s) * .06 - 1px), #000 calc(100% - var(--s) * .06)); mask: radial-gradient(farthest-side, transparent calc(100% - var(--s) * .06 - 1px), #000 calc(100% - var(--s) * .06)); animation: pc-loading-spin 1s linear infinite; }
+.pc-loading-ring svg { width: calc(var(--s) * .834); height: calc(var(--s) * .834); clip-path: circle(50%); translate: 0 calc(var(--s) * -.024); }
+.pc-loading-ring > i { position: absolute; inset: 0; z-index: 1; border-radius: 50%; animation: pc-loading-spin 1s linear infinite; }
+.pc-loading-ring > i::before { content: ''; position: absolute; inset: calc(var(--s) * -.12); border-radius: 50%; background: var(--pc-glow); -webkit-mask: radial-gradient(farthest-side, transparent 58%, #000 76%, transparent 100%); mask: radial-gradient(farthest-side, transparent 58%, #000 76%, transparent 100%); filter: blur(calc(var(--s) * .05)); opacity: .9; }
+.pc-loading-text { display: inline-grid; grid-template-columns: 1fr 1fr; translate: .092em 0; font: italic 500 13px/1.2 Inter, system-ui, sans-serif; color: var(--muted); letter-spacing: .01em; }
+.pc-loading-text .a { justify-self: end; }
+.pc-loading-text .z { justify-self: start; }
+.pc-loading-text i { font-style: inherit; animation: pc-loading-dot 1.2s infinite both; }
+.pc-loading-text i:nth-of-type(2) { animation-delay: .2s; }
+.pc-loading-text i:nth-of-type(3) { animation-delay: .4s; }
+.pc-video.pc-unsized:has(.pc-wait-ring),
+.pc-video.pc-unsized:has(> .pc-loading) { min-width: min(240px, 64vw); }
+.pc-viewer:not(.pc-carousel) .pc-loading-text { color: var(--viewer-fg); }
+@container pc-sign (max-width: 119.98px) or (max-height: 119.98px) {
+  .pc-loading-ring { --s: min(var(--size), 36px); }
+  .pc-loading-text { display: none; }
+}
+@container pc-sign (max-width: 63.98px) or (max-height: 63.98px) { .pc-loading-ring { --s: min(var(--size), 28px); } }
+@container pc-sign (max-width: 27.98px) or (max-height: 27.98px) { .pc-loading-ring { --s: min(var(--size), 100cqmin); } }
+@container pc-check (max-width: 101.98px) or (max-height: 101.98px) { .pc-loading-ring { --s: min(var(--size), 36px); } }
+@container pc-check (max-width: 45.98px) or (max-height: 45.98px) { .pc-loading-ring { --s: min(var(--size), 28px); } }
+@container pc-check (max-width: 9.98px) or (max-height: 9.98px) { .pc-loading-ring { --s: min(var(--size), calc(100cqmin + 18px)); } }
+@container pc-check (max-width: 101.98px) or (max-height: 101.98px) {
+  p { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .pc-loading { position: absolute; inset: 0; align-content: center; }
+}
+@keyframes pc-loading-spin { to { rotate: 360deg; } }
+@keyframes pc-loading-in { from { opacity: 0; } }
+@keyframes pc-loading-dot { 0%, 20% { opacity: .15; } 50% { opacity: 1; } 100% { opacity: .15; } }
+@media (prefers-reduced-motion: reduce) {
+  .pc-loading { animation: pc-loading-in 0s .4s both !important; }
+  .pc-loading-ring::before, .pc-loading-ring > i { animation: pc-loading-spin 4s linear infinite !important; }
+}

@@ -58,7 +58,7 @@ const act = {
 };
 
 export const copy = {
-  app: { name: 'Claudia', title: 'Claudia', about: 'About', guides: 'Guides', skipChat: 'Skip to chat', skipContent: 'Skip to content' },
+  app: { name: 'Claudia', title: 'Claudia', about: 'About', guides: 'Guides', skipChat: 'Skip to chat', skipContent: 'Skip to content', loading: 'Loading', refreshing: 'Refreshing' },
   emailReminder: { title: 'Verify your email', body: 'Optional, but it helps you get back into your account.', now: 'Verify now', later: 'Not now' },
   list: {
     signIn: 'Sign in',
@@ -407,6 +407,16 @@ export const copy = {
   },
   intro: { title: 'Short intro', add: 'Add a short intro', edit: 'Edit short intro', save: 'Save' },
   header: { admin: 'Admin', profile: 'Profile', nightMode: 'Night Mode', dayMode: 'Day Mode', logOut: 'Log out', logOutTitle: 'Log out?', logOutBody: 'On a shared device? We can also forget this device, so the next person starts fresh.', logOutForget: 'Log out and forget this device', logOutCancel: 'Cancel', logOutNote: 'Forgetting clears what this browser remembers about you, like accepted terms and your look settings.', forgotten: 'Logged out. This device is forgotten.', menu: 'Menu', sounds: 'Sounds' },
+  wait: {
+    full: { title: "We're full right now 🐼", line: "Every spot is taken at the moment. Stay right here and we'll let you in the second one opens up.", status: 'Saving you a spot...' },
+    guests: { title: 'Guest spots are full right now 🐼', line: "Stay here and we'll let you in when one opens. Got an account? Come straight in.", status: 'Saving you a spot...' },
+    away: { title: 'Welcome back 🐼', line: "You were away for a bit, so we're finding you a spot. Stay right here and we'll let you in the second one opens up.", status: 'Finding you a spot...' },
+    paused: { title: 'New accounts are taking a short break 🐼', line: "You can keep chatting as a guest. We'll open up again soon.", status: '' },
+    signIn: 'Sign in',
+    create: 'Create an account',
+    back: 'Back to the chat',
+    in: "You're in!",
+  },
   guest: {
     save: 'Save your account',
     saveBody: 'Create an account to keep your username and rooms. Guest access is deleted 5 minutes after you close Claudia, or after 3 hours without activity.',
@@ -588,8 +598,9 @@ export const copy = {
     gotIt: 'Got it',
     noRules: 'This room has no extra rules yet. Be kind.',
     newMessages: 'New messages',
-    readBy: 'Read by [names]',
-    readByMore: 'Read by [names] and [n] others',
+    readBy: 'Viewed by [names]',
+    readByMore: 'Viewed by [names] and [n] others',
+    viewed: 'Viewed',
     oneNew: '1 new message',
     manyNew: '[n] new messages',
     oneAction: '1 action waiting',
@@ -1002,7 +1013,18 @@ export const copy = {
   admin: {
     title: 'Claudia admin',
     act: typeof __ACT_AS__ === 'undefined' || __ACT_AS__ ? act : ({} as typeof act),
-    tabs: { reports: 'Reports', groups: 'Rooms', people: 'People', topics: 'Topics', petitions: 'Petitions', activities: 'Activities', holds: 'Holds' },
+    tabs: { reports: 'Reports', groups: 'Rooms', people: 'People', topics: 'Topics', petitions: 'Petitions', activities: 'Activities', holds: 'Holds', settings: 'Settings' },
+    limits: {
+      title: 'Who can come in',
+      fields: { accounts: 'Accounts in total', app: 'In the app at once', guests: 'Guests at once' },
+      now: 'Now: [n]',
+      none: 'No limit',
+      save: 'Save',
+      saved: 'Saved.',
+      note: 'Empty = no limit. Lowering a number never sends anyone out, it only holds the door until the count drops. Staff always get in.',
+      whole: 'Whole numbers only, 1 or more.',
+      overApp: 'Keep this at or under the app number.',
+    },
     holds: {
       hold: 'Hold data', extend: 'Extend 6 months', end: 'End hold', heldUntil: 'Held until [date]', extended: 'Extended', empty: 'No holds.',
       name: 'Name', type: 'Type', account: 'Account', room: 'Room', reference: 'Request reference', refColumn: 'Reference', until: 'Held until', started: 'Started [date] by [name]',
@@ -1032,7 +1054,7 @@ export const copy = {
         room_created: 'Created [room]', joined: 'Entered [room]', left: 'Left [room]', profile_changed: 'Changed their profile',
         staff_deleted: 'Deleted [n] activities', staff_excluded: 'Excluded [name]', staff_unexcluded: 'Removed [name] from the Excluded list',
         staff_premium_on: 'Switched Premium on for [name]', staff_premium_off: 'Switched Premium off for [name]',
-        staff_hold: "Held [name]'s data", staff_hold_extended: 'Extended the hold on [name]', staff_hold_ended: 'Ended the hold on [name]', hold_expired: 'Hold on [name] ended on its date',
+        staff_hold: "Held [name]'s data", staff_hold_extended: 'Extended the hold on [name]', staff_hold_ended: 'Ended the hold on [name]', hold_expired: 'Hold on [name] ended on its date', staff_limits: 'Changed who can come in',
       } as Record<string, string>,
     },
     noPetitions: 'No petitions yet.',

@@ -1,3 +1,4 @@
+import { Loading, Pic } from '../../components/Loading';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChildRequestCard as RequestInfo, JoinRequestInfo, MessageInfo, RoomEditInfo, UserStatus, VoteInfo } from '@app/shared';
 import { AVATAR_NAMES, TARGET_REPLY_MAX } from '@app/shared';
@@ -8,7 +9,8 @@ import { keepFocus } from '../../lib/keepFocus';
 import { formatBytes } from '../../lib/formatBytes';
 import { copy, fill, removalReason } from '../../copy';
 import { fitReaders } from './readers';
-import { canDownload, canReply, gridItems, isPulled, shownUrl, type ItemLook } from './bubbles';
+import { holdRead } from './readHold';
+import { canDownload, canReply, gridItems, isPulled, shownUrl, photoBox, type ItemLook } from './bubbles';
 import { phoneWeb, useSwipeReply } from './swipeReply';
 import { useItemLook } from './reveal';
 import { Tiles, type TileProps } from './Tiles';
@@ -165,9 +167,11 @@ export function Covered({ m, look, onShow, onReport, onAccept }: {
       </div>
     );
   }
+  const box = look === 'checking' && m.media ? photoBox(m.media, __HUB__) : undefined;
   return (
-    <div className="pc-media-hidden">
+    <div className={box?.style ? 'pc-media-hidden sized' : 'pc-media-hidden'} style={box?.style}>
       <p>{video ? copy.teen.uncheckedVideo : copy.teen[look === 'flagged' ? 'nudity' : look]}</p>
+      {look === 'checking' && <Loading quiet size={box?.sign ?? 56} />}
       {look !== 'checking' && (
         <div className="row wrap-row">
           <button className="btn ghost small" onClick={() => onReport(look === 'flagged')}>
@@ -333,8 +337,8 @@ export function MessageBubble(props: {
               )}
               {m.media && ok && video && <VideoPlayer url={mediaUrl} label={alt} poster={m.media.posterUrl && shownUrl(m.media.posterUrl, Boolean(props.holdPhotos))} />}
               {m.media && ok && !file && !video && (
-                <button className="pc-media" onClick={() => props.onOpenMedia(m.id, alt)}>
-                  <img src={mediaUrl} alt={alt} loading="lazy" />
+                <button className={photoBox(m.media, __HUB__).className} style={photoBox(m.media, __HUB__).style} onClick={() => props.onOpenMedia(m.id, alt)}>
+                  <Pic size={photoBox(m.media, __HUB__).sign} src={mediaUrl} alt={alt} loading="lazy" />
                 </button>
               )}
             </>
@@ -787,20 +791,38 @@ export function PendingUpload({ us, onCancel, onRetry }: { us: Upload[] } & Pend
 }
 
 export type Reader = { id: number; handle: string; avatar: string | null; avatarUrl?: string | null; status: UserStatus | null };
-export function ReadRow({ people, typing, width, indent }: { people: Reader[]; typing: ReadonlySet<number>; width: number; indent?: boolean }) {
+export function ReadRow({ people, typing, width, indent, viewed, can, open, hover, card }: {
+  people: Reader[];
+  typing: ReadonlySet<number>;
+  width: number;
+  indent?: boolean;
+  viewed?: boolean;
+  can: (id: number) => boolean;
+  open: (id: number, el: HTMLElement, held: boolean) => void;
+  hover?: (id: number) => React.HTMLAttributes<HTMLElement>;
+  card?: (p: Reader) => Pick<React.ComponentProps<typeof Avatar>, 'card' | 'person'>;
+}) {
   const { shown, rest } = fitReaders(width, people.map((p) => p.id), typing);
   const by = new Map(people.map((p) => [p.id, p]));
   const names = people.slice(0, 3).map((p) => p.handle).join(', ');
   const label = people.length > 3 ? fill(copy.chat.readByMore, { names, n: people.length - 3 }) : fill(copy.chat.readBy, { names });
+  const row = useRef<HTMLDivElement>(null);
+  const opener = useRef(open);
+  opener.current = open;
+  useEffect(() => holdRead(row.current!, (id, pic) => opener.current(id, pic, true)), []);
   return (
-    <div className={indent ? 'pc-read-row other' : 'pc-read-row'} role="img" aria-label={label}>
+    <div ref={row} className={indent && !viewed ? 'pc-read-row other' : 'pc-read-row'} role="group" aria-label={label}>
+      {viewed && <span className="pc-read-word" aria-hidden="true">{copy.chat.viewed}</span>}
       {shown.map((id) => {
         const p = by.get(id)!;
         const t = typing.has(id);
+        const pic = <Avatar emoji={p.avatar} imageUrl={p.avatarUrl} size={24} status={t ? null : p.status} {...card?.(p)} />;
+        const mark = { className: 'pc-read-pic', 'data-typing': t ? '' : undefined };
+        if (!can(id)) return <span key={id} {...mark} aria-hidden="true">{pic}</span>;
         return (
-          <span key={id} className="pc-read-pic" data-typing={t ? '' : undefined} aria-hidden="true">
-            <Avatar emoji={p.avatar} imageUrl={p.avatarUrl} size={24} status={t ? null : p.status} />
-          </span>
+          <button key={id} type="button" {...mark} data-id={id} aria-label={p.handle} aria-haspopup="dialog" {...hover?.(id)} onClick={(e) => e.detail === 0 && open(id, e.currentTarget, false)}>
+            {pic}
+          </button>
         );
       })}
       {rest > 0 && <span className="pc-read-more" aria-hidden="true">+{rest}</span>}

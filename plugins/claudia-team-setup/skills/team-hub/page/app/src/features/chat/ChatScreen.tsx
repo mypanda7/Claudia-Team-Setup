@@ -1,4 +1,6 @@
+import { Loading } from '../../components/Loading';
 import { ChatFrame } from './ChatLayout';
+import { showRoom } from '../entry/passed';
 import { dropPage } from '../../lib/pageHistory';
 import { useTitle } from '../../lib/useTitle';
 import { markLeaving } from '../../lib/guestWatch';
@@ -20,6 +22,7 @@ import { AskSheet } from '../entry/AskSheet';
 import { Waiting } from './Waiting';
 import { waitText } from './waitText';
 import { useChat, type Draft, type Item } from './useChat';
+import { olderAt } from './older';
 import { neighbour } from './hides';
 import { draftOf, keepDraft } from '../../hub/drafts';
 import { rememberAddress, roomId } from '../../lib/roomId';
@@ -36,7 +39,7 @@ import { mineChanged, useOpenRoom } from '../entry/roomActivity';
 import { RoomForm } from '../entry/RoomForm';
 import { groupSends, groupUploads, uploadSlots } from './bubbles';
 import type { TagAt } from './LinkCard';
-import { placeReaders, peopleOf, rowWidth, INDENT } from './readers';
+import { placeReaders, peopleOf, rowWidth, newestRead, INDENT, WORD } from './readers';
 import { ChildRequestCard, EditVoteCard, editTitle, MessageBubble, ReadRow, type Reader, PendingPart, PendingUpload, RejoinCard, RequestBar, SendBubble, SystemLine, useAnnouncer, useCountdown, VoteCard, VoteStrip } from './parts';
 import { placeRecords, queueAt } from './requestQueue';
 import { AttachMenu } from './AttachMenu';
@@ -52,6 +55,7 @@ import { useHeaderVar } from '../../lib/useHeaderVar';
 import { useVoteFold } from './useVoteFold';
 import { markSeen } from '../../lib/seen';
 import { PushAsk } from '../entry/Pushes';
+import { knownEmpty } from './knownEmpty';
 import { BackgroundCard, BackgroundItems, backgroundTitle, ChatBackground, Preview } from './Background';
 import { blockedCls, blockedProps, useBlocked } from './Decide';
 import { AdStrip } from '../ads/AdPlaces';
@@ -73,13 +77,13 @@ export function ChatScreen({ groupId: fixedId }: { groupId?: number } = {}) {
 function ByAddress({ address, onFound }: { address: string; onFound: () => void }) {
   const { me, acting, ensure, loading } = useSession();
   const navigate = useNavigate();
-  const [state, setState] = useState<'wait' | 'peek' | 'gone' | 'found'>('wait');
+  const [state, setState] = useState<'wait' | 'ask' | 'peek' | 'gone' | 'found'>('wait');
   const peeking = state === 'peek' && !acting && !(me?.accepted && me.ageAsked);
   useEffect(() => {
     if (loading || peeking) return;
     let live = true;
     if (!me) {
-      const signIn = () => void ensure({ title: copy.signIn.heading, next: `/g/${address}`, guestFirst: true }).then((m) => !m && navigate('/', { replace: true }));
+      const signIn = () => void (setState('ask'), ensure({ title: copy.signIn.heading, next: `/g/${address}`, guestFirst: true }).then((m) => !m && navigate('/', { replace: true })));
       api.get<{ peek?: boolean }>(`/api/invites/${address}`).then(
         (i) => live && (i.peek ? setState('peek') : signIn()),
         () => live && signIn(),
@@ -100,12 +104,12 @@ function ByAddress({ address, onFound }: { address: string; onFound: () => void 
     return () => { live = false; clearTimeout(timer); };
   }, [loading, me?.id, address, peeking]);
   if (peeking) return <InviteScreen address={address} />;
-  return state === 'gone' ? <NoRoom /> : <RoomWaits />;
+  return state === 'gone' ? <NoRoom /> : <RoomWaits ring={Boolean(me) || state !== 'ask'} />;
 }
 
-function RoomWaits() {
+function RoomWaits({ ring = true }: { ring?: boolean }) {
   useTellPill(null);
-  return <AppHeader />;
+  return <><AppHeader />{ring && <Loading full />}</>;
 }
 
 const NoRoom = () => <Centered title={copy.list.notFound} action={<Link className="btn" to="/">{copy.inactive.find}</Link>} />;
@@ -115,6 +119,7 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
   const navigate = useNavigate();
   const chat = useChat(groupId, me?.id);
   const loc = useLocation();
+  useLayoutEffect(() => showRoom(groupId), [groupId]);
 
   const link = chat.detail?.id === groupId ? chat.detail.address : undefined;
   useEffect(() => {
@@ -157,7 +162,7 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
     }
   }, [chat.joinAgain, chat.myState, groupId]);
 
-  if (!me) return <AppHeader />;
+  if (!me) return <><AppHeader />{loading && <Loading full />}</>;
   if (chat.notFound) return <NoRoom />;
   if (chat.myState === 'deleted' || chat.detail?.deleted)
     return (
@@ -172,12 +177,12 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
       />
     );
   if (chat.myState === 'not_member' && chat.joinAgain) {
-    if (!chat.detail) return <AppHeader />;
+    if (!chat.detail) return <><AppHeader /><Loading full /></>;
     return <JoinAgainRoom key={groupId} groupId={groupId} name={chat.detail.name} state={chat.joinAgain} onChange={chat.sync} />;
   }
   if (chat.canJoin && (chat.myState === 'removed' || chat.myState === 'not_member')) {
     const d = chat.detail;
-    if (!d || 'request' in d || 'joinAgain' in d) return <AppHeader />;
+    if (!d || 'request' in d || 'joinAgain' in d) return <><AppHeader /><Loading full /></>;
     return (
       <RoomReader
         key={groupId}
@@ -205,11 +210,11 @@ function Room({ groupId, fixedId }: { groupId: number; fixedId?: number }) {
     return <ConfidentialWait key={groupId} groupId={groupId} name={chat.detail.name} request={asked} onChange={chat.sync} />;
   }
   if (chat.myState === 'not_member' && asked?.state === 'pending' && (asked.kind === 'ask_to_join' || asked.kind === 'ask_for_invite')) {
-    if (!chat.detail) return <AppHeader />;
+    if (!chat.detail) return <><AppHeader /><Loading full /></>;
     return <PendingRoom key={groupId} groupId={groupId} room={chat.detail} request={asked} onChange={chat.sync} />;
   }
   if (chat.myState === 'not_member') return <NotMember groupId={groupId} name={chat.detail?.name ?? ''} myRequest={chat.myRequest} retryAt={chat.retryAt} parentNeeded={chat.parentNeeded} onChange={chat.sync} />;
-  if (chat.myState === 'member' && nameOnly) return <RoomWaits />;
+  if (chat.myState === 'member' && nameOnly) return <RoomWaits ring={!knownEmpty.has(groupId)} />;
   return <Conversation groupId={groupId} chat={chat} />;
 }
 
@@ -573,10 +578,9 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   };
   const stick = chat.atEnd;
   const lastTop = useRef(0);
-  const anchor = useRef<{ node: Element; off: number } | null>(null);
+  const anchor = useRef<{ node: Element; off: number; bottom: number } | null>(null);
   const firstKey = useRef<string | number | null>(null);
   const lastKey = useRef<string | number | null>(null);
-  const loadingOlder = useRef(false);
 
   const d = chat.detail;
   const asAnon = Boolean(direct ? direct.anon : d?.anon);
@@ -649,6 +653,9 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const starsOf = (id: number) => (blocked.has(id) ? undefined : direct ? (id === direct.other?.id ? direct.stars : undefined) : roomStars(chat.statuses, isMine(me, id), members.find((x) => x.id === id)));
   const hovered = members.find((x) => x.id === hover.shown?.m.id) ?? hover.shown?.m;
   useEffect(() => {
+    if (hover.shown && !members.some((x) => x.id === hover.shown!.m.id)) hover.close();
+  }, [members]);
+  useEffect(() => {
     if (direct) return setMutes(new Set(direct.mutedIds));
     let stale = false;
     api
@@ -672,9 +679,11 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const keepAnchor = (el: HTMLElement) => {
     const top = el.getBoundingClientRect().top;
     for (const node of Array.from(el.firstElementChild?.children ?? [])) {
-      if (node.matches('.pc-inactive')) continue;
+      if (node.matches('.pc-inactive, .pc-older')) continue;
       const r = node.getBoundingClientRect();
-      if (r.bottom > top) return void (anchor.current = { node, off: r.top - top });
+      if (r.bottom <= top) continue;
+      const held = node.querySelector('.pc-bubble-line') ?? node;
+      return void (anchor.current = { node: held, off: held.getBoundingClientRect().top - top, bottom: el.scrollHeight - el.scrollTop });
     }
   };
 
@@ -687,8 +696,8 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
     firstKey.current = items.length ? keyOf(items[0]) : null;
     lastKey.current = items.length ? keyOf(items[items.length - 1]) : null;
     const a = anchor.current;
-    if (prevFirst != null && firstKey.current !== prevFirst && items.some((x) => keyOf(x) === prevFirst) && a?.node.isConnected) {
-      el.scrollTop += a.node.getBoundingClientRect().top - el.getBoundingClientRect().top - a.off;
+    if (prevFirst != null && firstKey.current !== prevFirst && items.some((x) => keyOf(x) === prevFirst) && a) {
+      el.scrollTop = stick.current ? el.scrollHeight : a.node.isConnected ? el.scrollTop + a.node.getBoundingClientRect().top - el.getBoundingClientRect().top - a.off : el.scrollHeight - a.bottom;
       lastTop.current = el.scrollTop;
     }
     if (lastKey.current === prevLast) return;
@@ -788,10 +797,15 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
     fold.onScroll();
     keepAnchor(el);
     if (bottom) setUnreadFrom(null);
-    if (el.scrollTop < 60 && chat.hasOlder && !loadingOlder.current) {
-      loadingOlder.current = true;
-      void chat.loadOlder().finally(() => (loadingOlder.current = false));
-    }
+    askOlder();
+  };
+
+  const askOlder = () => {
+    const el = listRef.current;
+    if (!el?.clientHeight || !chat.ready || !chat.hasOlder || jump) return;
+    const id = __HUB__ ? undefined : olderAt(chat.items.flatMap((x) => (x.kind === 'message' && x.m.id > 0 ? [x.m.id] : [])), chat.asked.current);
+    const row = id === undefined ? null : document.getElementById(`m${id}`);
+    if (el.scrollTop < 60 || (row && row.getBoundingClientRect().bottom > el.getBoundingClientRect().top)) void chat.loadOlder();
   };
   const jumpToUnread = () => {
     const el = document.querySelector('.pc-unread');
@@ -1038,13 +1052,21 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   }, [chat.synced]);
   const people = peopleOf(chat.items.flatMap((i) => (i.kind === 'message' ? [i.m] : [])), members, direct?.other);
   const readersAt = placeReaders(groups.flatMap((rows) => rows.flatMap((r) => (r.item.kind === 'message' ? [{ id: r.item.m.id, send: r.item.m.send }] : []))), new Map([...chat.reads].filter(([id]) => people.has(id))), mutes);
+  const newest = newestRead(readersAt);
+  const inList = (id: number) => members.find((x) => x.id === id && !isMine(me, id));
+  const readCard = direct
+    ? { can: (id: number) => id === direct.other?.id, open: (_: number, el: HTMLElement, held: boolean) => void el.querySelector('[data-card]')?.dispatchEvent(new CustomEvent('pc-card-open', { bubbles: true, detail: { held, from: el } })), card: (p: Reader) => ({ card: p.handle, person: { id: p.id, chat: groupId } }) }
+    : { can: (id: number) => Boolean(inList(id)), open: (id: number, el: HTMLElement, held: boolean) => inList(id) && hover.pin(inList(id)!, el, held), hover: (id: number) => hover.trigger(() => inList(id), true) };
   const readRow = (rows: typeof rendered) => {
     const ids = rows.flatMap((r) => (r.item.kind === 'message' ? (readersAt.get(r.item.m.id) ?? []) : []));
     const other = rows[0]!.item.kind === 'message' && !isMine(me, rows[0]!.item.m.userId);
-    return ids.length ? <ReadRow people={ids.map((id): Reader => ({ ...people.get(id)!, status: statusFor(chat.statuses, self?.id, id, null) }))} typing={chat.typers} width={rowW - (other ? INDENT : 0)} indent={other} /> : null;
+    const viewed = rows.some((r) => r.item.kind === 'message' && r.item.m.id === newest);
+    return ids.length ? <ReadRow people={ids.map((id): Reader => ({ ...people.get(id)!, status: statusFor(chat.statuses, self?.id, id, null) }))} typing={chat.typers} width={rowW - (viewed ? WORD : other ? INDENT : 0)} indent={other} viewed={viewed} {...readCard} /> : null;
   };
   const jumpTo = (mid: number) => {
     const row = document.getElementById(`m${mid}`);
+    const first = chat.items.find((x) => x.kind === 'message' && x.m.id > 0);
+    if (!__HUB__ && !row && chat.hasOlder && first?.kind === 'message' && mid < first.m.id) return void navigate(loc.pathname, { replace: true, state: { jump: mid } });
     row?.scrollIntoView({ block: 'center' });
     if (row?.classList.contains('pc-tile-anchor')) row.click();
     glow(row?.querySelector('.pc-bubble') ?? row);
@@ -1053,8 +1075,8 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
   const jumpTries = useRef(0);
   const jumpBusy = useRef(false);
   useEffect(() => {
-    if (!jump || direct || !chat.ready || chat.detail?.id !== groupId || jumpBusy.current) return;
-    const done = () => navigate(loc.pathname, { replace: true, state: null });
+    if (!jump || !chat.ready || (!direct && chat.detail?.id !== groupId) || jumpBusy.current) return;
+    const done = () => ((jumpTries.current = 0), navigate(loc.pathname, { replace: true, state: null }));
     if (chat.items.some((x) => x.kind === 'message' && x.m.id === jump)) {
       stick.current = false;
       requestAnimationFrame(() => jumpTo(jump));
@@ -1067,8 +1089,11 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
     }
     jumpTries.current += 1;
     jumpBusy.current = true;
-    void chat.loadOlder().finally(() => (jumpBusy.current = false));
-  }, [jump, chat.ready, chat.items, chat.hasOlder]);
+    void chat.loadOlder(50).finally(() => (jumpBusy.current = false));
+  }, [jump, chat.ready, chat.items, chat.hasOlder, chat.olderRound]);
+  useEffect(() => {
+    if (!__HUB__ && chat.ready) askOlder();
+  }, [chat.ready, chat.items, chat.hasOlder, chat.olderRound, chat.olderBusy, jump]);
   const author = (m: MessageInfo) => ({
     status: statusFor(chat.statuses, self?.id, m.userId, m.ai),
     avatarHover: { ...hover.trigger(() => members.find((x) => x.id === m.userId && !isMine(me, x.id))), onClick: hover.close },
@@ -1120,7 +1145,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
     <RevealContext.Provider value={reveal}>
     <ChatFrame kind={direct ? 'pc-dm' : panelOff ? 'pc-panel-off' : ''} currentId={direct ? undefined : groupId}>
       <main className="pc-chat" id="main" ref={chatBox}>
-        <ChatBackground url={chat.background} teen={me?.ageBand === 'teen'} />
+        <ChatBackground url={chat.background} teen={me?.ageBand === 'teen'} hold={!chat.ready || chat.items.length === 0} />
         {dragging && <div className="pc-dropzone" aria-hidden="true"><UploadIcon size={32} />{copy.chat.dropToSend}</div>}
         {direct?.head}
         {!direct && <header className="pc-chat-header pc-room-header">
@@ -1159,7 +1184,8 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
         { }
         <p className="visually-hidden" aria-live="polite">{chat.edit && (chat.edit.changes.background ? backgroundTitle(chat.edit, Boolean(direct)) : editTitle(chat.edit))}</p>
 
-        <div className={chat.vote || chat.edit ? 'pc-list pc-voting' : 'pc-list'} ref={listRef} onScroll={onScroll}>
+        {!chat.ready && chat.items.length === 0 && !knownEmpty.has(groupId) && <Loading over />}
+        <div className={chat.vote || chat.edit ? 'pc-list pc-voting' : 'pc-list'} ref={listRef} onScroll={onScroll} onWheel={askOlder} onTouchEnd={askOlder} onKeyUp={askOlder} data-older={__HUB__ ? undefined : 'float'}>
           <div className="pc-list-inner" role="log" aria-label={d?.name ?? 'Messages'}>
             { }
             {d?.daysLeft != null && !bannerHidden && !chat.deletion && (
@@ -1168,7 +1194,8 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
                 <button className="icon-btn" aria-label={copy.inactive.dismiss} onClick={() => setBannerHidden(true)}><span aria-hidden="true">✕</span></button>
               </div>
             )}
-            {chat.items.length === 0 && !direct?.declined && (!__HUB__ || direct?.empty) && <><span className="pc-panda" aria-hidden="true">🐼</span><p className="pc-system">{__HUB__ ? direct?.empty : direct ? copy.direct.empty : copy.chat.empty}</p></>}
+            {chat.olderBusy && <div className="pc-older"><Loading size={36} /></div>}
+            {chat.items.length === 0 && (chat.ready || knownEmpty.has(groupId)) && !direct?.declined && (!__HUB__ || direct?.empty) && <><span className="pc-panda" aria-hidden="true">🐼</span><p className="pc-system">{__HUB__ ? direct?.empty : direct ? copy.direct.empty : copy.chat.empty}</p></>}
             {records.before.map(recordCard)}
             {groups.flatMap((rows, g) => [(() => {
               const { item, first } = rows[0]!;
@@ -1428,7 +1455,7 @@ export function Conversation({ groupId, chat, direct }: { groupId: number; chat:
           return refused;
         }}
       />
-      {!__HUB__ && <GifSheet open={gifOpen} chatId={groupId} onClose={() => setGifOpen(false)} onGif={(g) => void sendDraft({ gif: { url: g.url, source: g.source, alt: g.alt }, previewUrl: g.preview, replyTo })} />}
+      {!__HUB__ && <GifSheet open={gifOpen} chatId={groupId} onClose={() => setGifOpen(false)} onGif={(g) => void sendDraft({ gif: { url: g.url, source: g.source, alt: g.alt }, previewUrl: g.preview, previewSize: { width: g.width, height: g.height }, replyTo })} />}
       <MediaViewer
         open={viewer}
         setOpen={setViewer}

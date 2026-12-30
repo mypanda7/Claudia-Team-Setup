@@ -1,3 +1,4 @@
+import { Loading } from '../../components/Loading';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { DeclineReason } from '@app/shared';
@@ -91,7 +92,7 @@ export function EmailInviteCard() {
   }, [link, sender?.photo]);
 
   if (dead) return <Gone />;
-  if (!sender || !link) return <AppHeader />;
+  if (!sender || !link) return <><AppHeader /><Loading full /></>;
   const name = sender.handle;
   const off = busy || !asks;
 

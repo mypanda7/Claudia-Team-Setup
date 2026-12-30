@@ -1,4 +1,5 @@
 import { GearIcon } from '../components/icons';
+import { Loading } from '../components/Loading';
 import { RetryButton } from '../components/ui';
 import { NoBoard, useBoard, withIds } from './Board';
 import { showCard } from './CardPanel';
@@ -14,7 +15,7 @@ export function TechDashboard() {
       {!isRestarted() && <RetryButton onClick={() => void load()} />}
     </div>
   );
-  if (!doc) return banner || <p className="note" role="status">Loading the board…</p>;
+  if (!doc) return banner || <Loading />;
   if (doc.state === 'none') return <NoBoard banner={banner} />;
   return (
     <>

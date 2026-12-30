@@ -1,4 +1,5 @@
 import { ShoutOutSheet } from './ShoutOut';
+import { keepSaved } from '../../lib/savedChats';
 import { InviteFriends } from '../chat/sheets';
 import { directName, nameless } from '../chat/inviteText';
 import { PUBLIC_PAGE } from '../../lib/publicPages.ts';
@@ -9,6 +10,7 @@ import type { DirectSummary, GroupSummary } from '@app/shared';
 import { Avatar, RetryButton, RoomMark, Sheet, toast } from '../../components/ui';
 import { api, ApiError, APP_BASE } from '../../lib/api';
 import { roomId } from '../../lib/roomId';
+import { onShownRoom, passedFits, shownRoom } from './passed';
 import { useSession } from '../../lib/sessionContext';
 import { markLeaving } from '../../lib/guestWatch';
 import { dropPage } from '../../lib/pageHistory';
@@ -517,6 +519,7 @@ function NoticeBar() {
   const popups = usePopups();
   const [items, setItems] = useState<{ id: number; kind: string; payload: Record<string, string> }[]>([]);
   const { pathname } = useLocation();
+  const onScreen = useSyncExternalStore(onShownRoom, shownRoom);
   const direct = useDirect();
   const inviting = pathname.startsWith('/invite/') || pathname.startsWith('/r/');
   const loaded = useRef(false);
@@ -552,7 +555,7 @@ function NoticeBar() {
     for (const id of hereIds.split(',')) void api.post(`/api/notices/${id}/read`).catch(() => undefined);
     setItems((had) => had.filter((i) => !hereIds.split(',').includes(String(i.id))));
   }, [hereIds]);
-  const passed = items.find((i) => i.kind === 'vote_passed');
+  const passed = items.find((i) => i.kind === 'vote_passed' && passedFits(pathname, i.payload.groupId, onScreen));
   const first = items.find((i) => copy.notices[i.kind] && !here.includes(i) && shows(i.kind, popups) && !(i.kind === 'invite' && pathname === `/invite/${i.payload.code}`));
   const text = first ? fill(copy.notices[first.kind] ?? '', first.payload) : '';
   const read = async (id = first!.id) => {
@@ -632,7 +635,7 @@ export function useMine() {
     let on = true;
     if (!reorder && !retrying.current) setMine((m) => (m === 'error' ? null : m));
     retrying.current = false;
-    fetchMine().then((m) => on && ((mineCache = { id: me.id, list: m }), setMine(m)), () => on && setMine((m) => (reorder && Array.isArray(m) ? m : 'error')));
+    fetchMine().then((m) => on && ((mineCache = { id: me.id, list: m }), setMine(m), void dropUnlisted(me.id, m)), () => on && setMine((m) => (reorder && Array.isArray(m) ? m : 'error')));
     return () => void (on = false);
   }, [me, loc.pathname, tick, version]);
   return { mine, retry: () => ((retrying.current = true), setTick((t) => t + 1)) };
@@ -641,10 +644,11 @@ export function useMine() {
 let dms: SideChat[] = [];
 let dmsShown: SideChat[] = [];
 let dmsFor: number | null = null;
+let dmsOk: number | null = null;
 let support = { waiting: 0, more: false, pages: 1, at: undefined as string | undefined };
 const SUPPORT_PAGES = 10;
 const waitingWords = () => support.waiting > 0 && fill(copy.support.waiting, { n: badge(support.waiting) });
-const wipeDms = () => ((dms = dmsShown = []), (support = { waiting: 0, more: false, pages: 1, at: undefined as string | undefined }), (dmsPrimed = false), dmBounce.clear());
+const wipeDms = () => ((dms = dmsShown = []), (support = { waiting: 0, more: false, pages: 1, at: undefined as string | undefined }), (dmsPrimed = false), (dmsOk = null), dmBounce.clear());
 let reqMe: number | null = null;
 const reqKey = () => `pc-req-opened-${reqMe}`;
 const openedReqs = (): number[] => {
@@ -681,6 +685,14 @@ export function bounceDirect(id: number) {
   dmListeners.forEach((f) => f());
 }
 
+export async function dropUnlisted(me: number, rooms: GroupSummary[]) {
+  if (__HUB__) return;
+  if (dmsOk !== me) await (dmLoading ?? pollDirect());
+  if (dmsOk !== me || dmsFor !== me) return;
+  const mine = [...rooms.filter((r) => r.isMember), ...dms.filter((d) => d.state === 'open')];
+  await keepSaved(mine.map((c) => c.id));
+}
+
 export function useOpenDirect(id: number | null) {
   useEffect(() => {
     if (id == null) return;
@@ -705,6 +717,7 @@ function pollDirect(): Promise<void> {
     const since = support.at;
     if (help) support = { ...support, at: help.at, waiting: help.waiting ?? 0, more: Boolean(help.more) };
     const got = direct && [...direct, ...(help ? supportRows(help, copy.support.name) : dms.filter((d) => d.support))];
+    if (direct) dmsOk = who;
     const step = directStep(dms, got, dmsPrimed, dmListeners.size > 0, openDirect, since);
     dms = step.list;
     showDms();

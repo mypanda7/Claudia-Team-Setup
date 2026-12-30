@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { AVATAR_NAMES, GROUP_DESC_MAX, GROUP_NAME_MAX, GROUP_NAME_MIN, GROUP_RULES_MAX, ROOM_CONSENT_VERSION, type AgeBand, type GroupDetail, type Interest, type StaffRoom } from '@app/shared';
 import { AvatarButton, AvatarPicker, FormField, PolicyText, Sheet, toAvatarJpeg, toast } from '../../components/ui';
+import { knownEmpty } from '../chat/knownEmpty';
 import { api, ApiError, APP_BASE } from '../../lib/api';
 import { useSession } from '../../lib/sessionContext';
 import { copy, fill } from '../../copy';
@@ -163,6 +164,7 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
       const pictureUploadId = picture ? await uploadPicture(picture.blob!) : undefined;
       const r = await api.post<{ id: number }>('/api/groups', { name: roomName, emoji, ...topic, description: description.trim() || copy.create.readyDescription, rules: rules.trim() || copy.create.readyRules, audience, joinMode, pictureUploadId, consent: ROOM_CONSENT_VERSION });
       toast(picture && !pictureUploadId ? copy.avatar.photoError : copy.create.ready);
+      knownEmpty.add(r.id);
       navigate(`/g/${r.id}`, { replace: alive.current });
     } catch (err) {
       const code = err instanceof ApiError ? err.code : '';

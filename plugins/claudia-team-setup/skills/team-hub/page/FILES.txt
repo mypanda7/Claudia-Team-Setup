@@ -1,10 +1,13 @@
 app/hub.html
 app/public/notify.mp3
 app/scripts/check-mobile.mjs
+app/src/components/Loading.tsx
 app/src/components/PageHeader.tsx
 app/src/components/Star.tsx
 app/src/components/TheirStars.tsx
 app/src/components/icons.tsx
+app/src/components/loading.css
+app/src/components/signSize.ts
 app/src/components/ui.css
 app/src/components/ui.tsx
 app/src/copy.ts
@@ -35,9 +38,12 @@ app/src/features/chat/fileDrop.ts
 app/src/features/chat/gone.ts
 app/src/features/chat/hides.ts
 app/src/features/chat/inviteText.ts
+app/src/features/chat/knownEmpty.ts
 app/src/features/chat/linkCard.css
+app/src/features/chat/older.ts
 app/src/features/chat/parts.tsx
 app/src/features/chat/photoSave.ts
+app/src/features/chat/readHold.ts
 app/src/features/chat/readers.ts
 app/src/features/chat/reconcile.ts
 app/src/features/chat/requestQueue.ts
@@ -70,6 +76,7 @@ app/src/features/entry/activityDiff.ts
 app/src/features/entry/bounces.ts
 app/src/features/entry/entry.css
 app/src/features/entry/header.css
+app/src/features/entry/passed.ts
 app/src/features/entry/railFolds.ts
 app/src/features/entry/roomActivity.ts
 app/src/features/entry/roomChanges.ts
@@ -133,6 +140,7 @@ app/src/hub/tiles.ts
 app/src/hub/uploads.ts
 app/src/lib/analytics.ts
 app/src/lib/api.ts
+app/src/lib/door.ts
 app/src/lib/forgetDevice.ts
 app/src/lib/formatBytes.ts
 app/src/lib/guestWatch.ts
@@ -146,6 +154,7 @@ app/src/lib/oauthApp.ts
 app/src/lib/pageHistory.ts
 app/src/lib/popups.ts
 app/src/lib/publicPages.ts
+app/src/lib/pullRefresh.ts
 app/src/lib/push.ts
 app/src/lib/pushNative.ts
 app/src/lib/roomActions.ts

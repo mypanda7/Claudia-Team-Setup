@@ -107,7 +107,7 @@ async function conversation(id: string, visit = false) {
   const wake = chat.held?.[who.key];
   const newest = conv.at(-1);
   const last = ((wake?.standin || (wake?.lost && who.key === 'devops' && !(newest?.from === 'me' && newest.state === 'queued'))) && conv.find((m) => m.id === wake.id)) || newest;
-  publish(who.id, { name: who.other.handle!, status: who.session, row: who.key, link: who.link, canStart: who.canStart, attach: who.attach, readable: chat.readable, last, history: chat.history, restoreFailed: chat.restoreFailed, wake: wake?.id === last?.id ? wake : undefined, tellsHeld: !!chat.held, unconfirmed: chat.push?.confirm });
+  publish(who.id, { name: who.other.handle!, status: who.session, row: who.key, link: who.link, canStart: who.canStart, attach: who.attach, readable: chat.readable, last, history: chat.history, restoreFailed: chat.restoreFailed, signInOut: chat.signInOut, wake: wake?.id === last?.id ? wake : undefined, tellsHeld: !!chat.held, unconfirmed: chat.push?.confirm });
   await loadMedia(who.key, conv);
   const said = (m: (typeof conv)[number]) => {
     const asked = m.answers && conv.find((x) => x.ask === m.answers);

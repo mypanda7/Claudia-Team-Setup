@@ -1,3 +1,5 @@
+import { useReload } from '../../lib/pullRefresh';
+import { Loading } from '../../components/Loading';
 import { useCallback, useEffect, useRef, useState, type ReactNode, Fragment } from 'react';
 import { useNavigate } from 'react-router';
 import { FAMILY_CONTROL_LABELS, FAMILY_CONTROLS, type FamilyRow, type FamilyView, type Me, type ParentInvitesView } from '@app/shared';
@@ -108,6 +110,12 @@ export function FamilyPage() {
     setInvites(null);
     if (account) void load().then(() => refresh().catch(() => undefined));
   }, [account, load, refresh]);
+  useReload(async () => {
+    if (!account) return;
+    setView(await api.get<FamilyView>('/api/family'));
+    setInvites(await api.get<ParentInvitesView>('/api/family/parent-invites'));
+    setFailed(false);
+  });
 
   const had = useRef(false);
   const ensureNow = useRef(ensure);
@@ -119,7 +127,7 @@ export function FamilyPage() {
     else if (!me) void ensureNow.current({ title: copy.signIn.heading, direct: true, next: '/family' }).then((m) => m || navigate('/', { replace: true }));
   }, [loading, me, navigate]);
 
-  if (!account) return null;
+  if (!account) return loading ? <><AppHeader /><Loading full /></> : null;
 
   const act = async (run: () => Promise<unknown>, refocus = true) => {
     setBusy(true);
@@ -295,6 +303,7 @@ export function FamilyPage() {
             <RetryButton onClick={() => void load()} />
           </>
         )}
+        {!view && !failed && <Loading />}
         {view && (
           <>
             {empty && !adult && !canAddParent && <p className="note">{copy.family.empty}</p>}

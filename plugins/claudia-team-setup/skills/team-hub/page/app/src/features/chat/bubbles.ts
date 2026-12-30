@@ -1,4 +1,14 @@
 import type { MessageInfo } from '@app/shared';
+import { signSize } from '../../components/signSize.ts';
+
+export function photoBox(media: { kind: string; width?: number; height?: number }, hub = false) {
+  const { width: w, height: h } = media;
+  if (w && h) {
+    const px = Math.round(Math.min(w, (320 * w) / h) * 100) / 100;
+    return { className: 'pc-media sized', style: { width: px, aspectRatio: `${w} / ${h}` }, sign: signSize(px) };
+  }
+  return { className: !hub && media.kind === 'upload' ? 'pc-media contain' : 'pc-media', style: undefined, sign: 56 };
+}
 
 const SPAN_MS = 10 * 60_000;
 

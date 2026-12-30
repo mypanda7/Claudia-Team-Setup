@@ -2,6 +2,8 @@
   color-scheme: light dark;
   --bg: #F8FFF0; --fg: #211C25; --muted: #5c5660; --card: #ffffff; --line: #d6e3c4;
   --accent: #65B82E; --accent-fg: #211C25; --accent-press: #569f26; --accent-text: #3f7d1a;
+  --pc-arc: conic-gradient(from 0deg, transparent 0 20%, var(--accent) 92%, transparent 100%);
+  --pc-glow: conic-gradient(from 0deg, transparent 0 35%, var(--accent) 92%, transparent 100%);
   --tint: #e4f3d2; --error: #b3261e;
   --viewer-bg: rgb(0 0 0 / .9); --viewer-fg: #fff;
   --glass-etch: color-mix(in srgb, var(--fg) 12%, transparent); --glass-etch-hi: color-mix(in srgb, var(--card) 85%, transparent);

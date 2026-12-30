@@ -1,4 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Pic } from './Loading';
+import { signSize } from './signSize';
 import { createPortal } from 'react-dom';
 import { AVATAR_EMOJIS, AVATAR_NAMES, PASSWORD_MIN, type UserStatus } from '@app/shared';
 import { copy } from '../copy';
@@ -146,12 +148,14 @@ export function Sheet(props: {
   return props.variant === 'left' ? sheet : createPortal(sheet, document.body);
 }
 
-export function FullPage({ title, step, onLeave, onSignIn, signedIn, children }: {
+export function FullPage({ title, step, onLeave, onSignIn, signedIn, mark, className = 'wrap stack', children }: {
   title: string;
   step?: string;
   onLeave?: () => void;
   onSignIn?: () => void;
   signedIn?: { name: string; logo: ReactNode };
+  mark?: ReactNode;
+  className?: string;
   children: ReactNode;
 }) {
   useTitle(title);
@@ -182,7 +186,8 @@ export function FullPage({ title, step, onLeave, onSignIn, signedIn, children }:
   return createPortal(
     <div ref={page} className="pc-page">
       <AppHeader page="full" leave={onLeave} onSignIn={onSignIn} signedIn={signedIn} />
-      <main className="wrap stack">
+      <main className={className}>
+        {mark}
         <h1 ref={heading} tabIndex={-1}>{title}</h1>
         {children}
       </main>
@@ -229,7 +234,7 @@ export function AvatarPicker(props: {
       <div className="pc-emoji-grid">
         {photo && (
           <button id="emoji-photo" type="button" className="pc-emoji pc-emoji-photo" aria-pressed={photo.pressed} aria-label={photo.label} onClick={photo.onPick}>
-            <img className="pc-avatar-img" src={photo.url} alt="" />
+            <Pic size={28} className="pc-avatar-img" src={photo.url} alt="" />
           </button>
         )}
         {tiles.map(({ emoji: e, name }, i) => (
@@ -278,7 +283,7 @@ export function AvatarButton({ emoji, imageUrl, large, edit, label, status, onCl
   const picked = (photo ?? emoji) !== first.current;
   return withStatus(status,
     <button type="button" className={`${edit ? 'pc-avatar-btn edit' : large ? 'pc-avatar-btn large' : 'pc-avatar-btn'}${ringClass(status)}`} aria-label={label ?? (name ? copy.avatar.changeNamed.replace('[name]', name) : copy.avatar.change)} aria-haspopup="dialog" onClick={onClick}>
-      {photo ? <img key={photo} className={picked ? 'pc-avatar-img pc-picked' : 'pc-avatar-img'} src={photo} alt="" onError={() => setFailed(photo)} /> : <span key={emoji} className={picked ? 'pc-picked' : undefined} aria-hidden="true">{emoji}</span>}
+      {photo ? <Pic key={photo} size={signSize(edit ? 96 : large ? 64 : 48)} className={picked ? 'pc-avatar-img pc-picked' : 'pc-avatar-img'} src={photo} alt="" onError={() => setFailed(photo)} /> : <span key={emoji} className={picked ? 'pc-picked' : undefined} aria-hidden="true">{emoji}</span>}
     </button>,
   );
 }
@@ -291,8 +296,10 @@ export function Avatar({ emoji, imageUrl, size = 32, label, status, card, person
   const e = emoji ?? '👤';
   if (imageUrl && failed !== imageUrl) {
     return withStatus(status,
-      <img
+      <Pic
         key={imageUrl}
+        boxed
+        size={signSize(size)}
         className={`pc-avatar${ringClass(status)}`}
         src={imageUrl}
         width={size}
@@ -326,7 +333,7 @@ export function RoomMark({ emoji, url, size, card, about, topic, room, pending }
   const [failed, setFailed] = useState<string | null>(null);
   const hover = card ? { 'data-card': card, 'data-room': '', 'data-emoji': emoji, 'data-about': about?.trim() || undefined, 'data-topic': topic || undefined, 'data-id': room, 'data-pending': pending } : undefined;
   if (url && failed !== url) {
-    return <img className="pc-avatar" src={url} width={size} height={size} alt="" aria-hidden onError={() => setFailed(url)} {...hover} data-url={card ? url : undefined} />;
+    return <Pic boxed size={signSize(size)} className="pc-avatar" src={url} width={size} height={size} alt="" aria-hidden onError={() => setFailed(url)} {...hover} data-url={card ? url : undefined} />;
   }
   return <span className="pc-avatar" aria-hidden="true" style={{ width: size, height: size, fontSize: size * EMOJI_FILL }} {...hover}>{emoji}</span>;
 }
