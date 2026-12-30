@@ -12133,6 +12133,9 @@ PING_TO_RE = re.compile(r"https://((?:[a-z0-9-]+\.)+push\.apple\.com|fcm\.google
 PING_SIGNED_RE = re.compile(r"vapid t=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}, k=([A-Za-z0-9_-]{87})")
 PING_EVENTS = {"in": "%s is in. \U0001f389", "wrong": "Wrong PIN tried on %s.", "locked": "%s's PIN is locked."}
 PING_ROOMS = {"entire": 101, "tech": 102, "advisors": 103, "sales": 104}  # the rooms' chat numbers on the page (its rooms.ts); a session's is its place in the team
+# the only words of a service's answer that go in the log: Apple's `reason` codes for web push from its documentation, and BadDeviceToken, which it gives too
+PING_WHY = ("BadTtl", "BadUrgency", "BadWebPushRequest", "BadWebPushTopic", "VapidPkHashMismatch", "IdleTimeout", "BadAuthorizationHeader", "BadJwtToken", "BadVapidPublicKey",
+            "BadPath", "MethodNotAllowed", "PayloadTooLarge", "TooManyRequests", "InternalServerError", "ServiceUnavailable", "Shutdown", "BadDeviceToken")
 PHONE_LINKS = b'<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"><link rel="apple-touch-icon" href="/icon-192.png"></head>'
 PHONE_APP = {"id": "/", "name": "Claudia", "short_name": "Claudia", "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#F8FFF0", "theme_color": "#F8FFF0",
              "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
@@ -12216,6 +12219,7 @@ def ping_ask(project, host, pair, sub, text):
                                        "vapidDetails": dict(pair, subject="https://" + host)})
     try:
         heads = {k: str(got["headers"][k]) for k in ("TTL", "Content-Encoding", "Content-Type", "Authorization")}
+        heads["Urgency"] = "high"  # ours, never the package's: without it a push service may hold a ping back to save the phone's battery
         body, signed = base64.b64decode(got["body"], validate=True), PING_SIGNED_RE.fullmatch(heads["Authorization"])
     except (KeyError, TypeError, ValueError):
         return None
@@ -12225,37 +12229,71 @@ def ping_ask(project, host, pair, sub, text):
 
 
 def ping_send(to, heads, body):
-    c = PING_LINE(to[0], 443, timeout=PING_SECS)
+    """Sends it. What the service said, in the log's fixed words: `sent`, `gone`, or `failed: <service> <status>` with its reason when it gives one, by name only from PING_WHY.
+    The whole answer has PING_SECS from the request on, then the line is cut: the timeout alone starts again with each piece."""
+    c, late, limit = PING_LINE(to[0], 443, timeout=PING_SECS), [], None
+
+    def cut():
+        late.append(True)
+        try:
+            socket.socket.shutdown(line, socket.SHUT_RDWR)  # past SSLSocket's own, which takes the TLS state from under a read
+        except OSError:
+            pass
+
     try:
         c.request("POST", to[1], body, heads)
-        return c.getresponse().status
+        line, limit = c.sock, threading.Timer(PING_SECS, cut)  # the socket itself: http.client lets go of it when the answer closes the line
+        limit.daemon = True
+        limit.start()
+        with http.client.HTTPResponse(line, method="POST") as r:  # not getresponse: it keeps no status when the header lines break off
+            try:
+                r.begin()
+            except (OSError, http.client.HTTPException):
+                if not isinstance(r.status, int):
+                    if late:
+                        raise TimeoutError from None
+                    raise
+                r.close()  # nothing more to read
+            if 200 <= r.status < 300:
+                return "sent"
+            if r.status in (404, 410):
+                return "gone"
+            said = "failed: %s %d" % (next(s for s in ("apple", "google", "mozilla") if s in to[0]), r.status)
+            try:
+                why = json.loads(r.read(1024))["reason"]
+            except (OSError, ValueError, LookupError, TypeError, RecursionError, http.client.HTTPException):
+                return said
+            return said + " " + (why if why in PING_WHY else "other")
     finally:
+        if limit:
+            limit.cancel()
         c.close()
 
 
-def ping(hub, path, pair, row, room, body):
-    """One notice to every trusted phone that asked for pings, looked at again right before it goes. True when none failed."""
-    door, phones, fine = phone_setting(path), hub.chat.phones, True
+def ping(hub, path, pair, tell, row, room, body):
+    """One notice to every trusted phone that asked for pings, looked at again right before it goes. `tell` gets one line of fixed words for each."""
+    door, phones = phone_setting(path), hub.chat.phones
     text = ping_note(hub.project, row, room, body)
     for dev, sub in phones.subs().items() if door else ():
+        ask = None
         try:
             ask = ping_ask(hub.project, door[0], pair, sub, text)
             if ask and phones.subs().get(dev) != sub:
                 continue
-            code = ping_send(ping_to(sub), *ask) if ask else 0
-        except (OSError, ValueError, http.client.HTTPException):
-            code = 0
-        if code in (404, 410):
+            said = ping_send(ping_to(sub), *ask) if ask else "failed: no request"
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            said = "failed: %s%s" % ("no line, " if ask else "", type(e).__name__)
+        if said == "gone":
             phones.unsub(dev, sub)
-        elif not 200 <= code < 300:
-            fine = False
-    return fine
+        tell(said)
 
 
 def keep_pings(hub, path, state_dir, stop):
     """Its own thread, from the phone door's first opening on: it reads or makes the signing pair, then sends what Phones.ping queued, one at a time.
-    Without Node, the package or a usable pair there are none until the next hub start. The log gets fixed words alone."""
+    Without Node, the package or a usable pair there are none until the next hub start, and the ensure log says why. What came of each ping is a line in
+    <state>-pings.log, the last 200 lines: fixed words, a service's name and status, or an exception's type; never an address, a key, a phone or the notice."""
     say, phones, pair = lambda text: ensure_log(state_dir, "phone pings", text, once=True), hub.chat.phones, None
+    tell = lambda text: ensure_log(state_dir, "ping", text, name="-pings.log")
     state = ping_state(hub.project, path)
     if state == "ready":
         try:
@@ -12277,11 +12315,9 @@ def keep_pings(hub, path, state_dir, stop):
         except queue.Empty:
             continue
         try:
-            fine = ping(hub, path, pair, *note)
-        except Exception:
-            fine = False
-        if not fine:
-            say("failed")
+            ping(hub, path, pair, tell, *note)
+        except Exception as e:
+            tell("failed: " + type(e).__name__)
 
 
 def port_free(port):
@@ -12851,7 +12887,7 @@ def ensure_action(hl, version):
 def ensure_last(state_dir, name="-ensure.log"):
     """The text after the timestamp of the last ensure log line, or "" (P234)."""
     try:
-        with open(os.path.abspath(state_dir) + name, encoding="utf-8") as f:
+        with open(os.path.abspath(state_dir) + name, encoding="utf-8", errors="replace") as f:
             return f.read().splitlines()[-1].split(" ", 1)[1]
     except (OSError, IndexError, ValueError):
         return ""
@@ -12876,7 +12912,7 @@ def ensure_log(state_dir, kind, reason, once=False, name="-ensure.log"):
     tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
     try:
         try:
-            with open(path, encoding="utf-8") as f:
+            with open(path, encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
         except FileNotFoundError:
             lines = []
@@ -17410,11 +17446,11 @@ def web_retry_selftest(tmp):
         os.environ.pop("TEAM_HUB_START", None)
 
 
-def log_lines(sd, kind):
-    """The ensure log's lines of this kind, for a test that polls it. Windows refuses an open while ensure_log puts the new file in place: look again, for 3 seconds at most."""
+def log_lines(sd, kind, name="-ensure.log"):
+    """The lines of this kind in the ensure log, or in the log `name` beside it, for a test that polls it. Windows refuses an open while ensure_log puts the new file in place: look again, for 3 seconds at most."""
     for i in range(30):
         try:
-            with open(sd + "-ensure.log", encoding="utf-8") as f:
+            with open(sd + name, encoding="utf-8") as f:
                 return [l.split(" ", 1)[1] for l in f.read().splitlines() if " %s " % kind in l]
         except PermissionError:
             if i == 29:
@@ -18780,11 +18816,12 @@ def phone_ping_selftest(tmp):
     fields = ("endpoint", "p256dh", "auth")
     subbed = lambda endpoint: dict(zip(fields, (endpoint, point(), url64(secrets.token_bytes(16)))))
     pair = dict(zip(("publicKey", "privateKey"), (point(), url64(secrets.token_bytes(32)))))
-    names = [n for n in ("ping", "ping_help", "ping_parts", "PING_LINE", "PING_SECS") if n in globals()]
+    names = [n for n in ("ping", "ping_help", "ping_parts", "ping_note", "PING_LINE", "PING_SECS") if n in globals()]
     real = {n: globals()[n] for n in names}
-    given, lines, got, answers = [], [], [], {}
+    given, lines, got, answers, asked = [], [], [], {}, []  # asked: each request's header lines, a doubled one too, and its body
     bend, during = [None], [None]  # what the helper's next results become; what happens while it works
     log = lambda: log_lines(sd, "phone pings")
+    sends = lambda: [l[5:] for l in log_lines(sd, "ping", "-pings.log")] if os.path.exists(sd + "-pings.log") else []  # one line for each ping, less its kind
 
     def helper(project, data):
         given.append(json.loads(json.dumps(data)))
@@ -18793,7 +18830,7 @@ def phone_ping_selftest(tmp):
         if during[0]:
             during[0]()
         n = len(data["text"].encode())
-        out = {"headers": {"TTL": 3600, "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "Topic": "never", "Host": "evil.test",
+        out = {"headers": {"TTL": 3600, "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "Urgency": "normal", "Topic": "never", "Host": "evil.test",
                            "Authorization": "vapid t=%s.%s.%s, k=%s" % (*(url64(secrets.token_bytes(k)) for k in (30, 90, 64)), pair["publicKey"])},
                "endpoint": "https://evil.test/", "body": base64.b64encode(secrets.token_bytes(16) + b"\0\0\x10\0\x41\4" + secrets.token_bytes(64 + n + 17)).decode()}
         return bend[0](out, data) if bend[0] else out
@@ -18801,11 +18838,26 @@ def phone_ping_selftest(tmp):
     class Service(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             got.append((self.path, dict(self.headers), self.rfile.read(int(self.headers["Content-Length"]))))
+            asked.append((self.headers.items(), got[-1][2]))
             code = answers.get(self.path, 201)
-            self.send_response(code() if callable(code) else code)
+            if code is None:  # the line is cut
+                self.close_connection = True
+                return
+            if isinstance(code, list):  # raw pieces, each after its wait
+                self.close_connection = True
+                try:
+                    for wait, piece in code:
+                        time.sleep(wait)
+                        self.wfile.write(piece)
+                except OSError:  # the other side has cut the line
+                    pass
+                return
+            code, said = code if isinstance(code, tuple) else (code() if callable(code) else code, b"")
+            self.send_response(code)
             self.send_header("Location", "http://127.0.0.1:%d/followed" % service.server_address[1])
-            self.send_header("Content-Length", "0")
+            self.send_header("Content-Length", str(len(said)))
             self.end_headers()
+            self.wfile.write(said)
 
         def log_message(self, *a):
             pass
@@ -18890,7 +18942,7 @@ def phone_ping_selftest(tmp):
             assert cs.reply("designer", "sid", "SECRETWORD in the answer", "Another title") is True
             assert until(lambda: len(got) == 2, 30), "no ping came for a message"
             for path, h, body in got:
-                assert h["TTL"] == "3600" and h["Content-Encoding"] == "aes128gcm" and h["Authorization"].startswith("vapid t=") and "Topic" not in h and "evil" not in str(h), h
+                assert h["TTL"] == "3600" and h.get("Urgency") == "high" and h["Content-Encoding"] == "aes128gcm" and h["Authorization"].startswith("vapid t=") and "Topic" not in h and "evil" not in str(h), h
                 assert b"Designer" not in body
             assert sorted(lines) == [("fcm.googleapis.com", 443, 10), ("web.push.apple.com", 443, 10)], lines
             assert given[1]["vapidDetails"] == dict(pair, subject="https://" + host)
@@ -18929,7 +18981,7 @@ def phone_ping_selftest(tmp):
             words = [d["b"] for _, d in told(12)]
             assert words.count("Wrong PIN tried on My 100% phone.") == 10 and words.count("My 100% phone's PIN is locked.") == 2, words
 
-            # a result that is not signed with her key or not encrypted is never sent; the log says so once, in fixed words
+            # a result that is not signed with her key or not encrypted is never sent; the log says so each time, in fixed words
             def without(name):
                 return lambda out, data: out["headers"].pop(name) and out
 
@@ -18954,7 +19006,76 @@ def phone_ping_selftest(tmp):
                 return until(lambda: body in ended, 30)
 
             globals()["ping"] = whole
+            # each ping leaves one line of fixed words in its own log: also the same failure again, and one line for each phone
+            def lined(answer, n=1):
+                """The lines that n notices leave when the service answers this for /for-a."""
+                answers["/for-a"], before = answer, len(sends())
+                assert all(through() for _ in range(n))
+                got.clear()
+                return sends()[before:]
+
+            # urgent, once, whatever the package says about it; its other four headers and the body as it gave them, and nothing more of it
+            for why, bent in (("normal", lambda out, data: out), ("low", other("Urgency", "low")), ("small letters", other("urgency", "very-low")), ("none", without("Urgency"))):
+                made = []
+                bend[0] = lambda out, data: made.append(bent(out, data)) or made[-1]
+                assert set(lined(201)) == {"sent"}, why
+                heads, body = asked[-1]
+                want = sorted([(k, str(made[-1]["headers"][k])) for k in ("TTL", "Content-Encoding", "Content-Type", "Authorization")] + [("Urgency", "high")])
+                assert sorted(h for h in heads if h[0] not in ("Host", "Accept-Encoding", "Content-Length")) == want, (why, heads)
+                assert len(heads) == 8 and "evil" not in str(heads) and body == base64.b64decode(made[-1]["body"]), (why, heads)
+            bend[0] = None
+
+            refusal = lambda reason, **more: (400, json.dumps(dict(more, reason=reason)).encode())
+            both = lined(refusal("BadDeviceToken"))
+            assert sorted(both) == ["failed: apple 400 BadDeviceToken", "sent"], "two phones, and not a line for each: %s" % both
             assert op(b, "unsubscribe") == (200, {}) and list(cs.phones.subs()) == [a.id]
+            said = lined(201) + lined(refusal("BadDeviceToken"), 2) + lined((403, b'{"reason":"BadJwtToken"}'))
+            assert said == ["sent"] + ["failed: apple 400 BadDeviceToken"] * 2 + ["failed: apple 403 BadJwtToken"], said
+            # nothing of the service's own text: the address, a made-up reason, no JSON, JSON of another shape, more than 1 KB
+            for answer, want in ((refusal(good["endpoint"]), "400 other"), (refusal("SECRETWORD"), "400 other"), (refusal(["BadDeviceToken"]), "400 other"), ((500, b"SECRETWORD " + good["endpoint"].encode()), "500"),
+                                 ((500, b"\xff\xfe"), "500"), ((500, b'["SECRETWORD"]'), "500"), ((500, b'{"error":"SECRETWORD"}'), "500"), ((400, b'{"x":"%s","reason":"BadDeviceToken"}' % (b"x" * 5000)), "400")):
+                said = lined(answer)
+                assert said == ["failed: apple " + want], (answer, said)
+            said = lined(None)
+            assert len(said) == 1 and re.fullmatch(r"failed: no line, [A-Za-z]+", said[0]), "a line that is cut: %s" % said
+            assert lined(201) == ["sent"], "no ping after a line that was cut"
+            # an answer that comes in slowly has one time for all of it; a quick one in two pieces is read whole
+            globals()["PING_SECS"] = 2
+            head = b"HTTP/1.1 400 Bad\r\nContent-Length: 500\r\n"
+            for why, answer, want in (("text", [(0, head + b"\r\n")] + [(0.3, b"x")] * 40, "apple 400"), ("header lines", [(0, head)] + [(0.3, b"X-%d: y\r\n" % i) for i in range(40)], "apple 400"),
+                                      ("first line", [(0.3, b"H")] * 40, "no line, TimeoutError"), ("answer", [(12, b"")], "no line, TimeoutError")):
+                t0 = time.monotonic()
+                said, took = lined(answer), time.monotonic() - t0
+                assert took < 7, "a slow %s held the pings %.1f seconds, with 2 for all of it" % (why, took)
+                assert said == ["failed: " + want], (why, said)
+                assert lined(201) == ["sent"], "no ping after a slow " + why
+            globals()["PING_SECS"] = 10
+            said = lined([(0, b'HTTP/1.1 400 Bad\r\nContent-Length: 27\r\n\r\n{"reason":"Bad'), (0.5, b'DeviceToken"}')])
+            assert said == ["failed: apple 400 BadDeviceToken"], said
+            assert until(lambda: not [t for t in threading.enumerate() if isinstance(t, threading.Timer) and "ping_send" in t.function.__qualname__], 3), "a ping's timer was left behind"
+            # bytes that are no text in the log: the pings go on, and so do the lines
+            answers.clear()
+            with open(sd + "-pings.log", "rb") as f:
+                clean = f.read()
+            with open(sd + "-pings.log", "ab") as f:
+                f.write(b"\xff\xfe\n")
+            before = clean.decode().splitlines()
+            assert through() and through(), "bytes that are no text in the log ended the pings"
+            got.clear()
+            with open(sd + "-pings.log", encoding="utf-8") as f:
+                text = f.read().splitlines()
+            assert text[:len(before)] == before and [l.split(" ", 1)[1] for l in text[len(before) + 1:]] == ["ping sent"] * 2, text
+            assert ensure_last(sd, "-pings.log") == "ping sent"
+            with open(sd + "-pings.log", "wb") as f:
+                f.write(clean)
+            globals()["ping_note"], before = lambda *a: {}["SECRETWORD"], len(sends())
+            try:
+                cs.phones.ping("a test")
+                assert until(lambda: sends()[before:] == ["failed: KeyError"], 30), sends()[before:]
+            finally:
+                globals()["ping_note"] = real["ping_note"]
+            before, bends = len(sends()), 0
+
             for why, bent in (("no signature", without("Authorization")), ("an empty one", other("Authorization", "")), ("not signed", other("Authorization", "vapid t=a.b., k=" + pair["publicKey"])),
                               ("another key", other("Authorization", "vapid t=a.b.%s, k=%s" % (url64(secrets.token_bytes(64)), point()))), ("no encoding", without("Content-Encoding")),
                               ("another encoding", other("Content-Encoding", "aesgcm")), ("the readable text", raw(lambda text: text)), ("the text behind a header", raw(lambda text: secrets.token_bytes(16) + b"\0\0\x10\0\x41\4" + bytes(64) + text)),
@@ -18964,7 +19085,8 @@ def phone_ping_selftest(tmp):
                 bend[0] = None
                 cs.phones.ping("the next")
                 assert told(1) == [("/for-a", news("the next"))], "sent with " + why
-            assert log() == ["phone pings failed"], log()
+                bends += 1
+            assert until(lambda: sends()[before:] == ["failed: no request", "sent"] * bends, 5) and log() == [], (sends()[before:], log())
 
             # an address in the store that is not a service's: the helper is not started for it
             n = len(given)
@@ -18974,10 +19096,12 @@ def phone_ping_selftest(tmp):
 
             # what the service answers: a redirect is not followed, an error keeps the address, "gone" drops it unless the phone has a new one by then
             for code, stays in ((302, True), (500, True), (403, True), (404, False), (410, False)):
+                before = len(sends())
                 assert op(a, "subscribe", **good)[0] == 200
                 answers["/for-a"] = code
                 cs.phones.ping("a test")
                 assert told(1) == [("/for-a", news("a test"))] and until(lambda: bool(cs.phones.subs()) is stays, 5), code
+                assert until(lambda: sends()[before:] == ["failed: apple %d" % code if stays else "gone"], 5), (code, sends()[before:])
             newer = subbed("https://web.push.apple.com/newer")
             assert op(a, "subscribe", **good)[0] == 200
             answers["/for-a"] = lambda: cs.phones.change(a.id, push=newer) and 410
@@ -18996,6 +19120,10 @@ def phone_ping_selftest(tmp):
             assert op(b, "subscribe", **subbed("https://updates.push.services.mozilla.com/for-b"))[0] == 200
             cs.phones.ping("a test")
             assert [p for p, _ in told(1)] == ["/for-b"], "a removed phone got a ping"
+            with open(sd + "-pings.log", encoding="utf-8") as f:
+                text = f.read()
+            assert re.fullmatch(r"(\S+ ping (sent|gone|failed: (no request|no line, \w+|KeyError|(apple|google|mozilla) \d{3}( \w+)?))\n)+", text), text
+            assert not [x for x in ("SECRETWORD", "for-a", "for-b", "https", a.id, b.id, pair["publicKey"], "a test", "iPhone") if x in text], text
             assert phone_cmd("close", pj, sd)[0] == 0 and until(lambda: not cs.phones.known(b.id), 30)
             n = len(given)
             cs.phones.ping("a test")
@@ -19088,7 +19216,7 @@ def phone_ping_selftest(tmp):
                     os.environ.pop("NODE_OPTIONS")
                 path, h, body = got.pop()
                 out = base64.urlsafe_b64decode(js(ece, {"lib": lib, "way": "decrypt", "mine": mine, "data": url64(body), "how": how(shared)}) + "==").decode()
-                assert json.loads(out) == {"t": "Qa", "b": "Sent you a message.", "g": at["qa"]} and path == "/for-c" and h["TTL"] == "3600" and h["Content-Encoding"] == "aes128gcm", (out, h)
+                assert json.loads(out) == {"t": "Qa", "b": "Sent you a message.", "g": at["qa"]} and path == "/for-c" and h["TTL"] == "3600" and h.get("Urgency") == "high" and h["Content-Encoding"] == "aes128gcm", (out, h)
                 signed = re.fullmatch(r"vapid t=([\w-]+)\.([\w-]+)\.([\w-]+), k=([\w-]+)", h["Authorization"])
                 check = """const [head, claims, sig, pub] = d; const crypto = require('crypto'); const raw = Buffer.from(pub, 'base64url');
                     const jwk = { kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'), y: raw.subarray(33).toString('base64url') };
