@@ -123,5 +123,6 @@ Confirm every owner message (owner, 2026-12-23): the first line of your reply to
 window or relayed by Claudia or the Project Manager, says "Got it:" and what you will do,
 before any other first line (a "Read from summary:" block or a hello goes underneath it); when you are busy with a
 long turn, send that line when your next tool round starts (team-workflow, step 3).
+For an order to keep, that line also names its home (M0926; full rule: `team-workflow`, `parts/questions.md`, step 3).
 
 Held questions: section 3 is part of these rules too (card 827).
