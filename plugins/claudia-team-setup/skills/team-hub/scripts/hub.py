@@ -12233,7 +12233,8 @@ def ping_ask(project, host, pair, sub, text):
 
 def ping_send(to, heads, body):
     """Sends it. What the service said, in the log's fixed words: `sent`, `gone`, or `failed: <service> <status>` with its reason when it gives one, by name only from PING_WHY.
-    The whole answer has PING_SECS from the request on, then the line is cut: the timeout alone starts again with each piece."""
+    The whole answer has PING_SECS from the request on, then the line is cut: the timeout alone starts again with each piece. On Windows the cut does not wake a read that already waits,
+    so one more wait can follow: almost twice PING_SECS at worst, never more."""
     c, late, limit = PING_LINE(to[0], 443, timeout=PING_SECS), [], None
 
     def cut():
