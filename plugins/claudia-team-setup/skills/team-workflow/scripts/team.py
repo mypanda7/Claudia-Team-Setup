@@ -2541,7 +2541,7 @@ ALWAYS_STOP = re.compile(rf"{KEY_FORMATS}|\bbearer\s+[A-Za-z0-9._~+/=\-]{{16,}}"
                          r"|://.*@", re.I)  # wider than SHAPES: any "@" after "://" may close a password
 # a settings value can hide behind a backslash form, an HTML entity or Kotlin's quoted dollar. Only the pairs \b \s \S \d \n may
 # stand in a listed line, never beside the word bearer: `readings` takes them out (card 1018)
-SOURCE_ESCAPE = re.compile(r"\\(?![bsSdn])|(?i:\\.*bearer|bearer.*\\)|&#?\w|\$\{\s*['\"]")
+SOURCE_ESCAPE = re.compile(r"\\(?![bsSdn])|(?i:\A(?=.*\\).*bearer)|&#?\w|\$\{\s*['\"]")
 PAIR = re.compile(r"\\.(?:(?:[*+?]|\{[\d, ]*\})\??)?")  # a backslash pair with the pattern's repeat behind it
 
 
@@ -2562,9 +2562,11 @@ def decoded(text: str) -> set:
 
 
 def readings(text: str) -> set:
-    """The line and its strings joined, each decoded, and with a space or nothing for every PAIR (card 1018)."""
+    """The line and its strings joined, in every decoded form, each also with a space or nothing for every PAIR and then decoded
+    again: a pair can stand beside a coded letter, or be coded itself (card 1018)."""
     joined = "".join(m[2] for m in re.finditer(r"""(["'`])(.*?)\1""", text))
-    return {v for x in (text, joined) for v in decoded(x) | {PAIR.sub(" ", x), PAIR.sub("", x)}}
+    forms = {y for x in (text, joined) for d in decoded(x) for y in (d, PAIR.sub(" ", d), PAIR.sub("", d))}
+    return {v for y in forms for v in decoded(y)}
 
 
 def spelled_values(text: str) -> set:
@@ -8993,6 +8995,7 @@ def guard_selftest(only=None) -> None:
                                        f'D_{"P" + "W"}="zqs{"e"}un"\nE_{"P" + "W"}="a! -!-!b"\n', encoding="utf-8")
             settings_values.cache_clear()
             bs, bearer, linked, aws = "\\", "Bear" + "er", "zq-link-6", "AK" + "IA" + "A1" * 8
+            codes = lambda x: "".join(f"%{ord(y):02x}" for y in x)
             for n, text in enumerate((f"{line} // /{bs}bpin{bs}b{bs}s*({bs}S|{bs}d+)/", f"{line} + `Go:{bs}nthere`")):
                 for more, want in (([], False), ([f"{mark(src, text)} {src} QA"], False), ([f"{mark(src, text)} {src} QA AUDIT"], True)):
                     listing(*more)
@@ -9009,7 +9012,9 @@ def guard_selftest(only=None) -> None:
                       "a key, plain": f"~d {key}", "B1 s before a key": f"~~s{key}", "B1 w before a key": f"~~w{aws}", "B1 s in a value": "zq~~sreal9x7",
                       "B2 a word": "zqs~eun", "B2 a key": f"{key[:8]}~a{key[8:]}", "B2 bearer": f"b~e{bearer[2:]} {'a1' * 12}",
                       "B3 a class": "zq~p{Zs}real9x7", "B3 a short value": "a!~~s-!-!b", "B3 a repeat count": "zq~s{1,3}?real9x7",
-                      "B3 a star after bearer": f"{bearer}~s*{'a1' * 12}"}
+                      "B3 a star after bearer": f"{bearer}~s*{'a1' * 12}", "B4 one letter in code": "zq~sre%61l9x7",
+                      "B4 all letters in code": "~s".join(codes(x) for x in ("zq", "real9x7")), "B4 a coded key after s": f"~s{codes(aws)}",
+                      "B4 a coded key after d": f"~d{codes(key)}", "B4 a coded pair": "zq%5Csre%61l9x7"}
             hidden = {n: f'{line} + f("{x.replace("~", bs)}")' for n, x in hidden.items()}
             listing(*(f"{mark(src, x)} {src} QA AUDIT" for x in hidden.values()))
             for name, text in hidden.items():
