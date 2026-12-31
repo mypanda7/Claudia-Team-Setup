@@ -309,10 +309,15 @@ Everyone else gets one fixed page to ask on, or its "not now" while the switch i
 all, a trusted phone's 30 and its upload 120, and 32 connections may be open at once. Claudia's other ports refuse every request that came
 through a tunnel or proxy, so a tunnel pointed at one of them shows nothing (card 947). While the door is on, Claudia stays up with no session open;
 else she leaves after 30 minutes without one. A busy port is tried again every 30 seconds.
-A trusted phone that switches on `Pop-ups` gets a ping when a session answers or asks, when a device asks to join or is let in, and on a wrong or locked PIN: the
+A trusted phone that switches on `Pop-ups` gets a ping when a session answers or asks, waits in Claude or is all done (card 1024), when a device asks to join or is let in, and on a wrong or locked PIN: the
 session's title from the registry and fixed words, never a chat's text, encrypted for that phone, through Apple's, Google's or Mozilla's push service. They need
 Node and the npm package `web-push` in the project's own `node_modules`; without them, or with a signing key file that cannot be used, there are no pings and
 `phone status` says so after "notifications:" (a new install counts after a hub restart). Claudia makes her own signing key once and never replaces it by herself.
+
+A question or permission box open in Claude, or a call auto mode refused that the session does not go on from within about 6 seconds, puts one line in that session's own chat
+("<session> needs you in Claude") and gives one ping; the line goes when the session goes on. A session is "all done" about a minute after a turn that ended with nothing of its own running,
+once for what the owner asked, never where its reply or question buzzed for that turn. Claudia only tells: it never allows, denies or answers a box, and no line, ping
+or log holds the command, a path or the reason (card 1024).
 
 ## Keeping Claudia up
 

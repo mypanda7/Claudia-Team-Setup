@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Team Hub chat hooks (P202): `wait` (SessionStart), `wait --no-retry` (SessionStart after a clear, Stop), `reply` (Stop).
+# Team Hub chat hooks (P202): `wait` (SessionStart), `wait --no-retry` (SessionStart after a clear, Stop), `reply` (Stop),
+# `attention` (Notification, PermissionDenied, card 1024): a box waits for the owner. In the background, nothing back, so it decides nothing.
 # Runs the plugin's own hub.py, found from this script's folder, never a copy the project supplies (P202).
 # The hook never blocks: no hub.py or no Python 3 (an older `python` counts as none) -> exit 0 (P202).
 # Before `reply` posts, status-gate.py may hold a status answer back; when it says nothing, or fails, the answer goes out (card 875).
