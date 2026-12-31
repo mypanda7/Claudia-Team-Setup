@@ -331,7 +331,7 @@ POSTS = ("/api/chat/report", "/api/session/start", "/api/tasks", "/api/chat/pair
          "/api/board/note", "/api/board/push", "/api/board/clear", "/api/chat/discard", "/api/window/claim", "/api/chat/media",
          "/api/chat/history", "/api/chat/clear", "/api/board/comment", "/api/chat/react", "/api/chat/delete",
          "/api/chat/preview", "/api/device/login", "/api/device/password", "/api/device/password/set", "/api/chat/picture",
-         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices", "/api/chat/violation", "/api/chat/retry",
+         "/api/leads", "/api/chat/leads", "/api/groups", "/api/chat/groups", "/api/notices", "/api/chat/violation", "/api/chat/attention", "/api/chat/retry",
          "/api/board/push/confirm", "/api/update", "/api/action", "/api/chat/bye", "/api/phones")
 PUSH_MAX = 100  # rows in one press
 # Security: the Push button is off everywhere except in a project whose own CLAUDE.md has the line below. (P202)
@@ -420,7 +420,7 @@ def push_direct(project, fresh=True):
 # a session's hooks, `ask` and `note`: proof of the hub key, which is never sent
 SESSION_ROUTES = ("/api/chat/wait", "/api/chat/reply", "/api/chat/ask", "/api/chat/withdraw", "/api/board/note",
                   "/api/window/claim", "/api/chat/preview", "/api/chat/report", "/api/chat/picture", "/api/chat/leads",
-                  "/api/chat/groups", "/api/chat/violation")
+                  "/api/chat/groups", "/api/chat/violation", "/api/chat/attention")
 # (row 624) what a browser no link has confirmed may POST; every GET the page reads is open to it too (but /api/chat/others)
 OPEN_GETS = ("/api/team", "/api/tasks", "/api/board", "/api/chat", "/api/chat/windows")
 OPEN_POSTS = ("/api/session/start", "/api/chat/send", "/api/chat/file", "/api/chat/read", "/api/chat/react", "/api/chat/media", "/api/chat/history")
@@ -1414,6 +1414,10 @@ STANDIN_TAIL = ("End of the role files. Team Hub started you for messages held i
 REPORT_PER_HOUR = 6  # (row 631)
 VIOLATION_LABEL = "Rule notice: "  # (PS65) the hub puts it before every rule notice, so the owner never reads one as an answer
 VIOLATION_MAXT, VIOLATION_PER_MIN = 600 - len(VIOLATION_LABEL), 10  # (PS65) 600 with the label; its own count, never the questions'
+# (card 1024) the only words for the owner when Claude waits for them or is done, line and ping alike; a refusal of auto mode counts as waiting after
+# ATTN_BLOCK seconds with nothing more, a turn as the last one after ATTN_DONE
+NEEDS_YOU, ALL_DONE = "%s needs you in Claude \U0001F43C Hop over when you can.", "%s is all done \U0001F43C"
+ATTN_BLOCK, ATTN_DONE = 6, 60
 PRINTED_ID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?\b")
 
 
@@ -6093,6 +6097,12 @@ class ChatStore:
         self.standins = set()  # (plan 792 F1) the session ids that are stand-ins: given what their grant covers alone
         self.reported = collections.deque()  # (row 631) times of DevOps' reports of the last hour
         self.noticed = collections.deque()  # (PS65) times of the rule notices of the last minute
+        # (card 1024) memory only. boxes: (session, helper or "", tool call or "") -> {row, at, wall, shown} of what may wait for the owner; needs: row ->
+        # (id, run mark) of its one waiting line; stale: row -> the mark of one taken out, which the row's next line takes over; ended: row ->
+        # (session, at, wall) of a turn that ended with nothing running; wrote, settled: when he last wrote here, and was last told of the end;
+        # buzzed: row -> (when, "reply" or "ask") of its last ping
+        self.boxes, self.needs, self.stale, self.ended = {}, {}, {}, {}
+        self.wrote, self.settled, self.buzzed, self.born = {}, {}, {}, time.time()
         self.uhour = collections.deque()  # (row 624) unconfirmed sends and reactions, the last hour
         self.usent, self.uadded = collections.deque(), collections.deque()  # unconfirmed sends and uploads, the last minute
         self.ursent, self.urhour = collections.deque(), collections.deque()  # (row 624 F2) unconfirmed room sends, their own count
@@ -7267,8 +7277,10 @@ class ChatStore:
                 conv[-1]["restored"] = True
             if q.get("restored") or q.get("waited"):
                 conv[-1]["closing"] = True  # (card 772) the hub put it there: no reply of the session's for `delivery-check`
+            conv[-1].update(self._stale(q["row"]))
             self._trim(conv)
             self._keep(q["row"], conv[-1])
+            self.buzzed[q["row"]] = self.wall(), "ask"
             if self.phones:  # none yet while a restart puts back the open ones
                 self.phones.ping("Has a question for you.", q["row"])
 
@@ -7812,6 +7824,8 @@ class ChatStore:
                         self.awaiting.pop(row, None)
                     else:
                         self.awaiting[row] = (cur["sid"], m["id"], now)
+                    if not m.get("react") and not m.get("result"):
+                        self.wrote[row] = self.wall()  # (card 1024) he asked for something here
                     if q and not m.get("react"):  # one line, whatever line breaks it holds
                         got["ask"] = {"q": q["q"], "text": " ".join(q["text"].split())[:QUOTED]}
                     if was:
@@ -7864,11 +7878,95 @@ class ChatStore:
                 return True, {"stall": told}
             return True, None
 
-    def _say(self, row, text, **marks):  # lock held. (row 631) A plain line in the row's chat: queued to no session, owed by none
+    def _say(self, row, text, keep=True, **marks):  # lock held. (row 631) A plain line in the row's chat: queued to no session, owed by none
         conv = self.convs.setdefault(row, [])
         conv.append(dict({"id": secrets.token_hex(8), "from": "them", "text": text, "at": utc(), "state": "sent", "files": []}, **marks))
         self._trim(conv)
-        self._keep(row, conv[-1])
+        if keep:
+            self._keep(row, conv[-1])
+
+    def _take_out(self, row, old):  # lock held. One line of the hub's own goes; the read point moves back to the message before it
+        conv = self.convs.get(row, [])
+        ids = [m["id"] for m in conv]
+        if old in ids:
+            at = ids.index(old)
+            del conv[at]
+            if self.seen.get(row) == old:
+                if at:
+                    self.seen[row] = ids[at - 1]
+                else:
+                    self.seen.pop(row, None)
+        if row in self.hist:
+            self.hist[row] = [m for m in self.hist[row] if m["id"] != old]
+
+    def _stale(self, row):  # lock held. (card 1024) The mark by which a page already open drops the waiting line that was taken out
+        run = self.stale.pop(row, None)
+        return {"run": run} if run else {}
+
+    def _need(self, row, name):  # lock held. (card 1024) One waiting line while anything of the row waits, in memory alone; it goes with the last
+        wants, line = any(b["row"] == row and b["shown"] for b in self.boxes.values()), self.needs.get(row)
+        if wants and not line:
+            text, run = NEEDS_YOU % name, self._stale(row).get("run") or secrets.token_hex(8)
+            self._say(row, text, keep=False, closing=True, run=run)
+            self.needs[row] = self.convs[row][-1]["id"], run
+            if self.phones:
+                self.phones.ping(text, row)
+        elif line and not wants:
+            self._take_out(row, line[0])
+            self.stale[row] = self.needs.pop(row)[1]
+
+    def attention(self, row, sid, kind, tool, agent, name):
+        """(card 1024) What a session's hook heard: (code, body). `box`: a prompt is open; `denied`: auto mode refused this tool call; `done` or
+        `busy`: the turn ended, with nothing or something of its own still running."""
+        with self.lock:
+            if self.closed:
+                return 503, {"error": "closing"}
+            now, wall = self.clock(), self.wall()
+            if kind in ("box", "denied"):
+                self.boxes[(sid, agent, tool)] = {"row": row, "at": now, "wall": wall, "shown": kind == "box"}
+            else:  # what is left can only be a helper's
+                self.boxes = {k: b for k, b in self.boxes.items() if b["row"] != row or k[0] == sid and k[1]}
+                self.ended.pop(row, None)
+                if kind == "done":
+                    self.ended[row] = sid, now, wall
+            self._need(row, name)
+            return 200, {}
+
+    def attention_due(self):
+        with self.lock:
+            now = self.clock()
+            return ([(k, b) for k, b in self.boxes.items() if b["shown"] or now - b["at"] >= ATTN_BLOCK],
+                    [(row, e) for row, e in self.ended.items() if now - e[1] >= ATTN_DONE])
+
+    def box_looked(self, key, box, over, name):
+        with self.lock:
+            if self.closed or self.boxes.get(key) is not box:
+                return
+            if over:
+                del self.boxes[key]
+            box["shown"] = True
+            self._need(box["row"], name)
+
+    def all_done(self, row, end, rest, name):
+        """(card 1024) The one line that a session is done with what he asked for. rest: its transcript's signs, None when it is at work again or
+        that cannot be told. Its own reply or question of that turn told him already."""
+        with self.lock:
+            if self.closed or self.ended.get(row) is not end:
+                return
+            del self.ended[row]
+            asked = rest and max(rest["human"], self.wrote.get(row, 0)) > self.settled.get(row, self.born)
+            if not asked or any(q["row"] == row for q in self.questions):
+                return
+            at, how = self.buzzed.get(row, (0, ""))
+            if at >= rest["turn"]:
+                if how == "reply":
+                    self.settled[row] = end[2]
+                return
+            self.settled[row] = end[2]
+            text = ALL_DONE % name
+            self._say(row, text, closing=True, **self._stale(row))
+            if self.phones:
+                self.phones.ping(text, row)
 
     def push_line(self, row, text, **marks):
         """(row 679) The hub's own line in a row's chat (a push started or ended): True, or False when the hub is closing."""
@@ -7888,18 +7986,7 @@ class ChatStore:
                 return
             old, run = self.pin_lines.get(counter, (None, None))
             if old and wrong != 1:  # 1 starts a new run: the earlier run's line stays
-                conv = self.convs.get(row, [])
-                ids = [m["id"] for m in conv]
-                if old in ids:
-                    at = ids.index(old)
-                    del conv[at]
-                    if self.seen.get(row) == old:  # the read point moves back to the message before it
-                        if at:
-                            self.seen[row] = ids[at - 1]
-                        else:
-                            self.seen.pop(row, None)
-                if row in self.hist:
-                    self.hist[row] = [m for m in self.hist[row] if m["id"] != old]
+                self._take_out(row, old)
             else:
                 run = secrets.token_hex(8)
             self._say(row, "%d wrong PIN%s on Push." % (wrong, "" if wrong == 1 else "s"), run=run)
@@ -8000,8 +8087,11 @@ class ChatStore:
             if room:
                 key = row[:40]  # the key is the registry's, never typed; cut so that who stays within 60
                 conv[-1]["who"], conv[-1]["key"] = _cut(flat(str(title or row)), 57 - len(key)) + " (%s)" % key, row[:64]
+            else:
+                conv[-1].update(self._stale(row))
             self._trim(conv)
             self._keep(room or row, conv[-1])
+            self.buzzed[row] = self.wall(), "reply"
             if self.phones:
                 self.phones.ping("Sent you a message.", row, room)
             return card or True
@@ -9263,6 +9353,25 @@ def reply_hook(data, host, project, state_dir):
     return REPLY_NONE
 
 
+def attention_hook(data, host, project, state_dir):
+    """(card 1024) Tells the hub that this session waits for the owner, or that its turn ended: a fixed word and ids, never the box's command, path,
+    message or reason. It says nothing back, so no box is ever allowed, denied or held by it."""
+    event = data.get("hook_event_name")
+    word = lambda k: data[k] if isinstance(data.get(k), str) and SID_RE.fullmatch(data[k]) else ""
+    kind = ("box" if event == "Notification" and data.get("notification_type") == "permission_prompt"
+            else "denied" if event == "PermissionDenied" and word("tool_use_id")
+            else None if event != "Stop" else "done" if data.get("background_tasks") == [] else "busy")  # no such field: not known what runs
+    host = kind and hook_host(data.get("session_id"), host, project, state_dir)
+    sid = kind and hook_session(data, host, project)
+    st = sid and _read_state(client_state(state_dir, project))
+    if not st:
+        return
+    body, n = json.dumps({"sid": sid, "host": host, "kind": kind, "tool": word("tool_use_id"), "agent": word("agent_id")}).encode("ascii"), secrets.token_hex(16)
+    session_call(st, "POST", "/api/chat/attention", {  # a hub from before card 1024 refuses it, and nothing comes of it
+        "Content-Type": "application/json", "X-Hub-Proof": proof(
+            st["key"], "e", st["port"], "POST|/api/chat/attention|%s|%s" % (n, hashlib.sha256(body).hexdigest()))}, body, n)
+
+
 def ask_hub(text, sid, host, project, state_dir, card="none"):
     """(exit code, the one line printed). The hub proves itself before the question is sent; the key never is."""
     clean = hide_secrets(text, project)
@@ -10243,6 +10352,7 @@ class Hub:
         self.auth, self.auth_lock, self.auth_at, self.failed = run_auth, threading.Lock(), -1e9, set()  # auth_at: the minute's last look
         self.roles, self.start_lock = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "sessions"), threading.Lock()
         self.transcripts = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"), "projects")
+        self.tapes = {}  # (card 1024) transcript -> what signs() has read of it: places, ids and times, never a word
         self.log_dir, self.refused_at = None, {}  # (P267) serve gives the state folder; a refusal is logged once a minute per reason
         self.hand_lock = threading.Lock()  # (row 840 P4) ensure_log rewrites the file: one writer at a time
         # Update Claudia: serve sets `shipped`, the built page of the running plugin version; the last two are the selftest's seams
@@ -10375,6 +10485,73 @@ class Hub:
             return os.stat(self.tape(sid)).st_size
         except Exception:
             return -1
+
+    def row_name(self, row):
+        return _cut(flat(str(((load_registry(self.project) or {}).get(row) or {}).get("title") or row)), 40)
+
+    def signs(self, sid, agent=""):
+        """(card 1024) What the transcript of the session, or of one helper of it, shows: {open: tool call -> when, of those with no result yet; last:
+        the newest result or prompt; turn: the newest prompt; human: his own newest}, in seconds. None when it cannot be read or parsed. Each
+        call reads on from where the last one stopped; nothing else of it is kept or logged."""
+        try:
+            path = self.tape(sid)
+            if agent:
+                path = path.with_suffix("") / "subagents" / ("agent-%s.jsonl" % agent)
+            s = self.tapes.setdefault(str(path), {"off": 0, "open": {}, "last": 0, "turn": 0, "human": 0})
+            with open(path, "rb") as f:
+                f.seek(s["off"])
+                for raw in f:
+                    if not raw.endswith(b"\n"):  # still being written
+                        break
+                    s["off"] += len(raw)
+                    if not any(w in raw for w in (b'"tool_use"', b'"tool_result"', b'"origin"', b'"promptSource"')):
+                        continue
+                    d = json.loads(raw)
+                    if not isinstance(d, dict) or d.get("isSidechain") and not agent or d.get("type") not in ("user", "assistant", "attachment"):
+                        continue
+                    at = datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
+                    if d["type"] == "attachment":  # typed while it worked: no new turn
+                        if (d["attachment"].get("origin") or {}).get("kind") == "human":
+                            s["human"] = at
+                        continue
+                    parts = d["message"]["content"]
+                    parts = [x for x in parts if isinstance(x, dict)] if isinstance(parts, list) else []
+                    if d["type"] == "assistant":
+                        s["open"].update((x["id"], at) for x in parts if x.get("type") == "tool_use")
+                        continue
+                    done = [x["tool_use_id"] for x in parts if x.get("type") == "tool_result"]
+                    for i in done:
+                        s["open"].pop(i, None)
+                    if not done and (d.get("promptSource") or d.get("origin")):
+                        s["open"].clear()
+                        s["turn"] = at
+                        if (d.get("origin") or {}).get("kind") == "human":
+                            s["human"] = at
+                    elif not done:
+                        continue
+                    s["last"] = at
+            return s
+        except Exception:  # nothing of a transcript may reach a log or a trace (Security C3)
+            return None
+
+    def _box_over(self, sid, agent, tool, wall):
+        """A refused call is over once it has its result, or when that cannot be told. An open prompt names no call: over at the next sign of life,
+        once no call from before it is without its result."""
+        s = self.signs(sid, agent)
+        if agent and (self.signs(sid) or {"human": 0})["human"] > wall:  # a helper that was stopped leaves its call open for ever
+            return True
+        if tool:
+            return not s or tool not in s["open"]
+        return bool(s) and s["last"] > wall and not any(at <= wall for at in s["open"].values())
+
+    def attend(self):
+        """(card 1024) Every second: which boxes still wait, and which session is all done. No chat lock is held while a transcript is read."""
+        boxes, ended = self.chat.attention_due()
+        for key, box in boxes:
+            self.chat.box_looked(key, box, self._box_over(*key, box["wall"]), self.row_name(box["row"]))
+        for row, end in ended:
+            s = self.signs(end[0])
+            self.chat.all_done(row, end, s if s and s["turn"] <= end[2] and self.idle(end[0]) else None, self.row_name(row))
 
     def look(self, sid, mid, off):
         """(row 840 P4) True when `(id <mid>)` stands in the session's transcript from byte off on, False when it does not, None when that
@@ -11278,7 +11455,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             want = (proof(hub.key, "y", port, signed) if path == "/api/chat/reply"
                     else proof(hub.key, {"/api/chat/ask": "a", "/api/chat/withdraw": "x", "/api/board/note": "n", "/api/window/claim": "i",
                                 "/api/chat/preview": "v", "/api/chat/report": "r", "/api/chat/picture": "f",
-                                "/api/chat/leads": "l", "/api/chat/groups": "g", "/api/chat/violation": "b"}[path],
+                                "/api/chat/leads": "l", "/api/chat/groups": "g", "/api/chat/violation": "b", "/api/chat/attention": "e"}[path],
                                port, "POST|%s|%s" % (path, signed)))
         else:
             sid, host, waiter = (self.headers.get("X-Hub-" + x) or "" for x in ("Session", "Host", "Waiter"))
@@ -11300,7 +11477,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                       "/api/chat/picture": ({"sid", "host", "picture"},),
                       "/api/chat/leads": ({"sid", "host", "text"},),
                       "/api/chat/groups": ({"sid", "host", "text"},),
-                      "/api/chat/violation": ({"sid", "host", "text"},)}[path]
+                      "/api/chat/violation": ({"sid", "host", "text"},),
+                      "/api/chat/attention": ({"sid", "host", "kind", "tool", "agent"},)}[path]
             if not (isinstance(op, dict) and set(op) in shapes and all(isinstance(x, str) for x in op.values())):
                 return self.err(400, "bad_request")
             if not HEX16.fullmatch(op.get("of", "0" * 16)) or not re.fullmatch(r"[0-9]{1,12}\.[0-9]{3}", op.get("at", "0.000")):
@@ -11353,6 +11531,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if hub.ui_file("hub.html") is None:  # as `ask`: nobody could read it
                     return self.err(503, "no_chat_page")
                 return self.js(*hub.chat.violation(found[0], op["text"]))
+            if path == "/api/chat/attention":  # (card 1024) into its own chat only; ids and a fixed word, nothing of the box
+                if op["kind"] not in ("box", "denied", "done", "busy") or not all(SID_RE.fullmatch(op[k] or "x") for k in ("tool", "agent")):
+                    return self.err(400, "bad_request")
+                if hub.ui_file("hub.html") is None:
+                    return self.err(503, "no_chat_page")
+                return self.js(*hub.chat.attention(found[0], op["sid"], op["kind"], op["tool"], op["agent"], hub.row_name(found[0])))
             if path == "/api/chat/withdraw":  # only the bound row's own question, never another's (P258)
                 got = hub.chat.withdraw(found[0], op["sid"], op.get("answered"), op.get("text", ""), op.get("id"))
                 opened_lines(hub)
@@ -12695,6 +12879,12 @@ def housekeeping(hub, project, home, state_dir, stop, out):
                 failed(e)
             try:
                 look = getattr(hub, "receipts", None)  # (row 840 P4) each record at most every HAND_LOOK seconds
+                if look:
+                    look()
+            except Exception as e:
+                failed(e)
+            try:
+                look = getattr(hub, "attend", None)  # (card 1024)
                 if look:
                     look()
             except Exception as e:
@@ -21434,6 +21624,7 @@ def run_selftest():
             row840_selftest(tmp)
             row631_selftest(hub, port, req, proj, tmp)
             violation_selftest(hub, port, req, proj, tmp)
+            attention_selftest(hub, port, req, proj, tmp)
             reply_hand_selftest(hub, port, req, proj, tmp)
             late_reply_selftest(hub, port, req, proj, tmp)
             waiting_selftest(hub, port, req, proj, tmp)
@@ -25749,7 +25940,7 @@ def row625_selftest(hub, port, req, proj, tmp):
         def routes():
             out = []
             for path, side, op in (("/api/chat/ask", "a", {"text": "go?"}), ("/api/board/note", "n", {"n": "1", "text": "x"}),
-                                   ("/api/chat/violation", "b", {"text": "x"}), ("/api/chat/preview", "v", {"name": "x", "url": "http://127.0.0.1:1/"})):
+                                   ("/api/chat/violation", "b", {"text": "x"}), ("/api/chat/attention", "e", {"kind": "box", "tool": "", "agent": ""}), ("/api/chat/preview", "v", {"name": "x", "url": "http://127.0.0.1:1/"})):
                 body, n = json.dumps(dict(who, **op)).encode(), secrets.token_hex(16)
                 out.append(session_call(st, "POST", path, {"Content-Type": "application/json", "X-Hub-Proof": proof(
                     hub.key, side, port, "POST|%s|%s|%s" % (path, n, hashlib.sha256(body).hexdigest()))}, body, n)[0])
@@ -25757,12 +25948,12 @@ def row625_selftest(hub, port, req, proj, tmp):
             return out + [session_call(st, "GET", "/api/chat/wait", {"X-Hub-Session": sid, "X-Hub-Host": STARTED, "X-Hub-Waiter": w, "X-Hub-Proof": proof(
                 hub.key, "w", port, "|".join((n, STARTED, sid, w)))}, None, n)[0]]
 
-        assert chat.awaiting["developer"][:2] == (sid, new) and reply_call(st, who)[0] == 403 and routes() == [403] * 5
+        assert chat.awaiting["developer"][:2] == (sid, new) and reply_call(st, who)[0] == 403 and routes() == [403] * 6
         chat.auto_file = os.path.join(tmp, "row625-marks.json")
         write_state(chat.auto_file, ["only:developer:%s" % read_started(hub.started_path)["live"][0]["at"]])
-        assert reply_call(st, who) == (200, {"run": hub.run, "awaited": True, "of": new}) and routes() == [403] * 5, "more than the reply it owes"
+        assert reply_call(st, who) == (200, {"run": hub.run, "awaited": True, "of": new}) and routes() == [403] * 6, "more than the reply it owes"
         assert reply_call(st, dict(who, text="late answer", of=new))[0] == 200 and chat.convs["developer"][-1]["text"] == "late answer"
-        assert reply_call(st, who)[0] == 403 and routes() == [403] * 5, "still let in with nothing owed"
+        assert reply_call(st, who)[0] == 403 and routes() == [403] * 6, "still let in with nothing owed"
         chat.auto_file = None
         chat.drop("developer", "w-desk")
         agents.remove(desk)
@@ -25946,6 +26137,229 @@ def violation_selftest(hub, port, req, proj, tmp):
         assert run("violation", "x") == (1, "NOT posted: too many notices, try again in a minute\n")
     finally:
         hub.ui = held
+
+
+def attention_selftest(hub, port, req, proj, tmp):
+    """(card 1024) Claude waits for the owner, or is all done: one line in the session's own chat and one ping, which go by themselves, and
+    nothing of the box in them. The hooks run as the app runs them; the transcripts, the clock and the phone are made up here."""
+    held = hub.ui, hub.transcripts, hub.chat, hub.fetch, hub.hold, hub.tick
+    lead, dev, run = ps65_env(hub, port, proj, tmp, "attention")
+    chat, sd, tx = hub.chat, os.path.join(tmp, "attention"), os.path.join(tmp, "attention-tx")
+    t, pings, status = [time.time()], [], {"s-lead": "idle", "s-dev": "idle"}
+    chat.clock = chat.wall = lambda: t[0]
+    chat.born, chat.phones, hub.transcripts = t[0], type("P", (), {"ping": lambda self, *a: pings.append(a)})(), tx
+    hub.fetch = lambda: [{"kind": "interactive", "cwd": proj, "sessionId": s, "status": x} for s, x in status.items()]
+    name = load_registry(proj)["tech-lead"]["title"]
+    needs, done = name + " needs you in Claude \U0001F43C Hop over when you can.", name + " is all done \U0001F43C"
+    said = lambda row="tech-lead": [m["text"] for m in chat.convs.get(row, []) if m["from"] == "them"]
+    private = ["Zq" + secrets.token_hex(8) for _ in range(4)]
+    n, ran = [0], set()
+
+    def tape(*lines, sid="s-lead", agent=""):
+        path = os.path.join(tx, "p", sid, "subagents", "agent-%s.jsonl" % agent) if agent else os.path.join(tx, "p", sid + ".jsonl")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "ab") as f:
+            for d in lines:
+                at = datetime.fromtimestamp(t[0], timezone.utc).isoformat().replace("+00:00", "Z")
+                f.write(json.dumps(dict({"timestamp": at, "isSidechain": bool(agent)}, **d)).encode() + b"\n")
+
+    def prompt(kind="human"):
+        return {"type": "user", "promptSource": "typed", "origin": {"kind": kind}, "message": {"content": private[3]}}
+
+    def call():
+        n[0] += 1
+        i = "toolu_%d" % n[0]
+        return i, {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": "Bash", "input": {"command": private[0]}}]}}
+
+    result = lambda i: {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": private[1]}]}}
+
+    def hook(event, cmd="attention", **more):
+        data = dict({"hook_event_name": event, "session_id": "s-lead", "cwd": proj}, **more)
+        if event not in ran:  # each hook once as the app runs it, the rest in this process, as a start takes half a second
+            ran.add(event)
+            assert run(cmd, json.dumps(data)) == (0, ""), ("the hook spoke or failed", event)
+        else:
+            attention_hook(data, lead, proj, sd)
+
+    box = lambda **kw: hook("Notification", notification_type="permission_prompt", message=private[2], title=private[0], **kw)
+    denied = lambda i, **kw: hook("PermissionDenied", tool_name="Bash", tool_input={"command": private[0], "file_path": private[1]}, tool_use_id=i, reason=private[2], **kw)
+    stop = lambda tasks=(), **kw: hook("Stop", "reply", last_assistant_message="", background_tasks=list(tasks), **kw)
+
+    def later(secs):
+        t[0] += secs
+        hub.attend()
+
+    def is_now(lines, count, why):
+        assert said() == lines and len(pings) == count, (why, said(), pings)
+
+    try:
+        # a box left open: one line and one ping, however often it is told; the next sign of life takes the line away
+        i, line = call()
+        tape(prompt("peer"), line)
+        t[0] += 6
+        box()
+        is_now([needs], 1, "no line for a box")
+        assert pings == [(needs, "tech-lead")] and not said("developer"), pings
+        box()
+        later(600)
+        is_now([needs], 1, "a pile, or it went while the box was open")
+        run_mark = chat.convs["tech-lead"][-1]["run"]
+        assert chat.convs["tech-lead"][-1]["closing"] is True and chat._unread("tech-lead", chat.convs["tech-lead"]) and not chat.hist.get("tech-lead")
+        tape(result(i))
+        later(1)
+        is_now([], 1, "the line stayed after the box was answered")
+
+        # the other call of the same batch is answered first: the box is still open
+        (i, one), (j, two) = call(), call()
+        tape(one, two)
+        t[0] += 6
+        box()
+        assert chat.convs["tech-lead"][-1]["run"] == run_mark, "an open page would keep the line before"
+        tape(result(i))
+        later(5)
+        is_now([needs], 2, "it went while a box was open")
+        stop()
+        tape(result(j))
+        is_now([], 2, "the end of the turn left the line")
+
+        # auto mode refused and Claude went on: nothing, also when the result was written before the hook came
+        for early in (False, True):
+            i, line = call()
+            tape(line)
+            if early:
+                tape(result(i))
+            denied(i)
+            later(3)
+            if not early:
+                tape(result(i))
+            later(4)
+            is_now([], 2, "a refusal Claude went on from")
+        # refused, and nothing more: the line after 6 seconds, one for the block and the prompt of the same box
+        i, line = call()
+        tape(line)
+        denied(i)
+        later(5)
+        is_now([], 2, "before the 6 seconds")
+        box()
+        later(2)
+        is_now([needs], 3, "a block and a prompt are one")
+        tape(result(i))
+        later(1)
+        is_now([], 3, "it stayed")
+        denied(i)
+        i, line = call()
+        tape(line)
+        denied(i)
+        later(7)
+        is_now([needs], 4, "no line for a block alone")
+        tape(prompt("peer"))
+        later(1)
+        is_now([], 4, "a new turn left the line")
+        # a helper's refusal is read in its own transcript; a session with none is not known to wait
+        i, line = call()
+        tape(line, result(i), agent="a1")
+        denied(i, agent_id="a1")
+        denied("toolu_x", session_id="s-dev")
+        later(7)
+        is_now([], 4, "a helper's refusal")
+        i, line = call()
+        tape(line, agent="a1")
+        denied(i, agent_id="a1")
+        later(7)
+        stop([{"id": "x"}])
+        is_now([needs], 5, "a helper waits though the main turn ended")
+        tape(result(i), agent="a1")
+        later(1)
+        is_now([], 5, "the helper went on")
+
+        # all done: once, a minute after a turn that he asked for, not while a task of its own runs, and with a prompt far back
+        stop()
+        later(61)
+        is_now([], 5, "all done, though he asked for nothing")
+        tape(prompt())
+        t[0] += 5
+        tape(*[{"type": "system", "text": "x" * 1000}] * 400)
+        stop([{"id": "bg", "command": private[0]}])
+        later(61)
+        is_now([], 5, "all done while a task runs")
+        hook("Stop", "reply", last_assistant_message="")
+        later(61)
+        is_now([], 5, "all done, though it is not known what runs")
+        tape(prompt("task-notification"))
+        t[0] += 5
+        stop()
+        later(50)
+        is_now([], 5, "before the minute")
+        later(11)
+        is_now([done], 6, "not all done")
+        assert pings[-1] == (done, "tech-lead") and chat.convs["tech-lead"][-1]["closing"] is True and chat.convs["tech-lead"][-1]["run"] == run_mark
+        stop()
+        later(61)
+        is_now([done], 6, "all done twice")
+        # a new turn within the minute, or a session that is not idle
+        for busy in (False, True):
+            tape(prompt())
+            stop()
+            t[0] += 5
+            if busy:
+                status["s-lead"] = "busy"
+            else:
+                tape(prompt("peer"))
+            later(61)
+            is_now([done], 6, ("all done while it works", busy))
+        status["s-lead"] = "idle"
+        # typed in Claudia: its answer buzzed, so nothing more; "on it" buzzed for its own turn alone
+        for running in (False, True):
+            t[0] += 5
+            hand_over(chat, "tech-lead", "s-lead", "how far?")
+            tape(prompt("task-notification"))
+            t[0] += 5
+            was = len(pings)
+            assert chat.reply("tech-lead", "s-lead", "on it") and len(pings) == was + 1
+            stop([{"id": "bg"}] if running else ())
+            later(61)
+            assert len(pings) == was + 1, "a second ping for a turn that buzzed"
+            tape(prompt("task-notification"))
+            t[0] += 5
+            stop()
+            later(61)
+            assert len(pings) == was + 1 + running and said()[-1] == (done if running else "on it"), (running, said(), pings)
+        t[0] += 5
+        tape(prompt())
+        t[0] += 5
+        was = len(pings)
+        q = chat.ask("tech-lead", "Which way?")[1]["q"]
+        stop()
+        later(61)
+        assert len(pings) == was + 1 and said()[-1] == "Which way?" and q, "all done with a question open"
+
+        # not ours, broken or no hub: silent and nothing moves
+        kept = repr((chat.convs, chat.boxes, chat.ended))
+        for bad in ("", "[1]", "{", json.dumps({"hook_event_name": "Notification", "notification_type": "idle_prompt", "session_id": "s-lead", "cwd": proj}),
+                    json.dumps({"hook_event_name": "PermissionDenied", "session_id": "s-lead", "tool_use_id": "../x", "cwd": proj})):
+            assert run("attention", bad) == (0, ""), bad
+        good = json.dumps({"hook_event_name": "Notification", "notification_type": "permission_prompt", "session_id": "s-lead", "cwd": proj})
+        nowhere = os.path.join(tmp, "attention-none")
+        assert run("attention", good, host="local_%08x-0000-0000-0000-%012x" % (99, 99)) == (0, "") == run("attention", good, state=nowhere)
+        assert repr((chat.convs, chat.boxes, chat.ended)) == kept and not os.path.exists(nowhere), "it took what is not ours"
+
+        # nothing of the box anywhere but in the made-up transcripts
+        box()
+        denied(call()[0])
+        everything = repr((vars(chat), pings, chat.view(None), hub.tapes)).encode()
+        for folder, _, names in os.walk(sd):
+            for x in names:
+                with open(os.path.join(folder, x), "rb") as f:
+                    everything += f.read()
+        assert not [p for p in private if p.encode() in everything], "a word of the box got out"
+        with open(os.path.join(HERE, "..", "..", "..", "hooks", "hooks.json"), encoding="utf-8") as f:
+            wired = json.load(f)["hooks"]
+        for event, matcher in (("Notification", "permission_prompt"), ("PermissionDenied", None)):
+            (entry,) = wired[event]
+            (h,) = entry["hooks"]
+            assert entry.get("matcher") == matcher and h["command"].endswith('hub-chat.sh" attention') and h["async"] is True, "it could hold Claude up"
+    finally:
+        hub.ui, hub.transcripts, hub.chat, hub.fetch, hub.hold, hub.tick = held
 
 
 def reply_hand_selftest(hub, port, req, proj, tmp):
@@ -29739,7 +30153,7 @@ def browser_selftest(hub, port, req, tmp):
     hub.fetch, hub.hold, hub.tick = (lambda: [{"kind": "interactive", "cwd": pj, "sessionId": "s-lead", "status": "idle"}]), 0.05, 0.01
     ident = {"sid": "s-lead", "host": lead}
     labels = {"/api/chat/ask": "a", "/api/chat/withdraw": "x", "/api/board/note": "n", "/api/window/claim": "i", "/api/chat/preview": "v",
-              "/api/chat/violation": "b"}
+              "/api/chat/violation": "b", "/api/chat/attention": "e"}
     # route -> (what the session sends, the answer it gets) (P250)
     routes = {"/api/chat/wait": (None, (200, {"run": hub.run, "message": None})),
               "/api/chat/reply": (dict(ident, text="unasked"), (409, {"error": "not_awaited"})),
@@ -29748,7 +30162,8 @@ def browser_selftest(hub, port, req, tmp):
               "/api/board/note": (dict(ident, n="1", text="built"), (200, {})),
               "/api/window/claim": ({}, (200, {"open": True})),
               "/api/chat/preview": (dict(ident, name="Demo", url="http://localhost:5173/a"), None),
-              "/api/chat/violation": (dict(ident, text="a rule was missed"), (200, {}))}
+              "/api/chat/violation": (dict(ident, text="a rule was missed"), (200, {})),
+              "/api/chat/attention": (dict(ident, kind="box", tool="", agent=""), (200, {}))}
 
     def call(path, op, extra=None):
         n = secrets.token_hex(16)
@@ -33382,7 +33797,7 @@ def main():
         p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
         if name == "serve":
             p.add_argument("--claude")
-    for name in ("wait", "reply"):
+    for name in ("wait", "reply", "attention"):  # attention: (card 1024) the Notification and PermissionDenied hooks
         p = sub.add_parser(name)
         p.add_argument("--project")
         p.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
@@ -33553,6 +33968,14 @@ def main():
             said += " (%s)" % type(e).__name__  # (card 812) the type alone: its text could hold a path or a value
         print(said)
         sys.exit(code)
+    if a.cmd == "attention":  # silent and exit 0, whatever happens
+        try:
+            data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+            project = a.project or os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd")
+            attention_hook(data, os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or "", project and os.path.abspath(project), a.state_dir)
+        except Exception:
+            pass
+        sys.exit(0)
     if a.cmd in ("wait", "reply"):
         code, said = REPLY_NONE if a.cmd == "reply" else WAIT_ENDED if not a.no_retry else (0, "")
         host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or ""
@@ -33566,7 +33989,12 @@ def main():
             if a.cmd == "wait":
                 code, said = wait_hook(data, host, project, a.state_dir, retry=not a.no_retry, took=took)
             else:
-                done = reply_hook(data, host, project, a.state_dir)
+                try:
+                    done = reply_hook(data, host, project, a.state_dir)
+                finally:  # after the reply, so that its ping is known
+                    if data.get("hook_event_name") == "Stop":
+                        with contextlib.suppress(Exception):
+                            attention_hook(data, host, project, a.state_dir)
                 if not data.get("hook_event_name"):
                     code, said = done
         except Exception:
