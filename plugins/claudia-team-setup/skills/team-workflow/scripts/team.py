@@ -2539,8 +2539,9 @@ CHECKED_LIST = ".handoff/checked-lines.txt"
 # shortcut: as SHAPES, a bearer value of under 16 characters is not told; shorten it there first.
 ALWAYS_STOP = re.compile(rf"{KEY_FORMATS}|\bbearer\s+[A-Za-z0-9._~+/=\-]{{16,}}"
                          r"|://.*@", re.I)  # wider than SHAPES: any "@" after "://" may close a password
-# a settings value can hide behind a backslash form, an HTML entity or Kotlin's quoted dollar
-SOURCE_ESCAPE = re.compile(r"\\|&#?\w|\$\{\s*['\"]")
+# a settings value can hide behind a character number or name, an escaped quote, an HTML entity or Kotlin's quoted dollar;
+# any other backslash form is read decoded and with the form taken out (card 1018)
+SOURCE_ESCAPE = re.compile(r"""\\[uUxXN0-9"'`]|&#?\w|\$\{\s*['"]""")
 
 
 BACKSLASHED = re.compile(r"\\(?:u([0-9a-f]{4})|u\{([0-9a-f]{1,5})\}|U([0-9a-f]{8})|x([0-9a-f]{2})|([0-7]{1,3})|(.))", re.I)
@@ -2557,6 +2558,11 @@ def decoded(text: str) -> set:
     for _ in range(3):
         out |= {f(x) for x in out for f in (unquote, lambda x: unquote(x, "latin-1"), html.unescape, lambda x: BACKSLASHED.sub(unslashed, x))}
     return out
+
+
+def unpaired(text: str) -> str:
+    """The text with a space for each backslash and the character after it, such as a pattern's "\\s" (card 1018)."""
+    return re.sub(r"\\.", " ", text)
 
 
 def spelled_values(text: str) -> set:
@@ -2576,7 +2582,8 @@ def holds_setting(text: str, repos_read) -> bool:
     its strings joined; a value that keeps under 4 of them, or is itself only letters and under 8, is compared as written and decoded."""
     # shortcut: a value in hex, character numbers or twice base64, turned round, with another string between its parts, or cut over
     # two lines is not seen, nor a plain word (under 8 letters and nothing else) in another case or with marks between.
-    seen = decoded(text) | {"".join(m[2] for m in re.finditer(r"""(["'`])(.*?)\1""", text))}
+    joined = "".join(m[2] for m in re.finditer(r"""(["'`])(.*?)\1""", text))
+    seen = decoded(text) | {joined, unpaired(text), unpaired(joined)}
     bare = {letters(x) for x in seen}
     for value in {v for x in repos_read for v in settings_values(str(x), spelled_values)}:
         core, word = letters(value), re.fullmatch(r"""(["']?)(\w{1,7})\1,?""", value)  # a settings line is read with its quotes and comma
@@ -2600,7 +2607,8 @@ def line_mark(text: str, path: str, repo, project, at: str = "") -> tuple:
         return "", False
     views = {text, text.replace("\0", "")}
     values = [settings_values(str(x), read) for x in (repo, project) for read in (setting_values, project_values)]
-    if any(ALWAYS_STOP.search(x) or any(v in x for found in values for v in found) or holds_setting(x, (repo, project)) for x in views):
+    if any(any(ALWAYS_STOP.search(d) for d in decoded(x) | {unpaired(x)}) or any(v in x for found in values for v in found)
+           or holds_setting(x, (repo, project)) for x in views):
         return "", False
     mark = hashlib.sha256(f"{path}\0{text}".encode()).hexdigest()[:32]
     rows = subprocess.run(["git", "--no-replace-objects", "-C", str(common.parent), "cat-file", "blob", f"HEAD:{CHECKED_LIST}"],
@@ -8980,6 +8988,30 @@ def guard_selftest(only=None) -> None:
                     wrong.append(f"R5 {name}")
             if SOURCE_FILE.search(module):
                 wrong.append("R5 the other exceptions reach .mts")
+            # card 1018: a harmless line with a backslash can be listed; one that hides a value or a key behind it never
+            (home / ".env").write_text(f'A_{"P" + "W"}=zq-joined-9x7\nB_{"P" + "W"}="zq real9x7"\nC_{"P" + "W"}=zq"quote9x7\n', encoding="utf-8")
+            settings_values.cache_clear()
+            bs, bearer, linked = "\\", "Bear" + "er", "zq-link-6"
+            for n, text in enumerate((f"{line} // /{bs}bpin{bs}b{bs}s*({bs}S|{bs}d+)/", f"{line} + `Go:{bs}nthere`")):
+                for more, want in (([], False), ([f"{mark(src, text)} {src} QA"], False), ([f"{mark(src, text)} {src} QA AUDIT"], True)):
+                    listing(*more)
+                    passed, said = saves(src, text)
+                    if passed != want or not want and mark(src, text) not in said:
+                        wrong.append(f"1018 harmless {n}, rows {more[:1] and more[0][-8:]}")
+            hidden = {"six digits": "zq-joi~u{00006e}ed-9x7", "eight digits": "zq-joi~U0000006eed-9x7", "a named letter": "zq-joi~N{LATIN SMALL LETTER N}ed-9x7",
+                      "a named sign": "zq~N{HYPHEN-MINUS}joined-9x7", "two u": "zq-joi~uu006eed-9x7", "x": "zq-joi~x6eed-9x7", "octal": "zq-joi~156ed-9x7",
+                      "a space as s": "zq~sreal9x7", "e and x": "zq-join~ed-~x39x7", "two strings, x": 'zq-joi~x6e" f"ed-9x7',
+                      "two strings, a quote": 'zq~"quo" f"te9x7', "two strings, a line break": 'zq~nreal" f"9x7',
+                      "a key after n": f"a~n{key}", "a key after s": f"a~s{key}", "a key with x": f"~x{ord(key[0]):02x}{key[1:]}",
+                      "bearer after n": f"a~n{bearer} {'a1' * 10}", "bearer, x20": f"{bearer}~x20{'a1' * 10}", "bearer, s+": f"{bearer}~s+{'a1' * 10}",
+                      "an address, slashes": f"db:~/~/u:{linked}@h/d", "an address, x40": f"db://u:{linked}~x40h/d", "an address, plain": f"~n db://u:{linked}@h/d",
+                      "a key, plain": f"~d {key}"}
+            hidden = {n: f'{line} + f("{x.replace("~", bs)}")' for n, x in hidden.items()}
+            listing(*(f"{mark(src, x)} {src} QA AUDIT" for x in hidden.values()))
+            for name, text in hidden.items():
+                marks = []
+                if not shaped_secret(text, src, c, home, text=text, marks=marks) or marks:
+                    wrong.append(f"1018 {name}")
             (home / ".env").unlink()
             (home / "settings.local.json").unlink()
             settings_values.cache_clear()
