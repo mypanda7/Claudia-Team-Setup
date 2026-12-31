@@ -36,6 +36,9 @@
 :is(.pc-title-block, .pc-title-av) { display: flex; align-items: center; gap: 10px; }
 :is(.pc-title-block, .pc-title-av) > .pc-avatar, :is(.pc-title-block, .pc-title-av) > pc-pic > .pc-avatar { width: 40px; height: 40px; object-fit: cover; }
 .pc-chat-header :is(.pc-title-block, .pc-title-av) { min-height: 52px; padding: 5px 18px 5px 5px; border: 1px solid var(--field-line); border-radius: 26px; background-image: linear-gradient(var(--gloss), transparent 26px); box-shadow: inset 0 1px 0 var(--gloss-strong), var(--glow), 0 8px 18px color-mix(in srgb, var(--accent) 30%, transparent); }
+.pc-chat-header .pc-chat-title:is(.pc-title-block, .pc-title-av) { color: var(--bg); background-color: var(--panda-fill-name); background-image: var(--panda-face); border: 1px solid var(--panda-line); box-shadow: var(--panda-shadow); }
+.pc-chat-header .pc-chat-title:is(.pc-title-block, .pc-title-av) :is(h1, p, .pill) { color: inherit; }
+.pc-chat-header .pc-chat-title .pc-avatar { color: var(--fg); }
 .pc-title-col { min-width: 0; flex: 1; text-align: start; }
 .pc-title-col p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pc-title-col p:not(:has(.pc-teen-chip)) { display: block; }
@@ -82,6 +85,7 @@
 .pc-bg ~ .pc-list .pc-system { margin-inline: auto; }
 .pc-bg ~ .pc-chat-header :is(.pc-title-block, .pc-title-av) { background-color: color-mix(in srgb, var(--bg) 90%, transparent); }
 .pc-bg ~ .pc-chat-header .pc-chat-title { margin-inline-end: auto; }
+.pc-bg ~ .pc-chat-header .pc-chat-title:is(.pc-title-block, .pc-title-av) { background-color: var(--panda-fill-pic); }
 .pc-bg ~ .pc-chat-header .icon-btn { background-color: var(--panda-fill-pic); }
 .pc-bg ~ .pc-composer .pc-composer-row { background-color: color-mix(in srgb, var(--bg) 90%, transparent); border-radius: 26px; }
 .pc-bg-preview { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; }
@@ -202,17 +206,16 @@ span.pc-at { cursor: inherit; }
 .pc-list .pc-row.mine .pc-more.pc-edge { right: auto; left: -22px; }
 .pc-list .pc-row .pc-part > .pc-more.pc-edge { position: absolute; right: -34px; margin: 0; }
 .pc-list .pc-row.mine .pc-part > .pc-more.pc-edge { right: auto; left: -34px; }
-.pc-more.pc-edge { color: color-mix(in srgb, var(--fg) 78%, transparent); }
-.pc-more.pc-edge::after { content: ""; position: absolute; inset: 8px; z-index: -1; border-radius: 999px; background-color: color-mix(in srgb, var(--card) 62%, transparent); background-image: linear-gradient(color-mix(in srgb, var(--gloss) 60%, transparent), transparent 55%); box-shadow: inset 0 0 0 1px var(--line), 0 1px 3px rgb(0 0 0 / .14); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
-.pc-row.mine .pc-more.pc-edge::after { background-color: color-mix(in srgb, var(--accent) 24%, var(--card) 40%); }
+.pc-more.pc-edge { color: var(--bg); }
+.pc-more.pc-edge::after { content: ""; position: absolute; inset: 8px; z-index: -1; border-radius: 999px; background-color: var(--panda-fill); background-image: var(--panda-face); box-shadow: inset 0 0 0 1px var(--panda-line), var(--panda-shadow-small); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .pc-more.pc-edge { color: var(--fg); }
   .pc-more.pc-edge::after { background-color: var(--card); background-image: none; }
   .pc-row.mine .pc-more.pc-edge::after { background-color: var(--tint); }
 }
 @media (forced-colors: active) { .pc-more.pc-edge::after { border: 1px solid ButtonText; } }
-.pc-more.pc-edge:is(.is-held, :focus-visible)::after { background-image: linear-gradient(105deg, transparent 40%, var(--shine) 50%, transparent 60%), linear-gradient(color-mix(in srgb, var(--gloss) 60%, transparent), transparent 55%); background-size: 300% 100%, 100% 100%, 100% 100%; }
-@media (hover: hover) and (pointer: fine) { .pc-more.pc-edge:hover::after { background-image: linear-gradient(105deg, transparent 40%, var(--shine) 50%, transparent 60%), linear-gradient(color-mix(in srgb, var(--gloss) 60%, transparent), transparent 55%); background-size: 300% 100%, 100% 100%, 100% 100%; } }
+.pc-more.pc-edge:is(.is-held, :focus-visible)::after { background-image: linear-gradient(105deg, transparent 40%, var(--shine) 50%, transparent 60%), var(--panda-face); background-size: 300% 100%, 100% 100%, 100% 100%; }
+@media (hover: hover) and (pointer: fine) { .pc-more.pc-edge:hover::after { background-image: linear-gradient(105deg, transparent 40%, var(--shine) 50%, transparent 60%), var(--panda-face); background-size: 300% 100%, 100% 100%, 100% 100%; } }
 @media (prefers-reduced-motion: no-preference) {
   .pc-more.pc-edge:is(.is-held, :focus-visible)::after { animation: pc-shine .22s ease-out; }
   @media (hover: hover) and (pointer: fine) { .pc-more.pc-edge:hover::after { animation: pc-shine .22s ease-out; } }

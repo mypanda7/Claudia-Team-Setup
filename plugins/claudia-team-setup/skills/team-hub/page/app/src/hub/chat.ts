@@ -2,6 +2,8 @@ import type { MessageInfo } from '@app/shared';
 import { ApiError } from '../lib/api';
 import { hubMedia, hubPost, hubSigned, hubUpload } from './link';
 import { setQuestion } from './links';
+import { draftOf } from './drafts';
+import { session } from './session';
 import type { UploadError } from '../features/chat/uploads';
 
 export const plain = (t: string) => t.replace(/[\u{E0000}-\u{E007F}\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/gu, '');
@@ -395,7 +397,7 @@ export const retry = (id: string) => act('/api/chat/retry', { id });
 export const signInAgain = () => act('/api/chat/retry', { signIn: true });
 
 interface Question { q: string; line: string }
-const asks = new Map<number, { open?: Question; shown?: Question; cancelled?: string; all?: Question[]; picked?: string }>();
+const asks = new Map<number, { shown?: Question; cancelled?: string; all?: Question[]; picked?: string }>();
 const taken = new Set<string>();
 const written = new Map<string, string | undefined>(askedBefore());
 function askedBefore(): [string, string | undefined][] {
@@ -412,25 +414,44 @@ export const onAnswering = (f: () => void) => (listeners.add(f), () => void list
 export function answering(chatId: number): Question | undefined {
   const a = asks.get(chatId);
   const q = a?.shown?.q;
-  return q && q === a!.open?.q && q !== a!.cancelled && !taken.has(q) ? a!.shown : undefined;
+  return q && a!.all!.some((x) => x.q === q) && q !== a!.cancelled && !taken.has(q) ? a!.shown : undefined;
 }
 
 const drafting = () => Boolean((document.getElementById('composer') as HTMLTextAreaElement | null)?.value || document.querySelector('.pc-composer .pc-held'));
+
+const LINE = 'pc-hub-line:';
+function keepLine(chatId: number, q?: string): void {
+  try {
+    if (q) sessionStorage.setItem(LINE + chatId, q);
+    else sessionStorage.removeItem(LINE + chatId);
+  } catch {   }
+}
+function keptLine(chatId: number): string | null {
+  try {
+    return sessionStorage.getItem(LINE + chatId);
+  } catch {
+    return null;
+  }
+}
 
 export function showing(chatId: number, conv: HubMessage[]) {
   const a = asks.get(chatId) ?? {};
   asks.set(chatId, a);
   a.all = conv.filter((x) => isOpen(x, conv) && !x.typed)
     .map((x) => ({ q: x.ask!, line: x.text.trim().split('\n')[0]! }));
-  a.open = a.all.find((x) => x.q === a.picked) ?? a.all.at(-1);
-  if (!document.hidden && !drafting()) a.shown = a.open;
+  const draft = draftOf(chatId, session.me!.id);
+  const back = draft && !a.shown && a.all.find((x) => x.q === keptLine(chatId));
+  if (back) a.shown = back;
+  if (!document.hidden && !draft && !drafting()) a.shown = a.all.find((x) => x.q === a.picked) ?? a.all.at(-1);
+  const q = a.shown?.q;
+  if (q && q !== a.cancelled && !taken.has(q)) keepLine(chatId, q);
   changed();
 }
 
 export function pickAnswer(q: string) {
-  for (const a of asks.values()) {
+  for (const [chatId, a] of asks) {
     const found = a.all?.find((x) => x.q === q);
-    if (found) (a.picked = q), (a.open = a.shown = found), (a.cancelled = undefined);
+    if (found) (a.picked = q), (a.shown = found), (a.cancelled = undefined), keepLine(chatId, q);
   }
   dropReply();
   changed();
@@ -439,6 +460,7 @@ export function pickAnswer(q: string) {
 export function cancelAnswer(chatId: number) {
   const a = asks.get(chatId);
   if (a) (a.cancelled = a.shown?.q), (a.picked = undefined);
+  keepLine(chatId);
   changed();
 }
 
@@ -446,7 +468,11 @@ export function take(chatId: number, replying = false) {
   const q = replying ? undefined : answering(chatId)?.q;
   if (q) taken.add(q);
   const a = asks.get(chatId);
-  if (a) a.cancelled = a.picked = undefined;
+  if (a) {
+    a.cancelled = a.picked = undefined;
+    if (a.shown?.q !== a.all?.at(-1)?.q) a.shown = undefined;
+  }
+  keepLine(chatId);
   changed();
   return q;
 }
