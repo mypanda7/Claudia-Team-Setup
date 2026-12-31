@@ -27,7 +27,9 @@ let queue: Promise<unknown> = Promise.resolve();
 const emit = (next: readonly Upload[]) => {
   list = next;
   try {
-    sessionStorage.setItem(WORDS, JSON.stringify(list.filter((u) => u.text != null && u.sentId == null)));
+    const kept = list.filter((u) => u.text != null && u.sentId == null)
+      .map((u) => (list.some((f) => f.sendId === u.sendId && f.text == null) ? { ...u, why: 'lost' } : u));
+    sessionStorage.setItem(WORDS, JSON.stringify(kept));
   } catch {   }
   subs.forEach((f) => f());
 };

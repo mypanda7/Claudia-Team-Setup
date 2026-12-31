@@ -29,6 +29,7 @@ import { shrinkPhoto } from './shrink';
 import { still } from '../../lib/still';
 import { type Shrinker, videoShrinker } from './videoShrink';
 import { publicBase } from '../../lib/native.ts';
+import { canShare, shareLink } from '../../lib/share.ts';
 import { darkMedia } from '../../lib/theme';
 import giphyDay from '../../assets/giphy/Poweredby_640px-White_HorizText.png';
 import giphyNight from '../../assets/giphy/Poweredby_640px-Black_HorizText.png';
@@ -1047,6 +1048,11 @@ function LinkRow({ link, label }: { link: string | null; label?: string }) {
       <button type="button" className="btn" disabled={!link} onClick={handleCopy}>
         {copy.chat.copyLink}
       </button>
+      {canShare() && (
+        <button type="button" className="btn ghost" disabled={!link} onClick={() => link && void shareLink(link).then((ok) => ok || toast(copy.errors.generic))}>
+          {copy.chat.share}
+        </button>
+      )}
       </div>
     </div>
   );

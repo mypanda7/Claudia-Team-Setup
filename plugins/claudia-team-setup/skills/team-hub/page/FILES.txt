@@ -171,6 +171,7 @@ app/src/lib/samePhoto.ts
 app/src/lib/saveMode.ts
 app/src/lib/seen.ts
 app/src/lib/sessionContext.ts
+app/src/lib/share.ts
 app/src/lib/shortDate.ts
 app/src/lib/sound.ts
 app/src/lib/stars.ts

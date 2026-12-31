@@ -768,7 +768,7 @@ export function RejoinCard({ r, onChanged, drop, tally, myHandle, onReport }: { 
   );
 }
 
-const failedLine = (why?: SendWhy, switched?: boolean) => (switched ? copy.chat.notSentSwitched : why === 'offline' ? copy.chat.notSentOffline : why === 'fast' ? copy.chat.notSentFast : copy.chat.notSent);
+const failedLine = (why?: SendWhy, switched?: boolean) => (switched ? copy.chat.notSentSwitched : why === 'offline' ? copy.chat.notSentOffline : why === 'fast' ? copy.chat.notSentFast : why === 'lost' ? copy.chat.notSentLost : copy.chat.notSent);
 
 function Unsent({ line, onRetry, onRemove }: { line: string; onRetry?: () => void; onRemove?: (byKey: boolean) => void }) {
   return (

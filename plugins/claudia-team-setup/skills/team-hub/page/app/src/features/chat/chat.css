@@ -55,6 +55,7 @@
 .pc-chat-header + .pc-banner { margin-top: var(--hdr); }
 .pc-banner, .pc-vote-strip { position: relative; z-index: 6; }
 .pc-banner ~ .pc-list .pc-list-inner { padding-top: 12px; }
+.pc-banner + .pc-support-acts ~ .pc-list .pc-list-inner { padding-top: 64px; }
 .pc-banner { background: var(--vote-bg); border-bottom: 1px solid var(--vote-edge); padding: 8px 16px; font-size: .85rem; }
 .pc-vote-strip { flex: none; display: flex; justify-content: space-between; gap: 8px; align-items: center; height: 44px; margin-bottom: -44px; width: 100%; padding: 8px 16px; border: 0; border-bottom: 1px solid var(--vote-edge); background: linear-gradient(var(--vote-bg), var(--vote-bg)), var(--bg); cursor: pointer; text-align: left; font-size: .85rem; }
 .pc-vote-strip strong { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -541,7 +542,7 @@ span.pc-reaction { display: grid; place-items: center; cursor: default; }
 
 .pc-invite-link { display: grid; gap: 8px; }
 .pc-invite-link input { width: 100%; min-width: 0; min-height: 48px; border-radius: 12px; border: 1px solid var(--field-line); background: var(--card); padding: 0 12px; }
-@media (min-width: 768px) { .pc-invite-link { grid-template-columns: minmax(0, 1fr) auto; } }
+@media (min-width: 768px) { .pc-invite-link { grid-template-columns: minmax(0, 1fr) auto; } .pc-invite-link .btn.ghost { grid-column: -2; } }
 .pc-invite-link.pc-invite-email { grid-template-columns: minmax(0, 1fr); }
 .pc-invite-label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 500; }
 .pc-or { display: flex; align-items: center; gap: 12px; color: var(--muted); }
