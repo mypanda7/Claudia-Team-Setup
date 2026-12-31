@@ -26343,6 +26343,28 @@ def attention_selftest(hub, port, req, proj, tmp):
         assert run("attention", good, host="local_%08x-0000-0000-0000-%012x" % (99, 99)) == (0, "") == run("attention", good, state=nowhere)
         assert repr((chat.convs, chat.boxes, chat.ended)) == kept and not os.path.exists(nowhere), "it took what is not ours"
 
+        # the turn end: with no hub listening one try, as each takes seconds; a hub that answers gets both the reply and the event
+        turn_end = json.dumps({"hook_event_name": "Stop", "session_id": "s-lead", "cwd": proj, "last_assistant_message": "x", "background_tasks": []})
+        count = """import http.client, sys
+sys.path.insert(0, sys.argv.pop(1))
+import hub
+off, real, tries = sys.argv.pop(1) == "off", http.client.HTTPConnection.connect, []
+def connect(self):
+    tries.append(1)
+    if off:
+        raise ConnectionRefusedError
+    real(self)
+http.client.HTTPConnection.connect = connect
+try:
+    hub.main()
+finally:
+    print(len(tries))
+"""
+        for how, tries in (("off", 1), ("on", 2)):
+            r = subprocess.run([sys.executable, "-c", count, HERE, how, "reply", "--project", proj, "--state-dir", sd], input=turn_end.encode(), timeout=30,
+                               capture_output=True, env=dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=lead, CLAUDE_CODE_SESSION_ID="s-lead"))
+            assert (r.returncode, r.stdout.split(), r.stderr) == (0, [b"%d" % tries], b""), ("tries of the turn end, hub " + how, r.stdout, r.stderr)
+
         # nothing of the box anywhere but in the made-up transcripts
         box()
         denied(call()[0])
@@ -33989,10 +34011,14 @@ def main():
             if a.cmd == "wait":
                 code, said = wait_hook(data, host, project, a.state_dir, retry=not a.no_retry, took=took)
             else:
+                told = data.get("hook_event_name") == "Stop"
                 try:
                     done = reply_hook(data, host, project, a.state_dir)
+                except ConnectionRefusedError:  # no hub there: a second try would hold Claude up for nothing
+                    told = False
+                    raise
                 finally:  # after the reply, so that its ping is known
-                    if data.get("hook_event_name") == "Stop":
+                    if told:
                         with contextlib.suppress(Exception):
                             attention_hook(data, host, project, a.state_dir)
                 if not data.get("hook_event_name"):
