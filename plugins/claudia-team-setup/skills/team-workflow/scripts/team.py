@@ -3404,8 +3404,9 @@ def whole_test(argv: list, head: str) -> bool:
 
 def practice_push(top: str, sha: str, record: Path) -> list:
     """Card 945: what a push of `sha` would stop for and the long test cannot change, one line each with what to do. It asks the
-    push's own checks, pushes nothing and writes no ready receipt; what is not due yet is printed only. A fault here never keeps
-    a test from starting. It judges from the main checkout: a work copy has no approval list and only the committed records."""
+    push's own checks, pushes nothing and writes no ready receipt; what is not due yet is printed only, save a merge a
+    join's record leaves out (card 1013). A fault here never keeps a test from starting. It judges from the main
+    checkout: a work copy has no approval list and only the committed records."""
     def main_of(at) -> Path:
         common = Path(run_git(at, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
         return common.parent if common.name == ".git" else Path(at)
@@ -3466,6 +3467,14 @@ def practice_push(top: str, sha: str, record: Path) -> list:
         bare = [c[:7] for c in todo if not homes[c]]
         if bare:
             stops.append(f"{', '.join(bare)} on no COMMIT line: put `COMMIT: <id> <subject>` for each under ## Result of its record")
+        # card 1013: an older join's record gets no verdicts any more, so this join's record has to name its merges
+        me = (record.relative_to(folder) if record.is_relative_to(folder) else record).as_posix()
+        owed = next((x for x in later if "no record that names it" in x), "")
+        merges = run_git(repo, "rev-list", "--merges", f"{base}..{sha}").split() if re.search(r"(?i)release|join", record.name) else ()
+        lost = [c[:7] for c in todo if c in merges and homes[c] and me not in homes[c] and c[:7] in owed]
+        if lost:
+            stops.append(f"{', '.join(lost)} named only in another record: put `COMMIT: <id> <subject>` and `RED WITHOUT FIX: <id>: none: "
+                         f"a merge` for each under ## Result of {me}, above the tip's own COMMIT line")
         # page_gate names the page's missing approval first, so what comes after it there is asked here
         with mock.patch.dict(os.environ, GIT_HTTP_LOW_SPEED_LIMIT="1", GIT_HTTP_LOW_SPEED_TIME="60"):  # it fetches by itself
             stale, source = page_stale(sha, repo, folder if folder != repo else None)
@@ -3608,16 +3617,16 @@ def practice_selftest() -> None:
             git(at, "commit", "-qm", "c")
             return short(at)
 
-        def record(*ids, qa: str = "") -> None:
+        def record(*ids, qa: str = "", name: str = "record-a.md") -> None:
             (app / ".handoff" / "t").mkdir(parents=True, exist_ok=True)
-            (app / ".handoff" / "t" / "record-a.md").write_text(
+            (app / ".handoff" / "t" / name).write_text(
                 "## Result\n" + "".join(f"COMMIT: {i} c\n" for i in ids) + f"\n## QA\n{qa}\n\n## Audit\n", encoding="utf-8")
 
-        def run(at, *steps, whole: bool = True) -> tuple:
+        def run(at, *steps, whole: bool = True, name: str = "record-a.md") -> tuple:
             """(exit code, output, new receipts) of `records run` in the work copy `at`, on the commit it holds."""
             had = len(list(runs.glob("*.json")))
             argv = [sys.executable, *([str(home / "heavy.py"), "run"] if whole else ["-c", "print(1)"]), short(at), *steps]
-            p = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "records", "run", "--record", ".handoff/t/record-a.md",
+            p = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "records", "run", "--record", f".handoff/t/{name}",
                                 "--repo", str(at), "--", *argv], cwd=app, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
             return p.returncode, p.stdout + p.stderr, len(list(runs.glob("*.json"))) - had
 
@@ -3695,6 +3704,22 @@ def practice_selftest() -> None:
         starts("a project's records in its main checkout", run(mine), "practice push of ")
         record()
         stopped("a project's commit on no COMMIT line", run(mine), one)
+
+        # card 1013: a join's record names each merge it holds; a card commit without passes is still only not due yet
+        git(mine, "checkout", "-q", "--detach", "origin/main")
+        card = commit(mine, {"card.txt": "1\n"})
+        git(mine, "checkout", "-q", "--detach", "origin/main")
+        git(mine, "merge", "-q", "--no-ff", "-m", "m", card)
+        merge, top = short(mine), commit(mine, {"top.txt": "1\n"})
+        due = f"\nnot due yet: 2 commit(s) with no record that names it and passes QA and audit: {card}, {merge}"
+        record(card, merge)
+        for name in ("record-b.md", "record-join-b.md"):
+            record(f"{top} on {merge}", name=name)  # a mention names nothing
+        starts("a record that is no join", run(mine, name="record-b.md"), due)
+        stopped("a join that leaves out a merge", run(mine, name="record-join-b.md"), due, f"\nSTOP: {merge} named only in another record",
+                "`COMMIT: <id> <subject>`", "`RED WITHOUT FIX: <id>: none: a merge`", "/record-join-b.md")
+        record(merge, top, name="record-join-b.md")
+        starts("a join that names its merge", run(mine, name="record-join-b.md"), due)
 
         # shown only: a commit behind the live version, and a fault of the practice push itself
         git(mine, "checkout", "-q", "--detach", "origin/main~1")

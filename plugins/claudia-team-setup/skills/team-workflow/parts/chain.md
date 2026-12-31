@@ -45,7 +45,7 @@
    commit the builder runs the check command ("Check, QA, audit", item 1) on a clean copy of that exact commit (`heavy.py check --commit <id> <command>` makes it, PS53), with no
    hand-made backup copies for red checks (through the project's test queue where it has one), through
    `team.py records run`, which saves the output and writes the record's VERIFY line with the commit id (card 912). Before a whole test started with
-   `heavy.py run` on the named commit it does a practice push (1 to 3 minutes more): a missing COMMIT line or another push stop shows then, not after the test (card 945). A red is not handed to QA (PS53).
+   `heavy.py run` on the named commit it does a practice push (1 to 3 minutes more): a missing COMMIT line or another push stop shows then, not after the test (card 945). A join's record names its merges first ("Check, QA, audit", item 22, card 1013). A red is not handed to QA (PS53).
    One exception (card 1013): QA may test a single app card before its full check. `records handoff` decides which card that is, and then says
    `warning: ... full check owed on the release join` where it would stop: the record is no `record-REL-` one, has no `release` or `join` in its
    file name and no `RUN WITHDRAWN` line; its

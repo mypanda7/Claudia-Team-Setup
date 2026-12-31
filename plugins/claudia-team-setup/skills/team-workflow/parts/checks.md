@@ -113,6 +113,13 @@ disagrees with this list, the list wins (PS54).
       then tested again (owner, 2026-12-26). Taking it out means rebuilding the release branch without it, not a revert
       (card 880).
     - While the final test runs, no new heavy job starts, app builds included (owner, 2026-12-26).
+    - A join's record names every merge it holds, before the long test (card 1013): each one that
+      `git rev-list --merges origin/main..<tip>` lists gets `COMMIT: <id> <subject>` and
+      `RED WITHOUT FIX: <id>: none: a merge` under `## Result`, above the tip's own COMMIT line, and any note on a clash
+      settled in it is copied along. An older join's record gets no QA or audit any more, so its line does not count.
+      The test's own command names the commit id: started through a script without the id, no practice push runs. With
+      `join` or `release` in the record's file name, the practice push stops for a merge without passes that only another
+      record names; a single card commit there is only shown as not due yet.
     - Every check stays (owner, 2026-12-26): the final version still gets its full run, QA and audit (card 880).
     - Before the release is handed to QA, whoever joins it replays the candidate's own `team.py records handoff`, read-only,
       over each record that names a commit on no remote and is open or holds a commit of this release, and reviews every
