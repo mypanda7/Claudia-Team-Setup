@@ -1207,7 +1207,7 @@ def outside_problems(r: Path, diff: str) -> list:
 
 def staged_problems(r: Path) -> list:
     """What stops a records commit (PS22): names outside .handoff/, blocked names, secret shapes,
-    and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76; the question, M0899).
+    and the board stops of board_hold_problems (two of them owner, 2026-12-24, PS59; the name, PS76; the question, M0899; a lost part, card 985).
     Every other rule goes to WARNINGS, which are printed and stop nothing."""
     git = ["git", "-C", str(r)]
     names = subprocess.run(git + ["diff", "--cached", "--name-only"], capture_output=True, text=True).stdout.splitlines()
@@ -1630,7 +1630,8 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
     """(stops, warnings) for the open board rows `new` changes. A row that waits on the owner without `Hold: owner` stops,
     and so does a push hold that is not on top of the live version (owner, 2026-12-24, PS59). A row with no name
     in `Assigned:` stops too, and a hold tag does not stand in for the name (PS76). So does a
-    sentence that needs the owner's yes, command or answer and shows no question, no queued mark and no reason it is not due (owner, 2026-12-28, M0899). Only the text before ` Was: ` is read."""
+    sentence that needs the owner's yes, command or answer and shows no question, no queued mark and no reason it is not due (owner, 2026-12-28, M0899). Only the text before ` Was: ` is read.
+    And so does a save that loses an open part line, of any card (card 985)."""
     hub = hub_module()
     newest = lambda t: hub.stage_parts(t)[0]
 
@@ -1691,14 +1692,15 @@ def board_hold_problems(r: Path, old: str, new: str) -> tuple:
                          "`(question queued: <session>)`, `(not due: planning)`, `(not due: only if <condition>)` or "
                          "`(not due: push word in <session>)`")
     try:
-        soft += board_part_problems(hub, old, new)
+        lost, unproven = board_part_problems(hub, r, old, new)
+        stops, soft = stops + lost, soft + unproven
     except Exception as e:  # printed only: a fault in this check never stops a save
         soft.append(f"the part lines could not be read ({type(e).__name__}), so they were not checked (card 985)")
     return stops, soft
 
 
 # what a tick can show beside a commit or a card: a record, or words in quotes (card 985)
-# shortcut: any new quoted words pass as the owner's and no commit is looked up; look closer before this check may stop a save
+# shortcut: any new quoted words pass as the owner's and no commit is looked up; look closer before a tick may stop a save
 PART_PROOF = re.compile(r"\brecord-[\w.-]+\.md\b|[\"\u201c][^\"\u201d]+[\"\u201d]")
 # the cards a tick names in words, "card 8" or "cards 8, 9 and 10"; a list only after "cards", as "card 8, 9 tiles" names one (card 985)
 PART_CARDS = re.compile(r"(?<!\bwas )\bcard(?:s\s+(?:{0}(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*))*|\s+){0}".format(r"#?[0-9]{1,6}[a-z]?\b(?!-\d)"), re.I)
@@ -1714,14 +1716,14 @@ PART_UNDONE = re.compile(r"\b(?:still|open|wait(?:s|ing)?|awaiting|store review|
 PART_ASK = "(proof: a commit, a record, the new card or the owner's words)"
 
 
-def board_part_problems(hub, old: str, new: str) -> list:
-    """Card 985, printed and never a stop: an approved part (a `- [ ] #<card> <part>` line) that this save loses, ticks without
-    proof or leaves open on a card it closes or takes off the board, and in one line the cards it closes, or takes off unclosed, that
-    never had such a line. A card gone before this save is exempt."""
+def board_part_problems(hub, r: Path, old: str, new: str) -> tuple:
+    """Card 985, (stops, warnings). A stop: an approved part (a `- [ ] #<card> <part>` line) that this save loses. Printed only: one it
+    ticks without proof or leaves open on a card it closes or takes off the board, and in one line the cards it closes, or takes off
+    unclosed, that never had such a line. A card gone before this save is exempt."""
     if not old.strip():
-        return []  # a new board
+        return [], []  # a new board
     if not hub.parse_kanban(old)[0]:
-        return ["the saved board could not be read, so its part lines were not checked (card 985)"]
+        return [], ["the saved board could not be read, so its part lines were not checked (card 985)"]
 
     def cards(text):
         out = {}
@@ -1750,6 +1752,14 @@ def board_part_problems(hub, old: str, new: str) -> list:
     held = lambda name: re.sub(r"^([^:()]+) \(from [^()]*\): ", r"\1: ", part(name))
     core = lambda name: re.sub(r"(?:\s*\([^()]*\))+$", "", name) or name
     ids = lambda name: {*hub.QUESTION_ID.findall(part(name)), *re.findall(r"\(was #\w+\)", part(name))}
+    sessions = {str(x["title"]).strip() for x in (hub.load_registry(str(r)) or {}).values() if isinstance(x, dict) and x.get("title")}
+
+    def bare_words(name):  # the part without its brackets and without the known session it stands with
+        text, n = part(name), 1
+        while n:  # the inner brackets first
+            text, n = re.subn(r"\s*\([^()]*\)", "", text)
+        who, colon, rest = text.partition(":")
+        return " ".join((rest if colon and who.strip() in sessions else text).split())
 
     def proof(name, card):
         named = " ".join([name, *("#" + n for x in PART_CARDS.findall(name) for n in re.findall(r"[0-9]+[a-z]?", x))])
@@ -1760,7 +1770,8 @@ def board_part_problems(hub, old: str, new: str) -> list:
     pairs, lost, fresh = [], sorted(before, key=lambda a: a[0] != "x"), after[:]
     for same in (lambda a, b: a[1:] == b[1:], lambda a, b: a[2] == b[2], lambda a, b: a[1] == b[1] and part(a[2]) == part(b[2]),
                  lambda a, b: a[1] == b[1] and held(a[2]) == PART_FROM.sub(r"\1: ", part(b[2]), count=1),
-                 lambda a, b: a[1] == b[1] and core(a[2]) in part(b[2]), lambda a, b: ids(a[2]) & ids(b[2]), lambda a, b: core(a[2]) in part(b[2])):
+                 lambda a, b: a[1] == b[1] and core(a[2]) in part(b[2]), lambda a, b: ids(a[2]) & ids(b[2]), lambda a, b: core(a[2]) in part(b[2]),
+                 lambda a, b: a[1] == b[1] and bare_words(a[2]) and bare_words(a[2]) == bare_words(b[2])):
         lost, tried = [], lost
         for a in tried:
             b = min((b for b in fresh if same(a, b)), key=lambda b: (b[0] != a[0], not proof(a[2], a[1]) & proof(b[2], b[1])), default=None)
@@ -1771,8 +1782,10 @@ def board_part_problems(hub, old: str, new: str) -> list:
                 lost.append(a)
 
     line = lambda tick, n, name: f"`- [{tick}] #{n} {name}`"
-    out = [f"card {n}: an open part vanished; put it back, or tick it with its proof: {line(' ', n, name)} (card 985)"
-           for tick, n, name in lost if tick == " " and n in was]
+    # "board row", as the stop line and the save read it
+    stops = [f'board row {n}: an open part of card {n} vanished; put its words back and write what is new behind the " -> ", or tick it '
+             f"with its proof: {line(' ', n, name)} (card 985)" for tick, n, name in lost if tick == " " and n in was]
+    out = []
     for (tick, _, had), (ticked, n, name) in pairs + [((" ", "", ""), b) for b in fresh]:
         twin = {x for t, c, text in before if t == "x" and c == n and part(text) == part(had) for x in proof(text, n)}  # shown before, for another line
         if tick == " " and ticked == "x" and (n in was or n in now) and not (  # a new status may name what the part named before
@@ -1786,7 +1799,7 @@ def board_part_problems(hub, old: str, new: str) -> list:
         out.append(f"cards that close or leave with no part line; compare what was approved with each and write one line a part, "
                    f"{line('x', '<card>', '<part> ' + PART_ASK)}: "
                    + "; ".join(f"#{n} {hub._cut(was[n][0][0], 80)}" for n in bare) + " (card 985)")
-    return out
+    return stops, out
 
 
 def browser_check_problems(r: Path, names: list) -> list:
@@ -4887,8 +4900,8 @@ def tool_lines_selftest() -> None:
 
 
 def board_part_selftest() -> None:
-    """Card 985: an approved part that vanishes, is ticked without proof or is open on a closing card is printed once, and
-    the save goes through. Invented cards only, through the real command."""
+    """Card 985: an approved part that vanishes stops the save; one ticked without proof or open on a closing card is printed
+    once, and the save goes through. Invented cards only, through the real command."""
     import tempfile
     qid, sha, proof = os.urandom(8).hex(), os.urandom(4).hex()[:6] + "a", "a commit, a record, the new card or the owner's words"
     with tempfile.TemporaryDirectory() as tmp:
@@ -4905,8 +4918,8 @@ def board_part_selftest() -> None:
 
         def printed(old: str, new: str) -> list:
             stops, soft = board_hold_problems(r, old, new)
-            assert stops == [], ("a finding stops nothing", stops)
-            return soft
+            assert all("vanished" in x for x in stops) and not any("vanished" in x for x in soft), ("only a lost part stops", stops, soft)
+            return stops + soft
 
         def saves(old: str, new: str, how=(__file__,), answers="") -> list:
             """The same through the real command, which always goes through; its output starts as cp1252, as a pipe on Windows does."""
@@ -5015,8 +5028,8 @@ def board_part_selftest() -> None:
         none(board(two, tile), board({**two, "9": "live"}, tile))  # a card written as done
         # every case in one save each, through the real command
         old = board({"1": "building", "2": "building", "3": "building", "4": "building"}, "[ ] #1 lost", "[ ] #2 bare", "[ ] #3 open")
-        got = saves(old, board({"1": "building", "2": "building", "3": "live", "4": "live"}, "[x] #2 bare", "[ ] #3 open"))
-        assert len(got) == 4 and all(sum(x in y for y in got) == 1 for x in ("#1 lost", "#2 bare", "#3 open", "#4 [Kitchen]")), got
+        got = saves(old, board({"1": "building", "2": "building", "3": "live", "4": "live"}, "[ ] #1 lost", "[x] #2 bare", "[ ] #3 open"))
+        assert len(got) == 3 and all(sum(x in y for y in got) == 1 for x in ("#2 bare", "#3 open", "#4 [Kitchen]")), got
         got = saves(old, board({"1": "live", "2": "live", "3": "live", "4": "building"}, f"[x] #1 lost in {sha}", "[x] #2 bare record-2-b.md",
                                "[x] #3 open moved to #4"))
         assert got == [], got
@@ -5055,6 +5068,57 @@ def board_part_selftest() -> None:
         finally:
             hub.SUB_RE = real
         assert stops == [] and len(soft) == 1 and "could not be read" in soft[0], ("a fault in the check stops nothing", stops, soft)
+
+        # the same part under another known session's name or with other brackets saves; other words, or a name no session has, do not
+        (r / ".handoff/team-sessions.json").write_text('{"a": {"title": "Builder"}, "b": {"title": "Head Cook"}, "c": "odd"}', encoding="utf-8")
+        for was, now in (("Head Cook: the tile, as it is (Builder, card 8) -> asked", "Builder: the tile, as it is (Builder, card 8) -> yes"),
+                         ("Head Cook: the tile (card 8, wide); look then -> later", "Head Cook: the tile (cards 8 and 9, wide (or not)); look then -> later"),
+                         ("Builder: a tile (card 8, local) -> later", "Builder: a tile (card 8) -> done"),
+                         ("Builder: a tile (card 8, a.md) (queued: Builder)", "Head Cook: a tile (#8, a.md) (a yes)")):
+            assert saves(board(two, f"[ ] #7 {was}"), board(two, f"[ ] #7 {now}")) == []
+        for was, now in (("a light at today's speed (Builder)", "a light at the faster speed (Builder)"), ("web: tile", "phone: tile"),
+                         ("(one)", "(two)")):
+            one(board(two, f"[ ] #7 {was}"), board(two, f"[ ] #7 {now}"), "vanished", f"`- [ ] #7 {was}`")
+        one(board(two, "[ ] #7 tile (a) wide"), board(two, "[ ] #8 tile (b) wide"), "vanished")  # on another card
+
+        # a lost part stops the save, and the index is as it was, also for a file that was staged before with other text
+        tool = lambda *a: subprocess.run([sys.executable, __file__, *a], cwd=r, capture_output=True, text=True, encoding="utf-8")
+        index = lambda: g("ls-files", "-s")
+        note, theirs = ".handoff/t1/note.md", ".handoff/t1/theirs.md"
+        (r / name).write_text(board(two, tile, bell), encoding="utf-8")
+        g("commit", "-qam", "old")
+        (r / name).write_text(board(two, tile, bell, "[ ] #8 staged before"), encoding="utf-8")
+        (r / theirs).write_text("another session's\n", encoding="utf-8")
+        g("add", "-f", name, theirs)
+        for start in ("a file staged before", "nothing of ours staged"):
+            (r / name).write_text(board(two, bell), encoding="utf-8")
+            (r / note).write_text("mine\n", encoding="utf-8")
+            head, was = g("rev-parse", "HEAD"), index()
+            for how in (("records", "check-commit", name, note), ("git", "records-commit", name, note, "-m", "Team records")):
+                p = tool(*how)
+                assert p.returncode == 5 and g("rev-parse", "HEAD") == head, (start, how, p.stdout, p.stderr)
+                lost = [x for x in p.stdout.splitlines() if "vanished" in x]
+                assert len(lost) == 1 and lost[0].startswith("board row 7: ") and f"`- {tile}`" in lost[0] and '" -> "' in lost[0], p.stdout
+                assert "fix each board row named above" in p.stdout.splitlines()[-1], p.stdout
+                assert index() == was, ("the index is as it was", start, how, was, index())
+            g("reset", "-q", "--", name)
+        p = tool("git", "records-commit", theirs, "-m", "Team records")
+        assert p.returncode == 0 and g("show", "--name-only", "--format=", "HEAD") == theirs, ("another session's save goes through", p.stdout, p.stderr)
+        # so it is at any other stop, and when the reader of a long print is gone
+        (r / "out.txt").write_text("x\n", encoding="utf-8")
+        g("add", "-f", "out.txt")
+        was = index()
+        p = tool("git", "records-commit", note, "-m", "Team records")
+        assert p.returncode == 5 and "outside .handoff/: out.txt" in p.stdout and index() == was, ("any stop unstages", p.stdout, p.stderr)
+        g("reset", "-q", "--", "out.txt")
+        (r / name).write_text(board(two, *many), encoding="utf-8")
+        g("commit", "-qam", "old")
+        (r / name).write_text(board(two), encoding="utf-8")
+        p = subprocess.Popen([sys.executable, __file__, "git", "records-commit", name, "-m", "Team records"], cwd=r,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        p.stdout.readline()
+        p.stdout.close()
+        assert p.wait() != 0 and g("diff", "--cached", "--name-only") == "", "a reader that is gone leaves nothing staged"
 
 
 def board_hold_selftest() -> None:
@@ -6300,6 +6364,7 @@ def git_records_commit(a) -> None:
     stop_mid_merge(r)  # before anything is staged
     staged = lambda *f: set(filter(None, run_git(r, "--literal-pathspecs", "diff", "--cached", "--name-only", "--no-renames", "-z", "--", *f).split("\0")))
     before = staged(*files)
+    had = staged_entries(r, before)
     # a file already removed with `git rm` or `git mv` has nothing left to add, and add refuses its name
     add = [f for f in files if (r / f).exists() or f not in before]
     if add:
@@ -6323,13 +6388,14 @@ def git_records_commit(a) -> None:
     WARNINGS.extend(f"warning: {x}" for x in piece_problems(r, a.message))
     said = sorted(WARNINGS + probs, key=lambda x: x.endswith("(card 985)"))  # the part lines last: a reader may see only the end
     if probs:
+        # left staged, the files would stop every other save too (PS76); before the print, as a reader that stops early ends it (card 985)
+        new = sorted(set(mine) - before)  # never what was staged before this command
+        for i in range(0, len(new), 100):  # a command line has a length limit
+            run_git(r, "--literal-pathspecs", "reset", "-q", "--", *new[i:i + 100])
+        run_git(r, "update-index", "-z", "--index-info", stdin=had)  # that goes back as it was (card 985)
         for x in said:  # P203
             print(x)
         print(stop_line(probs), flush=True)
-        if any(p.startswith("board row ") for p in probs):  # left staged, the board would stop every other save too (PS76)
-            new = sorted(set(mine) - before)  # never what was staged before this command
-            for i in range(0, len(new), 100):  # a command line has a length limit
-                run_git(r, "--literal-pathspecs", "reset", "-q", "--", *new[i:i + 100])
         sys.exit(5)
     try:
         name = run_git(r, "log", "-1", "--format=%an").strip()

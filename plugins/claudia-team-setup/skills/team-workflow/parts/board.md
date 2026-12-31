@@ -74,11 +74,14 @@ session. The grouped view is a file beside the board (P270).
 - Every approved part has its own tick line under `## Subtasks` (card 985): `- [ ] #<card> <part> (<question id>)`, written by the
   session that asks, when it asks; a yes typed in a session gets its line in the same turn. It is ticked only with a commit, a record
   (`record-<x>.md`), the new card (`#<n>`, `card <n>` or `cards <n> and <n>`, on the board) or the owner's words in quotes.
-  `records-commit` prints, and never stops on, an open line that vanishes, a tick without that proof, a line still open on a card that closes or leaves the board (each with the line to paste), and, in one
+  The fifth stop: an open line that vanishes. `records-commit` and `check-commit` name the card and the line as it was: put its words back and
+  write what is new behind the " -> ", or tick it with its proof.
+  `records-commit` prints, and never stops on, a tick without that proof, a line still open on a card that closes or leaves the board (each with the line to paste), and, in one
   line a save, the cards that close with no such line, or leave the board so without having shown closed. These lines come last, right
   before `committed ...` or the STOP line. The part is the words before " -> ", its status what follows: a line whose status alone changed, or
   that another session took over (`<session>: <part>`, then `<other session> (from <session>, <date>): <part>`), has not vanished,
-  nor has one that keeps its question id, however it is reworded.
+  nor has one that keeps its question id, however it is reworded, nor one of the same card whose words are the same without its round brackets and
+  the session name before its colon (a title in `.handoff/team-sessions.json`). So two parts of a card that differ only in a bracket can pass as one.
   A card closes when its current Stage starts with `Column: Done.`, or with live, pushed, closed, "done in" or "done live" (after a date and
   its source at most; "done" alone does not count), or Claudia moved it to Live / Done, and that part has none of the words the check knows
   for a hold or for something open, waiting or in work ("next builds" is none).
