@@ -12135,7 +12135,7 @@ PING_PARTS = ("endpoint", "p256dh", "auth")  # a phone's subscription as it is s
 PING_TO_RE = re.compile(r"https://((?:[a-z0-9-]+\.)+push\.apple\.com|fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com)(?::443)?(/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]{1,1000})")
 PING_SIGNED_RE = re.compile(r"vapid t=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}, k=([A-Za-z0-9_-]{87})")
 PING_EVENTS = {"in": "%s is in. \U0001f389", "wrong": "Wrong PIN tried on %s.", "locked": "%s's PIN is locked."}
-PING_ROOMS = {"entire": 101, "tech": 102, "advisors": 103, "sales": 104}  # the rooms' chat numbers on the page (its rooms.ts); a session's is its place in the team
+PING_ROOMS = {"entire": 101, "tech": 102, "advisors": 103, "sales": 104}  # the rooms' chat numbers on the page (its rooms.ts); a session's is chat_number's
 # the only words of a service's answer that go in the log: Apple's `reason` codes for web push from its documentation, and BadDeviceToken, which it gives too
 PING_WHY = ("BadTtl", "BadUrgency", "BadWebPushRequest", "BadWebPushTopic", "VapidPkHashMismatch", "IdleTimeout", "BadAuthorizationHeader", "BadJwtToken", "BadVapidPublicKey",
             "BadPath", "MethodNotAllowed", "PayloadTooLarge", "TooManyRequests", "InternalServerError", "ServiceUnavailable", "Shutdown", "BadDeviceToken")
@@ -12207,13 +12207,21 @@ def ping_state(project, path):
     return "ready" if ping_parts(project) else "library missing"
 
 
+def chat_number(key):
+    """The page's own number for a session's chat, the same wherever it stands in the team list. Its twin is chatId in the page's api.ts: change both or neither."""
+    h = 2166136261
+    for ch in key:
+        h = (h ^ ord(ch)) * 16777619 & 0xffffffff
+    return 1000 + h % 999000
+
+
 def ping_note(project, row, room, body):
     """What the phone is told, as JSON in ASCII: never a chat's text, and as title only the registry's own for that row (Security G5)."""
     if row is None:
         return json.dumps({"t": "Claudia", "b": body, "to": "trusted"})
     rows = team_rows(load_registry(project), None, project)
     at = next((n for n, r in enumerate(rows, 1) if r["key"] == row), 0)
-    return json.dumps({"t": at and _cut(flat(rows[at - 1]["name"]), 40) or "Claudia", "b": body, "g": PING_ROOMS.get(room, at)})
+    return json.dumps({"t": at and _cut(flat(rows[at - 1]["name"]), 40) or "Claudia", "b": body, "g": PING_ROOMS.get(room, at and chat_number(row))})
 
 
 def ping_ask(project, host, pair, sub, text):
@@ -18956,7 +18964,26 @@ def phone_ping_selftest(tmp):
                 assert told() == [("/fcm/send/for-b", want), ("/for-a", want)]
 
             # a message: the session's registry title and the fixed words, on the right chat, for the two that asked
-            at = {r["key"]: n for n, r in enumerate(a.call("GET", "/api/team")[1]["rows"], 1)}
+            # the page's own numbers, made by chatId of its api.ts; the last two keys are outside ASCII, one of them outside 16 bits too
+            at = {"designer": 178220, "developer": 85925, "devops": 116960, "qa": 756991, "business-analyst": 373932, "dev-\u00e9t\u00e9": 62917, "dev-\U0001f43c": 276309}
+            reg = os.path.join(pj, ".handoff", "team-sessions.json")
+            with open(reg, encoding="utf-8") as f:
+                before = f.read()
+            note = lambda row, room=None: real["ping_note"](pj, row, room, "x")
+            sent = json.loads(note("designer"))["g"]
+            with open(reg, "w", encoding="utf-8") as f:
+                json.dump(dict(json.loads(before), **{k: {"title": "New"} for k in at if k not in json.loads(before)}), f)
+            keys = [r["key"] for r in team_rows(load_registry(pj), None, pj)]
+            assert keys.index("business-analyst") < keys.index("designer") and set(keys) == set(at), keys
+            # as the page opens it: 1 to 100 is a place in the team list, any other a chat's number
+            tapped = keys[sent - 1] if sent <= 100 else next((k for k in keys if at[k] == sent), None)
+            assert tapped == "designer", "a ping for designer opens the chat of %s after a session was added above it" % tapped
+            assert {k: json.loads(note(k))["g"] for k in keys} == at, "a session's number is not the page's own"
+            with open(reg, "w", encoding="utf-8") as f:
+                f.write(before)
+            for row, room, want in [("qa", r, '{"t": "Qa", "b": "x", "g": %d}' % n) for r, n in (("entire", 101), ("tech", 102), ("advisors", 103), ("sales", 104))] + [
+                    ("ghost", None, '{"t": "Claudia", "b": "x", "g": 0}'), (None, None, '{"t": "Claudia", "b": "x", "to": "trusted"}')]:
+                assert note(row, room) == want, (row, room, note(row, room))
             lines.clear()
             owed("designer")
             assert cs.reply("designer", "sid", "SECRETWORD in the answer", "Another title") is True
@@ -18975,7 +19002,6 @@ def phone_ping_selftest(tmp):
                 assert cs.reply("developer", "sid", "SECRETWORD", "Another title")
                 says({"t": "Developer", "b": "Sent you a message.", "g": n})
             # a title is cleaned and cut; a row that is not in the registry has none
-            reg = os.path.join(pj, ".handoff", "team-sessions.json")
             with open(reg, encoding="utf-8") as f:
                 team = json.load(f)
             team["designer"]["title"] = " My\u202e  name\n" + "x" * 60
@@ -19195,13 +19221,16 @@ def phone_ping_selftest(tmp):
                     await go('push', { data: { json: () => JSON.parse(d.text) } });
                     if (out.length) await go('notificationclick', { notification: { close: () => out.push('close'), data: out[0][1].data } });
                     console.log(JSON.stringify(out));"""
-                for text, path, tag in (({"t": "Qa", "b": "x", "g": 3}, "/dm/3", "chat-3"), (news("x"), "/#trusted", None), ({"t": "Claudia", "b": "x", "g": 0}, "/", None),
+                for text, path, tag in (({"t": "Qa", "b": "x", "g": 3}, "/dm/3", "chat-3"), ({"t": "Qa", "b": "x", "g": at["qa"]}, "/dm/756991", "chat-756991"), (news("x"), "/#trusted", None), ({"t": "Claudia", "b": "x", "g": 0}, "/", None),
                                         ({"t": "Qa", "b": "x", "g": "//evil.test"}, "/", None), ({"t": "Qa", "b": "x", "to": "https://evil.test"}, "/", None)):
                     for is_open in (True, False):
                         out = js(run, {"worker": worker, "text": json.dumps(text), "open": is_open})
                         assert out[0][0] == text["t"] and out[0][1]["body"] == "x" and out[0][1].get("tag") == tag, out
                         assert out[1:] == ["close"] + (["focus", {"open": path}] if is_open else [path]), out
                 assert js(run, {"worker": worker, "text": "not json", "open": True}) == []
+                with open(os.path.join(HERE, "..", "page", "app", "src", "hub", "api.ts"), encoding="utf-8") as f:
+                    twin = re.search(r"const chatId = .*?\n};", f.read(), re.S)[0].replace("(key: string)", "(key)").replace("(0)!", "(0)")
+                assert js(twin + " console.log(JSON.stringify(d.map(chatId)));", list(at)) == list(at.values()), "the page numbers its chats another way now"
 
             if node and lib:
                 assert os.path.isfile(os.path.join(lib, "package.json")), "TEAM_HUB_SELFTEST_WEB_PUSH is not the package's folder"
