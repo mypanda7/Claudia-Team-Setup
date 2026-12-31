@@ -29,6 +29,7 @@ export interface Draft {
   previewSize?: { width?: number; height?: number };
   voteReply?: boolean;
   as?: 'real' | 'anon';
+  lost?: boolean;
 }
 
 const quoteDeleted = (m: MessageInfo): MessageInfo => (m.replyTo ? { ...m, replyTo: { ...m.replyTo, body: null, deleted: true } } : m);
@@ -525,7 +526,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
         const switched = e instanceof ApiError && e.code === 'speaking_changed';
         const lost = e instanceof ApiError && e.code === 'reply_invalid';
         if (lost) tapMissed();
-        const state = { pending: 'failed' as const, switched, why: whyFailed(e instanceof ApiError ? e.status : undefined), draft: lost ? { ...d, replyTo: null } : d };
+        const state = { pending: 'failed' as const, switched, why: d.lost ? 'lost' as const : whyFailed(e instanceof ApiError ? e.status : undefined), draft: lost ? { ...d, replyTo: null } : d };
         const unquoted = (m: MessageInfo) => (lost ? { ...m, replyTo: null } : m);
         const shown = itemsRef.current.find((x) => x.kind === 'message' && x.clientId === clientId);
         if (meId) keepFailed(meId, groupId, { kind: 'message', m: unquoted(shown?.kind === 'message' ? shown.m : temp), clientId, ...state });

@@ -1,6 +1,6 @@
 import { MODES, type Mode } from '@app/shared';
 import { zoneLight } from './sun';
-import { isAndroidApp, plugin } from './oauthApp';
+import { isAndroidApp, isIosApp, plugin } from './oauthApp';
 
 const KEY = 'pc_mode';
 type Look = 'light' | 'dark';
@@ -34,7 +34,7 @@ function setLook(look: Look | null) {
     if (meta.dataset.own === undefined) meta.dataset.own = meta.content;
     meta.content = look ? bg : meta.dataset.own;
   }
-  if (isAndroidApp()) {
+  if (isAndroidApp() || isIosApp()) {
     const style = look === 'dark' ? 'DARK' : look === 'light' ? 'LIGHT' : 'DEFAULT';
     try {
       void Promise.resolve(plugin('SystemBars')?.setStyle({ style })).catch(() => {});
