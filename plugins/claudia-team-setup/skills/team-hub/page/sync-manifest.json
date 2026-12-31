@@ -1,6 +1,6 @@
 {
- "sourceCommit": "f8cfbd6c3093ebea2e84180403ff70323d3f94f3",
- "pluginVersion": "0.11.840",
+ "sourceCommit": "1562559b375e20c7c0e71622f8e31a51f9109653",
+ "pluginVersion": "0.11.841",
  "watched": {
   "app/src/features/ads/AdPlaces.tsx": "333d15a2c628f30f822ef2b2944f7a02d8efb7e83d4f60e6f4346e2fb6eb2899",
   "app/src/features/chat/nudity.ts": "4a6803203ef55da09770e1f3e16c845ac92961030f205f0d3c6f17cbbfe22a56",
@@ -172,8 +172,8 @@
    "clean": "aee80908ab1e364f94e9f4ba2c8dcd519b8bb18f0d4ff774a5a683a422c09674"
   },
   "app/src/features/chat/chat.css": {
-   "source": "35768e5f688003886364054f56254518b4be51567a4438203d3ef368e26efa43",
-   "clean": "94b5898e3a25ea7cdd2baa27d1716cf6e1ac3e269ef79eca9a90d7dda2cce3d6"
+   "source": "5ebc907236afb4c3d5bc29adba1125432cf48c06d581bbe9b8bcd9ba7a4c227a",
+   "clean": "24046b0d220d1faf9332880acad2ab6433b3d0c5457d0fe8b0f285913bf61b9e"
   },
   "app/src/features/chat/edges.ts": {
    "source": "248b13691e2be938f3ac9cae9af41bf4600038cce0c04516b4095a2ad5490e2a",
@@ -221,8 +221,8 @@
    "clean": "c32e0b2f5962c139669fa4a79f656411c04cb1f12514a3de092d1c03a1b83df3"
   },
   "app/src/features/chat/photoSave.ts": {
-   "source": "467fd89f3fae5b2c64afa3c4bce77d16ea594e322ba1959ce6478302fa7fd257",
-   "clean": "4d40a8e48a3df8f796543de757fd1aa84280233cc24ec2a35e04730feb727339"
+   "source": "ff153ea324529b4b8175f42b8d4d4ce36e7865abdf9b7edf54ffe204620c33d5",
+   "clean": "ce14cba5516fea38679cf79fd7d8d792ae68c7d4163e965970c3b53cedf824e3"
   },
   "app/src/features/chat/readHold.ts": {
    "source": "2b9d71ee84d4e55a314b9b007d3ffd93ac4d8b32133a5d03a18686f1efb51427",
@@ -503,8 +503,8 @@
    "clean": "0d36e60f4ec4d5e09a8975d4768fe27dfe7645d3e4b2f82b6637ae9c933ef4ba"
   },
   "app/src/hub/chat.ts": {
-   "source": "eb71cf4be8c35156f092acb8223501ac008b9be0822201331fcb884ef8e97cef",
-   "clean": "370c8d2ac3367b048a77a58c0ffbe77f650a8d62fd765997ea0dccc62944b3f6"
+   "source": "53f95448503d60ed7fccb30afb779acf788e9323a7cb403a843aa137cfa77ca7",
+   "clean": "39f5171354d63d8b46336e762106aa84eea8f189fd90676992e8386deb306553"
   },
   "app/src/hub/claudia-small.svg": {
    "source": "ab9496ccd6c7e0ea63456e408db1e0da6b2c23f84bdad2d0f50b6868ec790828",
@@ -723,8 +723,8 @@
    "clean": "289d537df8bc20a20898736a1a6e80c029a2696e34ae53d61e61bc142533e14a"
   },
   "app/src/lib/share.ts": {
-   "source": "8b8d49c9c526e7806ddd1ba1dbba4fadce178ed5d7b3b9c49824fdce694ce62e",
-   "clean": "498e7ae7b690e86dc299d30cd8ad9a2ad735ef60f898b2779859f77d2bbe5166"
+   "source": "eec3adf846f2dd34be0ec01fbfad25b61511ca98a45571dab8cb2472b80b0232",
+   "clean": "b8c907ef00f3ae4833fa40b0c7a795ca8a4e9bf0ae33f3f7025c06ca2899eefd"
   },
   "app/src/lib/shortDate.ts": {
    "source": "acaa3a3b981eae3c59bc221c20cbd53609836381c9ce6a2d730801ab98ebfca2",
@@ -784,8 +784,8 @@
    "clean": "57c7b24db52ae0e55656250e3f7addefbc324872716421d712a3494b10dad5b3"
   },
   "app/src/styles/tokens.css": {
-   "source": "c9c841ea5c398e40fd80ab98e13c1c3d00b382e6c46279b54a6bfb849e7a892f",
-   "clean": "9fd77a963be899f510a58994a02fc612877fa86cb7e654426bef59dec6ab3296"
+   "source": "c8d8ae1630db063e1607c5f41ea08a0923a28ed3814a6142d0e0370da562b336",
+   "clean": "e7d05b36db2757f10d1dd32b1ffb16123d833e7b4efd28b3dddbc32236b2c618"
   },
   "shared/src/index.ts": {
    "source": "5778aa0199dc29e1a6217cbb98ed4ae223bbe3528057ef55aec6d10a3a62f85e",

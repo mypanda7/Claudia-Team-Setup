@@ -1,10 +1,15 @@
-export const canShare = () => typeof navigator.share === 'function' && matchMedia('(pointer: coarse)').matches;
+import { isAndroidApp, isIosApp, plugin } from './oauthApp.ts';
+
+const inApp = () => isAndroidApp() || isIosApp();
+export const canShare = () => inApp() || (typeof navigator.share === 'function' && matchMedia('(pointer: coarse)').matches);
 
 export async function shareLink(url: string): Promise<boolean> {
   try {
-    await navigator.share({ url });
+    if (inApp()) await plugin('Share')!.share!({ url });
+    else await navigator.share({ url });
     return true;
   } catch (e) {
-    return (e as Error | undefined)?.name === 'AbortError';
+    const { name, message } = (e ?? {}) as Error;
+    return name === 'AbortError' || message === 'Share canceled';
   }
 }

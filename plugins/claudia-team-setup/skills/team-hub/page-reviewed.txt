@@ -53,3 +53,6 @@ c890f284f15bc71593edc0d776f8733f  the same check, second place, app/src/hub/link
 ede65b504727a53a4ef905d079949720  the same check, second place, app/src/hub/link.ts
 ed3882cf85b6ebdd03f43eaaeba0d119  phone push registration, app/src/lib/pushNative.ts
 170e59f31adeac85f56c86dfbf524490  a yes or no check, app/src/hub/Switches.tsx
+# Looked at again for source 1562559, assets/hub-Bz0tZREq.js (Marshal PASS, 2026-12-31).
+62c1324243235182291e53d923e3d93d  phone push registration, app/src/lib/pushNative.ts
+82a2d108aa35c6d420187947478b437e  a yes or no check, app/src/hub/Switches.tsx

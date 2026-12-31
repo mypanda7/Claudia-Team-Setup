@@ -1,3 +1,5 @@
+import { imgCors } from '../../lib/native.ts';
+import { isAndroidApp, plugin } from '../../lib/oauthApp.ts';
 
 export type SaveType = 'image/jpeg' | 'image/png' | 'image/gif';
 
@@ -19,7 +21,7 @@ const encode = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
 export const isGif = (head: Uint8Array): boolean => head.length >= 4 && head[0] === 0x47 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x38;
 
 export async function convertPhoto(href: string, name: string): Promise<{ blob: Blob; name: string }> {
-  const res = await fetch(href);
+  const res = await fetch(href, { credentials: imgCors(href) === 'use-credentials' ? 'include' : 'same-origin' });
   if (!res.ok) throw new Error('fetch');
   const original = await res.blob();
   if (isGif(new Uint8Array(await original.slice(0, 4).arrayBuffer()))) return { blob: original, name: saveName(name, 'image/gif') };
@@ -44,8 +46,29 @@ export async function convertPhoto(href: string, name: string): Promise<{ blob: 
   }
 }
 
+async function handToPhone(blob: Blob, name: string): Promise<void> {
+  const files = plugin('Filesystem');
+  const sheet = plugin('Share');
+  if (!files || !sheet) throw new Error('plugin');
+  await Promise.resolve(files.rmdir!({ path: 'handoff', directory: 'CACHE', recursive: true })).catch(() => {});
+  const data = await new Promise<string>((done, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => done(String(reader.result).split(',')[1] ?? '');
+    reader.onerror = () => fail(new Error('read'));
+    reader.readAsDataURL(blob);
+  });
+  const path = `handoff/${name.replace(/[\\/:*?"<>|#%]/g, '_').replace(/^(.{50}).*(\.\w+)$/u, '$1$2')}`;
+  const { uri } = (await files.writeFile!({ path, data, directory: 'CACHE', recursive: true })) as { uri: string };
+  try {
+    await sheet.share!({ files: [uri] });
+  } catch (e) {
+    if ((e as Error | undefined)?.message !== 'Share canceled') throw e;
+  }
+}
+
 export async function savePhoto(href: string, name: string): Promise<void> {
   const { blob, name: out } = await convertPhoto(href, name);
+  if (isAndroidApp()) return handToPhone(blob, out);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
