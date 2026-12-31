@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatEvent, ChildRequestCard, GroupDetail, HistoryCheckResponse, JoinRequestInfo, MessageInfo, RoomEditInfo, SyncResponse, UserStatus, VoteInfo } from '@app/shared';
 import { messageCode, withLine } from '@app/shared';
 import { acceptedKey } from './inviteText';
+import { setMine } from './myReaction';
 import { leaveOut } from './hides';
 import { withEdited } from './edits';
 import { reconcilePlan } from './reconcile';
 import { keepUnsent, placeLines, systemItem, unsentQuotes } from './unsent';
+import { failedIn, forgetFailed, keepFailed, keepSending, onFailed, whyFailed, type SendWhy } from './unsentStore';
 import { tapMissed } from './gone';
 import { knownEmpty } from './knownEmpty';
 import { api, API_BASE, ApiError, uuid } from '../../lib/api';
@@ -16,8 +18,8 @@ import { bounceRoom, roomMoved } from '../entry/roomActivity';
 import { bounceDirect, useOpenDirect } from '../entry/Shell';
 
 export type Item =
-  | { kind: 'message'; m: MessageInfo; pending?: 'sending' | 'failed'; switched?: boolean; clientId?: string; draft?: Draft }
-  | { kind: 'system'; id: string; key: string; vars: Record<string, string>; quiet?: boolean };
+  | { kind: 'message'; m: MessageInfo; pending?: 'sending' | 'failed'; switched?: boolean; why?: SendWhy; clientId?: string; draft?: Draft }
+  | { kind: 'system'; id: string; key: string; vars: Record<string, string>; at?: string; quiet?: boolean };
 
 export interface Draft {
   body?: string;
@@ -72,8 +74,14 @@ const BLINK_MS = 2000;
 const POLL_MS = 2500;
 const HIDDEN_POLL_MS = 10000;
 
+const withFailed = (list: Item[], me: number, chat: number): Item[] => {
+  const have = new Set(list.flatMap((x) => (x.kind === 'message' ? [x.clientId, x.m.clientId] : [])));
+  return failedIn(me, chat).filter((x) => !have.has(x.clientId)).reduce((to, x) => withLine<Item>(to, x, x.m.createdAt, (o) => (o.kind === 'message' ? o.m.createdAt : undefined)), list);
+};
+
 export function useChat(groupId: number, meId: number | undefined, direct?: () => Promise<void>) {
   const [detail, setDetail] = useState<(GroupDetail & { deleted: boolean; removed: boolean }) | null>(null);
+  const [detailFailed, setDetailFailed] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const shownAnon = useRef<boolean | null>(null);
   shownAnon.current = detail ? Boolean(detail.anon) : null;
@@ -83,6 +91,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   const itemsRef = useRef<Item[]>([]);
   itemsRef.current = items;
   const [olderBusy, setOlderBusy] = useState(false);
+  const [tries, setTries] = useState(0);
   const [ready, setReady] = useState(false);
   const [roomRev, setRoomRev] = useState(0);
   const [synced, setSynced] = useState(false);
@@ -118,7 +127,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   const olderFailed = useRef(false);
   const [olderRound, setOlderRound] = useState(0);
   const [lastVoteResult, setLastVoteResult] = useState<{ outcome: string; targetUserId: number } | null>(null);
-  const [cancelledRequests, setCancelledRequests] = useState<string[]>([]);
+  const [cancelledRequests, setCancelledRequests] = useState<{ id: number; handle: string }[]>([]);
   const cursor = useRef<number | null>(null);
   const started = useRef(false);
   const checkedAt = useRef(0);
@@ -127,7 +136,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   const live = useRef(false);
   const quiet = useRef<Set<string>>(new Set());
 
-  const visit = useRef({ id: groupId });
+  const visit = useRef<{ id: number; me?: number }>({ id: groupId });
   if (visit.current.id !== groupId) visit.current = { id: groupId };
   const sameVisit = useCallback(() => {
     const at = visit.current;
@@ -139,20 +148,24 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     setItems((prev) => mergeItems(prev, msgs, older.current));
   }, []);
 
+  const markMine = useCallback((messageId: number, emoji: string, on: boolean) => {
+    setItems((prev) => prev.map((x) => (x.kind === 'message' && x.m.id === messageId ? { ...x, m: { ...x.m, reactions: setMine(x.m.reactions, emoji, on) } } : x)));
+  }, []);
+
   const applyEvents = useCallback((events: ChatEvent[]) => {
     const sys: { line: Extract<Item, { kind: 'system' }>; at: string }[] = [];
     for (const e of events) {
       if (e.type === 'system') sys.push({ at: e.createdAt, line: systemItem(e) });
-      if (e.type === 'age_changed') sys.push({ at: e.createdAt, line: { kind: 'system', id: `e${e.id}`, key: direct ? 'ageChangedChat' : 'ageChangedRoom', vars: { handle: String((e.payload as { handle?: string }).handle ?? '') } } });
-      if (e.type === 'accepted') sys.push({ at: e.createdAt, line: { kind: 'system', id: `e${e.id}`, key: acceptedKey(e.payload as { invited?: unknown }), vars: { handle: String((e.payload as { handle?: string }).handle ?? '') } } });
-      if ((e.payload as { decided?: string } | null)?.decided === 'staff') sys.push({ at: e.createdAt, line: { kind: 'system', id: `d${e.id}`, key: 'decidedByStaff', vars: {} } });
+      if (e.type === 'age_changed') sys.push({ at: e.createdAt, line: { kind: 'system', at: e.createdAt, id: `e${e.id}`, key: direct ? 'ageChangedChat' : 'ageChangedRoom', vars: { handle: String((e.payload as { handle?: string }).handle ?? '') } } });
+      if (e.type === 'accepted') sys.push({ at: e.createdAt, line: { kind: 'system', at: e.createdAt, id: `e${e.id}`, key: acceptedKey(e.payload as { invited?: unknown }), vars: { handle: String((e.payload as { handle?: string }).handle ?? '') } } });
+      if ((e.payload as { decided?: string } | null)?.decided === 'staff') sys.push({ at: e.createdAt, line: { kind: 'system', at: e.createdAt, id: `d${e.id}`, key: 'decidedByStaff', vars: {} } });
       if (e.type === 'hidden') {
         const p = e.payload as { messageId: number; on: boolean };
         setHiddenIds((s) => { const n = new Set(s); if (p.on) n.add(p.messageId); else n.delete(p.messageId); return n; });
         if (!p.on) void reloadRef.current?.();
       }
       if (e.type === 'vote_closed') setLastVoteResult(e.payload as { outcome: string; targetUserId: number });
-      if (e.type === 'request_cancelled') setCancelledRequests((c) => [...c, String((e.payload as { handle: string }).handle)]);
+      if (e.type === 'request_cancelled') setCancelledRequests((c) => (c.some((x) => x.id === e.id) ? c : [...c, { id: e.id, handle: String((e.payload as { handle: string }).handle) }]));
     }
     const sentAt = (x: Item) => (x.kind === 'message' && x.m.id > 0 ? x.m.createdAt : undefined);
     if (sys.length) setItems((prev) => sys.reduce((list, s) => (list.some((x) => x.kind === 'system' && x.id === s.line.id) ? list : withLine<Item>(list, s.line, s.at, sentAt)), prev));
@@ -163,8 +176,9 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     const open = sameVisit();
     try {
       const g = await api.get<GroupDetail & { deleted: boolean; removed: boolean }>(`/api/groups/${groupId}`);
-      if (open()) setDetail(g);
+      if (open()) (setDetail(g), setDetailFailed(false));
     } catch (e) {
+      if (open()) setDetailFailed(true);
       if (open() && e instanceof ApiError && e.status === 404) (setNotFound(true), void dropSaved(groupId));
     }
   }, [groupId, direct, sameVisit]);
@@ -262,7 +276,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
       setSynced(true);
     } catch (e) {
       if (!open()) return;
-      if (e instanceof ApiError && e.status === 0) {
+      if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500) {
         setOffline(true);
         live.current = false;
       }
@@ -291,10 +305,13 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     setTyping(false);
     setNotFound(false);
     setDetail(null);
+    setDetailFailed(false);
     setMyState('loading');
     setCanJoin(false);
     setHasOlder(true);
-    setItems([]);
+    const same = visit.current.me === meId;
+    visit.current.me = meId;
+    setItems((prev) => withFailed(same ? keepUnsent(prev, []) : [], meId, groupId));
     setHiddenIds(new Set());
     setReady(false);
     setOlderBusy(false);
@@ -359,6 +376,11 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
             }
             if (status !== 401) void dropSaved(groupId);
             hide();
+          } else if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500) {
+            retried = true;
+            setOffline(true);
+            await new Promise((r) => setTimeout(r, POLL_MS));
+            continue;
           }
         }
         break;
@@ -373,7 +395,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
       stop = true;
       clearTimeout(blink);
     };
-  }, [groupId, meId, loadDetail, sync, setHasOlder]);
+  }, [groupId, meId, loadDetail, sync, setHasOlder, tries]);
 
   useEffect(() => {
     if (__HUB__ || !ready || !checkedAt.current) return;
@@ -409,6 +431,14 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
   syncRef.current = sync;
   useEffect(() => { typedAt.current = 0; }, [detail?.anon]);
 
+  useEffect(() => {
+    if (!meId) return;
+    return onFailed(() => setItems((prev) => withFailed(prev, meId, groupId)));
+  }, [groupId, meId]);
+  useEffect(() => {
+    if (meId) for (const x of items) if (x.kind === 'message' && !x.pending) forgetFailed(meId, groupId, x.clientId ?? x.m.clientId ?? '');
+  }, [groupId, meId, items]);
+
   const loadOlder = useCallback((limit = 30): Promise<void> => {
     if (olderRun.current) return olderRun.current;
     const oldest = () => msgIds(itemsRef.current)[0];
@@ -439,6 +469,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
     async (d: Draft, me: { id: number; handle: string; avatar: string; avatarUrl: string | null }, retryClientId?: string) => {
       const clientId = retryClientId ?? uuid();
       typedAt.current = 0;
+      if (meId) forgetFailed(meId, groupId, clientId);
       const temp: MessageInfo = {
         id: -Date.now(),
         userId: me.id,
@@ -446,7 +477,7 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
         avatar: me.avatar,
         avatarUrl: me.avatarUrl,
         body: d.body ?? null,
-        replyTo: d.replyTo ? { id: d.replyTo.id, handle: d.replyTo.handle, body: d.replyTo.body, deleted: false, removedByStaff: false } : null,
+        replyTo: d.replyTo ? { id: d.replyTo.id, handle: d.replyTo.handle, body: d.replyTo.body, deleted: false, removedByStaff: false, ...(d.replyTo.media && d.replyTo.media.kind !== 'file' ? { kind: d.replyTo.media.kind } : {}) } : null,
         media: d.previewUrl ? { url: d.previewUrl, alt: d.gif?.alt ?? '', kind: 'gif', source: d.gif?.source, nudity: false, ...(d.previewSize?.width && d.previewSize.height ? d.previewSize : {}) } : null,
         mediaHidden: false,
         isVoteReply: Boolean(d.voteReply),
@@ -466,6 +497,8 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
           { kind: 'message', m: row, pending: 'sending', clientId },
         ];
       });
+      if (meId) keepSending(meId, groupId, { kind: 'message', m: temp, pending: 'failed', clientId, draft: d });
+      const arrived = () => (meId && forgetFailed(meId, groupId, clientId), true);
       try {
         const r = await api.post<{ id: number }>(`/api/groups/${groupId}/messages`, {
           body: d.body,
@@ -481,26 +514,38 @@ export function useChat(groupId: number, meId: number | undefined, direct?: () =
             .map((x) => (x.kind === 'message' && x.clientId === clientId ? { kind: 'message', m: { ...x.m, id: r.id }, clientId } : x)),
         );
         void sync();
-        return true;
+        return arrived();
       } catch (e) {
-        if (itemsRef.current.some((x) => x.kind === 'message' && x.clientId === clientId && !x.pending)) return true;
+        if (itemsRef.current.some((x) => x.kind === 'message' && x.clientId === clientId && !x.pending)) return arrived();
         if (e instanceof ApiError && e.code === 'already_replied') {
           setItems((prev) => prev.filter((x) => !(x.kind === 'message' && x.clientId === clientId)));
           void sync();
-          return true;
+          return arrived();
         }
         const switched = e instanceof ApiError && e.code === 'speaking_changed';
         const lost = e instanceof ApiError && e.code === 'reply_invalid';
         if (lost) tapMissed();
-        setItems((prev) => prev.map((x) => (x.kind === 'message' && x.clientId === clientId && x.pending ? { ...x, m: lost ? { ...x.m, replyTo: null } : x.m, pending: 'failed', switched, draft: lost ? { ...d, replyTo: null } : d } : x)));
+        const state = { pending: 'failed' as const, switched, why: whyFailed(e instanceof ApiError ? e.status : undefined), draft: lost ? { ...d, replyTo: null } : d };
+        const unquoted = (m: MessageInfo) => (lost ? { ...m, replyTo: null } : m);
+        const shown = itemsRef.current.find((x) => x.kind === 'message' && x.clientId === clientId);
+        if (meId) keepFailed(meId, groupId, { kind: 'message', m: unquoted(shown?.kind === 'message' ? shown.m : temp), clientId, ...state });
+        setItems((prev) => prev.map((x) => (x.kind === 'message' && x.clientId === clientId && x.pending ? { ...x, m: unquoted(x.m), ...state } : x)));
         return false;
       }
     },
-    [groupId, sync],
+    [groupId, meId, sync],
   );
 
+  const removeFailed = useCallback((clientId: string) => {
+    const row = itemsRef.current.find((x) => x.kind === 'message' && x.clientId === clientId);
+    if (!meId || row?.kind !== 'message' || row.pending !== 'failed') return undefined;
+    forgetFailed(meId, groupId, clientId);
+    setItems((prev) => prev.filter((x) => !(x.kind === 'message' && x.clientId === clientId)));
+    return () => keepFailed(meId, groupId, row);
+  }, [groupId, meId]);
+
   return {
-    detail, setDetail, notFound, items: leaveOut(items, hiddenIds), hide: setHiddenIds, ready, synced, vote, edit, background, deletion, deletedByVote, requests, childRequests, counts, statuses, reads, typers, atEnd, myState, myRemoval, canJoin, joinAs, retryAt, joinAgain, parentNeeded, myRequest, offline, hasOlder,
-    lastVoteResult, cancelledRequests, roomRev, sync, typing, noteTyping, stopTyping, loadOlder, olderBusy, olderRound, asked, send, reload: loadDetail, reloadHistory, quiet,
+    detail, detailFailed, setDetail, notFound, items: leaveOut(items, hiddenIds), hide: setHiddenIds, ready, synced, vote, edit, background, deletion, deletedByVote, requests, childRequests, counts, statuses, reads, typers, atEnd, myState, myRemoval, canJoin, joinAs, retryAt, joinAgain, parentNeeded, myRequest, offline, hasOlder,
+    lastVoteResult, cancelledRequests, roomRev, sync, markMine, typing, noteTyping, stopTyping, loadOlder, olderBusy, olderRound, asked, send, removeFailed, again: () => setTries((n) => n + 1), reload: loadDetail, reloadHistory, quiet,
   };
 }

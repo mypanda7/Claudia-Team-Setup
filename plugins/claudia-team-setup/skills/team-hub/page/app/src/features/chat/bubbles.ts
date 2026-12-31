@@ -12,6 +12,18 @@ export function photoBox(media: { kind: string; width?: number; height?: number 
 
 const SPAN_MS = 10 * 60_000;
 
+export const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
+
+export const newDays = () => {
+  let last = 0;
+  return (at: string | undefined) => {
+    const day = at ? new Date(at).setHours(0, 0, 0, 0) : 0;
+    if (!(day > last)) return false;
+    last = day;
+    return true;
+  };
+};
+
 export function groupSends<T>(rows: T[], msg: (row: T) => MessageInfo | null, apart: (m: MessageInfo) => boolean): T[][] {
   const out: T[][] = [];
   for (const row of rows) {
@@ -21,7 +33,7 @@ export function groupSends<T>(rows: T[], msg: (row: T) => MessageInfo | null, ap
     const prev = group && msg(group.at(-1)!);
     if (
       m?.send && head && prev && m.send === prev.send && m.userId === prev.userId && !m.byStaff === !prev.byStaff &&
-      !m.isVoteReply && !prev.isVoteReply && Math.abs(Date.parse(m.createdAt) - Date.parse(head.createdAt)) <= SPAN_MS && !apart(m)
+      !m.isVoteReply && !prev.isVoteReply && sameDay(m.createdAt, head.createdAt) && Math.abs(Date.parse(m.createdAt) - Date.parse(head.createdAt)) <= SPAN_MS && !apart(m)
     ) group.push(row);
     else out.push([row]);
   }

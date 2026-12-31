@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Pic } from './Loading';
+export { RetryButton } from './RetryButton';
 import { signSize } from './signSize';
 import { createPortal } from 'react-dom';
 import { AVATAR_EMOJIS, AVATAR_NAMES, PASSWORD_MIN, type UserStatus } from '@app/shared';
@@ -63,6 +64,7 @@ export function Sheet(props: {
   closeDisabled?: boolean;
   headExtra?: ReactNode;
   noClose?: boolean;
+  keepTyped?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -78,7 +80,7 @@ export function Sheet(props: {
   }
   useEffect(() => {
     if (!closing) return;
-    const h = setTimeout(() => setClosing(false), 160);
+    const h = setTimeout(() => setClosing(false), 180);
     return () => clearTimeout(h);
   }, [closing]);
   useEffect(() => {
@@ -118,7 +120,7 @@ export function Sheet(props: {
   }, [props.open]);
   if (!props.open && !closing) return null;
   const sheet = (
-    <div className="pc-sheet-backdrop" data-closing={props.open ? undefined : ''} inert={props.open ? undefined : true} onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()} onClick={props.onClose}>
+    <div className="pc-sheet-backdrop" data-closing={props.open ? undefined : ''} inert={props.open ? undefined : true} onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()} onClick={props.keepTyped ? undefined : props.onClose}>
       <div
         ref={ref}
         className={`pc-sheet pc-sheet-${props.variant ?? 'bottom'}`}
@@ -352,6 +354,8 @@ export function Chip(props: { pressed: boolean; onToggle: () => void; children: 
   );
 }
 
+export const fieldWrong = (error?: string | null) => Boolean(error) && error !== copy.errors.generic && !error!.startsWith(copy.signIn.tooMany.split('[time]')[0]!);
+
 export function FormField(props: { id: string; label: ReactNode; hint?: string; error?: string | null; inline?: boolean; action?: ReactNode; children: ReactNode }) {
   return (
     <div className={props.inline ? 'field pc-inline' : 'field'}>
@@ -370,37 +374,13 @@ export function FormField(props: { id: string; label: ReactNode; hint?: string; 
   );
 }
 
-export function RetryButton({ onClick }: { onClick: () => void }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  const had = useRef(new Set<Element>());
-  useLayoutEffect(() => {
-    const button = ref.current!;
-    const area = button.closest('.pc-rail, main');
-    return () => {
-      if (document.activeElement !== button || !area) return;
-      setTimeout(() => {
-        const card = [...area.querySelectorAll('.pc-group-card')].find((c) => !had.current.has(c));
-        const at = (s: string) => area.querySelector<HTMLElement>(s);
-        const name = card?.querySelector<HTMLElement>('h3 a, h3 button') ?? card?.querySelector<HTMLElement>('h3');
-        (name ?? at('a.pc-mine-row') ?? at('.pc-fold button') ?? at('input[type=search]') ?? at('h1, h2'))?.focus();
-      });
-    };
-  }, []);
-  return (
-    <button ref={ref} type="button" className="btn ghost small" onClick={() => {
-      had.current = new Set(ref.current?.closest('.pc-rail, main')?.querySelectorAll('.pc-group-card'));
-      onClick();
-    }}>{copy.list.rail.retry}</button>
-  );
-}
-
 let toastListener: ((t: { text: string; action?: { label: string; run: (byKey?: boolean) => void }; middle?: boolean; ms?: number }) => void) | null = null;
 export function PasswordField({ id, label, value, onChange, isNew, error, hint, pin }: { id: string; label: string; value: string; onChange: (v: string) => void; isNew: boolean; error: string | null; hint?: string; pin?: number }) {
   const [show, setShow] = useState(false);
   return (
     <FormField id={id} label={label} hint={hint} error={error}>
       <div className="pc-password">
-        <input id={id} type={show ? 'text' : 'password'} autoComplete={isNew ? 'new-password' : 'current-password'} value={value} onChange={(e) => onChange(e.target.value)} minLength={isNew ? pin ?? PASSWORD_MIN : undefined} maxLength={pin} inputMode={pin ? 'numeric' : undefined} required aria-describedby={`${id}-hint ${id}-err`} />
+        <input id={id} type={show ? 'text' : 'password'} autoComplete={isNew ? 'new-password' : 'current-password'} value={value} onChange={(e) => onChange(e.target.value)} minLength={isNew ? pin ?? PASSWORD_MIN : undefined} maxLength={pin} inputMode={pin ? 'numeric' : undefined} required aria-describedby={`${id}-hint ${id}-err`} aria-invalid={fieldWrong(error)} spellCheck={false} autoCapitalize="none" autoCorrect="off" />
         <button type="button" className="pc-eye" aria-pressed={show} aria-label={pin ? 'Show PIN' : copy.signIn.showPassword} onClick={() => setShow((s) => !s)}>
           {show ? <EyeOffIcon size={20} /> : <EyeIcon size={20} />}
         </button>
@@ -423,24 +403,40 @@ export function toast(text: string, action?: { label: string; run: (byKey?: bool
 export function ToastHost() {
   const [t, setT] = useState<{ id: number; text: string; action?: { label: string; run: (byKey?: boolean) => void }; middle?: boolean; ms?: number } | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [over, setOver] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const held = Boolean(t?.action) && (over || focused);
+  const left = useRef(0);
   const count = useRef(0);
   const [host, setHost] = useState<Element | null>(null);
   const leave = () => (still() ? setT(null) : setLeaving(true));
   useEffect(() => {
-    toastListener = (next) => (setHost(document.querySelector('dialog:modal')), setLeaving(false), setT({ ...next, id: ++count.current }));
+    toastListener = (next) => (setHost(document.querySelector('dialog:modal')), setLeaving(false), setOver(false), setFocused(false), setT({ ...next, id: ++count.current }));
     return () => {
       toastListener = null;
     };
   }, []);
+  useEffect(() => void (left.current = t?.ms ?? 4000), [t]);
   useEffect(() => {
-    if (!t) return;
-    const h = setTimeout(leaving ? () => setT(null) : leave, leaving ? 160 : t.ms ?? 4000);
-    return () => clearTimeout(h);
-  }, [t, leaving]);
+    if (!t || (held && !leaving)) return;
+    const from = Date.now();
+    const h = setTimeout(leaving ? () => setT(null) : leave, leaving ? 160 : left.current);
+    return () => {
+      clearTimeout(h);
+      left.current -= Date.now() - from;
+    };
+  }, [t, leaving, held]);
   const region = (
     <div className={t?.middle ? 'pc-toast-region pc-toast-middle' : 'pc-toast-region'} role="status" aria-live="polite">
       {t && (
-        <div key={t.id} className={['pc-toast', leaving && 'pc-leaving', t.action && 'pc-undo'].filter(Boolean).join(' ')}>
+        <div
+          key={t.id}
+          className={['pc-toast', leaving && 'pc-leaving', t.action && 'pc-undo', held && 'pc-toast-hold'].filter(Boolean).join(' ')}
+          onPointerEnter={() => setOver(true)}
+          onPointerLeave={() => setOver(false)}
+          onFocus={() => setFocused(true)}
+          onBlur={(e) => e.currentTarget.contains(e.relatedTarget) || setFocused(false)}
+        >
           <span>{t.text}</span>
           {t.action && (
             <button

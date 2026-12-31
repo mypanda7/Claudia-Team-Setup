@@ -1,3 +1,4 @@
+import { RemoveSheet } from '../../components/RemoveSheet';
 import { Loading } from '../../components/Loading';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -61,6 +62,7 @@ export function EmailInviteCard() {
   const [blocking, setBlocking] = useState(false);
   const [why, setWhy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [tries, setTries] = useState(0);
   useTitle(sender?.handle ?? '');
 
   useEffect(() => {
@@ -72,7 +74,7 @@ export function EmailInviteCard() {
     let on = true;
     void api.post<{ sender: Sender; room?: Room }>(DOORS.card, { token: link }).then((r) => on && (setSender(r.sender), setRoom(r.room ?? null)), () => on && setDead(true));
     return () => void (on = false);
-  }, [link]);
+  }, [link, tries]);
 
   useEffect(() => {
     if (!link || !sender?.photo) return;
@@ -92,7 +94,7 @@ export function EmailInviteCard() {
   }, [link, sender?.photo]);
 
   if (dead) return <Gone />;
-  if (!sender || !link) return <><AppHeader /><Loading full /></>;
+  if (!sender || !link) return <><AppHeader /><Loading full again={() => setTries((n) => n + 1)} /></>;
   const name = sender.handle;
   const off = busy || !asks;
 
@@ -125,6 +127,7 @@ export function EmailInviteCard() {
       else setWhy(true);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setDead(true);
+      else if (block) throw e;
       else toast(copy.errors.generic);
     } finally {
       setBusy(false);
@@ -153,11 +156,8 @@ export function EmailInviteCard() {
         </section>
       </main>
       <ImageViewer src={viewing ? shownPhoto : null} alt={fill(copy.direct.viewPicture, { name: room ? room.name : name })} onClose={() => setViewing(false)} />
-      <Sheet open={blocking} onClose={() => setBlocking(false)} title={fill(copy.direct.blockTitle, { name })}>
-        <p>{copy.direct.blockBody}</p>
-        <button className="btn block" disabled={busy} onClick={() => (setBlocking(false), void decline(true))}>{copy.direct.block}</button>
-        <button className="btn ghost block" onClick={() => setBlocking(false)}>{copy.direct.cancel}</button>
-      </Sheet>
+      <RemoveSheet danger open={blocking} onCancel={() => setBlocking(false)} title={fill(copy.direct.blockTitle, { name })} text={copy.direct.blockBody} label={fill(copy.direct.blockConfirm, { name })} busy={busy}
+        onConfirm={async () => (await decline(true), setBlocking(false))} />
       {why && asks && <WhyNotSheet name={name} send={(reason, note) => api.post(DOORS.reason, reasonBody({ token: link }, reason, note))} onClose={() => navigate('/', { replace: true })} />}
     </>
   );

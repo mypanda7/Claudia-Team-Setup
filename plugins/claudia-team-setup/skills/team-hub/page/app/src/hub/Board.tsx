@@ -176,7 +176,7 @@ export function Asking({ row, go }: { row: Row; go: () => void }) {
     <div className="pc-flag-ask">
       <p><strong>{ask.name} is asking you</strong></p>
       <p className="pc-flag-line">{ask.line}</p>
-      {ask.chat != null && <Link className="btn small pc-flag-answer" to={`/dm/${ask.chat}`} onClick={go}>{`Answer in ${ask.name}'s chat`}</Link>}
+      {ask.chat != null && <Link className="btn small pc-flag-answer" to={`/dm/${ask.chat}`} state={{ name: ask.name }} onClick={go}>{`Answer in ${ask.name}'s chat`}</Link>}
     </div>
   );
 }
@@ -264,8 +264,8 @@ async function openAsks(): Promise<Ask[]> {
 
 function NeedsYou({ rows, asks, show }: { rows: ReturnType<typeof withIds>; asks: Ask[]; show: (id: string) => void }) {
   const mine = rows.filter((c) => flagOf(c.row)?.kind === 'you').sort((a, b) => (num(a.row) < 0 ? 1e9 : num(a.row)) - (num(b.row) < 0 ? 1e9 : num(b.row)));
-  const tied = new Set(rows.flatMap((c) => (c.row.asking?.chat != null ? [c.row.asking.chat] : [])));
-  const loose = asks.filter((a) => !tied.has(a.chat)).sort((a, b) => a.at.localeCompare(b.at));
+  const tied = new Set(rows.flatMap((c) => (c.row.asking?.chat != null ? [c.row.asking.name] : [])));
+  const loose = asks.filter((a) => !tied.has(a.name)).sort((a, b) => a.at.localeCompare(b.at));
   const count = mine.length + loose.length;
   const [pref, setPref] = useState(() => {
     try {

@@ -43,3 +43,8 @@ a50abc7231e5a61f37f4849d03cd0c0c  a yes or no check, app/src/hub/Switches.tsx
 # Looked at again for source 922b0e3, assets/hub-f0b4Zauu.js (Marshal PASS, 2026-12-30).
 8b3ffe8144f315aceca45f634e54e667  phone push registration, app/src/lib/pushNative.ts
 a2d61024621ef7ffc67b17e33a0e0f31  a yes or no check, app/src/hub/Switches.tsx
+# Looked at again for source 10a5382, assets/hub-1TZYxVqW.js (Marshal PASS, 2026-12-31).
+15d2b5e67e6d13a961e23b8324b6b514  type check of a server answer, app/src/hub/link.ts
+c890f284f15bc71593edc0d776f8733f  the same check, second place, app/src/hub/link.ts
+0bbc8225d863ad3b035393e1969c98fe  phone push registration, app/src/lib/pushNative.ts
+570435c37d5f5853f0baea9600d5d32c  a yes or no check, app/src/hub/Switches.tsx

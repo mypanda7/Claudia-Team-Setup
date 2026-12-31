@@ -7,6 +7,9 @@ import { CopyCommand } from './CopyCommand';
 import { hubPost, isRestarted } from './link';
 import { canHold, Confirm, endHold, HELD, useConfirmed } from './Confirm';
 import { notices } from './notices';
+import { session } from './session';
+import { clearUnsent } from './uploads';
+import { wipeChat } from '../features/chat/unsentStore';
 import { answering, cancelAnswer, clearAll, onAnswering, retry, signInAgain, type Chats, type HubMessage } from './chat';
 
 interface State {
@@ -351,6 +354,8 @@ export async function sendChatClear(chatId: number, row: string | undefined) {
   try {
     if (!row) throw new Error('no row');
     toast(await clearAll(row));
+    wipeChat(session.me!.id, chatId);
+    clearUnsent(chatId);
     clears.delete(chatId);
   } catch {
     clears.set(chatId, 'failed');

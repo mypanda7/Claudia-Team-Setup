@@ -77,3 +77,8 @@ export function currentLook(): Look | null {
   const t = document.documentElement.dataset.theme;
   return t === 'light' || t === 'dark' ? t : null;
 }
+
+export function darkMedia(): string {
+  const look = currentLook();
+  return look === 'dark' ? 'all' : look === 'light' ? 'not all' : '(prefers-color-scheme: dark)';
+}

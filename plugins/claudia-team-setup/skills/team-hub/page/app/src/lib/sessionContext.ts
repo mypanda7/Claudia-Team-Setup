@@ -14,6 +14,7 @@ export interface EntryRequest {
   next?: string;
   google?: GooglePending;
   again?: boolean;
+  dialog?: boolean;
   fromDoor?: boolean;
 }
 
@@ -30,6 +31,7 @@ export interface GooglePending {
 export interface SessionValue {
   me: Me | null;
   acting: ActingInfo | null;
+  termsAsk?: boolean;
   ageBand: AgeBand | null;
   ads: AdsState | null;
   setAds: (ads: AdsState | null) => void;
@@ -52,4 +54,9 @@ export function useSession(): SessionValue {
   const v = useContext(SessionContext);
   if (!v) throw new Error('useSession outside SessionProvider');
   return v;
+}
+
+export function useAskSession() {
+  const { refresh } = useSession();
+  return () => void refresh().catch(() => undefined);
 }

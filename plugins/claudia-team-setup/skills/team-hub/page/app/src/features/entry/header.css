@@ -8,7 +8,7 @@
 .pc-top-links { display: inline-flex; align-items: center; justify-self: center; }
 .pc-top-about:hover, .pc-top-about:focus-visible { text-decoration: underline; }
 .pc-top-about:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
-.pc-top-about:active { opacity: .85; }
+.pc-top-about:not([aria-disabled="true"]):active { scale: .96; }
 .pc-top-about[aria-disabled="true"] { opacity: .6; text-decoration: none; }
 .pc-app-header .pc-signin-room { display: none; }
 @media (max-width: 767.98px) {
@@ -36,6 +36,8 @@
 .pc-me-panel[hidden] { display: none; }
 .pc-me-panel a, .pc-me-panel button { display: flex; align-items: center; width: 100%; min-height: 48px; padding: 8px 12px; border: 0; border-radius: 12px; background: none; font-weight: 500; text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer; color: inherit; }
 .pc-me-panel a:active, .pc-me-panel button:active { background: var(--tint); }
+:root .pc-me-panel .pc-signup-row { font-weight: 600; }
+:root .pc-me-panel .pc-signup-row .pc-attach-ic { --panda-fill: var(--accent); --panda-fill-hover: var(--accent); --panda-face: none; color: var(--accent-fg); }
 .pc-me-panel .pc-switch-row { justify-content: space-between; gap: 12px; }
 .pc-push-switch { justify-content: space-between; gap: 12px; }
 .pc-switch { position: relative; flex: none; width: 52px; height: 30px; border-radius: 999px; background: var(--muted); }
@@ -58,6 +60,7 @@
 @media (max-width: 359.98px) { .pc-app-header.page .pc-top-about { padding: 0; } .pc-app-header.page .logo img { margin-right: 8px; } }
 .pc-skip { position: fixed; left: -9999px; top: 6px; z-index: 60; display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 999px; }
 .pc-skip:focus-visible { left: 8px; }
+html:not(:has(#composer)) .pc-skip-box { display: none; }
 
 header.pc-app-header .icon-btn.pc-side-open { position: absolute; top: calc(100% + 8px); left: calc(8px + env(safe-area-inset-left)); }
 .pc-side-open:disabled { opacity: .6; cursor: not-allowed; }

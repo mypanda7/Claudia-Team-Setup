@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Sheet } from '../components/ui';
-import { RemoveSheet } from '../features/admin/RemoveSheet';
+import { RemoveSheet } from '../components/RemoveSheet';
 import { fromOther } from './chat';
 import { hubGet, hubPost, hubWindows, refused, type Pairings } from './link';
 

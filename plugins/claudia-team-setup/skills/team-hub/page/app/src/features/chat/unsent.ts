@@ -21,7 +21,7 @@ export function keepUnsent(prev: Item[], page: Info[]): Item[] {
 
 export function systemItem(e: ChatEvent): Extract<Item, { kind: 'system' }> {
   const p = e.payload as { key: string; vars?: Record<string, string> };
-  return { kind: 'system', id: `e${e.id}`, key: p.key, vars: p.vars ?? {}, ...(e.from === 'muted' ? { quiet: true } : {}) };
+  return { kind: 'system', at: e.createdAt, id: `e${e.id}`, key: p.key, vars: p.vars ?? {}, ...(e.from === 'muted' ? { quiet: true } : {}) };
 }
 
 export function placeLines(items: Item[], lines: ChatEvent[] = [], hasOlder: boolean): Item[] {

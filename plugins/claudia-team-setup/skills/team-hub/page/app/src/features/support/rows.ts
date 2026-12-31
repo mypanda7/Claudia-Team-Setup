@@ -11,9 +11,9 @@ const row = (id: number, emoji: string, lastAt: string, unread: boolean, support
   other: { id: null, handle: null, avatar: emoji, avatarUrl: null, status: null, shoutOut: null, shortIntro: null },
 });
 
-export const supportRows = (a: SupportAnswer, title: string): SideChat[] => [
+export const supportRows = (a: SupportAnswer, title: string, gone = ''): SideChat[] => [
   ...(a.mine ? [row(MY_SUPPORT, '🐼', a.mine.lastAt, a.mine.unread > 0, { path: '/support', name: title }, a.mine.unread || undefined)] : []),
-  ...(a.chats ?? []).map((c) => row(rowId(c.id), '🎧', c.lastAt, c.unanswered, { path: `/support/${c.id}`, name: c.unanswered ? `${title} · ${c.name}` : c.name, preview: c.preview, admin: true }, c.count)),
+  ...(a.chats ?? []).map((c) => (c.nameless ? { ...c, name: gone } : c)).map((c) => row(rowId(c.id), '🎧', c.lastAt, c.unanswered, { path: `/support/${c.id}`, name: c.unanswered ? `${title} · ${c.name}` : c.name, preview: c.preview, admin: true }, c.count)),
 ];
 
 export const unsent = (box: string, sent: string, replaced = false): string => {

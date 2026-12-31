@@ -2,6 +2,7 @@ import type React from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { FileTextIcon, GifIcon, PhotoIcon, PlusIcon, SmileIcon } from '../../components/icons';
 import { toast } from '../../components/ui';
+import { Leaving } from '../../lib/leaving';
 import { copy } from '../../copy';
 
 export function AttachMenu({ blocked, onPhotos, onFiles, onEmoji, onGif }: { blocked?: string; onPhotos: () => void; onFiles: () => void; onEmoji: (byKey: boolean) => void; onGif: () => void }) {
@@ -51,7 +52,7 @@ export function AttachMenu({ blocked, onPhotos, onFiles, onEmoji, onGif }: { blo
         onPointerDown={keepFocus}
         onClick={() => (blocked ? toast(blocked) : setOpen(!open))}
       ><span className="pc-attach-glyph" style={{ transform: `rotate(${spin}deg)` }}><PlusIcon size={20} /></span></button>
-      {open && (
+      <Leaving>{open && (
         <div id={id} className="pc-attach-menu" onPointerDown={keepFocus}>
           <svg className="pc-attach-outline" viewBox={__HUB__ ? '0 0 208 196' : '0 0 208 240'} aria-hidden="true"><defs><linearGradient id="pc-attach-edge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" /><stop offset=".5" /><stop offset="1" /></linearGradient></defs><path id="pc-attach-path" d={__HUB__ ? 'M20 0H188Q208 0 208 20V124Q208 144 188 144H72Q52 144 52 164V170A26 26 0 0 1 0 170V20Q0 0 20 0Z' : 'M20 0H188Q208 0 208 20V168Q208 188 188 188H72Q52 188 52 208V214A26 26 0 0 1 0 214V20Q0 0 20 0Z'} /><use href="#pc-attach-path" className="pc-attach-shine" /></svg>
           <div className="pc-attach-rows">
@@ -62,7 +63,7 @@ export function AttachMenu({ blocked, onPhotos, onFiles, onEmoji, onGif }: { blo
             ))}
           </div>
         </div>
-      )}
+      )}</Leaving>
     </>
   );
 }

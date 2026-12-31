@@ -118,9 +118,9 @@ function subscribe(f: () => void, user: number) {
 }
 
 export function useRoomBounce(id: number | null): boolean {
-  const { me } = useSession();
+  const { me, termsAsk } = useSession();
   const loc = useLocation();
-  const on = me != null && id != null;
+  const on = me != null && id != null && !termsAsk;
   const sub = useCallback((f: () => void) => (on ? subscribe(f, me.id) : () => undefined), [on, me?.id]);
   const snap = useSyncExternalStore(sub, () => on && bounces.has(id));
   useEffect(() => {
@@ -132,8 +132,8 @@ export function useRoomBounce(id: number | null): boolean {
 export const useActivityFeed = () => void useRoomBounce(0);
 
 export function useUnreadRooms() {
-  const { me } = useSession();
-  const id = me?.id ?? null;
+  const { me, termsAsk } = useSession();
+  const id = termsAsk ? null : (me?.id ?? null);
   const sub = useCallback((f: () => void) => (id == null ? () => undefined : subscribe(f, id)), [id]);
   return {
     unreadAt: useSyncExternalStore(sub, () => (id != null && account === id ? unread : NONE)),

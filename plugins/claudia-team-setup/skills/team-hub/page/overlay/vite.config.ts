@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
+import { Features } from 'lightningcss';
 import { defineConfig, normalizePath, type Plugin } from 'vite';
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -31,6 +32,8 @@ export default defineConfig(() => {
     publicDir: false as const,
     envDir: false,
     define: { __ACT_AS__: 'false', __ADS__: 'false', __HUB__: 'true', __HUB_PROJECT__: JSON.stringify(HUB_PROJECT) },
+    // As the app's build: iOS 16.0 to 16.3 ignores the range form of a media query, which the minifier writes by default (card 1011).
+    css: { lightningcss: { include: Features.MediaRangeSyntax } },
     plugins: [hubApi, react()],
     resolve: { alias: [{ find: /^@app\/shared$/, replacement: at('./shared/src/index.ts') }] },
     build: { outDir: HUB_OUT, emptyOutDir: true, rollupOptions: { input: at('./app/hub.html') } },

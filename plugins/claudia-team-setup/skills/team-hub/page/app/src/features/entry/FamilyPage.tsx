@@ -1,4 +1,6 @@
+import { RemoveSheet } from '../../components/RemoveSheet';
 import { useReload } from '../../lib/pullRefresh';
+import { useGiveUp } from '../../components/useGiveUp';
 import { Loading } from '../../components/Loading';
 import { useCallback, useEffect, useRef, useState, type ReactNode, Fragment } from 'react';
 import { useNavigate } from 'react-router';
@@ -6,7 +8,7 @@ import { FAMILY_CONTROL_LABELS, FAMILY_CONTROLS, type FamilyRow, type FamilyView
 import { Avatar, FormField, RetryButton, Sheet, toast } from '../../components/ui';
 import { PageHeader } from '../../components/PageHeader';
 import { api, ApiError } from '../../lib/api';
-import { useSession } from '../../lib/sessionContext';
+import { useAskSession, useSession } from '../../lib/sessionContext';
 import { useTitle } from '../../lib/useTitle';
 import { copy, fill } from '../../copy';
 import { shortDate } from '../../lib/shortDate';
@@ -37,7 +39,7 @@ const typedName = (s: string) => <bdi style={{ overflowWrap: 'anywhere' }}>{s}</
 
 export const noParentYet = (me: Me | null) => me?.ageBand === 'teen' && me.searchAsk === undefined;
 
-export function inviteWords(me: Me | null, today: string) {
+export function inviteWords(me: Me | null, today: string, username: string) {
   return (
     <>
       {me?.ageBand === 'teen' && me.anon && <p className="note">{copy.family.anonShared}</p>}
@@ -45,6 +47,7 @@ export function inviteWords(me: Me | null, today: string) {
       {noParentYet(me)
         ? [copy.family.childAsk, copy.family.childPrivately, copy.family.childStranger].map((l) => <p key={l}>{l}</p>)
         : <p className="msg err">{today}</p>}
+      {me?.ageBand === 'adult' && <p className="note">{fill(copy.family.safetyTeamInvite, { username })}</p>}
     </>
   );
 }
@@ -71,6 +74,7 @@ export function ParentAsk({ id, text, name, wait, asks, busy, answer, anon, warn
 export function FamilyPage() {
   useTitle(copy.family.title);
   const { me, loading, acting, ensure, refresh } = useSession();
+  const askSession = useAskSession();
   const navigate = useNavigate();
   const asks = acting?.mode !== 'view';
   const [view, setView] = useState<FamilyView | null>(null);
@@ -80,7 +84,7 @@ export function FamilyPage() {
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [removing, setRemoving] = useState<FamilyRow | null>(null);
+  const [removing, setRemoving] = useState<(FamilyRow & { isChild: boolean }) | null>(null);
   const [blocking, setBlocking] = useState<{ door: string; id: number; handle: string | null } | null>(null);
   const [parentEmail, setParentEmail] = useState('');
   const [parentError, setParentError] = useState<string | null>(null);
@@ -88,6 +92,7 @@ export function FamilyPage() {
   const [stepped, setStepped] = useState<{ id: number; control: NonNullable<FamilyRow['control']> } | null>(null);
   const stepping = useRef(false);
   const account = me && !me.isGuest ? me.id : null;
+  const late = useGiveUp(Boolean(account) && !view, account);
   useEffect(() => {
     if (account != null) void refresh().catch(() => undefined);
   }, [account]);
@@ -127,18 +132,21 @@ export function FamilyPage() {
     else if (!me) void ensureNow.current({ title: copy.signIn.heading, direct: true, next: '/family' }).then((m) => m || navigate('/', { replace: true }));
   }, [loading, me, navigate]);
 
-  if (!account) return loading ? <><AppHeader /><Loading full /></> : null;
+  if (!account) return loading ? <><AppHeader /><Loading full again={askSession} /></> : null;
 
-  const act = async (run: () => Promise<unknown>, refocus = true) => {
+  const act = async (run: () => Promise<unknown>, refocus = true, inSheet = false) => {
     setBusy(true);
+    let failed: { e: unknown } | undefined;
     try {
       await run();
-    } catch {
-      toast(copy.errors.generic);
+    } catch (e) {
+      if (inSheet) failed = { e };
+      else toast(copy.errors.generic);
     }
     await load();
     await refresh().catch(() => undefined);
     setBusy(false);
+    if (failed) throw failed.e;
     if (refocus) document.getElementById('family-title')?.focus();
   };
 
@@ -183,7 +191,7 @@ export function FamilyPage() {
     if (r.state === 'waiting') {
       return (
         <Person key={key} avatar={null} name={typedName(r.email ?? '')}>
-          <span className="note">{r.refused ? copy.family.askRefused : r.asking ? copy.family.askingParent : copy.family.waiting}</span>
+          <span className="note">{r.refused ? copy.family.askRefused : r.asking ? copy.family.askingParent : r.noAnswer ? copy.family.noAnswer : copy.family.waiting}</span>
           {asks && <button type="button" className="btn ghost small" disabled={busy} onClick={() => void act(() => api.del(key))}>{r.refused ? copy.family.remove : copy.family.cancel}</button>}
         </Person>
       );
@@ -193,7 +201,7 @@ export function FamilyPage() {
         <div key={r.id} className="stack">
           { }
           <Person avatar={r.avatar} name={fill(copy.family.incoming, { username: r.handle ?? '' })}>{null}</Person>
-          {inviteWords(me, copy.family.warning)}
+          {inviteWords(me, copy.family.warning, r.handle ?? '')}
           {asks && (
             <div className="row wrap-row">
               <button type="button" className="btn" disabled={busy} onClick={() => void act(() => api.post(`/api/family/${r.id}/accept`))}>{copy.family.accept}</button>
@@ -211,7 +219,7 @@ export function FamilyPage() {
     return (
       <Fragment key={key}>
         <Person avatar={r.avatar} avatarUrl={r.avatarUrl} name={r.handle ?? ''} tag={isChild ? copy.family.yourChild : undefined}>
-          {asks && <button type="button" className="btn ghost small" disabled={busy} onClick={() => setRemoving(r)}>{copy.family.remove}</button>}
+          {asks && <button type="button" className="btn ghost small" disabled={busy} onClick={() => setRemoving({ ...r, isChild })}>{copy.family.remove}</button>}
         </Person>
         { }
         {(r.control || r.childBlocked) && (
@@ -259,12 +267,12 @@ export function FamilyPage() {
           await api.post(`/api/family/${r.id}/age`, { approve });
           toast(approve ? fill(r.ageAsk!.to === 'adult' ? copy.family.ageDoneAdult : copy.family.ageDoneTeen, { name }) : fill(copy.family.ageDeclined, { name }));
         })} />}
-        {r.searchAsk && <ParentAsk id={`search-ask-${r.id}`} text={fill(copy.family.searchAsk, { name })} name={name} wait={r.searchAsk} asks={asks} busy={busy} answer={(approve) => void act(async () => {
+        {r.searchAsk && <ParentAsk id={`search-ask-${r.id}`} text={fill(r.adult ? copy.family.searchAskAdult : copy.family.searchAsk, { name })} name={name} wait={r.searchAsk} asks={asks} busy={busy} answer={(approve) => void act(async () => {
           await api.post(`/api/family/${r.id}/search`, { approve });
           if (!approve) toast(fill(copy.family.ageDeclined, { name }));
         })} />}
         {r.searchable && <p className="note">{copy.family.searchOn}</p>}
-        {r.anonSearchAsk && <ParentAsk id={`anon-ask-${r.id}`} text={fill(copy.family.searchAskAnon, { name, anon: r.anonSearchAsk.name })} name={name} wait={r.anonSearchAsk} asks={asks} busy={busy} answer={(approve) => void act(async () => {
+        {r.anonSearchAsk && <ParentAsk id={`anon-ask-${r.id}`} text={fill(r.adult ? copy.family.searchAskAnonAdult : copy.family.searchAskAnon, { name, anon: r.anonSearchAsk.name })} name={name} wait={r.anonSearchAsk} asks={asks} busy={busy} answer={(approve) => void act(async () => {
           await api.post(`/api/family/${r.id}/search`, { approve, anon: true });
           if (!approve) toast(fill(copy.family.ageDeclined, { name }));
         })} />}
@@ -297,7 +305,7 @@ export function FamilyPage() {
       <AppHeader menu />
       <PageHeader title={copy.family.title} titleId="family-title" />
       <main className="wrap stack pc-me-page" id="main" style={{ maxWidth: 520, paddingTop: 8, paddingBottom: 40 }}>
-        {failed && (
+        {(failed || late) && (
           <>
             <p className="msg err" role="status">{copy.errors.generic}</p>
             <RetryButton onClick={() => void load()} />
@@ -312,7 +320,7 @@ export function FamilyPage() {
               : <p className="note">{copy.family.limit}</p>)}
             {(adult || view.children.length > 0 || incoming.length > 0) && (
               <Card id="family-children" title={copy.family.children}>
-                {view.children.some((r) => r.control === 'approve') && <p className="note">{copy.family.yesFirst}</p>}
+                {view.children.some((r) => r.control === 'approve' && !r.adult) && <p className="note">{copy.family.yesFirst}</p>}
                 {empty && <p className="note">{copy.family.empty}</p>}
                 { }
                 {incoming.map((i) => (
@@ -346,8 +354,8 @@ export function FamilyPage() {
               <Card id="family-parents" title={copy.family.parents}>
                 {tellTeen && <p className="note">{copy.family.safetyTeam}</p>}
                 { }
-                {me?.needsYes && <p className="note">{copy.family.yesFirst}</p>}
-                {adult && linkedParent && <p className="note">{copy.family.grownUp}</p>}
+                {me?.needsYes && !adult && <p className="note">{copy.family.yesFirst}</p>}
+                {view.parentHolds && <p className="note">{copy.family.safetyTeamAdult}</p>}
                 {view.parents.map((r) => row(r))}
                 {sent.map((r) => row(r, parentDoor))}
                 { }
@@ -356,7 +364,7 @@ export function FamilyPage() {
                     <p className="note">{copy.family.addParent}</p>
                     {me?.anon && <p className="note">{copy.family.anonShared}</p>}
                     <FormField id="family-parent-email" label={copy.family.email} error={parentError}>
-                      <input id="family-parent-email" type="email" inputMode="email" autoCapitalize="none" autoComplete="off" value={parentEmail} maxLength={254} onChange={(e) => setParentEmail(e.target.value)} aria-describedby="family-parent-email-err" aria-invalid={Boolean(parentError)} />
+                      <input id="family-parent-email" type="email" inputMode="email" enterKeyHint="done" autoCapitalize="none" autoComplete="off" value={parentEmail} maxLength={254} onChange={(e) => setParentEmail(e.target.value)} aria-describedby="family-parent-email-err" aria-invalid={Boolean(parentError)} />
                     </FormField>
                     <button className="btn" disabled={busy || !parentEmail.trim()} aria-busy={busy}>{copy.family.send}</button>
                   </form>
@@ -381,20 +389,16 @@ export function FamilyPage() {
         <Sheet open={adding} onClose={() => setAdding(false)} title={copy.family.add}>
           <form className="stack" noValidate onSubmit={(e) => (e.preventDefault(), void invite('/api/family/invite', email, setEmailError, () => (setAdding(false), setEmail(''))))}>
             <FormField id="family-email" label={copy.family.email} error={emailError}>
-              <input id="family-email" type="email" inputMode="email" autoCapitalize="none" autoComplete="off" value={email} maxLength={254} onChange={(e) => setEmail(e.target.value)} aria-describedby="family-email-err" aria-invalid={Boolean(emailError)} />
+              <input id="family-email" type="email" inputMode="email" enterKeyHint="done" autoCapitalize="none" autoComplete="off" value={email} maxLength={254} onChange={(e) => setEmail(e.target.value)} aria-describedby="family-email-err" aria-invalid={Boolean(emailError)} />
             </FormField>
             <button className="btn block" disabled={busy || !email.trim()} aria-busy={busy}>{copy.family.send}</button>
           </form>
         </Sheet>
-        <Sheet open={Boolean(removing)} onClose={() => setRemoving(null)} title={fill(copy.family.removeTitle, { name: removing?.handle ?? '' })}>
-          <button type="button" className="btn block" onClick={() => (setRemoving(null), void act(() => api.del(`/api/family/${removing!.id}`)))}>{copy.family.remove}</button>
-          <button type="button" className="btn ghost block" onClick={() => setRemoving(null)}>{copy.direct.cancel}</button>
-        </Sheet>
-        <Sheet open={Boolean(blocking)} onClose={() => setBlocking(null)} title={fill(copy.direct.blockTitle, { name: blocking?.handle ?? '' })}>
-          <p>{copy.family.blockBody}</p>
-          <button type="button" className="btn block" onClick={() => (setBlocking(null), void act(() => api.post(`${blocking!.door}/${blocking!.id}/block`)))}>{copy.direct.block}</button>
-          <button type="button" className="btn ghost block" onClick={() => setBlocking(null)}>{copy.direct.cancel}</button>
-        </Sheet>
+        <RemoveSheet danger open={Boolean(removing)} onCancel={() => setRemoving(null)} title={fill(copy.family.removeTitle, { name: removing?.handle ?? '' })}
+          text={removing && !removing.isChild ? copy.family.removeChildSide : copy.family.removeBody} label={fill(copy.family.removeConfirm, { name: removing?.handle ?? '' })}
+          onConfirm={async () => (await act(() => api.del(`/api/family/${removing!.id}`), false, true), setRemoving(null), setTimeout(() => document.getElementById('family-title')?.focus()))} />
+        <RemoveSheet danger open={Boolean(blocking)} onCancel={() => setBlocking(null)} title={fill(copy.direct.blockTitle, { name: blocking?.handle ?? '' })} text={copy.family.blockBody} label={fill(copy.direct.blockConfirm, { name: blocking?.handle ?? '' })}
+          onConfirm={async () => (await act(() => api.post(`${blocking!.door}/${blocking!.id}/block`), false, true), setBlocking(null), setTimeout(() => document.getElementById('family-title')?.focus()))} />
         <ReportSheet target={report} onClose={() => setReport(null)} />
       </main>
     </>

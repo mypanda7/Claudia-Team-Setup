@@ -5,7 +5,7 @@ import { Board } from './Board';
 import { Community } from './Community';
 import { Sales } from './Sales';
 import { Settings } from './Settings';
-import { pageOf, pages, type Page } from './pages';
+import { pageIcons, pageOf, pages, type Page } from './pages';
 import { TechDashboard } from './TechDashboard';
 
 export { pageOf };
@@ -29,8 +29,9 @@ export function HubNav({ at }: { at: Page }) {
   return (
     <nav aria-label="Main" className="pc-hub-nav">
       {(Object.keys(pages) as (keyof typeof pages)[]).map((p) => (
-        <a key={p} className="pc-top-about" href={`#${p}`} aria-current={p === at ? 'page' : undefined}>
-          {pages[p]}
+        <a key={p} className="pc-top-about" href={`#${p}`} aria-current={p === at ? 'page' : undefined} title={pages[p]}>
+          <span className="pc-hub-ico" aria-hidden="true">{pageIcons[p]}</span>
+          <span className="pc-hub-word">{pages[p]}</span>
         </a>
       ))}
     </nav>

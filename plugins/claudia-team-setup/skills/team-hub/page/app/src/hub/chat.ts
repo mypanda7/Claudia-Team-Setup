@@ -327,9 +327,7 @@ function gone(n: number) {
 
 function target(q: HubMessage, conv: HubMessage[]) {
   const name = previewName(q.text);
-  if (name) return conv.findLast((x) => x.preview?.name === name);
-  const settled = conv.findLastIndex((x) => x.ask && !isOpen(x, conv));
-  return conv.slice(settled + 1).findLast((x) => x.preview);
+  return name ? conv.findLast((x) => x.preview?.name === name) : undefined;
 }
 
 export function marks(row: string, conv: HubMessage[], who?: Asker) {
@@ -399,7 +397,14 @@ export const signInAgain = () => act('/api/chat/retry', { signIn: true });
 interface Question { q: string; line: string }
 const asks = new Map<number, { open?: Question; shown?: Question; cancelled?: string; all?: Question[]; picked?: string }>();
 const taken = new Set<string>();
-const written = new Map<string, string | undefined>();
+const written = new Map<string, string | undefined>(askedBefore());
+function askedBefore(): [string, string | undefined][] {
+  try {
+    return JSON.parse(sessionStorage.getItem('pc-hub-asked') ?? '[]') as [string, string | undefined][];
+  } catch {
+    return [];
+  }
+}
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((f) => f());
 export const onAnswering = (f: () => void) => (listeners.add(f), () => void listeners.delete(f));
@@ -449,7 +454,12 @@ export function release(q: string | undefined) {
   if (q && taken.delete(q)) changed();
 }
 export const kept = (clientId: string) => written.has(clientId);
-export const keep = (clientId: string, q: string | undefined) => void written.set(clientId, q);
+export function keep(clientId: string, q: string | undefined): void {
+  written.set(clientId, q);
+  try {
+    sessionStorage.setItem('pc-hub-asked', JSON.stringify([...written]));
+  } catch {   }
+}
 export const unsent = (clientId: string) => release(written.get(clientId));
 
 export async function send(row: string, text: string, clientId: string, files: string[] = [], quote?: string | null) {

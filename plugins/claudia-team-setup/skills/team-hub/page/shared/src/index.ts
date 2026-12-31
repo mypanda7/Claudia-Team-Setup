@@ -72,7 +72,7 @@ export const FAMILY_CONTROLS = ['approve', 'notify', 'view', 'none'] as const;
 export type FamilyControl = (typeof FAMILY_CONTROLS)[number];
 export const SAFETY_SWITCH_LABELS = { searchable: 'Searchable Profile', findByEmail: 'Let people find me by email' } as const;
 
-export const FAMILY_LINE_KEYS = ['parentSaidYes', 'parentSaidYesMessage', 'parentSaidYesAnon', 'headsUpOn', 'headsUpOnAnon', 'headsUpOff', 'headsUpOffAnon', 'headsUpControl', 'headsUpBlocked', 'headsUpBlockedAnon', 'headsUpUnblocked', 'headsUpUnblockedAnon', 'headsUpParentBlocked', 'headsUpParentUnblocked'] as const;
+export const FAMILY_LINE_KEYS = ['parentSaidYes', 'parentSaidYesMessage', 'parentSaidYesAnon', 'headsUpOn', 'headsUpOnAnon', 'headsUpOff', 'headsUpOffAnon', 'headsUpControl', 'headsUpBlocked', 'headsUpBlockedAnon', 'headsUpUnblocked', 'headsUpUnblockedAnon', 'headsUpParentBlocked', 'headsUpParentUnblocked', 'headsUpAdult'] as const;
 
 export const FAMILY_CONTROL_LABELS: Record<FamilyControl, string> = { approve: 'Requires Approval', notify: 'Notify Parent', view: 'View Only', none: 'Independent Child' };
 
@@ -282,6 +282,7 @@ export interface FamilyRow {
   declined?: true;
   againAt?: string;
   never?: true;
+  noAnswer?: true;
   handle: string | null;
   avatar: string | null;
   avatarUrl: string | null;
@@ -291,6 +292,7 @@ export interface FamilyRow {
   searchAsk?: { from?: string; undated?: true };
   findByEmail?: true;
   findAsk?: true;
+  adult?: true;
   control?: FamilyControl;
   searchable?: true;
   anonSearchAsk?: { name: string; from?: string; undated?: true };
@@ -341,6 +343,7 @@ export interface FamilyBlocked {
 export interface FamilyView {
   canAddChild: boolean;
   parents: FamilyRow[];
+  parentHolds?: true;
   children: FamilyRow[];
   coParents: { handle: string; avatar: string; children: { handle: string; avatar: string }[] }[];
   blocked: FamilyBlocked[];
@@ -390,7 +393,7 @@ export interface MessageInfo {
   avatar: string | null;
   avatarUrl: string | null;
   body: string | null;
-  replyTo: { id: number; handle: string | null; body: string | null; deleted: boolean; removedByStaff: boolean; hidden?: true; before?: true } | null;
+  replyTo: { id: number; handle: string | null; body: string | null; deleted: boolean; removedByStaff: boolean; hidden?: true; before?: true; kind?: 'upload' | 'video' | 'gif' } | null;
   editedAt?: string;
   earlier?: { text: string; at: string }[];
   media: { url: string; alt: string; kind: 'upload' | 'gif' | 'video' | 'file'; source?: 'giphy' | 'tenor'; nudity: boolean; fullUrl?: string; posterUrl?: string  ; name?: string; bytes?: number  ; width?: number; height?: number   } | null;
@@ -630,6 +633,7 @@ export interface SupportLine {
   text: string;
   createdAt: string;
   byStaff?: true;
+  auto?: true;
 }
 export interface SupportAdminLine extends SupportLine {
   answeredBy?: string | null;
@@ -640,6 +644,7 @@ export interface SupportMine {
 }
 export interface SupportRow {
   id: number;
+  nameless?: true;
   name: string;
   guest: boolean;
   avatar: string;

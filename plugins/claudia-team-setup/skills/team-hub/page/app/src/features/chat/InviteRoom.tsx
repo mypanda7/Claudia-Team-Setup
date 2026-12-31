@@ -1,3 +1,4 @@
+import { useGiveUp } from '../../components/useGiveUp';
 import { Loading } from '../../components/Loading';
 import { ChatFrame } from './ChatLayout';
 import { dropPage } from '../../lib/pageHistory';
@@ -5,14 +6,15 @@ import { useTitle } from '../../lib/useTitle';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ROOM_CONSENT_VERSION, type MessageInfo } from '@app/shared';
+import { useChatPage } from '../../lib/analytics';
 import { useSession } from '../../lib/sessionContext';
 import { api, ApiError } from '../../lib/api';
 import { copy, fill } from '../../copy';
 import { PolicyText, Sheet, RoomMark } from '../../components/ui';
 import { AppHeader, Rail, ChatExpand } from '../entry/Shell';
 import { Centered, renderItems } from './ChatScreen';
-import { groupSends } from './bubbles';
-import { MessageBubble, SendBubble } from './parts';
+import { groupSends, newDays } from './bubbles';
+import { DayLine, MessageBubble, SendBubble, useQuietLog } from './parts';
 import { ReportSheet, type ReportTarget } from './sheets';
 import { MediaViewer, type ViewerOpen } from './MediaViewer';
 import { RevealContext, useRevealState } from './reveal';
@@ -42,6 +44,7 @@ const lastId = (items: Item[]) => {
 };
 
 export function InviteScreen({ address }: { address?: string } = {}) {
+  useChatPage();
   const params = useParams();
   const code = address ?? params.code;
   const back = address ? `/g/${address}` : `/invite/${code}`;
@@ -122,7 +125,7 @@ export function InviteScreen({ address }: { address?: string } = {}) {
   };
 
   if (dead) return <Centered title={copy.teen.inviteDead} action={<Link className="btn" to="/">{copy.inactive.find}</Link>} />;
-  if (!room || Boolean(room.peek) === ready) return <><AppHeader />{!signing && <Loading full />}</>;
+  if (!room || Boolean(room.peek) === ready) return <><AppHeader />{!signing && <Loading key={code} full again={() => setAgain((n) => n + 1)} />}</>;
   if (room.peek) {
     const enter = async () => {
       asked.current = true;
@@ -263,6 +266,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
   const [glass, setGlass] = useState(false);
   const [background, setBackground] = useState<string>();
   const [failed, setFailed] = useState(false);
+  const late = useGiveUp(!items && !glass, messages);
   const [fresh, setFresh] = useState(false);
   const shownId = useRef(0);
   const [report, setReport] = useState<{ messageId: number; groupId: number; child: boolean } | null>(null);
@@ -276,6 +280,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
   const loadingOlder = useRef(false);
   const olderFailed = useRef(false);
   const [olderBusy, setOlderBusy] = useState(false);
+  const quietLog = useQuietLog(olderBusy);
   const fromBottom = useRef<number | null>(null);
   const held = useRef<{ id: string; top: number }[]>([]);
   const visit = useRef(0);
@@ -452,6 +457,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
   const rendered = useMemo(() => renderItems(items ?? []), [items]);
   const mutedOther = (m: MessageInfo) => m.userId != null && muted.has(m.userId) && !isMine(me, m.userId);
   const groups = groupSends(rendered, (r) => (r.item.kind === 'message' ? r.item.m : null), mutedOther);
+  const startsDay = newDays();
   const jumpTo = (id: number) => {
     const row = document.getElementById(`m${id}`);
     row?.scrollIntoView({ block: 'center' });
@@ -501,19 +507,21 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
         </header>}
         {!items && !failed && !glass && <Loading over />}
         <div className={`pc-list${glass ? ' pc-peek-frost' : ''}`} aria-hidden={glass || undefined} ref={listRef} onScroll={onScroll} onWheel={askOlder} onTouchEnd={askOlder} onKeyUp={askOlder} style={peek ? { overflowAnchor: 'none' } : undefined}>
-          <div className="pc-list-inner" role="log" aria-label={name}>
+          <div className="pc-list-inner" role="log" aria-label={name} aria-live={quietLog}>
             {glass && <Frost />}
-            {failed && !items && !glass && <p className="msg err" role="status">{copy.errors.generic}</p>}
+            {(failed || late) && !items && !glass && <p className="msg err" role="status">{copy.errors.generic}</p>}
             {olderBusy && <div className="pc-older"><Loading size={36} /></div>}
             {items?.length === 0 && <><span className="pc-panda" aria-hidden="true">🐼</span><p className="pc-system">{copy.chat.empty}</p></>}
             {groups.map((rows) => {
               const { item, first } = rows[0]!;
               if (item.kind !== 'message') return null;
               const m = item.m;
-              if (!m.send || mutedOther(m)) return <Fragment key={m.id}>{bubble(rows[0]!)}</Fragment>;
+              const day = startsDay(m.createdAt) && <DayLine at={m.createdAt} />;
+              if (!m.send || mutedOther(m)) return <Fragment key={m.id}>{day}{bubble(rows[0]!)}</Fragment>;
               return (
+                <Fragment key={m.id}>
+                {day}
                 <SendBubble
-                  key={m.id}
                   ms={rows.flatMap((r) => (r.item.kind === 'message' ? [r.item.m] : []))}
                   mine={isMine(me, m.userId)}
                   first={first}
@@ -526,6 +534,7 @@ export function RoomReader({ name, groupId, messages, peek, rules, title, short,
                   part={(i, quoted) => bubble(rows[i]!, { part: true, quoted })}
                   tiles={{ teen: me?.ageBand === 'teen', hold: Boolean(head) && me?.ageBand !== 'teen', onOpen: (ids, id) => setViewer({ ids, id }) }}
                 />
+                </Fragment>
               );
             })}
           </div>

@@ -102,7 +102,7 @@ export function Home() {
       const tasks = taskList(answer);
       if (!tasks) throw new Error('no tasks');
       if (writing.current || before !== writes.current) return;
-      rows.sort((a, b) => a.id - b.id);
+      rows.sort((a, b) => a.place - b.place);
       setData((last = { rows, tasks }));
       setDown('');
     } catch {

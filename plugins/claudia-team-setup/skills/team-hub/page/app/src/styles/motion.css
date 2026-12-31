@@ -8,15 +8,12 @@
 .pc-deal > .pc-group-card:nth-child(6) { animation-delay: 225ms; }
 @keyframes pc-deal { from { opacity: 0; transform: translateY(10px); } }
 
-.skeleton { position: relative; overflow: hidden; }
-.skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, var(--glass-etch-hi), transparent); animation: pc-shimmer 1.4s linear infinite; }
-@keyframes pc-shimmer { to { transform: translateX(100%); } }
 
 :root .pc-new:has(> .pc-row.mine) { animation: none; }
 :root .pc-new > .pc-row.mine .pc-bubble { transform-origin: bottom right; animation: pc-leave .24s cubic-bezier(.3, 1.4, .5, 1); }
 @keyframes pc-leave { from { opacity: 0; transform: translateY(12px) scale(.7); } }
 
-:root :is(.pc-room-menu, .pc-me-panel, .pc-join-list, .pc-topic-opts, .pc-msg-card) { animation: pc-menu-in .14s cubic-bezier(.2, .8, .2, 1); }
+:root :is(.pc-room-menu, .pc-me-panel, .pc-topic-opts, .pc-join-list, .pc-msg-card) { animation: pc-menu-in var(--t-base) var(--pc-arrive); }
 :root :is(.pc-room-menu, .pc-me-panel, .pc-join-list) { transform-origin: top right; }
 :root .pc-topic-opts { transform-origin: top; }
 @keyframes pc-menu-in { from { opacity: 0; scale: .96; } }
@@ -25,11 +22,10 @@
 @keyframes pc-dim { from { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }
 
 :root .pc-toast { animation: pc-toast-in .22s cubic-bezier(.2, .8, .2, 1); }
-:root .pc-toast.pc-leaving { animation: pc-toast-out .16s ease-in forwards; pointer-events: none; }
+:root .pc-toast.pc-leaving { animation: pc-toast-out .16s var(--pc-arrive) forwards; pointer-events: none; }
 @keyframes pc-toast-in { from { opacity: 0; translate: 0 12px; } }
 @keyframes pc-toast-out { to { opacity: 0; translate: 0 12px; } }
 
-:root { --pc-arrive: cubic-bezier(.2, .8, .2, 1); --pc-spring: cubic-bezier(.3, 1.8, .5, 1); }
 @keyframes pc-rise { from { opacity: 0; translate: 0 10px; } }
 @keyframes pc-fade { from { opacity: 0; } }
 @keyframes pc-slide-down { from { opacity: 0; translate: 0 -10px; } }
@@ -71,7 +67,7 @@
 .pc-dropzone { animation: pc-drop-in .18s ease-out; }
 @keyframes pc-drop-in { from { opacity: 0; scale: 1.02; } }
 
-:root .pc-hover-card { animation: pc-hover-in .18s var(--pc-spring); }
+:root .pc-hover-card { animation: pc-hover-in var(--t-base) var(--pc-arrive); }
 @keyframes pc-hover-in { from { opacity: 0; scale: .9; } }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -131,19 +127,31 @@
 .pc-rail .pc-mine-row { animation: pc-fold-in .22s var(--pc-arrive); }
 @keyframes pc-fold-in { from { opacity: 0; translate: 0 -6px; } }
 
-::view-transition-group(root) { animation-duration: .18s; }
+::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--t-quick); animation-timing-function: ease-out; }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
 
-:root :is(.pc-room-menu, .pc-me-panel, .pc-topic-opts) { transition: opacity .11s ease-in, scale .11s ease-in, display .11s allow-discrete, overlay .11s allow-discrete; }
+:root :is(.pc-room-menu, .pc-me-panel, .pc-topic-opts) { transition: opacity var(--t-quick) ease-out, scale var(--t-quick) ease-out, display var(--t-quick) allow-discrete, overlay var(--t-quick) allow-discrete; }
 :root .pc-room-menu:not(:popover-open), :root :is(.pc-me-panel, .pc-topic-opts)[hidden] { opacity: 0; scale: .96; pointer-events: none; }
 :root :is(.pc-me-panel, .pc-topic-opts)[hidden] { display: none; }
 
-:root .pc-sheet-backdrop[data-closing] { animation: pc-dim-out .16s ease-in forwards; pointer-events: none; }
-:root .pc-sheet-backdrop[data-closing] .pc-sheet { animation: pc-down .16s ease-in forwards; }
+:root .pc-sheet-backdrop[data-closing] { animation: pc-dim-out .16s var(--pc-arrive) forwards; pointer-events: none; }
+:root .pc-sheet-backdrop[data-closing] .pc-sheet { animation: pc-down .16s var(--pc-arrive) forwards; }
+:root .pc-sheet-backdrop[data-closing] .pc-sheet-side { animation: pc-side-out .18s var(--pc-arrive) forwards; }
 @keyframes pc-dim-out { to { background-color: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }
+@keyframes pc-side-out { to { transform: translateX(100%); opacity: 0; } }
 @keyframes pc-down { to { transform: translateY(24px); opacity: 0; } }
 
 @media (min-width: 1280px) { .pc-member-panel { animation: pc-panel-in .24s var(--pc-arrive); } }
 @keyframes pc-panel-in { from { opacity: 0; translate: 24px 0; } }
+
+:root :is(.pc-attach-menu, .pc-emoji-panel, .pc-join-list, .pc-hover-card)[data-closing], :root .pc-msg-layer[data-closing] .pc-msg-card { animation: pc-away var(--t-quick) ease-out forwards !important; }
+@keyframes pc-away { to { opacity: 0; scale: .96; } }
+:root [data-closing]:is(.pc-attach-menu, .pc-emoji-panel, .pc-join-list, .pc-hover-card, .pc-msg-layer, .pc-member-panel) { pointer-events: none; }
+@media (min-width: 1280px) { :root .pc-member-panel[data-closing] { animation: pc-panel-out var(--t-quick) ease-out forwards; } }
+@keyframes pc-panel-out { to { opacity: 0; translate: 24px 0; } }
+@media (prefers-reduced-motion: reduce) {
+  :root :is(.pc-attach-menu, .pc-emoji-panel, .pc-join-list, .pc-hover-card, .pc-member-panel)[data-closing], :root .pc-msg-layer[data-closing] .pc-msg-card { animation: pc-gone var(--t-quick) ease-out forwards !important; }
+}
+@keyframes pc-gone { to { opacity: 0; } }
 
 .pc-dm-state > .card { animation: pc-rise .22s var(--pc-arrive); }

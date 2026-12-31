@@ -1,16 +1,19 @@
+import { RemoveSheet } from '../../components/RemoveSheet';
+import { useGiveUp } from '../../components/useGiveUp';
 import { Loading, Pic } from '../../components/Loading';
 import { placeOffRow } from './readers';
 import { DownloadIcon, MenuIcon } from '../../components/icons';
 import { useDownload } from './reveal';
 import { usePhotoSave } from './usePhotoSave';
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, type NavigateFunction } from 'react-router';
 import type { InviteFound, InviteLookup, MemberInfo, RoomEmailInviteView, MessageInfo, ReportReason, UserStatus } from '@app/shared';
 import { REACTIONS } from '@app/shared';
 import { Avatar, FormField, Sheet, toast, ShoutCloud, CHAT_EMOJIS } from '../../components/ui';
 import { Star } from '../../components/Star';
 import { TheirStars } from '../../components/TheirStars';
-import { dropPage, onPageBack, pushPage } from '../../lib/pageHistory';
+import { onPageBack, pushPage, releasePage } from '../../lib/pageHistory';
+import { Leaving, LEAVE } from '../../lib/leaving';
 import { api, ApiError, APP_BASE, refusedWhileActing, uuid } from '../../lib/api';
 import { copy, fill } from '../../copy';
 import { useSession } from '../../lib/sessionContext';
@@ -26,8 +29,11 @@ import { shrinkPhoto } from './shrink';
 import { still } from '../../lib/still';
 import { type Shrinker, videoShrinker } from './videoShrink';
 import { publicBase } from '../../lib/native.ts';
+import { darkMedia } from '../../lib/theme';
+import giphyDay from '../../assets/giphy/Poweredby_640px-White_HorizText.png';
+import giphyNight from '../../assets/giphy/Poweredby_640px-Black_HorizText.png';
 
-function MenuCard({ anchor, mine, label, onClose, children }: { anchor: HTMLElement; mine: boolean; label: string; onClose: () => void; children: React.ReactNode }) {
+function MenuCard({ anchor, mine, label, onClose, children, 'data-closing': closing, inert }: { anchor: HTMLElement; mine: boolean; label: string; onClose: () => void; children: React.ReactNode; 'data-closing'?: string; inert?: boolean }) {
   const layer = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const pressed = useRef(false);
@@ -37,7 +43,7 @@ function MenuCard({ anchor, mine, label, onClose, children }: { anchor: HTMLElem
     const el = card.current;
     if (!el || !layer.current) return;
     if (!anchor.isConnected) return close.current();
-    if (!layer.current.matches(':popover-open')) layer.current.showPopover();
+    if (layer.current.showPopover && !layer.current.matches(':popover-open')) layer.current.showPopover();
     const v = window.visualViewport!;
     el.style.maxHeight = `${v.height - 16}px`;
     const r = anchor.getBoundingClientRect();
@@ -55,6 +61,7 @@ function MenuCard({ anchor, mine, label, onClose, children }: { anchor: HTMLElem
   at.current = place;
   useLayoutEffect(() => at.current());
   useEffect(() => {
+    if (closing != null) return;
     const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
     const width = innerWidth;
     const move = () => at.current();
@@ -81,15 +88,18 @@ function MenuCard({ anchor, mine, label, onClose, children }: { anchor: HTMLElem
       document.removeEventListener('scroll', move, true);
       window.visualViewport!.removeEventListener('resize', move);
       window.visualViewport!.removeEventListener('scroll', move);
+      if (layer.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
       if (byKeyboard && (!document.activeElement || document.activeElement === document.body)) more?.focus({ preventScroll: true });
     };
-  }, [anchor]);
+  }, [anchor, closing]);
   const outside = (e: { target: EventTarget; currentTarget: EventTarget }) => e.target === e.currentTarget;
   return (
     <div
       ref={layer}
       popover="manual"
       className="pc-msg-layer"
+      data-closing={closing}
+      inert={inert}
       onPointerDown={() => (pressed.current = true)}
       onMouseDown={(e) => outside(e) && e.preventDefault()}
       onClickCapture={(e) => {
@@ -129,60 +139,75 @@ export function MessageMenu(props: {
   const m = props.m;
   const download = useDownload(m, { teen: props.teen, mine: props.mine, hold: false });
   const photo = usePhotoSave();
-  if (!m || !props.anchor) return null;
-  const card = { key: m.id, anchor: props.anchor, mine: props.mine, label: m.handle ?? copy.chat.deletedMember, onClose: props.onClose };
-  const handle = m.handle ?? copy.chat.deletedMember;
-  const run = (fn: () => void) => () => {
-    fn();
-    props.onClose();
-  };
-  if (m.deleted && look) return null;
-  if (m.deleted) {
+  const shown = menu();
+  const close = useRef(props.onClose);
+  close.current = props.onClose;
+  useEffect(() => {
+    if (!shown) return;
+    pushPage();
+    const off = onPageBack(() => close.current());
+    return () => {
+      off();
+      releasePage();
+    };
+  }, [!shown]);
+  return <Leaving>{shown}</Leaving>;
+  function menu() {
+    if (!m || !props.anchor) return null;
+    const card = { key: m.id, anchor: props.anchor, mine: props.mine, label: m.handle ?? copy.chat.deletedMember, onClose: props.onClose };
+    const handle = m.handle ?? copy.chat.deletedMember;
+    const run = (fn: () => void) => () => {
+      fn();
+      props.onClose();
+    };
+    if (m.deleted && look) return null;
+    if (m.deleted) {
+      return (
+        <MenuCard {...card}>
+          <div className="pc-menu">
+            <button onClick={run(() => props.onReport(m))}><MenuIcon name="report" />{copy.chat.menu.report}</button>
+          </div>
+        </MenuCard>
+      );
+    }
+    if (props.gone && look && !m.body && !download) return null;
     return (
       <MenuCard {...card}>
+        {!props.gone && (!__HUB__ || (!props.mine && m.id > 0)) && <div className="pc-react-row" role="group" aria-label={copy.chat.menu.react}>
+          {REACTIONS.map((e) => (
+            <button key={e} className="pc-react-pick" onClick={run(() => props.onReact(m, e))} aria-label={`${copy.chat.menu.react} ${e}`}>
+              {e}
+            </button>
+          ))}
+        </div>}
         <div className="pc-menu">
-          <button onClick={run(() => props.onReport(m))}><MenuIcon name="report" />{copy.chat.menu.report}</button>
+          {!props.gone && <button onClick={run(() => props.onReply(m))}><MenuIcon name="reply" />{copy.chat.menu.reply}</button>}
+          {m.body && (
+            <button onClick={run(() => void navigator.clipboard.writeText(m.body ?? '').then(() => toast(copy.chat.copied), () => toast(copy.errors.generic)))}><MenuIcon name="copy" />{copy.chat.menu.copy}</button>
+          )}
+          {!__HUB__ && download && (
+            <a href={download.href} download={download.name} aria-busy={download.photo && photo.busy ? true : undefined} onClick={(e) => { if (download.photo) photo.save(e, download.href, download.name); setTimeout(props.onClose); }}><DownloadIcon size={20} />{copy.chat.download}</a>
+          )}
+          {canEdit(m, { hub: __HUB__, mine: props.mine, can: Boolean(props.onEdit) }) && (
+            <button onClick={run(() => props.onEdit?.(m))}><MenuIcon name="edit" />{copy.chat.menu.edit}</button>
+          )}
+          {!__HUB__ && !props.mine && m.userId && !look && (
+            <>
+              <button aria-label={fill(copy.chat.menu.mute, { handle })} onClick={run(() => props.onMute(m.userId!, handle))}><MenuIcon name="mute" />{copy.chat.menu.muteShort}</button>
+              <button onClick={run(() => props.onReport(m))}><MenuIcon name="report" />{copy.chat.menu.report}</button>
+              {props.onVote && !props.gone && <button onClick={run(() => props.onVote?.(m.userId!, handle))}><MenuIcon name="vote" />{fill(copy.chat.menu.vote, { handle })}</button>}
+            </>
+          )}
+          {props.mine && m.id > 0 && !look && (
+            <button className="pc-danger" onClick={run(() => props.onDelete(m))}><MenuIcon name="trash" />{copy.chat.menu.delete}</button>
+          )}
+          {canHide(m, { hub: __HUB__, mine: props.mine, can: Boolean(props.onHide) }) && (
+            <button onClick={run(() => props.onHide?.(m))}><MenuIcon name="trash" />{copy.chat.menu.hide}</button>
+          )}
         </div>
       </MenuCard>
     );
   }
-  if (props.gone && look && !m.body && !download) return null;
-  return (
-    <MenuCard {...card}>
-      {!props.gone && (!__HUB__ || (!props.mine && m.id > 0)) && <div className="pc-react-row" role="group" aria-label={copy.chat.menu.react}>
-        {REACTIONS.map((e) => (
-          <button key={e} className="pc-react-pick" onClick={run(() => props.onReact(m, e))} aria-label={`${copy.chat.menu.react} ${e}`}>
-            {e}
-          </button>
-        ))}
-      </div>}
-      <div className="pc-menu">
-        {!props.gone && <button onClick={run(() => props.onReply(m))}><MenuIcon name="reply" />{copy.chat.menu.reply}</button>}
-        {m.body && (
-          <button onClick={run(() => void navigator.clipboard.writeText(m.body ?? '').then(() => toast(copy.chat.copied)))}><MenuIcon name="copy" />{copy.chat.menu.copy}</button>
-        )}
-        {!__HUB__ && download && (
-          <a href={download.href} download={download.name} aria-busy={download.photo && photo.busy ? true : undefined} onClick={(e) => { if (download.photo) photo.save(e, download.href, download.name); setTimeout(props.onClose); }}><DownloadIcon size={20} />{copy.chat.download}</a>
-        )}
-        {canEdit(m, { hub: __HUB__, mine: props.mine, can: Boolean(props.onEdit) }) && (
-          <button onClick={run(() => props.onEdit?.(m))}><MenuIcon name="edit" />{copy.chat.menu.edit}</button>
-        )}
-        {!__HUB__ && !props.mine && m.userId && !look && (
-          <>
-            <button aria-label={fill(copy.chat.menu.mute, { handle })} onClick={run(() => props.onMute(m.userId!, handle))}><MenuIcon name="mute" />{copy.chat.menu.muteShort}</button>
-            <button onClick={run(() => props.onReport(m))}><MenuIcon name="report" />{copy.chat.menu.report}</button>
-            {props.onVote && !props.gone && <button onClick={run(() => props.onVote?.(m.userId!, handle))}><MenuIcon name="vote" />{fill(copy.chat.menu.vote, { handle })}</button>}
-          </>
-        )}
-        {props.mine && m.id > 0 && !look && (
-          <button className="pc-danger" onClick={run(() => props.onDelete(m))}><MenuIcon name="trash" />{copy.chat.menu.delete}</button>
-        )}
-        {canHide(m, { hub: __HUB__, mine: props.mine, can: Boolean(props.onHide) }) && (
-          <button className="pc-danger" onClick={run(() => props.onHide?.(m))}><MenuIcon name="trash" />{copy.chat.menu.hide}</button>
-        )}
-      </div>
-    </MenuCard>
-  );
 }
 
 export function EditsSheet({ messageId, onClose }: { messageId: number | null; onClose: () => void }) {
@@ -202,9 +227,10 @@ export function EditsSheet({ messageId, onClose }: { messageId: number | null; o
     );
     return () => { live = false; };
   }, [messageId]);
+  const late = useGiveUp(messageId != null && !rows, messageId);
   return (
     <Sheet open={messageId != null} onClose={onClose} title={copy.chat.editsTitle}>
-      {failed && <p className="msg err" role="status">{copy.errors.generic}</p>}
+      {(failed || late) && <p className="msg err" role="status">{copy.errors.generic}</p>}
       {!rows && !failed && <Loading size={56} />}
       {rows && (
         <ul className="pc-vers">
@@ -249,8 +275,8 @@ export function DeleteSheet({ target, onClose, onDeleted }: { target: MessageInf
     <Sheet open onClose={busy ? () => undefined : onClose} closeDisabled={busy} title={copy.chat.deleteTitle}>
       <p>{copy.chat.deleteBody}</p>
       {state === 'failed' && <p className="msg err" role="status">{copy.errors.generic}</p>}
-      <button ref={del} className="btn block" disabled={busy} aria-busy={busy} onClick={() => void send()}>{copy.chat.menu.delete}</button>
-      <button ref={cancel} className="btn ghost block" disabled={busy} onClick={onClose}>{copy.chat.deleteCancel}</button>
+      <button ref={cancel} className="btn block" disabled={busy} onClick={onClose}>{copy.chat.deleteCancel}</button>
+      <button ref={del} className="btn ghost block pc-danger" disabled={busy} aria-busy={busy} onClick={() => void send()}>{copy.chat.deleteConfirm}</button>
       <span className="visually-hidden" role="status">{busy ? copy.chat.sending : ''}</span>
     </Sheet>
   );
@@ -283,7 +309,7 @@ export function ReportSheet({ target, onClose }: { target: ReportTarget | null; 
     }
   };
   return (
-    <Sheet open onClose={onClose} title={title}>
+    <Sheet open onClose={onClose} title={title} keepTyped={state !== 'done' && note.trim() !== ''}>
       {state === 'done' ? (
         <>
           <p role="status">{copy.report.done}</p>
@@ -318,6 +344,12 @@ export function StartVoteSheet({ target, groupId, onClose, onStarted }: { target
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [forWhom, setForWhom] = useState(target);
+  if (forWhom !== target) {
+    setForWhom(target);
+    setReason('');
+    setError(null);
+  }
   if (!target) return null;
   const start = async () => {
     setBusy(true);
@@ -334,20 +366,20 @@ export function StartVoteSheet({ target, groupId, onClose, onStarted }: { target
     }
   };
   return (
-    <Sheet open onClose={onClose} title={fill(copy.vote.startTitle, { handle: target.handle })}>
+    <Sheet open onClose={onClose} title={fill(copy.vote.startTitle, { handle: target.handle })} keepTyped={reason.trim() !== ''}>
       <p>{fill(copy.vote.startBody, { handle: target.handle })}</p>
       <FormField id="vote-reason" label={fill(copy.vote.reason, { handle: target.handle })} error={error}>
         <textarea id="vote-reason" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} aria-describedby="vote-reason-err" />
       </FormField>
-      <div className="row">
-        <button className="btn ghost" onClick={onClose}>{copy.vote.cancel}</button>
-        <button className="btn" onClick={() => void start()} disabled={busy} aria-busy={busy}>{copy.vote.start}</button>
-      </div>
+      <button className="btn block" onClick={onClose}>{copy.vote.cancel}</button>
+      <button className="btn ghost block pc-danger" onClick={() => void start()} disabled={busy} aria-busy={busy}>{copy.vote.start}</button>
     </Sheet>
   );
 }
 
 export function MembersList(props: {
+  blocked: ReadonlySet<number>;
+  onToggleBlock?: (m: MemberInfo) => void;
   groupId: number;
   meId: number;
   teenGroup: boolean;
@@ -359,11 +391,13 @@ export function MembersList(props: {
   onProfile?: (m: MemberInfo) => void;
 }) {
   const { acting } = useSession();
+  const as = useSpeakingAs();
   const [members, setMembers] = useState<MemberInfo[]>([]);
   const [q, setQ] = useState('');
   const [invited, setInvited] = useState<RoomEmailInviteView[]>([]);
-  const load = () => api.get<MemberInfo[]>(`/api/groups/${props.groupId}/members`).then(setMembers, () => undefined);
-  const loadInvited = () => (acting ? undefined : api.get<RoomEmailInviteView[]>(`/api/groups/${props.groupId}/email-invites`).then(setInvited, () => undefined));
+  const [got, setGot] = useState({ members: false, invited: Boolean(acting) });
+  const load = () => api.get<MemberInfo[]>(`/api/groups/${props.groupId}/members`).then(setMembers, () => undefined).finally(() => setGot((g) => ({ ...g, members: true })));
+  const loadInvited = () => (acting ? undefined : api.get<RoomEmailInviteView[]>(`/api/groups/${props.groupId}/email-invites`).then(setInvited, () => undefined).finally(() => setGot((g) => ({ ...g, invited: true }))));
   useEffect(() => {
     void load();
     void loadInvited();
@@ -380,7 +414,7 @@ export function MembersList(props: {
   };
   const toggleMute = async (m: MemberInfo) => {
     if (m.muted) await api.del(`/api/mutes/${m.id}`);
-    else await api.post(`/api/mutes/${m.id}`);
+    else await api.post(`/api/mutes/${m.id}`, { as });
     props.onChanged();
   };
   const toggleAccept = async (m: MemberInfo) => {
@@ -397,12 +431,13 @@ export function MembersList(props: {
   const hover = useMemberHover(props.groupId);
   const carded = members.find((x) => x.id === hover.shown?.m.id) ?? hover.shown?.m;
   const actions = (m: MemberInfo) => (
-    <MemberActions m={m} meId={props.meId} teenGroup={props.teenGroup} onProfile={props.onProfile} onMute={toggleMute} onAccept={toggleAccept} onReport={props.onReport} onVote={props.onVote} />
+    <MemberActions m={m} meId={props.meId} blocked={props.blocked.has(m.id)} teenGroup={props.teenGroup} onProfile={props.onProfile} onMute={toggleMute} onAccept={toggleAccept} onReport={props.onReport} onVote={props.onVote} onBlock={props.onToggleBlock && (() => props.onToggleBlock!(m))} />
   );
   return (
     <div className="stack">
       <label htmlFor="member-search" className="visually-hidden">Search members</label>
-      <input id="member-search" className="pc-member-search" type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Search members" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input id="member-search" className="pc-member-search" type="search" enterKeyHint="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Search members" value={q} onChange={(e) => setQ(e.target.value)} />
+      {members.length > 0 && !shown.length && <p className="note" role="status">{copy.chat.noMember}</p>}
       <ul className="pc-members">
         {shown.map((m) => (
           <li key={m.id}>
@@ -420,6 +455,7 @@ export function MembersList(props: {
           </li>
         ))}
       </ul>
+      {!(got.members && got.invited) && <Loading key={props.groupId} size={56} again={() => (void load(), void loadInvited())} />}
       {invited.length > 0 && (
         <section aria-label={copy.chat.invitedGroup}>
           <h3>{copy.chat.invitedGroup}</h3>
@@ -442,35 +478,87 @@ export function MembersList(props: {
   );
 }
 
-export function MemberActions({ m, meId, teenGroup, onProfile, onMute, onAccept, onReport, onVote }: {
+function personActions(p: {
+  who: { id: number; handle: string; ai?: unknown };
+  status: UserStatus | null | undefined;
+  big?: boolean;
+  gone?: boolean;
+  blocked: boolean;
+  muted: boolean;
+  look: boolean;
+  teenGroup?: boolean;
+  accepted?: boolean;
+  navigate: NavigateFunction;
+  as: ReturnType<typeof useSpeakingAs>;
+  before?: () => void;
+  onProfile?: () => void;
+  onMute: () => void;
+  onReport: () => void;
+  onBlock?: () => void;
+  onVote?: () => void;
+  onAccept?: () => void;
+}) {
+  const { id, handle: name, ai } = p.who;
+  const cls = p.big ? 'btn ghost' : 'btn ghost small';
+  const only = !p.gone && p.status === null && !ai && !p.blocked;
+  const report = !p.look && <button className={cls} style={only && p.big ? { gridColumn: '1 / -1' } : undefined} onClick={p.onReport}>{copy.chat.menu.report}</button>;
+  const profile = p.onProfile && <button className={cls} onClick={p.onProfile}>{copy.profile.viewProfile}</button>;
+  if (only) return <>{profile}{report}</>;
+  const refuse = () => toast(fill(copy.direct.blockedMessage, { name }));
+  const message = async () => {
+    if (p.blocked) return refuse();
+    p.before?.();
+    await openDirect(p.navigate, id, p.as);
+  };
+  return (
+    <>
+      {!p.gone && (ai ? p.big && <span /> : <button className={cls} aria-disabled={p.blocked || undefined} style={p.blocked ? { opacity: 0.6 } : undefined} onClick={() => void message()}>{copy.direct.message}</button>)}
+      {!p.gone && !ai && <MessageAnonButton userId={id} navigate={p.navigate} className={cls} before={p.before} blocked={p.blocked ? refuse : undefined} />}
+      {profile}
+      {!p.look && <button className={cls} disabled={p.blocked} aria-label={p.blocked || p.muted ? undefined : `${copy.chat.cardMute} ${name}`} onClick={p.onMute}>{p.blocked ? copy.direct.muted : p.muted ? copy.chat.unmute : copy.chat.cardMute}</button>}
+      {report}
+      {!p.look && p.onBlock && <button className={cls} onClick={p.onBlock}>{p.blocked ? copy.direct.unblock : copy.direct.block}</button>}
+      {!p.look && !p.gone && p.onVote && <button className={cls} aria-label={`${copy.chat.cardVote} ${name}`} onClick={p.onVote}>{copy.chat.cardVote}</button>}
+      {!p.look && !p.gone && p.teenGroup && p.onAccept && p.accepted !== undefined && (
+        <button className={cls} onClick={p.onAccept}>{p.accepted ? `Remove ${name} from accepted` : fill(copy.teen.accept, { handle: name })}</button>
+      )}
+    </>
+  );
+}
+
+export function MemberActions({ m, meId, blocked, teenGroup, onProfile, onMute, onAccept, onReport, onVote, onBlock }: {
   m: MemberInfo;
   meId: number;
+  blocked: boolean;
   teenGroup: boolean;
   onProfile?: (m: MemberInfo) => void;
   onMute: (m: MemberInfo) => void | Promise<void>;
   onAccept: (m: MemberInfo) => void | Promise<void>;
   onReport: (userId: number) => void;
   onVote: (userId: number, handle: string) => void;
+  onBlock?: () => void;
 }) {
   const look = useSession().acting?.mode === 'view';
   const navigate = useNavigate();
   const { me } = useSession();
   const as = useSpeakingAs();
   if (m.id === meId || isMine(me, m.id)) return null;
-  const message = () => openDirect(navigate, m.id, as);
-  return (
-    <>
-      {!m.ai && <button className="btn ghost small" onClick={() => void message()}>{copy.direct.message}</button>}
-      {!m.ai && <MessageAnonButton userId={m.id} navigate={navigate} className="btn ghost small" />}
-      {onProfile && <button className="btn ghost small" onClick={() => onProfile(m)}>{copy.profile.viewProfile}</button>}
-      {!look && <button className="btn ghost small" aria-label={m.muted ? undefined : `${copy.chat.cardMute} ${m.handle}`} onClick={() => void onMute(m)}>{m.muted ? copy.chat.unmute : copy.chat.cardMute}</button>}
-      {teenGroup && (
-        <button className="btn ghost small" onClick={() => void onAccept(m)}>{m.accepted ? `Remove ${m.handle} from accepted` : fill(copy.teen.accept, { handle: m.handle })}</button>
-      )}
-      {!look && <button className="btn ghost small" onClick={() => onReport(m.id)}>{copy.chat.menu.report}</button>}
-      {!look && <button className="btn ghost small" aria-label={`${copy.chat.cardVote} ${m.handle}`} onClick={() => onVote(m.id, m.handle)}>{copy.chat.cardVote}</button>}
-    </>
-  );
+  const mute = async () => {
+    try {
+      await onMute(m);
+    } catch {
+      toast(copy.errors.generic);
+    }
+  };
+  return personActions({
+    who: m, status: __HUB__ ? undefined : m.status, blocked, muted: m.muted, look, teenGroup, accepted: m.accepted, navigate, as,
+    onProfile: onProfile && (() => onProfile(m)),
+    onMute: () => void mute(),
+    onReport: () => onReport(m.id),
+    onBlock,
+    onVote: () => onVote(m.id, m.handle),
+    onAccept: () => void onAccept(m),
+  });
 }
 
 let closeOpenCard: (() => void) | null = null;
@@ -544,7 +632,7 @@ export function MemberHoverCard({ hover, side, member, groupId, live, meId, chil
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !rect) return;
-    if (!el.matches(':popover-open')) el.showPopover();
+    if (el.showPopover && !el.matches(':popover-open')) el.showPopover();
     el.style.bottom = el.style.maxHeight = '';
     if (held) return void (el.style.left = el.style.top = el.style.transformOrigin = '');
     if (hover.shown?.off) return placeOffRow(el, rect);
@@ -587,9 +675,8 @@ export function MemberHoverCard({ hover, side, member, groupId, live, meId, chil
   useEffect(() => {
     if (hover.shown?.from?.isConnected === false && !ref.current?.matches(':hover')) hover.close();
   });
-  if (!member || !rect) return null;
   return (
-    <div
+    <Leaving>{member && rect ? <div
       ref={ref}
       popover="manual"
       className={held ? 'pc-hover-card is-held-open' : 'pc-hover-card'}
@@ -606,13 +693,17 @@ export function MemberHoverCard({ hover, side, member, groupId, live, meId, chil
       <AiPill ai={member.ai} />
       <StarterPill seeded={member.seeded} />
       {children(member)}
-    </div>
+    </div> : null}</Leaving>
   );
 }
 
 export interface ProfileWho { id: number; handle: string; avatar: string | null; avatarUrl: string | null; status?: UserStatus | null; ai?: { owner: string | null } | null; seeded?: boolean; shoutOut?: string | null; stars?: number }
 
-export function MemberPop({ who, gone, groupId, meId, status, muted, blocked, onClose, onReport, onMute, onBlock }: {
+export function BlockSheet({ name, onClose, onConfirm }: { name: string | null; onClose: () => void; onConfirm: () => Promise<unknown> }) {
+  return <RemoveSheet danger open={name != null} onCancel={onClose} title={fill(copy.direct.blockTitle, { name: name ?? '' })} text={copy.direct.blockBody} label={fill(copy.direct.blockConfirm, { name: name ?? '' })} onConfirm={() => onConfirm().then(onClose)} />;
+}
+
+export function MemberPop({ who, gone, groupId, meId, status, muted, blocked, teenGroup, accepted, onClose, onReport, onMute, onBlock, onVote, onAccept }: {
   who: ProfileWho | null;
   gone?: boolean;
   groupId: number;
@@ -623,7 +714,11 @@ export function MemberPop({ who, gone, groupId, meId, status, muted, blocked, on
   onClose: () => void;
   onReport: (userId: number) => void;
   onMute: (who: ProfileWho) => void | Promise<void>;
-  onBlock: (who: ProfileWho, on: boolean) => void | Promise<void>;
+  onBlock: (who: ProfileWho, on: boolean) => unknown;
+  teenGroup?: boolean;
+  accepted?: boolean;
+  onVote?: (userId: number, handle: string) => void;
+  onAccept?: () => void;
 }) {
   const look = useSession().acting?.mode === 'view';
   const nameId = useId();
@@ -650,11 +745,6 @@ export function MemberPop({ who, gone, groupId, meId, status, muted, blocked, on
   }, [url]);
   if (!who) return null;
   const name = who.handle;
-  const message = async () => {
-    if (blocked) return toast(fill(copy.direct.blockedMessage, { name }));
-    onClose();
-    await openDirect(navigate, who.id, as);
-  };
   const avatar = <Avatar emoji={who.avatar} imageUrl={who.avatarUrl} size={128} status={status} />;
   const own = who.id === meId || isMine(me, who.id);
   return (
@@ -671,27 +761,21 @@ export function MemberPop({ who, gone, groupId, meId, status, muted, blocked, on
           <TheirStars userId={who.id} groupId={groupId} name={name} stars={blocked || reportOnly ? undefined : who.stars} onOpen={onClose} />
           <AiPill ai={who.ai} />
           <StarterPill seeded={who.seeded} />
-          {!own && reportOnly && (
+          {!own && !(gone && look) && (
             <div className="pc-pop-grid">
-              {!look && <button className="btn ghost" style={{ gridColumn: '1 / -1' }} onClick={() => onReport(who.id)}>{copy.chat.menu.report}</button>}
-            </div>
-          )}
-          {!own && !reportOnly && !(gone && look) && (
-            <div className="pc-pop-grid">
-              {!gone && (who.ai ? <span /> : <button className="btn ghost" aria-disabled={blocked || undefined} style={blocked ? { opacity: 0.6 } : undefined} onClick={() => void message()}>{copy.direct.message}</button>)}
-              {!gone && !who.ai && <MessageAnonButton userId={who.id} navigate={navigate} className="btn ghost" before={onClose} blocked={blocked ? () => toast(fill(copy.direct.blockedMessage, { name })) : undefined} />}
-              {!look && <button className="btn ghost" disabled={blocked} onClick={() => void onMute(who)}>{blocked ? copy.direct.muted : muted ? copy.chat.unmute : fill(copy.chat.menu.mute, { handle: name })}</button>}
-              {!look && <button className="btn ghost" onClick={() => onReport(who.id)}>{copy.chat.menu.report}</button>}
-              {!look && <button className="btn ghost" onClick={() => (blocked ? void onBlock(who, false) : setConfirming(true))}>{blocked ? copy.direct.unblock : copy.direct.block}</button>}
+              {personActions({
+                who, status: who.status, big: true, gone, blocked, muted, look, teenGroup, accepted, navigate, as, before: onClose,
+                onMute: () => void onMute(who),
+                onReport: () => onReport(who.id),
+                onBlock: () => (blocked ? void onBlock(who, false) : setConfirming(true)),
+                onVote: onVote && (() => onVote(who.id, name)),
+                onAccept,
+              })}
             </div>
           )}
         </div>
       </Sheet>
-      <Sheet open={confirming} onClose={() => setConfirming(false)} title={fill(copy.direct.blockTitle, { name })}>
-        <p>{copy.direct.blockBody}</p>
-        <button className="btn block" onClick={() => (setConfirming(false), void onBlock(who, true))}>{copy.direct.block}</button>
-        <button className="btn ghost block" onClick={() => setConfirming(false)}>{copy.direct.cancel}</button>
-      </Sheet>
+      <BlockSheet name={confirming ? name : null} onClose={() => setConfirming(false)} onConfirm={async () => void (await onBlock(who, true))} />
       <ImageViewer src={viewing && url ? url.replace(/\?|$/, '/full$&') : null} fallback={url ?? undefined} alt={fill(copy.direct.viewPicture, { name })} onClose={() => setViewing(false)} />
     </>
   );
@@ -787,12 +871,21 @@ export function GifSheet({ open, chatId, onClose, onGif }: { open: boolean; chat
     };
   }, [typed, open, chatId]);
   const results = found && found.trend === !typed ? found.list : null;
+  const late = useGiveUp(open && !results, typed);
   return (
     <Sheet open={open} onClose={onClose} title={copy.chat.searchGifs}>
       <label htmlFor="gif-q" className="visually-hidden">{copy.chat.searchGifs}</label>
-      <input id="gif-q" className="pc-member-search" type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={copy.chat.searchGifs} value={q} onChange={(e) => setQ(e.target.value)} />
-      {sources?.giphy && <p className="note">{copy.chat.poweredGiphy}</p>}
-      {error && <p className="msg err" role="status">{error}</p>}
+      <input id="gif-q" className="pc-member-search" type="search" enterKeyHint="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={copy.chat.searchGifs} value={q} onChange={(e) => setQ(e.target.value)} />
+      { }
+      {sources?.giphy && (
+        <p className="note pc-giphy">
+          <picture>
+            <source srcSet={giphyNight} media={darkMedia()} />
+            <img src={giphyDay} alt={copy.chat.poweredGiphy} height={16} />
+          </picture>
+        </p>
+      )}
+      {(error || late) && <p className="msg err" role="status">{error ?? copy.chat.gifsFailed}</p>}
       {sources && !sources.giphy && <p className="muted">{copy.chat.gifsNotSetUp}</p>}
       {results && results.length === 0 && !error && sources?.giphy && <p className="muted">{copy.chat.noGifs}</p>}
       {!typed && results && results.length > 0 && <p className="note">{copy.chat.gifsTrending}</p>}
@@ -808,9 +901,10 @@ export function GifSheet({ open, chatId, onClose, onGif }: { open: boolean; chat
   );
 }
 
-export function EmojiPanel({ onClose, onPick, byKey }: { onClose: () => void; onPick: (e: string) => void; byKey: boolean }) {
+export function EmojiPanel({ onClose, onPick, byKey, 'data-closing': closing, inert }: { onClose: () => void; onPick: (e: string) => void; byKey: boolean; 'data-closing'?: string; inert?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (closing != null) return;
     if (byKey) ref.current?.querySelector('button')?.focus();
     const out = (e: Event) => !ref.current?.contains(e.target as Node) && onClose();
     const esc = (e: KeyboardEvent) => {
@@ -824,9 +918,9 @@ export function EmojiPanel({ onClose, onPick, byKey }: { onClose: () => void; on
       document.removeEventListener('pointerdown', out);
       document.removeEventListener('keydown', esc);
     };
-  }, [byKey, onClose]);
+  }, [byKey, onClose, closing]);
   return (
-    <div ref={ref} className="pc-emoji-panel" role="group" aria-label={copy.chat.menuEmoji} onPointerDown={(e) => e.preventDefault()}>
+    <div ref={ref} data-closing={closing} inert={inert} className="pc-emoji-panel" role="group" aria-label={copy.chat.menuEmoji} onPointerDown={(e) => e.preventDefault()}>
       <div className="pc-emoji-grid">
         {CHAT_EMOJIS.map((e) => (
           <button key={e} type="button" className="pc-emoji" aria-label={e} onClick={() => onPick(e)}>{e}</button>
@@ -834,6 +928,16 @@ export function EmojiPanel({ onClose, onPick, byKey }: { onClose: () => void; on
       </div>
     </div>
   );
+}
+
+export function leaveViewer(from: Element | null | undefined, done: () => void) {
+  const el = from?.closest?.('dialog');
+  if (!el?.animate) return done();
+  if (el.inert) return el.dataset.left != null ? done() : undefined;
+  el.inert = true;
+  const timing: KeyframeAnimationOptions = { duration: LEAVE, easing: 'ease-out', fill: 'forwards' };
+  if (!still()) for (const n of el.querySelectorAll('img, video')) n.animate({ scale: '.92' }, timing);
+  el.animate({ opacity: 0 }, timing).onfinish = () => ((el.dataset.left = ''), done());
 }
 
 export function ViewerShell({ className, label, onClose, onKeyDown, children }: {
@@ -851,12 +955,12 @@ export function ViewerShell({ className, label, onClose, onKeyDown, children }: 
     const opener = document.activeElement as HTMLElement | null;
     el.showModal();
     pushPage();
-    const off = onPageBack(() => close.current());
+    const off = onPageBack(() => leaveViewer(ref.current, () => close.current()));
     return () => {
       off();
       el.close();
       opener?.focus({ preventScroll: true });
-      queueMicrotask(() => el.open || void dropPage());
+      releasePage();
     };
   }, []);
   return (
@@ -865,7 +969,7 @@ export function ViewerShell({ className, label, onClose, onKeyDown, children }: 
       className={className}
       aria-label={label}
       onKeyDown={onKeyDown}
-      onCancel={(e) => (e.preventDefault(), onClose())}
+      onCancel={(e) => (e.preventDefault(), leaveViewer(e.currentTarget, onClose))}
       onClose={(e) => void (e.currentTarget.open || onClose())}
     >
       {children}
@@ -877,7 +981,7 @@ export function ImageViewer({ src, fallback, alt, onClose }: { src: string | nul
   if (!src) return null;
   return (
     <ViewerShell className="pc-viewer" label={alt} onClose={onClose}>
-      <button type="button" className="btn ghost pc-viewer-close" onClick={onClose}>{copy.chat.close}</button>
+      <button type="button" className="btn ghost pc-viewer-close" onClick={(e) => leaveViewer(e.currentTarget, onClose)}>{copy.chat.close}</button>
       <Pic src={src} alt={alt} onError={(e) => fallback && e.currentTarget.getAttribute('src') !== fallback && (e.currentTarget.src = fallback)} />
     </ViewerShell>
   );
@@ -1042,6 +1146,7 @@ function InviteBody({ groupId, confidential, onClose }: { groupId: number; confi
   const { me } = useSession();
   const [people, setPeople] = useState<Invitable[] | null>(null);
   const [peopleErr, setPeopleErr] = useState(false);
+  const late = useGiveUp(!people);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
@@ -1097,7 +1202,7 @@ function InviteBody({ groupId, confidential, onClose }: { groupId: number; confi
         </>
       )}
 
-      {peopleErr && <p className="msg err" role="status">{copy.errors.generic}</p>}
+      {(peopleErr || late) && <p className="msg err" role="status">{copy.errors.generic}</p>}
 
       {!people && !peopleErr && <Loading size={56} />}
       {people && people.length === 0 && <p className="note">{copy.chat.noContacts}</p>}
