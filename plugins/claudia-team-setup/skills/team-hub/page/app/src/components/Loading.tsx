@@ -1,11 +1,30 @@
-import { createElement, useState, type CSSProperties, type ImgHTMLAttributes } from 'react';
+import { createElement, useLayoutEffect, useRef, useState, type CSSProperties, type ImgHTMLAttributes } from 'react';
 import { copy } from '../copy';
+import { fadeOut } from './fadeOut';
+import { RetryButton } from './RetryButton';
+import { GIVE_UP_MS } from './useGiveUp';
 import './loading.css';
 
-export function Loading({ size = 84, over, full, quiet }: { size?: number; over?: boolean; full?: boolean; quiet?: boolean }) {
+export function Loading({ size = 84, over, full, mid, quiet, again, stay }: { size?: number; over?: boolean; full?: boolean; mid?: boolean; quiet?: boolean; again?: () => unknown; stay?: boolean }) {
   const word = copy.app.loading;
+  const el = useRef<HTMLSpanElement>(null);
+  const [gaveUp, setGaveUp] = useState(false);
+  useLayoutEffect(() => {
+    if (gaveUp || stay) return;
+    const node = el.current!;
+    const late = setTimeout(() => (fadeOut(node), setGaveUp(true)), GIVE_UP_MS);
+    return () => (clearTimeout(late), fadeOut(node));
+  }, [gaveUp, stay]);
+  const place = `${over ? ' over' : ''}${full ? ' full' : ''}${mid ? ' mid' : ''}`;
+  if (gaveUp)
+    return again ? (
+      <span className={`pc-late${place}`}>
+        <span role="status">{copy.app.slow}</span>
+        <RetryButton onClick={() => (setGaveUp(false), void again())} />
+      </span>
+    ) : null;
   return (
-    <span className={`pc-loading${over ? ' over' : ''}${full ? ' full' : ''}`} style={{ '--size': `${size}px` } as CSSProperties} role={quiet ? undefined : 'status'} aria-hidden={quiet || undefined}>
+    <span ref={el} className={`pc-loading${place}`} style={{ '--size': `${size}px` } as CSSProperties} role={quiet ? undefined : 'status'} aria-hidden={quiet || undefined}>
       <span className="pc-loading-ring" aria-hidden="true">
         { }
         <svg viewBox="-1 6 102 102">

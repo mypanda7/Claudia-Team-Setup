@@ -11,7 +11,7 @@ const capable = () => 'serviceWorker' in navigator && 'PushManager' in window &&
 
 export interface PushCalls {
   key: () => Promise<string>;
-  subscribe: (sub: PushSubscriptionJSON) => Promise<unknown>;
+  subscribe: (sub: PushSubscriptionJSON & { again?: true }) => Promise<unknown>;
   unsubscribe: (endpoint: string) => Promise<unknown>;
 }
 const APP: PushCalls = {
@@ -35,13 +35,13 @@ export async function pushState(id: number, calls = APP): Promise<PushState> {
   return wanted(id) && Notification.permission === 'granted' && (await current()) ? 'on' : 'off';
 }
 
-async function subscribe(calls: PushCalls): Promise<void> {
+async function subscribe(calls: PushCalls, again?: true): Promise<void> {
   const applicationServerKey = await serverKey(calls);
   if (!applicationServerKey) throw new Error('push_off');
   await navigator.serviceWorker.register('/sw.js');
   const { pushManager } = await navigator.serviceWorker.ready;
   const sub = (await pushManager.getSubscription()) ?? (await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey }));
-  await calls.subscribe(sub.toJSON());
+  await calls.subscribe({ ...sub.toJSON(), again });
 }
 
 export async function turnOn(id: number, calls = APP): Promise<void> {
@@ -67,7 +67,7 @@ export async function syncPush(id: number, calls = APP): Promise<void> {
   if (app) return nativeSync(id, app);
   if (!capable()) return;
   try {
-    if (wanted(id) && Notification.permission === 'granted') await subscribe(calls);
+    if (wanted(id) && Notification.permission === 'granted') await subscribe(calls, true);
     else await (await current())?.unsubscribe();
     dispatchEvent(new Event('pc-push'));
   } catch {

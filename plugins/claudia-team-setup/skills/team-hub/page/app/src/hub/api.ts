@@ -32,8 +32,13 @@ export function initials(name: string) {
   return first.slice(0, 2).join('');
 }
 
-export type Contact = DirectSummary & { key: string; session: string; link?: string; room?: true; canStart?: boolean; attach?: string; asking?: boolean };
+export type Contact = DirectSummary & { place: number; key: string; session: string; link?: string; room?: true; canStart?: boolean; attach?: string; asking?: boolean };
 const ATTACH = /^[0-9a-f][0-9a-f-]{5,35}$/;
+const chatId = (key: string) => {
+  let h = 2166136261;
+  for (const ch of key) h = Math.imul(h ^ ch.codePointAt(0)!, 16777619);
+  return 1000 + ((h >>> 0) % 999000);
+};
 export const contact = (row: Row, i: number, chat: Chats): Contact => {
   const asking = (chat.convs[row.key] ?? []).some((m, _, c) => isOpen(m, c));
   return {
@@ -42,8 +47,9 @@ export const contact = (row: Row, i: number, chat: Chats): Contact => {
   link: typeof row.link === 'string' && LINK.test(row.link) ? row.link : undefined,
   canStart: row.start === true,
   attach: typeof row.attach === 'string' && ATTACH.test(row.attach) ? row.attach : undefined,
-  id: i + 1,
-  other: { id: i + 2, handle: row.name, ...picture(row, initials(row.name)), status: (STATUS[row.status] ?? null) as UserStatus | null, shoutOut: null, shortIntro: null },
+  id: chatId(row.key),
+  place: i + 1,
+  other: { id: chatId(row.key), handle: row.name, ...picture(row, initials(row.name)), status: (STATUS[row.status] ?? null) as UserStatus | null, shoutOut: null, shortIntro: null },
   state: 'open',
   asking,
   unread: !!chat.unread[row.key] || asking,
@@ -72,8 +78,14 @@ export const staleTeam = () => void (until = 0);
 export async function contacts() {
   const [{ rows: all }, chat] = await Promise.all([rows(), chats()]);
   const latest = (key: string) => chat.convs[key]?.at(-1)?.at ?? '';
-  const rooms = ROOMS.map((r) => ({ ...contact({ ...r, status: 'room', link: null }, roomId(r.key) - 1, chat), room: true as const }));
+  const rooms = ROOMS.map((r) => ({ ...contact({ ...r, status: 'room', link: null }, 0, chat), id: r.id, room: true as const }));
   return salesBelowTech([...all.map((row, i) => contact(row, i, chat)), ...rooms].sort((a, b) => latest(b.key).localeCompare(latest(a.key))));
+}
+
+export async function chatAt(place: number, name?: string): Promise<number | null> {
+  const all = (await contacts()).filter((c) => !c.room);
+  const found = name === undefined ? all.filter((c) => c.place === place) : all.filter((c) => c.other.handle === name);
+  return found.length === 1 ? found[0]!.id : null;
 }
 
 export async function roomMembers(id: number): Promise<Contact[] | null> {

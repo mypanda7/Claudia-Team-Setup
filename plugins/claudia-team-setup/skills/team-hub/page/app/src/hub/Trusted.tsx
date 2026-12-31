@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { BackIcon } from '../components/icons';
+import { Loading } from '../components/Loading';
 import { FormField, PasswordField, RetryButton, Sheet, toast } from '../components/ui';
+import { useGiveUp } from '../components/useGiveUp';
 import { copy } from '../copy';
-import { RemoveSheet } from '../features/admin/RemoveSheet';
+import { RemoveSheet } from '../components/RemoveSheet';
 import { chats, freshChats, phoneList, phoneOp, type Chats, type PhoneEvent, type PhoneList, type PhoneOp } from './chat';
 import { focusControl, focusWhenThere } from './focusBack';
 
@@ -120,6 +122,7 @@ export function Trusted({ back }: { back: string }) {
     }
   }, [navigate]);
   useEffect(() => poll(load), [load]);
+  const late = useGiveUp(!all);
 
   useEffect(() => void (sheet?.also && document.getElementById('hub-cancel')?.focus()), [sheet]);
 
@@ -189,12 +192,13 @@ export function Trusted({ back }: { back: string }) {
         <h1 tabIndex={-1}>Trusted devices</h1>
       </div>
       <p className="note">These devices can open Claudia from anywhere and do everything you can do here. Keep the list short.</p>
-      {down && (
+      {(down || late) && (
         <div className="pc-banner row spread wrap-row" role="alert">
           <span>{copy.chat.reconnecting}</span>
           {!document.documentElement.hasAttribute('data-hub-off') && <RetryButton onClick={() => void load()} />}
         </div>
       )}
+      {!all && !down && <Loading mid />}
       {all && (
         <>
           {!phone ? (

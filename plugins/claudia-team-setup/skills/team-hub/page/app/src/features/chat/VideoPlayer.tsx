@@ -1,3 +1,4 @@
+import { useGiveUp } from '../../components/useGiveUp';
 import { Loading } from '../../components/Loading';
 import { memo, useEffect, useRef, useState } from 'react';
 import { copy } from '../../copy';
@@ -18,6 +19,7 @@ export const VideoPlayer = memo(function VideoPlayer({ url, label, poster }: { u
   const [small, setSmall] = useState(false);
   const playing = useRef(false);
   const retried = useRef(0);
+  const late = useGiveUp(started && busy, url);
   const src = `${url}#t=0.1`;
 
   useEffect(() => {
@@ -96,7 +98,7 @@ export const VideoPlayer = memo(function VideoPlayer({ url, label, poster }: { u
         />
       )}
       {started && busy && !broken && <Loading over size={small ? 36 : 56} />}
-      {broken ? (
+      {broken || late ? (
         <button type="button" className="pc-video-over msg err" onClick={() => ((retried.current = Date.now()), setBroken(false), reload())}>
           {copy.errors.generic}
         </button>

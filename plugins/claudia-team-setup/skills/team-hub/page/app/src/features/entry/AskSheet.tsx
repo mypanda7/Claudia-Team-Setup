@@ -21,12 +21,14 @@ export function AskSheet({ groupId, code, title, noText, anon, onClose, onSent, 
   const [message, setMessage] = useState('');
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
+  const [sending, setSending] = useState(false);
   const { me } = useSession();
   const [asAnon, setAsAnon] = useState(anon ?? false);
   const [creating, setCreating] = useState(false);
   const send = async () => {
     if (busy.current) return;
     busy.current = true;
+    setSending(true);
     setError(null);
     try {
       await api.post(code ? `/api/invites/${code}/request` : `/api/groups/${groupId}/request`, { ...(noText ? {} : { message }), ...(code || asAnon || anon === false ? { anon: asAnon } : {}) });
@@ -39,6 +41,7 @@ export function AskSheet({ groupId, code, title, noText, anon, onClose, onSent, 
       else setError(err === 'parent_needed' ? copy.entry.parentNeeded : err === 'request_limit' ? copy.ask.limit : err === 'group_full' ? copy.list.full : copy.errors.generic);
     } finally {
       busy.current = false;
+      setSending(false);
     }
   };
   const anonSwitch = me && !me.isGuest && (
@@ -57,7 +60,7 @@ export function AskSheet({ groupId, code, title, noText, anon, onClose, onSent, 
         </div>
       )}
       {error && <p className="msg err" role="alert">{error}</p>}
-      <button className="btn">{copy.ask.send}</button>
+      <button className="btn" disabled={sending} aria-busy={sending}>{copy.ask.send}</button>
       <button type="button" className="btn ghost" onClick={onClose}>{copy.ask.cancel}</button>
     </form>
   );
@@ -73,7 +76,7 @@ export function AskSheet({ groupId, code, title, noText, anon, onClose, onSent, 
           {form}
         </section>
       ) : (
-        <Sheet open onClose={onClose} title={title} headExtra={anonSwitch} noClose>{form}</Sheet>
+        <Sheet open onClose={onClose} title={title} headExtra={anonSwitch} noClose keepTyped={message.trim() !== ''}>{form}</Sheet>
       )}
       <AnonProfileSheet open={creating} saveLabel={copy.anon.save} onClose={() => setCreating(false)} onSaved={() => (setCreating(false), setAsAnon(true))} />
     </>

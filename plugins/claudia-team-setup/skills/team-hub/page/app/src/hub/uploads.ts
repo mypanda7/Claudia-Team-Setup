@@ -8,16 +8,27 @@ import { keep, release, take, unsent, upload } from './chat';
 
 export const MAX_PICK = 10;
 
-let list: readonly Upload[] = [];
+const WORDS = 'pc-hub-words';
+let list: readonly Upload[] = keptWords();
+function keptWords(): Upload[] {
+  try {
+    return (JSON.parse(sessionStorage.getItem(WORDS) ?? '[]') as Upload[]).map((u) => ({ ...u, error: 'other' }));
+  } catch {
+    return [];
+  }
+}
 const subs = new Set<() => void>();
 const watching = new Map<number, number>();
 const PHOTO_MAX = 5 * 1024 * 1024;
 const ids = new Map<string, string>();
-const words = new Map<string, string>();
+const words = new Map<string, string>(list.map((u) => [u.sendId!, u.key]));
 let queue: Promise<unknown> = Promise.resolve();
 
 const emit = (next: readonly Upload[]) => {
   list = next;
+  try {
+    sessionStorage.setItem(WORDS, JSON.stringify(list.filter((u) => u.text != null && u.sentId == null)));
+  } catch {   }
   subs.forEach((f) => f());
 };
 const has = (key: string) => list.some((u) => u.key === key);
@@ -38,6 +49,20 @@ export function watchUploads(chatId: number, changed: () => void): () => void {
 export function dropUpload(key: string) {
   ids.delete(key);
   emit(list.filter((u) => u.key !== key));
+}
+
+export function clearUnsent(chatId: number): void {
+  for (const u of list) if (u.groupId === chatId && u.error) dropUpload(u.key);
+}
+
+export function removeText(key: string): (() => void) | undefined {
+  const i = list.findIndex((x) => x.key === key);
+  const u = list[i];
+  if (!u || u.text == null || !u.error) return;
+  dropUpload(key);
+  return () => {
+    if (!has(key)) emit([...list.slice(0, i), u, ...list.slice(i)]);
+  };
 }
 
 async function post(sendId: string) {

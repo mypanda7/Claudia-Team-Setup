@@ -40,12 +40,12 @@ const granted = async (p: P, ask: boolean) => {
   return r.receive === 'granted';
 };
 
-async function register(p: P, id: number): Promise<void> {
+async function register(p: P, id: number, again?: true): Promise<void> {
   const { api } = await import('./api');
   const phone = os() ?? 'android';
   if (phone === 'android') await p.createChannel?.(CHANNEL);
   const token = await registered(p);
-  await api.post('/api/push/subscribe', { platform: phone, token });
+  await api.post('/api/push/subscribe', { platform: phone, token, again });
   localStorage.setItem(TOKEN, token);
   localStorage.setItem(OWNER, String(id));
 }
@@ -106,7 +106,7 @@ export async function nativeOff(id: number, p: P): Promise<void> {
 
 export async function nativeSync(id: number, p: P): Promise<void> {
   try {
-    if (wants(localStorage.getItem(KEY(id))) && (await granted(p, false))) await register(p, id);
+    if (wants(localStorage.getItem(KEY(id))) && (await granted(p, false))) await register(p, id, true);
     else await drop(p);
     dispatchEvent(new Event('pc-push'));
   } catch {

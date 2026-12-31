@@ -27,6 +27,8 @@ export const setActId = (id: number) => void (actId = id);
 
 const waiting = new Map<string, Promise<unknown>>();
 
+const LIMIT_MS = 30_000;
+
 async function request<T>(method: string, path: string, body?: unknown, again = false): Promise<T> {
   const init: RequestInit = { method, credentials: API_BASE ? 'include' : 'same-origin', headers: adHeader() };
   if (body instanceof FormData) init.body = body;
@@ -39,15 +41,17 @@ async function request<T>(method: string, path: string, body?: unknown, again = 
   if (actId && method !== 'GET') (init.headers as Record<string, string>)['x-pc-act'] = String(actId);
   const whoMayChange = method !== 'GET' && /^\/api\/(auth\/|acting\/|me\/delete$|admin\/people\/\d+\/act$)/.test(path);
   if (whoMayChange) await holdSaved();
+  if (!(body instanceof FormData)) init.signal = AbortSignal.timeout?.(LIMIT_MS);
   let res: Response;
+  let text: string;
   try {
     res = await fetch(apiUrl(path), init);
+    text = await res.text();
   } catch {
     throw new ApiError(0, 'network');
   } finally {
     if (whoMayChange) await holdSaved();
   }
-  const text = await res.text();
   const data = text ? (JSON.parse(text, API_BASE ? nativeUrls(API_BASE) : adPage ? adUrls : undefined) as unknown) : null;
   if (res.status === 403 && (data as { error?: string } | null)?.error === 'not_while_acting') dispatchEvent(new Event('pc-not-while-acting'));
   if (res.headers.get('x-act-consent')) dispatchEvent(new Event('pc-act-consent'));

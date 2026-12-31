@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
+import { BrowserRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
@@ -24,6 +24,7 @@ import { copy } from '../copy';
 import { APP_BASE } from '../lib/api';
 import { SessionContext } from '../lib/sessionContext';
 import { applyMode, storedMode } from '../lib/theme';
+import { chatAt } from './api';
 import { session } from './session';
 import { teams } from './teams';
 import { Home } from './Home';
@@ -68,6 +69,21 @@ document.addEventListener('keydown', (e) => void (off() && e.key === 'Enter' && 
 
 notices.onMark = (name) => void hubPost('/api/notices', { key: name }).catch(() => {});
 const pullNotices = () => hubSigned<{ seen: string[] }>('/api/notices').then((r) => notices.adopt(r.seen), () => {});
+
+function Dm() {
+  const place = Number(useParams().id);
+  const name = (useLocation().state as { name?: string } | null)?.name;
+  const navigate = useNavigate();
+  const moved = place >= 1 && place <= 100;
+  useEffect(() => {
+    if (!moved) return;
+    let here = true;
+    const go = (id: number | null) => void (here && navigate(id ? `/dm/${id}` : '/', { replace: true }));
+    void chatAt(place, name).then(go, () => go(null));
+    return () => void (here = false);
+  }, [moved, place, name, navigate]);
+  return moved ? null : <DirectScreen />;
+}
 
 function Remembered() {
   const [now, setNow] = useState<'new'>();
@@ -115,7 +131,7 @@ function Hub() {
         <Routes>
           <Route element={<ChatLayout />}>
             <Route path="/" element={<ChatFrame kind="pc-panel-off"><Home /></ChatFrame>} />
-            <Route path="/dm/:id" element={<DirectScreen />} />
+            <Route path="/dm/:id" element={<Dm />} />
           </Route>
         </Routes>
       ) : at === 'trusted' ? (

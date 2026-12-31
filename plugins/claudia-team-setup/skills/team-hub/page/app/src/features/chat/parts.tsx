@@ -25,8 +25,33 @@ import { useSession } from '../../lib/sessionContext';
 import { shortDate } from '../../lib/shortDate';
 import { quoteLook } from './edits';
 import { EditsSheet } from './sheets';
+import { removeText } from './uploads';
+import type { SendWhy } from './unsentStore';
 
 export const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+export function DayLine({ at }: { at: string }) {
+  const d = new Date(at);
+  const now = new Date();
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const text = d.toDateString() === now.toDateString() ? copy.chat.today
+    : d.toDateString() === yesterday.toDateString() ? copy.chat.yesterday
+    : d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+  return <h2 className="pc-day">{text}</h2>;
+}
+
+export function useQuietLog(loading: boolean): 'off' | undefined {
+  const [quiet, setQuiet] = useState(false);
+  useEffect(() => {
+    if (loading) {
+      setQuiet(true);
+      return;
+    }
+    const t = setTimeout(() => setQuiet(false), 500);
+    return () => clearTimeout(t);
+  }, [loading]);
+  return quiet ? 'off' : undefined;
+}
 
 export function SystemLine({ text, vars, flash }: { text: string; vars?: Record<string, string>; flash?: boolean }) {
   const line = vars ? text.split(/\[(\w+)\]/).map((t, i) => (i % 2 ? <bdi key={i} style={{ overflowWrap: 'anywhere' }}>{vars[t] ?? `[${t}]`}</bdi> : t)) : text;
@@ -43,10 +68,11 @@ function Quote({ of, onJumpTo }: { of: NonNullable<MessageInfo['replyTo']>; onJu
   const look = quoteLook(of);
   if (look === 'hidden') return <div className="pc-quote"><span>{copy.chat.messageYouDeleted}</span></div>;
   const handle = of.handle ?? copy.chat.deletedMember;
+  const words = of.body || (of.kind ? { upload: copy.chat.quotePhoto, video: copy.chat.quoteVideo, gif: copy.chat.menuGif }[of.kind] : '');
   return (
-    <button className="pc-quote" onClick={() => onJumpTo(of.id)} aria-label={look === 'before' ? fill(copy.chat.replyingToBefore, { handle, text: of.body ?? '' }) : undefined}>
+    <button className="pc-quote" onClick={() => onJumpTo(of.id)} aria-label={look === 'before' ? fill(copy.chat.replyingToBefore, { handle, text: words }) : undefined}>
       <strong>{handle}</strong>
-      {look === 'staff' ? <span>{copy.chat.removedByStaff}</span> : look === 'gone' ? <span className="pc-quote-gone">{copy.chat.messageGone}</span> : <span>{of.body ?? ''}</span>}
+      {look === 'staff' ? <span>{copy.chat.removedByStaff}</span> : look === 'gone' ? <span className="pc-quote-gone">{copy.chat.messageGone}</span> : <span>{words}</span>}
       {look === 'before' && <span className="pc-quote-before">{copy.chat.beforeEdit}</span>}
     </button>
   );
@@ -142,6 +168,7 @@ export function Covered({ m, look, onShow, onReport, onAccept }: {
   onReport: (child: boolean) => void;
   onAccept?: (userId: number, handle: string) => void;
 }) {
+  const viewing = useSession().acting?.mode === 'view';
   const handle = m.handle ?? copy.chat.deletedMember;
   const video = m.media?.kind === 'video';
   if (look === 'ok') return null;
@@ -150,7 +177,7 @@ export function Covered({ m, look, onShow, onReport, onAccept }: {
       <div className="pc-media-hidden">
         <p>{m.videoHidden ? copy.teen.hiddenVideo : copy.teen.hidden}</p>
         <div className="row wrap-row">
-          {m.userId && onAccept && <button className="btn ghost small" onClick={() => onAccept(m.userId!, handle)}>{fill(copy.teen.accept, { handle })}</button>}
+          {!viewing && m.userId && onAccept && <button className="btn ghost small" onClick={() => onAccept(m.userId!, handle)}>{fill(copy.teen.accept, { handle })}</button>}
           <button className="btn ghost small" onClick={() => onReport(false)}>{copy.chat.menu.report}</button>
         </div>
       </div>
@@ -195,6 +222,8 @@ export function MessageBubble(props: {
   teenViewer: boolean;
   pending?: 'sending' | 'failed';
   switched?: boolean;
+  why?: SendWhy;
+  onRemove?: (byKey: boolean) => void;
   onMenu: (anchor: HTMLElement) => void;
   onReply?: () => void;
   onRetry?: () => void;
@@ -327,7 +356,7 @@ export function MessageBubble(props: {
                 />
               )}
               {m.media && file && (
-                <div className="pc-media-hidden">
+                <div className="pc-media-hidden pc-file">
                   <p><bdi>{m.media.name}</bdi> ({formatBytes(m.media.bytes ?? 0)})</p>
                   <p className="note">{copy.chat.fileWarning}</p>
                   <div className="row wrap-row">
@@ -343,7 +372,7 @@ export function MessageBubble(props: {
               )}
             </>
           )}
-          {m.body && (__HUB__ ? <HubBody n={m.id} text={m.body} /> : <p className="pc-text">{linked(m.body, props.tags)}</p>)}
+          {m.body && (__HUB__ ? <HubBody n={m.id} text={m.body} /> : <p className="pc-text" dir="auto">{linked(m.body, props.tags)}</p>)}
           {!__HUB__ && m.preview && <LinkCard preview={m.preview} check={props.teenViewer && !mine} />}
         </>
       )}
@@ -352,7 +381,7 @@ export function MessageBubble(props: {
   const under = (
     <>
       {props.pending === 'failed' && (
-        <button className="pc-failed" onClick={props.onRetry}>{props.switched ? copy.chat.notSentSwitched : copy.chat.notSent}</button>
+        <Unsent line={failedLine(props.why, props.switched)} onRetry={props.onRetry} onRemove={props.onRemove} />
       )}
       {!m.deleted && !isPulled(m) && m.reactions.length > 0 && (
         <div className="pc-reactions">
@@ -371,7 +400,7 @@ export function MessageBubble(props: {
     </>
   );
   const more = m.id > 0 && hasMenu && (
-  <button className={`icon-btn pc-more pc-edge${shown ? ' on' : ''}`} aria-label={fill(copy.chat.menu.more, { handle })} onClick={(e) => props.onMenu(e.currentTarget)}>
+  <button className={`icon-btn pc-more pc-edge${shown ? ' on' : ''}`} aria-label={fill(copy.chat.menu.more, { handle })} aria-haspopup="dialog" onClick={(e) => props.onMenu(e.currentTarget)}>
     <MoreIcon size={20} />
   </button>
 );
@@ -463,7 +492,7 @@ export function CancelVote({ url, label = copy.vote.cancelVote, onChanged }: { u
   const [busy, setBusy] = useState(false);
   const cancel = async () => {
     setBusy(true);
-    await api.post(url).catch((e: unknown) => (e instanceof ApiError && e.code === 'vote_closed' ? undefined : toast(copy.errors.generic)));
+    await api.post(url).catch(voteFailed);
     setBusy(false);
     onChanged();
   };
@@ -495,7 +524,7 @@ export function VoteCard({ vote, isTarget, onChanged, onReply, drop, tally }: { 
   const blocked = useBlocked();
   const cast = async (choice: 'remove' | 'keep') => {
     setBusy(true);
-    await api.post(`/api/votes/${vote.id}/ballot`, { choice }).catch(() => undefined);
+    await api.post(`/api/votes/${vote.id}/ballot`, { choice }).catch(voteFailed);
     setBusy(false);
     onChanged();
   };
@@ -506,7 +535,7 @@ export function VoteCard({ vote, isTarget, onChanged, onReply, drop, tally }: { 
     <section ref={card} className={drop ? 'pc-vote pc-drop' : 'pc-vote'} id="vote-card" aria-labelledby="vote-title" tabIndex={-1}>
       <h2 id="vote-title">{isTarget ? copy.vote.targetTitle : fill(copy.vote.cardTitle, { handle: vote.targetHandle })}</h2>
       {vote.reason && <p className="note">{fill(copy.vote.reasonLabel, { reason: vote.reason })}</p>}
-      <p className="pc-timer">{fill(copy.vote.left, { time: left })}</p>
+      <p className="pc-timer" aria-live="off">{fill(copy.vote.left, { time: left })}</p>
       <p>{fillBumps(copy.vote.counts, { x: vote.removeCount, y: vote.keepCount }, tally)}</p>
       <div className="pc-progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={Math.min(vote.removeCount, total)} aria-label={fill(copy.vote.needed, { z: vote.needed })}>
         <span style={{ width: `${Math.min(100, (vote.removeCount / total) * 100)}%` }} />
@@ -571,7 +600,7 @@ export function EditCount({ edit, tally }: { edit: RoomEditInfo; tally?: Record<
   const left = useCountdown(edit.endsAt);
   return (
     <>
-      <p className="pc-timer">{fill(copy.vote.left, { time: left })}</p>
+      <p className="pc-timer" aria-live="off">{fill(copy.vote.left, { time: left })}</p>
       <p>{fillBumps(copy.rejoin.said, { x: edit.yes }, tally)}</p>
       <p className="note">{fill(copy.rejoin.needed, { z: edit.needed })}</p>
     </>
@@ -583,7 +612,7 @@ export function EditVoteCard({ edit, picture, onChanged, drop, tally }: { edit: 
   const blocked = useBlocked();
   const cast = async (choice: 'yes' | 'no') => {
     setBusy(true);
-    await api.post(`/api/room-edits/${edit.id}/ballot`, { choice }).catch(() => undefined);
+    await api.post(`/api/room-edits/${edit.id}/ballot`, { choice }).catch(voteFailed);
     setBusy(false);
     onChanged();
   };
@@ -673,7 +702,7 @@ export function RejoinCard({ r, onChanged, drop, tally, myHandle, onReport }: { 
   const title = fill(r.kind === 'rejoin' ? copy.rejoin.asks : r.kind === 'ask_to_join' ? copy.rejoin.asksJoin : ai ? copy.rejoin.asksAi : copy.rejoin.asksInvite, { handle: r.handle, owner: r.proposer ?? '' });
   const toggle = async (side: 'yes' | 'no' = 'yes') => {
     setBusy(true);
-    await api.post(`/api/requests/${r.id}/${side}`, { [side]: !(side === 'yes' ? r.iSaidYes : r.iSaidNo) }).catch(() => undefined);
+    await api.post(`/api/requests/${r.id}/${side}`, { [side]: !(side === 'yes' ? r.iSaidYes : r.iSaidNo) }).catch(voteFailed);
     setBusy(false);
     onChanged();
   };
@@ -739,6 +768,26 @@ export function RejoinCard({ r, onChanged, drop, tally, myHandle, onReport }: { 
   );
 }
 
+const failedLine = (why?: SendWhy, switched?: boolean) => (switched ? copy.chat.notSentSwitched : why === 'offline' ? copy.chat.notSentOffline : why === 'fast' ? copy.chat.notSentFast : copy.chat.notSent);
+
+function Unsent({ line, onRetry, onRemove }: { line: string; onRetry?: () => void; onRemove?: (byKey: boolean) => void }) {
+  return (
+    <div className="row pc-unsent">
+      <button type="button" className="pc-failed" onClick={onRetry}>{line}</button>
+      {onRemove && <button type="button" className="btn ghost small" onClick={(e) => onRemove(e.detail === 0)}>{copy.chat.heldRemove}</button>}
+    </div>
+  );
+}
+
+export function removedToast(undo: (() => void) | undefined, byKey: boolean) {
+  if (!undo) return;
+  const box = (by: boolean | undefined) => by && requestAnimationFrame(() => document.getElementById('composer')?.focus());
+  box(byKey);
+  toast(copy.chat.removedUnsent, { label: copy.chat.undo, run: (k) => (undo(), void box(k)) }, false, 6000);
+}
+
+const voteFailed = (e: unknown) => (e instanceof ApiError && ['vote_closed', 'vote_not_found', 'request_not_found', 'request_closed'].includes(e.code) ? undefined : toast(copy.errors.generic));
+
 type PendingProps = { onCancel: (key: string) => void; onRetry: (key: string) => void };
 
 function PendingContent({ u, onRetry }: { u: Upload; onRetry: PendingProps['onRetry'] }) {
@@ -747,7 +796,7 @@ function PendingContent({ u, onRetry }: { u: Upload; onRetry: PendingProps['onRe
     <>
       {u.text != null || u.name ? <p className="pc-text">{u.text ?? u.name}</p> : <div className="pc-media">{u.video ? <video src={`${u.preview}#t=0.1`} preload="metadata" muted playsInline /> : <img src={u.preview} alt="" />}</div>}
       {u.text != null || u.error === 'reply' ? (
-        u.error ? <button className="pc-failed" onClick={() => onRetry(u.key)}>{copy.chat.notSent}</button> : <p className="note" role="status">{copy.chat.sending}</p>
+        u.error ? <Unsent line={failedLine(u.why)} onRetry={() => onRetry(u.key)} onRemove={u.text != null ? (byKey) => removedToast(removeText(u.key), byKey) : undefined} /> : <p className="note" role="status">{copy.chat.sending}</p>
       ) : error ? (
         <p className="msg err" role="status">{error}</p>
       ) : (

@@ -1,13 +1,20 @@
 
 let dropping: Promise<void> | null = null;
+let released = false;
 const marked = () => Boolean((history.state as { pcPage?: boolean } | null)?.pcPage);
 
 export function pushPage() {
+  released = false;
   const push = () => {
     if (!marked()) history.pushState({ ...(history.state as object | null), pcPage: true }, '');
   };
   if (dropping) void dropping.then(push);
   else push();
+}
+
+export function releasePage() {
+  released = true;
+  queueMicrotask(() => released && void dropPage());
 }
 
 export function dropPage(): Promise<void> {

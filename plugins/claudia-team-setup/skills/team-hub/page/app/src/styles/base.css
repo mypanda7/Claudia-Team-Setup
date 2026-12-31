@@ -1,4 +1,7 @@
-* { box-sizing: border-box; margin: 0; padding: 0; }
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+button, a, [role="button"] { touch-action: manipulation; }
+html { scrollbar-gutter: stable; }
+h1, h2, h3 { line-height: 1.25; letter-spacing: -.01em; text-wrap-style: balance; }
 html, body, #root { min-height: 100%; }
 body { font-family: Inter, system-ui, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.6; -webkit-text-size-adjust: 100%; }
 :root { --inset-top: env(safe-area-inset-top, 0px);   --page-glow: radial-gradient(60vmax 60vmax at 0 8%, var(--orb), transparent 70%), radial-gradient(70vmax 70vmax at 110% 85%, var(--orb-2), transparent 70%); }

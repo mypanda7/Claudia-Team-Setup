@@ -4,6 +4,7 @@ import { AVATAR_NAMES, GROUP_DESC_MAX, GROUP_NAME_MAX, GROUP_NAME_MIN, GROUP_RUL
 import { AvatarButton, AvatarPicker, FormField, PolicyText, Sheet, toAvatarJpeg, toast } from '../../components/ui';
 import { knownEmpty } from '../chat/knownEmpty';
 import { api, ApiError, APP_BASE } from '../../lib/api';
+import { Leaving } from '../../lib/leaving';
 import { useSession } from '../../lib/sessionContext';
 import { copy, fill } from '../../copy';
 import { InviteLinkRow } from '../chat/sheets';
@@ -11,6 +12,7 @@ import { useSpeakingAs } from '../chat/anonMessage';
 import { roomChanges, saveRefusal } from './roomChanges';
 import { readTopic, TopicBox } from './TopicBox';
 import { publicBase } from '../../lib/native.ts';
+import { tooManyLine } from '../../lib/tooMany';
 import './entry.css';
 
 export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?: AgeBand; onClose: () => void; onSaved?: () => void; alone?: boolean }) {
@@ -49,6 +51,7 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
   const [renewing, setRenewing] = useState(false);
   const [linkVote, setLinkVote] = useState(true);
   const [renewBusy, setRenewBusy] = useState(false);
+  const [renewError, setRenewError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -193,6 +196,7 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
   const askNewLink = async () => {
     try {
       setLinkVote((await api.get<GroupDetail>(`/api/groups/${room!.id}`)).linkVote !== false);
+      setRenewError(null);
       setRenewing(true);
     } catch {
       toast(copy.errors.generic);
@@ -201,9 +205,12 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
 
   const renewLink = async () => {
     setRenewBusy(true);
+    setRenewError(null);
+    let changed = false;
     try {
       const r = await api.post<{ applied: boolean }>(`/api/groups/${room!.id}/new-link`, { as });
       if (!r.applied) return void (props.onSaved?.(), goBack());
+      changed = true;
       setRenewing(false);
       setLinkKey((k) => k + 1);
       const { path } = await api.post<{ path: string }>(`/api/groups/${room!.id}/invites`, {});
@@ -211,12 +218,12 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
       toast(copy.chat.newLinkCopied);
     } catch (e) {
       const code = e instanceof ApiError ? e.code : '';
-      toast(
-        code === 'vote_already_open' ? copy.edit.alreadyOpen
+      const line = code === 'vote_already_open' ? copy.edit.alreadyOpen
         : code === 'edit_wait' ? copy.edit.wait
         : e instanceof ApiError && e.status === 429 ? copy.chat.newLinkTooMany
-        : copy.errors.generic,
-      );
+        : copy.errors.generic;
+      if (changed) toast(line);
+      else setRenewError(line);
     } finally {
       setRenewBusy(false);
     }
@@ -234,10 +241,9 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
         code === 'vote_already_open' ? copy.edit.alreadyOpen
         : code === 'edit_wait' ? copy.edit.wait
         : code === 'delete_limit' ? copy.deleteRoom.limit
-        : err instanceof ApiError && err.status === 429 ? copy.signIn.tooMany
+        : err instanceof ApiError && err.status === 429 ? tooManyLine(err)
         : copy.errors.generic,
       );
-      setDeleting(false);
     } finally {
       setDeleteBusy(false);
     }
@@ -308,7 +314,6 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
           {room && !staffBand && (
             <div className="stack pc-delete-room">
               <button type="button" className="btn ghost block" disabled={busy} onClick={() => (setDeleteError(null), setDeleting(true))}>{copy.deleteRoom.button}</button>
-              {deleteError && <p className="msg err" role="alert">{deleteError}</p>}
             </div>
           )}
         </form>
@@ -334,18 +339,20 @@ export function RoomForm(props: { room?: Omit<StaffRoom, 'ageBand'>; staffBand?:
       { }
       <Sheet open={leaving} title={room ? copy.create.leaveBody : copy.create.leaveTitle} onClose={() => setLeaving(false)}>
         {!room && <p>{copy.create.leaveBody}</p>}
-        <button type="button" className="btn block" onClick={goBack}>{copy.create.leaveConfirm}</button>
-        <button type="button" className="btn ghost block" ref={stayRef} onClick={() => setLeaving(false)}>{copy.create.leaveStay}</button>
+        <button type="button" className="btn block" ref={stayRef} onClick={() => setLeaving(false)}>{copy.create.leaveStay}</button>
+        <button type="button" className="btn ghost block pc-danger" onClick={goBack}>{copy.create.leaveConfirm}</button>
       </Sheet>
       <Sheet open={deleting} onClose={() => setDeleting(false)} title={fill(copy.deleteRoom.title, { name: room?.name ?? '' })}>
         <p>{props.alone ? copy.deleteRoom.aloneBody : copy.deleteRoom.body}</p>
-        <button type="button" className="btn ghost pc-danger block" disabled={deleteBusy} onClick={() => void deleteRoom()}>{props.alone ? copy.deleteRoom.button : copy.deleteRoom.start}</button>
-        <button type="button" className="btn ghost block" ref={keepRef} onClick={() => setDeleting(false)}>{copy.deleteRoom.cancel}</button>
+        <button type="button" className="btn block" ref={keepRef} onClick={() => setDeleting(false)}>{copy.deleteRoom.cancel}</button>
+        <button type="button" className="btn ghost pc-danger block" disabled={deleteBusy} aria-busy={deleteBusy} onClick={() => (setDeleteError(null), void deleteRoom())}>{props.alone ? copy.deleteRoom.button : copy.deleteRoom.start}</button>
+        {deleteError && <p className="msg err" role="alert">{deleteError}</p>}
       </Sheet>
       <Sheet open={renewing} onClose={() => setRenewing(false)} title={copy.chat.newLinkTitle}>
         <p>{linkVote ? copy.newLink.body : copy.chat.newLinkBody}</p>
-        <button type="button" className="btn block" disabled={renewBusy} onClick={() => void renewLink()}>{linkVote ? copy.newLink.start : copy.chat.newLinkConfirm}</button>
-        <button type="button" className="btn ghost block" onClick={() => setRenewing(false)}>{copy.chat.newLinkCancel}</button>
+        <button type="button" className="btn block" onClick={() => setRenewing(false)}>{copy.chat.newLinkCancel}</button>
+        <button type="button" className="btn ghost block pc-danger" disabled={renewBusy} aria-busy={renewBusy} onClick={() => void renewLink()}>{linkVote ? copy.newLink.start : copy.chat.newLinkConfirm}</button>
+        {renewError && <p className="msg err" role="status">{renewError}</p>}
       </Sheet>
     </>
   );
@@ -410,7 +417,7 @@ function JoinPicker({ value, onChange }: { value: JoinMode; onChange: (v: JoinMo
       >
         <span aria-hidden="true">{current.icon}</span>
       </button>
-      {open && (
+      <Leaving>{open && (
         <ul id={listId} className="pc-join-list" role="listbox" aria-label={copy.create.joinTitle} onKeyDown={onKey}>
           {JOIN_OPTIONS.map((o) => (
             <li key={o.value} role="option" aria-selected={o.value === value} tabIndex={-1} onClick={() => pick(o.value)}>
@@ -420,7 +427,7 @@ function JoinPicker({ value, onChange }: { value: JoinMode; onChange: (v: JoinMo
             </li>
           ))}
         </ul>
-      )}
+      )}</Leaving>
     </div>
   );
 }

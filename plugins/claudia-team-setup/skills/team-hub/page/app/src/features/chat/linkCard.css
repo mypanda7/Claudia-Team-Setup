@@ -1,7 +1,7 @@
 .pc-link { color: var(--accent-text); text-decoration: underline; overflow-wrap: anywhere; -webkit-touch-callout: default; }
 .pc-linkcard { display: block; width: 320px; max-width: 100%; min-width: 0; background: var(--card); border: 1px solid transparent; border-radius: 12px; overflow: hidden; color: var(--fg); text-decoration: none; text-align: left; }
 .pc-bubble:has(> .pc-linkcard) { grid-template-columns: minmax(0, 1fr); }
-.pc-linkcard:active { opacity: .85; }
+.pc-linkcard:active { scale: .96; }
 .pc-linkcard .pc-linkcard-pic { display: block; width: 100%; height: auto; max-height: none; margin: 0; border-radius: 0; aspect-ratio: 1.91 / 1; object-fit: cover; }
 .pc-linkcard-shot { display: block; }
 .pc-linkcard-words { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 10px; }

@@ -140,10 +140,11 @@ export function BackgroundCard({ edit, directName, teen, drop, tally, onChanged,
       {url && <Preview url={url} teen={teen && !asked} onReport={onReport} />}
       {!direct && <EditCount edit={edit} tally={tally} />}
       {edit.canVote && (
-        <div className="row">
+        <div className="row wrap-row pc-bg-vote">
           {(['yes', 'no'] as const).map((choice) => (
-            <button key={choice} type="button" className={`btn ${choice === 'yes' ? '' : 'ghost'} pc-vote-btn`} aria-pressed={edit.myChoice === choice} disabled={busy} onClick={() => void cast(choice)}>
+            <button key={choice} type="button" className={`btn ${edit.myChoice === choice ? '' : 'ghost'} pc-vote-btn`} aria-pressed={edit.myChoice === choice} disabled={busy} onClick={() => void cast(choice)}>
               {words[choice]}
+              {edit.myChoice === choice && <span className="pc-yourvote"> · {copy.vote.yourVote}</span>}
             </button>
           ))}
         </div>

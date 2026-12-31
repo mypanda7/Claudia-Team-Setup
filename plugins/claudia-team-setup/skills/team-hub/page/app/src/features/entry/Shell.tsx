@@ -1,3 +1,4 @@
+import { useGiveUp } from '../../components/useGiveUp';
 import { ShoutOutSheet } from './ShoutOut';
 import { keepSaved } from '../../lib/savedChats';
 import { InviteFriends } from '../chat/sheets';
@@ -7,6 +8,7 @@ import { still } from '../../lib/still';
 import { createContext, Fragment, useContext, useEffect, useId, useRef, useState, type ReactNode, type Ref, useSyncExternalStore } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { DirectSummary, GroupSummary } from '@app/shared';
+import { Loading } from '../../components/Loading';
 import { Avatar, RetryButton, RoomMark, Sheet, toast } from '../../components/ui';
 import { api, ApiError, APP_BASE } from '../../lib/api';
 import { roomId } from '../../lib/roomId';
@@ -89,7 +91,7 @@ export function AppHeader({ currentId, room, search, page, leave, onSignIn, menu
   bare?: boolean;
   signedIn?: { name: string; logo: ReactNode };
 } = {}) {
-  const { me, ensure } = useSession();
+  const { me, ensure, termsAsk } = useSession();
   const hub = __HUB__ ? useContext(HubHead) : null;
   const locked = page === 'full' && !leave;
   const side = Boolean((page && page !== 'full') || menu || bare);
@@ -109,6 +111,7 @@ export function AppHeader({ currentId, room, search, page, leave, onSignIn, menu
     {__ACT_AS__ && page !== 'static' && <ActingBanner />}
     { }
     {page !== 'static' && <a className="pc-skip" href="#main" onClick={toMain}>{currentId || room ? copy.app.skipChat : copy.app.skipContent}</a>}
+    {page !== 'static' && <a className="pc-skip pc-skip-box" href="#composer" onClick={(e) => (e.preventDefault(), document.getElementById('composer')?.focus())}>{copy.app.skipBox}</a>}
     <header className={page ? 'pc-app-header page' : 'pc-app-header'}>
       <div className="wrap">
         {home}
@@ -137,7 +140,7 @@ export function AppHeader({ currentId, room, search, page, leave, onSignIn, menu
       {!page && !__HUB__ && (
         <>
           <ActivityFeed />
-          <NoticeBar />
+          {!termsAsk && <NoticeBar />}
           <UpdateBanner />
         </>
       )}
@@ -326,7 +329,7 @@ export function LeftBar({ currentId, search, asked, anyWidth, bare, loads, onOpe
                   )}
                 </Fragment>
               );
-            if ('state' in x) return x.state === 'loading' && [0, 1, 2].map((n) => <div key={n} className="skeleton pc-leftbar-skel" aria-hidden="true" />);
+            if ('state' in x) return x.state === 'loading' && <Loading key="wait" size={36} />;
             if ('room' in x)
               return (
                 <Link key={`r${x.room.id}`} className={x.room.joinAgain ? 'gone' : undefined} to={`/g/${x.room.id}`} aria-label={[x.room.name, x.room.joinAgain && goneWords(x.room), x.room.anon && copy.anon.switch, x.room.muted && copy.direct.muted, ...(x.unread ? saidNew(counts.get(x.room.id), actions.get(x.room.id)) : [])].filter(Boolean).join(', ')} aria-current={x.room.id === currentId ? 'page' : undefined}>
@@ -343,6 +346,7 @@ export function LeftBar({ currentId, search, asked, anyWidth, bare, loads, onOpe
               </Link>
             );
           })}
+          {!__HUB__ && me && !dmsAnswered && mine !== null && <Loading size={36} />}
         </div>
           <span className="pc-leftbar-more up" aria-hidden="true"><ExpandIcon size={15} /></span>
           <span className="pc-leftbar-more down" aria-hidden="true"><ExpandIcon size={15} /></span>
@@ -363,7 +367,7 @@ export function LeftBar({ currentId, search, asked, anyWidth, bare, loads, onOpe
 }
 
 function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () => void; locked: boolean }) {
-  const { me, acting, logout, chooseAccount } = useSession();
+  const { me, acting, logout, chooseAccount, ensure } = useSession();
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -424,6 +428,14 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
     chip.current?.focus();
     void saveMode(dark ? 'day' : 'night');
   };
+  const signUp = () => {
+    chip.current?.focus();
+    setOpen(false);
+    const go = () => void ensure({ title: copy.create.guestCta, accountOnly: true, next: '/me' });
+    if (!leave) return go();
+    leave();
+    void dropPage().then(go);
+  };
   return (
     <div className="pc-me-menu" ref={box}>
       { }
@@ -439,6 +451,8 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
           <span className="pc-me-who-name">{shown.handle}</span>
           {me.isGuest && <span className="pill">{copy.guest.chip}</span>}
         </div>
+        { }
+        {me.isGuest && <button type="button" className="pc-signup-row" onClick={signUp}><MenuIcon name="star" />{copy.signIn.signUp}</button>}
         { }
         {me.isStaff && link('/admin', 'admin', copy.header.admin)}
         { }
@@ -459,13 +473,7 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
       </div>
       <GuestSignOut open={confirm} onClose={() => setConfirm(false)} />
       {!__HUB__ && (
-        <Sheet open={asking} onClose={() => setAsking(false)} title={copy.header.logOutTitle}>
-          <p>{copy.header.logOutBody}</p>
-          <button type="button" className="btn block" autoFocus onClick={() => (setAsking(false), signOut(false))}>{copy.header.logOut}</button>
-          <button type="button" className="btn ghost block" onClick={() => (setAsking(false), signOut(true))}>{copy.header.logOutForget}</button>
-          <button type="button" className="btn ghost block" onClick={() => setAsking(false)}>{copy.header.logOutCancel}</button>
-          <p className="note">{copy.header.logOutNote}</p>
-        </Sheet>
+        <LogOutSheet open={asking} onClose={() => setAsking(false)} onPick={signOut} />
       )}
       {shouting && <ShoutOutSheet onClose={() => setShouting(false)} />}
       {inviting && <InviteFriends onClose={() => setInviting(false)} />}
@@ -473,8 +481,23 @@ function MeMenu({ page, leave, locked }: { page?: 'full' | 'static'; leave?: () 
   );
 }
 
+export function LogOutSheet({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (forget: boolean) => void }) {
+  return (
+    <Sheet open={open} onClose={onClose} title={copy.header.logOutTitle}>
+      <p>{copy.header.logOutBody}</p>
+      <button type="button" className="btn block" autoFocus onClick={() => (onClose(), onPick(false))}>{copy.header.logOut}</button>
+      <button type="button" className="btn ghost block" onClick={() => (onClose(), onPick(true))}>{copy.header.logOutForget}</button>
+      <button type="button" className="btn ghost block" onClick={onClose}>{copy.header.logOutCancel}</button>
+      <p className="note">{copy.header.logOutNote}</p>
+    </Sheet>
+  );
+}
+
 export function GuestSignOut({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { logout } = useSession();
+  const { me, logout, ensure } = useSession();
+  const location = useLocation();
+  const stars = me?.stars?.total ?? 0;
+  const signUp = () => (onClose(), void ensure({ title: copy.create.guestCta, accountOnly: true, next: location.pathname + location.search }));
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -494,10 +517,13 @@ export function GuestSignOut({ open, onClose }: { open: boolean; onClose: () => 
   };
   return (
     <Sheet open={open} onClose={onClose} title={copy.guest.signOutTitle}>
-      <p>{copy.guest.signOutBody}</p>
+      <p>{stars ? fill(copy.guest.signOutStarsBody, { stars: stars === 1 ? copy.stars.one : fill(copy.stars.count, { n: String(stars) }) }) : copy.guest.signOutBody}</p>
       {error && <p className="msg err" role="status">{copy.errors.generic}</p>}
-      <button className="btn block" onClick={() => void signOut()} disabled={leaving} aria-busy={leaving}>{copy.guest.signOutConfirm}</button>
-      <button className="btn ghost block" onClick={onClose}>{copy.guest.signOutCancel}</button>
+      {stars > 0 && <button className="btn block" onClick={signUp}>{copy.create.guestCta}</button>}
+      { }
+      {!stars && <button className="btn block" onClick={onClose}>{copy.guest.signOutCancel}</button>}
+      <button className="btn ghost block pc-danger" onClick={() => void signOut()} disabled={leaving} aria-busy={leaving}>{copy.guest.signOutConfirm}</button>
+      {stars > 0 && <button className="btn ghost block" onClick={onClose}>{copy.guest.signOutCancel}</button>}
     </Sheet>
   );
 }
@@ -514,7 +540,7 @@ function useElsewhere(direct: SideChat[]): number {
   return waitingElsewhere(invites.filter((k) => !seen.has(k)).length, me.familyAskKeys ?? [], direct, seen);
 }
 
-function NoticeBar() {
+export function NoticeBar() {
   const { me } = useSession();
   const popups = usePopups();
   const [items, setItems] = useState<{ id: number; kind: string; payload: Record<string, string> }[]>([]);
@@ -600,6 +626,9 @@ function NoticeBar() {
         {first.kind === 'family_invite' && (
           <Link className="btn small" to={`/dm/-${first.payload.inviteId}`} onClick={() => void read()}>{copy.notices.see}</Link>
         )}
+        {first.kind === 'parent_unblocked' && (
+          <Link className="btn small" to="/me#me-blocked" onClick={() => void read()}>{copy.notices.see}</Link>
+        )}
         {first.kind === 'direct_request' && (
           <Link className="btn small" to={`/dm/${first.payload.chatId}`} onClick={() => void read()}>{copy.notices.see}</Link>
         )}
@@ -645,10 +674,11 @@ let dms: SideChat[] = [];
 let dmsShown: SideChat[] = [];
 let dmsFor: number | null = null;
 let dmsOk: number | null = null;
+let dmsAnswered = false;
 let support = { waiting: 0, more: false, pages: 1, at: undefined as string | undefined };
 const SUPPORT_PAGES = 10;
 const waitingWords = () => support.waiting > 0 && fill(copy.support.waiting, { n: badge(support.waiting) });
-const wipeDms = () => ((dms = dmsShown = []), (support = { waiting: 0, more: false, pages: 1, at: undefined as string | undefined }), (dmsPrimed = false), (dmsOk = null), dmBounce.clear());
+const wipeDms = () => ((dms = dmsShown = []), (support = { waiting: 0, more: false, pages: 1, at: undefined as string | undefined }), (dmsPrimed = false), (dmsAnswered = false), (dmsOk = null), dmBounce.clear());
 let reqMe: number | null = null;
 const reqKey = () => `pc-req-opened-${reqMe}`;
 const openedReqs = (): number[] => {
@@ -716,12 +746,13 @@ function pollDirect(): Promise<void> {
     if (who !== dmsFor) return (dmLoading = null), pollDirect();
     const since = support.at;
     if (help) support = { ...support, at: help.at, waiting: help.waiting ?? 0, more: Boolean(help.more) };
-    const got = direct && [...direct, ...(help ? supportRows(help, copy.support.name) : dms.filter((d) => d.support))];
+    const got = direct && [...direct, ...(help ? supportRows(help, copy.support.name, copy.chat.deletedMember) : dms.filter((d) => d.support))];
     if (direct) dmsOk = who;
     const step = directStep(dms, got, dmsPrimed, dmListeners.size > 0, openDirect, since);
     dms = step.list;
     showDms();
     dmsPrimed = step.primed;
+    dmsAnswered = true;
     if (step.chime) chime();
     if (step.fresh.length) (step.fresh.forEach(dmBounce.start), dispatchEvent(new Event('pc-news')));
     dmListeners.forEach((f) => f());
@@ -731,6 +762,7 @@ function pollDirect(): Promise<void> {
   })();
   return dmLoading;
 }
+const askDirect = () => ((dmLoading = null), void pollDirect());
 export function refreshDirect() {
   dispatchEvent(new Event('pc-direct'));
   void (dmLoading ?? Promise.resolve()).then(pollDirect);
@@ -801,13 +833,9 @@ const RailList = ({ drawer, children }: { drawer?: boolean; children: ReactNode 
 
 
 function RoomsNote({ state, retry }: { state: RoomsState; retry: () => void }) {
+  const late = useGiveUp(state === 'loading');
   if (state === 'empty') return <p className="note pc-rail-pad">{copy.list.rail.empty}</p>;
-  if (state === 'loading')
-    return (
-      <div className="stack" aria-hidden="true">
-        {[0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 44 }} />)}
-      </div>
-    );
+  if (state === 'loading' && !late) return <Loading size={56} />;
   return (
     <div className="stack pc-rail-pad pc-fadein">
       <p className="note" role="status">{copy.list.rail.error}</p>
@@ -868,9 +896,9 @@ export function Rail({ currentId, drawer, bare, onPick, onShut, search, inputRef
     if (me && !searching) saveFolds(me.id, { ...folds, [group]: !open ? undefined : group === 'unread' ? newest : true });
   };
   const box = (
-    <div className="pc-search">
+    <div className="pc-search" role="search">
       <label htmlFor={searchId} className="visually-hidden">{label}</label>
-      <input id={searchId} ref={inputRef} type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={label} value={q} onChange={(e) => (search ? search.setQ : setOwnQ)(e.target.value)} />
+      <input id={searchId} ref={inputRef} type="search" enterKeyHint="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={label} value={q} onChange={(e) => (search ? search.setQ : setOwnQ)(e.target.value)} />
     </div>
   );
   const [more, setMore] = useState<{ rooms?: boolean; contacts?: boolean }>({});
@@ -922,6 +950,7 @@ export function Rail({ currentId, drawer, bare, onPick, onShut, search, inputRef
           <p className="note pc-rail-pad">{copy.list.rail.signedOut}</p>
         </>
       )}
+      {!__HUB__ && !bare && me && !dmsAnswered && mine !== null && <Loading size={56} again={askDirect} />}
       {drawer && Array.isArray(mine) && <span className="visually-hidden" role="status">{mine.find((g) => g.id === currentId)?.name}</span>}
       {drawer && !__HUB__ && <a href={apiUrl('/about')}>{copy.app.about}</a>}
       {drawer && !__HUB__ && (!me || PUBLIC_PAGE.test(loc.pathname) || loc.pathname.endsWith('.html')) && <a href={apiUrl('/guides')}>{copy.app.guides}</a>}
@@ -934,12 +963,12 @@ export function Rail({ currentId, drawer, bare, onPick, onShut, search, inputRef
 }
 
 export function useHeldEmailInvite() {
-  const { me, acting, loading } = useSession();
+  const { me, acting, loading, termsAsk } = useSession();
   const navigate = useNavigate();
   const [ask, setAsk] = useState<{ token: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (loading || !me || me.isGuest || acting) return;
+    if (loading || !me || me.isGuest || acting || termsAsk) return;
     const token = takeHeld(localStorage);
     if (!token) return;
     api.post<{ sender: { handle: string }; room?: unknown }>(DOORS.card, { token }).then(async (r) => {
@@ -951,7 +980,7 @@ export function useHeldEmailInvite() {
         else toast(copy.errors.generic);
       }
     }, () => undefined);
-  }, [loading, me?.id, me?.isGuest, acting]);
+  }, [loading, me?.id, me?.isGuest, acting, termsAsk]);
   const accept = async () => {
     if (!ask) return;
     setBusy(true);

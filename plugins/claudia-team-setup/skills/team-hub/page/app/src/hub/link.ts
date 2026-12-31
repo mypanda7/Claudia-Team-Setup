@@ -203,6 +203,20 @@ async function leave(): Promise<never> {
   location.replace('/');
   return new Promise(() => undefined);
 }
+const AGAIN = 30_000;
+async function askAgain(): Promise<'down'> {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem('sent-to-ask')) < AGAIN) return 'down';
+    const res = await fetch('/api/phone/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000) });
+    const { state } = (await res.json()) as { state?: unknown };
+    if (res.status !== 200 || (state !== 'open' && state !== 'closed')) return 'down';
+    sessionStorage.setItem('sent-to-ask', String(Date.now()));
+  } catch {
+    return 'down';
+  }
+  location.replace('/');
+  return new Promise(() => undefined);
+}
 function login(): Promise<Login> {
   return (signing ??= (async (): Promise<Login> => {
     const d = device;
@@ -295,7 +309,8 @@ export type SignIn = 'ok' | 'down';
 const entry = (async (): Promise<{ state: SignIn; pairing?: Pairing }> => {
   await loaded;
   if (phone) {
-    const mine = device && (await resume().catch(() => undefined));
+    if (!device) return { state: await askAgain() };
+    const mine = await resume().catch(() => undefined);
     if (mine) return { state: 'ok', pairing: mine };
     const r = await login();
     return typeof r === 'object' ? { state: 'ok', pairing: r.pairing } : { state: 'down' };

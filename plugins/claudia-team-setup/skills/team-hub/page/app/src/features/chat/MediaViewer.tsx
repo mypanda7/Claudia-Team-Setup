@@ -12,7 +12,7 @@ import { useBlocked } from './Decide';
 import { Covered } from './parts';
 import { useDownload, useItemLook, useMediaSrc, type Viewing } from './reveal';
 import { usePhotoSave } from './usePhotoSave';
-import { ViewerShell } from './sheets';
+import { leaveViewer, ViewerShell } from './sheets';
 import { VideoPlayer } from './VideoPlayer';
 
 export type ViewerOpen = { ids: number[]; id: number };
@@ -44,14 +44,17 @@ export function MediaViewer(props: Props) {
     return m && !m.deleted && (m.media || m.mediaHidden);
   }));
   const id = open ? nextOpen(open.ids, there, open.id) : null;
+  const last = useRef<{ items: MessageInfo[]; id: number; ids: number[] } | null>(null);
+  if (open && id != null) last.current = { items: open.ids.filter((x) => there.has(x)).map((x) => byId.get(x)!), id, ids: open.ids };
+  const shown = open && last.current?.ids === open.ids ? last.current : null;
   useEffect(() => {
-    if (open && id !== open.id) setOpen(id == null ? null : { ids: open.ids, id });
-  }, [open, id, setOpen]);
-  if (!open || id == null) return null;
-  return <Slides {...props} items={open.ids.filter((x) => there.has(x)).map((x) => byId.get(x)!)} id={id} ids={open.ids} />;
+    if (open && id !== open.id && (id != null || !shown)) setOpen(id == null ? null : { ids: open.ids, id });
+  }, [open, id, shown, setOpen]);
+  if (!shown) return null;
+  return <Slides {...props} {...shown} leaving={id == null} />;
 }
 
-function Slides({ items, ids, id, ...props }: Props & { items: MessageInfo[]; ids: number[]; id: number }) {
+function Slides({ items, ids, id, leaving, ...props }: Props & { items: MessageInfo[]; ids: number[]; id: number; leaving: boolean }) {
   const track = useRef<HTMLDivElement>(null);
   const thumbs = useRef<HTMLDivElement>(null);
   const [picking, setPicking] = useState(false);
@@ -65,10 +68,13 @@ function Slides({ items, ids, id, ...props }: Props & { items: MessageInfo[]; id
   const left = Boolean(props.gone?.(m));
   const onReact = left ? undefined : props.onReact;
   const looking = useSession().acting?.mode === 'view';
-  const close = () => props.setOpen(null);
+  const close = () => leaveViewer(track.current, () => props.setOpen(null));
   const slide = (i: number) => track.current?.children[i] as HTMLElement | undefined;
   const go = (i: number) => slide(i)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: still() ? 'instant' : 'smooth' });
   const list = items.map((x) => x.id).join();
+  useEffect(() => {
+    if (leaving) leaveViewer(track.current, () => props.setOpen(null));
+  }, [leaving]);
 
   useEffect(() => {
     slide(at)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'instant' });
@@ -110,7 +116,7 @@ function Slides({ items, ids, id, ...props }: Props & { items: MessageInfo[]; id
     <ViewerShell className="pc-viewer pc-carousel" label={altOf(m)} onClose={close} onKeyDown={keys}>
       <div className="pc-car-top" onClick={empty}>
         {props.onMore && m.id > 0 && !(left && looking && !m.body && !download) && (
-          <button type="button" className="pc-car-btn" aria-label={fill(copy.chat.menu.more, { handle: handleOf(m) })} onClick={() => props.onMore!(m)}>
+          <button type="button" className="pc-car-btn" aria-label={fill(copy.chat.menu.more, { handle: handleOf(m) })} onClick={() => leaveViewer(track.current, () => props.onMore!(m))}>
             <MoreIcon size={20} />
           </button>
         )}
@@ -125,7 +131,8 @@ function Slides({ items, ids, id, ...props }: Props & { items: MessageInfo[]; id
       <div className="pc-car-middle">
         <div className="pc-car-track" ref={track} onClick={tapTrack}>
           {items.map((x, i) => (
-            <Slide key={x.id} m={x} v={view(x)} current={i === at} near={Math.abs(i - at) <= 1} {...props} onEmpty={empty} />
+            <Slide key={x.id} m={x} v={view(x)} current={i === at} near={Math.abs(i - at) <= 1} {...props} onEmpty={empty}
+              onReport={(x, child) => leaveViewer(track.current, () => (props.setOpen(null), setTimeout(() => props.onReport(x, child))))} />
           ))}
         </div>
         {at > 0 && <button type="button" className="pc-car-btn pc-car-arrow pc-prev" aria-label={place(at - 1)} onClick={() => go(at - 1)}><BackIcon size={20} /></button>}
@@ -167,7 +174,7 @@ function Slides({ items, ids, id, ...props }: Props & { items: MessageInfo[]; id
   );
 }
 
-function Slide({ m, v, current, near, reader, setOpen, onAccept, onReport, onEmpty }: Props & { m: MessageInfo; v: Viewing; current: boolean; near: boolean; onEmpty: (e: React.MouseEvent) => void }) {
+function Slide({ m, v, current, near, reader, onAccept, onReport, onEmpty }: Props & { m: MessageInfo; v: Viewing; current: boolean; near: boolean; onEmpty: (e: React.MouseEvent) => void }) {
   const { look, show } = useItemLook(m, v);
   const media = m.media;
   const src = useMediaSrc(media, v.teen && !v.mine, near && look === 'ok');
@@ -178,7 +185,7 @@ function Slide({ m, v, current, near, reader, setOpen, onAccept, onReport, onEmp
         m={m}
         look={look}
         onShow={show}
-        onReport={(child) => (setOpen(null), setTimeout(() => onReport(m, child)))}
+        onReport={(child) => onReport(m, child)}
         onAccept={reader ? undefined : onAccept}
       />
     );

@@ -1,17 +1,22 @@
 app/hub.html
 app/public/notify.mp3
 app/scripts/check-mobile.mjs
+app/src/assets/giphy/Poweredby_640px-Black_HorizText.png
+app/src/assets/giphy/Poweredby_640px-White_HorizText.png
 app/src/components/Loading.tsx
 app/src/components/PageHeader.tsx
+app/src/components/RemoveSheet.tsx
+app/src/components/RetryButton.tsx
 app/src/components/Star.tsx
 app/src/components/TheirStars.tsx
+app/src/components/fadeOut.ts
 app/src/components/icons.tsx
 app/src/components/loading.css
 app/src/components/signSize.ts
 app/src/components/ui.css
 app/src/components/ui.tsx
+app/src/components/useGiveUp.ts
 app/src/copy.ts
-app/src/features/admin/RemoveSheet.tsx
 app/src/features/ads/BesideChat.ts
 app/src/features/ai/notices.tsx
 app/src/features/chat/AnonProfileSheet.tsx
@@ -33,6 +38,7 @@ app/src/features/chat/Waiting.tsx
 app/src/features/chat/anonMessage.tsx
 app/src/features/chat/bubbles.ts
 app/src/features/chat/chat.css
+app/src/features/chat/edges.ts
 app/src/features/chat/edits.ts
 app/src/features/chat/fileDrop.ts
 app/src/features/chat/gone.ts
@@ -40,6 +46,7 @@ app/src/features/chat/hides.ts
 app/src/features/chat/inviteText.ts
 app/src/features/chat/knownEmpty.ts
 app/src/features/chat/linkCard.css
+app/src/features/chat/myReaction.ts
 app/src/features/chat/older.ts
 app/src/features/chat/parts.tsx
 app/src/features/chat/photoSave.ts
@@ -55,6 +62,7 @@ app/src/features/chat/status.ts
 app/src/features/chat/swipeReply.ts
 app/src/features/chat/tagAt.ts
 app/src/features/chat/unsent.ts
+app/src/features/chat/unsentStore.ts
 app/src/features/chat/useChat.ts
 app/src/features/chat/usePhotoSave.ts
 app/src/features/chat/useVoteFold.ts
@@ -138,7 +146,6 @@ app/src/hub/teams.ts
 app/src/hub/tick.ts
 app/src/hub/tiles.ts
 app/src/hub/uploads.ts
-app/src/lib/analytics.ts
 app/src/lib/api.ts
 app/src/lib/door.ts
 app/src/lib/forgetDevice.ts
@@ -147,6 +154,7 @@ app/src/lib/guestWatch.ts
 app/src/lib/held.ts
 app/src/lib/keepFocus.ts
 app/src/lib/keyboard.ts
+app/src/lib/leaving.tsx
 app/src/lib/longHover.ts
 app/src/lib/motion.ts
 app/src/lib/native.ts
@@ -169,6 +177,7 @@ app/src/lib/stars.ts
 app/src/lib/still.ts
 app/src/lib/sun.ts
 app/src/lib/theme.ts
+app/src/lib/tooMany.ts
 app/src/lib/useHeaderVar.ts
 app/src/lib/useTitle.ts
 app/src/lib/zones.ts

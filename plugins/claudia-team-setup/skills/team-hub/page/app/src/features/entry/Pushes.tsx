@@ -1,18 +1,19 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { toast } from '../../components/ui';
 import { copy } from '../../copy';
 import { useSession } from '../../lib/sessionContext';
 import { blockedLine, listenTaps, nativePush } from '../../lib/pushNative';
 import { pushState, syncPush, turnOff, turnOn, type PushState } from '../../lib/push';
 import { setPopups, usePopups } from '../../lib/popups';
-import { maySee, screenName, setStats, tagStarted, track, useStats } from '../../lib/analytics';
+import { chatShown, listen, maySee, screenName, setStats, track, useStats } from '../../lib/analytics';
 
 export function PushLink() {
-  const { me, acting } = useSession();
+  const { me, acting, termsAsk } = useSession();
   const navigate = useNavigate();
   useEffect(() => {
-    if (me?.id && !acting) void syncPush(me.id);
-  }, [me?.id, acting]);
+    if (me?.id && !acting && !termsAsk) void syncPush(me.id);
+  }, [me?.id, acting, termsAsk]);
   useEffect(() => {
     const app = nativePush();
     return app ? listenTaps(app, navigate) : undefined;
@@ -45,7 +46,7 @@ export function PushAsk({ id }: { id: number }) {
   if (!state) return null;
   const done = () => setState(null);
   return (
-    <section className="pc-vote" aria-labelledby="pc-push-ask">
+    <section className="pc-vote pc-push-ask" aria-labelledby="pc-push-ask">
       <h2 id="pc-push-ask">{copy.push.askTitle}</h2>
       <p>{state === 'ios-install' ? copy.push.install : copy.push.askText}</p>
       {state === 'off' && <button type="button" className="btn block" onClick={() => void turnOn(id).catch(() => undefined).finally(done)}>{copy.push.turnOn}</button>}
@@ -66,7 +67,7 @@ export function PushSwitch({ id }: { id: number }) {
   if (!state || state === 'unsupported') return null;
   const flip = async () => {
     setBusy(true);
-    await (state === 'on' ? turnOff(id) : turnOn(id)).catch(() => undefined);
+    await (state === 'on' ? turnOff(id) : turnOn(id)).catch(() => toast(copy.errors.generic));
     setState(await pushState(id));
     setBusy(false);
   };
@@ -95,16 +96,11 @@ export function PopupsSwitch() {
 export function StatsLink() {
   const { me, acting, statsHere, loading } = useSession();
   const { pathname } = useLocation();
-  const may = maySee(me, acting);
-  const on = useStats(me?.id, statsHere) && may;
-  useEffect(() => {
-    track(loading ? 'pause' : on ? ((screenName(pathname) as `/${string}` | null) ?? 'pause') : 'off');
-  }, [loading, on, pathname]);
-  useEffect(() => {
-    if (loading || may || !tagStarted()) return;
-    const t = setInterval(() => document.querySelector('[role="dialog"], .pc-page') || location.reload(), 1000);
-    return () => clearInterval(t);
-  }, [loading, may]);
+  const on = useStats(me?.id, statsHere) && maySee(me, acting);
+  const chat = useSyncExternalStore(listen, chatShown);
+  useLayoutEffect(() => {
+    track(loading ? 'pause' : !on ? 'off' : chatShown() ? 'pause' : ((screenName(pathname) as `/${string}` | null) ?? 'pause'));
+  }, [loading, on, chat, pathname]);
   return null;
 }
 

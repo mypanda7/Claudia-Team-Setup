@@ -46,9 +46,9 @@ const onPurpose = (href: string) => {
   return PUBLIC_PAGE.test(path) || path.startsWith('/api/auth/oauth/');
 };
 
-export function useGuestWatch(isGuest: boolean, onStayed: () => void, onDeleted: () => void) {
-  const cb = useRef({ onStayed, onDeleted });
-  cb.current = { onStayed, onDeleted };
+export function useGuestWatch(isGuest: boolean, onStayed: () => void, onDeleted: () => void, quiet?: boolean) {
+  const cb = useRef({ onStayed, onDeleted, quiet });
+  cb.current = { onStayed, onDeleted, quiet };
 
   useEffect(() => {
     const register = () => writeTabs((t) => (t[tabId] = Date.now()));
@@ -76,6 +76,7 @@ export function useGuestWatch(isGuest: boolean, onStayed: () => void, onDeleted:
     let pending = false;
     let lastPing = Date.now();
     const ping = () => {
+      if (cb.current.quiet) return;
       const active = pending;
       pending = false;
       lastPing = Date.now();
@@ -94,7 +95,7 @@ export function useGuestWatch(isGuest: boolean, onStayed: () => void, onDeleted:
       e.returnValue = '';
       setTimeout(() => cb.current.onStayed(), 1000);
     };
-    const onHide = () => !leaving && isLastWindow() && navigator.sendBeacon(apiUrl('/api/guest/left'));
+    const onHide = () => !cb.current.quiet && !leaving && isLastWindow() && navigator.sendBeacon(apiUrl('/api/guest/left'));
     const onShow = (e: PageTransitionEvent) => e.persisted && ping();
     const opts = { capture: true, passive: true } as const;
     addEventListener('pointerdown', onActivity, opts);

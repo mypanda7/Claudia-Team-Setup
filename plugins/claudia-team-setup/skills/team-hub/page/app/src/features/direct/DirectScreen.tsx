@@ -1,3 +1,4 @@
+import { RemoveSheet } from '../../components/RemoveSheet';
 import { Loading } from '../../components/Loading';
 import { ChatFrame } from '../chat/ChatLayout';
 import { dropPage } from '../../lib/pageHistory';
@@ -5,7 +6,8 @@ import { useTitle } from '../../lib/useTitle';
 import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import type { DirectSummary, DirectView, FamilyView, UserStatus } from '@app/shared';
-import { useSession } from '../../lib/sessionContext';
+import { useChatPage } from '../../lib/analytics';
+import { useAskSession, useSession } from '../../lib/sessionContext';
 import { api, ApiError } from '../../lib/api';
 import { copy, fill } from '../../copy';
 import { declineLine, directName, nameless } from '../chat/inviteText';
@@ -13,7 +15,7 @@ import { teenDoor, useTellPill } from '../chat/anonMessage';
 import { cancelledOnScreen } from './gone';
 import { WhyNotSheet } from './EmailInviteCard';
 import { DOORS, reasonBody } from './emailInvite';
-import { Avatar, Sheet, toast } from '../../components/ui';
+import { Avatar, toast } from '../../components/ui';
 import { MenuIcon, GearIcon } from '../../components/icons';
 import { markSeen } from '../../lib/seen';
 import { keepFocus } from '../../lib/keepFocus';
@@ -30,12 +32,14 @@ import '../chat/chat.css';
 const POLL_MS = 5000;
 
 export function DirectScreen() {
+  useChatPage();
   const chatId = Number(useParams().id);
   return <DirectPerson key={chatId} chatId={chatId} />;
 }
 
 function DirectPerson({ chatId }: { chatId: number }) {
   const { me, ensure, loading, ageBand } = useSession();
+  const askSession = useAskSession();
   const navigate = useNavigate();
   const [view, setView] = useState<DirectView | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -84,8 +88,11 @@ function DirectPerson({ chatId }: { chatId: number }) {
     if (!loading && !me) void ensure({ title: copy.signIn.heading, next: `/dm/${chatId}`, guestFirst: true }).then((m) => !m && navigate('/', { replace: true }));
   }, [loading, me, ensure, chatId, navigate]);
 
+  const shownFor = useRef('');
   useEffect(() => {
-    setView(null);
+    const visit = `${me?.id} ${chatId}`;
+    if (shownFor.current !== visit) setView(null);
+    shownFor.current = visit;
     setNotFound(false);
     if (me) void load();
   }, [me?.id, load]);
@@ -111,7 +118,7 @@ function DirectPerson({ chatId }: { chatId: number }) {
     return () => clearInterval(t);
   }, [pending, load]);
 
-  if (!me) return <><AppHeader />{loading && <Loading full />}</>;
+  if (!me) return <><AppHeader />{loading && <Loading full again={askSession} />}</>;
   const sheet = why != null && <WhyNotSheet name={why} noNote={ageBand === 'teen'} send={(reason, note) => api.post(DOORS.reason, reasonBody({ chatId }, reason, note))} onClose={() => (setWhy(null), navigate('/', { replace: true }))} />;
   if (notFound) return <><Centered title={copy.list.notFound} action={<Link className="btn" to="/">{copy.inactive.find}</Link>} />{sheet}</>;
   return <><DirectChat view={view} failed={failed} chatId={chatId} reload={load} askWhy={setWhy} />{sheet}</>;
@@ -132,7 +139,7 @@ function DirectChat({ view, failed, chatId, reload, askWhy }: { view: DirectView
   const [more, setMore] = useState(false);
   const gearMenu = useRef<HTMLDivElement>(null);
   const gearMenuId = useId();
-  const pick = (run: () => void) => () => (gearMenu.current?.hidePopover(), run());
+  const pick = (run: () => void) => () => (gearMenu.current?.hidePopover?.(), run());
   const [blocking, setBlocking] = useState<false | 'chat' | 'family'>(false);
   const [deleting, setDeleting] = useState(false);
   const [report, setReport] = useState<ReportTarget | null>(null);
@@ -189,16 +196,17 @@ function DirectChat({ view, failed, chatId, reload, askWhy }: { view: DirectView
   const cancel = () => act(() => api.del(`${base}/request`));
   const accept = () => act(() => api.post(`${base}/accept`), (e) => (e instanceof ApiError && e.code === 'rate_limited' ? copy.ask.limit : copy.errors.generic));
   const unblock = () => act(() => api.del(`${base}/block?askParent=1`));
-  const mute = () => act(() => (view?.muted ? api.del(`/api/mutes/${otherId}`) : api.post(`/api/mutes/${otherId}`)));
+  const mute = () => act(() => (view?.muted ? api.del(`/api/mutes/${otherId}`) : api.post(`/api/mutes/${otherId}`, { as: view?.anon ? 'anon' : 'real' })));
   const leave = async (what: 'decline' | 'block') => {
     setBusy(true);
     try {
       await api.post(`${base}/${what}`);
       if (what === 'decline' && !acting) return askWhy(name);
       navigate('/', { replace: what === 'block' });
-    } catch {
-      toast(copy.errors.generic);
+    } catch (e) {
       setBusy(false);
+      if (what === 'block') throw e;
+      toast(copy.errors.generic);
     }
   };
 
@@ -208,9 +216,9 @@ function DirectChat({ view, failed, chatId, reload, askWhy }: { view: DirectView
       await api.del(base);
       refreshDirect();
       navigate('/', { replace: true });
-    } catch {
-      toast(copy.errors.generic);
+    } catch (e) {
       setBusy(false);
+      throw e;
     }
   };
 
@@ -232,9 +240,10 @@ function DirectChat({ view, failed, chatId, reload, askWhy }: { view: DirectView
       void refresh().catch(() => undefined);
       if (pinned != null) return void (await reload(), setBusy(false));
       navigate(what === 'accept' && r.chatId ? `/dm/${r.chatId}` : '/', { replace: true });
-    } catch {
-      toast(copy.errors.generic);
+    } catch (e) {
       setBusy(false);
+      if (what === 'block') throw e;
+      toast(copy.errors.generic);
     }
   };
 
@@ -328,7 +337,7 @@ function DirectChat({ view, failed, chatId, reload, askWhy }: { view: DirectView
   const familyCard = (id: number, text: string, warning: string) => (
     <section className="card stack">
       <p>{text}</p>
-      {inviteWords(me, warning)}
+      {inviteWords(me, warning, name)}
       {acting?.mode !== 'view' && (
         <div className="row wrap-row">
           <button className="btn small" disabled={busy} onClick={() => void answerFamily('accept')}>{copy.family.accept}</button>
@@ -380,7 +389,7 @@ function DirectChat({ view, failed, chatId, reload, askWhy }: { view: DirectView
         if (open) e.currentTarget.querySelector('button')?.focus();
       }}>
         <div className="pc-menu">
-          {chat && state === 'open' && <BackgroundItems groupId={chatId} direct has={Boolean(chat.background)} close={() => gearMenu.current?.hidePopover()} onSent={() => void chat.sync()} />}
+          {chat && state === 'open' && <BackgroundItems groupId={chatId} direct has={Boolean(chat.background)} close={() => gearMenu.current?.hidePopover?.()} onSent={() => void chat.sync()} />}
           { }
           {otherId != null && (
             <>
@@ -397,15 +406,10 @@ function DirectChat({ view, failed, chatId, reload, askWhy }: { view: DirectView
           {acting?.mode !== 'view' && <button className="pc-danger" onClick={pick(() => setDeleting(true))}><MenuIcon name="trash" />{copy.chat.menu.delete}</button>}
         </div>
       </div>
-      <Sheet open={blocking !== false} onClose={() => setBlocking(false)} title={fill(copy.direct.blockTitle, { name })}>
-        <p>{blocking === 'family' ? copy.family.chatBlockBody : copy.direct.blockBody}</p>
-        <button className="btn block" disabled={busy} onClick={() => (setBlocking(false), void (blocking === 'family' ? answerFamily('block') : leave('block')))}>{copy.direct.block}</button>
-        <button className="btn ghost block" onClick={() => setBlocking(false)}>{copy.direct.cancel}</button>
-      </Sheet>
-      <Sheet open={deleting} onClose={busy ? () => undefined : () => setDeleting(false)} closeDisabled={busy} title={copy.direct.deleteTitle}>
-        <button className="btn ghost pc-danger block" disabled={busy} aria-busy={busy} onClick={() => void remove()}>{copy.chat.menu.delete}</button>
-        <button className="btn ghost block" disabled={busy} onClick={() => setDeleting(false)}>{copy.direct.cancel}</button>
-      </Sheet>
+      <RemoveSheet danger open={blocking !== false} onCancel={() => setBlocking(false)} title={fill(copy.direct.blockTitle, { name })} text={blocking === 'family' ? copy.family.chatBlockBody : copy.direct.blockBody} label={fill(copy.direct.blockConfirm, { name })} busy={busy}
+        onConfirm={async () => (await (blocking === 'family' ? answerFamily('block') : leave('block')), setBlocking(false))} />
+      <RemoveSheet danger open={deleting} onCancel={() => setDeleting(false)} title={copy.direct.deleteTitle} label={copy.direct.deleteConfirm} busy={busy} onConfirm={remove}
+        text={state === 'waiting' && view?.email ? copy.direct.deleteInviteBody : state === 'declined' && view?.emailInvite ? undefined : view?.email || view?.other.handle ? fill(copy.direct.deleteBody, { name }) : undefined} />
       <ReportSheet target={report} onClose={() => setReport(null)} />
     </>
   );
@@ -453,7 +457,7 @@ function DirectChat({ view, failed, chatId, reload, askWhy }: { view: DirectView
     <ChatFrame kind="pc-dm">
       <main className="pc-chat" id="main">
         {head(view?.other.status ?? null)}
-        {!view && !failed && <Loading over />}
+        {!view && !failed && <Loading key={chatId} over again={reload} />}
         { }
         {family ? <><div className="pc-list" /><div className="pc-composer">{stateBlock}</div></> : checkBlock ? <><div className="pc-list" /><div className="pc-composer">{checkBlock}</div></> : <div className="pc-list">{stateBlock}</div>}
       </main>
